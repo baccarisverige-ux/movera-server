@@ -103,6 +103,9 @@ export interface VehiclesTable {
   updated_at: Timestamp;
   /** v0.18.0 (§27): petrol, diesel, hybrid or electric; NULL for a car registered before. */
   fuel: ColumnType<"petrol" | "diesel" | "hybrid" | "electric" | null, "petrol" | "diesel" | "hybrid" | "electric" | null | undefined, "petrol" | "diesel" | "hybrid" | "electric" | null>;
+  /** v0.18.178 (contract.json#carCatalogue): the catalogue rows picked; NULL = typed by hand (Annat). No foreign key. */
+  make_id: ColumnType<string | null, string | null | undefined, string | null>;
+  model_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface DriverCancelsTable {
