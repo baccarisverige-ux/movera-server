@@ -273,7 +273,7 @@ export function offlineAfterTripView(row: AfterTripRow): Record<string, unknown>
 export async function availabilityOnTrip(trx: Trx, row: AfterTripRow, wanted: "online" | "offline", now: Date): Promise<boolean> {
   if (row.online_status !== "on_trip") return false;
   const flag = wanted === "offline";
-  // v0.18.177 (owner 2026-11-28): online on a trip (the banner "Ångra") is the same as holding the trip radar again:
+  // v0.18.181 (owner 2026-11-28): online on a trip (the banner "Ångra") is the same as holding the trip radar again:
   // offline-after-trip cancelled AND new trips back on (next_trips_off cleared), one update.
   const clearsNext = !flag && row.next_trips_off === true;
   if ((row.offline_after_trip === true) === flag && !clearsNext) return true;
@@ -303,7 +303,7 @@ export async function settleOfflineAfterTrip(trx: Trx, driverId: string, now: Da
 /* ---------------------------------------------------------------- v0.18.65 §86: stop next trips during a trip */
 
 /**
- * POST /driver/next-trips (contract.json#nextTripsSwitch, owner phone test 2026-11-11; v0.18.177 owner 2026-11-28): the
+ * POST /driver/next-trips (contract.json#nextTripsSwitch, owner phone test 2026-11-11; v0.18.181 owner 2026-11-28): the
  * trip sheet's radar. On a trip, on false stops next-trip offers (his open ones go at once) AND schedules offline after
  * the trip (drivers.offline_after_trip, as POST /driver/availability offline on a trip). On true starts them again AND
  * cancels a pending offline-after-trip, whatever set it (hold or Trip settings). The same state again changes nothing.

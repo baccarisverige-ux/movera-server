@@ -104,7 +104,7 @@ describe("offers while on a trip (owner phone test 2026-11-11)", () => {
     // The open offer cannot be taken any more (withdrawn by the job, or refused in the race window).
     const late = await a.accept(inFlight!);
     expect(late.status).toBe(409);
-    // v0.18.177: the hold also sets offline-after-trip, so the refusal may name that (going_offline).
+    // v0.18.181: the hold also sets offline-after-trip, so the refusal may name that (going_offline).
     expect(["next_trips_off", "offer_withdrawn", "going_offline"]).toContain(late.body["reason"]);
     await sim.tick();
     expect(await a.offerFor(first.tripId), "withdrawn at once").toBeUndefined();
@@ -128,7 +128,7 @@ describe("offers while on a trip (owner phone test 2026-11-11)", () => {
     expect(back?.["kind"], "radar on: on-trip Exclusives come again").toBe("exclusive");
     await a.decline(back!);
 
-    // Off again, then the trip ends. v0.18.177 (owner 2026-11-28) reverses the 2026-11-11 behaviour: the trip radar
+    // Off again, then the trip ends. v0.18.181 (owner 2026-11-28) reverses the 2026-11-11 behaviour: the trip radar
     // hold OFF also schedules offline after the trip, so he is offline (was: online with next trips on), no new offer.
     expect((await nextTrips(a, false)).body).toMatchObject({ nextTripsOff: true, offlineAfterTrip: true });
     await complete(live.tripId);
@@ -161,7 +161,7 @@ describe("offers while on a trip (owner phone test 2026-11-11)", () => {
     for (let i = 0; i < 3; i++) await jump(20);
     expect(await kindsTo(a.id, other.tripId), "no offer to him while next trips are off").toEqual([]);
 
-    // His last trip ends: the switch goes back on, and (v0.18.177) the hold's offline-after-trip puts him offline.
+    // His last trip ends: the switch goes back on, and (v0.18.181) the hold's offline-after-trip puts him offline.
     await complete(live.tripId);
     expect(await profile(a)).toMatchObject({ onlineStatus: "offline", nextTripsOff: false, offlineAfterTrip: false });
   });
@@ -178,7 +178,7 @@ describe("offers while on a trip (owner phone test 2026-11-11)", () => {
     expect((await a.accept(offer!)).status).toBe(200);
     expect((await nextTrips(a, false)).body).toMatchObject({ onlineStatus: "on_trip", nextTripsOff: true });
     await complete(live.tripId);
-    // v0.18.177: the hold's offline-after-trip is kept for the queued trip (he goes offline after it, §61).
+    // v0.18.181: the hold's offline-after-trip is kept for the queued trip (he goes offline after it, §61).
     expect(await profile(a)).toMatchObject({ onlineStatus: "on_trip", activeTripId: queued.tripId, nextTripsOff: false, offlineAfterTrip: true });
   });
 

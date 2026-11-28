@@ -1,11 +1,11 @@
-# Movera API v0.18.177 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.181 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.177
+  version: 0.18.181
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.177 in this folder; this file must agree with them.
+    v0.18.181 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.177
+  version: 0.18.181
   source: contract.json
 paths:
   /auth/otp/request:
@@ -2735,7 +2735,7 @@ paths:
         onlineStatus stays on_trip; Driver.offlineAfterTrip = true, Driver.offlineAfterTripSince = the tap time; Driver.version
         goes up. Tapping again answers the same (idempotent). POST /driver/availability { onlineStatus: online } while on_trip
         with offlineAfterTrip true clears it (offlineAfterTrip false, version up). Without the flag it answers the Driver
-        unchanged, as before. v0.18.177: on a trip it also clears nextTripsOff (new trips back on). offlineAfterTrip is also
+        unchanged, as before. v0.18.181: on a trip it also clears nextTripsOff (new trips back on). offlineAfterTrip is also
         set by POST /driver/next-trips on=false on a trip and cleared by on=true (contract.json#nextTripsSwitch.tripRadarHold).
         While it is set the driver app shows the trip radar OFF; the menu pill and the top strip stay online until the trip
         ends. From the tap: no new offers of any kind, the on-trip Exclusives after minRouteDonePct (contract.json#afterTestRules,
@@ -18878,19 +18878,19 @@ paths:
       description: 'v0.18.65 §86: POST /driver/next-trips { on: boolean } (driver, Idempotency-Key) -> 200 Driver. While he
         has a current trip (onlineStatus on_trip): on false sets Driver.nextTripsOff true (Driver.version up), on true clears
         it. Sending the state he already has answers the Driver unchanged (idempotent). Off a trip it changes nothing and
-        answers the Driver (nextTripsOff false): the Home radar is the online switch. v0.18.177: on a trip, on false ALSO
-        schedules offline after the trip and on true ALSO cancels it (nextTripsSwitch.tripRadarHold; the sentence above is
-        the v0.18.65 behaviour, kept for history). While nextTripsOff is true the server sends him no on-trip offer (contract.json#afterTestRules.bookedNext:
-        no next-trip Exclusive, live or booked); his open offers are withdrawn at once (the withdraw_driver_offers job). An
-        accept that still reaches the server is refused 409 conflict, reason next_trips_off. Radar and lists never go to a
-        driver on a trip anyway. The switch belongs to the trip he is driving (v0.18.67 wording, server #187): when the trip
-        he is DRIVING ends (completed, cancelled by anyone, no-show), in the same transaction as the trip release (rule 33),
-        nextTripsOff goes back to false. A queued or held next trip of his that ends (for example cancelled by its rider)
-        keeps it as it is. A queued next trip or a due held booked ride that starts begins with the radar on (nextTripsOff
-        false). Go offline during a trip (contract.json#goOfflineAfterTrips) stops every offer whatever this switch says.
-        v0.18.177: since the hold also sets offlineAfterTrip, a trip end after a hold OFF puts him offline (reason after_trip),
-        not online (nextTripsSwitch.tripRadarHold). The state is on the server: GET /driver/profile carries nextTripsOff,
-        so the trip sheet''s radar shows off again after a restart. v0.18.177 (contract.json#nextTripsSwitch.tripRadarHold,
+        answers the Driver (nextTripsOff false): the Home radar is the online switch. v0.18.181 (job 0.18.177): on a trip,
+        on false ALSO schedules offline after the trip and on true ALSO cancels it (nextTripsSwitch.tripRadarHold; the sentence
+        above is the v0.18.65 behaviour, kept for history). While nextTripsOff is true the server sends him no on-trip offer
+        (contract.json#afterTestRules.bookedNext: no next-trip Exclusive, live or booked); his open offers are withdrawn at
+        once (the withdraw_driver_offers job). An accept that still reaches the server is refused 409 conflict, reason next_trips_off.
+        Radar and lists never go to a driver on a trip anyway. The switch belongs to the trip he is driving (v0.18.67 wording,
+        server #187): when the trip he is DRIVING ends (completed, cancelled by anyone, no-show), in the same transaction
+        as the trip release (rule 33), nextTripsOff goes back to false. A queued or held next trip of his that ends (for example
+        cancelled by its rider) keeps it as it is. A queued next trip or a due held booked ride that starts begins with the
+        radar on (nextTripsOff false). Go offline during a trip (contract.json#goOfflineAfterTrips) stops every offer whatever
+        this switch says. v0.18.181: since the hold also sets offlineAfterTrip, a trip end after a hold OFF puts him offline
+        (reason after_trip), not online (nextTripsSwitch.tripRadarHold). The state is on the server: GET /driver/profile carries
+        nextTripsOff, so the trip sheet''s radar shows off again after a restart. v0.18.181 (contract.json#nextTripsSwitch.tripRadarHold,
         reverses the 2026-11-11 behaviour): On a trip, POST /driver/next-trips { on: false } stops new trip offers (nextTripsOff
         true, his open offers withdrawn at once) AND schedules offline after the trip (offlineAfterTrip true, offlineAfterTripSince
         now), the same effect as POST /driver/availability offline on a trip (contract.json#goOfflineAfterTrips). One transaction,
@@ -24513,7 +24513,7 @@ components:
             safe with several server copies): a queued live trip (accepted while on the trip, nextAfterTripId) starts and
             he stays on_trip with the flag; else a held booked ride whose leaveAt has come starts and he stays on_trip with
             the flag (the server treats a queued live trip like a held booked ride); else he goes offline: onlineStatus offline,
-            offlineReason after_trip, the set_offline notice (data.reason after_trip), offlineAfterTrip false. v0.18.177 (contract.json#nextTripsSwitch.tripRadarHold,
+            offlineReason after_trip, the set_offline notice (data.reason after_trip), offlineAfterTrip false. v0.18.181 (contract.json#nextTripsSwitch.tripRadarHold,
             reverses the 2026-11-11 behaviour): also set by POST /driver/next-trips on=false on a trip; cleared by on=true
             or by POST /driver/availability online (Ångra), which on a trip also clears nextTripsOff.'
           default: false
@@ -24532,7 +24532,7 @@ components:
             ends (completed, cancelled by anyone, no-show), in the same transaction as the trip release (rule 33), nextTripsOff
             goes back to false. A queued or held next trip of his that ends (for example cancelled by its rider) keeps it
             as it is. A queued next trip or a due held booked ride that starts begins with the radar on (nextTripsOff false).
-            Go offline during a trip (contract.json#goOfflineAfterTrips) stops every offer whatever this switch says. v0.18.177:
+            Go offline during a trip (contract.json#goOfflineAfterTrips) stops every offer whatever this switch says. v0.18.181:
             since the hold also sets offlineAfterTrip, a trip end after a hold OFF puts him offline (reason after_trip), not
             online (nextTripsSwitch.tripRadarHold).'
           default: false
@@ -40175,6 +40175,20 @@ components:
             (point in polygon, holes excluded). Every item carries DriverReservation.inPreferredArea true|false. The list
             is the same 200 rides as before (visibility unchanged), only reordered. scope=accepted is not reordered (his own
             rides by time) but its items carry inPreferredArea too.'
+        routePolyline:
+          type: string
+          minLength: 1
+          description: 'v0.18.179 (contract.json#reservationRouteLine): DriverReservation.routePolyline: the Google encoded
+            polyline (precision 5) of the booked trip, pickup through every stop to the drop-off, as stored from its booking
+            quote (trips.route_polyline). Sent on every item of GET /driver/reservations (scope open and scope accepted);
+            absent when the trip has no stored Google route (estimate quote, a route change cleared it) and from an older
+            server. Not in realtime events. No extra Google call: it is the polyline the booking quote''s one call stored.
+            GET /routes/driving is unchanged. The Bokade resor list card draws the decoded DriverReservation.routePolyline
+            as a static preview (DriverRouteStyle.paintOn) and Bokningsdetaljer draws it on the map (DriverRouteStyle.polylines),
+            the same colour as the app''s other route lines; the app never asks GET /routes/driving for a booked ride. Without
+            the field: the pickup and drop-off pins only, never a line (no straight line, no drawn curve). Pickup and drop-off
+            marks are black and white, the same on the map and beside the addresses (pickup: white disc, ink ring, ink dot;
+            drop-off: ink rounded square, white inner square).'
     DriverReservationPage:
       type: object
       description: v0.18.17.
@@ -41685,7 +41699,7 @@ components:
       properties:
         'on':
           type: boolean
-          description: 'false: no next-trip offers during this trip; true: they come again. v0.18.177 (contract.json#nextTripsSwitch.tripRadarHold,
+          description: 'false: no next-trip offers during this trip; true: they come again. v0.18.181 (contract.json#nextTripsSwitch.tripRadarHold,
             reverses the 2026-11-11 behaviour): on a trip false also schedules offline after the trip; true also cancels it.'
     MessageTranslation:
       type: object

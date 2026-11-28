@@ -4,7 +4,7 @@ import { drive, fakeOsrm, PLACES, Sim, type Driver, type Json } from "./harness.
 /**
  * Owner 2026-11-28 (Rules decisions/session-2026-11-06.md end): the trip radar hold = stop new trips AND go offline after the trip.
  * Hold again (radar ON) or the banner "Ångra" (availability online) = new trips back on AND offline-after-trip cancelled.
- * Contract v0.18.177 (contract.json#nextTripsSwitch) reverses the 2026-11-11 behaviour (radar off only stopped next trips; the
+ * Contract v0.18.181 (contract.json#nextTripsSwitch) reverses the 2026-11-11 behaviour (radar off only stopped next trips; the
  * trip end put him back online). Older rules: (decisions/driver-g15.md, job 5 answer 2026-11-05, contract.json#afterTestRules.bookedNext): a driver on a trip
  * gets only Exclusive offers (live or booked), never Radar, and only once the rider is on board and he has driven at
  * least minRouteDonePct (70) % of the route. v0.18.65 §86 (contract.json#nextTripsSwitch): the trip sheet's radar
@@ -65,7 +65,7 @@ async function complete(tripId: string) {
   expect(done.status, JSON.stringify(done.body)).toBe(200);
 }
 
-describe("v0.18.177 trip radar hold = no new trips + offline after the trip (owner 2026-11-28)", () => {
+describe("v0.18.181 trip radar hold = no new trips + offline after the trip (owner 2026-11-28)", () => {
   it("R1: hold OFF on the trip sets offline-after-trip; the trip end puts him offline and no new offer comes", async () => {
     const live = await liveTrip("in_trip");
     const off = (await nextTrips(a, false)).body as Json;
