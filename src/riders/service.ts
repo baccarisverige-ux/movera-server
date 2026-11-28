@@ -4,6 +4,7 @@ import type { Executor, Trx } from "../db/db.js";
 import { schemaProblem } from "../contract/schemas.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { moderationView } from "./moderation.js";
+import { audit } from "../admin/audit.js";
 
 /** The rider's own profile (contract §2 Rider, v0.5.1 outstanding / language / consents). */
 
@@ -21,6 +22,7 @@ type RiderRow = {
   outstanding_minor: string;
   outstanding_currency: string | null;
   consents: unknown;
+  pin_always?: boolean;
 };
 
 /**
@@ -49,6 +51,8 @@ export function riderView(row: RiderRow, currency: string, byCurrency?: Array<{ 
     ...(byCurrency !== undefined ? { outstandingByCurrency: byCurrency } : {}),
     ...(row.language ? { language: row.language } : {}),
     consents: row.consents ?? {},
+    // v0.18.175 (contract.json#pinPerZone.riderChoice): the rider's own PIN choice, always sent (default off).
+    safety: { pinAlways: row.pin_always === true },
     // v0.18.39 A2 (G16): the rider sees a warning or pause with its reason.
     moderation: moderationView(row as never),
   };
@@ -77,7 +81,7 @@ export async function updateRiderProfile(trx: Trx, riderId: string, body: unknow
   }
   const problem = schemaProblem("RiderProfileUpdate", body);
   if (problem !== null) throw badRequest(`The profile change is not valid: ${problem}.`, "invalid_body");
-  const update = body as { expectedVersion: number; firstName?: string; language?: string; consents?: Record<string, boolean> };
+  const update = body as { expectedVersion: number; firstName?: string; language?: string; consents?: Record<string, boolean>; safety?: { pinAlways: boolean } };
   const row = await loadRider(trx, riderId, true);
   if (row.version !== update.expectedVersion) {
     throw new ApiError("version_mismatch", "Your profile changed since you last saw it.", { projection: riderView(row, currency) });
@@ -89,10 +93,16 @@ export async function updateRiderProfile(trx: Trx, riderId: string, body: unknow
       ...(update.firstName !== undefined ? { first_name: update.firstName.trim() } : {}),
       ...(update.language !== undefined ? { language: update.language } : {}),
       ...(update.consents !== undefined ? { consents: JSON.stringify({ ...((row.consents as object) ?? {}), ...update.consents }) } : {}),
+      ...(update.safety !== undefined ? { pin_always: update.safety.pinAlways } : {}),
       version: row.version + 1,
       updated_at: now,
     })
     .where("rider_id", "=", riderId)
     .execute();
+  // v0.18.175 (contract.json#pinPerZone.riderChoice): who turned the PIN on all his rides on or off, and when.
+  const was = row.pin_always === true;
+  if (update.safety !== undefined && update.safety.pinAlways !== was) {
+    await audit(trx, { adminId: null, action: "rider.safety_changed", targetType: "rider", targetId: riderId, detail: { pinAlways: { from: was, to: update.safety.pinAlways } }, at: now });
+  }
   return riderView(await loadRider(trx, riderId), currency, await outstandingByCurrency(trx, riderId));
 }

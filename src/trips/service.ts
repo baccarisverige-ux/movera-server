@@ -20,6 +20,7 @@ import { fixView } from "../drivers/service.js";
 import { haversineKm } from "../maps/routing.js";
 import { estimateEta, etaForRead } from "./eta.js";
 import { walletCovers } from "./ride/money.js";
+import { withRiderPin } from "./pinSource.js";
 import { afterRiderCancel, bookingRulesFor, newPin, feeSplit, riderCancelFee, riderFeeColumns, riderFeeSharePct, pickupMoveLimitOf } from "./ride.js";
 import { FREE_END_COLUMNS } from "./ride/money.js";
 import type { PricingDocument } from "../rules/fare.js";
@@ -118,7 +119,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   if (body.kind === "scheduled" && quote.scheduled_at) await checkWindow(trx, quote.zone_id, quote.scheduled_at, now);
   // v0.18.81 B1.34 (contract.json#bookLater.riderCap): a booked ride locks the rider row first, so two bookings of one
   // rider at the same moment are counted one after the other (lock order quotes → riders, as before; live rides unchanged).
-  const riderRead = trx.selectFrom("riders").select(["status", "moderation_level", "moderation_reason", "moderation_until", "moderation_set_at"]).where("rider_id", "=", riderId);
+  const riderRead = trx.selectFrom("riders").select(["status", "moderation_level", "moderation_reason", "moderation_until", "moderation_set_at", "pin_always"]).where("rider_id", "=", riderId);
   const rider = await (body.kind === "scheduled" ? riderRead.forUpdate() : riderRead).executeTakeFirstOrThrow();
   // v0.18.39 A2: a pause that ended lets the rider book before the hourly sweep clears it.
   if (riderBlocked(rider, now)) throw suspendedError(rider);
@@ -141,7 +142,10 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   const tripId = newId("trp", now.getTime());
   const driverEarnings = Number(quote.driver_earnings_minor);
   // v0.8.0 (contract.json#bookingSnapshot): the trip keeps every rule of booking time; v0.18.8 also the zone's PIN switch.
-  const bookingRules = await bookingRulesFor(trx, quote.zone_id, body.kind, body.categoryId, await quotedPricing(trx, quote), debt > 0 ? true : body.walletFirst);
+  const zoneRules = await bookingRulesFor(trx, quote.zone_id, body.kind, body.categoryId, await quotedPricing(trx, quote), debt > 0 ? true : body.walletFirst);
+  // v0.18.175 (contract.json#pinPerZone.bookingRule): the zone's PIN switch OR the rider's own "PIN on all my rides",
+  // read now (the rider row above, same transaction); a later change of either never changes this trip.
+  const bookingRules = withRiderPin(zoneRules, rider.pin_always === true);
   // S5 J8 (debtModel.walletSwitch, owner Q-M1): while the rider owes in the trip's currency, walletFirst false is ignored.
   // v0.18.33 (fix job 5 R29, contract.json#afterTestRules.walletFirst): the wallet pays first from booking on — the part
   // of the fare the balance in the trip's currency covers is reserved now (worked out again at boarding).

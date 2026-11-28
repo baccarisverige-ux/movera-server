@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.181",
+  "version": "0.18.182",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -12275,5 +12275,65 @@
     "driver": "The Bokade resor list card draws the decoded DriverReservation.routePolyline as a static preview (DriverRouteStyle.paintOn) and Bokningsdetaljer draws it on the map (DriverRouteStyle.polylines), the same colour as the app's other route lines; the app never asks GET /routes/driving for a booked ride. Without the field: the pickup and drop-off pins only, never a line (no straight line, no drawn curve). Pickup and drop-off marks are black and white, the same on the map and beside the addresses (pickup: white disc, ink ring, ink dot; drop-off: ink rounded square, white inner square).",
     "rider": "Rider app: not affected (the rider never gets DriverReservation).",
     "admin": "Admin: not affected (no setting; the admin reads booked rides from the admin trip read)."
+  },
+  "pinPerZone": {
+    "since": "0.18.182",
+    "note": "v0.18.182 (owner 2026-11-28 'PIN per zone - Fix now', 'Rider also can chose pin from his account and must show driver when in car trip and driver can't start drive without enter the pin', Safety PIN row always shows, texts OK, 'the driver must enter the PIN ON THE TRIP SHEET, Start impossible without it'; Rules plan/PLAN-0.18.175-pin-per-zone.md): the rider app's PIN switch follows each zone, and the rider can ask for a PIN on all his own rides. X-Api-Version stays 0.5; additive, optional; server migration 0144 (riders.pin_always).",
+    "riderConfigFeature": "GET /rider/config always serves features.pin = the zone's live DriverAppConfig.pickupPin.required (its own driver document, else its country Standard's, else configDefaults.pickupPin.required = false); with ?draft=1 for a preview admin the driver DRAFT when there is one. The same function as POST /trips uses, so features.pin and a new trip's zone PIN never differ. The rider document's own features.pin is ignored on read (kept as stored, Rule 21). A driver_app_config publish does not wake the rider config stream: the rider app learns a new value at its next config read (a booked trip keeps its own pinRequired).",
+    "riderChoice": "RiderProfile (Rider) gains safety { pinAlways: boolean } (always sent on GET / PATCH /rider/profile and the admin rider view; default false; not masked). PATCH /rider/profile accepts safety { pinAlways } with expectedVersion as today (version + 1); a non-boolean is 400 invalid_body. The change is audited (admin_audit rider.safety_changed, adminId null, detail { pinAlways: { from, to } }).",
+    "bookingRule": "At POST /trips the trip stores pinRequired = zone pickupPin.required OR rider.safety.pinAlways, read at booking time in the booking transaction; a later change of either never changes a booked trip. maxAttempts / lockMinutes are the zone's (defaults 5 / 5 min when the zone switch is off). Everything after booking (the code, GET /trips/{tripId}/pin, 409 pin_required on board / start, the admin unlock, a new PIN on a driver change) is unchanged: it keys on Trip.pinRequired.",
+    "pinSource": "TripProjection.pinSource: 'zone' | 'rider' | 'both', only when pinRequired (rider and admin views; taken out of the driver's view and stream). Kept in booking_rules.pin.source; a trip booked before v0.18.182 with pinRequired reads 'zone'.",
+    "sources": [
+      "zone",
+      "rider",
+      "both"
+    ],
+    "rider": "Safety > PIN row always shows (owner 2026-11-28; replaces the v0.18.171 #716 hiding when the area is off). The PIN page shows the switch 'PIN on all my rides' bound to safety.pinAlways, with the help line; when features.pin is true the area note shows under it. The status label is On when features.pin OR pinAlways, else Off. The trip screens show the code from TripProjection.pickupPin as before.",
+    "driver": "Driver app (owner 2026-11-28 'on the trip sheet', approved): on the arrived / waiting sheet the Start slide stays enabled. When the trip needs a PIN and it is not verified yet, a tappable chip driverPinRequiredChip ('PIN krävs') with a lock icon sits above the slide. Tapping the chip or swiping the slide opens a full-sheet PIN entry with 4 boxes and the number keyboard; when the 4th digit is typed the app runs POST /trips/{tripId}/pin/verify, then boards and starts the trip in one go. A wrong code shows the error and clears the boxes. The close button (✕), swipe down and the system back button all close the entry with nothing started. A short chime plays once after a successful start. The pop-up sheet stays as the fallback for a 409 pin_required the phone did not expect. The slide no longer says 'Resan har startat' before the trip has started. The text driverTypeCodeFirst is no longer shown (kept, Rule 21).",
+    "admin": "Admin: Rider page Safety line 'PIN on all rides: On / Off' (read-only; the admin does not change the rider's choice). Trip page: 'Why: Zone / Rider's choice / Both' next to 'PIN verified'. Settings > rider switches 'PIN' stays, read-only, relabelled; it decides nothing since v0.18.182 (Dispatch > Zone > Safety 'Rider PIN before Start' decides).",
+    "oldApps": "Same features.pin key and type; Rider.safety and TripProjection.pinSource are new optional fields older apps ignore. An older rider app cannot turn pinAlways on; its trips follow the zone.",
+    "texts": {
+      "riderSwitch": {
+        "sv": "PIN på alla mina resor",
+        "fr": "PIN sur tous mes trajets",
+        "en": "PIN on all my rides"
+      },
+      "riderSwitchHelp": {
+        "sv": "Föraren måste skriva in din kod innan resan startar. Visa koden för föraren i bilen.",
+        "fr": "Le chauffeur doit saisir votre code avant de démarrer. Montrez le code au chauffeur à bord.",
+        "en": "The driver must enter your code before the trip starts. Show the code to the driver in the car."
+      },
+      "riderAreaNote": {
+        "sv": "Det här området kräver alltid en PIN.",
+        "fr": "Cette zone demande toujours un PIN.",
+        "en": "This area always asks for a PIN."
+      },
+      "driverTypeCodeFirst": {
+        "sv": "Skriv resenärens kod först",
+        "fr": "Saisissez d'abord le code du passager",
+        "en": "Enter the rider's code first",
+        "status": "unused since driver PR #718 (the Start slide stays enabled; kept, Rule 21: delete nothing)"
+      },
+      "driverPinRequiredChip": {
+        "sv": "PIN krävs",
+        "fr": "Code PIN requis",
+        "en": "PIN required"
+      },
+      "adminRiderLine": {
+        "sv": "PIN på alla resor",
+        "fr": "PIN sur tous les trajets",
+        "en": "PIN on all rides"
+      },
+      "adminTripWhy": {
+        "sv": "Varför: Område / Kundens val / Båda",
+        "fr": "Pourquoi : Zone / Choix du client / Les deux",
+        "en": "Why: Zone / Rider's choice / Both"
+      },
+      "adminOldSwitch": {
+        "sv": "PIN (gammal — ställs per område i Dispatch › Säkerhet)",
+        "fr": "PIN (ancien — réglé par zone dans Dispatch › Sécurité)",
+        "en": "PIN (old — set per zone in Dispatch › Safety)"
+      }
+    }
   }
 }
