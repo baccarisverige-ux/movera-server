@@ -23,6 +23,8 @@ type RiderRow = {
   outstanding_currency: string | null;
   consents: unknown;
   pin_always?: boolean;
+  trip_share_on?: boolean;
+  trip_share_auto?: boolean;
 };
 
 /**
@@ -52,7 +54,8 @@ export function riderView(row: RiderRow, currency: string, byCurrency?: Array<{ 
     ...(row.language ? { language: row.language } : {}),
     consents: row.consents ?? {},
     // v0.18.175 (contract.json#pinPerZone.riderChoice): the rider's own PIN choice, always sent (default off).
-    safety: { pinAlways: row.pin_always === true },
+    // v0.18.185 (contract.json#tripSharePrefs): the Dela resestatus switches, always sent (default off).
+    safety: { pinAlways: row.pin_always === true, tripShare: row.trip_share_on === true, tripShareAuto: row.trip_share_auto === true },
     // v0.18.39 A2 (G16): the rider sees a warning or pause with its reason.
     moderation: moderationView(row as never),
   };
@@ -81,7 +84,7 @@ export async function updateRiderProfile(trx: Trx, riderId: string, body: unknow
   }
   const problem = schemaProblem("RiderProfileUpdate", body);
   if (problem !== null) throw badRequest(`The profile change is not valid: ${problem}.`, "invalid_body");
-  const update = body as { expectedVersion: number; firstName?: string; language?: string; consents?: Record<string, boolean>; safety?: { pinAlways: boolean } };
+  const update = body as { expectedVersion: number; firstName?: string; language?: string; consents?: Record<string, boolean>; safety?: { pinAlways?: boolean; tripShare?: boolean; tripShareAuto?: boolean } };
   const row = await loadRider(trx, riderId, true);
   if (row.version !== update.expectedVersion) {
     throw new ApiError("version_mismatch", "Your profile changed since you last saw it.", { projection: riderView(row, currency) });
@@ -93,16 +96,25 @@ export async function updateRiderProfile(trx: Trx, riderId: string, body: unknow
       ...(update.firstName !== undefined ? { first_name: update.firstName.trim() } : {}),
       ...(update.language !== undefined ? { language: update.language } : {}),
       ...(update.consents !== undefined ? { consents: JSON.stringify({ ...((row.consents as object) ?? {}), ...update.consents }) } : {}),
-      ...(update.safety !== undefined ? { pin_always: update.safety.pinAlways } : {}),
+      ...(update.safety?.pinAlways !== undefined ? { pin_always: update.safety.pinAlways } : {}),
+      // v0.18.185 (contract.json#tripSharePrefs): a field left out is kept.
+      ...(update.safety?.tripShare !== undefined ? { trip_share_on: update.safety.tripShare } : {}),
+      ...(update.safety?.tripShareAuto !== undefined ? { trip_share_auto: update.safety.tripShareAuto } : {}),
       version: row.version + 1,
       updated_at: now,
     })
     .where("rider_id", "=", riderId)
     .execute();
   // v0.18.175 (contract.json#pinPerZone.riderChoice): who turned the PIN on all his rides on or off, and when.
-  const was = row.pin_always === true;
-  if (update.safety !== undefined && update.safety.pinAlways !== was) {
-    await audit(trx, { adminId: null, action: "rider.safety_changed", targetType: "rider", targetId: riderId, detail: { pinAlways: { from: was, to: update.safety.pinAlways } }, at: now });
+  // v0.18.185: the same audit row for the Dela resestatus switches, one { from, to } per changed field.
+  const before = { pinAlways: row.pin_always === true, tripShare: row.trip_share_on === true, tripShareAuto: row.trip_share_auto === true };
+  const detail: Record<string, { from: boolean; to: boolean }> = {};
+  for (const key of ["pinAlways", "tripShare", "tripShareAuto"] as const) {
+    const to = update.safety?.[key];
+    if (to !== undefined && to !== before[key]) detail[key] = { from: before[key], to };
+  }
+  if (Object.keys(detail).length > 0) {
+    await audit(trx, { adminId: null, action: "rider.safety_changed", targetType: "rider", targetId: riderId, detail, at: now });
   }
   return riderView(await loadRider(trx, riderId), currency, await outstandingByCurrency(trx, riderId));
 }

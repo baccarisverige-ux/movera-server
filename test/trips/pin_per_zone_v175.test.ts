@@ -132,7 +132,7 @@ describe("v0.18.175 GET /rider/config features.pin follows the zone's driver doc
 describe("v0.18.175 the rider's own PIN (Rider.safety.pinAlways)", () => {
   it("GET /rider/profile always carries safety { pinAlways: false } by default; PATCH turns it on (version + 1, audited)", async () => {
     const before = await profile();
-    expect(before["safety"]).toEqual({ pinAlways: false });
+    expect(before["safety"]).toEqual({ pinAlways: false, tripShare: false, tripShareAuto: false });
     const res = await setPinAlways(true);
     expect(res.statusCode, res.body).toBe(200);
     expect(res.json()).toMatchObject({ safety: { pinAlways: true }, version: (before["version"] as number) + 1 });
@@ -145,7 +145,7 @@ describe("v0.18.175 the rider's own PIN (Rider.safety.pinAlways)", () => {
     const res = await setPinAlways("yes");
     expect(res.statusCode).toBe(400);
     expect(res.json().reason).toBe("invalid_body");
-    expect((await profile())["safety"]).toEqual({ pinAlways: false });
+    expect((await profile())["safety"]).toEqual({ pinAlways: false, tripShare: false, tripShareAuto: false });
   });
 
   it("6. zone off, rider on: pinRequired, pinSource rider, the code for the rider, never for the driver; board 409 pin_required", async () => {
