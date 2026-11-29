@@ -20129,7 +20129,19 @@ paths:
         opens no ticket. Riders: no ticket (rider deletion stays direct, unchanged). Support cannot block or undo the deletion
         from the ticket: there is no admin deletion action; the ticket is for follow-up only (debts, documents, money owed).
         The erase job, its setting and what is kept (accountDeletion.erase / kept / setting) are unchanged; support tickets
-        are not erased (as before).'
+        are not erased (as before). v0.18.188 (contract.json#deletionFollowUp): Owner 2026-11-29 "a driver who deleted his
+        account can REACTIVATE it within the 30 days (by signing in again with SMS); after 30 days the data is erased as today"
+        (answers accountDeletion.open Q4 for drivers). Window = the erase delay: requestedAt until requestedAt + CountryRules.accountDeletion.eraseAfterDays
+        (= eraseDueAt). A DRIVER sign-in in the window (POST /auth/otp/verify with app driver, or Apple / Google with a link
+        to that driver) restores the same account instead of 403 account_closed: deletion_requested_at is cleared (the erase
+        is cancelled), a row in account_deletion_history keeps requestedAt and reactivatedAt (server migration 0149), the
+        kept debt record of the closed account is removed (the live debt is unchanged and still owed: debtModel limits apply),
+        the account status and every block or suspension stay as they were, the driver stays offline, and the open account_deletion
+        follow-up ticket gets a note ("Reactivated by the driver by signing in on <date>") and is closed. The answer is the
+        normal AuthTokens with reactivated: true (the app shows the welcome-back text once). At or after eraseDueAt and before
+        the erase: 403 account_closed as before. After the erase the number signs up as a new account (unchanged). A later
+        delete request works again from the start (a new follow-up ticket). Riders: unchanged (no window; rider sign-in during
+        the 30 days stays 403 account_closed).'
       tags:
       - Driver · Account
       x-actor:
@@ -22374,8 +22386,8 @@ paths:
       summary: The same history as a CSV file
       description: 'v0.18.188 (contract.json#deletionFollowUp): GET /admin/deleted-accounts.csv with the same query (no cursor;
         every row, 200 at a time) -> text/csv (UTF-8 BOM), columns accountKind, accountId, requestedAt, startedBy, status,
-        eraseDueAt, daysLeft, erasedAt, country, firstName, ticketId, keptTrips, keptEarningsEntries, keptWalletEntries, keptDebts;
-        the same privacy; audited (people.deleted_accounts.csv). Same pattern as /admin/finance/driver-income.csv.'
+        eraseDueAt, daysLeft, erasedAt, country, firstName, ticketId, keptTrips, keptEarningsEntries, keptWalletEntries, keptDebts,
+        reactivatedAt; the same privacy; audited (people.deleted_accounts.csv). Same pattern as /admin/finance/driver-income.csv.'
       tags:
       - Admin · Riders
       x-actor:
@@ -29957,6 +29969,22 @@ components:
         isNewDriver:
           type: boolean
           description: 'First sign-in: the app starts onboarding.'
+        reactivated:
+          type: boolean
+          description: 'Driver only, true once: this sign-in restored a deleted account within the window (show the welcome-back
+            text). v0.18.188 (contract.json#deletionFollowUp): Owner 2026-11-29 "a driver who deleted his account can REACTIVATE
+            it within the 30 days (by signing in again with SMS); after 30 days the data is erased as today" (answers accountDeletion.open
+            Q4 for drivers). Window = the erase delay: requestedAt until requestedAt + CountryRules.accountDeletion.eraseAfterDays
+            (= eraseDueAt). A DRIVER sign-in in the window (POST /auth/otp/verify with app driver, or Apple / Google with
+            a link to that driver) restores the same account instead of 403 account_closed: deletion_requested_at is cleared
+            (the erase is cancelled), a row in account_deletion_history keeps requestedAt and reactivatedAt (server migration
+            0149), the kept debt record of the closed account is removed (the live debt is unchanged and still owed: debtModel
+            limits apply), the account status and every block or suspension stay as they were, the driver stays offline, and
+            the open account_deletion follow-up ticket gets a note ("Reactivated by the driver by signing in on <date>") and
+            is closed. The answer is the normal AuthTokens with reactivated: true (the app shows the welcome-back text once).
+            At or after eraseDueAt and before the erase: 403 account_closed as before. After the erase the number signs up
+            as a new account (unchanged). A later delete request works again from the start (a new follow-up ticket). Riders:
+            unchanged (no window; rider sign-in during the 30 days stays 403 account_closed).'
     ProviderSignInRequest:
       type: object
       required:
@@ -45465,6 +45493,7 @@ components:
           enum:
           - closed
           - erased
+          - reactivated
         eraseDueAt:
           $ref: '#/components/schemas/Timestamp'
         daysLeft:
@@ -45504,6 +45533,12 @@ components:
               type: integer
               minimum: 0
           additionalProperties: false
+        reactivatedAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 'v0.18.188 (contract.json#deletionFollowUp): GET /admin/deleted-accounts also lists reactivated deletions:
+            DeletedAccount.status reactivated with reactivatedAt (and requestedAt, eraseDueAt, ticketId of that deletion).
+            The CSV gains the column reactivatedAt at the end.'
       additionalProperties: false
     DeletedAccountPage:
       type: object

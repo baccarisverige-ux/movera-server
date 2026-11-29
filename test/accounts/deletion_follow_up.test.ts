@@ -117,7 +117,7 @@ describe("driver account deletion follow-up ticket (v0.18.188)", () => {
     expect(res.statusCode).toBe(200);
     expect(res.headers["content-type"]).toContain("text/csv");
     const lines = res.body.replace(/^\uFEFF/, "").trim().split("\r\n");
-    expect(lines[0]).toBe("accountKind,accountId,requestedAt,startedBy,status,eraseDueAt,daysLeft,erasedAt,country,firstName,ticketId,keptTrips,keptEarningsEntries,keptWalletEntries,keptDebts");
+    expect(lines[0]).toBe("accountKind,accountId,requestedAt,startedBy,status,eraseDueAt,daysLeft,erasedAt,country,firstName,ticketId,keptTrips,keptEarningsEntries,keptWalletEntries,keptDebts,reactivatedAt");
     expect(lines.length).toBe(2);
     expect(lines[1]).toContain(ali);
     expect(res.body).not.toContain(ALI.slice(1));

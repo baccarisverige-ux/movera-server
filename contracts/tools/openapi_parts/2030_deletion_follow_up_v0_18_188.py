@@ -49,3 +49,12 @@ _ST["late"]["properties"]["followUp"] = b("v0.18.188: an account_deletion ticket
 _SS = S["SupportSettings"]["properties"]
 assert "deletionFollowUpDays" not in _SS, "SupportSettings.deletionFollowUpDays exists before v0.18.188"
 _SS["deletionFollowUpDays"] = dflt(i("Days before an open account_deletion follow-up ticket raises the deletion_follow_up alert. PUT without it keeps the stored value.", minimum=1, maximum=365), C["supportDesk"]["settings"]["defaults"]["deletionFollowUpDays"])
+# Owner 2026-11-29: a driver reactivates within the erase window by signing in (contract.json#deletionFollowUp.reactivation).
+_RA = _V188 + _DF["reactivation"]
+_AT = S["AuthTokens"]["properties"]
+assert "reactivated" not in _AT, "AuthTokens.reactivated exists before v0.18.188"
+_AT["reactivated"] = b("Driver only, true once: this sign-in restored a deleted account within the window (show the welcome-back text). " + _RA)
+_DA = S["DeletedAccount"]["properties"]
+_DA["status"] = s(enum=["closed", "erased", "reactivated"])
+_DA["reactivatedAt"] = {"allOf": [ref("Timestamp")], "description": _V188 + _DF["historyReactivated"]}
+_dd["description"] = _dd["description"] + " " + _RA
