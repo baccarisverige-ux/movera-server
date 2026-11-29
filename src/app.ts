@@ -60,6 +60,7 @@ import multipart from "@fastify/multipart";
 import { dispatchRoutes } from "./dispatch/routes.js";
 import { reservationRoutes } from "./reservations/routes.js";
 import { areaRoutes } from "./areas/routes.js";
+import { carCatalogueRoutes } from "./carCatalogue/routes.js";
 import { dispatchToolRoutes } from "./dispatch/toolRoutes.js";
 import { shareRoutes, SHARE_LIMITS } from "./safety/shareRoutes.js";
 import { isSharePath, registerLoadShedding, setShareHeaders, type ShedOptions } from "./http/shed.js";
@@ -411,6 +412,8 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     await reservationRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     // v0.18.172 (contract.json#preferredAreas): driver preferred areas + admin area list.
     await areaRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
+    // v0.18.178 (contract.json#carCatalogue): the car make/model catalogue (driver read, admin add / rename / hide).
+    await carCatalogueRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     // v0.18.6 §32 (owner G4-F2..F6): the admin's Dispatch tools and the driver's events.
     await dispatchToolRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     await safetyRoutes(app, { db, jwtSecret, rideCheckAppMaxPerTrip: env.RIDE_CHECK_APP_MAX_PER_TRIP, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}), ...(sosSms ? { sms: sosSms } : {}), warn: (data, message) => app.log.warn(data, message) });

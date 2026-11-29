@@ -16,4 +16,5 @@ export * from "./schema/payments.js";
 export * from "./schema/bonuses.js";
 export * from "./schema/support.js";
 export * from "./schema/areas.js";
+export * from "./schema/carCatalogue.js";
 export * from "./schema/database.js";

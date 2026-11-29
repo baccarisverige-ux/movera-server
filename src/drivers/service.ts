@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { resolveCarNames } from "../carCatalogue/service.js";
 import { refuseOldApp, type AppClient } from "../config/appUpdate.js";
 import { NOT_HELD } from "../reservations/view.js";
 import { drivingTimeOf, resetOnOnline } from "./drivingTime.js";
@@ -595,7 +596,7 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
 
 /* ---------------------------------------------------------------- vehicles */
 
-export type VehicleRow = { vehicle_id: string; driver_id: string | null; fleet_id: string | null; make: string; model: string; year: number; color: string; plate: string; seats: number; category_ids: string[]; status: string; version: number; fuel?: Fuel | null };
+export type VehicleRow = { vehicle_id: string; driver_id: string | null; fleet_id: string | null; make: string; model: string; year: number; color: string; plate: string; seats: number; category_ids: string[]; status: string; version: number; fuel?: Fuel | null; make_id?: string | null; model_id?: string | null };
 export const vehicleView = (v: VehicleRow) => ({
   vehicleId: v.vehicle_id,
   make: v.make,
@@ -608,6 +609,9 @@ export const vehicleView = (v: VehicleRow) => ({
   status: v.status,
   version: v.version,
   ...(v.fuel ? { fuel: v.fuel } : {}),
+  // v0.18.178 (contract.json#carCatalogue): null = typed by hand (Annat). Not in any rider payload.
+  makeId: v.make_id ?? null,
+  modelId: v.model_id ?? null,
   ...(v.fleet_id ? { fleetId: v.fleet_id } : {}),
   ...(v.fleet_id && v.driver_id ? { driverId: v.driver_id } : {}),
 });
@@ -746,7 +750,9 @@ export async function listVehicles(ex: Executor, driverId: string) {
 export async function addVehicle(trx: Trx, driverId: string, body: unknown, now: Date) {
   const problem = schemaProblem("VehicleRequest", body);
   if (problem !== null) throw badRequest(`The vehicle is not valid: ${problem}.`, "invalid_body");
-  const v = body as { make: string; model: string; year: number; color: string; plate: string; seats?: number; categoryIds?: string[]; fuel?: Fuel };
+  const v = body as { make: string; model: string; makeId?: string | null; modelId?: string | null; year: number; color: string; plate: string; seats?: number; categoryIds?: string[]; fuel?: Fuel };
+  // v0.18.178 (contract.json#carCatalogue.vehicleIds): a picked make/model stores the catalogue name; none = typed as is.
+  const names = await resolveCarNames(trx, v);
   const me = await loadDriver(trx, driverId);
   // v0.5.3: fleet accounts own the cars; a driver account picks one of its fleet's.
   if (me.account_type === "driver") throw new ApiError("forbidden", "Your fleet adds its cars; you pick one of them.", { reason: "fleet_vehicles_only" });
@@ -769,7 +775,7 @@ export async function addVehicle(trx: Trx, driverId: string, body: unknown, now:
   try {
     await trx
       .insertInto("vehicles")
-      .values({ vehicle_id: vehicleId, driver_id: fleetId ? null : driverId, fleet_id: fleetId, make: v.make, model: v.model, year: v.year, color: v.color, plate: v.plate.toUpperCase(), seats: v.seats ?? 4, category_ids: [], fuel: v.fuel ?? null, created_at: now, updated_at: now })
+      .values({ vehicle_id: vehicleId, driver_id: fleetId ? null : driverId, fleet_id: fleetId, make: names.make, model: names.model, make_id: names.make_id, model_id: names.model_id, year: v.year, color: v.color, plate: v.plate.toUpperCase(), seats: v.seats ?? 4, category_ids: [], fuel: v.fuel ?? null, created_at: now, updated_at: now })
       .execute();
   } catch (error) {
     if ((error as { constraint?: string }).constraint === "vehicles_plate") throw new ApiError("conflict", "A car with this plate is already registered.", { reason: "plate_taken" });

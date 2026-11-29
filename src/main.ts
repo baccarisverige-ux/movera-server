@@ -7,6 +7,7 @@ import { buildApp } from "./app.js";
 import { createDb, createHealthPool, createPool, poolOptionsFrom, type Db } from "./db/db.js";
 import { migrate } from "./db/migrate.js";
 import { seedAreas } from "./areas/seed.js";
+import { seedCarCatalogue } from "./carCatalogue/seed.js";
 import { guardProcess, waitForDatabase } from "./db/ready.js";
 import { readEnv, startupWarnings } from "./env.js";
 import { seedTestPhones, testPhonesFor } from "./auth/testPhones.js";
@@ -64,6 +65,9 @@ if (env.DATABASE_URL !== undefined) {
   if (env.MIGRATE_ON_START) {
     const seeded = await seedAreas(db);
     console.warn(seeded.skipped ? "areas seed: already seeded" : "areas seed: upserted", JSON.stringify({ rows: seeded.rows, manifest: seeded.manifestSha.slice(0, 12) }));
+    // v0.18.178 (contract.json#carCatalogue.seed): insert-only, an admin rename or hide is never undone.
+    const cars = await seedCarCatalogue(db);
+    console.warn(cars.skipped ? "car catalogue seed: already seeded" : "car catalogue seed: inserted", JSON.stringify({ makes: cars.makes, models: cars.models, manifest: cars.manifestSha.slice(0, 12) }));
   }
   healthDb = createDb(createHealthPool(env.DATABASE_URL));
   hub = new NotificationHub(env.DATABASE_LISTEN_URL ?? env.DATABASE_URL, [TRIP_EVENTS_CHANNEL, CONFIG_CHANNEL, OFFER_EVENTS_CHANNEL, INCIDENT_EVENTS_CHANNEL, DISPATCH_EVENTS_CHANNEL, ADMIN_EVENTS_CHANNEL, TIMER_DUE_CHANNEL, LIVE_LOCATION_CHANNEL, AIRPORT_QUEUE_CHANNEL, SESSION_REVOKED_CHANNEL], { warn: (data, message) => warn(Object.assign(new Error(message), data)) });

@@ -1,0 +1,2795 @@
+{
+ "name": "Movera car catalogue seed v1",
+ "version": 1,
+ "source": {
+  "name": "EEA CO2 monitoring of new passenger cars and vans (makes and commercial names of new cars registered in the EU, Iceland and Norway, incl. Sweden and France)",
+  "publisher": "European Environment Agency",
+  "url": "https://www.eea.europa.eu/en/datahub/datahubitem-view/fa8b1229-3db6-495d-b18e-9c9b3267c02b",
+  "licence": "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)",
+  "attribution": "Contains data from the European Environment Agency (EEA), CO2 monitoring of new passenger cars, CC BY 4.0.",
+  "readVia": "npm @meterapp/vehicle-db 2.88.0 (ISC), sourceId eea-co2-monitoring, read as data only (no code run)",
+  "filter": "vehicle types Passenger Car + MPV, registration years 2010-2025"
+ },
+ "counts": {
+  "makes": 40,
+  "models": 317
+ },
+ "makes": [
+  {
+   "makeId": "alfa-romeo",
+   "name": "Alfa Romeo",
+   "models": [
+    {
+     "modelId": "alfa-romeo.giulia",
+     "name": "Giulia",
+     "eeaYears": [
+      2016,
+      2025
+     ]
+    },
+    {
+     "modelId": "alfa-romeo.giulietta",
+     "name": "Giulietta",
+     "eeaYears": [
+      2010,
+      2021
+     ]
+    },
+    {
+     "modelId": "alfa-romeo.stelvio",
+     "name": "Stelvio",
+     "eeaYears": [
+      2017,
+      2025
+     ]
+    },
+    {
+     "modelId": "alfa-romeo.tonale",
+     "name": "Tonale",
+     "eeaYears": [
+      2022,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "audi",
+   "name": "Audi",
+   "models": [
+    {
+     "modelId": "audi.a3",
+     "name": "A3",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "audi.a4",
+     "name": "A4",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "audi.a6",
+     "name": "A6",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "audi.a8",
+     "name": "A8",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "audi.e-tron",
+     "name": "e-tron",
+     "eeaYears": [
+      2019,
+      2025
+     ]
+    },
+    {
+     "modelId": "audi.e-tron-gt",
+     "name": "e-tron GT",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    },
+    {
+     "modelId": "audi.q2",
+     "name": "Q2",
+     "eeaYears": [
+      2016,
+      2025
+     ]
+    },
+    {
+     "modelId": "audi.q3",
+     "name": "Q3",
+     "eeaYears": [
+      2011,
+      2025
+     ]
+    },
+    {
+     "modelId": "audi.q4-e-tron",
+     "name": "Q4 e-tron",
+     "eeaYears": [
+      2023,
+      2025
+     ]
+    },
+    {
+     "modelId": "audi.q5",
+     "name": "Q5",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "audi.q7",
+     "name": "Q7",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "audi.q8",
+     "name": "Q8",
+     "eeaYears": [
+      2018,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "bmw",
+   "name": "BMW",
+   "models": [
+    {
+     "modelId": "bmw.1-serie",
+     "name": "1-serie",
+     "eeaYears": [
+      2010,
+      2013
+     ]
+    },
+    {
+     "modelId": "bmw.2-serie",
+     "name": "2-serie",
+     "eeaYears": [
+      2013,
+      2025
+     ]
+    },
+    {
+     "modelId": "bmw.3-serie",
+     "name": "3-serie",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "bmw.5-serie",
+     "name": "5-serie",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "bmw.7-serie",
+     "name": "7-serie",
+     "eeaYears": [
+      2010,
+      2010
+     ]
+    },
+    {
+     "modelId": "bmw.i3",
+     "name": "i3",
+     "eeaYears": [
+      2013,
+      2023
+     ]
+    },
+    {
+     "modelId": "bmw.i4",
+     "name": "i4",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    },
+    {
+     "modelId": "bmw.i5",
+     "name": "i5",
+     "eeaYears": [
+      2023,
+      2025
+     ]
+    },
+    {
+     "modelId": "bmw.i7",
+     "name": "i7",
+     "eeaYears": [
+      2022,
+      2025
+     ]
+    },
+    {
+     "modelId": "bmw.ix",
+     "name": "iX",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    },
+    {
+     "modelId": "bmw.ix1",
+     "name": "iX1",
+     "eeaYears": [
+      2022,
+      2025
+     ]
+    },
+    {
+     "modelId": "bmw.ix3",
+     "name": "iX3",
+     "eeaYears": [
+      2020,
+      2025
+     ]
+    },
+    {
+     "modelId": "bmw.x1",
+     "name": "X1",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "bmw.x3",
+     "name": "X3",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "bmw.x5",
+     "name": "X5",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "bmw.x7",
+     "name": "X7",
+     "eeaYears": [
+      2019,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "byd",
+   "name": "BYD",
+   "models": [
+    {
+     "modelId": "byd.atto-3",
+     "name": "Atto 3",
+     "eeaYears": [
+      2022,
+      2025
+     ]
+    },
+    {
+     "modelId": "byd.dolphin",
+     "name": "Dolphin",
+     "eeaYears": [
+      2023,
+      2025
+     ]
+    },
+    {
+     "modelId": "byd.han",
+     "name": "Han",
+     "eeaYears": [
+      2022,
+      2025
+     ]
+    },
+    {
+     "modelId": "byd.seal",
+     "name": "Seal",
+     "eeaYears": [
+      2023,
+      2025
+     ]
+    },
+    {
+     "modelId": "byd.seal-u",
+     "name": "Seal U",
+     "eeaYears": [
+      2024,
+      2025
+     ]
+    },
+    {
+     "modelId": "byd.tang",
+     "name": "Tang",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "chevrolet",
+   "name": "Chevrolet",
+   "models": [
+    {
+     "modelId": "chevrolet.captiva",
+     "name": "Captiva",
+     "eeaYears": [
+      2010,
+      2016
+     ]
+    },
+    {
+     "modelId": "chevrolet.cruze",
+     "name": "Cruze",
+     "eeaYears": [
+      2010,
+      2016
+     ]
+    },
+    {
+     "modelId": "chevrolet.orlando",
+     "name": "Orlando",
+     "eeaYears": [
+      2010,
+      2015
+     ]
+    },
+    {
+     "modelId": "chevrolet.volt",
+     "name": "Volt",
+     "eeaYears": [
+      2011,
+      2014
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "citroen",
+   "name": "Citroën",
+   "models": [
+    {
+     "modelId": "citroen.berlingo",
+     "name": "Berlingo",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "citroen.c3",
+     "name": "C3",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "citroen.c4",
+     "name": "C4",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "citroen.c4-picasso",
+     "name": "C4 Picasso",
+     "eeaYears": [
+      2010,
+      2019
+     ]
+    },
+    {
+     "modelId": "citroen.c5",
+     "name": "C5",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "citroen.c5-aircross",
+     "name": "C5 Aircross",
+     "eeaYears": [
+      2018,
+      2025
+     ]
+    },
+    {
+     "modelId": "citroen.c5-x",
+     "name": "C5 X",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    },
+    {
+     "modelId": "citroen.ds5",
+     "name": "DS5",
+     "eeaYears": [
+      2011,
+      2019
+     ]
+    },
+    {
+     "modelId": "citroen.e-c4",
+     "name": "e-C4",
+     "eeaYears": [
+      2020,
+      2025
+     ]
+    },
+    {
+     "modelId": "citroen.grand-c4-picasso",
+     "name": "Grand C4 Picasso",
+     "eeaYears": [
+      2010,
+      2016
+     ]
+    },
+    {
+     "modelId": "citroen.jumpy",
+     "name": "Jumpy",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "citroen.spacetourer",
+     "name": "SpaceTourer",
+     "eeaYears": [
+      2016,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "cupra",
+   "name": "Cupra",
+   "models": [
+    {
+     "modelId": "cupra.born",
+     "name": "Born",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    },
+    {
+     "modelId": "cupra.formentor",
+     "name": "Formentor",
+     "eeaYears": [
+      2020,
+      2025
+     ]
+    },
+    {
+     "modelId": "cupra.leon",
+     "name": "Leon",
+     "eeaYears": [
+      2020,
+      2025
+     ]
+    },
+    {
+     "modelId": "cupra.tavascan",
+     "name": "Tavascan",
+     "eeaYears": [
+      2024,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "dacia",
+   "name": "Dacia",
+   "models": [
+    {
+     "modelId": "dacia.duster",
+     "name": "Duster",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "dacia.jogger",
+     "name": "Jogger",
+     "eeaYears": [
+      2022,
+      2025
+     ]
+    },
+    {
+     "modelId": "dacia.lodgy",
+     "name": "Lodgy",
+     "eeaYears": [
+      2012,
+      2023
+     ]
+    },
+    {
+     "modelId": "dacia.logan",
+     "name": "Logan",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "dacia.sandero",
+     "name": "Sandero",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "dacia.spring",
+     "name": "Spring",
+     "eeaYears": [
+      2020,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "ds",
+   "name": "DS",
+   "models": [
+    {
+     "modelId": "ds.ds-4",
+     "name": "DS 4",
+     "eeaYears": [
+      2015,
+      2025
+     ]
+    },
+    {
+     "modelId": "ds.ds-7",
+     "name": "DS 7",
+     "eeaYears": [
+      2019,
+      2025
+     ]
+    },
+    {
+     "modelId": "ds.ds-9",
+     "name": "DS 9",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "fiat",
+   "name": "Fiat",
+   "models": [
+    {
+     "modelId": "fiat.500",
+     "name": "500",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "fiat.500l",
+     "name": "500L",
+     "eeaYears": [
+      2010,
+      2023
+     ]
+    },
+    {
+     "modelId": "fiat.500x",
+     "name": "500X",
+     "eeaYears": [
+      2014,
+      2025
+     ]
+    },
+    {
+     "modelId": "fiat.doblo",
+     "name": "Doblo",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "fiat.ducato",
+     "name": "Ducato",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "fiat.freemont",
+     "name": "Freemont",
+     "eeaYears": [
+      2011,
+      2016
+     ]
+    },
+    {
+     "modelId": "fiat.panda",
+     "name": "Panda",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "fiat.talento",
+     "name": "Talento",
+     "eeaYears": [
+      2016,
+      2021
+     ]
+    },
+    {
+     "modelId": "fiat.tipo",
+     "name": "Tipo",
+     "eeaYears": [
+      2015,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "ford",
+   "name": "Ford",
+   "models": [
+    {
+     "modelId": "ford.c-max",
+     "name": "C-Max",
+     "eeaYears": [
+      2010,
+      2020
+     ]
+    },
+    {
+     "modelId": "ford.focus",
+     "name": "Focus",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "ford.galaxy",
+     "name": "Galaxy",
+     "eeaYears": [
+      2010,
+      2024
+     ]
+    },
+    {
+     "modelId": "ford.kuga",
+     "name": "Kuga",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "ford.mondeo",
+     "name": "Mondeo",
+     "eeaYears": [
+      2010,
+      2023
+     ]
+    },
+    {
+     "modelId": "ford.mustang-mach-e",
+     "name": "Mustang Mach-E",
+     "eeaYears": [
+      2020,
+      2025
+     ]
+    },
+    {
+     "modelId": "ford.puma",
+     "name": "Puma",
+     "eeaYears": [
+      2019,
+      2025
+     ]
+    },
+    {
+     "modelId": "ford.s-max",
+     "name": "S-Max",
+     "eeaYears": [
+      2010,
+      2024
+     ]
+    },
+    {
+     "modelId": "ford.tourneo-connect",
+     "name": "Tourneo Connect",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "ford.tourneo-custom",
+     "name": "Tourneo Custom",
+     "eeaYears": [
+      2012,
+      2025
+     ]
+    },
+    {
+     "modelId": "ford.transit-custom",
+     "name": "Transit Custom",
+     "eeaYears": [
+      2012,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "geely",
+   "name": "Geely",
+   "models": [
+    {
+     "modelId": "geely.ex5",
+     "name": "EX5",
+     "eeaYears": [
+      2025,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "honda",
+   "name": "Honda",
+   "models": [
+    {
+     "modelId": "honda.civic",
+     "name": "Civic",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "honda.cr-v",
+     "name": "CR-V",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "honda.e-ny1",
+     "name": "e:Ny1",
+     "eeaYears": [
+      2023,
+      2025
+     ]
+    },
+    {
+     "modelId": "honda.hr-v",
+     "name": "HR-V",
+     "eeaYears": [
+      2015,
+      2025
+     ]
+    },
+    {
+     "modelId": "honda.insight",
+     "name": "Insight",
+     "eeaYears": [
+      2010,
+      2015
+     ]
+    },
+    {
+     "modelId": "honda.jazz",
+     "name": "Jazz",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "honda.zr-v",
+     "name": "ZR-V",
+     "eeaYears": [
+      2023,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "hyundai",
+   "name": "Hyundai",
+   "models": [
+    {
+     "modelId": "hyundai.h-1",
+     "name": "H-1",
+     "eeaYears": [
+      2010,
+      2020
+     ]
+    },
+    {
+     "modelId": "hyundai.i20",
+     "name": "i20",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "hyundai.i30",
+     "name": "i30",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "hyundai.i40",
+     "name": "i40",
+     "eeaYears": [
+      2011,
+      2020
+     ]
+    },
+    {
+     "modelId": "hyundai.ioniq",
+     "name": "IONIQ",
+     "eeaYears": [
+      2016,
+      2025
+     ]
+    },
+    {
+     "modelId": "hyundai.ioniq-5",
+     "name": "IONIQ 5",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    },
+    {
+     "modelId": "hyundai.ioniq-6",
+     "name": "IONIQ 6",
+     "eeaYears": [
+      2022,
+      2025
+     ]
+    },
+    {
+     "modelId": "hyundai.kona",
+     "name": "KONA",
+     "eeaYears": [
+      2017,
+      2025
+     ]
+    },
+    {
+     "modelId": "hyundai.santa-fe",
+     "name": "Santa Fe",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "hyundai.staria",
+     "name": "Staria",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    },
+    {
+     "modelId": "hyundai.tucson",
+     "name": "Tucson",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "jaguar",
+   "name": "Jaguar",
+   "models": [
+    {
+     "modelId": "jaguar.e-pace",
+     "name": "E-Pace",
+     "eeaYears": [
+      2017,
+      2025
+     ]
+    },
+    {
+     "modelId": "jaguar.f-pace",
+     "name": "F-Pace",
+     "eeaYears": [
+      2016,
+      2025
+     ]
+    },
+    {
+     "modelId": "jaguar.i-pace",
+     "name": "I-Pace",
+     "eeaYears": [
+      2018,
+      2025
+     ]
+    },
+    {
+     "modelId": "jaguar.xe",
+     "name": "XE",
+     "eeaYears": [
+      2015,
+      2025
+     ]
+    },
+    {
+     "modelId": "jaguar.xf",
+     "name": "XF",
+     "eeaYears": [
+      2010,
+      2024
+     ]
+    },
+    {
+     "modelId": "jaguar.xj",
+     "name": "XJ",
+     "eeaYears": [
+      2010,
+      2020
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "jeep",
+   "name": "Jeep",
+   "models": [
+    {
+     "modelId": "jeep.avenger",
+     "name": "Avenger",
+     "eeaYears": [
+      2023,
+      2025
+     ]
+    },
+    {
+     "modelId": "jeep.compass",
+     "name": "Compass",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "jeep.renegade",
+     "name": "Renegade",
+     "eeaYears": [
+      2014,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "kia",
+   "name": "Kia",
+   "models": [
+    {
+     "modelId": "kia.carens",
+     "name": "Carens",
+     "eeaYears": [
+      2010,
+      2019
+     ]
+    },
+    {
+     "modelId": "kia.ceed",
+     "name": "Ceed",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "kia.ev3",
+     "name": "EV3",
+     "eeaYears": [
+      2024,
+      2025
+     ]
+    },
+    {
+     "modelId": "kia.ev6",
+     "name": "EV6",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    },
+    {
+     "modelId": "kia.ev9",
+     "name": "EV9",
+     "eeaYears": [
+      2023,
+      2025
+     ]
+    },
+    {
+     "modelId": "kia.niro",
+     "name": "Niro",
+     "eeaYears": [
+      2016,
+      2025
+     ]
+    },
+    {
+     "modelId": "kia.optima",
+     "name": "Optima",
+     "eeaYears": [
+      2011,
+      2021
+     ]
+    },
+    {
+     "modelId": "kia.sorento",
+     "name": "Sorento",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "kia.soul",
+     "name": "Soul",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "kia.sportage",
+     "name": "Sportage",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "kia.stinger",
+     "name": "Stinger",
+     "eeaYears": [
+      2017,
+      2024
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "land-rover",
+   "name": "Land Rover",
+   "models": [
+    {
+     "modelId": "land-rover.defender",
+     "name": "Defender",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "land-rover.discovery",
+     "name": "Discovery",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "land-rover.range-rover",
+     "name": "Range Rover",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "land-rover.range-rover-evoque",
+     "name": "Range Rover Evoque",
+     "eeaYears": [
+      2011,
+      2025
+     ]
+    },
+    {
+     "modelId": "land-rover.range-rover-sport",
+     "name": "Range Rover Sport",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "land-rover.range-rover-velar",
+     "name": "Range Rover Velar",
+     "eeaYears": [
+      2017,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "lexus",
+   "name": "Lexus",
+   "models": [
+    {
+     "modelId": "lexus.ct",
+     "name": "CT",
+     "eeaYears": [
+      2018,
+      2019
+     ]
+    },
+    {
+     "modelId": "lexus.es",
+     "name": "ES",
+     "eeaYears": [
+      2018,
+      2025
+     ]
+    },
+    {
+     "modelId": "lexus.is",
+     "name": "IS",
+     "eeaYears": [
+      2010,
+      2013
+     ]
+    },
+    {
+     "modelId": "lexus.ls",
+     "name": "LS",
+     "eeaYears": [
+      2010,
+      2010
+     ]
+    },
+    {
+     "modelId": "lexus.nx",
+     "name": "NX",
+     "eeaYears": [
+      2018,
+      2025
+     ]
+    },
+    {
+     "modelId": "lexus.rx",
+     "name": "RX",
+     "eeaYears": [
+      2010,
+      2019
+     ]
+    },
+    {
+     "modelId": "lexus.rz",
+     "name": "RZ",
+     "eeaYears": [
+      2023,
+      2025
+     ]
+    },
+    {
+     "modelId": "lexus.ux",
+     "name": "UX",
+     "eeaYears": [
+      2019,
+      2019
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "lynk-co",
+   "name": "Lynk & Co",
+   "models": [
+    {
+     "modelId": "lynk-co.01",
+     "name": "01",
+     "eeaYears": [
+      2024,
+      2024
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "mazda",
+   "name": "Mazda",
+   "models": [
+    {
+     "modelId": "mazda.cx-3",
+     "name": "CX-3",
+     "eeaYears": [
+      2015,
+      2023
+     ]
+    },
+    {
+     "modelId": "mazda.cx-30",
+     "name": "CX-30",
+     "eeaYears": [
+      2019,
+      2025
+     ]
+    },
+    {
+     "modelId": "mazda.cx-5",
+     "name": "CX-5",
+     "eeaYears": [
+      2012,
+      2025
+     ]
+    },
+    {
+     "modelId": "mazda.cx-60",
+     "name": "CX-60",
+     "eeaYears": [
+      2022,
+      2025
+     ]
+    },
+    {
+     "modelId": "mazda.mazda3",
+     "name": "Mazda3",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "mazda.mazda6",
+     "name": "Mazda6",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "mazda.mx-30",
+     "name": "MX-30",
+     "eeaYears": [
+      2020,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "mercedes-benz",
+   "name": "Mercedes-Benz",
+   "models": [
+    {
+     "modelId": "mercedes-benz.a-klass",
+     "name": "A-Klass",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.b-klass",
+     "name": "B-Klass",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.c-klass",
+     "name": "C-Klass",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.citan",
+     "name": "Citan",
+     "eeaYears": [
+      2012,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.cla",
+     "name": "CLA",
+     "eeaYears": [
+      2013,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.cls",
+     "name": "CLS",
+     "eeaYears": [
+      2010,
+      2024
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.e-klass",
+     "name": "E-Klass",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.eqa",
+     "name": "EQA",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.eqb",
+     "name": "EQB",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.eqc",
+     "name": "EQC",
+     "eeaYears": [
+      2019,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.eqe",
+     "name": "EQE",
+     "eeaYears": [
+      2022,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.eqs",
+     "name": "EQS",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.eqv",
+     "name": "EQV",
+     "eeaYears": [
+      2020,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.gla",
+     "name": "GLA",
+     "eeaYears": [
+      2013,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.glb",
+     "name": "GLB",
+     "eeaYears": [
+      2019,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.glc",
+     "name": "GLC",
+     "eeaYears": [
+      2015,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.gle",
+     "name": "GLE",
+     "eeaYears": [
+      2015,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.gls",
+     "name": "GLS",
+     "eeaYears": [
+      2016,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.s-klass",
+     "name": "S-Klass",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.v-klass",
+     "name": "V-Klass",
+     "eeaYears": [
+      2014,
+      2025
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.viano",
+     "name": "Viano",
+     "eeaYears": [
+      2010,
+      2017
+     ]
+    },
+    {
+     "modelId": "mercedes-benz.vito",
+     "name": "Vito",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "mg",
+   "name": "MG",
+   "models": [
+    {
+     "modelId": "mg.ehs",
+     "name": "EHS",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    },
+    {
+     "modelId": "mg.hs",
+     "name": "HS",
+     "eeaYears": [
+      2020,
+      2025
+     ]
+    },
+    {
+     "modelId": "mg.marvel-r",
+     "name": "Marvel R",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    },
+    {
+     "modelId": "mg.mg4",
+     "name": "MG4",
+     "eeaYears": [
+      2022,
+      2025
+     ]
+    },
+    {
+     "modelId": "mg.mg5",
+     "name": "MG5",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    },
+    {
+     "modelId": "mg.zs",
+     "name": "ZS",
+     "eeaYears": [
+      2018,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "mini",
+   "name": "MINI",
+   "models": [
+    {
+     "modelId": "mini.cooper",
+     "name": "Cooper",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "mini.countryman",
+     "name": "Countryman",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "mitsubishi",
+   "name": "Mitsubishi",
+   "models": [
+    {
+     "modelId": "mitsubishi.asx",
+     "name": "ASX",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "mitsubishi.eclipse-cross",
+     "name": "Eclipse Cross",
+     "eeaYears": [
+      2017,
+      2025
+     ]
+    },
+    {
+     "modelId": "mitsubishi.outlander",
+     "name": "Outlander",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "mitsubishi.space-star",
+     "name": "Space Star",
+     "eeaYears": [
+      2013,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "nissan",
+   "name": "Nissan",
+   "models": [
+    {
+     "modelId": "nissan.ariya",
+     "name": "Ariya",
+     "eeaYears": [
+      2022,
+      2025
+     ]
+    },
+    {
+     "modelId": "nissan.e-nv200",
+     "name": "e-NV200",
+     "eeaYears": [
+      2014,
+      2023
+     ]
+    },
+    {
+     "modelId": "nissan.juke",
+     "name": "Juke",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "nissan.leaf",
+     "name": "Leaf",
+     "eeaYears": [
+      2011,
+      2025
+     ]
+    },
+    {
+     "modelId": "nissan.note",
+     "name": "Note",
+     "eeaYears": [
+      2010,
+      2019
+     ]
+    },
+    {
+     "modelId": "nissan.nv200",
+     "name": "NV200",
+     "eeaYears": [
+      2010,
+      2019
+     ]
+    },
+    {
+     "modelId": "nissan.primastar",
+     "name": "Primastar",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "nissan.qashqai",
+     "name": "Qashqai",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "nissan.x-trail",
+     "name": "X-Trail",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "opel",
+   "name": "Opel",
+   "models": [
+    {
+     "modelId": "opel.ampera",
+     "name": "Ampera",
+     "eeaYears": [
+      2011,
+      2021
+     ]
+    },
+    {
+     "modelId": "opel.astra",
+     "name": "Astra",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "opel.combo",
+     "name": "Combo",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "opel.corsa",
+     "name": "Corsa",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "opel.grandland",
+     "name": "Grandland",
+     "eeaYears": [
+      2017,
+      2025
+     ]
+    },
+    {
+     "modelId": "opel.insignia",
+     "name": "Insignia",
+     "eeaYears": [
+      2010,
+      2024
+     ]
+    },
+    {
+     "modelId": "opel.mokka",
+     "name": "Mokka",
+     "eeaYears": [
+      2012,
+      2025
+     ]
+    },
+    {
+     "modelId": "opel.vivaro",
+     "name": "Vivaro",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "opel.zafira",
+     "name": "Zafira",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "peugeot",
+   "name": "Peugeot",
+   "models": [
+    {
+     "modelId": "peugeot.2008",
+     "name": "2008",
+     "eeaYears": [
+      2013,
+      2025
+     ]
+    },
+    {
+     "modelId": "peugeot.208",
+     "name": "208",
+     "eeaYears": [
+      2012,
+      2025
+     ]
+    },
+    {
+     "modelId": "peugeot.3008",
+     "name": "3008",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "peugeot.308",
+     "name": "308",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "peugeot.408",
+     "name": "408",
+     "eeaYears": [
+      2022,
+      2025
+     ]
+    },
+    {
+     "modelId": "peugeot.5008",
+     "name": "5008",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "peugeot.508",
+     "name": "508",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "peugeot.e-2008",
+     "name": "e-2008",
+     "eeaYears": [
+      2025,
+      2025
+     ]
+    },
+    {
+     "modelId": "peugeot.e-208",
+     "name": "e-208",
+     "eeaYears": [
+      2024,
+      2025
+     ]
+    },
+    {
+     "modelId": "peugeot.expert",
+     "name": "Expert",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "peugeot.partner",
+     "name": "Partner",
+     "eeaYears": [
+      2010,
+      2021
+     ]
+    },
+    {
+     "modelId": "peugeot.rifter",
+     "name": "Rifter",
+     "eeaYears": [
+      2018,
+      2025
+     ]
+    },
+    {
+     "modelId": "peugeot.traveller",
+     "name": "Traveller",
+     "eeaYears": [
+      2018,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "polestar",
+   "name": "Polestar",
+   "models": [
+    {
+     "modelId": "polestar.2",
+     "name": "2",
+     "eeaYears": [
+      2020,
+      2025
+     ]
+    },
+    {
+     "modelId": "polestar.3",
+     "name": "3",
+     "eeaYears": [
+      2024,
+      2025
+     ]
+    },
+    {
+     "modelId": "polestar.4",
+     "name": "4",
+     "eeaYears": [
+      2024,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "renault",
+   "name": "Renault",
+   "models": [
+    {
+     "modelId": "renault.arkana",
+     "name": "Arkana",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    },
+    {
+     "modelId": "renault.austral",
+     "name": "Austral",
+     "eeaYears": [
+      2022,
+      2025
+     ]
+    },
+    {
+     "modelId": "renault.captur",
+     "name": "Captur",
+     "eeaYears": [
+      2013,
+      2025
+     ]
+    },
+    {
+     "modelId": "renault.clio",
+     "name": "Clio",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "renault.espace",
+     "name": "Espace",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "renault.fluence",
+     "name": "Fluence",
+     "eeaYears": [
+      2010,
+      2017
+     ]
+    },
+    {
+     "modelId": "renault.grand-scenic",
+     "name": "Grand Scenic",
+     "eeaYears": [
+      2010,
+      2023
+     ]
+    },
+    {
+     "modelId": "renault.kadjar",
+     "name": "Kadjar",
+     "eeaYears": [
+      2015,
+      2023
+     ]
+    },
+    {
+     "modelId": "renault.kangoo",
+     "name": "Kangoo",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "renault.koleos",
+     "name": "Koleos",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "renault.laguna",
+     "name": "Laguna",
+     "eeaYears": [
+      2010,
+      2017
+     ]
+    },
+    {
+     "modelId": "renault.latitude",
+     "name": "Latitude",
+     "eeaYears": [
+      2010,
+      2015
+     ]
+    },
+    {
+     "modelId": "renault.megane",
+     "name": "Megane",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "renault.scenic",
+     "name": "Scenic",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "renault.talisman",
+     "name": "Talisman",
+     "eeaYears": [
+      2015,
+      2024
+     ]
+    },
+    {
+     "modelId": "renault.trafic",
+     "name": "Trafic",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "renault.zoe",
+     "name": "Zoe",
+     "eeaYears": [
+      2012,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "seat",
+   "name": "SEAT",
+   "models": [
+    {
+     "modelId": "seat.alhambra",
+     "name": "Alhambra",
+     "eeaYears": [
+      2010,
+      2023
+     ]
+    },
+    {
+     "modelId": "seat.arona",
+     "name": "Arona",
+     "eeaYears": [
+      2017,
+      2025
+     ]
+    },
+    {
+     "modelId": "seat.ateca",
+     "name": "Ateca",
+     "eeaYears": [
+      2016,
+      2025
+     ]
+    },
+    {
+     "modelId": "seat.leon",
+     "name": "Leon",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "seat.tarraco",
+     "name": "Tarraco",
+     "eeaYears": [
+      2018,
+      2025
+     ]
+    },
+    {
+     "modelId": "seat.toledo",
+     "name": "Toledo",
+     "eeaYears": [
+      2010,
+      2020
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "skoda",
+   "name": "Škoda",
+   "models": [
+    {
+     "modelId": "skoda.enyaq",
+     "name": "Enyaq",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    },
+    {
+     "modelId": "skoda.fabia",
+     "name": "Fabia",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "skoda.kamiq",
+     "name": "Kamiq",
+     "eeaYears": [
+      2019,
+      2025
+     ]
+    },
+    {
+     "modelId": "skoda.karoq",
+     "name": "Karoq",
+     "eeaYears": [
+      2017,
+      2025
+     ]
+    },
+    {
+     "modelId": "skoda.kodiaq",
+     "name": "Kodiaq",
+     "eeaYears": [
+      2016,
+      2025
+     ]
+    },
+    {
+     "modelId": "skoda.octavia",
+     "name": "Octavia",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "skoda.rapid",
+     "name": "Rapid",
+     "eeaYears": [
+      2012,
+      2020
+     ]
+    },
+    {
+     "modelId": "skoda.roomster",
+     "name": "Roomster",
+     "eeaYears": [
+      2010,
+      2017
+     ]
+    },
+    {
+     "modelId": "skoda.scala",
+     "name": "Scala",
+     "eeaYears": [
+      2019,
+      2025
+     ]
+    },
+    {
+     "modelId": "skoda.superb",
+     "name": "Superb",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "skoda.yeti",
+     "name": "Yeti",
+     "eeaYears": [
+      2010,
+      2018
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "ssangyong",
+   "name": "SsangYong",
+   "models": [
+    {
+     "modelId": "ssangyong.korando",
+     "name": "Korando",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "ssangyong.rexton",
+     "name": "Rexton",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "ssangyong.tivoli",
+     "name": "Tivoli",
+     "eeaYears": [
+      2015,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "subaru",
+   "name": "Subaru",
+   "models": [
+    {
+     "modelId": "subaru.forester",
+     "name": "Forester",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "subaru.outback",
+     "name": "Outback",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "subaru.solterra",
+     "name": "Solterra",
+     "eeaYears": [
+      2022,
+      2025
+     ]
+    },
+    {
+     "modelId": "subaru.xv",
+     "name": "XV",
+     "eeaYears": [
+      2012,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "suzuki",
+   "name": "Suzuki",
+   "models": [
+    {
+     "modelId": "suzuki.across",
+     "name": "Across",
+     "eeaYears": [
+      2020,
+      2025
+     ]
+    },
+    {
+     "modelId": "suzuki.s-cross",
+     "name": "S-Cross",
+     "eeaYears": [
+      2017,
+      2025
+     ]
+    },
+    {
+     "modelId": "suzuki.swace",
+     "name": "Swace",
+     "eeaYears": [
+      2020,
+      2025
+     ]
+    },
+    {
+     "modelId": "suzuki.vitara",
+     "name": "Vitara",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "tesla",
+   "name": "Tesla",
+   "models": [
+    {
+     "modelId": "tesla.model-3",
+     "name": "Model 3",
+     "eeaYears": [
+      2019,
+      2025
+     ]
+    },
+    {
+     "modelId": "tesla.model-s",
+     "name": "Model S",
+     "eeaYears": [
+      2013,
+      2025
+     ]
+    },
+    {
+     "modelId": "tesla.model-x",
+     "name": "Model X",
+     "eeaYears": [
+      2016,
+      2025
+     ]
+    },
+    {
+     "modelId": "tesla.model-y",
+     "name": "Model Y",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "toyota",
+   "name": "Toyota",
+   "models": [
+    {
+     "modelId": "toyota.auris",
+     "name": "Auris",
+     "eeaYears": [
+      2010,
+      2020
+     ]
+    },
+    {
+     "modelId": "toyota.avensis",
+     "name": "Avensis",
+     "eeaYears": [
+      2010,
+      2019
+     ]
+    },
+    {
+     "modelId": "toyota.bz4x",
+     "name": "bZ4X",
+     "eeaYears": [
+      2022,
+      2025
+     ]
+    },
+    {
+     "modelId": "toyota.c-hr",
+     "name": "C-HR",
+     "eeaYears": [
+      2016,
+      2025
+     ]
+    },
+    {
+     "modelId": "toyota.camry",
+     "name": "Camry",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "toyota.corolla",
+     "name": "Corolla",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "toyota.corolla-cross",
+     "name": "Corolla Cross",
+     "eeaYears": [
+      2025,
+      2025
+     ]
+    },
+    {
+     "modelId": "toyota.highlander",
+     "name": "Highlander",
+     "eeaYears": [
+      2011,
+      2025
+     ]
+    },
+    {
+     "modelId": "toyota.mirai",
+     "name": "Mirai",
+     "eeaYears": [
+      2015,
+      2025
+     ]
+    },
+    {
+     "modelId": "toyota.prius",
+     "name": "Prius",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "toyota.prius-plus",
+     "name": "Prius+",
+     "eeaYears": [
+      2012,
+      2021
+     ]
+    },
+    {
+     "modelId": "toyota.proace",
+     "name": "Proace",
+     "eeaYears": [
+      2015,
+      2025
+     ]
+    },
+    {
+     "modelId": "toyota.proace-verso",
+     "name": "Proace Verso",
+     "eeaYears": [
+      2024,
+      2025
+     ]
+    },
+    {
+     "modelId": "toyota.rav4",
+     "name": "RAV4",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "toyota.yaris",
+     "name": "Yaris",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "toyota.yaris-cross",
+     "name": "Yaris Cross",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "volkswagen",
+   "name": "Volkswagen",
+   "models": [
+    {
+     "modelId": "volkswagen.arteon",
+     "name": "Arteon",
+     "eeaYears": [
+      2017,
+      2025
+     ]
+    },
+    {
+     "modelId": "volkswagen.caddy",
+     "name": "Caddy",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "volkswagen.caravelle",
+     "name": "Caravelle",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "volkswagen.golf",
+     "name": "Golf",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "volkswagen.id-buzz",
+     "name": "ID. Buzz",
+     "eeaYears": [
+      2022,
+      2025
+     ]
+    },
+    {
+     "modelId": "volkswagen.id-3",
+     "name": "ID.3",
+     "eeaYears": [
+      2020,
+      2025
+     ]
+    },
+    {
+     "modelId": "volkswagen.id-4",
+     "name": "ID.4",
+     "eeaYears": [
+      2020,
+      2025
+     ]
+    },
+    {
+     "modelId": "volkswagen.id-5",
+     "name": "ID.5",
+     "eeaYears": [
+      2022,
+      2025
+     ]
+    },
+    {
+     "modelId": "volkswagen.id-7",
+     "name": "ID.7",
+     "eeaYears": [
+      2023,
+      2025
+     ]
+    },
+    {
+     "modelId": "volkswagen.jetta",
+     "name": "Jetta",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "volkswagen.multivan",
+     "name": "Multivan",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "volkswagen.passat",
+     "name": "Passat",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "volkswagen.sharan",
+     "name": "Sharan",
+     "eeaYears": [
+      2010,
+      2023
+     ]
+    },
+    {
+     "modelId": "volkswagen.t-roc",
+     "name": "T-Roc",
+     "eeaYears": [
+      2017,
+      2025
+     ]
+    },
+    {
+     "modelId": "volkswagen.tiguan",
+     "name": "Tiguan",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "volkswagen.touareg",
+     "name": "Touareg",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "volkswagen.touran",
+     "name": "Touran",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "volkswagen.transporter",
+     "name": "Transporter",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "volvo",
+   "name": "Volvo",
+   "models": [
+    {
+     "modelId": "volvo.c40",
+     "name": "C40",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    },
+    {
+     "modelId": "volvo.ex30",
+     "name": "EX30",
+     "eeaYears": [
+      2023,
+      2025
+     ]
+    },
+    {
+     "modelId": "volvo.ex40",
+     "name": "EX40",
+     "eeaYears": [
+      2024,
+      2025
+     ]
+    },
+    {
+     "modelId": "volvo.ex90",
+     "name": "EX90",
+     "eeaYears": [
+      2024,
+      2025
+     ]
+    },
+    {
+     "modelId": "volvo.s60",
+     "name": "S60",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "volvo.s80",
+     "name": "S80",
+     "eeaYears": [
+      2010,
+      2017
+     ]
+    },
+    {
+     "modelId": "volvo.s90",
+     "name": "S90",
+     "eeaYears": [
+      2016,
+      2025
+     ]
+    },
+    {
+     "modelId": "volvo.v40",
+     "name": "V40",
+     "eeaYears": [
+      2012,
+      2021
+     ]
+    },
+    {
+     "modelId": "volvo.v60",
+     "name": "V60",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "volvo.v70",
+     "name": "V70",
+     "eeaYears": [
+      2010,
+      2017
+     ]
+    },
+    {
+     "modelId": "volvo.v90",
+     "name": "V90",
+     "eeaYears": [
+      2016,
+      2025
+     ]
+    },
+    {
+     "modelId": "volvo.xc40",
+     "name": "XC40",
+     "eeaYears": [
+      2017,
+      2025
+     ]
+    },
+    {
+     "modelId": "volvo.xc60",
+     "name": "XC60",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    },
+    {
+     "modelId": "volvo.xc70",
+     "name": "XC70",
+     "eeaYears": [
+      2010,
+      2018
+     ]
+    },
+    {
+     "modelId": "volvo.xc90",
+     "name": "XC90",
+     "eeaYears": [
+      2010,
+      2025
+     ]
+    }
+   ]
+  },
+  {
+   "makeId": "xpeng",
+   "name": "XPeng",
+   "models": [
+    {
+     "modelId": "xpeng.g6",
+     "name": "G6",
+     "eeaYears": [
+      2024,
+      2025
+     ]
+    },
+    {
+     "modelId": "xpeng.g9",
+     "name": "G9",
+     "eeaYears": [
+      2023,
+      2025
+     ]
+    },
+    {
+     "modelId": "xpeng.p7",
+     "name": "P7",
+     "eeaYears": [
+      2021,
+      2025
+     ]
+    }
+   ]
+  }
+ ]
+}

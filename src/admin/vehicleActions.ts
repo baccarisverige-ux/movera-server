@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { CAR_ID } from "../carCatalogue/routes.js";
+import { resolveCarNames } from "../carCatalogue/service.js";
 import type { Executor, Trx } from "../db/db.js";
 import type { Principal } from "../auth/guard.js";
 import { ApiError, badRequest, notFound } from "../http/errors.js";
@@ -23,6 +25,9 @@ const UpdateBody = z.object({
   expectedVersion: z.number().int().min(1),
   make: z.string().min(1).max(80).optional(),
   model: z.string().min(1).max(80).optional(),
+  // v0.18.178 (contract.json#carCatalogue.adminVehicle): the catalogue rows; null = typed.
+  makeId: CAR_ID.nullable().optional(),
+  modelId: CAR_ID.nullable().optional(),
   year: z.number().int().min(1950).max(2100).optional(),
   color: z.string().min(1).max(40).optional(),
   plate: z.string().min(1).max(20).optional(),
@@ -90,6 +95,7 @@ export async function adminUpdateVehicle(trx: Trx, who: Principal, vehicleId: st
   const changes = {
     ...(body.make !== undefined ? { make: body.make.trim() } : {}),
     ...(body.model !== undefined ? { model: body.model.trim() } : {}),
+    ...(await adminCarIds(trx, car, body)),
     ...(body.color !== undefined ? { color: body.color.trim() } : {}),
     ...(body.plate !== undefined ? { plate: body.plate.trim().toUpperCase() } : {}),
     ...(body.year !== undefined ? { year: body.year } : {}),
@@ -111,10 +117,26 @@ export async function adminUpdateVehicle(trx: Trx, who: Principal, vehicleId: st
       if (kept.length !== p.category_ids.length) await trx.updateTable("drivers").set({ category_ids: kept, version: p.version + 1, updated_at: now }).where("driver_id", "=", p.driver_id).execute();
     }
   }
-  const before = { make: car.make, model: car.model, year: car.year, color: car.color, plate: car.plate, seats: car.seats, fuel: car.fuel, categoryIds: car.category_ids };
+  const before = { make: car.make, model: car.model, makeId: car.make_id ?? null, modelId: car.model_id ?? null, year: car.year, color: car.color, plate: car.plate, seats: car.seats, fuel: car.fuel, categoryIds: car.category_ids };
   await audit(trx, { adminId: who.subjectId, action: "vehicle.update", targetType: "vehicle", targetId: vehicleId, zoneId: zone, detail: { before, changes: Object.keys(changes) }, at: now });
   const fresh = await trx.selectFrom("vehicles").selectAll().where("vehicle_id", "=", vehicleId).executeTakeFirstOrThrow();
   return vehicleFullView(trx, fresh as unknown as VehicleRow);
+}
+
+/**
+ * v0.18.178 (GM condition 6c): make typed by hand without makeId in the same call clears make_id AND model_id; model
+ * alone clears model_id. Ids sent are checked like the driver's (unknown_make / unknown_model) and set the names.
+ */
+async function adminCarIds(ex: Executor, car: Car, body: { make?: string; model?: string; makeId?: string | null; modelId?: string | null }) {
+  if (body.makeId !== undefined || body.modelId !== undefined) {
+    const makeId = body.makeId !== undefined ? body.makeId : car.make_id ?? null;
+    const modelId = body.modelId !== undefined ? body.modelId : body.makeId !== undefined && body.makeId !== car.make_id ? null : car.model_id ?? null;
+    const names = await resolveCarNames(ex, { make: body.make ?? car.make, model: body.model ?? car.model, makeId, modelId });
+    return { make: names.make, model: names.model, make_id: names.make_id, model_id: names.model_id };
+  }
+  if (body.make !== undefined && body.make.trim() !== car.make) return { make_id: null, model_id: null };
+  if (body.model !== undefined && body.model.trim() !== car.model) return { model_id: null };
+  return {};
 }
 
 const busy = (status: string) => status !== "offline";
