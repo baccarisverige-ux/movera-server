@@ -22268,21 +22268,31 @@ paths:
       summary: App diagnostic trace (bug log)
       description: 'v0.18.187 (contract.json#diagnosticTrace): POST /telemetry/traces (body TelemetryTrace) through the crash
         outbox (contract.json#crashCatcher.outbox): kept in the outbox file until the server answers 2xx or 4xx, sent again
-        later and at the next launch. Only stored with a rider or driver token; without one 202 and nothing stored. 202 with
-        an empty body. At most 1 trace per 60 s and 20 per hour per app install (a suspicious or error trace may skip the
-        60 s wait once); a trace body is at most maxBodyBytes (the oldest events are dropped to fit). The server stores at
-        most 30 traces per person per hour; over it 202 and nothing stored. No names, phone numbers, e-mails, free text (chat,
-        notes, addresses typed), coordinates or addresses ever enter a trace. Locations are not traced at all (only location
-        on/off and permission). Ids are hashed on the phone to h: + 8 hex characters (sha-256 of the id, first 8), so the
-        same trip lines up inside one trace but cannot be looked up. Network calls keep the method, the route template (every
-        id or number becomes :id, no query, no host), the status and the duration only, never bodies or headers. A value with
-        an @, a phone number (8-15 digits) or a decimal coordinate is dropped. The server runs the same allow-list again before
-        storing.'
+        later and at the next launch. Only stored with a rider, driver or admin token (v0.18.187 addition: app admin); without
+        one 202 and nothing stored. 202 with an empty body. At most 1 trace per 60 s and 20 per hour per app install (a suspicious
+        or error trace may skip the 60 s wait once); a trace body is at most maxBodyBytes (the oldest events are dropped to
+        fit). The server stores at most 30 traces per person per hour; over it 202 and nothing stored. No names, phone numbers,
+        e-mails, free text (chat, notes, addresses typed), coordinates or addresses ever enter a trace. Locations are not
+        traced at all (only location on/off and permission). Ids are hashed on the phone to h: + 8 hex characters (sha-256
+        of the id, first 8), so the same trip lines up inside one trace but cannot be looked up. Network calls keep the method,
+        the route template (every id or number becomes :id, no query, no host), the status and the duration only, never bodies
+        or headers. A value with an @, a phone number (8-15 digits) or a decimal coordinate is dropped. The server runs the
+        same allow-list again before storing. Owner 2026-11-29 (addition): the admin panel logs its own crashes and errors
+        the same way, app = admin. The panel keeps the same 300-event trace (screens as route templates, actions as the data-command
+        id of the button, network calls as method + route template + status + ms, never a body) and adds the area error: window_error
+        (window.onerror), unhandled_rejection (unhandledrejection), render_error (a React error boundary; the panel shows
+        a short ''Something went wrong'' with Reload), api_error (a failed admin API action: route template and status). Only
+        the error''s type name goes in the trace (never its message or stack, which can hold names or e-mails). It is sent
+        as kind trace, reason error, to POST /telemetry/traces with the admin''s token, kept in the browser''s storage until
+        sent; the trace switch (GET /telemetry/trace-switch) and the per-person switch work per admin user (actor admin).
+        The traces show in Crashes & errors › Bug traces (app Admin) and in the trace_summary line; the global switch covers
+        them too.'
       tags:
       - Telemetry
       x-actor:
       - rider
       - driver
+      - admin
       x-read-only: true
       parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -22320,15 +22330,16 @@ paths:
     get:
       operationId: getTraceSwitch
       summary: Is the bug log on for me
-      description: 'v0.18.187 (contract.json#diagnosticTrace): GET /telemetry/trace-switch (rider or driver token) answers
-        TraceSwitch {enabled, on, until, everyMinutes}. The apps read it at start, on resume and every 30 min. enabled false
-        (the global switch) = the app sends no trace at all and keeps recording only in memory; on = the per-person switch
-        is on until until.'
+      description: 'v0.18.187 (contract.json#diagnosticTrace): GET /telemetry/trace-switch (rider, driver or admin token)
+        answers TraceSwitch {enabled, on, until, everyMinutes}. The apps read it at start, on resume and every 30 min. enabled
+        false (the global switch) = the app sends no trace at all and keeps recording only in memory; on = the per-person
+        switch is on until until.'
       tags:
       - Telemetry
       x-actor:
       - rider
       - driver
+      - admin
       parameters:
       - $ref: '#/components/parameters/RequestId'
       - $ref: '#/components/parameters/ApiVersion'
@@ -22365,7 +22376,14 @@ paths:
         app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
         switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
         keepDays, everyMinutes, defaultHours. GET /admin/traces, GET /admin/traces/{traceId}, GET/PUT /admin/traces/settings,
-        GET/PUT/DELETE /admin/traces/switches/{actor}/{subjectId} (changes audited).'
+        GET/PUT/DELETE /admin/traces/switches/{actor}/{subjectId} (changes audited). Owner 2026-11-29 "add log for admin itself!
+        Make it clear separation for each app and admin panel": Crashes & errors has three top-level tabs, Rider app | Driver
+        app | Admin panel. Each tab has its own crash list (GET /admin/errors?app=), its own bug traces that are not crashes
+        (GET /admin/traces?app=&other=true: suspicious events, admin switch traces and, for the admin panel, its errors),
+        its own counts and its own switch (trace_settings apps.driver / apps.rider / apps.admin, default on) under the master
+        switch enabled. Each crash group row opens the bug-log timeline of the events before it (GET /admin/traces?errorId=:
+        an error trace is linked to the crash group the same device reported within 2 minutes). The trace_summary line carries
+        app = rider, driver or admin.'
       tags:
       - Admin · System
       x-actor:
@@ -22379,6 +22397,7 @@ paths:
           enum:
           - driver
           - rider
+          - admin
       - name: reason
         in: query
         required: false
@@ -22393,6 +22412,20 @@ paths:
         required: false
         schema:
           $ref: '#/components/schemas/Id'
+      - name: errorId
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Id'
+      - name: other
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - 'true'
+          - 'false'
+          description: true = only traces that are not app crashes.
       - name: cursor
         in: query
         required: false
@@ -22484,11 +22517,11 @@ paths:
       summary: Bug trace settings
       description: 'v0.18.187 (contract.json#diagnosticTrace): Table app_traces (migration 0147): id, app, actor, subject
         id, reason, app version, platform, event count, the scrubbed events, received at. trace_switches (actor, subject id,
-        until, set by). trace_settings (one row): enabled (default true), keepDays (1-30, default 30), everyMinutes (1-60,
-        default 10), defaultHours (1-168, default 24). The housekeeping job cleanup_app_traces deletes traces older than keepDays
-        and switches past until. One structured log line per stored trace: {msg: trace_summary, app, person (h: + 8 hex of
-        actor:subjectId), trigger (the reason), top (the first error or suspicious event as area.name, else the last event),
-        count}; no PII.'
+        until, set by). trace_settings (one row): enabled (the master switch, default true), apps { driver, rider, admin }
+        (one switch per app, default true), keepDays (1-30, default 30), everyMinutes (1-60, default 10), defaultHours (1-168,
+        default 24). The housekeeping job cleanup_app_traces deletes traces older than keepDays and switches past until. One
+        structured log line per stored trace: {msg: trace_summary, app, person (h: + 8 hex of actor:subjectId), trigger (the
+        reason), top (the first error or suspicious event as area.name, else the last event), count}; no PII.'
       tags:
       - Admin · System
       x-actor:
@@ -22525,11 +22558,11 @@ paths:
       summary: Change the bug trace settings (global switch, keep days, every minutes, default hours)
       description: 'v0.18.187 (contract.json#diagnosticTrace): Table app_traces (migration 0147): id, app, actor, subject
         id, reason, app version, platform, event count, the scrubbed events, received at. trace_switches (actor, subject id,
-        until, set by). trace_settings (one row): enabled (default true), keepDays (1-30, default 30), everyMinutes (1-60,
-        default 10), defaultHours (1-168, default 24). The housekeeping job cleanup_app_traces deletes traces older than keepDays
-        and switches past until. One structured log line per stored trace: {msg: trace_summary, app, person (h: + 8 hex of
-        actor:subjectId), trigger (the reason), top (the first error or suspicious event as area.name, else the last event),
-        count}; no PII.'
+        until, set by). trace_settings (one row): enabled (the master switch, default true), apps { driver, rider, admin }
+        (one switch per app, default true), keepDays (1-30, default 30), everyMinutes (1-60, default 10), defaultHours (1-168,
+        default 24). The housekeeping job cleanup_app_traces deletes traces older than keepDays and switches past until. One
+        structured log line per stored trace: {msg: trace_summary, app, person (h: + 8 hex of actor:subjectId), trigger (the
+        reason), top (the first error or suspicious event as area.name, else the last event), count}; no PII.'
       tags:
       - Admin · System
       x-actor:
@@ -22594,6 +22627,7 @@ paths:
           enum:
           - driver
           - rider
+          - admin
       - name: subjectId
         in: path
         required: true
@@ -22648,6 +22682,7 @@ paths:
           enum:
           - driver
           - rider
+          - admin
       - name: subjectId
         in: path
         required: true
@@ -22711,6 +22746,7 @@ paths:
           enum:
           - driver
           - rider
+          - admin
       - name: subjectId
         in: path
         required: true
@@ -45753,6 +45789,7 @@ components:
           - net
           - perm
           - trace
+          - error
         n:
           type: string
           pattern: ^[a-z][a-z0-9_]{0,39}$
@@ -45774,10 +45811,10 @@ components:
       type: object
       description: 'v0.18.187 (contract.json#diagnosticTrace): POST /telemetry/traces (body TelemetryTrace) through the crash
         outbox (contract.json#crashCatcher.outbox): kept in the outbox file until the server answers 2xx or 4xx, sent again
-        later and at the next launch. Only stored with a rider or driver token; without one 202 and nothing stored. 202 with
-        an empty body. At most 1 trace per 60 s and 20 per hour per app install (a suspicious or error trace may skip the
-        60 s wait once); a trace body is at most maxBodyBytes (the oldest events are dropped to fit). The server stores at
-        most 30 traces per person per hour; over it 202 and nothing stored.'
+        later and at the next launch. Only stored with a rider, driver or admin token (v0.18.187 addition: app admin); without
+        one 202 and nothing stored. 202 with an empty body. At most 1 trace per 60 s and 20 per hour per app install (a suspicious
+        or error trace may skip the 60 s wait once); a trace body is at most maxBodyBytes (the oldest events are dropped to
+        fit). The server stores at most 30 traces per person per hour; over it 202 and nothing stored.'
       required:
       - app
       - reason
@@ -45788,6 +45825,7 @@ components:
           enum:
           - driver
           - rider
+          - admin
         platform:
           type: string
           enum:
@@ -45814,10 +45852,10 @@ components:
       additionalProperties: false
     TraceSwitch:
       type: object
-      description: 'v0.18.187 (contract.json#diagnosticTrace): GET /telemetry/trace-switch (rider or driver token) answers
-        TraceSwitch {enabled, on, until, everyMinutes}. The apps read it at start, on resume and every 30 min. enabled false
-        (the global switch) = the app sends no trace at all and keeps recording only in memory; on = the per-person switch
-        is on until until.'
+      description: 'v0.18.187 (contract.json#diagnosticTrace): GET /telemetry/trace-switch (rider, driver or admin token)
+        answers TraceSwitch {enabled, on, until, everyMinutes}. The apps read it at start, on resume and every 30 min. enabled
+        false (the global switch) = the app sends no trace at all and keeps recording only in memory; on = the per-person
+        switch is on until until.'
       required:
       - enabled
       - 'on'
@@ -45863,11 +45901,13 @@ components:
           enum:
           - driver
           - rider
+          - admin
         actor:
           type: string
           enum:
           - driver
           - rider
+          - admin
         subjectId:
           $ref: '#/components/schemas/Id'
         person:
@@ -45890,6 +45930,9 @@ components:
           minimum: 0
         receivedAt:
           $ref: '#/components/schemas/Timestamp'
+        errorId:
+          type: string
+          description: The crash group this error trace belongs to.
       additionalProperties: false
     AdminTracePage:
       type: object
@@ -45935,19 +45978,39 @@ components:
       type: object
       description: 'v0.18.187 (contract.json#diagnosticTrace): Table app_traces (migration 0147): id, app, actor, subject
         id, reason, app version, platform, event count, the scrubbed events, received at. trace_switches (actor, subject id,
-        until, set by). trace_settings (one row): enabled (default true), keepDays (1-30, default 30), everyMinutes (1-60,
-        default 10), defaultHours (1-168, default 24). The housekeeping job cleanup_app_traces deletes traces older than keepDays
-        and switches past until. One structured log line per stored trace: {msg: trace_summary, app, person (h: + 8 hex of
-        actor:subjectId), trigger (the reason), top (the first error or suspicious event as area.name, else the last event),
-        count}; no PII.'
+        until, set by). trace_settings (one row): enabled (the master switch, default true), apps { driver, rider, admin }
+        (one switch per app, default true), keepDays (1-30, default 30), everyMinutes (1-60, default 10), defaultHours (1-168,
+        default 24). The housekeeping job cleanup_app_traces deletes traces older than keepDays and switches past until. One
+        structured log line per stored trace: {msg: trace_summary, app, person (h: + 8 hex of actor:subjectId), trigger (the
+        reason), top (the first error or suspicious event as area.name, else the last event), count}; no PII. Owner 2026-11-29
+        "add log for admin itself! Make it clear separation for each app and admin panel": Crashes & errors has three top-level
+        tabs, Rider app | Driver app | Admin panel. Each tab has its own crash list (GET /admin/errors?app=), its own bug
+        traces that are not crashes (GET /admin/traces?app=&other=true: suspicious events, admin switch traces and, for the
+        admin panel, its errors), its own counts and its own switch (trace_settings apps.driver / apps.rider / apps.admin,
+        default on) under the master switch enabled. Each crash group row opens the bug-log timeline of the events before
+        it (GET /admin/traces?errorId=: an error trace is linked to the crash group the same device reported within 2 minutes).
+        The trace_summary line carries app = rider, driver or admin.'
       required:
       - enabled
+      - apps
       - keepDays
       - everyMinutes
       - defaultHours
       properties:
         enabled:
           type: boolean
+          description: The master switch.
+        apps:
+          type: object
+          description: One switch per app (default on).
+          properties:
+            driver:
+              type: boolean
+            rider:
+              type: boolean
+            admin:
+              type: boolean
+          additionalProperties: false
         keepDays:
           type: integer
           minimum: 1
@@ -45965,14 +46028,25 @@ components:
       type: object
       description: 'v0.18.187 (contract.json#diagnosticTrace): Table app_traces (migration 0147): id, app, actor, subject
         id, reason, app version, platform, event count, the scrubbed events, received at. trace_switches (actor, subject id,
-        until, set by). trace_settings (one row): enabled (default true), keepDays (1-30, default 30), everyMinutes (1-60,
-        default 10), defaultHours (1-168, default 24). The housekeeping job cleanup_app_traces deletes traces older than keepDays
-        and switches past until. One structured log line per stored trace: {msg: trace_summary, app, person (h: + 8 hex of
-        actor:subjectId), trigger (the reason), top (the first error or suspicious event as area.name, else the last event),
-        count}; no PII.'
+        until, set by). trace_settings (one row): enabled (the master switch, default true), apps { driver, rider, admin }
+        (one switch per app, default true), keepDays (1-30, default 30), everyMinutes (1-60, default 10), defaultHours (1-168,
+        default 24). The housekeeping job cleanup_app_traces deletes traces older than keepDays and switches past until. One
+        structured log line per stored trace: {msg: trace_summary, app, person (h: + 8 hex of actor:subjectId), trigger (the
+        reason), top (the first error or suspicious event as area.name, else the last event), count}; no PII.'
       properties:
         enabled:
           type: boolean
+        apps:
+          type: object
+          description: One switch per app (default on).
+          properties:
+            driver:
+              type: boolean
+            rider:
+              type: boolean
+            admin:
+              type: boolean
+          additionalProperties: false
         keepDays:
           type: integer
           minimum: 1
@@ -46005,6 +46079,7 @@ components:
           enum:
           - driver
           - rider
+          - admin
         subjectId:
           $ref: '#/components/schemas/Id'
         'on':

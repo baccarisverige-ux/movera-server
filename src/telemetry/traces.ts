@@ -8,6 +8,7 @@ import type { Db, Executor } from "../db/db.js";
 import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
+import { deviceHash } from "./errors.js";
 
 /**
  * v0.18.187 (contract.json#diagnosticTrace; owner 2026-11-29 "Could u add log in different area all kind to find bugs?",
@@ -27,8 +28,11 @@ type TraceContract = {
 export const TRACE = (contract as unknown as { diagnosticTrace: TraceContract }).diagnosticTrace;
 /** Stored traces per person and hour (contract.json#diagnosticTrace.limits). */
 export const TRACES_PER_PERSON_PER_HOUR = 30;
-export const TRACE_DEFAULTS = { enabled: true, keepDays: 30, everyMinutes: 10, defaultHours: 24 } as const;
-export type TraceSettings = { enabled: boolean; keepDays: number; everyMinutes: number; defaultHours: number };
+export const TRACE_DEFAULTS = { enabled: true, apps: { driver: true, rider: true, admin: true }, keepDays: 30, everyMinutes: 10, defaultHours: 24 } as const;
+export type TraceApp = "driver" | "rider" | "admin";
+/** enabled = the master switch; apps = one switch per app (owner: "clear separation for each app and admin panel"). */
+export type TraceSettings = { enabled: boolean; apps: Record<TraceApp, boolean>; keepDays: number; everyMinutes: number; defaultHours: number };
+export const traceOnFor = (s: TraceSettings, app: TraceApp) => s.enabled && s.apps[app];
 
 const FIELD_KEYS = new Set([
   "source", "route", "method", "status", "ms", "file", "caller", "state", "kind", "sound", "by", "reasonCode", "category", "count",
@@ -113,8 +117,8 @@ export function topEvent(events: { a: string; n: string }[]): string | null {
 
 export async function readTraceSettings(ex: Executor): Promise<TraceSettings> {
   const row = await ex.selectFrom("trace_settings").selectAll().where("id", "=", 1).executeTakeFirst();
-  if (row === undefined) return { ...TRACE_DEFAULTS };
-  return { enabled: row.enabled, keepDays: row.keep_days, everyMinutes: row.every_minutes, defaultHours: row.default_hours };
+  if (row === undefined) return { ...TRACE_DEFAULTS, apps: { ...TRACE_DEFAULTS.apps } };
+  return { enabled: row.enabled, apps: { driver: row.driver_on, rider: row.rider_on, admin: row.admin_on }, keepDays: row.keep_days, everyMinutes: row.every_minutes, defaultHours: row.default_hours };
 }
 
 /** Housekeeping (cleanup_app_traces): traces older than keepDays (at most 30) and switches past until. */
@@ -128,7 +132,7 @@ export async function purgeOldTraces(ex: Executor, now: Date, limit: number): Pr
 }
 
 const TraceBody = z.object({
-  app: z.enum(["driver", "rider"]),
+  app: z.enum(["driver", "rider", "admin"]),
   platform: z.enum(["android", "ios", "web"]).optional(),
   appVersion: z.string().max(40).optional(),
   reason: z.enum(["error", "suspicious", "switch"]),
@@ -136,7 +140,10 @@ const TraceBody = z.object({
   events: z.array(z.unknown()).max(TRACE.bufferSize),
 });
 const ListQuery = z.object({
-  app: z.enum(["driver", "rider"]).optional(),
+  app: z.enum(["driver", "rider", "admin"]).optional(),
+  // The crash group's timeline (Crashes & errors row) and the "not crashes" tab (suspicious, switch, admin panel).
+  errorId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+  other: z.enum(["true", "false"]).optional(),
   reason: z.enum(["error", "suspicious", "switch"]).optional(),
   subjectId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
   cursor: z.string().max(512).optional(),
@@ -145,6 +152,7 @@ const ListQuery = z.object({
 const SettingsBody = z
   .object({
     enabled: z.boolean().optional(),
+    apps: z.object({ driver: z.boolean().optional(), rider: z.boolean().optional(), admin: z.boolean().optional() }).strict().optional(),
     keepDays: z.number().int().min(1).max(30).optional(),
     everyMinutes: z.number().int().min(1).max(60).optional(),
     defaultHours: z.number().int().min(1).max(168).optional(),
@@ -156,7 +164,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 type Row = {
   trace_id: string; app: string; actor: string; subject_id: string; reason: string; detail: string | null; platform: string | null;
-  app_version: string | null; event_count: number; received_at: Date;
+  app_version: string | null; event_count: number; received_at: Date; error_id: string | null;
 };
 const summary = (r: Row) => ({
   traceId: r.trace_id,
@@ -169,6 +177,7 @@ const summary = (r: Row) => ({
   ...(r.platform !== null ? { platform: r.platform } : {}),
   ...(r.app_version !== null ? { appVersion: r.app_version } : {}),
   eventCount: r.event_count,
+  ...(r.error_id !== null ? { errorId: r.error_id } : {}),
   receivedAt: new Date(r.received_at).toISOString(),
 });
 
@@ -181,9 +190,9 @@ export async function traceRoutes(app: FastifyInstance, deps: TraceDeps): Promis
   const caller = async (request: FastifyRequest): Promise<Principal | null> => {
     if (request.headers.authorization === undefined) return null;
     try {
-      return await authenticate(request, guard, ["rider", "driver"]);
+      return await authenticate(request, guard, ["rider", "driver", "admin"]);
     } catch (error) {
-      // An admin token is the wrong app (403); a stale rider/driver token loses the trace quietly (202).
+      // A stale token loses the trace quietly (202); the owner's addition: the admin panel sends its own (app admin).
       if (error instanceof ApiError && error.code === "forbidden") throw error;
       return null;
     }
@@ -195,10 +204,11 @@ export async function traceRoutes(app: FastifyInstance, deps: TraceDeps): Promis
     if (size > TRACE.maxBodyBytes) throw badRequest(`The body is larger than ${TRACE.maxBodyBytes} bytes.`, "payload_too_large");
     const body = parseBody(TraceBody, request.body);
     // Only a signed-in rider or driver is stored (the trace is about one person); else 202 and nothing kept.
-    if (who === null || (who.actor !== "driver" && who.actor !== "rider")) return reply.status(202).send();
+    if (who === null || (who.actor !== "driver" && who.actor !== "rider" && who.actor !== "admin")) return reply.status(202).send();
+    const actor = who.actor as "driver" | "rider" | "admin";
     const at = now();
     const settings = await readTraceSettings(deps.db);
-    if (!settings.enabled) return reply.status(202).send();
+    if (!traceOnFor(settings, actor)) return reply.status(202).send();
     const key = `${who.actor}:${who.subjectId}`;
     const w = perPerson.get(key);
     if (w === undefined || at.getTime() - w.start >= 3_600_000) {
@@ -207,11 +217,24 @@ export async function traceRoutes(app: FastifyInstance, deps: TraceDeps): Promis
     } else if (++w.n > TRACES_PER_PERSON_PER_HOUR) return reply.status(202).send();
     const events = scrubTraceEvents(body.events);
     const detail = body.detail !== undefined && !badValue(body.detail) ? body.detail : null;
+    // An error trace is linked to the crash group the same device reported in the last 2 minutes (the row's timeline).
+    const group =
+      body.reason === "error"
+        ? await deps.db
+            .selectFrom("error_group_devices")
+            .select("error_id")
+            .where("device", "=", deviceHash(key))
+            .where("last_seen", ">=", new Date(at.getTime() - 120_000))
+            .orderBy("last_seen", "desc")
+            .limit(1)
+            .executeTakeFirst()
+        : undefined;
     await deps.db
       .insertInto("app_traces")
       .values({
-        app: body.app,
-        actor: who.actor,
+        app: actor,
+        actor,
+        error_id: group?.error_id ?? null,
         subject_id: who.subjectId,
         reason: body.reason,
         detail,
@@ -224,23 +247,24 @@ export async function traceRoutes(app: FastifyInstance, deps: TraceDeps): Promis
       .execute();
     // Owner 2026-11-29: ONE short structured line per received trace, read by a daily check from the Render logs. No PII.
     request.log.info(
-      { msg: "trace_summary", app: body.app, person: shortHash(key), trigger: body.reason, top: detail ?? topEvent(events), count: events.length },
+      { msg: "trace_summary", app: actor, person: shortHash(key), trigger: body.reason, top: detail ?? topEvent(events), count: events.length },
       "trace_summary",
     );
     return reply.status(202).send();
   });
 
   app.get(`${API_PREFIX}/telemetry/trace-switch`, async (request) => {
-    const who = await authenticate(request, guard, ["rider", "driver"]);
+    const who = await authenticate(request, guard, ["rider", "driver", "admin"]);
     const settings = await readTraceSettings(deps.db);
     const row = await deps.db
       .selectFrom("trace_switches")
       .select("until")
-      .where("actor", "=", who.actor as "driver" | "rider")
+      .where("actor", "=", who.actor as "driver" | "rider" | "admin")
       .where("subject_id", "=", who.subjectId)
       .executeTakeFirst();
-    const on = settings.enabled && row !== undefined && new Date(row.until) > now();
-    return { enabled: settings.enabled, on, until: on ? new Date(row!.until).toISOString() : null, everyMinutes: settings.everyMinutes };
+    const enabled = traceOnFor(settings, who.actor as TraceApp);
+    const on = enabled && row !== undefined && new Date(row.until) > now();
+    return { enabled, on, until: on ? new Date(row!.until).toISOString() : null, everyMinutes: settings.everyMinutes };
   });
 
   app.get(`${API_PREFIX}/admin/traces`, async (request) => {
@@ -248,13 +272,15 @@ export async function traceRoutes(app: FastifyInstance, deps: TraceDeps): Promis
     const q = parseBody(ListQuery, request.query);
     let query = deps.db
       .selectFrom("app_traces")
-      .select(["trace_id", "app", "actor", "subject_id", "reason", "detail", "platform", "app_version", "event_count", "received_at"])
+      .select(["trace_id", "app", "actor", "subject_id", "reason", "detail", "platform", "app_version", "event_count", "received_at", "error_id"])
       .orderBy("received_at", "desc")
       .orderBy("trace_id", "desc")
       .limit(q.limit + 1);
     if (q.app) query = query.where("app", "=", q.app);
     if (q.reason) query = query.where("reason", "=", q.reason);
     if (q.subjectId) query = query.where("subject_id", "=", q.subjectId);
+    if (q.errorId) query = query.where("error_id", "=", q.errorId);
+    if (q.other === "true") query = query.where((eb) => eb.or([eb("reason", "!=", "error"), eb("app", "=", "admin")]));
     if (q.cursor) {
       const [time, id] = Buffer.from(q.cursor, "base64url").toString("utf8").split("|");
       if (time === undefined || id === undefined || Number.isNaN(Date.parse(time)) || !UUID.test(id)) throw badRequest("Not a valid cursor.", "invalid_cursor");
@@ -277,11 +303,11 @@ export async function traceRoutes(app: FastifyInstance, deps: TraceDeps): Promis
     const body = parseBody(SettingsBody, request.body);
     return deps.db.transaction().execute(async (trx) => {
       const before = await readTraceSettings(trx);
-      const next = { ...before, ...body };
+      const next: TraceSettings = { ...before, ...body, apps: { ...before.apps, ...(body.apps ?? {}) } };
       await trx
         .insertInto("trace_settings")
-        .values({ id: 1, enabled: next.enabled, keep_days: next.keepDays, every_minutes: next.everyMinutes, default_hours: next.defaultHours, updated_at: now() })
-        .onConflict((oc) => oc.column("id").doUpdateSet({ enabled: next.enabled, keep_days: next.keepDays, every_minutes: next.everyMinutes, default_hours: next.defaultHours, updated_at: now() }))
+        .values({ id: 1, enabled: next.enabled, driver_on: next.apps.driver, rider_on: next.apps.rider, admin_on: next.apps.admin, keep_days: next.keepDays, every_minutes: next.everyMinutes, default_hours: next.defaultHours, updated_at: now() })
+        .onConflict((oc) => oc.column("id").doUpdateSet({ enabled: next.enabled, driver_on: next.apps.driver, rider_on: next.apps.rider, admin_on: next.apps.admin, keep_days: next.keepDays, every_minutes: next.everyMinutes, default_hours: next.defaultHours, updated_at: now() }))
         .execute();
       await audit(trx, { adminId: who.subjectId, action: "trace_settings.update", targetType: "trace_settings", targetId: "1", detail: { before, after: next }, at: now() });
       return next;
@@ -300,10 +326,10 @@ export async function traceRoutes(app: FastifyInstance, deps: TraceDeps): Promis
 
   const person = (request: FastifyRequest) => {
     const { actor, subjectId } = request.params as { actor: string; subjectId: string };
-    if ((actor !== "driver" && actor !== "rider") || !ID.test(subjectId)) throw badRequest("Not a valid person.", "invalid_id");
-    return { actor: actor as "driver" | "rider", subjectId };
+    if ((actor !== "driver" && actor !== "rider" && actor !== "admin") || !ID.test(subjectId)) throw badRequest("Not a valid person.", "invalid_id");
+    return { actor: actor as "driver" | "rider" | "admin", subjectId };
   };
-  const switchOf = async (ex: Executor, actor: "driver" | "rider", subjectId: string) => {
+  const switchOf = async (ex: Executor, actor: "driver" | "rider" | "admin", subjectId: string) => {
     const row = await ex.selectFrom("trace_switches").select("until").where("actor", "=", actor).where("subject_id", "=", subjectId).executeTakeFirst();
     const on = row !== undefined && new Date(row.until) > now();
     return { actor, subjectId, on, until: on ? new Date(row!.until).toISOString() : null };

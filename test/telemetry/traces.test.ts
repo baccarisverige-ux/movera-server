@@ -100,7 +100,6 @@ describe("POST /telemetry/traces", () => {
     expect((await send(null, { app: "rider", reason: "error", events: [ev("app", "start")] })).statusCode).toBe(202);
     expect((await database.db.selectFrom("app_traces").select("trace_id").execute()).length).toBe(before);
     expect((await send(await person("rider", "rdr_bad"), { app: "rider", reason: "panic", events: [] })).statusCode).toBe(400);
-    expect((await send(superAdmin.headers, { app: "rider", reason: "error", events: [] })).statusCode).toBe(403);
   });
 
   it("stores at most 30 per person and hour", async () => {
@@ -128,12 +127,53 @@ describe("switches and settings", () => {
   it("the global switch off: the app hears enabled false and nothing is stored", async () => {
     const put = (payload: unknown) => app.inject({ method: "PUT", url: "/api/v1/admin/traces/settings", headers: { ...superAdmin.headers, "content-type": "application/json" }, payload: payload as never });
     expect((await put({ keepDays: 31 })).statusCode).toBe(400);
-    expect((await put({ enabled: false, everyMinutes: 5 })).json()).toEqual({ enabled: false, keepDays: 30, everyMinutes: 5, defaultHours: 24 });
+    expect((await put({ enabled: false, everyMinutes: 5 })).json()).toEqual({ enabled: false, apps: { driver: true, rider: true, admin: true }, keepDays: 30, everyMinutes: 5, defaultHours: 24 });
     const driver = await person("driver", "drv_off");
     expect((await app.inject({ method: "GET", url: "/api/v1/telemetry/trace-switch", headers: driver })).json()).toMatchObject({ enabled: false, on: false, everyMinutes: 5 });
     expect((await send(driver, { app: "driver", reason: "error", events: [ev("app", "start")] })).statusCode).toBe(202);
     expect(await database.db.selectFrom("app_traces").select("trace_id").where("subject_id", "=", "drv_off").execute()).toHaveLength(0);
     await put({ enabled: true, everyMinutes: 10 });
+  });
+});
+
+describe("clear separation: rider, driver, admin panel (owner 2026-11-29)", () => {
+  const put = (payload: unknown) => app.inject({ method: "PUT", url: "/api/v1/admin/traces/settings", headers: { ...superAdmin.headers, "content-type": "application/json" }, payload: payload as never });
+
+  it("the admin panel sends its own trace (app admin, actor admin) with its admin token; the summary line says admin", async () => {
+    lines.length = 0;
+    const res = await send(superAdmin.headers, { app: "admin", reason: "error", detail: "render_error", events: [ev("screen", "shown", { route: "/errors" }), ev("error", "render_error", { type: "TypeError" }), ev("net", "error", { method: "PUT", route: "/api/v1/admin/traces/settings", status: 500, ms: 30 })] });
+    expect(res.statusCode).toBe(202);
+    const page = (await app.inject({ method: "GET", url: "/api/v1/admin/traces?app=admin", headers: superAdmin.headers })).json();
+    expect(page.items).toHaveLength(1);
+    expect(page.items[0]).toMatchObject({ app: "admin", actor: "admin", reason: "error", detail: "render_error", eventCount: 3 });
+    expect(lines.find((l) => l["msg"] === "trace_summary")).toMatchObject({ app: "admin", trigger: "error", top: "render_error", count: 3 });
+    // The admin panel's errors are in its "not crashes" list; the driver's suspicious one in the driver's.
+    expect((await app.inject({ method: "GET", url: "/api/v1/admin/traces?app=admin&other=true", headers: superAdmin.headers })).json().items).toHaveLength(1);
+    expect((await app.inject({ method: "GET", url: "/api/v1/admin/traces?app=driver&other=true", headers: superAdmin.headers })).json().items.map((i: { reason: string }) => i.reason)).toEqual(["suspicious"]);
+  });
+
+  it("one switch per app: admin off stores no admin trace, the admin hears enabled false, the driver still sends", async () => {
+    expect((await put({ apps: { admin: false } })).json().apps).toEqual({ driver: true, rider: true, admin: false });
+    expect((await app.inject({ method: "GET", url: "/api/v1/telemetry/trace-switch", headers: superAdmin.headers })).json().enabled).toBe(false);
+    const before = (await database.db.selectFrom("app_traces").select("trace_id").where("app", "=", "admin").execute()).length;
+    await send(superAdmin.headers, { app: "admin", reason: "error", events: [ev("app", "start")] });
+    expect((await database.db.selectFrom("app_traces").select("trace_id").where("app", "=", "admin").execute()).length).toBe(before);
+    const driver = await person("driver", "drv_sep");
+    expect((await app.inject({ method: "GET", url: "/api/v1/telemetry/trace-switch", headers: driver })).json().enabled).toBe(true);
+    expect((await send(driver, { app: "driver", reason: "error", events: [ev("app", "start")] })).statusCode).toBe(202);
+    expect(await database.db.selectFrom("app_traces").select("trace_id").where("subject_id", "=", "drv_sep").execute()).toHaveLength(1);
+    await put({ apps: { admin: true } });
+  });
+
+  it("a crash row opens its timeline: the error trace is linked to the crash group of the same device", async () => {
+    const rider = await person("rider", "rdr_crash");
+    const crash = await app.inject({ method: "POST", url: "/api/v1/telemetry/crashes", headers: { "content-type": "application/json", ...rider }, payload: { error: "trace link sample", app: "rider", platform: "ios", kind: "dart_error" } });
+    expect(crash.statusCode).toBe(202);
+    await send(rider, { app: "rider", reason: "error", events: [ev("ride", "cancel", { result: "failed", status: 409 })] });
+    const group = ((await app.inject({ method: "GET", url: "/api/v1/admin/errors?app=rider", headers: superAdmin.headers })).json().items as { id: string; message: string }[]).find((g) => g.message === "trace link sample")!;
+    const linked = (await app.inject({ method: "GET", url: `/api/v1/admin/traces?errorId=${group.id}`, headers: superAdmin.headers })).json().items;
+    expect(linked).toHaveLength(1);
+    expect(linked[0]).toMatchObject({ subjectId: "rdr_crash", errorId: group.id });
   });
 });
 
