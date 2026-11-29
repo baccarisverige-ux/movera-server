@@ -1,4 +1,5 @@
 import { sessionsRevoked } from "./sessionCache.js";
+import { revokeBiometricOfSession } from "./biometric.js";
 import type { EmailSender } from "../email/resend.js";
 import { emailTakenByOther } from "./emailTaken.js";
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
@@ -807,6 +808,8 @@ export async function signOut(db: Db, sessionId: string, now: Date = new Date(),
     // S4c fix 3: refused at once on every copy (session check cache), also when it was ended before.
     await sessionsRevoked(trx, [sessionId]);
     await trx.deleteFrom("push_devices").where("session_id", "=", sessionId).execute();
+    // v0.18.189 (contract.json#biometricSignIn.revokedWhen): the phone's biometric sign-in ends with its own sign-out.
+    await revokeBiometricOfSession(trx, sessionId, now);
   });
 }
 

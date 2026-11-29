@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.185",
+  "version": "0.18.189",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -4240,7 +4240,11 @@
     },
     "driverProfileOn": true,
     "driverReviewsOn": false,
-    "crashReportsOn": true
+    "crashReportsOn": true,
+    "biometricSignIn": {
+      "enabled": true,
+      "maxAgeDays": null
+    }
   },
   "realtime": {
     "envelope": [
@@ -12394,5 +12398,166 @@
     "driver": "Driver app: the Home Idag sheet \"Kontantresor\" switch is gone; no cash offer is hidden on the phone (DriverOfferPreferences.acceptsCash stays, always true, and no filter reads it). Ride preferences shows a full-width locked row above the ride-type grid with the existing text \"Kontantresor\" (cashRides), a checked box and a lock, not tappable, not counted in \"{n} av {m} aktiva\". No new text (owner \"Write nothing\").",
     "admin": "Admin: not affected; no setting (owner: always on). The owes-limit pages are unchanged.",
     "rider": "Rider app: not affected; pay in car is shown as before."
+  },
+  "biometricSignIn": {
+    "since": "0.18.189",
+    "note": "v0.18.189 (biometric sign-in for existing accounts; owner 2026-11-29 \"Could we add Face ID connection when driver and rider have already account ?\", \"Build now\", \"SMS only the first time to sign in. After Face ID is registered, no SMS is needed again. Otherwise (without Face ID) it asks for SMS again.\", mockups v5 + flow video OK \"Yes, build\"; Rules plan/PLAN-biometric-signin.md; Rule 0; X-Api-Version stays `0.5`; additive, optional; server migration 0148): after an SMS sign-in the rider and driver apps may keep a device-bound biometric token in the phone's Keychain / Keystore behind Face ID, Touch ID or Android biometrics. On the next app open, or when the session has ended by itself, the phone's own scan starts at once and the token buys a new session with POST /auth/biometric/refresh: no SMS. Nothing biometric ever leaves the phone; the server keeps only a hash of a random token.",
+    "routes": {
+      "enroll": "POST /auth/biometric/enroll",
+      "refresh": "POST /auth/biometric/refresh",
+      "revoke": "POST /auth/biometric/revoke",
+      "listRider": "GET /admin/riders/{riderId}/biometric-devices",
+      "listDriver": "GET /admin/drivers/{driverId}/biometric-devices",
+      "revokeRider": "POST /admin/riders/{riderId}/biometric-devices/revoke",
+      "revokeDriver": "POST /admin/drivers/{driverId}/biometric-devices/revoke"
+    },
+    "deviceIdPattern": "^[A-Za-z0-9_-]{16,64}$",
+    "token": "The biometric token is `bt_` + 32 random bytes (base64url). The server keeps only its SHA-256. One active token per app, person and deviceId: a new enrol on the same deviceId replaces the old one. It is single use: every POST /auth/biometric/refresh answers a new one.",
+    "lostAnswerSeconds": 60,
+    "lostAnswer": "The previous token is accepted again only within lostAnswerSeconds of its rotation and only while its replacement was never used (the answer was lost on the way). Any other reuse revokes the device: 401 unauthenticated, reason biometric_token_reused.",
+    "enroll": "Bearer of the person's own active session (rider or driver). Body { deviceId, platform ios | android, kind face | fingerprint | iris | unknown }. 201 { deviceId, biometricToken, createdAt }. 403 forbidden reason biometric_disabled when the person's country has it off. The device is tied to this session: lastSmsAt is the SMS sign-in that started the chain of sessions on this phone.",
+    "refresh": "No bearer. Body { deviceId, biometricToken }. 200 AuthTokens + biometricToken: a NEW session (the same as an SMS sign-in, including the driver's one-phone rule) and the next biometric token. The account checks of POST /auth/otp/verify run first: a closed account, a blocked or suspended rider is refused the same way; a suspended driver signs in and sees his Suspended screen, as with SMS. Refused with 401 unauthenticated and a reason: biometric_unknown (no such token), biometric_revoked (revoked, or the session it last opened was ended by a sign-out, an admin, a new phone for a driver, a phone or e-mail change or a reused refresh token; an expired session is fine), biometric_expired (the country's maxAgeDays since lastSmsAt passed), biometric_disabled (the country has it off), biometric_token_reused (see lostAnswer). On any of these the app deletes its token and asks for SMS.",
+    "revoke": "Bearer (an ended session is fine). Body { deviceId }. 204, also when nothing was active. The app calls it when the person turns the switch off.",
+    "revokedWhen": [
+      "the person turns \"Logga in med Face ID\" off (POST /auth/biometric/revoke)",
+      "the person signs out (POST /auth/sign-out revokes the device whose last session it is)",
+      "an admin revokes one or all devices, or signs the person out (adminSessions)",
+      "the session it last opened is ended by anything but its own expiry (a new phone for a driver, a phone or e-mail change, a reused refresh token)",
+      "a reused biometric token (biometric_token_reused)",
+      "the account is closed (account deletion)"
+    ],
+    "smsAskedWhen": "SMS is asked ONLY when: Face ID is not set up or is turned off; the scan fails or is cancelled and the person taps Logga in med SMS; the phone's biometrics changed or were removed (the key is invalidated); the person signed out; the server refused the token (any reason above); it is a new phone; or the country's maxAgeDays is set and passed. With Face ID on there is no periodic SMS check (owner 2026-11-29).",
+    "setting": "CountryRules.biometricSignIn { enabled, maxAgeDays } on the country standard only (400 biometric_sign_in_country_only elsewhere). enabled: default true. maxAgeDays: null = no limit (default, owner \"no SMS needed again\"), else 1-365 days since the last SMS sign-in on that phone. The person's country is his phone number's country (as SMS sign-in). A switch-off holds at once: enrol and refresh read the live setting.",
+    "maxAgeDaysRange": [
+      1,
+      365
+    ],
+    "admin": "Rider and driver pages, Account security: \"Biometriska enheter\" lists the active devices (platform, kind, created, last used, last SMS) with Återkalla per row and Återkalla alla, each with a required reason (audited, never shown to the person). Same permissions and zone scope as adminSessions. Settings › Country › Sign-in: Biometrisk inloggning on/off and Max tid utan SMS (dagar), empty = no limit.",
+    "permissions": {
+      "listRider": "riders.read",
+      "listDriver": "drivers.read",
+      "revokeRider": "riders.block",
+      "revokeDriver": "drivers.activate",
+      "note": "Existing permissions, as adminSessions."
+    },
+    "adminList": "Active devices only, newest first, at most 20: { deviceId, platform, kind, createdAt, lastUsedAt, lastSmsAt }. Never the token, the IP or any place.",
+    "adminRevoke": "{ deviceId, reason } or { all: true, reason }; exactly one of deviceId / all (400 device_or_all); reason 1-500 characters after trimming (400 reason_required). 200 { revoked, items }. Unknown device: revoked 0. Audited (biometric.revoke).",
+    "apps": {
+      "offer": "After a successful SMS sign-in (not after a biometric one), when the phone has biometrics enrolled, the platform is iOS or Android and Face ID is not already on for this person on this phone: the opt-in sheet. Ja: the phone's own scan once, then POST /auth/biometric/enroll and the token is saved behind biometrics. Inte nu: never asked on app start; asked again only on a later SMS sign-in, at most offersMax times in all per phone (counted on the phone). The settings switch can always turn it on.",
+      "offersMax": 2,
+      "open": "On app open with no live session, or when POST /auth/refresh answers 401 session_expired, and a biometric token is stored: the unlock screen (background only) and the phone's scan start at once with no tap. Success: POST /auth/biometric/refresh, straight in. Failure or cancel: the fallback screen with Försök igen and Logga in med SMS.",
+      "storage": "iOS: a Keychain item with access control biometryCurrentSet, this device only, never synced or in backups (a new face or finger invalidates it). Android: a Keystore key that needs strong biometrics for every use and is invalidated by a new enrolment. A changed or invalidated key: the token is deleted and the person signs in by SMS (text changedBody).",
+      "switch": "Settings › Säkerhet (rider) / Konto › Säkerhet (driver): \"Logga in med Face ID\". On: the scan, then enrol. Off: POST /auth/biometric/revoke and the token is deleted.",
+      "web": "The web apps never show any of this."
+    },
+    "methodNames": {
+      "faceId": {
+        "sv": "Face ID",
+        "fr": "Face ID",
+        "en": "Face ID"
+      },
+      "touchId": {
+        "sv": "Touch ID",
+        "fr": "Touch ID",
+        "en": "Touch ID"
+      },
+      "fingerprint": {
+        "sv": "fingeravtryck",
+        "fr": "empreinte digitale",
+        "en": "fingerprint"
+      },
+      "faceUnlock": {
+        "sv": "ansiktsupplåsning",
+        "fr": "reconnaissance faciale",
+        "en": "face unlock"
+      },
+      "biometrics": {
+        "sv": "biometri",
+        "fr": "biométrie",
+        "en": "biometrics"
+      }
+    },
+    "texts": {
+      "optInTitle": {
+        "sv": "Använd {method} nästa gång?",
+        "fr": "Utiliser {method} la prochaine fois ?",
+        "en": "Use {method} next time?"
+      },
+      "optInBody": {
+        "sv": "Logga in utan SMS-kod.",
+        "fr": "Connectez-vous sans code SMS.",
+        "en": "Sign in without an SMS code."
+      },
+      "yes": {
+        "sv": "Ja",
+        "fr": "Oui",
+        "en": "Yes"
+      },
+      "notNow": {
+        "sv": "Inte nu",
+        "fr": "Pas maintenant",
+        "en": "Not now"
+      },
+      "unlockTitle": {
+        "sv": "Lås upp Movera",
+        "fr": "Déverrouiller Movera",
+        "en": "Unlock Movera"
+      },
+      "unlockBody": {
+        "sv": "Logga in med {method}.",
+        "fr": "Connectez-vous avec {method}.",
+        "en": "Sign in with {method}."
+      },
+      "useSms": {
+        "sv": "Logga in med SMS",
+        "fr": "Se connecter par SMS",
+        "en": "Sign in with SMS"
+      },
+      "failTitle": {
+        "sv": "{method} kändes inte igen",
+        "fr": "{method} non reconnu",
+        "en": "{method} not recognised"
+      },
+      "failBody": {
+        "sv": "Försök igen eller använd SMS.",
+        "fr": "Réessayez ou utilisez le SMS.",
+        "en": "Try again or use SMS."
+      },
+      "retry": {
+        "sv": "Försök igen",
+        "fr": "Réessayer",
+        "en": "Try again"
+      },
+      "changedBody": {
+        "sv": "{method} har ändrats på telefonen. Logga in med SMS en gång för att slå på det igen.",
+        "fr": "{method} a changé sur ce téléphone. Connectez-vous une fois par SMS pour le réactiver.",
+        "en": "{method} changed on this phone. Sign in with SMS once to turn it on again."
+      },
+      "revokedBody": {
+        "sv": "Inloggning med {method} är avstängd för det här kontot. Logga in med SMS.",
+        "fr": "La connexion avec {method} est désactivée pour ce compte. Connectez-vous par SMS.",
+        "en": "{method} sign-in is turned off for this account. Sign in with SMS."
+      },
+      "settingRow": {
+        "sv": "Logga in med {method}",
+        "fr": "Se connecter avec {method}",
+        "en": "Sign in with {method}"
+      },
+      "systemReason": {
+        "sv": "Logga in på Movera",
+        "fr": "Se connecter à Movera",
+        "en": "Sign in to Movera"
+      }
+    },
+    "iosUsage": {
+      "rider": "Movera uses Face ID so you can sign in without an SMS code. Your face never leaves your phone. Face ID can also be used to confirm a payment.",
+      "driver": "Movera Driver uses Face ID so you can sign in without an SMS code. Your face never leaves your phone. Face ID can also be used to confirm a payment."
+    },
+    "privacy": "Nothing biometric leaves the phone: the phone's system compares the face or finger and only unlocks the token. The server stores the token's SHA-256, the deviceId (a random id the app made), the platform and the kind, and the times. No IP, no place, no picture.",
+    "toConfirm": [
+      "An SMS sign-in on another phone keeps the old phone's Face ID for a rider (listed in admin; the person can turn it off there or on the old phone). A driver is signed in on one phone only (v0.18.14), so his old phone's Face ID ends with it.",
+      "The iOS Face ID text keeps the payment sentence.",
+      "No shared-phone warning on the opt-in sheet (biometryCurrentSet already invalidates the token when a face or finger is added)."
+    ]
   }
 }

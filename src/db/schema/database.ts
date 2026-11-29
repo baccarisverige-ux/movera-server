@@ -12,6 +12,7 @@ import type { ZonesTable, SurgeSamplesTable, QuotesTable, SurgeSchedulesTable, S
 import type { SearchesTable, OffersTable, OfferEventsTable, DispatchControlsTable, DispatchEventsTable, DispatchPresetsTable, DriverGroupsTable, RadarZonesTable, RadarZoneRulesTable, RadarZoneSendsTable, AreaEventsTable, ReservationPolicyTable, AirportQueueAreasTable, AirportQueueEntriesTable } from "./dispatch.js";
 import type { AreasTable, AreaSeedRunsTable } from "./areas.js";
 import type { CarCatalogueSeedRunsTable, CarMakesTable, CarModelsTable } from "./carCatalogue.js";
+import type { BiometricDevicesTable } from "./biometric.js";
 import type { BonusCampaignsTable, BonusProgressTable, BonusTripsCountedTable, BonusRiderDaysTable } from "./bonuses.js";
 import type { RiderFeesTable, EarningsEntriesTable, PayoutsTable, WalletEntriesTable, RefundsTable } from "./payments.js";
 import type { SupportTicketsTable, SupportSettingsTable, AdminAlertBookTable, AdminAlertRecordsTable, AdminAlertQuietTable, AdminIncidentSettingsTable, ReviewRulesTable, ReviewPeopleTable, TicketMessagesTable, IncidentsTable, IncidentEventsTable } from "./support.js";
@@ -36,6 +37,7 @@ export interface Database {
   areas: AreasTable;
   area_seed_runs: AreaSeedRunsTable;
   car_makes: CarMakesTable;
+  biometric_devices: BiometricDevicesTable;
   car_models: CarModelsTable;
   car_catalogue_seed_runs: CarCatalogueSeedRunsTable;
   trip_events: TripEventsTable;

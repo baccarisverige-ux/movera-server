@@ -22,6 +22,9 @@ export const SHARED_ROWS: Record<string, Row> = {
   "POST /auth/sign-out": { scope: "self", last: true, signOut: true },
   "POST /push/devices": { scope: "self" },
   "POST /push/devices/unregister": { scope: "self" },
+  // v0.18.189 (contract.json#biometricSignIn): the caller's own phone (rider or driver; no admin).
+  "POST /auth/biometric/enroll": { scope: "self" },
+  "POST /auth/biometric/revoke": { scope: "self" },
   "GET /trips/:tripId": { scope: "trip", admin: "trips.read" },
   "POST /trips/:tripId/cancel": { scope: "trip" },
   "GET /trips/:tripId/events": { scope: "trip", admin: "trips.read" },

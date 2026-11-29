@@ -7,6 +7,7 @@ import { authenticate, authenticateAdmin } from "./guard.js";
 import { unlockSignIn, refreshTokens, requestOtp, signInWithProvider, signOut, verifyOtp, type AuthDeps } from "./service.js";
 import { startEmailChange, startPhoneChange, verifyEmailChange, verifyPhoneChange } from "./accountChange.js";
 import { joinWaitlist, listTestAccounts, listWaitlist } from "./waitlist.js";
+import { DEVICE_ID, enrollBiometric, refreshWithBiometric, revokeOwnBiometric } from "./biometric.js";
 
 /** contract §8: /auth/otp/request, /auth/otp/verify, /auth/provider, /auth/refresh, /auth/sign-out, /push/devices(/unregister). */
 
@@ -35,6 +36,11 @@ const PushDeviceBody = z.object({
   locale: Language.optional(),
 });
 const PushUnregisterBody = z.object({ token: z.string().min(1).max(4096) });
+// v0.18.189 (contract.json#biometricSignIn).
+const DeviceId = z.string().regex(DEVICE_ID);
+const BiometricEnrollBody = z.object({ deviceId: DeviceId, platform: z.enum(["ios", "android"]), kind: z.enum(["face", "fingerprint", "iris", "unknown"]) }).strict();
+const BiometricRefreshBody = z.object({ deviceId: DeviceId, biometricToken: z.string().min(1).max(128) }).strict();
+const BiometricRevokeBody = z.object({ deviceId: DeviceId }).strict();
 
 export async function authRoutes(app: FastifyInstance, deps: AuthDeps): Promise<void> {
   const client = (request: { ip: string; headers: Record<string, unknown> }) => ({
@@ -82,6 +88,26 @@ export async function authRoutes(app: FastifyInstance, deps: AuthDeps): Promise<
   app.post(`${API_PREFIX}/auth/refresh`, async (request) => {
     const body = parseBody(RefreshBody, request.body);
     return refreshTokens(deps, body.refreshToken);
+  });
+
+  // v0.18.189 (contract.json#biometricSignIn; owner 2026-11-29 "SMS only the first time to sign in"): Face ID / Touch ID /
+  // Android biometrics. Refresh has no bearer (the phone has no live session then); enrol and revoke need the person's own.
+  app.post(`${API_PREFIX}/auth/biometric/refresh`, async (request) => {
+    const body = parseBody(BiometricRefreshBody, request.body);
+    return refreshWithBiometric(deps, body, client(request));
+  });
+  app.post(`${API_PREFIX}/auth/biometric/enroll`, async (request, reply) => {
+    const who = await authenticate(request, guard, ["rider", "driver"]);
+    const body = parseBody(BiometricEnrollBody, request.body);
+    const now = deps.clock?.() ?? new Date();
+    const made = await deps.db.transaction().execute((trx) => enrollBiometric(trx, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId, sessionId: who.sessionId }, body, now));
+    return reply.status(201).send(made);
+  });
+  app.post(`${API_PREFIX}/auth/biometric/revoke`, async (request, reply) => {
+    const who = await authenticate(request, guard, ["rider", "driver"], { allowEndedSession: true });
+    const body = parseBody(BiometricRevokeBody, request.body);
+    await deps.db.transaction().execute((trx) => revokeOwnBiometric(trx, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId }, body.deviceId, deps.clock?.() ?? new Date()));
+    return reply.status(204).send();
   });
 
   // v0.18.14 (owner 2026-11-02): phone and e-mail change by code, for riders and drivers.

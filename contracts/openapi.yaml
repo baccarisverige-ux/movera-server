@@ -1,11 +1,11 @@
-# Movera API v0.18.185 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.189 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.185
+  version: 0.18.189
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.185 in this folder; this file must agree with them.
+    v0.18.189 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.185
+  version: 0.18.189
   source: contract.json
 paths:
   /auth/otp/request:
@@ -516,7 +516,8 @@ paths:
         and a live trip queued after the current one do not count) answers 409 conflict, reason sign_out_on_trip, with message
         texts.finishTripFirst in the driver''s language. The session, the push devices and the trip stay as they are. The
         rider app is not refused. A session already ended is still 204 (signing out twice is fine); an expired access token
-        of an active session is checked like any other.'
+        of an active session is checked like any other. v0.18.189 (contract.json#biometricSignIn): also revokes the biometric
+        device whose last session this is.'
       tags:
       - Auth
       x-actor:
@@ -22262,6 +22263,343 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /auth/biometric/refresh:
+    post:
+      operationId: biometricRefresh
+      summary: Sign in again with the phone's biometric token (no SMS)
+      description: 'v0.18.189 (contract.json#biometricSignIn): No bearer. Body { deviceId, biometricToken }. 200 AuthTokens
+        + biometricToken: a NEW session (the same as an SMS sign-in, including the driver''s one-phone rule) and the next
+        biometric token. The account checks of POST /auth/otp/verify run first: a closed account, a blocked or suspended rider
+        is refused the same way; a suspended driver signs in and sees his Suspended screen, as with SMS. Refused with 401
+        unauthenticated and a reason: biometric_unknown (no such token), biometric_revoked (revoked, or the session it last
+        opened was ended by a sign-out, an admin, a new phone for a driver, a phone or e-mail change or a reused refresh token;
+        an expired session is fine), biometric_expired (the country''s maxAgeDays since lastSmsAt passed), biometric_disabled
+        (the country has it off), biometric_token_reused (see lostAnswer). On any of these the app deletes its token and asks
+        for SMS. The previous token is accepted again only within lostAnswerSeconds of its rotation and only while its replacement
+        was never used (the answer was lost on the way). Any other reuse revokes the device: 401 unauthenticated, reason biometric_token_reused.
+        SMS is asked ONLY when: Face ID is not set up or is turned off; the scan fails or is cancelled and the person taps
+        Logga in med SMS; the phone''s biometrics changed or were removed (the key is invalidated); the person signed out;
+        the server refused the token (any reason above); it is a new phone; or the country''s maxAgeDays is set and passed.
+        With Face ID on there is no periodic SMS check (owner 2026-11-29).'
+      tags:
+      - Auth
+      x-actor:
+      - rider
+      - driver
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BiometricRefreshRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BiometricSignInTokens'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      security: []
+  /auth/biometric/enroll:
+    post:
+      operationId: biometricEnroll
+      summary: Turn biometric sign-in on for this phone
+      description: 'v0.18.189 (contract.json#biometricSignIn): Bearer of the person''s own active session (rider or driver).
+        Body { deviceId, platform ios | android, kind face | fingerprint | iris | unknown }. 201 { deviceId, biometricToken,
+        createdAt }. 403 forbidden reason biometric_disabled when the person''s country has it off. The device is tied to
+        this session: lastSmsAt is the SMS sign-in that started the chain of sessions on this phone. After a successful SMS
+        sign-in (not after a biometric one), when the phone has biometrics enrolled, the platform is iOS or Android and Face
+        ID is not already on for this person on this phone: the opt-in sheet. Ja: the phone''s own scan once, then POST /auth/biometric/enroll
+        and the token is saved behind biometrics. Inte nu: never asked on app start; asked again only on a later SMS sign-in,
+        at most offersMax times in all per phone (counted on the phone). The settings switch can always turn it on.'
+      tags:
+      - Auth
+      x-actor:
+      - rider
+      - driver
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BiometricEnrollRequest'
+      responses:
+        '201':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BiometricEnrollment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /auth/biometric/revoke:
+    post:
+      operationId: biometricRevoke
+      summary: Turn biometric sign-in off for this phone
+      description: 'v0.18.189 (contract.json#biometricSignIn): Bearer (an ended session is fine). Body { deviceId }. 204,
+        also when nothing was active. The app calls it when the person turns the switch off.'
+      tags:
+      - Auth
+      x-actor:
+      - rider
+      - driver
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BiometricRevokeRequest'
+      responses:
+        '204':
+          description: No content
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/riders/{riderId}/biometric-devices:
+    get:
+      operationId: adminListRiderBiometricDevices
+      summary: A rider's biometric sign-in devices
+      description: 'v0.18.189 (contract.json#biometricSignIn): Rider and driver pages, Account security: "Biometriska enheter"
+        lists the active devices (platform, kind, created, last used, last SMS) with Återkalla per row and Återkalla alla,
+        each with a required reason (audited, never shown to the person). Same permissions and zone scope as adminSessions.
+        Settings › Country › Sign-in: Biometrisk inloggning on/off and Max tid utan SMS (dagar), empty = no limit. Zone-scoped
+        like the other admin people routes: a driver outside every zone of the admin, or a rider who never rode in the admin''s
+        zones, is 403 forbidden, reason zone_out_of_scope (all-zones admins see everyone). Unknown person: 404 rider_not_found
+        / driver_not_found.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.read
+      parameters:
+      - $ref: '#/components/parameters/RiderId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminBiometricDeviceList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/riders/{riderId}/biometric-devices/revoke:
+    post:
+      operationId: adminRevokeRiderBiometricDevices
+      summary: Revoke one or all of a rider's biometric devices (reason, audited)
+      description: 'v0.18.189 (contract.json#biometricSignIn): { deviceId, reason } or { all: true, reason }; exactly one
+        of deviceId / all (400 device_or_all); reason 1-500 characters after trimming (400 reason_required). 200 { revoked,
+        items }. Unknown device: revoked 0. Audited (biometric.revoke). Zone-scoped like the other admin people routes: a
+        driver outside every zone of the admin, or a rider who never rode in the admin''s zones, is 403 forbidden, reason
+        zone_out_of_scope (all-zones admins see everyone). Unknown person: 404 rider_not_found / driver_not_found.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.block
+      parameters:
+      - $ref: '#/components/parameters/RiderId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBiometricRevokeCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminBiometricRevokeResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/drivers/{driverId}/biometric-devices:
+    get:
+      operationId: adminListDriverBiometricDevices
+      summary: A driver's biometric sign-in devices
+      description: 'v0.18.189 (contract.json#biometricSignIn): Rider and driver pages, Account security: "Biometriska enheter"
+        lists the active devices (platform, kind, created, last used, last SMS) with Återkalla per row and Återkalla alla,
+        each with a required reason (audited, never shown to the person). Same permissions and zone scope as adminSessions.
+        Settings › Country › Sign-in: Biometrisk inloggning on/off and Max tid utan SMS (dagar), empty = no limit. Zone-scoped
+        like the other admin people routes: a driver outside every zone of the admin, or a rider who never rode in the admin''s
+        zones, is 403 forbidden, reason zone_out_of_scope (all-zones admins see everyone). Unknown person: 404 rider_not_found
+        / driver_not_found.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: drivers.read
+      parameters:
+      - $ref: '#/components/parameters/DriverId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminBiometricDeviceList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/drivers/{driverId}/biometric-devices/revoke:
+    post:
+      operationId: adminRevokeDriverBiometricDevices
+      summary: Revoke one or all of a driver's biometric devices (reason, audited)
+      description: 'v0.18.189 (contract.json#biometricSignIn): { deviceId, reason } or { all: true, reason }; exactly one
+        of deviceId / all (400 device_or_all); reason 1-500 characters after trimming (400 reason_required). 200 { revoked,
+        items }. Unknown device: revoked 0. Audited (biometric.revoke). Zone-scoped like the other admin people routes: a
+        driver outside every zone of the admin, or a rider who never rode in the admin''s zones, is 403 forbidden, reason
+        zone_out_of_scope (all-zones admins see everyone). Unknown person: 404 rider_not_found / driver_not_found.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: drivers.activate
+      parameters:
+      - $ref: '#/components/parameters/DriverId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBiometricRevokeCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminBiometricRevokeResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -28471,6 +28809,27 @@ components:
                 took it, no other company is asked. A company in the order without keys is skipped; when no company of the
                 order has keys, a company that has keys sends it (an order never leaves a country without codes). When none
                 took it: 503 sms_not_sent as before.'
+          additionalProperties: false
+        biometricSignIn:
+          type: object
+          description: 'v0.18.189 (contract.json#biometricSignIn): CountryRules.biometricSignIn { enabled, maxAgeDays } on
+            the country standard only (400 biometric_sign_in_country_only elsewhere). enabled: default true. maxAgeDays: null
+            = no limit (default, owner "no SMS needed again"), else 1-365 days since the last SMS sign-in on that phone. The
+            person''s country is his phone number''s country (as SMS sign-in). A switch-off holds at once: enrol and refresh
+            read the live setting.'
+          properties:
+            enabled:
+              type: boolean
+              description: Biometric sign-in for this country's numbers.
+              default: true
+            maxAgeDays:
+              oneOf:
+              - type: integer
+                minimum: 1
+                maximum: 365
+              - type: 'null'
+              description: 'null = no limit (default): days since the last SMS sign-in on the phone.'
+              default: null
           additionalProperties: false
       x-server-only: true
     FeeRule:
@@ -45232,3 +45591,221 @@ components:
         hidden:
           type: boolean
       additionalProperties: false
+    BiometricEnrollRequest:
+      type: object
+      description: 'v0.18.189 (contract.json#biometricSignIn): Bearer of the person''s own active session (rider or driver).
+        Body { deviceId, platform ios | android, kind face | fingerprint | iris | unknown }. 201 { deviceId, biometricToken,
+        createdAt }. 403 forbidden reason biometric_disabled when the person''s country has it off. The device is tied to
+        this session: lastSmsAt is the SMS sign-in that started the chain of sessions on this phone.'
+      required:
+      - deviceId
+      - platform
+      - kind
+      properties:
+        deviceId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{16,64}$
+          description: A random id the app made once for this install (^[A-Za-z0-9_-]{16,64}$).
+        platform:
+          type: string
+          enum:
+          - ios
+          - android
+        kind:
+          type: string
+          enum:
+          - face
+          - fingerprint
+          - iris
+          - unknown
+      additionalProperties: false
+    BiometricEnrollment:
+      type: object
+      description: 'v0.18.189 (contract.json#biometricSignIn): Keep biometricToken behind biometrics only. iOS: a Keychain
+        item with access control biometryCurrentSet, this device only, never synced or in backups (a new face or finger invalidates
+        it). Android: a Keystore key that needs strong biometrics for every use and is invalidated by a new enrolment. A changed
+        or invalidated key: the token is deleted and the person signs in by SMS (text changedBody).'
+      required:
+      - deviceId
+      - biometricToken
+      - createdAt
+      properties:
+        deviceId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{16,64}$
+          description: A random id the app made once for this install (^[A-Za-z0-9_-]{16,64}$).
+        biometricToken:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 'Opaque; single use. The biometric token is `bt_` + 32 random bytes (base64url). The server keeps only
+            its SHA-256. One active token per app, person and deviceId: a new enrol on the same deviceId replaces the old
+            one. It is single use: every POST /auth/biometric/refresh answers a new one.'
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    BiometricRefreshRequest:
+      type: object
+      description: 'v0.18.189 (contract.json#biometricSignIn): No bearer. Body { deviceId, biometricToken }. 200 AuthTokens
+        + biometricToken: a NEW session (the same as an SMS sign-in, including the driver''s one-phone rule) and the next
+        biometric token. The account checks of POST /auth/otp/verify run first: a closed account, a blocked or suspended rider
+        is refused the same way; a suspended driver signs in and sees his Suspended screen, as with SMS. Refused with 401
+        unauthenticated and a reason: biometric_unknown (no such token), biometric_revoked (revoked, or the session it last
+        opened was ended by a sign-out, an admin, a new phone for a driver, a phone or e-mail change or a reused refresh token;
+        an expired session is fine), biometric_expired (the country''s maxAgeDays since lastSmsAt passed), biometric_disabled
+        (the country has it off), biometric_token_reused (see lostAnswer). On any of these the app deletes its token and asks
+        for SMS.'
+      required:
+      - deviceId
+      - biometricToken
+      properties:
+        deviceId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{16,64}$
+          description: A random id the app made once for this install (^[A-Za-z0-9_-]{16,64}$).
+        biometricToken:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 'Opaque; single use. The biometric token is `bt_` + 32 random bytes (base64url). The server keeps only
+            its SHA-256. One active token per app, person and deviceId: a new enrol on the same deviceId replaces the old
+            one. It is single use: every POST /auth/biometric/refresh answers a new one.'
+      additionalProperties: false
+    BiometricSignInTokens:
+      type: object
+      description: 'v0.18.189 (contract.json#biometricSignIn): A new session, as after an SMS sign-in, and the next biometric
+        token.'
+      required:
+      - accessToken
+      - refreshToken
+      - biometricToken
+      properties:
+        accessToken:
+          type: string
+          minLength: 1
+          description: JWT bearer token.
+        refreshToken:
+          type: string
+          minLength: 1
+          description: Opaque, rotated on every refresh.
+        expiresIn:
+          type: integer
+          minimum: 1
+          description: Access token lifetime, seconds.
+          default: 900
+        actor:
+          type: string
+          enum:
+          - rider
+          - driver
+        isNewRider:
+          type: boolean
+          description: 'First sign-in: the app asks for the name.'
+        isNewDriver:
+          type: boolean
+          description: 'First sign-in: the app starts onboarding.'
+        biometricToken:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 'The next biometric token; the one sent is now used. The previous token is accepted again only within
+            lostAnswerSeconds of its rotation and only while its replacement was never used (the answer was lost on the way).
+            Any other reuse revokes the device: 401 unauthenticated, reason biometric_token_reused.'
+    BiometricRevokeRequest:
+      type: object
+      description: 'v0.18.189 (contract.json#biometricSignIn): Bearer (an ended session is fine). Body { deviceId }. 204,
+        also when nothing was active. The app calls it when the person turns the switch off.'
+      required:
+      - deviceId
+      properties:
+        deviceId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{16,64}$
+          description: A random id the app made once for this install (^[A-Za-z0-9_-]{16,64}$).
+      additionalProperties: false
+    AdminBiometricDevice:
+      type: object
+      description: 'v0.18.189 (contract.json#biometricSignIn): Active devices only, newest first, at most 20: { deviceId,
+        platform, kind, createdAt, lastUsedAt, lastSmsAt }. Never the token, the IP or any place.'
+      required:
+      - deviceId
+      - platform
+      - kind
+      - createdAt
+      - lastUsedAt
+      - lastSmsAt
+      properties:
+        deviceId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{16,64}$
+          description: A random id the app made once for this install (^[A-Za-z0-9_-]{16,64}$).
+        platform:
+          type: string
+          enum:
+          - ios
+          - android
+        kind:
+          type: string
+          enum:
+          - face
+          - fingerprint
+          - iris
+          - unknown
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        lastUsedAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+        lastSmsAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    AdminBiometricDeviceList:
+      type: object
+      description: 'v0.18.189 (contract.json#biometricSignIn): Active devices only, newest first, at most 20: { deviceId,
+        platform, kind, createdAt, lastUsedAt, lastSmsAt }. Never the token, the IP or any place.'
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminBiometricDevice'
+          maxItems: 20
+    AdminBiometricRevokeCommand:
+      type: object
+      description: 'v0.18.189 (contract.json#biometricSignIn): { deviceId, reason } or { all: true, reason }; exactly one
+        of deviceId / all (400 device_or_all); reason 1-500 characters after trimming (400 reason_required). 200 { revoked,
+        items }. Unknown device: revoked 0. Audited (biometric.revoke).'
+      required:
+      - reason
+      properties:
+        deviceId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{16,64}$
+          description: A random id the app made once for this install (^[A-Za-z0-9_-]{16,64}$).
+        all:
+          type: boolean
+          const: true
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+      additionalProperties: false
+    AdminBiometricRevokeResult:
+      type: object
+      description: 'v0.18.189 (contract.json#biometricSignIn): { deviceId, reason } or { all: true, reason }; exactly one
+        of deviceId / all (400 device_or_all); reason 1-500 characters after trimming (400 reason_required). 200 { revoked,
+        items }. Unknown device: revoked 0. Audited (biometric.revoke).'
+      required:
+      - revoked
+      - items
+      properties:
+        revoked:
+          type: integer
+          minimum: 0
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminBiometricDevice'
+          maxItems: 20
