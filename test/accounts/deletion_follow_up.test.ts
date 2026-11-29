@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_PHONES } from "../../src/auth/testPhones.js";
 import { eraseDueAccounts } from "../../src/accounts/deletion.js";
+import { findCauses } from "../../src/alerts/detector.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { adminSession } from "../support/admin.js";
 import { insertTrip } from "../support/seed.js";
@@ -120,6 +121,44 @@ describe("driver account deletion follow-up ticket (v0.18.188)", () => {
     expect(lines.length).toBe(2);
     expect(lines[1]).toContain(ali);
     expect(res.body).not.toContain(ALI.slice(1));
+  });
+
+  it("owner \"Yes, 30 days alert\": the support setting (default 30), the overdue mark on the ticket and the deletion_follow_up alert", async () => {
+    const admin = await adminSession(app, database.db, "super", { now: clock.now });
+    const ticketId = (await tickets(ali))[0]!.ticket_id;
+    const settings = async () => (await call(app, "GET", "/admin/support/settings?country=SE", admin.headers)).json();
+    const put = async (extra: Record<string, unknown>) => {
+      const cur = await settings();
+      return call(app, "PUT", "/admin/support/settings", admin.headers, { country: "SE", expectedRev: cur.rev, topics: cur.topics, replies: cur.replies, ...extra });
+    };
+    const overdue = async () => (await findCauses(database.db, clock.now)).filter((c) => c.kind === "deletion_follow_up");
+    expect((await settings()).deletionFollowUpDays).toBe(30);
+    // Day 10 of 30: not overdue.
+    let view = (await call(app, "GET", `/admin/tickets/${ticketId}`, admin.headers)).json();
+    expect(view.followUpDueAt).toBe(new Date(Date.parse(view.createdAt) + 30 * DAY).toISOString());
+    expect(view.late.followUp).toBe(false);
+    expect(await overdue()).toEqual([]);
+    // The admin sets 7 days: overdue now, one alert for the ticket, shown on the ticket.
+    expect((await put({ deletionFollowUpDays: 7 })).statusCode).toBe(200);
+    expect((await settings()).deletionFollowUpDays).toBe(7);
+    const causes = await overdue();
+    expect(causes.length).toBe(1);
+    expect(causes[0]).toMatchObject({ kind: "deletion_follow_up", level: "important", ref: { ticketId, driverId: ali } });
+    view = (await call(app, "GET", `/admin/tickets/${ticketId}`, admin.headers)).json();
+    expect(view.late.followUp).toBe(true);
+    // A save without the field keeps it; out of range is refused.
+    expect((await put({})).statusCode).toBe(200);
+    expect((await settings()).deletionFollowUpDays).toBe(7);
+    expect((await put({ deletionFollowUpDays: 0 })).statusCode).toBe(400);
+    // Other tickets never carry the mark.
+    const list = (await call(app, "GET", "/admin/tickets", admin.headers)).json().items as Array<{ category: string; late?: { followUp?: boolean } }>;
+    expect(list.filter((t) => t.category !== "account_deletion").every((t) => t.late?.followUp === undefined)).toBe(true);
+    // Solved: the alert goes; the deletion itself is untouched.
+    await database.db.updateTable("support_tickets").set({ status: "resolved" }).where("ticket_id", "=", ticketId).execute();
+    expect(await overdue()).toEqual([]);
+    await database.db.updateTable("support_tickets").set({ status: "open" }).where("ticket_id", "=", ticketId).execute();
+    expect((await database.db.selectFrom("drivers").select("deletion_requested_at").where("driver_id", "=", ali).executeTakeFirstOrThrow()).deletion_requested_at).not.toBeNull();
+    expect((await put({ deletionFollowUpDays: 30 })).statusCode).toBe(200);
   });
 
   it("data retention unchanged: after the erase the ticket and the trips stay; the history shows only the id and dates", async () => {

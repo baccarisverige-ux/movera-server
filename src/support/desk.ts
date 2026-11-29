@@ -17,18 +17,24 @@ import { isAdminRole, permissionsOf } from "../admin/permissions.js";
 type TopicSetting = { code: string; on: boolean; firstReplyMin: number; solveHours: number; assignTo?: string | undefined };
 /** v0.18.15 (owner "Yes"): a ready reply in one language. */
 export type ReadyReply = { id: string; lang: "sv" | "fr" | "en"; title: string; text: string };
-export type SupportSettings = { country: string; rev: number; replies: ReadyReply[]; topics: TopicSetting[]; updatedAt?: string; updatedBy?: string };
+export type SupportSettings = { country: string; rev: number; replies: ReadyReply[]; topics: TopicSetting[]; deletionFollowUpDays: number; updatedAt?: string; updatedBy?: string };
 
 const DESK = (contract as unknown as {
-  supportDesk: { settings: { countries: string[]; defaults: { replies: ReadyReply[]; topics: TopicSetting[] } }; caseIncidentKind: string };
+  supportDesk: { settings: { countries: string[]; defaults: { replies: ReadyReply[]; topics: TopicSetting[]; deletionFollowUpDays: number } }; caseIncidentKind: string };
 }).supportDesk;
 export const SUPPORT_COUNTRIES: readonly string[] = DESK.settings.countries;
+const DELETION_CATEGORY: string = (contract as unknown as { deletionFollowUp: { category: string } }).deletionFollowUp.category;
 const CATEGORIES: readonly string[] = (contract as unknown as { support: { categories: string[] } }).support.categories;
 
 export function defaultSettings(country: string): SupportSettings {
   const d = DESK.settings.defaults;
-  return { country, rev: 1, replies: d.replies.map((r) => ({ ...r })), topics: d.topics.map((t) => ({ ...t })) };
+  return { country, rev: 1, replies: d.replies.map((r) => ({ ...r })), topics: d.topics.map((t) => ({ ...t })), deletionFollowUpDays: d.deletionFollowUpDays };
 }
+
+/** v0.18.188 (contract.json#deletionFollowUp.deadline, owner "Yes, 30 days alert"): 1-365 days, else the default. */
+export const FOLLOW_UP_DAYS_MIN = 1;
+export const FOLLOW_UP_DAYS_MAX = 365;
+const followUpDays = (v: unknown, fallback: number) => (typeof v === "number" && Number.isInteger(v) && v >= FOLLOW_UP_DAYS_MIN && v <= FOLLOW_UP_DAYS_MAX ? v : fallback);
 
 /** A saved document over the defaults: every contract topic once, in the contract order. */
 function merged(country: string, doc: unknown, rev: number, updatedAt?: Date, updatedBy?: string | null): SupportSettings {
@@ -40,6 +46,7 @@ function merged(country: string, doc: unknown, rev: number, updatedAt?: Date, up
     rev,
     replies: Array.isArray(raw.replies) ? raw.replies : base.replies,
     topics: base.topics.map((t) => ({ ...t, ...(saved.get(t.code) ?? {}), code: t.code })),
+    deletionFollowUpDays: followUpDays(raw.deletionFollowUpDays, base.deletionFollowUpDays),
     ...(updatedAt ? { updatedAt: updatedAt.toISOString() } : {}),
     ...(updatedBy ? { updatedBy } : {}),
   };
@@ -94,13 +101,14 @@ export async function adminGetSettings(ex: Executor, who: Principal, country: st
   return { ...(await settingsOf(ex, country)), agents: await countryAgents(ex, country) };
 }
 
-export async function adminPutSettings(trx: Trx, who: Principal, body: { country: string; expectedRev: number; topics: TopicSetting[]; replies?: ReadyReply[] | undefined }, now: Date): Promise<SupportSettings> {
+export async function adminPutSettings(trx: Trx, who: Principal, body: { country: string; expectedRev: number; topics: TopicSetting[]; replies?: ReadyReply[] | undefined; deletionFollowUpDays?: number | undefined }, now: Date): Promise<SupportSettings> {
   if (!(await coversCountry(trx, who, body.country))) throw new ApiError("forbidden", "This country is outside your scope.", { reason: "zone_out_of_scope" });
   const codes = body.topics.map((t) => t.code);
   if (new Set(codes).size !== codes.length || codes.some((c) => !CATEGORIES.includes(c)) || codes.length !== CATEGORIES.length) {
     throw badRequest("Every topic once.", "invalid_body");
   }
   if (!body.topics.some((t) => t.on)) throw badRequest("At least one topic must be on.", "topics_required");
+  if (body.deletionFollowUpDays !== undefined && followUpDays(body.deletionFollowUpDays, -1) === -1) throw badRequest(`deletionFollowUpDays must be whole days from ${FOLLOW_UP_DAYS_MIN} to ${FOLLOW_UP_DAYS_MAX}.`, "invalid_body");
   for (const topic of body.topics) {
     if (!topic.assignTo) continue;
     const admin = await trx.selectFrom("admins").select(["role", "active", "zone_ids"]).where("admin_id", "=", topic.assignTo).executeTakeFirst();
@@ -115,13 +123,13 @@ export async function adminPutSettings(trx: Trx, who: Principal, body: { country
   const before = await settingsOf(trx, body.country);
   const replies = body.replies ?? before.replies;
   if (new Set(replies.map((r) => r.id)).size !== replies.length) throw badRequest("Every ready reply needs its own id.", "invalid_body");
-  const doc = { replies: replies.map(({ id, lang, title, text }) => ({ id, lang, title: title.trim(), text: text.trim() })), topics: body.topics.map(({ code, on, firstReplyMin, solveHours, assignTo }) => ({ code, on, firstReplyMin, solveHours, ...(assignTo ? { assignTo } : {}) })) };
+  const doc = { replies: replies.map(({ id, lang, title, text }) => ({ id, lang, title: title.trim(), text: text.trim() })), topics: body.topics.map(({ code, on, firstReplyMin, solveHours, assignTo }) => ({ code, on, firstReplyMin, solveHours, ...(assignTo ? { assignTo } : {}) })), deletionFollowUpDays: body.deletionFollowUpDays ?? before.deletionFollowUpDays };
   await trx
     .insertInto("support_settings")
     .values({ country: body.country, doc: JSON.stringify(doc), updated_at: now, updated_by: who.subjectId })
     .onConflict((oc) => oc.column("country").doUpdateSet({ doc: JSON.stringify(doc), rev: locked.rev + 1, updated_at: now, updated_by: who.subjectId }))
     .execute();
-  await audit(trx, { adminId: who.subjectId, action: "support.settings", targetType: "support_settings", targetId: body.country, detail: { before: { replies: before.replies, topics: before.topics }, after: doc }, at: now });
+  await audit(trx, { adminId: who.subjectId, action: "support.settings", targetType: "support_settings", targetId: body.country, detail: { before: { replies: before.replies, topics: before.topics, deletionFollowUpDays: before.deletionFollowUpDays }, after: doc }, at: now });
   return settingsOf(trx, body.country);
 }
 
@@ -164,7 +172,10 @@ export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Da
     const replyDue = new Date(r.created_at.getTime() + topic.firstReplyMin * 60_000);
     const solveDue = new Date(r.created_at.getTime() + topic.solveHours * 3_600_000);
     const done = r.status === "resolved" || r.status === "closed";
+    // v0.18.188 (contract.json#deletionFollowUp.deadline): only account_deletion tickets carry the follow-up deadline.
+    const followUpDue = r.category === DELETION_CATEGORY ? new Date(r.created_at.getTime() + s.deletionFollowUpDays * 86_400_000) : null;
     out.set(r.ticket_id, {
+      ...(followUpDue ? { followUpDueAt: followUpDue.toISOString() } : {}),
       ...(r.assigned_admin_id ? { assignedTo: { adminId: r.assigned_admin_id, ...(nameOf.get(r.assigned_admin_id!) ? { name: nameOf.get(r.assigned_admin_id!) } : {}) } } : {}),
       ...(r.solved_by ? { solvedBy: r.solved_by } : {}),
       ...(r.solved_at ? { solvedAt: r.solved_at.toISOString() } : {}),
@@ -176,6 +187,7 @@ export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Da
       late: {
         reply: (r.first_reply_at ? r.first_reply_at > replyDue : !done && now > replyDue),
         solve: (r.solved_at ? r.solved_at > solveDue : !done && now > solveDue),
+        ...(followUpDue ? { followUp: !done && now > followUpDue } : {}),
       },
     });
   }

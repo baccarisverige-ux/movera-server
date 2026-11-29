@@ -40,3 +40,12 @@ op("get", "/admin/deleted-accounts", "adminDeletedAccounts", "Deleted accounts h
    ok=(200, "DeletedAccountPage"), permission="drivers.read", read_only=True, desc=_V188 + _DF["history"] + " " + _DF["privacy"])
 op("get", "/admin/deleted-accounts.csv", "adminDeletedAccountsCsv", "The same history as a CSV file", ["admin"], "Admin · Riders",
    params=_DQ, permission="drivers.read", content={"text/csv": {"schema": {"type": "string"}}}, ok_desc="CSV file", desc=_V188 + _DF["csv"])
+# Owner 2026-11-29 "Yes, 30 days alert": the follow-up deadline setting and the overdue mark (contract.json#deletionFollowUp.deadline).
+_DL = _V188 + _DF["deadline"]
+_ST = S["SupportTicket"]["properties"]
+assert "followUpDueAt" not in _ST, "SupportTicket.followUpDueAt exists before v0.18.188"
+_ST["followUpDueAt"] = {"allOf": [ref("Timestamp")], "description": "Admin views, account_deletion tickets only: createdAt + deletionFollowUpDays. " + _DL}
+_ST["late"]["properties"]["followUp"] = b("v0.18.188: an account_deletion ticket still open or pending after followUpDueAt (absent on other tickets).")
+_SS = S["SupportSettings"]["properties"]
+assert "deletionFollowUpDays" not in _SS, "SupportSettings.deletionFollowUpDays exists before v0.18.188"
+_SS["deletionFollowUpDays"] = dflt(i("Days before an open account_deletion follow-up ticket raises the deletion_follow_up alert. PUT without it keeps the stored value.", minimum=1, maximum=365), C["supportDesk"]["settings"]["defaults"]["deletionFollowUpDays"])

@@ -7245,7 +7245,8 @@ paths:
     put:
       operationId: adminPutSupportSettings
       summary: Save the support settings of a country
-      description: v0.18.15. firstReplyMin 1-10080; solveHours 1-720; every contract topic once; at least one topic on.
+      description: 'v0.18.15. firstReplyMin 1-10080; solveHours 1-720; every contract topic once; at least one topic on. v0.18.188:
+        deletionFollowUpDays 1-365 (default 30; contract.json#deletionFollowUp.deadline).'
       tags:
       - Admin · Support
       x-actor:
@@ -26198,6 +26199,10 @@ components:
               type: boolean
             solve:
               type: boolean
+            followUp:
+              type: boolean
+              description: 'v0.18.188: an account_deletion ticket still open or pending after followUpDueAt (absent on other
+                tickets).'
         waitingSince:
           allOf:
           - $ref: '#/components/schemas/Timestamp'
@@ -26207,6 +26212,16 @@ components:
             (pending, resolved, closed) or support answered last (a case an admin opened, a reopened ticket support answered
             last). It starts again when the person writes or the ticket becomes open (reopen, waiting false) with a message
             still not answered.'
+        followUpDueAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 'Admin views, account_deletion tickets only: createdAt + deletionFollowUpDays. v0.18.188 (contract.json#deletionFollowUp):
+            Owner 2026-11-29 "Yes, 30 days alert": SupportSettings.deletionFollowUpDays (per country, default 30, 1-365; Admin
+            › Support › Settings; PUT /admin/support/settings without it keeps the stored value). An account_deletion ticket
+            still open or pending (not resolved / closed) createdAt + deletionFollowUpDays after is overdue: the admin ticket
+            views carry followUpDueAt and late.followUp, and the server alert deletion_follow_up (group riders like ticket_open,
+            level important) is raised once per ticket; solved when the ticket is solved or closed. Follow-up only: the alert
+            never blocks or undoes the deletion.'
     TicketMessage:
       type: object
       description: 'v0.9.0: one message on a support ticket.'
@@ -26470,6 +26485,13 @@ components:
           $ref: '#/components/schemas/Timestamp'
         updatedBy:
           $ref: '#/components/schemas/Id'
+        deletionFollowUpDays:
+          type: integer
+          minimum: 1
+          maximum: 365
+          description: Days before an open account_deletion follow-up ticket raises the deletion_follow_up alert. PUT without
+            it keeps the stored value.
+          default: 30
     AlertEvent:
       type: object
       required:
