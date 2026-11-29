@@ -1,4 +1,5 @@
 import { markRiderSeen } from "../riders/presence.js";
+import { confirmUpgrade, upgradeQuote } from "./upgrade.js";
 import { appClientOf } from "../config/appUpdate.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -171,6 +172,19 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     const who = await authenticate(request, guard, ["rider"]);
     const { tripId } = parseBody(z.object({ tripId: ID }), request.params);
     return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await raisePrice(trx, who.subjectId, tripId, (request.body ?? {}) as never, now()), "rider") }))).body;
+  });
+
+  // v0.18.186 (contract.json#upgradeWhileSearching): a short-lived price to switch category while searching, and the switch.
+  app.post(`${API_PREFIX}/trips/:tripId/upgrade-quote`, async (request) => {
+    const who = await authenticate(request, guard, ["rider"]);
+    const { tripId } = parseBody(z.object({ tripId: ID }), request.params);
+    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await upgradeQuote(trx, who.subjectId, tripId, now()) }))).body;
+  });
+
+  app.post(`${API_PREFIX}/trips/:tripId/upgrade`, async (request) => {
+    const who = await authenticate(request, guard, ["rider"]);
+    const { tripId } = parseBody(z.object({ tripId: ID }), request.params);
+    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await confirmUpgrade(trx, who.subjectId, tripId, (request.body ?? {}) as never, now()), "rider") }))).body;
   });
 
   app.post(`${API_PREFIX}/trips/:tripId/on-the-way`, async (request) => {
