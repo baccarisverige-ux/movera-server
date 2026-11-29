@@ -259,6 +259,61 @@ describe("J8 driver owes-limit (debtModel.driverOwes, owner 14:54 / 14:59 / 15:0
   });
 });
 
+describe("v0.18.185 cash always on (contract.json#cashAlwaysOn, owner \"Write nothing only keep it on cant turn it off\")", () => {
+  // Guard test: the server never had a cash opt-out, so this cannot fail before the change; it keeps it that way. Every
+  // driver is a candidate for a pay-in-car trip; the only stop is the owes-limit (debtModel.driverOwes.cashOffers).
+  // The pool of a new round for the trip: its open offer is cleared first, so a driver it was offered to counts free.
+  const pools = async (tripId: string) => {
+    await database.db.deleteFrom("offers").where("trip_id", "=", tripId).execute();
+    const row = await database.db.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    const live = await database.db.selectFrom("config_live").select("document").where("doc", "=", "dispatch").where("zone_id", "=", "Z001").executeTakeFirstOrThrow();
+    const pool = await database.db.transaction().execute((trx) => candidatesFor(trx, row, live.document as never, clock.now));
+    return pool.candidates.map((c) => c.driverId);
+  };
+
+  it("the contract says so: cashAlwaysOn since 0.18.185, no field, no setting, no migration", () => {
+    const rule = JSON.parse(readFileSync(`${CONTRACTS_DIR}/contract.json`, "utf8")).cashAlwaysOn;
+    expect(rule.since).toBe("0.18.185");
+    expect(rule.server).toContain("No field, no setting, no migration");
+  });
+
+  it("limit OFF: both drivers are candidates for a pay-in-car trip and the first gets its offer", async () => {
+    const { tripId } = await book();
+    expect((await offersOf("A")).map((o) => o.tripId)).toContain(tripId);
+    expect(await pools(tripId)).toEqual(expect.arrayContaining([drivers.A.id, drivers.B.id]));
+  });
+
+  it("limit ON, both under it: both drivers are still candidates for a pay-in-car trip", async () => {
+    await countryRules(LIMIT_ON);
+    await owes("A", 99_999);
+    await owes("B", 1);
+    const { tripId } = await book();
+    expect(await pools(tripId)).toEqual(expect.arrayContaining([drivers.A.id, drivers.B.id]));
+  });
+
+  it("no driver field or preference turns cash off: an old app sending acceptsCash false changes nothing", async () => {
+    const put = await call(app, "PUT", "/driver/preferences", { ...drivers.A.headers, "idempotency-key": `cash-${clock.now.getTime()}` }, { categoriesOff: [], acceptsCash: false });
+    expect(put.statusCode).toBe(400); // strict body: no such field exists
+    const stored = await database.db.selectFrom("driver_phone_data").selectAll().where("driver_id", "=", drivers.A.id).executeTakeFirst();
+    expect(Object.keys(stored ?? {}).some((k) => /cash/i.test(k))).toBe(false);
+    const cols = await sql<{ column_name: string }>`SELECT column_name FROM information_schema.columns WHERE table_name IN ('drivers', 'driver_phone_data') AND column_name ILIKE '%cash%'`.execute(database.db);
+    expect(cols.rows).toEqual([]);
+    const { tripId } = await book();
+    expect((await offersOf("A")).map((o) => o.tripId)).toContain(tripId);
+    expect(await pools(tripId)).toContain(drivers.A.id);
+  });
+
+  it("the only stop is the owes-limit: at or over it he is not a candidate (debtModel.driverOwes.cashOffers)", async () => {
+    await countryRules(LIMIT_ON);
+    await owes("A", 100_000);
+    const { tripId } = await book();
+    const pool = await pools(tripId);
+    expect(pool).not.toContain(drivers.A.id);
+    expect(pool).toContain(drivers.B.id);
+  });
+});
+
+
 /* ================================================================ the rider's debt in the wallet */
 
 describe("J8 rider debt (debtModel.riderWallet / readAtPayment / changeover)", () => {
