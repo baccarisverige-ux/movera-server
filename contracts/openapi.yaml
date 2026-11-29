@@ -1,11 +1,11 @@
-# Movera API v0.18.182 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.183 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.182
+  version: 0.18.183
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.182 in this folder; this file must agree with them.
+    v0.18.183 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.182
+  version: 0.18.183
   source: contract.json
 paths:
   /auth/otp/request:
@@ -12077,7 +12077,10 @@ paths:
         has no endpoint. PATCH /admin/vehicles/{vehicleId} { expectedVersion, make?, model?, year?, color?, plate?, seats?,
         fuel?, categoryIds? } (vehicles.edit) → Vehicle. The car after the change must fit every one of its categories (driverOnboarding.vehicleRules:
         400 invalid_request, reason category_not_allowed, details "<category>:<problem>"); a plate another car has is 409
-        conflict, reason plate_taken. A driver who has the car picked keeps only the categories the car still has.'
+        conflict, reason plate_taken. A driver who has the car picked keeps only the categories the car still has. v0.18.183
+        (contract.json#carCatalogue): PATCH /admin/vehicles/{vehicleId} also takes makeId / modelId (nullable). Changing make
+        by hand without sending makeId in the same call clears make_id AND model_id (the text is no longer the catalogue''s);
+        changing only model clears model_id.'
       tags:
       - Admin · People
       x-actor:
@@ -21936,6 +21939,322 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /driver/car-catalogue:
+    get:
+      operationId: getDriverCarCatalogue
+      summary: The car makes and models the driver can pick from
+      description: 'v0.18.183 (contract.json#carCatalogue): GET /driver/car-catalogue (driver auth) -> CarCatalogue { version,
+        attribution, makes: [ { makeId, name, models: [ { modelId, name } ] } ] }: only rows that are not hidden, makes and
+        models sorted by name (accents kept). version grows on every admin change; the answer carries ETag "<version>" and
+        If-None-Match answers 304, so the app keeps a cached copy. If the call fails the app''s fields work as plain text
+        (never blocks adding a car). Apps match the search accent- and case-insensitively on the name (skoda finds Škoda).'
+      tags:
+      - Driver · Account
+      x-actor:
+      - driver
+      parameters:
+      - name: If-None-Match
+        in: header
+        required: false
+        schema:
+          type: string
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CarCatalogue'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '304':
+          description: Not modified (If-None-Match equals the current version's ETag).
+  /admin/car-catalogue:
+    get:
+      operationId: adminGetCarCatalogue
+      summary: The car catalogue, hidden rows included
+      description: 'v0.18.183 (contract.json#carCatalogue): GET /admin/car-catalogue (drivers.read): every make with its models,
+        hidden rows included, each with source eea | admin and hidden. POST /admin/car-catalogue/makes { name } and POST /admin/car-catalogue/makes/{makeId}/models
+        { name } (vehicles.edit, audit): a name that already exists under the same parent (case- and accent-insensitive, hidden
+        rows included) is 409 conflict reason make_exists / model_exists with details [id, hidden or shown], nothing is created.
+        PATCH /admin/car-catalogue/makes/{makeId} and /admin/car-catalogue/models/{modelId} { name?, hidden? } (vehicles.edit,
+        audit). A rename changes the catalogue only: the make/model strings stored on existing cars are never changed. No
+        DELETE (Rule 21: hide, never delete).'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: drivers.read
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCarCatalogue'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/car-catalogue/makes:
+    post:
+      operationId: adminAddCarMake
+      summary: Add a make to the car catalogue
+      description: 'v0.18.183 (contract.json#carCatalogue): GET /admin/car-catalogue (drivers.read): every make with its models,
+        hidden rows included, each with source eea | admin and hidden. POST /admin/car-catalogue/makes { name } and POST /admin/car-catalogue/makes/{makeId}/models
+        { name } (vehicles.edit, audit): a name that already exists under the same parent (case- and accent-insensitive, hidden
+        rows included) is 409 conflict reason make_exists / model_exists with details [id, hidden or shown], nothing is created.
+        PATCH /admin/car-catalogue/makes/{makeId} and /admin/car-catalogue/models/{modelId} { name?, hidden? } (vehicles.edit,
+        audit). A rename changes the catalogue only: the make/model strings stored on existing cars are never changed. No
+        DELETE (Rule 21: hide, never delete).'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: vehicles.edit
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCarNameCommand'
+      responses:
+        '201':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCarMake'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/car-catalogue/makes/{makeId}/models:
+    post:
+      operationId: adminAddCarModel
+      summary: Add a model to a make
+      description: 'v0.18.183 (contract.json#carCatalogue): GET /admin/car-catalogue (drivers.read): every make with its models,
+        hidden rows included, each with source eea | admin and hidden. POST /admin/car-catalogue/makes { name } and POST /admin/car-catalogue/makes/{makeId}/models
+        { name } (vehicles.edit, audit): a name that already exists under the same parent (case- and accent-insensitive, hidden
+        rows included) is 409 conflict reason make_exists / model_exists with details [id, hidden or shown], nothing is created.
+        PATCH /admin/car-catalogue/makes/{makeId} and /admin/car-catalogue/models/{modelId} { name?, hidden? } (vehicles.edit,
+        audit). A rename changes the catalogue only: the make/model strings stored on existing cars are never changed. No
+        DELETE (Rule 21: hide, never delete).'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: vehicles.edit
+      parameters:
+      - name: makeId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCarNameCommand'
+      responses:
+        '201':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCarModel'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/car-catalogue/makes/{makeId}:
+    patch:
+      operationId: adminUpdateCarMake
+      summary: Rename, hide or show a make (no delete)
+      description: 'v0.18.183 (contract.json#carCatalogue): GET /admin/car-catalogue (drivers.read): every make with its models,
+        hidden rows included, each with source eea | admin and hidden. POST /admin/car-catalogue/makes { name } and POST /admin/car-catalogue/makes/{makeId}/models
+        { name } (vehicles.edit, audit): a name that already exists under the same parent (case- and accent-insensitive, hidden
+        rows included) is 409 conflict reason make_exists / model_exists with details [id, hidden or shown], nothing is created.
+        PATCH /admin/car-catalogue/makes/{makeId} and /admin/car-catalogue/models/{modelId} { name?, hidden? } (vehicles.edit,
+        audit). A rename changes the catalogue only: the make/model strings stored on existing cars are never changed. No
+        DELETE (Rule 21: hide, never delete).'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: vehicles.edit
+      parameters:
+      - name: makeId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCarUpdateCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCarMake'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/car-catalogue/models/{modelId}:
+    patch:
+      operationId: adminUpdateCarModel
+      summary: Rename, hide or show a model (no delete)
+      description: 'v0.18.183 (contract.json#carCatalogue): GET /admin/car-catalogue (drivers.read): every make with its models,
+        hidden rows included, each with source eea | admin and hidden. POST /admin/car-catalogue/makes { name } and POST /admin/car-catalogue/makes/{makeId}/models
+        { name } (vehicles.edit, audit): a name that already exists under the same parent (case- and accent-insensitive, hidden
+        rows included) is 409 conflict reason make_exists / model_exists with details [id, hidden or shown], nothing is created.
+        PATCH /admin/car-catalogue/makes/{makeId} and /admin/car-catalogue/models/{modelId} { name?, hidden? } (vehicles.edit,
+        audit). A rename changes the catalogue only: the make/model strings stored on existing cars are never changed. No
+        DELETE (Rule 21: hide, never delete).'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: vehicles.edit
+      parameters:
+      - name: modelId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCarUpdateCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCarModel'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -24738,6 +25057,23 @@ components:
           - type: 'null'
           description: 'v0.18.161 (adminListFilters.carZones): the car''s country: its fleet''s country, else its driver''s
             country, else null (shown as unknown, never guessed). Admin views only; absent from an older server.'
+        makeId:
+          oneOf:
+          - type: string
+            pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
+          - type: 'null'
+          description: 'v0.18.183 (contract.json#carCatalogue): null or missing = typed by hand (Annat). VehicleRequest.makeId
+            / modelId and Vehicle.makeId / modelId are optional (null or missing = typed by hand = ''other''). POST /driver/vehicles
+            with a makeId: it must exist (hidden rows count, an old app cache) else 400 invalid_request reason unknown_make;
+            the stored make string becomes the catalogue name (uniform spelling). A modelId must belong to that make, else
+            400 invalid_request reason unknown_model; it needs a makeId. With no ids the typed make/model are stored as today
+            (trimmed, 1-80 characters).'
+        modelId:
+          oneOf:
+          - type: string
+            pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
+          - type: 'null'
+          description: 'v0.18.183 (contract.json#carCatalogue): null or missing = typed by hand (Annat).'
     DriverAccountType:
       type: string
       enum:
@@ -33993,8 +34329,15 @@ components:
       properties:
         make:
           type: string
+          minLength: 1
+          maxLength: 80
+          description: 'v0.18.183 (contract.json#carCatalogue): Always the stored string (1-80 characters, trimmed); the catalogue
+            name when makeId is sent.'
         model:
           type: string
+          minLength: 1
+          maxLength: 80
+          description: 'v0.18.183 (contract.json#carCatalogue): Always the stored string (1-80 characters, trimmed).'
         year:
           type: integer
           minimum: 1950
@@ -34031,6 +34374,23 @@ components:
           - hybrid
           - electric
           description: 'v0.18.0: the car''s fuel (contract.json#driverOnboarding.settings.fuels).'
+        makeId:
+          oneOf:
+          - type: string
+            pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
+          - type: 'null'
+          description: 'v0.18.183 (contract.json#carCatalogue): null or missing = typed by hand (Annat). VehicleRequest.makeId
+            / modelId and Vehicle.makeId / modelId are optional (null or missing = typed by hand = ''other''). POST /driver/vehicles
+            with a makeId: it must exist (hidden rows count, an old app cache) else 400 invalid_request reason unknown_make;
+            the stored make string becomes the catalogue name (uniform spelling). A modelId must belong to that make, else
+            400 invalid_request reason unknown_model; it needs a makeId. With no ids the typed make/model are stored as today
+            (trimmed, 1-80 characters).'
+        modelId:
+          oneOf:
+          - type: string
+            pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
+          - type: 'null'
+          description: 'v0.18.183 (contract.json#carCatalogue): null or missing = typed by hand (Annat).'
       description: 'v0.18.0: v0.18.0 (owner item 11: "Make them real (Recommended)"): POST /driver/vehicles is checked against
         settings.vehicles of the fleet''s country. Each categoryId must fit: the category on, year ≥ minYear, seats ≥ minSeats,
         fuel in fuels; else 400 invalid_request, reason category_not_allowed, details "<category>:<problem>" with problem
@@ -36400,6 +36760,23 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CategoryId'
+        makeId:
+          oneOf:
+          - type: string
+            pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
+          - type: 'null'
+          description: 'v0.18.183 (contract.json#carCatalogue): null or missing = typed by hand (Annat). VehicleRequest.makeId
+            / modelId and Vehicle.makeId / modelId are optional (null or missing = typed by hand = ''other''). POST /driver/vehicles
+            with a makeId: it must exist (hidden rows count, an old app cache) else 400 invalid_request reason unknown_make;
+            the stored make string becomes the catalogue name (uniform spelling). A modelId must belong to that make, else
+            400 invalid_request reason unknown_model; it needs a makeId. With no ids the typed make/model are stored as today
+            (trimmed, 1-80 characters).'
+        modelId:
+          oneOf:
+          - type: string
+            pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
+          - type: 'null'
+          description: 'v0.18.183 (contract.json#carCatalogue): null or missing = typed by hand (Annat).'
     AdminVehicleDriverCommand:
       type: object
       description: 'POST /admin/vehicles/{vehicleId}/driver { expectedVersion, driverId: Id | null } (vehicles.edit) → Vehicle.
@@ -44604,4 +44981,195 @@ components:
         pinAlways:
           type: boolean
           description: 'v0.18.182 (contract.json#pinPerZone): turn the PIN on all my rides on or off.'
+      additionalProperties: false
+    CarModel:
+      type: object
+      description: 'v0.18.183 (contract.json#carCatalogue): Text ids, fixed in the seed file (never computed at boot, never
+        changed by a rename): makeId = slug(make) (NFKD, accents removed, lower case, ''+'' is read as '' plus '', every run
+        of characters other than a-z0-9 becomes ''-'' (no ''-'' at either end), e.g. Škoda -> skoda, Mercedes-Benz -> mercedes-benz);
+        modelId = makeId + ''.'' + slug(model) (e.g. volkswagen.id-4). An admin-added row gets ''a-'' + a random UUID. Pattern
+        ^[a-z0-9][a-z0-9.-]{0,79}$.'
+      required:
+      - modelId
+      - name
+      properties:
+        modelId:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+      additionalProperties: false
+    CarMake:
+      type: object
+      description: 'v0.18.183 (contract.json#carCatalogue): Text ids, fixed in the seed file (never computed at boot, never
+        changed by a rename): makeId = slug(make) (NFKD, accents removed, lower case, ''+'' is read as '' plus '', every run
+        of characters other than a-z0-9 becomes ''-'' (no ''-'' at either end), e.g. Škoda -> skoda, Mercedes-Benz -> mercedes-benz);
+        modelId = makeId + ''.'' + slug(model) (e.g. volkswagen.id-4). An admin-added row gets ''a-'' + a random UUID. Pattern
+        ^[a-z0-9][a-z0-9.-]{0,79}$.'
+      required:
+      - makeId
+      - name
+      - models
+      properties:
+        makeId:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        models:
+          type: array
+          items:
+            $ref: '#/components/schemas/CarModel'
+      additionalProperties: false
+    CarCatalogue:
+      type: object
+      description: 'v0.18.183 (contract.json#carCatalogue): GET /driver/car-catalogue (driver auth) -> CarCatalogue { version,
+        attribution, makes: [ { makeId, name, models: [ { modelId, name } ] } ] }: only rows that are not hidden, makes and
+        models sorted by name (accents kept). version grows on every admin change; the answer carries ETag "<version>" and
+        If-None-Match answers 304, so the app keeps a cached copy. If the call fails the app''s fields work as plain text
+        (never blocks adding a car).'
+      required:
+      - version
+      - attribution
+      - makes
+      properties:
+        version:
+          type: integer
+          minimum: 0
+          description: Grows on every admin change; also sent as ETag.
+        attribution:
+          type: string
+          description: Shown in the driver picker. Contains data from the European Environment Agency (EEA), CO2 monitoring
+            of new passenger cars, CC BY 4.0.
+        makes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CarMake'
+      additionalProperties: false
+    AdminCarModel:
+      type: object
+      description: 'v0.18.183 (contract.json#carCatalogue): GET /admin/car-catalogue (drivers.read): every make with its models,
+        hidden rows included, each with source eea | admin and hidden. POST /admin/car-catalogue/makes { name } and POST /admin/car-catalogue/makes/{makeId}/models
+        { name } (vehicles.edit, audit): a name that already exists under the same parent (case- and accent-insensitive, hidden
+        rows included) is 409 conflict reason make_exists / model_exists with details [id, hidden or shown], nothing is created.
+        PATCH /admin/car-catalogue/makes/{makeId} and /admin/car-catalogue/models/{modelId} { name?, hidden? } (vehicles.edit,
+        audit). A rename changes the catalogue only: the make/model strings stored on existing cars are never changed. No
+        DELETE (Rule 21: hide, never delete).'
+      required:
+      - modelId
+      - name
+      - hidden
+      - source
+      properties:
+        modelId:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
+        name:
+          type: string
+        hidden:
+          type: boolean
+        source:
+          type: string
+          enum:
+          - eea
+          - admin
+        updatedAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    AdminCarMake:
+      type: object
+      description: 'v0.18.183 (contract.json#carCatalogue): GET /admin/car-catalogue (drivers.read): every make with its models,
+        hidden rows included, each with source eea | admin and hidden. POST /admin/car-catalogue/makes { name } and POST /admin/car-catalogue/makes/{makeId}/models
+        { name } (vehicles.edit, audit): a name that already exists under the same parent (case- and accent-insensitive, hidden
+        rows included) is 409 conflict reason make_exists / model_exists with details [id, hidden or shown], nothing is created.
+        PATCH /admin/car-catalogue/makes/{makeId} and /admin/car-catalogue/models/{modelId} { name?, hidden? } (vehicles.edit,
+        audit). A rename changes the catalogue only: the make/model strings stored on existing cars are never changed. No
+        DELETE (Rule 21: hide, never delete).'
+      required:
+      - makeId
+      - name
+      - hidden
+      - source
+      - models
+      properties:
+        makeId:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
+        name:
+          type: string
+        hidden:
+          type: boolean
+        source:
+          type: string
+          enum:
+          - eea
+          - admin
+        updatedAt:
+          $ref: '#/components/schemas/Timestamp'
+        models:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminCarModel'
+      additionalProperties: false
+    AdminCarCatalogue:
+      type: object
+      description: 'v0.18.183 (contract.json#carCatalogue): GET /admin/car-catalogue (drivers.read): every make with its models,
+        hidden rows included, each with source eea | admin and hidden. POST /admin/car-catalogue/makes { name } and POST /admin/car-catalogue/makes/{makeId}/models
+        { name } (vehicles.edit, audit): a name that already exists under the same parent (case- and accent-insensitive, hidden
+        rows included) is 409 conflict reason make_exists / model_exists with details [id, hidden or shown], nothing is created.
+        PATCH /admin/car-catalogue/makes/{makeId} and /admin/car-catalogue/models/{modelId} { name?, hidden? } (vehicles.edit,
+        audit). A rename changes the catalogue only: the make/model strings stored on existing cars are never changed. No
+        DELETE (Rule 21: hide, never delete).'
+      required:
+      - version
+      - attribution
+      - makes
+      properties:
+        version:
+          type: integer
+          minimum: 0
+        attribution:
+          type: string
+        makes:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminCarMake'
+      additionalProperties: false
+    AdminCarNameCommand:
+      type: object
+      description: 'v0.18.183 (contract.json#carCatalogue): GET /admin/car-catalogue (drivers.read): every make with its models,
+        hidden rows included, each with source eea | admin and hidden. POST /admin/car-catalogue/makes { name } and POST /admin/car-catalogue/makes/{makeId}/models
+        { name } (vehicles.edit, audit): a name that already exists under the same parent (case- and accent-insensitive, hidden
+        rows included) is 409 conflict reason make_exists / model_exists with details [id, hidden or shown], nothing is created.
+        PATCH /admin/car-catalogue/makes/{makeId} and /admin/car-catalogue/models/{modelId} { name?, hidden? } (vehicles.edit,
+        audit). A rename changes the catalogue only: the make/model strings stored on existing cars are never changed. No
+        DELETE (Rule 21: hide, never delete).'
+      required:
+      - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+      additionalProperties: false
+    AdminCarUpdateCommand:
+      type: object
+      description: 'v0.18.183 (contract.json#carCatalogue): GET /admin/car-catalogue (drivers.read): every make with its models,
+        hidden rows included, each with source eea | admin and hidden. POST /admin/car-catalogue/makes { name } and POST /admin/car-catalogue/makes/{makeId}/models
+        { name } (vehicles.edit, audit): a name that already exists under the same parent (case- and accent-insensitive, hidden
+        rows included) is 409 conflict reason make_exists / model_exists with details [id, hidden or shown], nothing is created.
+        PATCH /admin/car-catalogue/makes/{makeId} and /admin/car-catalogue/models/{modelId} { name?, hidden? } (vehicles.edit,
+        audit). A rename changes the catalogue only: the make/model strings stored on existing cars are never changed. No
+        DELETE (Rule 21: hide, never delete).'
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        hidden:
+          type: boolean
       additionalProperties: false
