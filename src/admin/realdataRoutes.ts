@@ -28,6 +28,7 @@ import { riskSignals } from "./risk.js";
 import { maskDriverView } from "./masking.js";
 import { driverInScope, driverPaidMovera, listOwingDrivers } from "./driversOwing.js";
 import { deletionRequests } from "../accounts/deletion.js";
+import { registerDeletedAccounts } from "../accounts/deletedAccountsRoutes.js";
 
 /**
  * contract v0.9.0 §16 (owner real-data decisions, part 3): payouts with lines, refunds, support tickets, ratings and
@@ -383,6 +384,7 @@ export async function realDataRoutes(app: FastifyInstance, deps: RealDataDeps): 
     await authenticateAdmin(request, guard, "riders.read");
     return deletionRequests(deps.db, now());
   });
+  registerDeletedAccounts(app, deps.db, guard, now);
   app.get(`${API_PREFIX}/admin/reviews/queue`, async (request) => {
     const who = await authenticateAdmin(request, guard, "riders.read");
     return reviewQueue(deps.db, who);

@@ -7,6 +7,7 @@ import { owedByDriver } from "../drivers/owes.js";
 import { COUNTRY_CURRENCY } from "../drivers/onboardingRules.js";
 import { outstandingByCurrency } from "../riders/service.js";
 import { audit } from "../admin/audit.js";
+import { openDeletionTicket } from "./deletionFollowUp.js";
 
 /**
  * contract v0.18.134 (contract.json#accountDeletion; owner button 2026-11-20 "Accept, keep debt (Rec.)", Rules
@@ -117,7 +118,10 @@ export async function requestAccountDeletion(trx: Trx, kind: Kind, id: string, n
   // S4c fix 3 (session check cache): the closed account is refused at once on every server copy.
   await sessionsRevoked(trx, ended.map((r) => r.session_id));
   await trx.deleteFrom("push_devices").where("actor", "=", kind).where("subject_id", "=", id).execute();
-  return answer(now, setting);
+  const result = answer(now, setting);
+  // v0.18.188 (contract.json#deletionFollowUp): one follow-up ticket for support; it never blocks or undoes the delete.
+  if (kind === "driver") await openDeletionTicket(trx, id, now, result.eraseDueAt);
+  return result;
 }
 
 function answer(at: Date, setting: Setting) {
