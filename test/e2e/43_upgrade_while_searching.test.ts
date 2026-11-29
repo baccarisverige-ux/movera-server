@@ -75,7 +75,7 @@ describe("v0.18.186 upgrade while searching", () => {
   });
 
   it("XL, child seat and Premium get add price (kind raise); the ladder is the admin's per zone; another trip's quote is 404", async () => {
-    for (const categoryId of ["xl", "premium"]) {
+    for (const categoryId of ["xl", "child_seat", "premium"]) {
       const { tripId } = await rider.book({ categoryId });
       await sim.advance(121);
       const q = await quoteUp(tripId);
@@ -113,5 +113,24 @@ describe("v0.18.186 upgrade while searching", () => {
     expect(res.status).toBe(409);
     expect(res.body.reason).toBe("driver_already_accepted");
     expect((await rider.trip(tripId)).categoryId).toBe("economy");
+  });
+  it("an upgrade price books nothing: POST /trips and a booked ride's reschedule refuse it (404 quote_not_found)", async () => {
+    const at = new Date(sim.clock.now.getTime() + 3 * 24 * 3600_000).toISOString();
+    const bq = (await rider.quote({ categoryIds: ["economy"], kind: "scheduled", scheduledAt: at })).body["quotes"][0];
+    const booked = await rider.post("/trips", { quoteId: bq.quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "scheduled", scheduledAt: at, paymentMethod: "cash" });
+    expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+    const { tripId } = await rider.book({ categoryId: "economy" });
+    await sim.advance(121);
+    const q = await quoteUp(tripId);
+    expect(q.status, JSON.stringify(q.body)).toBe(200);
+    const id = q.body.upgradeQuoteId;
+    await rider.command(tripId, "cancel", { reasonCode: "plans_changed" });
+    const asTrip = await rider.post("/trips", { quoteId: id, categoryId: "priority", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "cash" });
+    expect(asTrip.status).toBe(404);
+    expect(asTrip.body.reason).toBe("quote_not_found");
+    const resch = await rider.post(`/trips/${booked.body.tripId}/reschedule`, { quoteId: id, expectedVersion: (await rider.trip(booked.body.tripId)).version });
+    expect(resch.status).toBe(404);
+    expect(resch.body.reason).toBe("quote_not_found");
+    await rider.command(booked.body.tripId, "cancel", { reasonCode: "plans_changed" });
   });
 });

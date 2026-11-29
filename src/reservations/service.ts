@@ -574,6 +574,8 @@ export async function rescheduleTrip(trx: Trx, riderId: string, tripId: string, 
   if (!freeByTime(now, trip.scheduled_at, s) || (trip.status !== "requested" && trip.status !== "accepted")) throw new ApiError("conflict", `A booked ride can be changed only more than ${s.freeChangeBeforeMin} minutes before pickup.`, { reason: "change_too_late", projection: tripProjection(trip, "rider") });
   const quote = await trx.selectFrom("quotes").selectAll().where("quote_id", "=", body.quoteId).forUpdate().executeTakeFirst();
   if (quote === undefined || quote.rider_id !== riderId) throw new ApiError("not_found", "No such quote.", { reason: "quote_not_found" });
+  // v0.18.186 (contract.json#upgradeWhileSearching): an upgrade price belongs to its searching trip; it books nothing.
+  if ((quote as { upgrade_for_trip_id?: string | null }).upgrade_for_trip_id) throw new ApiError("not_found", "No such quote.", { reason: "quote_not_found" });
   if (quote.used_at !== null) throw new ApiError("conflict", "This price was already used for a ride.", { reason: "quote_used" });
   if (quote.expires_at.getTime() <= now.getTime()) throw new ApiError("conflict", "This price expired. Ask for a new one.", { reason: "quote_expired" });
   if (quote.kind !== "scheduled" || quote.scheduled_at === null) throw badRequest("A booked ride changes to another booked time.", "quote_mismatch");
