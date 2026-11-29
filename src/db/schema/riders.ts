@@ -30,6 +30,8 @@ export interface RidersTable {
   moderation_reason: string | null;
   moderation_until: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   moderation_set_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** v0.18.175 (migration 0144, contract.json#pinPerZone.riderChoice): the rider's own "PIN on all my rides". */
+  pin_always: Generated<boolean>;
   version: Generated<number>;
   created_at: Timestamp;
   updated_at: Timestamp;

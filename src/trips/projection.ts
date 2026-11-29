@@ -1,4 +1,5 @@
 import { listHeldOf, reservationView } from "../reservations/view.js";
+import { pinSourceOf } from "./pinSource.js";
 import { headingView } from "./headingCheck.js";
 import type { TripRow } from "../db/tripLog.js";
 import { bonusFor, priorityFor } from "../dispatch/bonusScope.js";
@@ -108,7 +109,7 @@ export function hideReversalDetails(out: Record<string, unknown>): void {
 /** v0.18.8 (contract.json#arrivedWaiting.pin): the driver never sees the rider's PIN nor the tries count. */
 export function hidePinFromDriver(out: Record<string, unknown>): Record<string, unknown> {
   // v0.18.10: "who gets what" (moneySplit) is the admin's.
-  const { pickupPin: _p, pinAttempts: _a, pinBlocked: _b, adminFlag: _f, moneySplit: _m, ...rest } = out;
+  const { pickupPin: _p, pinAttempts: _a, pinBlocked: _b, pinSource: _s, adminFlag: _f, moneySplit: _m, ...rest } = out;
   // v0.18.90 BQ-M21 (moneyBase.lostDriverPaid.driverView): the stored (admin) projection's moveraKeepsNow has the lost
   // driver's payment taken off; the driver's stream gets what Movera keeps from his own trip (the payment added back).
   const lost = (_m as { lostDriverPaid?: { amountMinor?: unknown } } | undefined)?.lostDriverPaid?.amountMinor;
@@ -343,6 +344,8 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
     pinRequired: row.pin_required,
     // v0.18.8: the PIN (rider and admin views; taken out for the driver below and on his stream) and whether it was given.
     ...(row.pin_required && row.pickup_pin ? { pickupPin: row.pickup_pin, pinVerified: row.pin_verified_at !== null, pinAttempts: Number(row.pin_attempts ?? 0), pinBlocked: row.pin_blocked === true } : {}),
+    // v0.18.175 (contract.json#pinPerZone.pinSource): why the trip needs a PIN (rider and admin; taken out for the driver).
+    ...(row.pin_required ? { pinSource: pinSourceOf(row.booking_rules) } : {}),
     // Owner D (v0.18.19): a held booked ride shows the rider "Driver assigned" only; the driver from driver_to_pickup on.
     // v0.18.152 (bookLater.liveFixes.driverShown, owner 2026-11-21 (A)): only while a list driver holds it or held it
     // before; a booked ride no list driver ever held shows its driver at accept, like a normal ride.

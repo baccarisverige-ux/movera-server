@@ -24,6 +24,7 @@ import { draftForPreview, previewRoutes } from "./preview.js";
 import { scopeKey } from "./scope.js";
 import { decideApproval, listApprovals } from "../admin/approvals.js";
 import { withShareTrip } from "./shareTrip.js";
+import { withPinFeature, zonePinOn } from "./pinFeature.js";
 import { withCrashReports } from "./crashReports.js";
 import { withDriverProfile, zoneDriverProfile } from "../drivers/publicProfile.js";
 import { withOneStream } from "./oneStream.js";
@@ -126,6 +127,8 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     if (doc === "rider_app_config") document = withPickupSpots(document);
     // v0.18.116 §94 (contract.json#shareTrip.setting): the zone's Share trip switch, also as features.shareTrip.
     if (doc === "rider_app_config") document = withShareTrip(document);
+    // v0.18.175 (contract.json#pinPerZone.riderConfigFeature): features.pin is the zone's pickupPin.required (driver document).
+    if (doc === "rider_app_config") document = withPinFeature(document, await zonePinOn(deps.db, zoneId, who.preview === true && draft === "1"));
     // v0.18.144 (contract.json#liveLocation.setting): liveLocation is always served with its three keys.
     if (doc === "rider_app_config") document = withLiveLocation(document);
     // v0.18.155 (contract.json#driverProfile.setting): both apps get the zone's driverProfile { on, reviews } from its rider document.
