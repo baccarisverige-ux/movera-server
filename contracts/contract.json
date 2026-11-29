@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.184",
+  "version": "0.18.185",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -12385,5 +12385,67 @@
     "driver": "Driver app: no change (the sign-in screen and its answers are the same).",
     "rider": "Rider app: no change (the sign-in screen and its answers are the same).",
     "admin": "Admin › Pricing › Tips & limits per country: \"SMS company order\" on both SMS cards (Infobip then 46elks by default, or the other way, or one alone), with an i text."
+  },
+  "shareTripV3": {
+    "since": "0.18.185",
+    "note": "v0.18.185 (Share trip v3; owner 2026-11-29 \"Çan share with whatsup it's easy no ?\", \"if there is saved number so showed the number like liste and can tap one or more\", \"Cannot open popup to Add nimber and saved in setting ?\", \"keep the SMS\", \"Remove row logos\", \"Yes, build v3\"; Rules decisions/session-2026-11-29.md, plan/screens-2026-11-29/share-trip/new-mockup-v3; Rule 0; X-Api-Version stays 0.5; additive, optional; server migration 0146): the rider's Share trip sheet becomes a tick list of the saved contacts with a WhatsApp send and an SMS send, a number can be added from the sheet, and the Säkerhet › Dela resestatus switches are kept on the server (they could not stay on: the rider app had no server place for them). Black and white; the only colour is the real WhatsApp (#25D366) and SMS (#34C759) logos.",
+    "sheet": "Rider Share trip sheet (live trip, the same openers as shareTrip.rider): at the top the unchanged privacy text (shareTripWhatTheySee), then one row per saved emergency contact that is on (tick box, name, number; no logo on a row), ticked at open when the contact has shareTrips true (or is ticked on Dela resestatus while Resedelning is on); then a row '+ Lägg till nummer'; at the bottom a black button 'Dela via WhatsApp (N)' with the WhatsApp logo and a text button 'Skicka SMS (N)' with the SMS logo, N = the ticked rows (no count and disabled at 0); the footer shareTripEndsAtDropoff. 'Sluta dela' shows while a live link exists (unchanged). Zone off and ended states are unchanged.",
+    "whatsApp": "'Dela via WhatsApp (N)' makes or reuses the trip's live link (POST /rider/trips/{tripId}/share, unchanged) and opens https://wa.me/<digits>?text=<shareTrip.texts.<lang>.message with {url}> for the first ticked contact (digits = the E.164 number without '+' or spaces). One contact at a time: when the rider comes back to the app the sheet shows the progress state (the sent row says 'Skickat ✓', the next row 'Nästa', the line shareTripProgress, the black button becomes 'Fortsätt till <name>' and a text button 'Avbryt' stops the round); a tap opens the next one. After the last one the line shareTripAllSent shows. The server sends nothing to a contact.",
+    "sms": "'Skicka SMS (N)' uses the existing SMS send (sms:<number>?body=<message>, the share sheet when no SMS app takes it) for each ticked contact, one after another, with the same progress state. Later (owner 2026-11-29): an SMS company (Infobip) sends automatically at trip start; not in this version.",
+    "shareWithHidden": "The phone share menu button 'Dela med…' (shareTrip.rider 'Share with…') is NOT SHOWN on the sheet from v0.18.185; its code is kept (Rule 21), not removed.",
+    "addContact": "'+ Lägg till nummer' opens a popup 'Lägg till nummer' with Namn (optional, hint Valfritt) and Telefonnummer, buttons Avbryt and Lägg till. Lägg till saves the contact in the rider's emergency contacts on the server (PUT /rider/emergency-contacts with the whole list, the new item with shareTrips true; a contact with no name is saved with the number as its name, EmergencyContact.name needs 1-80 characters), so it shows in Säkerhet › Nödkontakter, and it appears ticked in the sheet. A refused number (invalid, already saved, the 5-contact limit) shows the reason in the popup and nothing is saved. With no saved contact the popup opens first, on top of the sheet.",
+    "autoShare": "With Dela resestatus 'Dela varje resa automatiskt' on (Rider.safety.tripShareAuto true and tripShare true) the sheet still opens by itself once at trip start (shareTrip.autoShare), with the trip-share contacts already ticked.",
+    "preferences": "Bug fix (owner 2026-11-29 'Dela resestatus switches cannot stay on'): on movera-server the rider app had no server place for its Trip share settings (it called the never-served /safety/preferences, so every save failed and the switch was undone). Rider.safety gains tripShare (boolean, 'Resedelning') and tripShareAuto (boolean, 'Dela varje resa automatiskt'), both always sent on GET / PATCH /rider/profile and the admin rider view, default false, not masked. PATCH /rider/profile safety now takes any of pinAlways, tripShare, tripShareAuto (at least one; a field left out is kept; a non-boolean is 400 invalid_body), with expectedVersion as today (version + 1). A change is audited like pinAlways (admin_audit rider.safety_changed, adminId null, detail { <field>: { from, to } } for each changed field). The ticked contacts of Dela resestatus are the contacts' own shareTrips on the server list (EmergencyContact.shareTrips, v0.18.116): the rider app now sends and reads shareTrips on GET / PUT /rider/emergency-contacts.",
+    "migration": "Server migration 0146: riders.trip_share_on and riders.trip_share_auto, boolean NOT NULL DEFAULT false (no backfill).",
+    "driver": "Not affected: the driver app calls no rider share or rider profile route.",
+    "admin": "Dispatch › Safety 'Share trip link' card help says the rider sends the link with WhatsApp or SMS from the phone. No new setting; the switch 'Riders can share a live trip link' is unchanged.",
+    "oldApps": "An app built before v0.18.185 sends safety { pinAlways } as before and ignores the new fields.",
+    "texts": {
+      "sv": {
+        "shareTripAddNumber": "Lägg till nummer",
+        "shareTripName": "Namn",
+        "shareTripOptional": "Valfritt",
+        "shareTripPhone": "Telefonnummer",
+        "shareTripAdd": "Lägg till",
+        "shareTripViaWhatsApp": "Dela via WhatsApp",
+        "shareTripSms": "Skicka SMS",
+        "shareTripSentMark": "Skickat",
+        "shareTripNextMark": "Nästa",
+        "shareTripProgress": "Skickat till {sent}. Nästa: {next} ({done} av {total})",
+        "shareTripContinueTo": "Fortsätt till {name}",
+        "shareTripAllSent": "Skickat till alla ({total}).",
+        "shareTripAddFailed": "Det gick inte att spara numret. Försök igen."
+      },
+      "fr": {
+        "shareTripAddNumber": "Ajouter un numéro",
+        "shareTripName": "Nom",
+        "shareTripOptional": "Facultatif",
+        "shareTripPhone": "Numéro de téléphone",
+        "shareTripAdd": "Ajouter",
+        "shareTripViaWhatsApp": "Partager via WhatsApp",
+        "shareTripSms": "Envoyer un SMS",
+        "shareTripSentMark": "Envoyé",
+        "shareTripNextMark": "Suivant",
+        "shareTripProgress": "Envoyé à {sent}. Suivant : {next} ({done} sur {total})",
+        "shareTripContinueTo": "Continuer vers {name}",
+        "shareTripAllSent": "Envoyé à tous ({total}).",
+        "shareTripAddFailed": "Impossible d’enregistrer le numéro. Réessayez."
+      },
+      "en": {
+        "shareTripAddNumber": "Add number",
+        "shareTripName": "Name",
+        "shareTripOptional": "Optional",
+        "shareTripPhone": "Phone number",
+        "shareTripAdd": "Add",
+        "shareTripViaWhatsApp": "Share via WhatsApp",
+        "shareTripSms": "Send SMS",
+        "shareTripSentMark": "Sent",
+        "shareTripNextMark": "Next",
+        "shareTripProgress": "Sent to {sent}. Next: {next} ({done} of {total})",
+        "shareTripContinueTo": "Continue to {name}",
+        "shareTripAllSent": "Sent to everyone ({total}).",
+        "shareTripAddFailed": "Could not save the number. Try again."
+      }
+    }
   }
 }

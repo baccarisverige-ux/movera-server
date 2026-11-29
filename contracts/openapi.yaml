@@ -1,11 +1,11 @@
-# Movera API v0.18.184 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.185 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.184
+  version: 0.18.185
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.184 in this folder; this file must agree with them.
+    v0.18.185 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.184
+  version: 0.18.185
   source: contract.json
 paths:
   /auth/otp/request:
@@ -18200,7 +18200,13 @@ paths:
       summary: Save own emergency contacts
       description: 'v0.18.26: GET /rider/emergency-contacts -> EmergencyContactList; PUT /rider/emergency-contacts EmergencyContactListUpdate
         -> EmergencyContactList (whole list). Same item, limit (countryLimits.emergencyContactsPerPerson) and too_many_contacts
-        as drivers.'
+        as drivers. v0.18.185 (contract.json#shareTripV3): ''+ Lägg till nummer'' opens a popup ''Lägg till nummer'' with
+        Namn (optional, hint Valfritt) and Telefonnummer, buttons Avbryt and Lägg till. Lägg till saves the contact in the
+        rider''s emergency contacts on the server (PUT /rider/emergency-contacts with the whole list, the new item with shareTrips
+        true; a contact with no name is saved with the number as its name, EmergencyContact.name needs 1-80 characters), so
+        it shows in Säkerhet › Nödkontakter, and it appears ticked in the sheet. A refused number (invalid, already saved,
+        the 5-contact limit) shows the reason in the popup and nothing is saved. With no saved contact the popup opens first,
+        on top of the sheet.'
       tags:
       - Rider · Account
       x-actor:
@@ -41240,7 +41246,13 @@ components:
             gains the optional shareTrips (boolean): ''Share trips with this contact''. The server keeps it on the rider''s
             list and returns it; a value that is not true / false is 400 invalid_request; a driver PUT that carries it is
             accepted and the field is not kept. The server sends nothing to a contact: the rider''s phone sends the message
-            (texts.<lang>.message with {url}).'
+            (texts.<lang>.message with {url}). v0.18.185 (contract.json#shareTripV3): ''+ Lägg till nummer'' opens a popup
+            ''Lägg till nummer'' with Namn (optional, hint Valfritt) and Telefonnummer, buttons Avbryt and Lägg till. Lägg
+            till saves the contact in the rider''s emergency contacts on the server (PUT /rider/emergency-contacts with the
+            whole list, the new item with shareTrips true; a contact with no name is saved with the number as its name, EmergencyContact.name
+            needs 1-80 characters), so it shows in Säkerhet › Nödkontakter, and it appears ticked in the sheet. A refused
+            number (invalid, already saved, the 5-contact limit) shows the reason in the popup and nothing is saved. With
+            no saved contact the popup opens first, on top of the sheet.'
     EmergencyContactList:
       type: object
       required:
@@ -45020,27 +45032,58 @@ components:
       description: 'v0.18.182 (contract.json#pinPerZone): RiderProfile (Rider) gains safety { pinAlways: boolean } (always
         sent on GET / PATCH /rider/profile and the admin rider view; default false; not masked). PATCH /rider/profile accepts
         safety { pinAlways } with expectedVersion as today (version + 1); a non-boolean is 400 invalid_body. The change is
-        audited (admin_audit rider.safety_changed, adminId null, detail { pinAlways: { from, to } }).'
+        audited (admin_audit rider.safety_changed, adminId null, detail { pinAlways: { from, to } }). v0.18.185 (contract.json#shareTripV3):
+        Bug fix (owner 2026-11-29 ''Dela resestatus switches cannot stay on''): on movera-server the rider app had no server
+        place for its Trip share settings (it called the never-served /safety/preferences, so every save failed and the switch
+        was undone). Rider.safety gains tripShare (boolean, ''Resedelning'') and tripShareAuto (boolean, ''Dela varje resa
+        automatiskt''), both always sent on GET / PATCH /rider/profile and the admin rider view, default false, not masked.
+        PATCH /rider/profile safety now takes any of pinAlways, tripShare, tripShareAuto (at least one; a field left out is
+        kept; a non-boolean is 400 invalid_body), with expectedVersion as today (version + 1). A change is audited like pinAlways
+        (admin_audit rider.safety_changed, adminId null, detail { <field>: { from, to } } for each changed field). The ticked
+        contacts of Dela resestatus are the contacts'' own shareTrips on the server list (EmergencyContact.shareTrips, v0.18.116):
+        the rider app now sends and reads shareTrips on GET / PUT /rider/emergency-contacts.'
       required:
       - pinAlways
+      - tripShare
+      - tripShareAuto
       properties:
         pinAlways:
           type: boolean
           description: 'v0.18.182 (contract.json#pinPerZone): the rider asks for a PIN on all his own rides (default false).'
+        tripShare:
+          type: boolean
+          description: 'v0.18.185 (contract.json#shareTripV3): Dela resestatus ''Resedelning'' (default false).'
+        tripShareAuto:
+          type: boolean
+          description: 'v0.18.185 (contract.json#shareTripV3): Dela resestatus ''Dela varje resa automatiskt'' (default false).'
       additionalProperties: false
     RiderSafetyUpdate:
       type: object
       description: 'v0.18.182 (contract.json#pinPerZone): RiderProfile (Rider) gains safety { pinAlways: boolean } (always
         sent on GET / PATCH /rider/profile and the admin rider view; default false; not masked). PATCH /rider/profile accepts
         safety { pinAlways } with expectedVersion as today (version + 1); a non-boolean is 400 invalid_body. The change is
-        audited (admin_audit rider.safety_changed, adminId null, detail { pinAlways: { from, to } }).'
-      required:
-      - pinAlways
+        audited (admin_audit rider.safety_changed, adminId null, detail { pinAlways: { from, to } }). v0.18.185 (contract.json#shareTripV3):
+        Bug fix (owner 2026-11-29 ''Dela resestatus switches cannot stay on''): on movera-server the rider app had no server
+        place for its Trip share settings (it called the never-served /safety/preferences, so every save failed and the switch
+        was undone). Rider.safety gains tripShare (boolean, ''Resedelning'') and tripShareAuto (boolean, ''Dela varje resa
+        automatiskt''), both always sent on GET / PATCH /rider/profile and the admin rider view, default false, not masked.
+        PATCH /rider/profile safety now takes any of pinAlways, tripShare, tripShareAuto (at least one; a field left out is
+        kept; a non-boolean is 400 invalid_body), with expectedVersion as today (version + 1). A change is audited like pinAlways
+        (admin_audit rider.safety_changed, adminId null, detail { <field>: { from, to } } for each changed field). The ticked
+        contacts of Dela resestatus are the contacts'' own shareTrips on the server list (EmergencyContact.shareTrips, v0.18.116):
+        the rider app now sends and reads shareTrips on GET / PUT /rider/emergency-contacts.'
       properties:
         pinAlways:
           type: boolean
           description: 'v0.18.182 (contract.json#pinPerZone): turn the PIN on all my rides on or off.'
+        tripShare:
+          type: boolean
+          description: 'v0.18.185 (contract.json#shareTripV3): turn Resedelning on or off.'
+        tripShareAuto:
+          type: boolean
+          description: 'v0.18.185 (contract.json#shareTripV3): turn ''Dela varje resa automatiskt'' on or off.'
       additionalProperties: false
+      minProperties: 1
     CarModel:
       type: object
       description: 'v0.18.183 (contract.json#carCatalogue): Text ids, fixed in the seed file (never computed at boot, never

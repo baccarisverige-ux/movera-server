@@ -32,6 +32,9 @@ export interface RidersTable {
   moderation_set_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** v0.18.175 (migration 0144, contract.json#pinPerZone.riderChoice): the rider's own "PIN on all my rides". */
   pin_always: Generated<boolean>;
+  /** v0.18.185 (migration 0146, contract.json#shareTripV3.preferences): Dela resestatus "Resedelning" / "Dela varje resa automatiskt". */
+  trip_share_on: Generated<boolean>;
+  trip_share_auto: Generated<boolean>;
   version: Generated<number>;
   created_at: Timestamp;
   updated_at: Timestamp;
