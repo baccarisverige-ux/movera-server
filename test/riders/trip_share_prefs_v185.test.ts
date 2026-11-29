@@ -5,7 +5,7 @@ import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { call, signIn, testWorld } from "../support/world.js";
 
 /**
- * Contract v0.18.185 (contract.json#shareTripV3.preferences; owner 2026-11-29 "Dela resestatus switches cannot stay on"):
+ * Contract v0.18.185 (contract.json#tripSharePrefs; owner 2026-11-29 "Dela resestatus switches cannot stay on"):
  * the rider's Säkerhet › Dela resestatus switches are kept on the server as Rider.safety.tripShare / tripShareAuto.
  * PATCH /rider/profile safety takes any of pinAlways / tripShare / tripShareAuto; a field left out is kept; audited.
  */

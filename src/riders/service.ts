@@ -54,7 +54,7 @@ export function riderView(row: RiderRow, currency: string, byCurrency?: Array<{ 
     ...(row.language ? { language: row.language } : {}),
     consents: row.consents ?? {},
     // v0.18.175 (contract.json#pinPerZone.riderChoice): the rider's own PIN choice, always sent (default off).
-    // v0.18.185 (contract.json#shareTripV3.preferences): the Dela resestatus switches, always sent (default off).
+    // v0.18.185 (contract.json#tripSharePrefs): the Dela resestatus switches, always sent (default off).
     safety: { pinAlways: row.pin_always === true, tripShare: row.trip_share_on === true, tripShareAuto: row.trip_share_auto === true },
     // v0.18.39 A2 (G16): the rider sees a warning or pause with its reason.
     moderation: moderationView(row as never),
@@ -97,7 +97,7 @@ export async function updateRiderProfile(trx: Trx, riderId: string, body: unknow
       ...(update.language !== undefined ? { language: update.language } : {}),
       ...(update.consents !== undefined ? { consents: JSON.stringify({ ...((row.consents as object) ?? {}), ...update.consents }) } : {}),
       ...(update.safety?.pinAlways !== undefined ? { pin_always: update.safety.pinAlways } : {}),
-      // v0.18.185 (contract.json#shareTripV3.preferences): a field left out is kept.
+      // v0.18.185 (contract.json#tripSharePrefs): a field left out is kept.
       ...(update.safety?.tripShare !== undefined ? { trip_share_on: update.safety.tripShare } : {}),
       ...(update.safety?.tripShareAuto !== undefined ? { trip_share_auto: update.safety.tripShareAuto } : {}),
       version: row.version + 1,
