@@ -258,7 +258,7 @@ export async function hasFreshPosition(ex: Executor, driverId: string, now: Date
  * Contract v0.18.37 §61 (contract.json#goOfflineAfterTrips, owner 2026-11-05 "go offline mean after all trips finish"):
  * Go offline during a trip schedules offline; the state lives in drivers.offline_after_trip (rule 33, several copies).
  */
-type AfterTripRow = { driver_id: string; online_status: string; version: number; offline_after_trip?: boolean; offline_after_trip_at?: Date | null };
+type AfterTripRow = { driver_id: string; online_status: string; version: number; offline_after_trip?: boolean; offline_after_trip_at?: Date | null; next_trips_off?: boolean };
 
 /** Driver.offlineAfterTrip / offlineAfterTripSince (driver and admin views). */
 export function offlineAfterTripView(row: AfterTripRow): Record<string, unknown> {
@@ -273,8 +273,11 @@ export function offlineAfterTripView(row: AfterTripRow): Record<string, unknown>
 export async function availabilityOnTrip(trx: Trx, row: AfterTripRow, wanted: "online" | "offline", now: Date): Promise<boolean> {
   if (row.online_status !== "on_trip") return false;
   const flag = wanted === "offline";
-  if ((row.offline_after_trip === true) === flag) return true;
-  await trx.updateTable("drivers").set({ offline_after_trip: flag, offline_after_trip_at: flag ? now : null, version: row.version + 1, updated_at: now }).where("driver_id", "=", row.driver_id).execute();
+  // v0.18.181 (owner 2026-11-28): online on a trip (the banner "Ångra") is the same as holding the trip radar again:
+  // offline-after-trip cancelled AND new trips back on (next_trips_off cleared), one update.
+  const clearsNext = !flag && row.next_trips_off === true;
+  if ((row.offline_after_trip === true) === flag && !clearsNext) return true;
+  await trx.updateTable("drivers").set({ offline_after_trip: flag, offline_after_trip_at: flag ? now : null, ...(clearsNext ? { next_trips_off: false } : {}), version: row.version + 1, updated_at: now }).where("driver_id", "=", row.driver_id).execute();
   // From the tap no new offers: his open ones go at once (a job locks each trip in turn, as going offline does).
   if (flag) await scheduleTimer(trx, { kind: "withdraw_driver_offers", refId: row.driver_id, dueAt: now, payload: {} });
   return true;
@@ -300,15 +303,22 @@ export async function settleOfflineAfterTrip(trx: Trx, driverId: string, now: Da
 /* ---------------------------------------------------------------- v0.18.65 §86: stop next trips during a trip */
 
 /**
- * POST /driver/next-trips (contract.json#nextTripsSwitch, owner phone test 2026-11-11): the trip sheet's radar. On a
- * trip, on false stops next-trip offers for this trip (his open ones go at once), on true starts them again; the same
- * state again changes nothing. Off a trip nothing changes. The driver row is locked (rule 33).
+ * POST /driver/next-trips (contract.json#nextTripsSwitch, owner phone test 2026-11-11; v0.18.181 owner 2026-11-28): the
+ * trip sheet's radar. On a trip, on false stops next-trip offers (his open ones go at once) AND schedules offline after
+ * the trip (drivers.offline_after_trip, as POST /driver/availability offline on a trip). On true starts them again AND
+ * cancels a pending offline-after-trip, whatever set it (hold or Trip settings). The same state again changes nothing.
+ * Off a trip nothing changes. One transaction, the driver row is locked (rule 33).
  */
 export async function setNextTrips(trx: Trx, driverId: string, on: boolean, now: Date): Promise<void> {
-  const d = await trx.selectFrom("drivers").select(["online_status", "version", "next_trips_off"]).where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
-  if (d === undefined || d.online_status !== "on_trip" || d.next_trips_off === !on) return;
-  await trx.updateTable("drivers").set({ next_trips_off: !on, version: d.version + 1, updated_at: now }).where("driver_id", "=", driverId).execute();
-  if (!on) await scheduleTimer(trx, { kind: "withdraw_driver_offers", refId: driverId, dueAt: now, payload: {} });
+  const d = await trx.selectFrom("drivers").select(["online_status", "version", "next_trips_off", "offline_after_trip"]).where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
+  if (d === undefined || d.online_status !== "on_trip") return;
+  const off = !on;
+  if (d.next_trips_off !== off || d.offline_after_trip !== off) {
+    await trx.updateTable("drivers")
+      .set({ next_trips_off: off, offline_after_trip: off, ...(d.offline_after_trip !== off ? { offline_after_trip_at: off ? now : null } : {}), version: d.version + 1, updated_at: now })
+      .where("driver_id", "=", driverId).execute();
+    if (off) await scheduleTimer(trx, { kind: "withdraw_driver_offers", refId: driverId, dueAt: now, payload: {} });
+  }
 }
 
 /** Each trip starts with next trips on: called when a trip of his ends (releaseDriver, the driver row is his). */
