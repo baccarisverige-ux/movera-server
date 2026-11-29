@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.185",
+  "version": "0.18.187",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -12394,5 +12394,146 @@
     "driver": "Driver app: the Home Idag sheet \"Kontantresor\" switch is gone; no cash offer is hidden on the phone (DriverOfferPreferences.acceptsCash stays, always true, and no filter reads it). Ride preferences shows a full-width locked row above the ride-type grid with the existing text \"Kontantresor\" (cashRides), a checked box and a lock, not tappable, not counted in \"{n} av {m} aktiva\". No new text (owner \"Write nothing\").",
     "admin": "Admin: not affected; no setting (owner: always on). The owes-limit pages are unchanged.",
     "rider": "Rider app: not affected; pay in car is shown as before."
+  },
+  "diagnosticTrace": {
+    "since": "0.18.187",
+    "note": "v0.18.187 (diagnostic trace, the bug log; owner 2026-11-29 \"Could u add log in different area all kind to find bugs? Also for all ride lifecycle both app and all screens and functionalities\", \"I want bug log for each functionality of both apps\", a trace_summary log line and a global admin on/off switch; first trigger the driver radar_on sound on reopen with no tap (Rules audits/radar-audit-2026-11-29.md); Rules plan/PLAN-0.18.187-diagnostic-trace.md, plan/NUMBERS.md; Rule 0; X-Api-Version stays `0.5`; additive, optional; server migration 0147; openapi part 2020; follows v0.18.185): both apps keep a **ring buffer of the last 300 safe events** (app lifecycle, screens, actions, online and radar state with its source, sound play requests and player state, pushes, realtime events, the full ride lifecycle, network calls as method + route template + status + ms, permissions and connectivity) and send it as kind `trace` through the crash outbox to **`POST /telemetry/traces`** on a crash or error, on a suspicious event (the radar_on sound within 5 s of resume with no tap) and, while the admin turned tracing on for that person, every N minutes and when the app goes to the background. Privacy: allow-listed names and short tokens only; no names, phones, e-mails, free text, coordinates or addresses; ids hashed. The server scrubs again, keeps traces at most 30 days (admin setting, can only lower) and writes one `trace_summary` log line per stored trace. Admin: Bug traces timeline viewer, a global on/off switch, a per-person switch with an expiry (default 24 h) and the retention setting. The apps show nothing new (`contract.json#diagnosticTrace`).",
+    "buffer": "Each app keeps the last bufferSize events in memory and in one small file (written at most every 2 s and on pause), so a trace survives an app kill. An event is {t, m, a, n, f}: t = RFC 3339 UTC time, m = monotonic milliseconds since the app process started (wall-clock jumps do not move it), a = area, n = event name, f = at most 8 safe fields. Nothing is shown in the apps.",
+    "bufferSize": 300,
+    "maxFieldsPerEvent": 8,
+    "areas": {
+      "app": [
+        "start",
+        "resumed",
+        "inactive",
+        "hidden",
+        "paused",
+        "detached",
+        "restored",
+        "killed_last_run"
+      ],
+      "screen": [
+        "shown",
+        "popped"
+      ],
+      "action": [
+        "tap"
+      ],
+      "online": [
+        "go_online_tap",
+        "going_online",
+        "online",
+        "go_offline_tap",
+        "offline",
+        "radar_on",
+        "radar_off",
+        "next_trips_on",
+        "next_trips_off"
+      ],
+      "sound": [
+        "play",
+        "loop",
+        "stop",
+        "prime",
+        "player_state"
+      ],
+      "push": [
+        "received",
+        "opened"
+      ],
+      "realtime": [
+        "event",
+        "connected",
+        "disconnected"
+      ],
+      "ride": [
+        "quote",
+        "book",
+        "search",
+        "offer_shown",
+        "accept",
+        "decline",
+        "arrived",
+        "pin",
+        "start",
+        "stop",
+        "end",
+        "pay_in_car",
+        "rating",
+        "cancel",
+        "upgrade",
+        "raise_price",
+        "no_show",
+        "scheduled",
+        "status"
+      ],
+      "net": [
+        "call",
+        "error"
+      ],
+      "perm": [
+        "permission",
+        "location",
+        "connectivity"
+      ],
+      "trace": [
+        "suspicious",
+        "sent"
+      ]
+    },
+    "fields": "Allowed field keys (anything else is dropped): source (tap | server | restore | timer | push | realtime | system), route (screen or network route template), method, status, ms, file, caller, state, kind, sound, by, reasonCode, category, count, index, granted, on, type, tripId, offerId, result, code, sinceResumeMs, app. A value is a boolean, an integer, or a short token matching tokenPattern; anything else is dropped.",
+    "tokenPattern": "^[A-Za-z0-9_.:/-]{1,48}$",
+    "privacy": "No names, phone numbers, e-mails, free text (chat, notes, addresses typed), coordinates or addresses ever enter a trace. Locations are not traced at all (only location on/off and permission). Ids are hashed on the phone to h: + 8 hex characters (sha-256 of the id, first 8), so the same trip lines up inside one trace but cannot be looked up. Network calls keep the method, the route template (every id or number becomes :id, no query, no host), the status and the duration only, never bodies or headers. A value with an @, a phone number (8-15 digits) or a decimal coordinate is dropped. The server runs the same allow-list again before storing.",
+    "triggers": {
+      "error": "A crash or error report (any crashCatcher kind) also sends the trace (reason error).",
+      "suspicious": "A suspicious event sends the trace at once (reason suspicious). Defined now: sound radar_on played within suspiciousResumeMs of app resumed with no online go_online_tap in that window (the driver bug of 2026-11-29).",
+      "switch": "While the admin switch is on for this person: every everyMinutes and when the app goes to the background (reason switch)."
+    },
+    "suspiciousResumeMs": 5000,
+    "limits": "At most 1 trace per 60 s and 20 per hour per app install (a suspicious or error trace may skip the 60 s wait once); a trace body is at most maxBodyBytes (the oldest events are dropped to fit). The server stores at most 30 traces per person per hour; over it 202 and nothing stored.",
+    "maxBodyBytes": 49152,
+    "send": "POST /telemetry/traces (body TelemetryTrace) through the crash outbox (contract.json#crashCatcher.outbox): kept in the outbox file until the server answers 2xx or 4xx, sent again later and at the next launch. Only stored with a rider or driver token; without one 202 and nothing stored. 202 with an empty body.",
+    "switchRead": "GET /telemetry/trace-switch (rider or driver token) answers TraceSwitch {enabled, on, until, everyMinutes}. The apps read it at start, on resume and every 30 min. enabled false (the global switch) = the app sends no trace at all and keeps recording only in memory; on = the per-person switch is on until until.",
+    "server": "Table app_traces (migration 0147): id, app, actor, subject id, reason, app version, platform, event count, the scrubbed events, received at. trace_switches (actor, subject id, until, set by). trace_settings (one row): enabled (default true), keepDays (1-30, default 30), everyMinutes (1-60, default 10), defaultHours (1-168, default 24). The housekeeping job cleanup_app_traces deletes traces older than keepDays and switches past until. One structured log line per stored trace: {msg: trace_summary, app, person (h: + 8 hex of actor:subjectId), trigger (the reason), top (the first error or suspicious event as area.name, else the last event), count}; no PII.",
+    "admin": "Admin › Crashes & errors › Bug traces (area c76; any signed-in admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings keepDays, everyMinutes, defaultHours. GET /admin/traces, GET /admin/traces/{traceId}, GET/PUT /admin/traces/settings, GET/PUT/DELETE /admin/traces/switches/{actor}/{subjectId} (changes audited).",
+    "texts": {
+      "adminTraces": {
+        "sv": "Felspår",
+        "fr": "Traces de bugs",
+        "en": "Bug traces"
+      },
+      "adminTraceGlobal": {
+        "sv": "Felspår på",
+        "fr": "Traces de bugs activées",
+        "en": "Bug traces on"
+      },
+      "adminTracePerson": {
+        "sv": "Spåra den här personen",
+        "fr": "Tracer cette personne",
+        "en": "Trace this person"
+      },
+      "adminTraceUntil": {
+        "sv": "På till {time}",
+        "fr": "Activé jusqu’à {time}",
+        "en": "On until {time}"
+      },
+      "adminTraceKeepDays": {
+        "sv": "Spara spår (dagar)",
+        "fr": "Conserver les traces (jours)",
+        "en": "Keep traces (days)"
+      },
+      "adminTraceEvery": {
+        "sv": "Skicka var N:e minut",
+        "fr": "Envoyer toutes les N minutes",
+        "en": "Send every N minutes"
+      },
+      "adminTraceHours": {
+        "sv": "Påslagen i (timmar)",
+        "fr": "Activée pendant (heures)",
+        "en": "On for (hours)"
+      }
+    },
+    "driver": "Driver app: TraceLog ring buffer + scrubber; the radar_on detector; sound, online/radar (source tap | server | restore | timer), offers, trip steps, pushes, the driver stream, network, lifecycle, routes and permissions traced. No visible change.",
+    "rider": "Rider app: the same TraceLog + scrubber; quote, book, search, driver assigned, arrived, PIN, start, stops, end, pay in car, rating, cancel (by, reason code), upgrade, raise price, no-show, scheduled rides, pushes, realtime, network, lifecycle, routes and permissions traced. No visible change."
   }
 }

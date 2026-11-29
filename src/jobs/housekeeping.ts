@@ -2,6 +2,7 @@ import type { Executor } from "../db/db.js";
 import { sweepIdempotencyKeys } from "../http/idempotency.js";
 import { bookSilenceChecks } from "../trips/ride.js";
 import { purgeOldErrorGroups } from "../telemetry/errors.js";
+import { purgeOldTraces } from "../telemetry/traces.js";
 import { purgeOfferPushes } from "../dispatch/offerPush.js";
 import { pruneAdminLiveEvents } from "../realtime/adminEvents.js";
 import { sweepDocumentExpiry, sweepSignUpReminders } from "../drivers/reminders.js";
@@ -31,6 +32,8 @@ export const CLEANUP_TRIP_LOCATIONS = "cleanup_trip_locations";
 export const CLEANUP_TRIP_GAP_ROADS = "cleanup_trip_gap_roads";
 export const CLEANUP_TELEMETRY = "cleanup_telemetry";
 export const CLEANUP_ERROR_GROUPS = "cleanup_error_groups";
+/** v0.18.187 (contract.json#diagnosticTrace.server): app traces after trace_settings.keepDays (at most 30) and ended trace switches. */
+export const CLEANUP_APP_TRACES = "cleanup_app_traces";
 export const CLEANUP_OFFER_PUSHES = "cleanup_offer_pushes";
 export const CLEANUP_ADMIN_EVENTS = "cleanup_admin_events";
 export const CLEANUP_QUOTES = "cleanup_quotes";
@@ -69,6 +72,7 @@ const CLEANUPS: Record<string, Cleanup> = {
   },
   // contract v0.16.0: an error group not seen for 30 days goes too (its devices with it).
   [CLEANUP_ERROR_GROUPS]: (ex, now, limit) => purgeOldErrorGroups(ex, ago(now, 30 * DAY_MS), limit),
+  [CLEANUP_APP_TRACES]: purgeOldTraces,
   // v0.18.6 (checker LOW 10): new-offer push rows (never bell notices) a day after their offer ran out.
   [CLEANUP_OFFER_PUSHES]: (ex, now, limit) => purgeOfferPushes(ex, now, limit),
   // v0.18.22: admin live events after contract.json#adminLiveEvents.retentionHours (an older cursor gets resync).
