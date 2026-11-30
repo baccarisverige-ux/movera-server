@@ -6,12 +6,13 @@ import { liveDocument } from "../../config/service.js";
 import { pickupPayMinor, type PickupPayRate } from "../../rules/pickupPay.js";
 import { applyCommand } from "../../trips/commands.js";
 import { sql } from "kysely";
-import { certainWait, farDoc, farReachKm, maxPickupKm, newSearch, nobodyNew, planRound, rank, reaskLimitOf, startOf, type DispatchDoc, type SearchState } from "../engine.js";
+import { certainWait, farDoc, farReachKm, maxPickupKm, newSearch, nobodyNew, planRound, rank, reaskLimitOf, startOf, type Candidate, type DispatchDoc, type SearchState } from "../engine.js";
 import { ROUND, OPEN_STATUSES, lockTripNow, localTime, controlOf } from "./shared.js";
 import { candidatesFrom, freeRowsAsCandidates, lockAndRecheck, poolRows, type PoolRows } from "./candidates.js";
 import { exclusiveOnlyDoc } from "./start.js";
 import { loadOffer, offerView, riderRatingForOffer, FeedQueue } from "./offers.js";
 import { positiveSeconds } from "./adminOffers.js";
+import { gateCandidates, reofferGate, type ReofferGate } from "../reoffer.js";
 import { QUEUE_REASON, queueMayPick, queuePick } from "../../airportQueue/service.js";
 
 /* ---------------------------------------------------------------- rounds */
@@ -85,15 +86,22 @@ export async function runRound(trx: Trx, tripId: string, now: Date, queue: FeedQ
   const passedRows = await trx.selectFrom("offers").select(["driver_id", sql<string>`count(*)`.as("n")]).where("trip_id", "=", tripId).where("status", "in", ["declined", "expired"]).where("sent_at", ">=", search.started_at).groupBy("driver_id").execute();
   const passed = new Set(passedRows.map((r) => r.driver_id));
   const spent = new Set(passedRows.filter((r) => Number(r.n) >= reaskLimitOf(doc)).map((r) => r.driver_id));
+  // v0.18.190 (contract.json#dispatchReoffer): with DispatchDocument.reoffer set, who may come back after a pass, when
+  // and as which kind, read from this search's offers (rule 33). Without it nothing is read and nothing changes.
+  const gate: ReofferGate | null = doc.reoffer
+    ? reofferGate(doc, await trx.selectFrom("offers").select(["driver_id", "kind", "status", "sent_at", "answered_at", "expires_at"]).where("trip_id", "=", tripId).where("sent_at", ">=", search.started_at).execute(), now)
+    : null;
+  const gated = <T extends Candidate>(list: T[]): T[] => (gate ? gateCandidates(list, gate) : list);
   const far = farReachKm(doc);
   // A wait is radar.seconds (exclusive.seconds with Radar off), contract.json ranges radar.seconds 5–120: 0 s is not a
   // contract value and would spin the round timer, so the same guard applies (checker M2, 2026-11-01).
-  const waitRound = (seconds: number) => scheduleTimer(trx, { kind: ROUND, refId: tripId, dueAt: new Date(Math.min(now.getTime() + positiveSeconds(seconds, 15) * 1000, search.end_at.getTime())), payload: {} });
+  // v0.18.190: a driver held back only by reoffer.waitSeconds is looked at again when his wait ends (not later).
+  const waitRound = (seconds: number) => scheduleTimer(trx, { kind: ROUND, refId: tripId, dueAt: new Date(Math.min(now.getTime() + positiveSeconds(seconds, 15) * 1000, search.end_at.getTime(), gate?.nextAt !== null && gate?.nextAt !== undefined ? Math.max(gate.nextAt, now.getTime() + 1000) : Number.MAX_SAFE_INTEGER)), payload: {} });
   // Job 1 (fix plan R1 d): drivers beyond the widest step are never read (they are out of range for every round).
   // v0.18.39 §63: once the search took its far step (state.far), the widest step is limits.farReachKm.
   const poolFor = async (rules: DispatchDoc, read?: PoolRows) => {
     const p = await candidatesFrom(trx, trip, now, read ?? (await poolRows(trx, trip, rules, now, { reachKm: maxPickupKm(rules) })));
-    return { ...p, candidates: p.candidates.filter((c) => !spent.has(c.driverId)) };
+    return { ...p, candidates: gated(p.candidates.filter((c) => !spent.has(c.driverId))) };
   };
   let rules = state.far && far !== null ? farDoc(doc, far) : doc;
   const box = await poolRows(trx, trip, rules, now, { reachKm: maxPickupKm(rules) });
@@ -103,7 +111,8 @@ export async function runRound(trx: Trx, tripId: string, now: Date, queue: FeedQ
   // written and scheduled as below without reading them. Not taken when the far step may still come (it re-plans), a
   // driver on a trip is in the box (his km needs onTripReach), or the pickup is in an on airport queue area (queuePick).
   const boxFree = options.readFactsAlways || (!state.far && far !== null) ? null : freeRowsAsCandidates(box, now, spent);
-  const sure = boxFree === null ? null : certainWait(rules, state, rank(rules, boxFree, trip.category_id));
+  const boxGated = boxFree === null ? null : gated(boxFree);
+  const sure = boxGated === null ? null : certainWait(rules, state, rank(rules, boxGated, trip.category_id));
   if (sure !== null && !(await queueMayPick(trx, trip))) {
     await trx.updateTable("searches").set({ state: JSON.stringify(sure.state), rounds: search.rounds + 1, updated_at: now }).where("trip_id", "=", tripId).execute();
     await waitRound(sure.round.seconds);

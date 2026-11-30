@@ -26,6 +26,9 @@ export type DispatchDoc = {
   noDriverNearby?: { on: boolean; afterSec: number; message?: string };
   /** v0.18.39 §63 (boss 1 for the owner): offers one driver may let pass in a search before he is not asked again (1–5, default 2). */
   reaskLimit?: number;
+  /** v0.18.190 (owner 2026-11-29/30 "Coming back to a driver"): may a trip come back to a driver who let an offer of it
+   * pass, and how. Missing = today's behaviour exactly (see reoffer.ts). */
+  reoffer?: Reoffer;
   /** v0.18.11: drivers of these zones are candidates too from search step afterStep (1-based, missing = last step). */
   neighbours?: { on: boolean; zoneIds: string[]; afterStep?: number };
   choose: { how: "auto" | "manual"; radarAbove: number; main: Mode; backup?: string; times: Array<{ id: string; on: boolean; from: string; to: string; mode: Mode }> };
@@ -38,6 +41,8 @@ export type DispatchDoc = {
   bookedNext?: { on: boolean; withinMin: number };
   waiting: Array<{ id: string; kind: string; on: boolean; afterMin: number; message: string; extraMin?: number | null }>;
 };
+
+export type Reoffer = { afterExclusive?: boolean; afterRadar?: boolean; as?: "either" | Mode; othersFirst?: { on: boolean; drivers: number }; waitSeconds?: number };
 
 export type Control = { paused: boolean; mode: Mode | null };
 
@@ -118,9 +123,13 @@ export type Candidate = {
   neighbour?: boolean;
   /** v0.18.33 (owner Q7): a driver on a trip who can still reach this booked ride in time (Exclusive only, never Radar). */
   bookedNext?: boolean;
+  /** v0.18.190 reoffer.as: a driver who let an offer pass comes back only as this kind (missing = either). */
+  onlyAs?: Mode;
+  /** v0.18.190 reoffer.as "exclusive": he may be asked Exclusive again although he is in SearchState.asked. */
+  again?: boolean;
 };
 
-export type Ranked = { id: string; km: number; score: number; fav: boolean; near: boolean; riding: boolean; out: boolean; neighbour?: boolean; bookedNext?: boolean };
+export type Ranked = { id: string; km: number; score: number; fav: boolean; near: boolean; riding: boolean; out: boolean; neighbour?: boolean; bookedNext?: boolean; onlyAs?: Mode; again?: boolean };
 
 /** v0.18.9: a mode's own search steps (radar.steps / exclusive.steps), else the shared radius.steps. */
 export function stepsOf(doc: DispatchDoc, mode: Mode): number[] {
@@ -190,7 +199,7 @@ export function rank(doc: DispatchDoc, candidates: Candidate[], categoryId: stri
       if (w && r !== null && r !== undefined) score += halfUp((w / wsum) * 100 * Math.max(0, Math.min(1, r)));
     }
     const out = (!!f && !near && !d.bookedNext) || !(d.categoryIds ?? [categoryId]).includes(categoryId) || km > maxKm || (maxEta > 0 && eta > maxEta);
-    return { id: d.driverId, km, score, fav: fav && !!weights.get("favourite"), near, riding: !!f, out, ...(d.neighbour ? { neighbour: true } : {}), ...(d.bookedNext ? { bookedNext: true } : {}) };
+    return { id: d.driverId, km, score, fav: fav && !!weights.get("favourite"), near, riding: !!f, out, ...(d.neighbour ? { neighbour: true } : {}), ...(d.bookedNext ? { bookedNext: true } : {}), ...(d.onlyAs ? { onlyAs: d.onlyAs } : {}), ...(d.again ? { again: true } : {}) };
   });
   return rows.sort((a, b) => b.score - a.score || a.km - b.km || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
@@ -198,7 +207,7 @@ export function rank(doc: DispatchDoc, candidates: Candidate[], categoryId: stri
 function inRange(doc: DispatchDoc, ranked: Ranked[], mode: Mode, km: number, step = Number.MAX_SAFE_INTEGER): Ranked[] {
   const n = doc.neighbours;
   const neighboursFrom = n?.on ? Math.max(1, n.afterStep ?? stepCount(doc)) - 1 : Number.MAX_SAFE_INTEGER;
-  return ranked.filter((r) => !r.out && r.km <= km && (!r.neighbour || step >= neighboursFrom) && (!r.riding || (mode === "exclusive" && (r.bookedNext === true || (doc.finishing.exclusive && doc.exclusiveWhileDriving.on)))));
+  return ranked.filter((r) => !r.out && r.km <= km && (!r.onlyAs || r.onlyAs === mode) && (!r.neighbour || step >= neighboursFrom) && (!r.riding || (mode === "exclusive" && (r.bookedNext === true || (doc.finishing.exclusive && doc.exclusiveWhileDriving.on)))));
 }
 
 /** Where a search is in its steps (stored per trip by the runtime). */
@@ -211,6 +220,9 @@ export function newSearch(mode: Mode, pending?: "both" | "byDistance"): SearchSt
 export type Round =
   | { type: "offer"; kind: Mode; radiusKm: number; driverIds: string[]; reasonCode?: string; alsoRadar?: { radiusKm: number; driverIds: string[] } }
   | { type: "wait"; seconds: number };
+
+/** Not yet asked as Exclusive in this cycle, or a v0.18.190 Exclusive comeback (reoffer.as "exclusive"). */
+const askable = (s: SearchState) => (r: Ranked) => !s.asked.includes(r.id) || r.again === true;
 
 const reasonFor = (r: Ranked, ring: Ranked[]) => (r.fav ? "favourite" : r.near ? "finishing-nearby" : r === ring[0] ? "best-match" : "nearby");
 
@@ -228,14 +240,14 @@ export function planRound(doc: DispatchDoc, input: SearchState, ranked: Ranked[]
     // Exclusive first, else Radar first.
     const nearKm = doc.start?.nearKm ?? 2;
     const nearest = inRange(doc, ranked, "exclusive", kmAt(doc, "exclusive", 0), 0)
-      .filter((r) => !s.asked.includes(r.id))
+      .filter(askable(s))
       .reduce<Ranked | undefined>((m, r) => (!m || r.km < m.km ? r : m), undefined);
     s.cur = nearest && nearest.km <= nearKm ? "exclusive" : "radar";
   } else if (pending === "both") {
     // v0.18.9: Exclusive to the best driver and, at the same moment, Radar to the next radar.drivers (best left out).
     const exKm = kmAt(doc, "exclusive", 0);
     const ex = inRange(doc, ranked, "exclusive", exKm, 0);
-    const best = ex.find((r) => !s.asked.includes(r.id));
+    const best = ex.find(askable(s));
     if (best) {
       const rKm = kmAt(doc, "radar", 0);
       const shown = inRange(doc, ranked, "radar", rKm, 0).filter((r) => r.id !== best.id).slice(0, doc.radar.drivers);
@@ -251,7 +263,7 @@ export function planRound(doc: DispatchDoc, input: SearchState, ranked: Ranked[]
   for (let guard = 0; guard < 1000; guard++) {
     if (s.repeat) {
       const ex = inRange(doc, ranked, "exclusive", kmAt(doc, "exclusive", last));
-      const next = ex.find((r) => !s.asked.includes(r.id));
+      const next = ex.find(askable(s));
       const rKm = kmAt(doc, "radar", last);
       const shown = inRange(doc, ranked, "radar", rKm).slice(0, doc.radar.drivers);
       if (doc.exclusive.on && next) {
@@ -263,7 +275,9 @@ export function planRound(doc: DispatchDoc, input: SearchState, ranked: Ranked[]
       // Job 1 (owner Q1 2026-11-04 "a driver who declined a live exclusive offer may get it again in a later round: YES";
       // BL M6-e): with Radar off nobody would ever see the trip again once every driver in range was asked. So, after
       // one wait of exclusive.reaskAfterSeconds (an admin setting, missing = exclusive.seconds), a new Exclusive cycle starts: the drivers in range are asked again, best first.
-      if (doc.exclusive.on && !doc.radar.on && ex.length > 0) {
+      // v0.18.190: only while reoffer.as is "either" (missing = today); "radar" never brings it back as Exclusive and
+      // "exclusive" brings each driver back on his own (Ranked.again) once othersFirst / waitSeconds allow.
+      if (doc.exclusive.on && !doc.radar.on && ex.length > 0 && (doc.reoffer?.as ?? "either") === "either") {
         if (s.again) {
           const inRange = new Set(ex.map((r) => r.id));
           s.asked = s.asked.filter((id) => !inRange.has(id));
@@ -294,7 +308,7 @@ export function planRound(doc: DispatchDoc, input: SearchState, ranked: Ranked[]
       if (shown.length) return { state: s, round: { type: "offer", kind: "radar", radiusKm: km, driverIds: shown.map((r) => r.id) } };
       continue;
     }
-    const next = ring.find((r) => !s.asked.includes(r.id));
+    const next = ring.find(askable(s));
     if (next && s.tried < doc.exclusive.drivers) {
       s.asked.push(next.id);
       s.tried += 1;
@@ -329,6 +343,8 @@ export function planRound(doc: DispatchDoc, input: SearchState, ranked: Ranked[]
 export function certainWait(doc: DispatchDoc, state: SearchState, ranked: Ranked[]): { state: SearchState; round: Extract<Round, { type: "wait" }> } | null {
   if (state.pending !== undefined) return null;
   if (doc.exclusive.on && !doc.radar.on && inRange(doc, ranked, "exclusive", kmAt(doc, "exclusive", stepCount(doc) - 1)).length > 0) return null;
+  // v0.18.190: an Exclusive comeback (Ranked.again) picks one driver, not an emptiness test.
+  if (ranked.some((r) => r.again)) return null;
   const planned = planRound(doc, state, ranked);
   return planned.round.type === "wait" ? { state: planned.state, round: planned.round } : null;
 }
