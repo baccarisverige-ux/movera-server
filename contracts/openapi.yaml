@@ -1,11 +1,11 @@
-# Movera API v0.18.191 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.192 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.191
+  version: 0.18.192
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.191 in this folder; this file must agree with them.
+    v0.18.192 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.191
+  version: 0.18.192
   source: contract.json
 paths:
   /auth/otp/request:
@@ -30667,6 +30667,8 @@ components:
               description: The zone's switch.
               default: true
           additionalProperties: false
+        searchingSheet:
+          $ref: '#/components/schemas/SearchingSheetSettings'
     DriverAppConfig:
       type: object
       description: Per-zone driver document built by Admin exporters. Unknown keys are ignored; missing keys fall back to
@@ -45877,4 +45879,123 @@ components:
           type: boolean
           description: One short soft sound when the card appears (never in silent mode).
           default: true
+      additionalProperties: false
+    SearchingSheetCard:
+      type: object
+      description: 'v0.18.192 (contract.json#searchingSheet): The cards are an iPhone-style Smart Stack: ONE card in place
+        (about 340 x 360, picture top about 190, a dark coloured band with title, text and a white pill button), the next
+        card visible slightly behind; vertical swipe changes the card with a 3D tilt (the outgoing card tilts back about 40
+        degrees, flies up, blurs and fades; the next one rises from behind); side dots on the right. Auto-advance every autoAdvanceSeconds
+        (default 10) for ONE round only, then it stops on the first card; any touch stops the auto-advance. Default order
+        and buttons: safety (Säkerhet -> Safety Kit), payment (Så funkar det -> the existing pay-in-car info), places (Sparade
+        platser -> Saved places), game (Spela -> Movera Park).'
+      required:
+      - id
+      properties:
+        id:
+          type: string
+          enum:
+          - safety
+          - payment
+          - places
+          - game
+        'on':
+          type: boolean
+        image:
+          oneOf:
+          - type: string
+            maxLength: 400000
+            pattern: ^(https://|data:image/(jpeg|png|webp);base64,)
+          - type: 'null'
+          description: An image is either an https URL (at most 2,048 characters) or an uploaded picture as a data URL "data:image/jpeg|png|webp;base64,..."
+            of at most 400,000 characters (the admin compresses an upload before saving). Anything else is refused on save
+            (400 invalid_document). The app shows the built-in picture while a remote one loads or when it fails.
+        title:
+          type: object
+          description: Card title per language.
+          properties:
+            sv:
+              type: string
+              maxLength: 80
+              minLength: 1
+            fr:
+              type: string
+              maxLength: 80
+              minLength: 1
+            en:
+              type: string
+              maxLength: 80
+              minLength: 1
+          additionalProperties: false
+        text:
+          type: object
+          description: Card text per language.
+          properties:
+            sv:
+              type: string
+              maxLength: 160
+              minLength: 1
+            fr:
+              type: string
+              maxLength: 160
+              minLength: 1
+            en:
+              type: string
+              maxLength: 160
+              minLength: 1
+          additionalProperties: false
+        button:
+          type: object
+          description: Button label per language.
+          properties:
+            sv:
+              type: string
+              maxLength: 30
+              minLength: 1
+            fr:
+              type: string
+              maxLength: 30
+              minLength: 1
+            en:
+              type: string
+              maxLength: 30
+              minLength: 1
+          additionalProperties: false
+      additionalProperties: false
+    SearchingSheetSettings:
+      type: object
+      description: 'v0.18.192 (contract.json#searchingSheet): Per zone in the zone''s rider document (rider_app_config; its
+        own, else its country standard): searchingSheet { autoAdvanceSeconds (integer 0 or 3-60; 0 = no auto-advance; default
+        10, one round), gameOn (boolean, default true), popupImage (image or null), cards (array, the order shown; each id
+        at most once of safety | payment | places | game; a missing id is added at the end with its defaults): { id, on (boolean),
+        image (image or null = the built-in picture), title, text, button ({ sv, fr, en }; each 1-80 / 1-160 / 1-30 characters;
+        a missing language = the default text) } }. Defaults: configDefaults.searchingSheet. Saved and published like every
+        rider document field (settings.edit / settings.publish). PUT/publish of rider_app_config checks searchingSheet (400
+        invalid_document with the field). GET /rider/config ALWAYS serves searchingSheet complete: the stored values, every
+        missing or bad value replaced by its default, the four cards present (stored order first, then the missing ones).'
+      properties:
+        autoAdvanceSeconds:
+          type: integer
+          minimum: 0
+          maximum: 60
+          default: 10
+          description: 0 = no auto-advance; else 3-60 (one round, then it stops on the first card).
+        gameOn:
+          type: boolean
+          description: Movera Park game card shown.
+          default: true
+        popupImage:
+          oneOf:
+          - type: string
+            maxLength: 400000
+            pattern: ^(https://|data:image/(jpeg|png|webp);base64,)
+          - type: 'null'
+          description: An image is either an https URL (at most 2,048 characters) or an uploaded picture as a data URL "data:image/jpeg|png|webp;base64,..."
+            of at most 400,000 characters (the admin compresses an upload before saving). Anything else is refused on save
+            (400 invalid_document). The app shows the built-in picture while a remote one loads or when it fails.
+        cards:
+          type: array
+          items:
+            $ref: '#/components/schemas/SearchingSheetCard'
+          maxItems: 4
       additionalProperties: false
