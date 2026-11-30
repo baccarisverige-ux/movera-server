@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.185",
+  "version": "0.18.190",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -12394,5 +12394,78 @@
     "driver": "Driver app: the Home Idag sheet \"Kontantresor\" switch is gone; no cash offer is hidden on the phone (DriverOfferPreferences.acceptsCash stays, always true, and no filter reads it). Ride preferences shows a full-width locked row above the ride-type grid with the existing text \"Kontantresor\" (cashRides), a checked box and a lock, not tappable, not counted in \"{n} av {m} aktiva\". No new text (owner \"Write nothing\").",
     "admin": "Admin: not affected; no setting (owner: always on). The owes-limit pages are unchanged.",
     "rider": "Rider app: not affected; pay in car is shown as before."
+  },
+  "dispatchReoffer": {
+    "since": "0.18.190",
+    "note": "v0.18.190 (dispatch: coming back to a driver; owner 2026-11-29 \"add if driver decline exclusive can come back on radar or not and if decline radar can come back or not and how come back and must go others first how many and if come back can add time to come back or not !! Also add overview of each fonctionnalites selected\", 2026-11-30 \"Yes, build\"; Rules plan/PLAN-dispatch-reoffer.md, plan/NUMBERS.md; Rule 0; X-Api-Version stays `0.5`; additive, optional; no migration; openapi part 2050; follows v0.18.185): new optional **`DispatchDocument.reoffer`** { afterExclusive, afterRadar, as, othersFirst { on, drivers }, waitSeconds } (per zone, Admin › Dispatch › Radar · Exclusive \"Coming back to a driver\"): after a driver declined or let an offer of the trip run out, may the trip come back to him in this search, as which kind, after how many other drivers and after how long. Order: reaskLimit (hard limit) always wins; then a No for the kind he passed; then othersFirst and waitSeconds must both be met; then he comes back only as `as`. **Missing `reoffer` = the behaviour before v0.18.190 exactly**, and the defaults (Yes, Yes, either, othersFirst off, no wait) give the same rounds. The admin also shows an Overview line and a \"What will happen\" timeline computed from the zone's values (admin only). Driver and rider apps: no change (a comeback is a normal Exclusive or Radar offer) (`contract.json#dispatchReoffer`).",
+    "defaults": {
+      "afterExclusive": true,
+      "afterRadar": true,
+      "as": "either",
+      "othersFirst": {
+        "on": false,
+        "drivers": 2
+      },
+      "waitSeconds": 0
+    },
+    "ranges": {
+      "othersFirstDrivers": [
+        1,
+        10
+      ],
+      "waitSeconds": [
+        0,
+        600
+      ]
+    },
+    "asValues": [
+      "either",
+      "exclusive",
+      "radar"
+    ],
+    "rule": "A pass = an offer of this trip in this search that the driver declined or let run out (expired, also called ignored); a withdrawn offer is not a pass. For each driver who passed, in this order: (a) DispatchDocument.reaskLimit reached: he is never asked again in this search (hard limit, wins always); (b) he passed an Exclusive and afterExclusive is false, or he passed a Radar offer and afterRadar is false: he is never asked again in this search; (c) othersFirst.on and fewer than othersFirst.drivers OTHER drivers were sent an offer of this trip since his last pass was sent, or waitSeconds > 0 and fewer than waitSeconds have gone by since his last pass (its answer, or its expiry): not in this round (both must be met); (d) else he may come back, only as `as`: either = as before v0.18.190 (Radar rounds show him again; an Exclusive is not asked again to the same driver except, with Radar off, the ask-again cycle after exclusive.reaskAfterSeconds); radar = Radar rounds only; exclusive = Exclusive offers only (asked again, best first, even though he was asked before).",
+    "legacy": "Missing reoffer = the behaviour before v0.18.190 exactly. exclusive.reaskAfterSeconds keeps its meaning (the Radar-off ask-again wait) and is used only while reoffer.as is either (or missing).",
+    "server": "movera-server src/dispatch/reoffer.ts (pure gate) + runtime/rounds.ts: the passes are read from the offers table of this search (rule 33, one query, only when reoffer is set); blocked drivers are left out of the round; a round that can only wait on a driver's waitSeconds is due when that wait ends (not later). No migration, no new route.",
+    "admin": "Admin › Dispatch › Radar · Exclusive: Overview (one line of chips: what is on and its values), What will happen (timeline from the zone's values: start, Exclusive drivers and seconds, steps, if all say no, Radar drivers and seconds, repeat, coming back, end), and the card \"Coming back to a driver\" under Exclusive: Ask one driver at most (the same reaskLimit as Rules), After an Exclusive he declined or ignored Yes/No, After a Radar offer he declined or ignored Yes/No, How it comes back (Either as before / As Exclusive / As Radar), Other drivers first (on/off, 1-10), Wait before it comes back (on/off, 0-600 s), and a How they combine note. The admin writes reoffer only once one of these is changed.",
+    "driver": "Driver app: no change (a comeback is a normal Exclusive or Radar offer).",
+    "rider": "Rider app: no change.",
+    "texts": {
+      "en": {
+        "title": "Coming back to a driver",
+        "afterExclusive": "After an Exclusive he declined or ignored",
+        "afterRadar": "After a Radar offer he declined or ignored",
+        "as": "How it comes back",
+        "asEither": "As before",
+        "asExclusive": "As Exclusive",
+        "asRadar": "As Radar",
+        "othersFirst": "Other drivers first",
+        "waitSeconds": "Wait before it comes back",
+        "combine": "How they combine: \"Ask one driver at most\" is the hard limit and always wins. A \"No\" above stops it after the first time. \"Other drivers first\" and the wait must BOTH be met before it comes back."
+      },
+      "sv": {
+        "title": "Tillbaka till en förare",
+        "afterExclusive": "Efter en Exklusiv han nekade eller missade",
+        "afterRadar": "Efter ett Radar-erbjudande han nekade eller missade",
+        "as": "Hur den kommer tillbaka",
+        "asEither": "Som förut",
+        "asExclusive": "Som Exklusiv",
+        "asRadar": "Som Radar",
+        "othersFirst": "Andra förare först",
+        "waitSeconds": "Vänta innan den kommer tillbaka",
+        "combine": "Så fungerar de ihop: \"Fråga en förare högst\" är den hårda gränsen och vinner alltid. Ett \"Nej\" ovan stoppar efter första gången. \"Andra förare först\" och väntan måste BÅDA vara uppfyllda innan den kommer tillbaka."
+      },
+      "fr": {
+        "title": "Retour vers un chauffeur",
+        "afterExclusive": "Après une Exclusive refusée ou ignorée",
+        "afterRadar": "Après une offre Radar refusée ou ignorée",
+        "as": "Comment elle revient",
+        "asEither": "Comme avant",
+        "asExclusive": "En Exclusive",
+        "asRadar": "En Radar",
+        "othersFirst": "D'autres chauffeurs d'abord",
+        "waitSeconds": "Attente avant le retour",
+        "combine": "Comment ils se combinent : « Demander au plus » est la limite stricte et gagne toujours. Un « Non » ci-dessus arrête après la première fois. « D'autres chauffeurs d'abord » et l'attente doivent TOUS LES DEUX être remplis avant le retour."
+      }
+    }
   }
 }
