@@ -108,6 +108,8 @@ function bodyFor(route: string): Json | undefined {
     "POST /rides/:rideId/cancel": { ...v, reasonCode: "plans_changed" },
     "POST /trips/:tripId/cancel-reason": { ...v, reasonCode: "plans_changed" },
     "POST /trips/:tripId/raise-price": { ...v, increase: SEK(1000) },
+    // v0.18.186 (contract.json#upgradeWhileSearching).
+    "POST /trips/:tripId/upgrade": { ...v, upgradeQuoteId: "qte_matrix" },
     "POST /trips/:tripId/rating": { ...v, stars: 1 },
     "POST /trips/:tripId/messages": { ...v, text: "hello" },
     "POST /trips/:tripId/keep-waiting": { ...v, answer: "stop" },

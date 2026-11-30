@@ -143,5 +143,16 @@
     "on": true,
     "afterSec": 300,
     "message": "No driver nearby right now. We keep searching for you."
+  },
+  "upgradeOffer": {
+    "on": true,
+    "validitySeconds": 30,
+    "ladder": {
+      "economy": "priority",
+      "comfort": "premium",
+      "xl": "raise",
+      "child_seat": "raise",
+      "premium": "raise"
+    }
   }
 }

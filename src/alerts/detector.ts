@@ -488,6 +488,8 @@ async function liveTrafficCauses(ctx: Ctx): Promise<Cause[]> {
     // Review #328 F5: quotes live QUOTE_TTL (5 min) so expires_at > since uses the expires_at index; created_at narrows.
     .where("expires_at", ">", since)
     .where("created_at", ">", since)
+    // v0.18.186: an upgrade quote reuses the trip's stored route (no route call); it says nothing about live traffic.
+    .where("upgrade_for_trip_id", "is", null)
     .groupBy(["zone_id", "route_source"])
     .execute();
   const perCountry = new Map<string, { other: number; google: number }>();

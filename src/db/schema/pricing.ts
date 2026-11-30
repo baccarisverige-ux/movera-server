@@ -67,6 +67,8 @@ export interface QuotesTable {
   payment_method: string | null;
   expires_at: Timestamp;
   used_at: Timestamp | null;
+  /** v0.18.186 (migration 0146): set on an upgrade quote (POST /trips/{tripId}/upgrade-quote): the trip it may switch. */
+  upgrade_for_trip_id: ColumnType<string | null, string | null | undefined, string | null>;
   created_at: Timestamp;
 }
 

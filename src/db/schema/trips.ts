@@ -117,6 +117,9 @@ export interface TripsTable {
   created_at: Timestamp;
   updated_at: Timestamp;
   stop_visits: JsonDefault<unknown[]>;
+  /** v0.18.186 (migration 0146, contract.json#upgradeWhileSearching): the first booked category when the rider upgraded while searching. */
+  upgraded_from_category_id: ColumnType<string | null, string | null | undefined, string | null>;
+  upgraded_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 export interface TripEventsTable {
