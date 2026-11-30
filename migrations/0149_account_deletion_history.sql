@@ -11,3 +11,7 @@ CREATE TABLE IF NOT EXISTS account_deletion_history (
 );
 CREATE INDEX IF NOT EXISTS account_deletion_history_account ON account_deletion_history (account_kind, account_id);
 CREATE INDEX IF NOT EXISTS account_deletion_history_requested ON account_deletion_history (requested_at DESC);
+-- undo: (Rule 21: only with the owner's OK, the reactivation history rows would be lost)
+-- DROP INDEX IF EXISTS account_deletion_history_requested;
+-- DROP INDEX IF EXISTS account_deletion_history_account;
+-- DROP TABLE IF EXISTS account_deletion_history;
