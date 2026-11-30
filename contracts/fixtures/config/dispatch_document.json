@@ -154,5 +154,9 @@
       "child_seat": "raise",
       "premium": "raise"
     }
+  },
+  "upgradePopup": {
+    "seconds": 25,
+    "sound": true
   }
 }

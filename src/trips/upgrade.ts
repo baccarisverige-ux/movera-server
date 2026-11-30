@@ -27,8 +27,9 @@ import { bookingRulesFor } from "./ride.js";
  */
 
 type Offer = { on: boolean; validitySeconds: number; ladder: Record<string, string> };
-type DispatchShape = { upgradeOffer?: Partial<Offer>; waiting?: Array<{ kind?: string; on?: boolean; afterMin?: number }> };
-const DEFAULTS = (contract as unknown as { configDefaults: { dispatch: { zone: { upgradeOffer: Offer; waiting: Array<{ kind: string; on: boolean; afterMin: number }> } } } }).configDefaults.dispatch.zone;
+type Popup = { seconds: number; sound: boolean };
+type DispatchShape = { upgradeOffer?: Partial<Offer>; upgradePopup?: Partial<Popup>; waiting?: Array<{ kind?: string; on?: boolean; afterMin?: number }> };
+const DEFAULTS = (contract as unknown as { configDefaults: { dispatch: { zone: { upgradeOffer: Offer; upgradePopup: Popup; waiting: Array<{ kind: string; on: boolean; afterMin: number }> } } } }).configDefaults.dispatch.zone;
 const SCORE = (contract as unknown as { dispatch: { score: { pickupKmh: number } } }).dispatch.score;
 const CATEGORY_ID = /^[a-z][a-z0-9_]{1,31}$/;
 
@@ -45,6 +46,20 @@ export function upgradeOfferOf(doc: DispatchShape | null | undefined): Offer {
     on: typeof v?.on === "boolean" ? v.on : d.on,
     validitySeconds: typeof secs === "number" && Number.isInteger(secs) && secs >= 10 && secs <= 120 ? secs : d.validitySeconds,
     ladder,
+  };
+}
+
+/**
+ * v0.18.191 (contract.json#cancelFreeAnyTime.popup; owner 2026-11-30 mockup v3 "Yes, build"): the floating card's
+ * count-down seconds (10-120) and sound switch; a missing or wrong value reads as its default (25 s, sound on).
+ */
+export function upgradePopupOf(doc: DispatchShape | null | undefined): Popup {
+  const d = DEFAULTS.upgradePopup;
+  const v = doc?.upgradePopup;
+  const secs = v?.seconds;
+  return {
+    seconds: typeof secs === "number" && Number.isInteger(secs) && secs >= 10 && secs <= 120 ? secs : d.seconds,
+    sound: typeof v?.sound === "boolean" ? v.sound : d.sound,
   };
 }
 
@@ -69,6 +84,7 @@ export type UpgradeQuote =
       etaMinutes: number | null;
       expiresAt: string;
       validitySeconds: number;
+      popup?: Popup;
     };
 
 const notOffered = (why: string) => new ApiError("conflict", "No upgrade is offered for this ride.", { reason: "upgrade_not_offered", details: [why] });
@@ -221,6 +237,8 @@ export async function upgradeQuote(trx: Trx, riderId: string, tripId: string, no
     etaMinutes: await etaMinutesFor(trx, trip, target.categoryId, now),
     expiresAt: expiresAt.toISOString(),
     validitySeconds: offer.validitySeconds,
+    // v0.18.191: the in-search ask (no context) carries the floating card's settings; the cancel sheet's does not.
+    ...(anyTime ? {} : { popup: upgradePopupOf(dispatch) }),
   };
 }
 

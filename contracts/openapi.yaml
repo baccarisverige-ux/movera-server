@@ -22299,25 +22299,28 @@ paths:
       operationId: upgradeQuote
       summary: A short-lived price to switch the searching ride to a higher category
       description: 'v0.18.186 (contract.json#upgradeWhileSearching): POST /trips/{tripId}/upgrade-quote (rider, own trip,
-        Idempotency-Key; no body, or v0.18.191 optional { context: "cancel_sheet" } = at any time while searching, see contract.json#cancelFreeAnyTime.upgradeAnyTime)
-        -> UpgradeQuote. kind category: upgradeQuoteId, fromCategoryId, toCategoryId, fare (the new trip fare = the target
-        category''s price for the trip''s stored route, kind, stops and price extras from the zone''s live pricing and surge
-        now, plus every rider_raise already on the trip), difference (fare minus the current fare, > 0), etaMinutes (the nearest
-        free online driver approved for the target category, by the dispatch eta formula; null when none), expiresAt (now
-        + validitySeconds) and validitySeconds. kind raise: fromCategoryId only (the app shows the raise card; the server
-        price checks of raise-price apply). Refusals (409 conflict): upgrade_not_offered (off, ladder none (an admin choice;
-        no default is none), no higher category, not pay in the car, a booked ride), upgrade_not_yet (before the upgrade step;
-        details availableAt=<Timestamp>, retryAfterSeconds); a trip that is not searching or offered: 409 invalid_transition
-        reason upgrade_not_searching with the projection. Each call stores a new quote (quotes table, upgrade_for_trip_id);
-        an older one of the same trip stays valid until its own expiresAt. Pay in the car only (RULE D, owner 2026-11-19):
-        offered only when Trip.paymentMethod is cash; the rider pays the new fare in the car. No card hold changes. v0.18.191
-        (contract.json#cancelFreeAnyTime): POST /trips/{tripId}/upgrade-quote takes an optional body { context: "cancel_sheet"
-        } (no body or {} = as before). With context cancel_sheet (the rider opened the cancel sheet while searching) the offer
-        is there at any time: the `upgrade` waiting step''s on + afterMin are not read, so no upgrade_not_yet; DispatchDocument.upgradeOffer.on,
-        the ladder, pay in the car only and every other refusal still apply. Any other context value: 400 invalid_body. The
-        timed in-search card is unchanged (no context: from the upgrade step on). Rider app: opens the cancel sheet after
-        asking with context cancel_sheet (3 s at most) and shows the card on every searching cancel sheet; it decides "pay
-        in the car" by the payment method id (cash), never the display label.'
+        Idempotency-Key; no body, or v0.18.191 optional { context: "cancel_sheet" } = at any time while searching, see contract.json#cancelFreeAnyTime.upgradeAnyTime;
+        v0.18.191: a quote without context also carries popup { seconds, sound }, contract.json#cancelFreeAnyTime.popup) ->
+        UpgradeQuote. kind category: upgradeQuoteId, fromCategoryId, toCategoryId, fare (the new trip fare = the target category''s
+        price for the trip''s stored route, kind, stops and price extras from the zone''s live pricing and surge now, plus
+        every rider_raise already on the trip), difference (fare minus the current fare, > 0), etaMinutes (the nearest free
+        online driver approved for the target category, by the dispatch eta formula; null when none), expiresAt (now + validitySeconds)
+        and validitySeconds. kind raise: fromCategoryId only (the app shows the raise card; the server price checks of raise-price
+        apply). Refusals (409 conflict): upgrade_not_offered (off, ladder none (an admin choice; no default is none), no higher
+        category, not pay in the car, a booked ride), upgrade_not_yet (before the upgrade step; details availableAt=<Timestamp>,
+        retryAfterSeconds); a trip that is not searching or offered: 409 invalid_transition reason upgrade_not_searching with
+        the projection. Each call stores a new quote (quotes table, upgrade_for_trip_id); an older one of the same trip stays
+        valid until its own expiresAt. Pay in the car only (RULE D, owner 2026-11-19): offered only when Trip.paymentMethod
+        is cash; the rider pays the new fare in the car. No card hold changes. v0.18.191 (contract.json#cancelFreeAnyTime):
+        POST /trips/{tripId}/upgrade-quote takes an optional body { context: "cancel_sheet" } (no body or {} = as before).
+        With context cancel_sheet (the rider opened the cancel sheet while searching) the offer is there at any time: the
+        `upgrade` waiting step''s on + afterMin are not read, so no upgrade_not_yet; DispatchDocument.upgradeOffer.on, the
+        ladder, pay in the car only and every other refusal still apply. Any other context value: 400 invalid_body. The timed
+        in-search card is unchanged (no context: from the upgrade step on). Rider app: opens the cancel sheet after asking
+        with context cancel_sheet (3 s at most) and shows the card on every searching cancel sheet; it decides "pay in the
+        car" by the payment method id (cash), never the display label. Owner 2026-11-30 "On avboka resan without time counting":
+        the card on the cancel sheet shows no count-down (no "Valid 0:30" chip, no bar); Switch stays on and an expired price
+        is answered with a fresh one (409 upgrade_quote_expired as before).'
       tags:
       - Rider · Booking
       x-actor:
@@ -31977,6 +31980,8 @@ components:
           additionalProperties: false
         upgradeOffer:
           $ref: '#/components/schemas/UpgradeOfferSettings'
+        upgradePopup:
+          $ref: '#/components/schemas/UpgradePopupSettings'
       x-server-only: true
       x-ranges:
         radar.drivers:
@@ -45639,17 +45644,18 @@ components:
     UpgradeQuote:
       type: object
       description: 'v0.18.186 (contract.json#upgradeWhileSearching): POST /trips/{tripId}/upgrade-quote (rider, own trip,
-        Idempotency-Key; no body, or v0.18.191 optional { context: "cancel_sheet" } = at any time while searching, see contract.json#cancelFreeAnyTime.upgradeAnyTime)
-        -> UpgradeQuote. kind category: upgradeQuoteId, fromCategoryId, toCategoryId, fare (the new trip fare = the target
-        category''s price for the trip''s stored route, kind, stops and price extras from the zone''s live pricing and surge
-        now, plus every rider_raise already on the trip), difference (fare minus the current fare, > 0), etaMinutes (the nearest
-        free online driver approved for the target category, by the dispatch eta formula; null when none), expiresAt (now
-        + validitySeconds) and validitySeconds. kind raise: fromCategoryId only (the app shows the raise card; the server
-        price checks of raise-price apply). Refusals (409 conflict): upgrade_not_offered (off, ladder none (an admin choice;
-        no default is none), no higher category, not pay in the car, a booked ride), upgrade_not_yet (before the upgrade step;
-        details availableAt=<Timestamp>, retryAfterSeconds); a trip that is not searching or offered: 409 invalid_transition
-        reason upgrade_not_searching with the projection. Each call stores a new quote (quotes table, upgrade_for_trip_id);
-        an older one of the same trip stays valid until its own expiresAt.'
+        Idempotency-Key; no body, or v0.18.191 optional { context: "cancel_sheet" } = at any time while searching, see contract.json#cancelFreeAnyTime.upgradeAnyTime;
+        v0.18.191: a quote without context also carries popup { seconds, sound }, contract.json#cancelFreeAnyTime.popup) ->
+        UpgradeQuote. kind category: upgradeQuoteId, fromCategoryId, toCategoryId, fare (the new trip fare = the target category''s
+        price for the trip''s stored route, kind, stops and price extras from the zone''s live pricing and surge now, plus
+        every rider_raise already on the trip), difference (fare minus the current fare, > 0), etaMinutes (the nearest free
+        online driver approved for the target category, by the dispatch eta formula; null when none), expiresAt (now + validitySeconds)
+        and validitySeconds. kind raise: fromCategoryId only (the app shows the raise card; the server price checks of raise-price
+        apply). Refusals (409 conflict): upgrade_not_offered (off, ladder none (an admin choice; no default is none), no higher
+        category, not pay in the car, a booked ride), upgrade_not_yet (before the upgrade step; details availableAt=<Timestamp>,
+        retryAfterSeconds); a trip that is not searching or offered: 409 invalid_transition reason upgrade_not_searching with
+        the projection. Each call stores a new quote (quotes table, upgrade_for_trip_id); an older one of the same trip stays
+        valid until its own expiresAt.'
       required:
       - kind
       - tripId
@@ -45690,6 +45696,8 @@ components:
           type: integer
           minimum: 10
           maximum: 120
+        popup:
+          $ref: '#/components/schemas/UpgradePopupSettings'
       additionalProperties: false
     UpgradeCommand:
       type: object
@@ -45834,11 +45842,39 @@ components:
         DispatchDocument.upgradeOffer.on, the ladder, pay in the car only and every other refusal still apply. Any other context
         value: 400 invalid_body. The timed in-search card is unchanged (no context: from the upgrade step on). Rider app:
         opens the cancel sheet after asking with context cancel_sheet (3 s at most) and shows the card on every searching
-        cancel sheet; it decides "pay in the car" by the payment method id (cash), never the display label.'
+        cancel sheet; it decides "pay in the car" by the payment method id (cash), never the display label. Owner 2026-11-30
+        "On avboka resan without time counting": the card on the cancel sheet shows no count-down (no "Valid 0:30" chip, no
+        bar); Switch stays on and an expired price is answered with a fresh one (409 upgrade_quote_expired as before).'
       properties:
         context:
           type: string
           enum:
           - cancel_sheet
           description: 'cancel_sheet = asked from the cancel sheet: the offer at any time while searching.'
+      additionalProperties: false
+    UpgradePopupSettings:
+      type: object
+      description: 'v0.18.191 (contract.json#cancelFreeAnyTime): Owner 2026-11-30 "Also create like popup on the search screen
+        like that after 2 min waiting", "popup yes with time disappear in 25 second", sound, mockup v3 "Yes, build" (Rules
+        plan/screens-2026-11-29/cancel-adjust-pickup/upgrade-popup-v3-*.png): when the in-search upgrade offer starts (the
+        zone''s `upgrade` waiting step, default 2 min) the rider app shows ONCE per search a floating card over the search
+        map (bolt, offer line, new price and ETA, count-down, Switch, a small close X; no sheet, no title). It counts down
+        from DispatchDocument.upgradePopup.seconds (default 25, 10-120) and closes by itself at 0; X or the end keeps the
+        search going; Switch is the normal confirm (POST /trips/{tripId}/upgrade). If upgradePopup.sound is true (default)
+        the app plays one short soft sound when the card appears, never in silent mode (iOS ambient, Android notification
+        stream). Server: an UpgradeQuote asked WITHOUT context carries `popup` { seconds, sound } from the zone''s DispatchDocument.upgradePopup
+        (missing or wrong = the default); with context cancel_sheet no popup. Admin: Dispatch › Upgrade while searching gets
+        "Popup shows for (s)" and "Popup sound" per zone. Driver: not affected. A kind raise offer has no popup (the raise
+        card as before).'
+      properties:
+        seconds:
+          type: integer
+          minimum: 10
+          maximum: 120
+          description: How long the floating card shows (count-down), then it closes by itself.
+          default: 25
+        sound:
+          type: boolean
+          description: One short soft sound when the card appears (never in silent mode).
+          default: true
       additionalProperties: false
