@@ -124,6 +124,8 @@ export interface Database {
   rider_favourite_drivers: { rider_id: string; driver_id: string; created_at: Generated<Date> };
   /** v0.18.134 (migration 0123): the debt record kept after an account deletion until paid or written off. */
   kept_debts: { account_kind: "rider" | "driver"; account_id: string; first_name: string; last_name: string; phone: string; amount_minor: ColumnType<string, number | string, number | string>; currency: string; created_at: Date; settled_at: ColumnType<Date | null, Date | null | undefined, Date | null> };
+  /** v0.18.188 (migration 0149, contract.json#deletionFollowUp.reactivation): deletions undone by a sign-in in the window. */
+  account_deletion_history: { history_id: string; account_kind: "rider" | "driver"; account_id: string; requested_at: Date; reactivated_at: Date; ticket_id: string | null };
   radar_zones: RadarZonesTable;
   radar_zone_rules: RadarZoneRulesTable;
   radar_zone_sends: RadarZoneSendsTable;

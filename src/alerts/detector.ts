@@ -10,6 +10,7 @@ import { LIVE_TRAFFIC_ALERT_WINDOW_MS, liveTrafficConfigured } from "../maps/goo
 import { liveTrafficOn } from "../maps/liveTraffic.js";
 import { googleUse, readGoogleBudget } from "../maps/googleBudget.js";
 import { serverStripeStatus, type StripeOffReason } from "../payments/stripeKeys.js";
+import { settingsOf as supportSettingsOf } from "../support/desk.js";
 import { AlertSettings, hhmm, levelFor, METRIC_UNITS, render, rulesOf, SWEEP_MS, type Level, type Text } from "./kinds.js";
 
 /**
@@ -637,6 +638,31 @@ async function driverNoCountryCauses(ctx: Ctx): Promise<Cause[]> {
   return out;
 }
 
+/**
+ * v0.18.188 (alertDesk kind deletion_follow_up; contract.json#deletionFollowUp.deadline, owner 2026-11-29 "Yes, 30 days
+ * alert"): an account_deletion follow-up ticket open or pending longer than SupportSettings.deletionFollowUpDays of its
+ * country. One alert per ticket; solved when the ticket is solved or closed. Never blocks or undoes the deletion.
+ */
+async function deletionFollowUpCauses(ctx: Ctx): Promise<Cause[]> {
+  const rows = await sql<{ ticket_id: string; zone_id: string | null; country: string | null; driver_id: string | null; driver: string | null; created_at: Date }>`
+    SELECT s.ticket_id, s.zone_id, s.country, s.driver_id, d.first_name AS driver, s.created_at
+      FROM support_tickets s LEFT JOIN drivers d ON d.driver_id = s.driver_id
+     WHERE s.category = 'account_deletion' AND s.status IN ('open', 'pending')
+     ORDER BY s.created_at LIMIT 500`.execute(ctx.ex);
+  const days = new Map<string, number>();
+  const out: Cause[] = [];
+  for (const t of rows.rows) {
+    const country = countryOf(ctx, t.zone_id, t.country ?? "SE");
+    if (!days.has(country)) days.set(country, (await supportSettingsOf(ctx.ex, country)).deletionFollowUpDays);
+    const open = Math.floor((ctx.now.getTime() - t.created_at.getTime()) / DAY);
+    if (ctx.now.getTime() - t.created_at.getTime() <= days.get(country)! * DAY) continue;
+    const k = settingsOf(ctx, country).kind("deletion_follow_up");
+    if (!k.on) continue;
+    out.push({ key: `deletion_follow_up:${t.ticket_id}`, kind: "deletion_follow_up", country, zoneId: t.zone_id, level: k.level, title: T("Account deletion follow-up overdue: {0}", [t.driver || t.driver_id || t.ticket_id]), detail: T("Open {0} days · {1}", [open, t.ticket_id]), ref: { ticketId: t.ticket_id, ...(t.driver_id ? { driverId: t.driver_id } : {}) } });
+  }
+  return out;
+}
+
 /* ------------------------------------------------------------------ custom rules (owner A3) */
 
 async function metricValues(ctx: Ctx): Promise<(metric: string, zoneId: string) => number> {
@@ -728,6 +754,7 @@ function solvedText(ctx: Ctx, row: LiveRow, look: Lookups): Text {
   if (row.kind === "auto_offline") return T("Back online {0}", [at(ctx.now)]);
   if (row.kind === "doc_expiring") return T("New document approved {0}", [at(ctx.now)]);
   if (row.kind === "ticket_open") return T("Taken or answered in Support {0}", [at(ctx.now)]);
+  if (row.kind === "deletion_follow_up") return T("Follow-up ticket solved {0}", [at(ctx.now)]);
   if (row.kind === "rule") return T("The rule no longer holds {0}", [at(ctx.now)]);
   return T("Solved by itself {0}", [at(ctx.now)]);
 }
@@ -763,6 +790,7 @@ async function findAll(ctx: Ctx): Promise<Cause[]> {
     ...(await appCrashCauses(ctx)),
     ...(await carNoCountryCauses(ctx)),
     ...(await driverNoCountryCauses(ctx)),
+    ...(await deletionFollowUpCauses(ctx)),
     ...(await ruleCauses(ctx)),
   ];
   // One cause key, one cause (a cause found twice keeps the first).

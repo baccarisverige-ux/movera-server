@@ -1,11 +1,11 @@
-# Movera API v0.18.186 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.188 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.186
+  version: 0.18.188
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.186 in this folder; this file must agree with them.
+    v0.18.188 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.186
+  version: 0.18.188
   source: contract.json
 paths:
   /auth/otp/request:
@@ -2716,6 +2716,9 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      description: 'v0.18.188 (contract.json#deletionFollowUp): account_deletion is not in support.categories and never in
+        GET /support/topics or the support settings topics; POST /support/tickets with it answers 400 invalid_ticket_category
+        as before. The admin may change the topic of such a ticket like any other (the history then shows no ticket link).'
   /driver/availability:
     post:
       operationId: setDriverAvailability
@@ -7242,7 +7245,8 @@ paths:
     put:
       operationId: adminPutSupportSettings
       summary: Save the support settings of a country
-      description: v0.18.15. firstReplyMin 1-10080; solveHours 1-720; every contract topic once; at least one topic on.
+      description: 'v0.18.15. firstReplyMin 1-10080; solveHours 1-720; every contract topic once; at least one topic on. v0.18.188:
+        deletionFollowUpDays 1-365 (default 30; contract.json#deletionFollowUp.deadline).'
       tags:
       - Admin · Support
       x-actor:
@@ -20117,7 +20121,27 @@ paths:
         the lawyer (FLAGGED, not decided; owner privacy Q2 + Q5 open). Until decided: nothing in this list is erased, the
         driver''s first and last name stay on his row for the money records. v0.18.134: Profile > Delete my account: a confirm
         step (what closes at once, what is kept, 30 days), then the request; on 202 the app signs out and wipes the phone;
-        409 deletion_open_trip shows "Finish or cancel your ride first". sv / fr / en.'
+        409 deletion_open_trip shows "Finish or cancel your ride first". sv / fr / en. v0.18.188 (contract.json#deletionFollowUp):
+        POST /driver/account/deletion (unchanged answer 202 AccountDeletion): on the FIRST request, in the same transaction,
+        the server inserts one SupportTicket { openedBy: driver, driverId, category: account_deletion, subject "Radera mitt
+        konto", priority normal, status open } with one driver message (the request time and the erase due date) and pokes
+        the admin alerts. A second request answers the first one again and opens no ticket. A refused request (409 deletion_open_trip)
+        opens no ticket. Riders: no ticket (rider deletion stays direct, unchanged). Support cannot block or undo the deletion
+        from the ticket: there is no admin deletion action; the ticket is for follow-up only (debts, documents, money owed).
+        The erase job, its setting and what is kept (accountDeletion.erase / kept / setting) are unchanged; support tickets
+        are not erased (as before). v0.18.188 (contract.json#deletionFollowUp): Owner 2026-11-29 "a driver who deleted his
+        account can REACTIVATE it within the 30 days (by signing in again with SMS); after 30 days the data is erased as today"
+        (answers accountDeletion.open Q4 for drivers). Window = the erase delay: requestedAt until requestedAt + CountryRules.accountDeletion.eraseAfterDays
+        (= eraseDueAt). A DRIVER sign-in in the window (POST /auth/otp/verify with app driver, or Apple / Google with a link
+        to that driver) restores the same account instead of 403 account_closed: deletion_requested_at is cleared (the erase
+        is cancelled), a row in account_deletion_history keeps requestedAt and reactivatedAt (server migration 0149), the
+        kept debt record of the closed account is removed (the live debt is unchanged and still owed: debtModel limits apply),
+        the account status and every block or suspension stay as they were, the driver stays offline, and the open account_deletion
+        follow-up ticket gets a note ("Reactivated by the driver by signing in on <date>") and is closed. The answer is the
+        normal AuthTokens with reactivated: true (the app shows the welcome-back text once). At or after eraseDueAt and before
+        the erase: 403 account_closed as before. After the erase the number signs up as a new account (unchanged). A later
+        delete request works again from the start (a new follow-up ticket). Riders: unchanged (no window; rider sign-in during
+        the 30 days stays 403 account_closed).'
       tags:
       - Driver · Account
       x-actor:
@@ -22370,6 +22394,171 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/deleted-accounts:
+    get:
+      operationId: adminDeletedAccounts
+      summary: Deleted accounts history (drivers or riders)
+      description: 'v0.18.188 (contract.json#deletionFollowUp): GET /admin/deleted-accounts?kind=driver|rider&from&to&country&zoneId&cursor&limit
+        (limit 1-200, default 50; newest request first; kind driver needs drivers.read, rider needs riders.read, else 403;
+        own zones not applied: accounts are country-wide, as GET /admin/deletion-requests) -> DeletedAccountPage { items:
+        DeletedAccount[], nextCursor? }. DeletedAccount { accountKind, accountId, requestedAt, startedBy, status, eraseDueAt,
+        daysLeft?, erasedAt?, country?, firstName?, ticketId?, kept { trips, earningsEntries, walletEntries, debts } }. startedBy:
+        person (the user in the app; the only way today) or admin (reserved: no admin deletion action exists). status: closed
+        (before the erase; daysLeft = whole days until eraseDueAt, 0 when due) or erased. from / to filter requestedAt (ISO
+        dates, to inclusive); country: drivers.country, a rider: the country of the zone of the last trip, else SE; zoneId:
+        a driver''s zones contain it, a rider''s last trip zone. Each read is written in the audit (people.deleted_accounts.read).
+        Never the phone number. firstName only before the erase and only for an admin with drivers.viewSensitive (drivers)
+        / riders.viewSensitive (riders), else it is left out (adminMasking); after the erase only accountId (the anonymised
+        id) and the dates. kept is counts only: trips, earnings entries, wallet entries and kept debt records linked to the
+        account id.'
+      tags:
+      - Admin · Riders
+      x-actor:
+      - admin
+      x-permission: drivers.read
+      x-read-only: true
+      parameters:
+      - name: kind
+        in: query
+        required: true
+        schema:
+          type: string
+          enum:
+          - driver
+          - rider
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: country
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[A-Z]{2}$
+      - name: zoneId
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Id'
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeletedAccountPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/deleted-accounts.csv:
+    get:
+      operationId: adminDeletedAccountsCsv
+      summary: The same history as a CSV file
+      description: 'v0.18.188 (contract.json#deletionFollowUp): GET /admin/deleted-accounts.csv with the same query (no cursor;
+        every row, 200 at a time) -> text/csv (UTF-8 BOM), columns accountKind, accountId, requestedAt, startedBy, status,
+        eraseDueAt, daysLeft, erasedAt, country, firstName, ticketId, keptTrips, keptEarningsEntries, keptWalletEntries, keptDebts,
+        reactivatedAt; the same privacy; audited (people.deleted_accounts.csv). Same pattern as /admin/finance/driver-income.csv.'
+      tags:
+      - Admin · Riders
+      x-actor:
+      - admin
+      x-permission: drivers.read
+      parameters:
+      - name: kind
+        in: query
+        required: true
+        schema:
+          type: string
+          enum:
+          - driver
+          - rider
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: country
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[A-Z]{2}$
+      - name: zoneId
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: CSV file
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            text/csv:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -26136,6 +26325,10 @@ components:
               type: boolean
             solve:
               type: boolean
+            followUp:
+              type: boolean
+              description: 'v0.18.188: an account_deletion ticket still open or pending after followUpDueAt (absent on other
+                tickets).'
         waitingSince:
           allOf:
           - $ref: '#/components/schemas/Timestamp'
@@ -26145,6 +26338,16 @@ components:
             (pending, resolved, closed) or support answered last (a case an admin opened, a reopened ticket support answered
             last). It starts again when the person writes or the ticket becomes open (reopen, waiting false) with a message
             still not answered.'
+        followUpDueAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 'Admin views, account_deletion tickets only: createdAt + deletionFollowUpDays. v0.18.188 (contract.json#deletionFollowUp):
+            Owner 2026-11-29 "Yes, 30 days alert": SupportSettings.deletionFollowUpDays (per country, default 30, 1-365; Admin
+            › Support › Settings; PUT /admin/support/settings without it keeps the stored value). An account_deletion ticket
+            still open or pending (not resolved / closed) createdAt + deletionFollowUpDays after is overdue: the admin ticket
+            views carry followUpDueAt and late.followUp, and the server alert deletion_follow_up (group riders like ticket_open,
+            level important) is raised once per ticket; solved when the ticket is solved or closed. Follow-up only: the alert
+            never blocks or undoes the deletion.'
     TicketMessage:
       type: object
       description: 'v0.9.0: one message on a support ticket.'
@@ -26408,6 +26611,13 @@ components:
           $ref: '#/components/schemas/Timestamp'
         updatedBy:
           $ref: '#/components/schemas/Id'
+        deletionFollowUpDays:
+          type: integer
+          minimum: 1
+          maximum: 365
+          description: Days before an open account_deletion follow-up ticket raises the deletion_follow_up alert. PUT without
+            it keeps the stored value.
+          default: 30
     AlertEvent:
       type: object
       required:
@@ -29873,6 +30083,22 @@ components:
         isNewDriver:
           type: boolean
           description: 'First sign-in: the app starts onboarding.'
+        reactivated:
+          type: boolean
+          description: 'Driver only, true once: this sign-in restored a deleted account within the window (show the welcome-back
+            text). v0.18.188 (contract.json#deletionFollowUp): Owner 2026-11-29 "a driver who deleted his account can REACTIVATE
+            it within the 30 days (by signing in again with SMS); after 30 days the data is erased as today" (answers accountDeletion.open
+            Q4 for drivers). Window = the erase delay: requestedAt until requestedAt + CountryRules.accountDeletion.eraseAfterDays
+            (= eraseDueAt). A DRIVER sign-in in the window (POST /auth/otp/verify with app driver, or Apple / Google with
+            a link to that driver) restores the same account instead of 403 account_closed: deletion_requested_at is cleared
+            (the erase is cancelled), a row in account_deletion_history keeps requestedAt and reactivatedAt (server migration
+            0149), the kept debt record of the closed account is removed (the live debt is unchanged and still owed: debtModel
+            limits apply), the account status and every block or suspension stay as they were, the driver stays offline, and
+            the open account_deletion follow-up ticket gets a note ("Reactivated by the driver by signing in on <date>") and
+            is closed. The answer is the normal AuthTokens with reactivated: true (the app shows the welcome-back text once).
+            At or after eraseDueAt and before the erase: 403 account_closed as before. After the erase the number signs up
+            as a new account (unchanged). A later delete request works again from the start (a new follow-up ticket). Riders:
+            unchanged (no window; rider sign-in during the 30 days stays 403 account_closed).'
     ProviderSignInRequest:
       type: object
       required:
@@ -45479,4 +45705,100 @@ components:
           pattern: ^[a-z][a-z0-9_]{1,31}$
         at:
           $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    DeletedAccount:
+      type: object
+      description: 'v0.18.188 (contract.json#deletionFollowUp): Never the phone number. firstName only before the erase and
+        only for an admin with drivers.viewSensitive (drivers) / riders.viewSensitive (riders), else it is left out (adminMasking);
+        after the erase only accountId (the anonymised id) and the dates. kept is counts only: trips, earnings entries, wallet
+        entries and kept debt records linked to the account id.'
+      required:
+      - accountKind
+      - accountId
+      - requestedAt
+      - startedBy
+      - status
+      - eraseDueAt
+      - kept
+      properties:
+        accountKind:
+          type: string
+          enum:
+          - driver
+          - rider
+        accountId:
+          $ref: '#/components/schemas/Id'
+        requestedAt:
+          $ref: '#/components/schemas/Timestamp'
+        startedBy:
+          type: string
+          enum:
+          - person
+          - admin
+          description: person = the user in the app; admin is reserved (no admin deletion action exists).
+        status:
+          type: string
+          enum:
+          - closed
+          - erased
+          - reactivated
+        eraseDueAt:
+          $ref: '#/components/schemas/Timestamp'
+        daysLeft:
+          type: integer
+          minimum: 0
+          description: 'Only while closed: whole days until eraseDueAt (0 when due).'
+        erasedAt:
+          $ref: '#/components/schemas/Timestamp'
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+        firstName:
+          type: string
+          maxLength: 100
+          description: Only before the erase.
+        ticketId:
+          $ref: '#/components/schemas/Id'
+        kept:
+          type: object
+          description: Kept by law, counts only.
+          required:
+          - trips
+          - earningsEntries
+          - walletEntries
+          - debts
+          properties:
+            trips:
+              type: integer
+              minimum: 0
+            earningsEntries:
+              type: integer
+              minimum: 0
+            walletEntries:
+              type: integer
+              minimum: 0
+            debts:
+              type: integer
+              minimum: 0
+          additionalProperties: false
+        reactivatedAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 'v0.18.188 (contract.json#deletionFollowUp): GET /admin/deleted-accounts also lists reactivated deletions:
+            DeletedAccount.status reactivated with reactivatedAt (and requestedAt, eraseDueAt, ticketId of that deletion).
+            The CSV gains the column reactivatedAt at the end.'
+      additionalProperties: false
+    DeletedAccountPage:
+      type: object
+      description: 'v0.18.188 (contract.json#deletionFollowUp): newest request first.'
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeletedAccount'
+          maxItems: 200
+        nextCursor:
+          type: string
       additionalProperties: false

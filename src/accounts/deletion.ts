@@ -7,6 +7,8 @@ import { owedByDriver } from "../drivers/owes.js";
 import { COUNTRY_CURRENCY } from "../drivers/onboardingRules.js";
 import { outstandingByCurrency } from "../riders/service.js";
 import { audit } from "../admin/audit.js";
+import { openDeletionTicket, reactivationTicketNote } from "./deletionFollowUp.js";
+import { newId } from "../ids.js";
 
 /**
  * contract v0.18.134 (contract.json#accountDeletion; owner button 2026-11-20 "Accept, keep debt (Rec.)", Rules
@@ -117,11 +119,36 @@ export async function requestAccountDeletion(trx: Trx, kind: Kind, id: string, n
   // S4c fix 3 (session check cache): the closed account is refused at once on every server copy.
   await sessionsRevoked(trx, ended.map((r) => r.session_id));
   await trx.deleteFrom("push_devices").where("actor", "=", kind).where("subject_id", "=", id).execute();
-  return answer(now, setting);
+  const result = answer(now, setting);
+  // v0.18.188 (contract.json#deletionFollowUp): one follow-up ticket for support; it never blocks or undoes the delete.
+  if (kind === "driver") await openDeletionTicket(trx, id, now, result.eraseDueAt);
+  return result;
 }
 
 function answer(at: Date, setting: Setting) {
   return { status: "requested" as const, requestedAt: at.toISOString(), eraseDueAt: new Date(at.getTime() + setting.eraseAfterDays * DAY_MS).toISOString() };
+}
+
+/**
+ * v0.18.188 (contract.json#deletionFollowUp.reactivation; owner 2026-11-29 "a driver who deleted his account can
+ * REACTIVATE it within the 30 days"): a DRIVER sign-in before eraseDueAt restores the same account. The erase is
+ * cancelled (deletion_requested_at cleared), the deletion is kept in account_deletion_history, the kept debt record of
+ * the closed account goes (the live debt is unchanged and still owed), the account status and blocks stay, he stays
+ * offline, and the open follow-up ticket gets a note and is closed. Returns true when it reactivated; at or after
+ * eraseDueAt it throws 403 account_closed as before. Riders never come here (no window).
+ */
+export async function reactivateDriverInWindow(trx: Trx, driverId: string, now: Date): Promise<boolean> {
+  const row = await trx.selectFrom("drivers").select(["deletion_requested_at", "erased_at", "country"]).where("driver_id", "=", driverId).forUpdate().executeTakeFirstOrThrow();
+  if (!isClosed(row)) return false;
+  const setting = await deletionSetting(trx, row.country);
+  const requested = row.deletion_requested_at!;
+  if (now.getTime() >= requested.getTime() + setting.eraseAfterDays * DAY_MS) throw closedError();
+  const ticket = await reactivationTicketNote(trx, driverId, now);
+  await trx.insertInto("account_deletion_history").values({ history_id: newId("adh", now.getTime()), account_kind: "driver", account_id: driverId, requested_at: requested, reactivated_at: now, ticket_id: ticket }).execute();
+  await trx.updateTable("drivers").set({ deletion_requested_at: null, updated_at: now }).where("driver_id", "=", driverId).execute();
+  await trx.deleteFrom("kept_debts").where("account_kind", "=", "driver").where("account_id", "=", driverId).execute();
+  await audit(trx, { adminId: null, action: "account.reactivated", targetType: "driver", targetId: driverId, detail: { requestedAt: requested.toISOString(), ticketId: ticket }, at: now });
+  return true;
 }
 
 /** True while the account asked to be deleted and is not erased yet (sign-in and refresh refuse it). */

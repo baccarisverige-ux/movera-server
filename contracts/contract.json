@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.186",
+  "version": "0.18.188",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -4897,9 +4897,10 @@
             "solveHours": 72
           }
         ],
-        "replies": []
+        "replies": [],
+        "deletionFollowUpDays": 30
       },
-      "limits": "firstReplyMin 1-10080; solveHours 1-720; every contract topic once; at least one topic on.",
+      "limits": "firstReplyMin 1-10080; solveHours 1-720; every contract topic once; at least one topic on. v0.18.188: deletionFollowUpDays 1-365 (default 30; contract.json#deletionFollowUp.deadline).",
       "replies": "Owner 2026-11-02 'Yes': ready replies the admin manages per language (sv, fr, en): replies [{ id, lang, title, text }] in SupportSettings (at most 100; title 1-80, text 1-2000 chars; id unique). Agents pick one in Admin › Support, change it and send it as an ordinary answer. Never saved = no ready replies.",
       "autoSort": "Owner 2026-11-02 'Yes, by topic': each topic may name the admin who gets its new tickets: topics[].assignTo (an admin id; absent = nobody; saving needs an active admin with support.reply and a zone in that country, else 400 assignee_not_allowed). When a rider or driver opens a ticket on that topic, the server sets assignedTo to that admin if he is active, has support.reply and covers the ticket (its zone; a ticket without a zone: a zone in the ticket's country, or all zones — the countryTeam rule) (else nobody). A team (several admins) is not in this version.",
       "revision": "Checker LOW (as alert and incident settings): SupportSettings.rev (1 never saved); PUT needs expectedRev = the rev read; a stale one -> 409 version_mismatch; a save makes rev + 1.",
@@ -5135,6 +5136,10 @@
         "driver_no_country": {
           "level": "important",
           "rule": "v0.18.162 (driverCountryFirst.oneTimeFix): a server alert (group system) for every driver with no country who has data (an account type, a fleet, a car or an account status other than pending) or signed up more than 24 hours ago. One alert per driver and country, in every open country (driverOnboarding.countries open) that has a zone, no zone; title \"Driver has no country: {first and last name, else the driver id}\", detail the driver id; ref { driverId } (the panel opens /drivers/{driverId}). Solved when he has a country. The car_no_country alert stays as it is."
+        },
+        "deletion_follow_up": {
+          "level": "important",
+          "rule": "v0.18.188 (deletionFollowUp.deadline): an account_deletion follow-up ticket open or pending longer than SupportSettings.deletionFollowUpDays (default 30) of its country. One alert per ticket; title \"Account deletion follow-up overdue: {driver first name, else driver id}\", detail \"Open {days} days · {ticketId}\"; ref { ticketId, driverId } (the panel opens /tickets/{ticketId}). Solved when the ticket is solved or closed."
         }
       },
       "commands": "take / pass / snooze / done on a server alert: the kind, zone and title stored by the server win over what the call sends. done closes it (state done).",
@@ -5178,7 +5183,8 @@
       "booked_no_driver_ended": "dispatch",
       "app_crash": "system",
       "car_no_country": "system",
-      "driver_no_country": "system"
+      "driver_no_country": "system",
+      "deletion_follow_up": "riders"
     },
     "permissions": {
       "note": "Seeing an alert needs its group's read permission; acting on it (take, done, snooze, pass) needs its group's act permission or alerts.manage. Mutes, settings and rules need alerts.manage. Quiet hours: the admin's own (overview.read).",
@@ -12683,5 +12689,24 @@
     "rider": "Rider: searching (optional reasons; no fee), taking long (upgradeWhileSearching card + count-down, Fortsätt söka / Avboka), confirm when cancelling with no reason picked, cancelled state with Beställ igen (books the same route again through a new quote) and Till startsidan; driver on the way (driver card, the free-minutes note from the preview); driver arrived (no-show note and the fee in the button); booked ride (free-until note from the booking rules).",
     "driver": "Driver: before pickup (driverBeforeTrip reasons with their detail line), at pickup (also rider_no_show; the no-show confirm shows the fee and \"Du får\" from the server preview and \"Räknas inte mot din avbokningsgrad\"), booked ride (scheduled reasons and the free-until note). The \"Räknas inte\" chip is shown ONLY on rider_no_show (a no-show is not a cancel on the record); every other driver cancel counts (driver_cancels), so no other reason carries the chip.",
     "texts": "contract.json#upgradeWhileSearching.texts (rider and driver keys)"
+  },
+  "deletionFollowUp": {
+    "since": "0.18.188",
+    "note": "v0.18.188 (driver account deletion follow-up ticket + admin deleted accounts history; owner 2026-11-29 \"safe way\" (Apple / Google: keep the red \"Radera mitt konto\" button and the direct delete), \"add a section in admin for drivers' and riders' deleted account history\"; Rules decisions/session-2026-11-29.md, plan/NUMBERS.md; Rule 0; X-Api-Version stays `0.5`; additive; openapi part 2030; no migration; follows v0.18.186): the driver's direct delete is **unchanged** (closes at once, signs out, erases personal data after 30 days). In the same transaction the server opens **one** support ticket of the server-only category `account_deletion` for the driver (never an app topic; an app that sends it gets 400 invalid_ticket_category); a second request opens no second ticket. Support follows up (debts, documents, money owed) and cannot block or undo the deletion. New admin read `GET /admin/deleted-accounts` (+ `.csv`): every deletion of drivers or riders with who started it, the status (closed with days left, or erased on a date), the follow-up ticket and what is kept by law as counts; after the erase only the anonymised id and the dates Owner \"Yes, 30 days alert\": `SupportSettings.deletionFollowUpDays` (default 30, 1-365) and the server alert `deletion_follow_up` when such a ticket is open longer; admin ticket views carry `followUpDueAt` and `late.followUp` Owner: a driver may **reactivate** within the erase window by signing in again (AuthTokens.reactivated, the erase cancelled, the ticket closed with a note, debts and blocks still apply; server migration 0149); riders unchanged (`contract.json#deletionFollowUp`).",
+    "category": "account_deletion",
+    "ticket": "POST /driver/account/deletion (unchanged answer 202 AccountDeletion): on the FIRST request, in the same transaction, the server inserts one SupportTicket { openedBy: driver, driverId, category: account_deletion, subject \"Radera mitt konto\", priority normal, status open } with one driver message (the request time and the erase due date) and pokes the admin alerts. A second request answers the first one again and opens no ticket. A refused request (409 deletion_open_trip) opens no ticket. Riders: no ticket (rider deletion stays direct, unchanged).",
+    "serverOnly": "account_deletion is not in support.categories and never in GET /support/topics or the support settings topics; POST /support/tickets with it answers 400 invalid_ticket_category as before. The admin may change the topic of such a ticket like any other (the history then shows no ticket link).",
+    "followUpOnly": "Support cannot block or undo the deletion from the ticket: there is no admin deletion action; the ticket is for follow-up only (debts, documents, money owed). The erase job, its setting and what is kept (accountDeletion.erase / kept / setting) are unchanged; support tickets are not erased (as before).",
+    "adminTicket": "Admin › Support marks a ticket of category account_deletion with a red \"Konto raderat\" label and its open-since age (from createdAt) in the list and on the ticket.",
+    "history": "GET /admin/deleted-accounts?kind=driver|rider&from&to&country&zoneId&cursor&limit (limit 1-200, default 50; newest request first; kind driver needs drivers.read, rider needs riders.read, else 403; own zones not applied: accounts are country-wide, as GET /admin/deletion-requests) -> DeletedAccountPage { items: DeletedAccount[], nextCursor? }. DeletedAccount { accountKind, accountId, requestedAt, startedBy, status, eraseDueAt, daysLeft?, erasedAt?, country?, firstName?, ticketId?, kept { trips, earningsEntries, walletEntries, debts } }. startedBy: person (the user in the app; the only way today) or admin (reserved: no admin deletion action exists). status: closed (before the erase; daysLeft = whole days until eraseDueAt, 0 when due) or erased. from / to filter requestedAt (ISO dates, to inclusive); country: drivers.country, a rider: the country of the zone of the last trip, else SE; zoneId: a driver's zones contain it, a rider's last trip zone. Each read is written in the audit (people.deleted_accounts.read).",
+    "privacy": "Never the phone number. firstName only before the erase and only for an admin with drivers.viewSensitive (drivers) / riders.viewSensitive (riders), else it is left out (adminMasking); after the erase only accountId (the anonymised id) and the dates. kept is counts only: trips, earnings entries, wallet entries and kept debt records linked to the account id.",
+    "csv": "GET /admin/deleted-accounts.csv with the same query (no cursor; every row, 200 at a time) -> text/csv (UTF-8 BOM), columns accountKind, accountId, requestedAt, startedBy, status, eraseDueAt, daysLeft, erasedAt, country, firstName, ticketId, keptTrips, keptEarningsEntries, keptWalletEntries, keptDebts, reactivatedAt; the same privacy; audited (people.deleted_accounts.csv). Same pattern as /admin/finance/driver-income.csv.",
+    "driver": "Driver app: not affected. The \"Radera mitt konto\" screen, its texts and the red button stay as they are (lib/presentation/driver/profile/delete_account.dart). No new text.",
+    "rider": "Rider app: not affected; rider deletion stays direct and is listed in the history (no ticket).",
+    "admin": "Admin: new page People › Deleted accounts (tabs Drivers / Riders, filters date range, country, zone, CSV export, link to the follow-up ticket); Support list and ticket mark account_deletion. No new setting (owner question: a deadline setting, e.g. 30 days, for the follow-up ticket).",
+    "deadline": "Owner 2026-11-29 \"Yes, 30 days alert\": SupportSettings.deletionFollowUpDays (per country, default 30, 1-365; Admin › Support › Settings; PUT /admin/support/settings without it keeps the stored value). An account_deletion ticket still open or pending (not resolved / closed) createdAt + deletionFollowUpDays after is overdue: the admin ticket views carry followUpDueAt and late.followUp, and the server alert deletion_follow_up (group riders like ticket_open, level important) is raised once per ticket; solved when the ticket is solved or closed. Follow-up only: the alert never blocks or undoes the deletion.",
+    "reactivation": "Owner 2026-11-29 \"a driver who deleted his account can REACTIVATE it within the 30 days (by signing in again with SMS); after 30 days the data is erased as today\" (answers accountDeletion.open Q4 for drivers). Window = the erase delay: requestedAt until requestedAt + CountryRules.accountDeletion.eraseAfterDays (= eraseDueAt). A DRIVER sign-in in the window (POST /auth/otp/verify with app driver, or Apple / Google with a link to that driver) restores the same account instead of 403 account_closed: deletion_requested_at is cleared (the erase is cancelled), a row in account_deletion_history keeps requestedAt and reactivatedAt (server migration 0149), the kept debt record of the closed account is removed (the live debt is unchanged and still owed: debtModel limits apply), the account status and every block or suspension stay as they were, the driver stays offline, and the open account_deletion follow-up ticket gets a note (\"Reactivated by the driver by signing in on <date>\") and is closed. The answer is the normal AuthTokens with reactivated: true (the app shows the welcome-back text once). At or after eraseDueAt and before the erase: 403 account_closed as before. After the erase the number signs up as a new account (unchanged). A later delete request works again from the start (a new follow-up ticket). Riders: unchanged (no window; rider sign-in during the 30 days stays 403 account_closed).",
+    "historyReactivated": "GET /admin/deleted-accounts also lists reactivated deletions: DeletedAccount.status reactivated with reactivatedAt (and requestedAt, eraseDueAt, ticketId of that deletion). The CSV gains the column reactivatedAt at the end.",
+    "driverTexts": "Driver app (texts and the white look approved by the owner 2026-11-30 \"Yes, OK\"): the delete screen and the confirm step say the deletion can be undone by signing in again within 30 days; after a sign-in with reactivated: true a one-time \"Welcome back, your account is active again\" message."
   }
 }
