@@ -47,6 +47,29 @@ describe("v0.18.186 upgrade while searching", () => {
     expect(q.body.fare.currency).toBe(trip.fare.currency);
   });
 
+  it("v0.18.191 (owner 2026-11-30 'Also can show at any Time when try to cancel'): context cancel_sheet is offered at once, before the upgrade step", async () => {
+    const { tripId } = await rider.book({ categoryId: "economy" });
+    const q = await rider.post(`/trips/${tripId}/upgrade-quote`, { context: "cancel_sheet" });
+    expect(q.status, JSON.stringify(q.body)).toBe(200);
+    expect(q.body).toMatchObject({ kind: "category", fromCategoryId: "economy", toCategoryId: "priority" });
+    expect((await quoteUp(tripId)).body.reason).toBe("upgrade_not_yet");
+    const bad = await rider.post(`/trips/${tripId}/upgrade-quote`, { context: "other" });
+    expect(bad.status).toBe(400);
+  });
+
+  it("v0.18.191 popup (owner mockup v3 'Yes, build'): a quote without context carries popup { seconds 25, sound true }; the zone setting changes it; cancel_sheet has none", async () => {
+    const { tripId } = await rider.book({ categoryId: "economy" });
+    await sim.advance(121);
+    const q = await quoteUp(tripId);
+    expect(q.status, JSON.stringify(q.body)).toBe(200);
+    expect(q.body.popup).toEqual({ seconds: 25, sound: true });
+    const c = await rider.post(`/trips/${tripId}/upgrade-quote`, { context: "cancel_sheet" });
+    expect(c.body.popup).toBeUndefined();
+    await sim.publish(owner, "dispatch", await zoneOf(tripId), (doc) => ({ ...doc, upgradePopup: { seconds: 40, sound: false } }));
+    expect((await quoteUp(tripId)).body.popup).toEqual({ seconds: 40, sound: false });
+    await sim.publish(owner, "dispatch", await zoneOf(tripId), (doc) => ({ ...doc, upgradePopup: { seconds: 25, sound: true } }));
+  });
+
   it("confirm switches the category and fare, keeps the search start, re-dispatches; a used quote is 409 upgrade_quote_used", async () => {
     const { tripId } = await rider.book({ categoryId: "economy" });
     await sim.advance(121);
