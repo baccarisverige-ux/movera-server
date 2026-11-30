@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Movera API v0.18.192 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
@@ -6,6 +7,16 @@ info:
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
     v0.18.192 in this folder; this file must agree with them.
+=======
+# Movera API v0.18.191 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+openapi: 3.1.0
+info:
+  title: Movera API
+  version: 0.18.191
+  description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
+    and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
+    v0.18.191 in this folder; this file must agree with them.
+>>>>>>> 93aca11ab15e6565c54ce986b4f578a4f36528d6
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +95,11 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
+<<<<<<< HEAD
   version: 0.18.192
+=======
+  version: 0.18.191
+>>>>>>> 93aca11ab15e6565c54ce986b4f578a4f36528d6
   source: contract.json
 paths:
   /auth/otp/request:
@@ -45880,6 +45895,7 @@ components:
           description: One short soft sound when the card appears (never in silent mode).
           default: true
       additionalProperties: false
+<<<<<<< HEAD
     SearchingSheetCard:
       type: object
       description: 'v0.18.192 (contract.json#searchingSheet): The cards are an iPhone-style Smart Stack: ONE card in place
@@ -45999,3 +46015,5 @@ components:
             $ref: '#/components/schemas/SearchingSheetCard'
           maxItems: 4
       additionalProperties: false
+=======
+>>>>>>> 93aca11ab15e6565c54ce986b4f578a4f36528d6

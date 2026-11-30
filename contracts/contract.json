@@ -1,6 +1,10 @@
 {
   "contract": "movera",
+<<<<<<< HEAD
   "version": "0.18.192",
+=======
+  "version": "0.18.191",
+>>>>>>> 93aca11ab15e6565c54ce986b4f578a4f36528d6
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -12809,6 +12813,7 @@
     "admin": "Admin: no new setting; the Dispatch › Upgrade while searching help says the cancel sheet shows the offer at any time (the upgrade step timing is only for the card while searching).",
     "driver": "Driver app: not affected.",
     "popup": "Owner 2026-11-30 \"Also create like popup on the search screen like that after 2 min waiting\", \"popup yes with time disappear in 25 second\", sound, mockup v3 \"Yes, build\" (Rules plan/screens-2026-11-29/cancel-adjust-pickup/upgrade-popup-v3-*.png): when the in-search upgrade offer starts (the zone's `upgrade` waiting step, default 2 min) the rider app shows ONCE per search a floating card over the search map (bolt, offer line, new price and ETA, count-down, Switch, a small close X; no sheet, no title). It counts down from DispatchDocument.upgradePopup.seconds (default 25, 10-120) and closes by itself at 0; X or the end keeps the search going; Switch is the normal confirm (POST /trips/{tripId}/upgrade). If upgradePopup.sound is true (default) the app plays one short soft sound when the card appears, never in silent mode (iOS ambient, Android notification stream). Server: an UpgradeQuote asked WITHOUT context carries `popup` { seconds, sound } from the zone's DispatchDocument.upgradePopup (missing or wrong = the default); with context cancel_sheet no popup. Admin: Dispatch › Upgrade while searching gets \"Popup shows for (s)\" and \"Popup sound\" per zone. Driver: not affected. A kind raise offer has no popup (the raise card as before)."
+<<<<<<< HEAD
   },
   "searchingSheet": {
     "since": "0.18.192",
@@ -12824,5 +12829,7 @@
     "server": "PUT/publish of rider_app_config checks searchingSheet (400 invalid_document with the field). GET /rider/config ALWAYS serves searchingSheet complete: the stored values, every missing or bad value replaced by its default, the four cards present (stored order first, then the missing ones).",
     "admin": "Admin: Dispatch, per zone (and the country standard), card \"Searching sheet cards\": auto-advance seconds (0 = off), game on/off, popup image (upload or URL, Remove = built-in); per card: on/off, move up/down (order), title / text / button for sv, fr and en, image (upload or URL, Remove = built-in).",
     "driver": "Driver app: not affected (contract copy sync only)."
+=======
+>>>>>>> 93aca11ab15e6565c54ce986b4f578a4f36528d6
   }
 }

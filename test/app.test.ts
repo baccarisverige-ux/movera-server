@@ -30,7 +30,11 @@ describe("health", () => {
   it("answers outside /api/v1 with the contract version", async () => {
     const res = await app.inject({ method: "GET", url: "/healthz" });
     expect(res.statusCode).toBe(200);
+<<<<<<< HEAD
     expect(res.json()).toEqual({ status: "ok", contract: "0.18.192", apiVersion: "0.5", env: "development", database: "not_configured" });
+=======
+    expect(res.json()).toEqual({ status: "ok", contract: "0.18.191", apiVersion: "0.5", env: "development", database: "not_configured" });
+>>>>>>> 93aca11ab15e6565c54ce986b4f578a4f36528d6
     expect((await app.inject({ method: "GET", url: "/readyz" })).statusCode).toBe(200);
   });
 });
