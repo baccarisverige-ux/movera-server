@@ -22286,6 +22286,118 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /trips/{tripId}/upgrade-quote:
+    post:
+      operationId: upgradeQuote
+      summary: A short-lived price to switch the searching ride to a higher category
+      description: 'v0.18.186 (contract.json#upgradeWhileSearching): POST /trips/{tripId}/upgrade-quote (rider, own trip,
+        Idempotency-Key; no body) -> UpgradeQuote. kind category: upgradeQuoteId, fromCategoryId, toCategoryId, fare (the
+        new trip fare = the target category''s price for the trip''s stored route, kind, stops and price extras from the zone''s
+        live pricing and surge now, plus every rider_raise already on the trip), difference (fare minus the current fare,
+        > 0), etaMinutes (the nearest free online driver approved for the target category, by the dispatch eta formula; null
+        when none), expiresAt (now + validitySeconds) and validitySeconds. kind raise: fromCategoryId only (the app shows
+        the raise card; the server price checks of raise-price apply). Refusals (409 conflict): upgrade_not_offered (off,
+        ladder none (an admin choice; no default is none), no higher category, not pay in the car, a booked ride), upgrade_not_yet
+        (before the upgrade step; details availableAt=<Timestamp>, retryAfterSeconds); a trip that is not searching or offered:
+        409 invalid_transition reason upgrade_not_searching with the projection. Each call stores a new quote (quotes table,
+        upgrade_for_trip_id); an older one of the same trip stays valid until its own expiresAt. Pay in the car only (RULE
+        D, owner 2026-11-19): offered only when Trip.paymentMethod is cash; the rider pays the new fare in the car. No card
+        hold changes.'
+      tags:
+      - Rider · Booking
+      x-actor:
+      - rider
+      parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpgradeQuote'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /trips/{tripId}/upgrade:
+    post:
+      operationId: upgradeTrip
+      summary: Switch the searching ride to the quoted category
+      description: 'v0.18.186 (contract.json#upgradeWhileSearching): POST /trips/{tripId}/upgrade { expectedVersion, upgradeQuoteId
+        } (rider, Idempotency-Key) -> TripProjection, transition upgrade_category (searching | offered -> searching), version
+        + 1. In one transaction with the trip row locked: categoryId = toCategoryId; fare, fareLines (the quote''s lines plus
+        the trip''s rider_raise lines), driverEarnings (the quote''s plus the raises) and the booked fare (the quote total,
+        so a later raise counts from it) take the quote''s numbers; the booking rules of the new category apply (the trip''s
+        PIN and wallet choice are kept); open offers are withdrawn (they carry the old category and price) and the search
+        starts again for the new category with the SAME search start (searchStartedAt is kept: the rider keeps his place;
+        the drivers asked before may be asked again). TripProjection.upgrade { fromCategoryId, at } is set (the first booked
+        category stays fromCategoryId after a second upgrade). The quote is used once. 409 answers, the trip unchanged: upgrade_quote_expired
+        (conflict; ask a new quote), upgrade_quote_used (conflict), a driver accepted first (409 invalid_transition reason
+        driver_already_accepted, with the projection: the rider keeps the accepted ride at the old price), another change
+        first (409 version_conflict as every command), upgrade_quote_not_found (404 for an unknown quote or one of another
+        trip or rider). Accept and upgrade lock the same trip row, so exactly one wins: an offer accepted after the upgrade
+        was withdrawn by it (409 offer_not_open as today).'
+      tags:
+      - Rider · Booking
+      x-actor:
+      - rider
+      x-transition: upgrade_category
+      parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpgradeCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripProjection'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /admin/deleted-accounts:
     get:
       operationId: adminDeletedAccounts
@@ -24318,6 +24430,8 @@ components:
           description: 'v0.18.182 (contract.json#pinPerZone): TripProjection.pinSource: ''zone'' | ''rider'' | ''both'', only
             when pinRequired (rider and admin views; taken out of the driver''s view and stream). Kept in booking_rules.pin.source;
             a trip booked before v0.18.182 with pinRequired reads ''zone''.'
+        upgrade:
+          $ref: '#/components/schemas/TripUpgrade'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
@@ -31840,6 +31954,8 @@ components:
                     (estimate). 1 to 4, default 4.'
               additionalProperties: false
           additionalProperties: false
+        upgradeOffer:
+          $ref: '#/components/schemas/UpgradeOfferSettings'
       x-server-only: true
       x-ranges:
         radar.drivers:
@@ -45457,6 +45573,138 @@ components:
           maxLength: 80
         hidden:
           type: boolean
+      additionalProperties: false
+    UpgradeOfferSettings:
+      type: object
+      description: 'v0.18.186 (contract.json#upgradeWhileSearching): DispatchDocument.upgradeOffer { on (default true), validitySeconds
+        (default 30, 10-120), ladder (map categoryId -> categoryId | raise | none | next) }. Missing or a wrong value = the
+        default. When the offer starts: the zone''s `upgrade` waiting step (DispatchDocument.waiting kind upgrade, its afterMin
+        from the search start; step off = never). The step stays in dispatch.skippedWaitingKinds for the search timeline (no
+        searchStep event, no timing change); only its on + afterMin are read for the offer.'
+      properties:
+        'on':
+          type: boolean
+          description: Off = no upgrade offer in this zone.
+          default: true
+        validitySeconds:
+          type: integer
+          minimum: 10
+          maximum: 120
+          description: How long an upgrade quote holds.
+          default: 30
+        ladder:
+          type: object
+          additionalProperties:
+            type: string
+            description: A category id, raise, none or next.
+          default:
+            economy: priority
+            comfort: premium
+            xl: raise
+            child_seat: raise
+            premium: raise
+          description: 'v0.18.186 (contract.json#upgradeWhileSearching): DispatchDocument.upgradeOffer.ladder (per zone or
+            the country standard; admin Dispatch › Upgrade while searching) maps the BOOKED category id to its offer: another
+            category id (switch to it), "raise" (no switch; the rider app shows the existing raise-price card, POST /trips/{tripId}/raise-price,
+            same category, higher price), "none" (no offer) or "next" (the enabled category of the zone whose price for this
+            trip is the lowest one strictly above the trip''s current fare; none when there is none). A category missing from
+            the ladder = "next". Defaults (configDefaults.dispatch.zone.upgradeOffer.ladder): economy (Movera) -> priority,
+            comfort -> premium, xl -> raise, child_seat (baby seat) -> raise, premium -> raise (owner correction 2026-11-29
+            "Premium ask to add money"); every other category -> next. A category target that is not enabled in the zone''s
+            pricing, is the booked category itself, or does not cost more than the current fare = no offer.'
+      additionalProperties: false
+    UpgradeQuote:
+      type: object
+      description: 'v0.18.186 (contract.json#upgradeWhileSearching): POST /trips/{tripId}/upgrade-quote (rider, own trip,
+        Idempotency-Key; no body) -> UpgradeQuote. kind category: upgradeQuoteId, fromCategoryId, toCategoryId, fare (the
+        new trip fare = the target category''s price for the trip''s stored route, kind, stops and price extras from the zone''s
+        live pricing and surge now, plus every rider_raise already on the trip), difference (fare minus the current fare,
+        > 0), etaMinutes (the nearest free online driver approved for the target category, by the dispatch eta formula; null
+        when none), expiresAt (now + validitySeconds) and validitySeconds. kind raise: fromCategoryId only (the app shows
+        the raise card; the server price checks of raise-price apply). Refusals (409 conflict): upgrade_not_offered (off,
+        ladder none (an admin choice; no default is none), no higher category, not pay in the car, a booked ride), upgrade_not_yet
+        (before the upgrade step; details availableAt=<Timestamp>, retryAfterSeconds); a trip that is not searching or offered:
+        409 invalid_transition reason upgrade_not_searching with the projection. Each call stores a new quote (quotes table,
+        upgrade_for_trip_id); an older one of the same trip stays valid until its own expiresAt.'
+      required:
+      - kind
+      - tripId
+      - fromCategoryId
+      properties:
+        kind:
+          type: string
+          enum:
+          - category
+          - raise
+        tripId:
+          $ref: '#/components/schemas/Id'
+        fromCategoryId:
+          type: string
+          pattern: ^[a-z][a-z0-9_]{1,31}$
+        toCategoryId:
+          type: string
+          pattern: ^[a-z][a-z0-9_]{1,31}$
+        upgradeQuoteId:
+          $ref: '#/components/schemas/Id'
+        fare:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: The trip's fare after the switch (pay in the car).
+        difference:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: fare minus the current fare; always more than zero.
+        etaMinutes:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+          description: The nearest free driver of the target category; null when none.
+        expiresAt:
+          $ref: '#/components/schemas/Timestamp'
+        validitySeconds:
+          type: integer
+          minimum: 10
+          maximum: 120
+      additionalProperties: false
+    UpgradeCommand:
+      type: object
+      description: 'v0.18.186 (contract.json#upgradeWhileSearching): POST /trips/{tripId}/upgrade { expectedVersion, upgradeQuoteId
+        } (rider, Idempotency-Key) -> TripProjection, transition upgrade_category (searching | offered -> searching), version
+        + 1. In one transaction with the trip row locked: categoryId = toCategoryId; fare, fareLines (the quote''s lines plus
+        the trip''s rider_raise lines), driverEarnings (the quote''s plus the raises) and the booked fare (the quote total,
+        so a later raise counts from it) take the quote''s numbers; the booking rules of the new category apply (the trip''s
+        PIN and wallet choice are kept); open offers are withdrawn (they carry the old category and price) and the search
+        starts again for the new category with the SAME search start (searchStartedAt is kept: the rider keeps his place;
+        the drivers asked before may be asked again). TripProjection.upgrade { fromCategoryId, at } is set (the first booked
+        category stays fromCategoryId after a second upgrade). The quote is used once.'
+      required:
+      - expectedVersion
+      - upgradeQuoteId
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+        upgradeQuoteId:
+          $ref: '#/components/schemas/Id'
+      additionalProperties: false
+    TripUpgrade:
+      type: object
+      description: 'v0.18.186 (contract.json#upgradeWhileSearching): TripProjection.upgrade (optional): { fromCategoryId,
+        toCategoryId, at } when the rider upgraded while searching; all viewers.'
+      required:
+      - fromCategoryId
+      - toCategoryId
+      - at
+      properties:
+        fromCategoryId:
+          type: string
+          pattern: ^[a-z][a-z0-9_]{1,31}$
+        toCategoryId:
+          type: string
+          pattern: ^[a-z][a-z0-9_]{1,31}$
+        at:
+          $ref: '#/components/schemas/Timestamp'
       additionalProperties: false
     DeletedAccount:
       type: object
