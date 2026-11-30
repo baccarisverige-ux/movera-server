@@ -178,7 +178,9 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
   app.post(`${API_PREFIX}/trips/:tripId/upgrade-quote`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
     const { tripId } = parseBody(z.object({ tripId: ID }), request.params);
-    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await upgradeQuote(trx, who.subjectId, tripId, now()) }))).body;
+    // v0.18.191 (owner 2026-11-30 "Also can show at any Time when try to cancel"): optional context cancel_sheet.
+    const { context } = parseBody(z.object({ context: z.enum(["cancel_sheet"]).optional() }).passthrough(), request.body ?? {});
+    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await upgradeQuote(trx, who.subjectId, tripId, now(), context) }))).body;
   });
 
   app.post(`${API_PREFIX}/trips/:tripId/upgrade`, async (request) => {

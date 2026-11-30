@@ -1,11 +1,11 @@
-# Movera API v0.18.186 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.191 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.186
+  version: 0.18.191
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.186 in this folder; this file must agree with them.
+    v0.18.191 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.186
+  version: 0.18.191
   source: contract.json
 paths:
   /auth/otp/request:
@@ -11229,12 +11229,20 @@ paths:
         cancelled_by_rider, reason wait_too_long, no fee). Otherwise 409 invalid_transition with the projection. v0.18.39
         §63: The rider app shows the message with two buttons: Keep waiting (POST /trips/{tripId}/keep-waiting { answer: wait
         }: nothing else changes, the search goes on) and Cancel free (answer stop: the normal rider cancel, free because no
-        driver has accepted). keep-waiting accepts searchStep.kind keep_waiting or no_driver_nearby, once per step. No answer:
-        the search goes on. Owner N2 ''search keeps going until the rider cancels'': a LIVE ride''s search has no end time
-        any more. radius.maxWaitMin and the busy step no longer end it (busy is shown as a message only, never after no_driver_nearby;
-        keep_waiting is not shown after no_driver_nearby, which already asks). The trip leaves the search only when a driver
-        accepts, the rider cancels, or an admin acts. A zone with no published dispatch rules still ends after 10 min (nobody
-        can be dispatched). Supersedes, for live rides, the ''search end'' and ''busy: the search ends'' rules of contract.json#dispatch.rules.'
+        driver has accepted). keep-waiting accepts searchStep.kind keep_waiting or no_driver_nearby, once per step for wait;
+        v0.18.191: stop is always the free cancel while searching or offered (contract.json#cancelFreeAnyTime.keepWaitingStop).
+        No answer: the search goes on. Owner N2 ''search keeps going until the rider cancels'': a LIVE ride''s search has
+        no end time any more. radius.maxWaitMin and the busy step no longer end it (busy is shown as a message only, never
+        after no_driver_nearby; keep_waiting is not shown after no_driver_nearby, which already asks). The trip leaves the
+        search only when a driver accepts, the rider cancels, or an admin acts. A zone with no published dispatch rules still
+        ends after 10 min (nobody can be dispatched). Supersedes, for live rides, the ''search end'' and ''busy: the search
+        ends'' rules of contract.json#dispatch.rules. v0.18.191 (contract.json#cancelFreeAnyTime): POST /trips/{tripId}/keep-waiting
+        { answer: stop } (Cancel free) is ALWAYS the normal free rider cancel while the trip is searching or offered, even
+        when the current search step was already answered, is not a question, or there is none (before v0.18.191 it was 409
+        invalid_transition "There is no question to answer now."). The once-per-step rule (409 invalid_transition) applies
+        only to answer wait. A trip that is no longer searching or offered: 409 invalid_transition with the projection, as
+        before. No body change. Rider app: if the stop answer still fails it falls back to POST /rides/{id}/cancel (the X
+        › Cancel trip path), never an error toast.'
       tags:
       - Rider · Booking
       x-actor:
@@ -22267,18 +22275,25 @@ paths:
       operationId: upgradeQuote
       summary: A short-lived price to switch the searching ride to a higher category
       description: 'v0.18.186 (contract.json#upgradeWhileSearching): POST /trips/{tripId}/upgrade-quote (rider, own trip,
-        Idempotency-Key; no body) -> UpgradeQuote. kind category: upgradeQuoteId, fromCategoryId, toCategoryId, fare (the
-        new trip fare = the target category''s price for the trip''s stored route, kind, stops and price extras from the zone''s
-        live pricing and surge now, plus every rider_raise already on the trip), difference (fare minus the current fare,
-        > 0), etaMinutes (the nearest free online driver approved for the target category, by the dispatch eta formula; null
-        when none), expiresAt (now + validitySeconds) and validitySeconds. kind raise: fromCategoryId only (the app shows
-        the raise card; the server price checks of raise-price apply). Refusals (409 conflict): upgrade_not_offered (off,
-        ladder none (an admin choice; no default is none), no higher category, not pay in the car, a booked ride), upgrade_not_yet
-        (before the upgrade step; details availableAt=<Timestamp>, retryAfterSeconds); a trip that is not searching or offered:
-        409 invalid_transition reason upgrade_not_searching with the projection. Each call stores a new quote (quotes table,
-        upgrade_for_trip_id); an older one of the same trip stays valid until its own expiresAt. Pay in the car only (RULE
-        D, owner 2026-11-19): offered only when Trip.paymentMethod is cash; the rider pays the new fare in the car. No card
-        hold changes.'
+        Idempotency-Key; no body, or v0.18.191 optional { context: "cancel_sheet" } = at any time while searching, see contract.json#cancelFreeAnyTime.upgradeAnyTime)
+        -> UpgradeQuote. kind category: upgradeQuoteId, fromCategoryId, toCategoryId, fare (the new trip fare = the target
+        category''s price for the trip''s stored route, kind, stops and price extras from the zone''s live pricing and surge
+        now, plus every rider_raise already on the trip), difference (fare minus the current fare, > 0), etaMinutes (the nearest
+        free online driver approved for the target category, by the dispatch eta formula; null when none), expiresAt (now
+        + validitySeconds) and validitySeconds. kind raise: fromCategoryId only (the app shows the raise card; the server
+        price checks of raise-price apply). Refusals (409 conflict): upgrade_not_offered (off, ladder none (an admin choice;
+        no default is none), no higher category, not pay in the car, a booked ride), upgrade_not_yet (before the upgrade step;
+        details availableAt=<Timestamp>, retryAfterSeconds); a trip that is not searching or offered: 409 invalid_transition
+        reason upgrade_not_searching with the projection. Each call stores a new quote (quotes table, upgrade_for_trip_id);
+        an older one of the same trip stays valid until its own expiresAt. Pay in the car only (RULE D, owner 2026-11-19):
+        offered only when Trip.paymentMethod is cash; the rider pays the new fare in the car. No card hold changes. v0.18.191
+        (contract.json#cancelFreeAnyTime): POST /trips/{tripId}/upgrade-quote takes an optional body { context: "cancel_sheet"
+        } (no body or {} = as before). With context cancel_sheet (the rider opened the cancel sheet while searching) the offer
+        is there at any time: the `upgrade` waiting step''s on + afterMin are not read, so no upgrade_not_yet; DispatchDocument.upgradeOffer.on,
+        the ladder, pay in the car only and every other refusal still apply. Any other context value: 400 invalid_body. The
+        timed in-search card is unchanged (no context: from the upgrade step on). Rider app: opens the cancel sheet after
+        asking with context cancel_sheet (3 s at most) and shows the card on every searching cancel sheet; it decides "pay
+        in the car" by the payment method id (cash), never the display label.'
       tags:
       - Rider · Booking
       x-actor:
@@ -22314,6 +22329,12 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpgradeQuoteRequest'
   /trips/{tripId}/upgrade:
     post:
       operationId: upgradeTrip
@@ -31828,9 +31849,10 @@ components:
         the app asks Keep waiting / Stop (POST /trips/{tripId}/keep-waiting); busy: the search ended. v0.18.39 §63: no_driver_nearby
         (The rider app shows the message with two buttons: Keep waiting (POST /trips/{tripId}/keep-waiting { answer: wait
         }: nothing else changes, the search goes on) and Cancel free (answer stop: the normal rider cancel, free because no
-        driver has accepted). keep-waiting accepts searchStep.kind keep_waiting or no_driver_nearby, once per step. No answer:
-        the search goes on.) and no_driver_found (P17 (owner ''Q-P17 15 min after pickup past''): a booked ride with no driver
-        (requested, searching or offered) noDriverStopAfterMin minutes after its pickup time (DriverAppConfig.reservations.noDriverStopAfterMin,
+        driver has accepted). keep-waiting accepts searchStep.kind keep_waiting or no_driver_nearby, once per step for wait;
+        v0.18.191: stop is always the free cancel while searching or offered (contract.json#cancelFreeAnyTime.keepWaitingStop).
+        No answer: the search goes on.) and no_driver_found (P17 (owner ''Q-P17 15 min after pickup past''): a booked ride
+        with no driver (requested, searching or offered) noDriverStopAfterMin minutes after its pickup time (DriverAppConfig.reservations.noDriverStopAfterMin,
         default 15, 1-240, per zone, Admin › Dispatch › Book later) is ended by the server: open offers withdrawn, system
         expire (status expired, ended_by_command expire), TripProjection.reservation.noDriverFound true, searchStep { kind
         no_driver_found, message ''No driver was found for your booked ride. You pay nothing.'' }. No fee. Nothing is charged
@@ -45354,7 +45376,8 @@ components:
         (default 30, 10-120), ladder (map categoryId -> categoryId | raise | none | next) }. Missing or a wrong value = the
         default. When the offer starts: the zone''s `upgrade` waiting step (DispatchDocument.waiting kind upgrade, its afterMin
         from the search start; step off = never). The step stays in dispatch.skippedWaitingKinds for the search timeline (no
-        searchStep event, no timing change); only its on + afterMin are read for the offer.'
+        searchStep event, no timing change); only its on + afterMin are read for the offer. v0.18.191: from the cancel sheet
+        (context cancel_sheet) the offer is there at any time; the step timing is only for the in-search card.'
       properties:
         'on':
           type: boolean
@@ -45390,16 +45413,17 @@ components:
     UpgradeQuote:
       type: object
       description: 'v0.18.186 (contract.json#upgradeWhileSearching): POST /trips/{tripId}/upgrade-quote (rider, own trip,
-        Idempotency-Key; no body) -> UpgradeQuote. kind category: upgradeQuoteId, fromCategoryId, toCategoryId, fare (the
-        new trip fare = the target category''s price for the trip''s stored route, kind, stops and price extras from the zone''s
-        live pricing and surge now, plus every rider_raise already on the trip), difference (fare minus the current fare,
-        > 0), etaMinutes (the nearest free online driver approved for the target category, by the dispatch eta formula; null
-        when none), expiresAt (now + validitySeconds) and validitySeconds. kind raise: fromCategoryId only (the app shows
-        the raise card; the server price checks of raise-price apply). Refusals (409 conflict): upgrade_not_offered (off,
-        ladder none (an admin choice; no default is none), no higher category, not pay in the car, a booked ride), upgrade_not_yet
-        (before the upgrade step; details availableAt=<Timestamp>, retryAfterSeconds); a trip that is not searching or offered:
-        409 invalid_transition reason upgrade_not_searching with the projection. Each call stores a new quote (quotes table,
-        upgrade_for_trip_id); an older one of the same trip stays valid until its own expiresAt.'
+        Idempotency-Key; no body, or v0.18.191 optional { context: "cancel_sheet" } = at any time while searching, see contract.json#cancelFreeAnyTime.upgradeAnyTime)
+        -> UpgradeQuote. kind category: upgradeQuoteId, fromCategoryId, toCategoryId, fare (the new trip fare = the target
+        category''s price for the trip''s stored route, kind, stops and price extras from the zone''s live pricing and surge
+        now, plus every rider_raise already on the trip), difference (fare minus the current fare, > 0), etaMinutes (the nearest
+        free online driver approved for the target category, by the dispatch eta formula; null when none), expiresAt (now
+        + validitySeconds) and validitySeconds. kind raise: fromCategoryId only (the app shows the raise card; the server
+        price checks of raise-price apply). Refusals (409 conflict): upgrade_not_offered (off, ladder none (an admin choice;
+        no default is none), no higher category, not pay in the car, a booked ride), upgrade_not_yet (before the upgrade step;
+        details availableAt=<Timestamp>, retryAfterSeconds); a trip that is not searching or offered: 409 invalid_transition
+        reason upgrade_not_searching with the projection. Each call stores a new quote (quotes table, upgrade_for_trip_id);
+        an older one of the same trip stays valid until its own expiresAt.'
       required:
       - kind
       - tripId
@@ -45479,4 +45503,20 @@ components:
           pattern: ^[a-z][a-z0-9_]{1,31}$
         at:
           $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    UpgradeQuoteRequest:
+      type: object
+      description: 'v0.18.191 (contract.json#cancelFreeAnyTime): POST /trips/{tripId}/upgrade-quote takes an optional body
+        { context: "cancel_sheet" } (no body or {} = as before). With context cancel_sheet (the rider opened the cancel sheet
+        while searching) the offer is there at any time: the `upgrade` waiting step''s on + afterMin are not read, so no upgrade_not_yet;
+        DispatchDocument.upgradeOffer.on, the ladder, pay in the car only and every other refusal still apply. Any other context
+        value: 400 invalid_body. The timed in-search card is unchanged (no context: from the upgrade step on). Rider app:
+        opens the cancel sheet after asking with context cancel_sheet (3 s at most) and shows the card on every searching
+        cancel sheet; it decides "pay in the car" by the payment method id (cash), never the display label.'
+      properties:
+        context:
+          type: string
+          enum:
+          - cancel_sheet
+          description: 'cancel_sheet = asked from the cancel sheet: the offer at any time while searching.'
       additionalProperties: false

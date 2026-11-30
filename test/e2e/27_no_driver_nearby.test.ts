@@ -125,6 +125,27 @@ describe("far rider (fix plan A2 / A11-FR)", () => {
     expect(stop.body).toMatchObject({ status: "cancelled_by_rider", cancellation: { fee: null } });
   });
 
+  it("bug 2026-11-30: Cancel free after the step was already answered (Keep waiting) is still the free rider cancel, not 409", async () => {
+    await setDispatch({}, { farReachKm: 8 });
+    await offline(a);
+    const { tripId } = await rider.book();
+    await sim.advance(301);
+    expect((await rider.command(tripId, "keep-waiting", { answer: "wait" })).status).toBe(200);
+    const stop = await rider.command(tripId, "keep-waiting", { answer: "stop" });
+    expect(stop.status).toBe(200);
+    expect(stop.body).toMatchObject({ status: "cancelled_by_rider", cancellation: { fee: null } });
+  });
+
+  it("bug 2026-11-30: Cancel free with no question shown yet is still the free rider cancel", async () => {
+    await setDispatch({}, { farReachKm: 8 });
+    await offline(a);
+    const { tripId } = await rider.book();
+    await sim.advance(5);
+    const stop = await rider.command(tripId, "keep-waiting", { answer: "stop" });
+    expect(stop.status).toBe(200);
+    expect(stop.body).toMatchObject({ status: "cancelled_by_rider", cancellation: { fee: null } });
+  });
+
   it("one busy driver is not asked forever: after 2 offers he let pass he is not asked again in this search", async () => {
     await setDispatch({}, { farReachKm: 8 });
     await offline(b);

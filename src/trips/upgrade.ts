@@ -145,7 +145,7 @@ function targetOf(offer: Offer, pricing: PricingDocument, trip: TripRow, surge: 
 }
 
 /** POST /trips/{tripId}/upgrade-quote (contract.json#upgradeWhileSearching.quote). */
-export async function upgradeQuote(trx: Trx, riderId: string, tripId: string, now: Date): Promise<UpgradeQuote> {
+export async function upgradeQuote(trx: Trx, riderId: string, tripId: string, now: Date, context?: "cancel_sheet"): Promise<UpgradeQuote> {
   const trip = await lockOwnTrip(trx, tripId, { actor: "rider", subjectId: riderId });
   if (nextStatus(trip.status as never, "upgrade_category", "rider", trip.kind) === null) {
     throw new ApiError("invalid_transition", `A ${trip.status} ride cannot be upgraded.`, { reason: "upgrade_not_searching", projection: tripProjection(trip, "rider") });
@@ -156,10 +156,13 @@ export async function upgradeQuote(trx: Trx, riderId: string, tripId: string, no
   const dispatch = (await liveDocument<DispatchShape>(trx, "dispatch", trip.zone_id))?.document ?? null;
   const offer = upgradeOfferOf(dispatch);
   const afterSec = upgradeAfterSec(dispatch);
-  if (!offer.on || afterSec === null) throw notOffered("off");
+  // v0.18.191 (owner 2026-11-30 "Also can show at any Time when try to cancel"): from the cancel sheet the offer is
+  // there at any time while searching; only upgradeOffer.on and the ladder apply (not the `upgrade` step's timing).
+  const anyTime = context === "cancel_sheet";
+  if (!offer.on || (afterSec === null && !anyTime)) throw notOffered("off");
   const started = trip.search_started_at ?? trip.created_at;
-  const availableAt = new Date(new Date(started).getTime() + afterSec * 1000);
-  if (availableAt.getTime() > now.getTime()) {
+  const availableAt = new Date(new Date(started).getTime() + (afterSec ?? 0) * 1000);
+  if (!anyTime && availableAt.getTime() > now.getTime()) {
     throw new ApiError("conflict", "The upgrade is not offered yet.", { reason: "upgrade_not_yet", retryAfterSeconds: Math.ceil((availableAt.getTime() - now.getTime()) / 1000), details: [`availableAt=${availableAt.toISOString()}`] });
   }
   const pricing = await liveDocument<PricingDocument>(trx, "pricing", trip.zone_id);
