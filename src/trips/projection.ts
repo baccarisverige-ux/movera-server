@@ -309,7 +309,11 @@ export function tripLeg(row: TripRow): TripLeg | null {
   const at = typeof r?.at === "string" ? r.at : null;
   if (at === null || !Number.isFinite(Date.parse(at))) return null;
   const version = Math.floor(Date.parse(at) / 1000);
-  return { legId: `${row.trip_id}:${leg.target}:${version}`, target: leg.target, polyline: leg.polyline, meters: Math.round(r?.meters ?? 0), seconds: Math.round(r?.seconds ?? 0), source: "google", version, computedAt: new Date(Date.parse(at)).toISOString() };
+  // Review round 2: the stored route's own source (every stored eta_route is a Google answer today; a route that says
+  // otherwise is not a leg).
+  const source = (row.eta_route as { source?: unknown } | null)?.source ?? "google";
+  if (source !== "google") return null;
+  return { legId: `${row.trip_id}:${leg.target}:${version}`, target: leg.target, polyline: leg.polyline, meters: Math.round(r?.meters ?? 0), seconds: Math.round(r?.seconds ?? 0), source, version, computedAt: new Date(Date.parse(at)).toISOString() };
 }
 
 /** route-eta-2026-12-01: the leg's version (0 = none), carried on every location event as eta.legVersion. */

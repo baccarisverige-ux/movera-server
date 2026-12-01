@@ -54,7 +54,7 @@ describe("POST /routes: a real road line", () => {
     const second = await ask();
     expect(second.json().points).toEqual(first.json().points);
     expect(asked).toHaveLength(1);
-    expect(asked[0]).toMatchObject({ budget: { kind: "road_line" } });
+    expect(asked[0]).toMatchObject({ budget: { kind: "quote" } }); // review round 2: previews count on the prices share
   });
 
   it("Google over budget (the router answers the estimate): no geometry, provider estimate, nothing cached", async () => {
@@ -73,5 +73,15 @@ describe("POST /routes: a real road line", () => {
       else expect(res.json().points).toEqual([]);
     }
     expect(google).toBeLessThanOrEqual(POST_ROUTES_PER_HOUR);
+  });
+
+  it("an older app build (X-Contract-Version < 0.18.194) still gets the asked points, never an empty list it may index", async () => {
+    answer = "estimate";
+    const from = { lat: 59.31, lng: 18.06 };
+    const res = await app.inject({ method: "POST", url: "/api/v1/routes", headers: { ...rider, "content-type": "application/json", "x-contract-version": "0.18.193" }, payload: { mode: "driving", from, to: B } });
+    expect(res.json().points).toEqual([from, B]);
+    const fresh = await app.inject({ method: "POST", url: "/api/v1/routes", headers: { ...rider, "content-type": "application/json", "x-contract-version": "0.18.194" }, payload: { mode: "driving", from, to: B } });
+    expect(fresh.json().points).toEqual([]);
+    answer = "google";
   });
 });

@@ -14,6 +14,7 @@ import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { zoneAt } from "../config/zoneLookup.js";
 import { countryLanguage } from "../notifications/noticeLanguage.js";
 import { liveTrafficSettings } from "./liveTraffic.js";
+import { contractAtLeast } from "../drivers/reminders.js";
 
 /** contract §10: /locations/autocomplete, /geocode, /reverse-geocode, /routes, /routes/driving/{coordinates}. Read-only: no Idempotency-Key. */
 
@@ -22,8 +23,17 @@ export type MapsDeps = { db: Db; jwtSecret: string; places: Places; router: Rout
 
 const LANGUAGES = ["sv", "en", "fr"];
 const NAV_PER_MINUTE = 30;
+/**
+ * Review round 2 (contract.json#routeEtaEverywhere.oldApps): an app that says it is older than 0.18.194 (an
+ * X-Contract-Version header below it) may index points[0] and fail on an empty route, so it still gets the asked points
+ * where a new app gets no geometry. No header = a new client (empty).
+ */
+export const EMPTY_GEOMETRY_SINCE = "0.18.194";
+export const wantsLegacyGeometry = (header: unknown): boolean => header !== undefined && !contractAtLeast(header, EMPTY_GEOMETRY_SINCE);
 /** route-eta-2026-12-01 (review): Google calls one caller may make through POST /routes per hour. */
 export const POST_ROUTES_PER_HOUR = 20;
+/** Review round 2: the most callers the per-caller rate maps keep. */
+export const MAX_TRACKED_CALLERS = 5000;
 
 function check(schema: string, body: unknown): void {
   const problem = schemaProblem(schema, body);
@@ -121,6 +131,15 @@ export async function mapsRoutes(app: FastifyInstance, deps: MapsDeps): Promise<
   });
 
   app.post(`${API_PREFIX}/routes`, async (request) => {
+    const answer = await postRoutes(request);
+    if (answer.points.length === 0 && wantsLegacyGeometry(request.headers["x-contract-version"])) {
+      const body = (request.body ?? {}) as { from: LatLng; to: LatLng; via?: LatLng[] };
+      return { ...answer, points: [body.from, ...(body.via ?? []), body.to] };
+    }
+    return answer;
+  });
+
+  async function postRoutes(request: FastifyRequest): Promise<{ points: LatLng[]; distanceMeters: number; durationSeconds: number; provider: string }> {
     const who = await authenticate(request, guard, ["rider", "driver"]);
     const body = (request.body ?? {}) as { from: LatLng; to: LatLng; via?: LatLng[] };
     check("RouteRequest", body);
@@ -145,12 +164,17 @@ export async function mapsRoutes(app: FastifyInstance, deps: MapsDeps): Promise<
     const recent = (postRouteCalls.get(asker) ?? []).filter((t) => nowMs - t < 3_600_000);
     if (recent.length >= POST_ROUTES_PER_HOUR) return estimate();
     recent.push(nowMs);
+    postRouteCalls.delete(asker);
     postRouteCalls.set(asker, recent);
-    const leg = await deps.traffic.route(waypoints, { budget: { kind: "road_line", stage: "reroute" } });
+    // Review round 2: a bounded map (the oldest callers go first).
+    while (postRouteCalls.size > MAX_TRACKED_CALLERS) postRouteCalls.delete(postRouteCalls.keys().next().value!);
+    // Review round 2: a rider/driver preview is counted on the PRICES share (like the quote it goes with), never on the
+    // road-line share the live re-routes need.
+    const leg = await deps.traffic.route(waypoints, { budget: { kind: "quote" } });
     if (leg.source !== "google" || leg.points === undefined || leg.points.length <= 2) return { points: [], distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds, provider: "estimate" };
     postRouteCache.put(key, { source: "google", points: leg.points, distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds }, nowMs);
     return { points: leg.points, distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds, provider: "google" };
-  });
+  }
 
   app.get(`${API_PREFIX}/routes/driving/:coordinates`, async (request, reply) => {
     const who = await authenticate(request, guard, ["driver"]);
@@ -171,7 +195,9 @@ export async function mapsRoutes(app: FastifyInstance, deps: MapsDeps): Promise<
     const recent = (navCalls.get(who.subjectId) ?? []).filter((t) => now - t < 60_000);
     if (recent.length >= NAV_PER_MINUTE) throw new ApiError("rate_limited", "Too many route requests.", { reason: "routes_too_many", retryAfterSeconds: Math.ceil((recent[0]! + 60_000 - now) / 1000) });
     recent.push(now);
+    navCalls.delete(who.subjectId);
     navCalls.set(who.subjectId, recent);
+    while (navCalls.size > MAX_TRACKED_CALLERS) navCalls.delete(navCalls.keys().next().value!);
 
     if (deps.osrmUrl === undefined) {
       // v0.18.163 (contract.json#liveTraffic.navigation; owner "no OpenStreetMap", "about 2 Google calls per trip"):
@@ -185,7 +211,9 @@ export async function mapsRoutes(app: FastifyInstance, deps: MapsDeps): Promise<
       // v0.18.171 (contract.json#googleRoadLines.navigation, replaces the text above): the stored Google route cut at
       // the car, or one Google call off it (maps/roadLines.ts); code stays Ok (owner Q1), `source` says which.
       const line = await driverRoadLine(deps.db, who.subjectId, points, deps.clock?.() ?? new Date(), deps.traffic, roadLineCache, app.log);
-      return reply.status(200).send({ code: "Ok", routes: [{ distance: line.distanceMeters, duration: line.durationSeconds, geometry: { type: "LineString", coordinates: line.points.map((p) => [p.lng, p.lat]) }, legs: [] }], waypoints: [], source: line.source });
+      // Review round 2: an older app build (X-Contract-Version below 0.18.194) still gets the asked points.
+      const geometry = line.points.length === 0 && wantsLegacyGeometry(request.headers["x-contract-version"]) ? points : line.points;
+      return reply.status(200).send({ code: "Ok", routes: [{ distance: line.distanceMeters, duration: line.durationSeconds, geometry: { type: "LineString", coordinates: geometry.map((p) => [p.lng, p.lat]) }, legs: [] }], waypoints: [], source: line.source });
     }
     const params = new URLSearchParams();
     for (const name of ["overview", "steps", "annotations", "alternatives"]) if (query[name] !== undefined) params.set(name, String(query[name]));

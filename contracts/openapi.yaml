@@ -10947,43 +10947,42 @@ paths:
       operationId: osrmDrivingRoute
       summary: Turn-by-turn route for driver navigation (OSRM v5 pass-through)
       description: 'Same path syntax and query as OSRM /route/v1/driving. No route → 200 {code: "NoRoute", routes: []}. About
-        30 per minute per driver (429). Auth and rate errors use Error. v0.18.163 (contract.json#liveTraffic): GET /routes/driving
-        (the driver app''s route line on its map) never calls Google: on the driver''s active trip it answers the stored Google
-        route of the current leg (trips.eta_route, else the booked quote route to the drop-off), in the same OSRM-shaped JSON
-        the driver app reads (code Ok, routes[0].distance / duration / geometry.coordinates; legs empty, so no turn-by-turn
-        steps); with no trip or no stored route, the straight line through the asked points. Only the ETA tick asks Google
-        again, under the off-route / late rule (recall), so a trip stays at about 2 calls. v0.18.171 (contract.json#googleRoadLines):
-        GET /routes/driving/{coordinates} (replaces liveTraffic.navigation from v0.18.171; that text is kept as it was, Rule
-        21): on the caller''s own active trip leg (to the pickup, or to the drop-off) the server answers the stored Google
-        route (trips.eta_route, else the booked quote route to the drop-off) cut from the point nearest the car (source stored,
-        no Google call) while the car is within offRouteMeters of it. With no stored route, or the car more than offRouteMeters
-        off it, it asks Google once (car to the leg''s target through the stops still ahead) and stores the answer as trips.eta_route,
-        so the ETA tick follows it and does not ask again (source google). With no active trip, roadLines off, the cap or
-        the daily budget reached, or Google failing: the stored line cut at the car (source stored), else the straight line
-        through the asked points (source estimate). Always code Ok and status 200, never an error for these. A fixed 50 m,
-        the same as the driver app''s own off-route rule; it is not the ETA re-call setting (liveTraffic.offRouteMeters, 200
-        m by default), which stays for the ETA tick. Only the caller''s own active trip leg is routed and written. The origin
-        is the first asked point only when it is within 150 m of the driver''s last stored position (driver_locations, at
-        most 120 s old); otherwise the stored position. No active leg or no stored position: no Google call and nothing written
-        (source estimate). At most maxCallsPerTrip Google Routes calls per trip (default 4), the quote call INCLUDED: the
-        trip''s counter starts at 1 when its quote was answered by Google (quote route source google), else at 0; then 1 for
-        the drive to the pickup (made by GET /routes/driving or by the first ETA tick, whichever comes first; the other follows
-        the stored route) and the rest for re-routes and ETA re-calls (off the route, behind). The rider''s maps add 0 calls.
-        POST /routes is unchanged (estimate). At the cap (or with the road-line budget used): no Google call. The ETA tick
-        keeps following the stored Google route (remaining distance along it, source google), never jumps to the straight-line
-        estimate while a stored route exists; GET /routes/driving answers source stored, else estimate. At most one road-line
-        Google call per trip leg per 60 s, checked against the stored route''s time (trips.eta_route.at) in the database,
-        so it holds across server copies. Any in-memory cache is best effort per copy. v0.18.194 (contract.json#routeEtaEverywhere):
-        GET /routes/driving answers the active trip leg only when the asked destination (last point) is that leg''s target
-        (within 150 m); any other asked route (destination mode, a preview) gets no Google call and no geometry (source estimate).
-        Every map in the rider app, the driver app and the admin panel draws a route only when it has MORE than two points
-        (a road line). A line of two points or fewer (the straight estimate, source estimate, or a straight join of the stops)
-        is never drawn: no line until the road line is there, or the last real road line kept and marked approximate. The
-        driven GPS trace (admin) is real and is drawn as it is. A straight JOIN of points (two points, or three or more points
-        joined straight: the stops, the waypoints, the asked points) is never a road line either: the server sends no geometry
-        for it (POST /routes points [], GET /routes/driving coordinates [], GET /trips/{tripId}/path points [] with source
-        estimate) and no client draws one. The only straight piece allowed is the short connector (at most 300 m) from the
-        car to the nearest point of a real road line.'
+        30 per minute per driver (429). Auth and rate errors use Error. v0.18.163 (contract.json#liveTraffic): Replaced by
+        contract.json#googleRoadLines.navigation and, from v0.18.194, contract.json#routeEtaEverywhere (navigationMatch, neverStraight):
+        GET /routes/driving may ask Google for the caller''s active trip leg (pickup, next stop or drop-off); with no road
+        line it answers no geometry (source estimate), never a straight line, except to an app older than 0.18.194 (routeEtaEverywhere.oldApps).
+        The old text is kept as navigationBefore194 (Rule 21). v0.18.171 (contract.json#googleRoadLines): GET /routes/driving/{coordinates}
+        (replaces liveTraffic.navigation from v0.18.171; that text is kept as it was, Rule 21): on the caller''s own active
+        trip leg (to the pickup, or to the drop-off) the server answers the stored Google route (trips.eta_route, else the
+        booked quote route to the drop-off) cut from the point nearest the car (source stored, no Google call) while the car
+        is within offRouteMeters of it. With no stored route, or the car more than offRouteMeters off it, it asks Google once
+        (car to the leg''s target through the stops still ahead) and stores the answer as trips.eta_route, so the ETA tick
+        follows it and does not ask again (source google). With no active trip, roadLines off, the cap or the daily budget
+        reached, or Google failing: the stored line cut at the car (source stored), else the straight line through the asked
+        points (source estimate). Always code Ok and status 200, never an error for these. A fixed 50 m, the same as the driver
+        app''s own off-route rule; it is not the ETA re-call setting (liveTraffic.offRouteMeters, 200 m by default), which
+        stays for the ETA tick. Only the caller''s own active trip leg is routed and written. The origin is the first asked
+        point only when it is within 150 m of the driver''s last stored position (driver_locations, at most 120 s old); otherwise
+        the stored position. No active leg or no stored position: no Google call and nothing written (source estimate). At
+        most maxCallsPerTrip Google Routes calls per trip (default 4), the quote call INCLUDED: the trip''s counter starts
+        at 1 when its quote was answered by Google (quote route source google), else at 0; then 1 for the drive to the pickup
+        (made by GET /routes/driving or by the first ETA tick, whichever comes first; the other follows the stored route)
+        and the rest for re-routes and ETA re-calls (off the route, behind). The rider''s maps add 0 calls. POST /routes is
+        unchanged (estimate). At the cap (or with the road-line budget used): no Google call. The ETA tick keeps following
+        the stored Google route (remaining distance along it, source google), never jumps to the straight-line estimate while
+        a stored route exists; GET /routes/driving answers source stored, else estimate. At most one road-line Google call
+        per trip leg per 60 s, checked against the stored route''s time (trips.eta_route.at) in the database, so it holds
+        across server copies. Any in-memory cache is best effort per copy. v0.18.194 (contract.json#routeEtaEverywhere): GET
+        /routes/driving answers the active trip leg only when the asked destination (last point) is that leg''s target or
+        a stop still ahead (within 150 m; a stop gets the leg''s road line cut at the stop); any other asked route (destination
+        mode, a preview) gets no Google call and no geometry (source estimate). Every map in the rider app, the driver app
+        and the admin panel draws a route only when it has MORE than two points (a road line). A line of two points or fewer
+        (the straight estimate, source estimate, or a straight join of the stops) is never drawn: no line until the road line
+        is there, or the last real road line kept and marked approximate. The driven GPS trace (admin) is real and is drawn
+        as it is. A straight JOIN of points (two points, or three or more points joined straight: the stops, the waypoints,
+        the asked points) is never a road line either: the server sends no geometry for it (POST /routes points [], GET /routes/driving
+        coordinates [], GET /trips/{tripId}/path points [] with source estimate) and no client draws one. The only straight
+        piece allowed is the short connector (at most 300 m) from the car to the nearest point of a real road line.'
       tags:
       - Maps
       x-actor:
@@ -21648,12 +21647,13 @@ paths:
       summary: The daily Google Routes budget and today's use
       description: 'v0.18.171 (contract.json#googleRoadLines): GET /admin/maps/google-budget (settings.read) answers GoogleRoutesBudget
         { dailyLimit, quotesPerDay, roadLinesPerDay, today { day, quotes, roadLines } }; with nothing saved it answers the
-        defaults (dailyLimit 2000, quotesPerDay 1400, roadLinesPerDay 600) and today''s counts (0 when no call was made).
+        defaults (dailyLimit 2000, quotesPerDay 1000, roadLinesPerDay 1,000) and today''s counts (0 when no call was made).
         PUT /admin/maps/google-budget (settings.publish, an admin who covers every country) { dailyLimit, quotesPerDay } with
         dailyLimit 100..100000 (owner: "we can add more limit later", so a higher Google quota is an admin change only, never
         a new contract version) and quotesPerDay 0..dailyLimit. Errors: quotesPerDay above dailyLimit = 400 invalid_budget;
         an admin who does not cover every country = 403 not_all_countries. Audited like a config publish. GET is open to any
-        settings.read admin on purpose: the numbers are global counts with no personal data. New admin alert system_health:google_routes_budget:<CC>,
+        settings.read admin on purpose: the numbers are global counts with no personal data. (v0.18.194: default 1,000 prices
+        / 1,000 road lines; POST /routes previews count on the prices share.) New admin alert system_health:google_routes_budget:<CC>,
         raised in every country''s alert book (kind system_health; each country''s system_health on/level applies) with the
         same condition for all countries, because the budget is global: warning when today''s road-line calls (all countries
         together) reach roadLinesPerDay, critical when all calls reach dailyLimit. The existing system_health:live_traffic:<CC>
@@ -21696,17 +21696,19 @@ paths:
       summary: Change the daily Google Routes budget split
       description: 'v0.18.171 (contract.json#googleRoadLines): GET /admin/maps/google-budget (settings.read) answers GoogleRoutesBudget
         { dailyLimit, quotesPerDay, roadLinesPerDay, today { day, quotes, roadLines } }; with nothing saved it answers the
-        defaults (dailyLimit 2000, quotesPerDay 1400, roadLinesPerDay 600) and today''s counts (0 when no call was made).
+        defaults (dailyLimit 2000, quotesPerDay 1000, roadLinesPerDay 1,000) and today''s counts (0 when no call was made).
         PUT /admin/maps/google-budget (settings.publish, an admin who covers every country) { dailyLimit, quotesPerDay } with
         dailyLimit 100..100000 (owner: "we can add more limit later", so a higher Google quota is an admin change only, never
         a new contract version) and quotesPerDay 0..dailyLimit. Errors: quotesPerDay above dailyLimit = 400 invalid_budget;
         an admin who does not cover every country = 403 not_all_countries. Audited like a config publish. GET is open to any
-        settings.read admin on purpose: the numbers are global counts with no personal data. One daily budget for all countries
-        together (Google''s quota is per project): dailyLimit (default 2000, the owner''s Google Cloud quota) split into quotesPerDay
-        (default 1400) for prices and the rest (default 600) for road lines. The limits are checked against the SUM over all
-        countries; per-country counts are for reporting only. Quotes may use the whole limit. Road-line calls stop first:
+        settings.read admin on purpose: the numbers are global counts with no personal data. (v0.18.194: default 1,000 prices
+        / 1,000 road lines; POST /routes previews count on the prices share.) One daily budget for all countries together
+        (Google''s quota is per project): dailyLimit (default 2000, the owner''s Google Cloud quota) split into quotesPerDay
+        (default 1000) for prices and the rest (default 1,000) for road lines. The limits are checked against the SUM over
+        all countries; per-country counts are for reporting only. Quotes may use the whole limit. Road-line calls stop first:
         re-routes and ETA re-calls at 80% of the road-line share, the drive to the pickup at 100%. Over it: source stored
-        / estimate as above.'
+        / estimate as above. (v0.18.194: default 1,000 prices / 1,000 road lines; POST /routes previews count on the prices
+        share.)'
       tags:
       - Admin · Config
       x-actor:
@@ -45748,10 +45750,11 @@ components:
     GoogleRoutesBudget:
       type: object
       description: 'v0.18.171 (contract.json#googleRoadLines): One daily budget for all countries together (Google''s quota
-        is per project): dailyLimit (default 2000, the owner''s Google Cloud quota) split into quotesPerDay (default 1400)
-        for prices and the rest (default 600) for road lines. The limits are checked against the SUM over all countries; per-country
-        counts are for reporting only. Quotes may use the whole limit. Road-line calls stop first: re-routes and ETA re-calls
-        at 80% of the road-line share, the drive to the pickup at 100%. Over it: source stored / estimate as above.'
+        is per project): dailyLimit (default 2000, the owner''s Google Cloud quota) split into quotesPerDay (default 1000)
+        for prices and the rest (default 1,000) for road lines. The limits are checked against the SUM over all countries;
+        per-country counts are for reporting only. Quotes may use the whole limit. Road-line calls stop first: re-routes and
+        ETA re-calls at 80% of the road-line share, the drive to the pickup at 100%. Over it: source stored / estimate as
+        above. (v0.18.194: default 1,000 prices / 1,000 road lines; POST /routes previews count on the prices share.)'
       required:
       - dailyLimit
       - quotesPerDay
@@ -45800,12 +45803,13 @@ components:
       type: object
       description: 'v0.18.171 (contract.json#googleRoadLines): GET /admin/maps/google-budget (settings.read) answers GoogleRoutesBudget
         { dailyLimit, quotesPerDay, roadLinesPerDay, today { day, quotes, roadLines } }; with nothing saved it answers the
-        defaults (dailyLimit 2000, quotesPerDay 1400, roadLinesPerDay 600) and today''s counts (0 when no call was made).
+        defaults (dailyLimit 2000, quotesPerDay 1000, roadLinesPerDay 1,000) and today''s counts (0 when no call was made).
         PUT /admin/maps/google-budget (settings.publish, an admin who covers every country) { dailyLimit, quotesPerDay } with
         dailyLimit 100..100000 (owner: "we can add more limit later", so a higher Google quota is an admin change only, never
         a new contract version) and quotesPerDay 0..dailyLimit. Errors: quotesPerDay above dailyLimit = 400 invalid_budget;
         an admin who does not cover every country = 403 not_all_countries. Audited like a config publish. GET is open to any
-        settings.read admin on purpose: the numbers are global counts with no personal data.'
+        settings.read admin on purpose: the numbers are global counts with no personal data. (v0.18.194: default 1,000 prices
+        / 1,000 road lines; POST /routes previews count on the prices share.)'
       required:
       - dailyLimit
       - quotesPerDay

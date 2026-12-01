@@ -64,6 +64,7 @@ export async function liveTrafficSettings(ex: Executor, zoneId: string): Promise
       return typeof r === "number" && Number.isInteger(r) && r >= rlo && r <= rhi ? r : REROUTES_PER_TRIP_DEFAULT;
     })(),
   };
+  if (!(on as boolean) || !roadLines.on) noteSilentFallback(zoneId, !(on as boolean) ? "live_traffic_off" : "road_lines_off");
   return { on: on as boolean, roadLines, offRouteMeters: pick("offRouteMeters"), offRouteSeconds: pick("offRouteSeconds"), behindMinutes: pick("behindMinutes") };
 }
 
@@ -82,4 +83,23 @@ export async function tripTimeRouter(ex: Executor, zoneId: string, routers: Traf
   } catch {
     return routers.roads;
   }
+}
+
+/**
+ * Review round 2 (silent fallbacks): one warn line per zone and reason per hour when a zone runs without Google road
+ * lines (live traffic or road lines off), so "no line, estimate ETA" is never silent. app.ts sets the logger.
+ */
+type FallbackLog = { warn(data: Record<string, unknown>, message: string): void };
+let fallbackLog: FallbackLog | undefined;
+const lastNoted = new Map<string, number>();
+export function setSilentFallbackLog(log: FallbackLog | undefined): void {
+  fallbackLog = log;
+}
+export function noteSilentFallback(zoneId: string, reason: "live_traffic_off" | "road_lines_off" | "no_google_key", now = Date.now()): void {
+  const key = `${zoneId}|${reason}`;
+  const last = lastNoted.get(key);
+  if (last !== undefined && now - last < 3_600_000) return;
+  lastNoted.set(key, now);
+  if (lastNoted.size > 1000) lastNoted.delete(lastNoted.keys().next().value!);
+  fallbackLog?.warn({ googleRoutes: "silent_fallback", zoneId, reason }, "Google road lines are not used here: no road line is drawn and ETAs are estimates");
 }

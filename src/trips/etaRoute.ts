@@ -110,7 +110,8 @@ export function followRoute(route: EtaRoute, fix: LatLng, now: Date, s: Pick<Liv
   const away = remainingMeters - best > s.offRouteMeters;
   const off = offMeters > s.offRouteMeters || away;
   const offSince = off ? (route.offSince ?? now.toISOString()) : null;
-  const offTooLong = offSince !== null && now.getTime() - Date.parse(offSince) > s.offRouteSeconds * 1000;
+  // Review round 2: >= so a re-route lands on the tick offRouteSeconds after (the tick period is 30 s too).
+  const offTooLong = offSince !== null && now.getTime() - Date.parse(offSince) >= s.offRouteSeconds * 1000;
   const planned = Date.parse(route.at) + route.seconds * 1000;
   const behind = now.getTime() + remainingSeconds * 1000 - planned > s.behindMinutes * 60_000;
   // Review #328 F3: almost there (or a 0 m route) never asks Google again.

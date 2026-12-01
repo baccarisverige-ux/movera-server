@@ -8,7 +8,7 @@ import { asRoute, claimRouteCall, releaseRouteCall, storeCountedRoute, tooSoon, 
 import { nextStopIndex, visitsOf } from "../trips/ride/stopClock.js";
 import { googleBudgetOpen, type GoogleCallBudget } from "./googleBudget.js";
 import { liveTrafficSettings, tripCallCap } from "./liveTraffic.js";
-import { cutFrom, decodePolyline } from "./polyline.js";
+import { alongRoute, cutFrom, decodePolyline } from "./polyline.js";
 import { EstimateRouter, haversineKm, type LatLng, type Router } from "./routing.js";
 
 /**
@@ -110,7 +110,40 @@ export async function driverRoadLine(db: Db, driverId: string, asked: LatLng[], 
   // route (destination mode, a preview) gets no Google call and no geometry.
   const legTarget = (target === "pickup" ? trip.pickup : trip.dropoff) as LatLng;
   const askedEnd = asked[asked.length - 1]!;
-  if (haversineKm(askedEnd, { lat: legTarget.lat, lng: legTarget.lng }) * 1000 > LEG_MATCH_METERS) return straight(asked);
+  // Review round 2 (multi-stop): on the way to the drop-off the driver app asks car -> NEXT STOP; a stop still ahead
+  // matches too, and the answer is the leg's road line cut at that stop.
+  const stopsAhead = (() => {
+    if (target !== "dropoff") return [] as LatLng[];
+    const all = (Array.isArray(trip.stops) ? (trip.stops as LatLng[]) : []).map((p) => ({ lat: p.lat, lng: p.lng }));
+    const next = nextStopIndex(all.length, visitsOf({ stop_visits: trip.stop_visits }));
+    return next === null ? [] : all.slice(next);
+  })();
+  const stopEnd = stopsAhead.find((s) => haversineKm(askedEnd, s) * 1000 <= LEG_MATCH_METERS) ?? null;
+  if (stopEnd === null && haversineKm(askedEnd, { lat: legTarget.lat, lng: legTarget.lng }) * 1000 > LEG_MATCH_METERS) return straight(asked);
+  const line = await legRoadLine(db, driverId, trip, target, asked, now, traffic, cache, log);
+  return stopEnd === null ? line : untilStop(line, stopEnd);
+}
+
+/** Review round 2: [line] up to the point nearest [stop] (distance and time in proportion); no geometry stays none. */
+export function untilStop(line: RoadLine, stop: LatLng): RoadLine {
+  if (line.points.length < 2) return line;
+  const full = alongRoute(line.points, line.points[0]!).remainingMeters;
+  const fromStop = alongRoute(line.points, stop).remainingMeters;
+  let best = 0;
+  let bestD = Infinity;
+  line.points.forEach((p, i) => {
+    const d = haversineKm(p, stop);
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  });
+  const points = [...line.points.slice(0, best + 1), stop];
+  const share = full > 0 ? Math.max(0, Math.min(1, (full - fromStop) / full)) : 1;
+  return { source: line.source, points: points.length > 2 ? points : [], distanceMeters: Math.round(line.distanceMeters * share), durationSeconds: Math.round(line.durationSeconds * share) };
+}
+
+async function legRoadLine(db: Db, driverId: string, trip: TripRow, target: "pickup" | "dropoff", asked: LatLng[], now: Date, traffic: Router | undefined, cache: RoadLineCache, log?: { warn(data: Record<string, unknown>, message: string): void }): Promise<RoadLine> {
   const fix = await db.selectFrom("driver_locations").select(["lat", "lng", "received_at"]).where("driver_id", "=", driverId).executeTakeFirst();
   const first = asked[0]!;
   const stored = storedLeg(trip, target);

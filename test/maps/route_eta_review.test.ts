@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { call } from "../support/world.js";
-import { eastDeg, MID, roadWorld, type RoadWorld } from "../support/roadLines171.js";
+import { eastDeg, FAR, MID, roadWorld, type RoadWorld } from "../support/roadLines171.js";
 
 // route-eta-2026-12-01 (Fable review): the real ETA tick's location event carries legVersion; a separate re-route
 // allowance (allowed until the cap, then refused); GET /routes/driving answers the active leg only for its own target.
@@ -59,5 +59,38 @@ describe("route-eta review (server)", () => {
     const { tripId } = await w.accepted();
     // The Google quote used the 1 call: no pickup call even with 8 re-routes left.
     expect((await w.trip(tripId)).google_route_calls).toBe(1);
+  });
+
+  it("wrong way ON the line (U-turn), driven by the real ETA ticks: a new Google route and a new leg version", async () => {
+    const { tripId } = await w.accepted();
+    const first = (await w.trip(tripId)).eta_route as { at: string } | null;
+    expect(first).not.toBeNull();
+    // Toward the pickup first (closer on the line), then back the wrong way past the start of the line.
+    await w.moveTo(MID);
+    await w.advance(30);
+    w.google.calls = 0;
+    const back = { lat: FAR.lat + (FAR.lat - MID.lat) * 0.6, lng: FAR.lng };
+    for (let i = 0; i < 4; i++) {
+      await w.moveTo(back);
+      await w.advance(30);
+    }
+    expect(w.google.calls).toBeGreaterThanOrEqual(1);
+    const now = (await w.trip(tripId)).eta_route as { at: string };
+    expect(Date.parse(now.at)).toBeGreaterThan(Date.parse(first!.at));
+  });
+
+  it("multi-stop: the driver's ask car -> next stop gets the stored road line cut at the stop (never empty)", async () => {
+    const { tripId } = await w.accepted();
+    const stop = { lat: (MID.lat + w.NORRMALM.lat) / 2, lng: MID.lng };
+    const { encodePolyline } = await import("../../src/maps/polyline.js");
+    const line = [FAR, MID, stop, w.NORRMALM, w.SODERMALM];
+    await w.database.db.updateTable("trips").set({ status: "in_trip", stops: JSON.stringify([stop]) as never, eta_route: JSON.stringify({ target: "dropoff", polyline: encodePolyline(line), meters: 4000, seconds: 600, at: w.clock.now.toISOString(), offSince: null, calls: 1 }) as never }).where("trip_id", "=", tripId).execute();
+    await w.moveTo(FAR);
+    w.google.calls = 0;
+    const body = await w.nav(FAR, stop);
+    expect(body.routes[0]!.geometry.coordinates.length).toBeGreaterThan(2);
+    const last = body.routes[0]!.geometry.coordinates.at(-1)!;
+    expect(Math.abs(last[1]! - stop.lat)).toBeLessThan(0.0005);
+    expect(w.google.calls).toBe(0);
   });
 });
