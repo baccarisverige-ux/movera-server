@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.191",
+  "version": "0.18.192",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -4264,7 +4264,94 @@
     },
     "driverProfileOn": true,
     "driverReviewsOn": false,
-    "crashReportsOn": true
+    "crashReportsOn": true,
+    "searchingSheet": {
+      "autoAdvanceSeconds": 10,
+      "gameOn": true,
+      "popupImage": null,
+      "cards": [
+        {
+          "id": "safety",
+          "on": true,
+          "image": null,
+          "title": {
+            "sv": "Din trygghet",
+            "fr": "Votre sécurité",
+            "en": "Your safety"
+          },
+          "text": {
+            "sv": "Kolla registreringsnummer och förarens namn.",
+            "fr": "Vérifiez la plaque et le nom du chauffeur.",
+            "en": "Check the plate number and the driver's name."
+          },
+          "button": {
+            "sv": "Säkerhet",
+            "fr": "Sécurité",
+            "en": "Safety"
+          }
+        },
+        {
+          "id": "payment",
+          "on": true,
+          "image": null,
+          "title": {
+            "sv": "Betala i bilen",
+            "fr": "Payer à bord",
+            "en": "Pay in the car"
+          },
+          "text": {
+            "sv": "Kort, mobil eller kontant när resan är klar.",
+            "fr": "Carte, mobile ou espèces à la fin de la course.",
+            "en": "Card, phone or cash when the ride is over."
+          },
+          "button": {
+            "sv": "Så funkar det",
+            "fr": "Comment ça marche",
+            "en": "How it works"
+          }
+        },
+        {
+          "id": "places",
+          "on": true,
+          "image": null,
+          "title": {
+            "sv": "Spara dina platser",
+            "fr": "Enregistrez vos adresses",
+            "en": "Save your places"
+          },
+          "text": {
+            "sv": "Lägg till Hem och Jobb.",
+            "fr": "Ajoutez Domicile et Travail.",
+            "en": "Add Home and Work."
+          },
+          "button": {
+            "sv": "Sparade platser",
+            "fr": "Adresses enregistrées",
+            "en": "Saved places"
+          }
+        },
+        {
+          "id": "game",
+          "on": true,
+          "image": null,
+          "title": {
+            "sv": "Movera Park",
+            "fr": "Movera Park",
+            "en": "Movera Park"
+          },
+          "text": {
+            "sv": "Parkera bilen i den gröna rutan.",
+            "fr": "Garez la voiture dans la case verte.",
+            "en": "Park the car in the green spot."
+          },
+          "button": {
+            "sv": "Spela",
+            "fr": "Jouer",
+            "en": "Play"
+          }
+        }
+      ]
+    }
   },
   "realtime": {
     "envelope": [
@@ -12722,5 +12809,20 @@
     "admin": "Admin: no new setting; the Dispatch › Upgrade while searching help says the cancel sheet shows the offer at any time (the upgrade step timing is only for the card while searching).",
     "driver": "Driver app: not affected.",
     "popup": "Owner 2026-11-30 \"Also create like popup on the search screen like that after 2 min waiting\", \"popup yes with time disappear in 25 second\", sound, mockup v3 \"Yes, build\" (Rules plan/screens-2026-11-29/cancel-adjust-pickup/upgrade-popup-v3-*.png): when the in-search upgrade offer starts (the zone's `upgrade` waiting step, default 2 min) the rider app shows ONCE per search a floating card over the search map (bolt, offer line, new price and ETA, count-down, Switch, a small close X; no sheet, no title). It counts down from DispatchDocument.upgradePopup.seconds (default 25, 10-120) and closes by itself at 0; X or the end keeps the search going; Switch is the normal confirm (POST /trips/{tripId}/upgrade). If upgradePopup.sound is true (default) the app plays one short soft sound when the card appears, never in silent mode (iOS ambient, Android notification stream). Server: an UpgradeQuote asked WITHOUT context carries `popup` { seconds, sound } from the zone's DispatchDocument.upgradePopup (missing or wrong = the default); with context cancel_sheet no popup. Admin: Dispatch › Upgrade while searching gets \"Popup shows for (s)\" and \"Popup sound\" per zone. Driver: not affected. A kind raise offer has no popup (the raise card as before)."
+  },
+  "searchingSheet": {
+    "since": "0.18.192",
+    "note": "v0.18.192 (owner 2026-11-30 \"Ok so now build\" on the approved searching-sheet mockups (Rules plan/screens-2026-11-30/wait-game/ sheet-v12.png, searching-sheet-v10/v11.mp4, searching-sheet-stack-3d.mp4; popup plan/screens-2026-11-30/cancel-sheet-fix/popup-clock-sv.png); Rules decisions/session-2026-11-29.md, plan/NUMBERS.md; Rule 0; X-Api-Version stays `0.5`; additive, optional; no migration; openapi part 2070; follows v0.18.191): the rider searching sheet v2 and its per-zone settings.",
+    "sheet": "Rider app, searching state: top \"Söker förare\" + the server subtitle + a GREEN progress line (#16A34A). NO radar scan animation and no small map picture at the top of ANY rider sheet (searching and every later state: driver on the way, on trip). \"Snabbare upphämtning\" (the upgrade offer) is never a card in the sheet: popup only. The round buttons row (Add stop / Saved places / Safety) is removed; the Safety Kit button stays on the map.",
+    "raise": "\"Höj ditt bud · <price>\": one small row, CLOSED by default, shown only while the existing raise-price step is active (as before). A tap opens the zone's raise steps as chips (default +20/+40/+60 kr) and a black \"Höj\" button = POST /trips/{tripId}/raise-price as before (same limits and refusals).",
+    "addressCard": "Directly under the raise row: label = the category name, a small \"+ Stopp\" chip next to it (the existing add-stop flow), title \"Möt vid <pickup>\", line \"Betala i bilen · <price>\", a round ••• button on the right (the existing ride menu, which holds Cancel). No separate \"Avboka resan\" button at the bottom; the \"Ingen förare i närheten\" card (Avboka gratis / Fortsätt vänta) stays as before, only when that step fires.",
+    "stack": "The cards are an iPhone-style Smart Stack: ONE card in place (about 340 x 360, picture top about 190, a dark coloured band with title, text and a white pill button), the next card visible slightly behind; vertical swipe changes the card with a 3D tilt (the outgoing card tilts back about 40 degrees, flies up, blurs and fades; the next one rises from behind); side dots on the right. Auto-advance every autoAdvanceSeconds (default 10) for ONE round only, then it stops on the first card; any touch stops the auto-advance. Default order and buttons: safety (Säkerhet -> Safety Kit), payment (Så funkar det -> the existing pay-in-car info), places (Sparade platser -> Saved places), game (Spela -> Movera Park).",
+    "game": "Movera Park: a tap-to-stop parking game opened from the game card (local only, silent, no server call, no score stored): the car glides toward the green spot, a tap stops it, the score is by distance (\"Perfekt!\" when on the spot), a 3-2-1 start hint, the score top right; it closes by itself when a driver accepts. gameOn false = the game card is not shown.",
+    "popup": "The upgrade popup (contract.json#cancelFreeAnyTime.popup; behaviour unchanged: the sheet slides down while it shows, once per trip, DispatchDocument.upgradePopup seconds and sound) gets the approved popup-clock look: background = the clock picture with a light white fade top-left, no coloured border, a thin light edge and a strong soft shadow, black text, blue bolt, blue \"Byt\" button, timer pill and a blue progress line, close X. searchingSheet.popupImage replaces the picture (null = the app's built-in clock picture).",
+    "setting": "Per zone in the zone's rider document (rider_app_config; its own, else its country standard): searchingSheet { autoAdvanceSeconds (integer 0 or 3-60; 0 = no auto-advance; default 10, one round), gameOn (boolean, default true), popupImage (image or null), cards (array, the order shown; each id at most once of safety | payment | places | game; a missing id is added at the end with its defaults): { id, on (boolean), image (image or null = the built-in picture), title, text, button ({ sv, fr, en }; each 1-80 / 1-160 / 1-30 characters; a missing language = the default text) } }. Defaults: configDefaults.searchingSheet. Saved and published like every rider document field (settings.edit / settings.publish).",
+    "image": "An image is either an https URL (at most 2,048 characters) or an uploaded picture as a data URL \"data:image/jpeg|png|webp;base64,...\" of at most 150,000 characters (the admin compresses an upload before saving; five pictures must fit in the 1 MB save body). Anything else is refused on save (400 invalid_document). The app shows the built-in picture while a remote one loads or when it fails.",
+    "server": "PUT/publish of rider_app_config checks searchingSheet (400 invalid_document with the field). GET /rider/config ALWAYS serves searchingSheet complete: the stored values, every missing or bad value replaced by its default, the four cards present (stored order first, then the missing ones).",
+    "admin": "Admin: Dispatch, per zone (and the country standard), card \"Searching sheet cards\": auto-advance seconds (0 = off), game on/off, popup image (upload or URL, Remove = built-in); per card: on/off, move up/down (order), title / text / button for sv, fr and en, image (upload or URL, Remove = built-in).",
+    "driver": "Driver app: not affected (contract copy sync only)."
   }
 }
