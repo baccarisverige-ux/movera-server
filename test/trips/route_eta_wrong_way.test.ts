@@ -38,3 +38,14 @@ describe("re-route allowance (owner 2026-12-01 \"More Google calls\")", () => {
     expect(tripCallCap({ on: true, maxCallsPerTrip: 4, reroutesPerTrip: 0 })).toBe(4);
   });
 });
+
+import { nextStopEta } from "../../src/trips/etaRoute.js";
+describe("next-stop ETA (route-eta-2026-12-01)", () => {
+  it("the time to the next stop along the route at the route's speed", () => {
+    // Car at the start, stop half way (1,000 m of 2,000 m at 5 m/s): about 200 s.
+    const r = nextStopEta(route, LINE[0]!, LINE[1]!);
+    expect(r).not.toBeNull();
+    expect(Math.abs(r!.etaSeconds - 200)).toBeLessThanOrEqual(3);
+    expect(nextStopEta(route, LINE[0]!, { lat: 59.309, lng: 18.07 })).toBeNull();
+  });
+});

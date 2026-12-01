@@ -176,3 +176,19 @@ export async function prepareEtaRoute(ex: Executor, trip: TripRow, target: "pick
 export const etaRouteBasis = (trip: Pick<TripRow, "eta_route" | "route_polyline">): string => `${JSON.stringify(trip.eta_route ?? null)}|${trip.route_polyline ?? ""}`;
 
 export const isEtaRoutePrepared = (value: unknown): value is EtaRoutePrepared => (value as { kind?: unknown } | null)?.kind === "eta_route";
+
+/**
+ * route-eta-2026-12-01 (owner: next-stop ETA for multi-stop): the seconds from the car to the next stop along the stored
+ * route (remaining metres from the car minus remaining metres from the stop, at the route's average speed); null when
+ * the stop is more than offMeters off the route or there is no speed.
+ */
+export function nextStopEta(route: Pick<EtaRoute, "polyline" | "meters" | "seconds">, fix: LatLng, stop: LatLng, offMeters = 200): { distanceMeters: number; etaSeconds: number } | null {
+  const points = decodePolyline(route.polyline);
+  if (points.length < 2) return null;
+  const car = alongRoute(points, fix);
+  const at = alongRoute(points, stop);
+  const speed = route.meters > 0 && route.seconds > 0 ? route.meters / route.seconds : 0;
+  if (speed === 0 || at.offMeters > offMeters) return null;
+  const meters = Math.max(0, car.remainingMeters - at.remainingMeters);
+  return { distanceMeters: Math.round(meters), etaSeconds: Math.round(meters / speed) };
+}

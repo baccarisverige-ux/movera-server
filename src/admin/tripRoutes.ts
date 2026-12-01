@@ -87,7 +87,7 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     // routePolyline = the booked route, legRoute = the leg the live ETA follows (re-routes included). 0 Google calls.
     const leg = riderLegRoute(trip);
     const roads = { ...(trip.route_polyline ? { routePolyline: trip.route_polyline } : {}), ...(leg ? { legRoute: leg } : {}) };
-    return { ...(await withDriverPosition(deps.db, trip, tripProjection(trip, "admin", { now: now() }), now())), ...roads, ...(radarZoneSend ? { radarZoneSend } : {}) };
+    return { ...(await withDriverPosition(deps.db, trip, tripProjection(trip, "admin", { now: now(), leg: true }), now())), ...roads, ...(radarZoneSend ? { radarZoneSend } : {}) };
   });
   app.get(`${API_PREFIX}/admin/trips/:tripId/offers`, async (request) => {
     const who = await authenticateAdmin(request, guard, "trips.read");

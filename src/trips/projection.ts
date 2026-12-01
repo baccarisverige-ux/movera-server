@@ -296,10 +296,33 @@ export function riderLegRoute(row: TripRow): { target: "pickup" | "dropoff"; pol
 }
 
 /**
+ * route-eta-2026-12-01 (Fable single-source design; owner 2026-12-01 "fix it COMPLETELY"): THE leg object every client
+ * draws and times from: the stored Google route of the leg under way (trips.eta_route), the same for rider, driver and
+ * admin. version = the route's computedAt in whole seconds (a new route = a higher version); every location event carries
+ * eta.legVersion, so a client whose leg.version differs re-reads the trip (no "sent once" event). Null with no stored route.
+ */
+export type TripLeg = { legId: string; target: "pickup" | "dropoff"; polyline: string; meters: number; seconds: number; source: "google"; version: number; computedAt: string };
+export function tripLeg(row: TripRow): TripLeg | null {
+  const leg = riderLegRoute(row);
+  if (leg === null) return null;
+  const r = row.eta_route as { meters?: number; seconds?: number; at?: string } | null;
+  const at = typeof r?.at === "string" ? r.at : null;
+  if (at === null || !Number.isFinite(Date.parse(at))) return null;
+  const version = Math.floor(Date.parse(at) / 1000);
+  return { legId: `${row.trip_id}:${leg.target}:${version}`, target: leg.target, polyline: leg.polyline, meters: Math.round(r?.meters ?? 0), seconds: Math.round(r?.seconds ?? 0), source: "google", version, computedAt: new Date(Date.parse(at)).toISOString() };
+}
+
+/** route-eta-2026-12-01: the leg's version (0 = none), carried on every location event as eta.legVersion. */
+export const tripLegVersion = (row: Pick<TripRow, "eta_route">): number => {
+  const at = (row.eta_route as { at?: unknown } | null)?.at;
+  return typeof at === "string" && Number.isFinite(Date.parse(at)) ? Math.floor(Date.parse(at) / 1000) : 0;
+};
+
+/**
  * `routeLine` (v0.18.169, contract.json#riderTripRouteLine): set only by the rider's own trip reads (GET /rides/{id},
  * GET /rider/trips/active); the rider view then carries the trip's stored Google route while the trip has not ended.
  */
-export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequence?: number; now?: Date; routeLine?: boolean } = {}): Record<string, unknown> {
+export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequence?: number; now?: Date; routeLine?: boolean; leg?: boolean } = {}): Record<string, unknown> {
   const currency = row.currency;
   const lines = (row.fare_lines as Array<{ code: string; amount: Money }>) ?? [];
   const terms = tripTerms(row);
@@ -484,6 +507,11 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
   if (viewer === "rider" && overrides.routeLine) {
     const leg = riderLegRoute(row);
     if (leg) projection["legRoute"] = leg;
+  }
+  // route-eta-2026-12-01: the one leg object on the trip reads of every viewer (never events or lists).
+  if (overrides.leg && !TERMINAL.has(row.status as TripStatus)) {
+    const leg = tripLeg(row);
+    if (leg) projection["leg"] = leg;
   }
   if (viewer === "driver") return hidePinFromDriver(projection);
   return viewer === "rider" ? hideDriverMoney(projection) : projection;

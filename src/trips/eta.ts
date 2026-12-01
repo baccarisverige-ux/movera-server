@@ -7,13 +7,13 @@ import { lockTripNow } from "../dispatch/runtime.js";
 import { haversineKm } from "../maps/routing.js";
 import { prepareLegs, preparedRouter, type Router } from "../maps/routing.js";
 import { DISPATCH } from "../dispatch/engine.js";
-import { tripProjection } from "./projection.js";
+import { tripLegVersion, tripProjection } from "./projection.js";
 import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { headingTick } from "./headingCheck.js";
 import { takeBackLateBooked } from "./ride.js";
 import { statusTarget, TRIP_ETA } from "./etaNow.js";
 import { maybePushArriving } from "../notifications/tripPush.js";
-import { asRoute, etaRouteBasis, followRoute, isEtaRoutePrepared, prepareEtaRoute, releaseRouteCall, routeHash, storeCountedRoute, type EtaRoutePrepared } from "./etaRoute.js";
+import { asRoute, etaRouteBasis, followRoute, nextStopEta, isEtaRoutePrepared, prepareEtaRoute, releaseRouteCall, routeHash, storeCountedRoute, type EtaRoutePrepared } from "./etaRoute.js";
 import { liveTrafficSettings } from "../maps/liveTraffic.js";
 import { nextStopIndex, visitsOf } from "./ride/stopClock.js";
 
@@ -134,10 +134,24 @@ export function etaHandler(router: Router, traffic?: Router): TimerHandler {
       // live trip is never taken back; only a late booked ride may be (then it is back in dispatch: no ETA to send).
       if (target === "pickup" && (await headingTick(trx, trip, { fix, leg, now }, takeBackLateBooked))) return;
     }
-    await trx.updateTable("trips").set({ eta: JSON.stringify(eta) }).where("trip_id", "=", trip.trip_id).execute();
     // A location event (no version change) with the ETA: the apps' gate never replaces the projection with it (§4).
     // trips.eta never carries legRoute; the stored event does, and only the rider's copy shows it (realtime/events.ts).
-    await appendTripEvent(trx, { tripId: trip.trip_id, kind: "location", version: trip.version, occurredAt: now, location: fixView(fix), etaSeconds: eta.etaSeconds, eta: legRoute ? { ...eta, legRoute } : eta });
+    // route-eta-2026-12-01 (single source): every location event, for every viewer, carries the leg's version; a client
+    // whose TripProjection.leg.version differs re-reads the trip (no "sent once" event).
+    const legVersion = tripLegVersion((await trx.selectFrom("trips").select("eta_route").where("trip_id", "=", trip.trip_id).executeTakeFirst()) ?? { eta_route: null });
+    // route-eta-2026-12-01 (next-stop ETA): on the way to the drop-off through stops, the next stop's time along the route.
+    let nextStop: { index: number; etaSeconds: number; distanceMeters: number } | undefined;
+    const followedRoute = asRoute((await trx.selectFrom("trips").select("eta_route").where("trip_id", "=", trip.trip_id).executeTakeFirst())?.eta_route ?? null);
+    const stopsAhead = (Array.isArray(trip.stops) ? (trip.stops as { lat: number; lng: number }[]) : []);
+    const nextIndex = target === "dropoff" && stopsAhead.length > 0 ? nextStopIndex(stopsAhead.length, visitsOf({ stop_visits: trip.stop_visits })) : null;
+    if (nextIndex !== null && nextIndex < stopsAhead.length && followedRoute !== null && followedRoute.target === "dropoff" && fix && !isStaleFix(fix, now)) {
+      const s = nextStopEta(followedRoute, { lat: fix.lat, lng: fix.lng }, stopsAhead[nextIndex]!);
+      if (s !== null) nextStop = { index: nextIndex, ...s };
+    }
+    const withVersion = { ...eta, legVersion, ...(nextStop ? { nextStop } : {}) };
+    // The stored ETA carries the same legVersion / nextStop, so every read equals the event.
+    await trx.updateTable("trips").set({ eta: JSON.stringify(withVersion) }).where("trip_id", "=", trip.trip_id).execute();
+    await appendTripEvent(trx, { tripId: trip.trip_id, kind: "location", version: trip.version, occurredAt: now, location: fixView(fix), etaSeconds: eta.etaSeconds, eta: legRoute ? { ...withVersion, legRoute } : withVersion });
     // v0.18.13 (contract.json#riderTripPush): "your driver is almost there", once per driver.
     if (target === "pickup" && leg !== null) await maybePushArriving(trx, trip, eta.etaSeconds, now);
   };
