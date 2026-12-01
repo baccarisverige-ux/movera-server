@@ -138,10 +138,12 @@ export function etaHandler(router: Router, traffic?: Router): TimerHandler {
     // trips.eta never carries legRoute; the stored event does, and only the rider's copy shows it (realtime/events.ts).
     // route-eta-2026-12-01 (single source): every location event, for every viewer, carries the leg's version; a client
     // whose TripProjection.leg.version differs re-reads the trip (no "sent once" event).
-    const legVersion = tripLegVersion((await trx.selectFrom("trips").select("eta_route").where("trip_id", "=", trip.trip_id).executeTakeFirst()) ?? { eta_route: null });
+    // Review: the route this tick stored (or kept), read ONCE for the leg version and the next-stop ETA.
+    const etaRouteNow = (await trx.selectFrom("trips").select("eta_route").where("trip_id", "=", trip.trip_id).executeTakeFirst())?.eta_route ?? null;
+    const legVersion = tripLegVersion({ eta_route: etaRouteNow });
     // route-eta-2026-12-01 (next-stop ETA): on the way to the drop-off through stops, the next stop's time along the route.
     let nextStop: { index: number; etaSeconds: number; distanceMeters: number } | undefined;
-    const followedRoute = asRoute((await trx.selectFrom("trips").select("eta_route").where("trip_id", "=", trip.trip_id).executeTakeFirst())?.eta_route ?? null);
+    const followedRoute = asRoute(etaRouteNow);
     const stopsAhead = (Array.isArray(trip.stops) ? (trip.stops as { lat: number; lng: number }[]) : []);
     const nextIndex = target === "dropoff" && stopsAhead.length > 0 ? nextStopIndex(stopsAhead.length, visitsOf({ stop_visits: trip.stop_visits })) : null;
     if (nextIndex !== null && nextIndex < stopsAhead.length && followedRoute !== null && followedRoute.target === "dropoff" && fix && !isStaleFix(fix, now)) {

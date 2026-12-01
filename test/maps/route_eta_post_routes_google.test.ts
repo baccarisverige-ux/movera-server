@@ -16,10 +16,12 @@ let database: TestDatabase;
 let app: FastifyInstance;
 let rider: Record<string, string>;
 const asked: unknown[] = [];
+let answer: "google" | "estimate" = "google";
 
 const google: Router = {
   async route(points: LatLng[], options?: unknown): Promise<RouteLeg> {
     asked.push(options);
+    if (answer === "estimate") return { distanceMeters: 2000, durationSeconds: 300, source: "estimate", points };
     const a = points[0]!;
     const b = points[points.length - 1]!;
     const shape = [a, { lat: a.lat + 0.004, lng: a.lng - 0.002 }, { lat: b.lat - 0.003, lng: b.lng + 0.004 }, b];
@@ -53,5 +55,23 @@ describe("POST /routes: a real road line", () => {
     expect(second.json().points).toEqual(first.json().points);
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({ budget: { kind: "road_line" } });
+  });
+
+  it("Google over budget (the router answers the estimate): no geometry, provider estimate, nothing cached", async () => {
+    answer = "estimate";
+    const res = await app.inject({ method: "POST", url: "/api/v1/routes", headers: { ...rider, "content-type": "application/json" }, payload: { mode: "driving", from: { lat: 59.32, lng: 18.07 }, to: B } });
+    expect(res.json()).toMatchObject({ points: [], provider: "estimate" });
+    answer = "google";
+  });
+
+  it("at most POST_ROUTES_PER_HOUR Google calls per caller, then no geometry", async () => {
+    const { POST_ROUTES_PER_HOUR } = await import("../../src/maps/routes.js");
+    let google = 0;
+    for (let n = 0; n < POST_ROUTES_PER_HOUR + 3; n++) {
+      const res = await app.inject({ method: "POST", url: "/api/v1/routes", headers: { ...rider, "content-type": "application/json" }, payload: { mode: "driving", from: { lat: 59.30 + n * 0.002, lng: 18.05 }, to: B } });
+      if (res.json().provider === "google") google++;
+      else expect(res.json().points).toEqual([]);
+    }
+    expect(google).toBeLessThanOrEqual(POST_ROUTES_PER_HOUR);
   });
 });

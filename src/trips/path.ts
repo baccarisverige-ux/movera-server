@@ -85,6 +85,7 @@ export async function tripPath(ex: Executor, router: Router, tripId: string, who
   }
   const waypoints = [pickup, ...stops, dropoff];
   const leg = await router.route(waypoints);
-  const line = leg.points !== undefined && leg.points.length >= 2 ? leg.points : waypoints;
-  return { ...base, source: "planned" as const, points: thin(line.map(point)) };
+  // route-eta-2026-12-01 (review, neverStraight): no road geometry = no line (source estimate), never the stops joined.
+  if (leg.source === "estimate" || leg.points === undefined || leg.points.length <= 2) return { ...base, source: "estimate" as const, points: [] };
+  return { ...base, source: "planned" as const, points: thin(leg.points.map(point)) };
 }

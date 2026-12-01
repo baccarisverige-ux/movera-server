@@ -181,7 +181,8 @@ describe("GET /routes/driving road lines (v0.18.171)", () => {
     await w.moveTo(off);
     const body = await w.nav(off);
     expect(body).toMatchObject({ code: "Ok", source: "estimate" });
-    expect(body.routes[0]!.geometry.coordinates).toHaveLength(2);
+    // route-eta-2026-12-01 (contract.json#routeEtaEverywhere.neverStraight): no road line = no geometry, never a straight join.
+    expect(body.routes[0]!.geometry.coordinates).toHaveLength(0);
     expect(w.google.calls).toBe(0);
     const written = await w.database.db.selectFrom("trips").select("trip_id").where("eta_route", "is not", null).where("status", "not like", "cancelled%").execute();
     expect(written).toHaveLength(0);

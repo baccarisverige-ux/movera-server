@@ -141,8 +141,10 @@ export async function prepareEtaRoute(ex: Executor, trip: TripRow, target: "pick
   // v0.18.171 (contract.json#googleRoadLines.atCap / spacing / dailyBudget): no call at the trip's cap (the quote
   // included), within 60 s of the stored route, or with the road-line budget used. Then the stored route is followed
   // (never the estimate jump while one exists); with none at all, the estimate as before.
-  const cap = tripCallCap(settings.roadLines);
   const ask: GoogleCallBudget = { kind: "road_line", stage: route === null && target === "pickup" ? "pickup" : "reroute" };
+  // route-eta-2026-12-01 (review): a SEPARATE allowance: the quote + the drive to the pickup under maxCallsPerTrip,
+  // re-routes until maxCallsPerTrip + reroutesPerTrip.
+  const cap = ask.stage === "pickup" ? settings.roadLines.maxCallsPerTrip : tripCallCap(settings.roadLines);
   const country = await zoneCountry(ex, trip.zone_id);
   if (country !== undefined) ask.country = country;
   // Review #345 S5: a DB error in the budget tables holds the call (no Google), never fails the tick.

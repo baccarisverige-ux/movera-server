@@ -1,11 +1,11 @@
-# Movera API v0.18.193 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.194 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.193
+  version: 0.18.194
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.193 in this folder; this file must agree with them.
+    v0.18.194 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.193
+  version: 0.18.194
   source: contract.json
 paths:
   /auth/otp/request:
@@ -5862,6 +5862,10 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      description: ' v0.18.194 (contract.json#routeEtaEverywhere): GET /admin/trips/{tripId} (the admin trip read only; never
+        the list, events or command answers) carries TripProjection.routePolyline (the booked Google route) and TripProjection.legRoute
+        (the current leg''s stored Google route, re-routes included) when the trip has them; the admin trip map draws them
+        (planned line and driver-to-pickup line) and never a straight join. 0 Google calls.'
   /admin/trips/{tripId}/cancel:
     post:
       operationId: adminCancelTrip
@@ -10886,7 +10890,19 @@ paths:
       summary: Road route between two points (Movera OSRM)
       description: 'No route → 404 not_found (reason no_route); the app then draws a straight line. lat / lng as everywhere
         else. v0.18.41 §66: No road route: the answer is the straight line through every point, [from, ...via, to], never
-        from -> to when there are stops.'
+        from -> to when there are stops. v0.18.194 (contract.json#routeEtaEverywhere): POST /routes (from v0.18.194): with
+        a Google router and the zone''s roadLines on, the road line is asked from Google, counted on the road-line share of
+        the daily budget, at most 20 calls per caller per hour, cached per leg (points rounded to 3 decimals, about 100 m)
+        for 30 minutes in a bounded cache (2,000 legs). Over any of these, or with Google failing: points [] (no geometry),
+        provider estimate, distance and duration still answered; the apps draw no line. Every map in the rider app, the driver
+        app and the admin panel draws a route only when it has MORE than two points (a road line). A line of two points or
+        fewer (the straight estimate, source estimate, or a straight join of the stops) is never drawn: no line until the
+        road line is there, or the last real road line kept and marked approximate. The driven GPS trace (admin) is real and
+        is drawn as it is. A straight JOIN of points (two points, or three or more points joined straight: the stops, the
+        waypoints, the asked points) is never a road line either: the server sends no geometry for it (POST /routes points
+        [], GET /routes/driving coordinates [], GET /trips/{tripId}/path points [] with source estimate) and no client draws
+        one. The only straight piece allowed is the short connector (at most 300 m) from the car to the nearest point of a
+        real road line.'
       tags:
       - Maps
       x-actor:
@@ -10957,7 +10973,17 @@ paths:
         keeps following the stored Google route (remaining distance along it, source google), never jumps to the straight-line
         estimate while a stored route exists; GET /routes/driving answers source stored, else estimate. At most one road-line
         Google call per trip leg per 60 s, checked against the stored route''s time (trips.eta_route.at) in the database,
-        so it holds across server copies. Any in-memory cache is best effort per copy.'
+        so it holds across server copies. Any in-memory cache is best effort per copy. v0.18.194 (contract.json#routeEtaEverywhere):
+        GET /routes/driving answers the active trip leg only when the asked destination (last point) is that leg''s target
+        (within 150 m); any other asked route (destination mode, a preview) gets no Google call and no geometry (source estimate).
+        Every map in the rider app, the driver app and the admin panel draws a route only when it has MORE than two points
+        (a road line). A line of two points or fewer (the straight estimate, source estimate, or a straight join of the stops)
+        is never drawn: no line until the road line is there, or the last real road line kept and marked approximate. The
+        driven GPS trace (admin) is real and is drawn as it is. A straight JOIN of points (two points, or three or more points
+        joined straight: the stops, the waypoints, the asked points) is never a road line either: the server sends no geometry
+        for it (POST /routes points [], GET /routes/driving coordinates [], GET /trips/{tripId}/path points [] with source
+        estimate) and no client draws one. The only straight piece allowed is the short connector (at most 300 m) from the
+        car to the nearest point of a real road line.'
       tags:
       - Maps
       x-actor:
@@ -11367,7 +11393,15 @@ paths:
         §12) from boarding to the end: fixes with accuracy ≤ 50 m, a step only once the car moved 25 m, no step faster than
         150 km/h, then evenly thinned to at most maxPoints. At least 2 such points are needed. No usable trace (the trace
         was deleted after liveDrivers.traceKeepDays, or never sent): the server''s road route (§10, OSRM or the straight-line
-        estimate) from the pickup through the stops to the drop-off.'
+        estimate) from the pickup through the stops to the drop-off. v0.18.194 (contract.json#routeEtaEverywhere): Every map
+        in the rider app, the driver app and the admin panel draws a route only when it has MORE than two points (a road line).
+        A line of two points or fewer (the straight estimate, source estimate, or a straight join of the stops) is never drawn:
+        no line until the road line is there, or the last real road line kept and marked approximate. The driven GPS trace
+        (admin) is real and is drawn as it is. A straight JOIN of points (two points, or three or more points joined straight:
+        the stops, the waypoints, the asked points) is never a road line either: the server sends no geometry for it (POST
+        /routes points [], GET /routes/driving coordinates [], GET /trips/{tripId}/path points [] with source estimate) and
+        no client draws one. The only straight piece allowed is the short connector (at most 300 m) from the car to the nearest
+        point of a real road line.'
       tags:
       - Trips
       x-actor:
@@ -24930,7 +24964,11 @@ components:
             or settled, rating pending) opens Ride completed, the same screen a cold restore shows (never treated as the rider''s
             cancel, never kept in History as cancelled); any other terminal status shows its end sheet. A cancel the server
             refuses (409 invalid_transition) on a tripStatus.driverAssigned or completed trip moves the rider on the same
-            way and never starts the search again.'
+            way and never starts the search again. v0.18.194 (contract.json#routeEtaEverywhere): GET /admin/trips/{tripId}
+            (the admin trip read only; never the list, events or command answers) carries TripProjection.routePolyline (the
+            booked Google route) and TripProjection.legRoute (the current leg''s stored Google route, re-routes included)
+            when the trip has them; the admin trip map draws them (planned line and driver-to-pickup line) and never a straight
+            join. 0 Google calls.'
         legRoute:
           type: object
           description: 'v0.18.170 (contract.json#riderLegRouteLine): TripProjection.legRoute {target, polyline}: the stored
@@ -24948,7 +24986,11 @@ components:
             per trip, contract.json#liveTraffic.calls). POST /routes is unchanged. Waiting for driver draws legRoute (target
             pickup) as the driver-to-pickup line; the on-trip map draws legRoute (target dropoff) when sent, else TripProjection.routePolyline,
             else the road-route request (POST /routes) as before. A legRoute whose target is not the screen''s leg is not
-            drawn. Movera colours only (#12201C, #2FBF5B).'
+            drawn. Movera colours only (#12201C, #2FBF5B). v0.18.194 (contract.json#routeEtaEverywhere): GET /admin/trips/{tripId}
+            (the admin trip read only; never the list, events or command answers) carries TripProjection.routePolyline (the
+            booked Google route) and TripProjection.legRoute (the current leg''s stored Google route, re-routes included)
+            when the trip has them; the admin trip map draws them (planned line and driver-to-pickup line) and never a straight
+            join. 0 Google calls.'
           required:
           - target
           - polyline
@@ -24975,6 +25017,14 @@ components:
             a trip booked before v0.18.182 with pinRequired reads ''zone''.'
         upgrade:
           $ref: '#/components/schemas/TripUpgrade'
+        leg:
+          $ref: '#/components/schemas/TripLeg'
+        tripSeconds:
+          type: integer
+          minimum: 1
+          description: 'v0.18.194 (contract.json#routeEtaEverywhere): TripProjection.tripSeconds (same trip reads as leg):
+            the booked trip time pickup to drop-off from the quote route (trips.duration_seconds). Waiting for driver arrive-by
+            = the pickup ETA (at + etaSeconds) + tripSeconds; on trip arrive-by = at + etaSeconds. Never a local estimate.'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
@@ -25236,6 +25286,16 @@ components:
             the decoded Quote.routePolyline as the trip line and hide the "Approximate route" badge. Without it (estimate,
             an older server, an empty or broken line) they keep the straight line through the stops and the badge (fallback).
             The waiting-for-driver and on-trip maps are unchanged.'
+        pickupEtaSeconds:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+          description: 'v0.18.194 (contract.json#routeEtaEverywhere): Quote.pickupEtaSeconds: seconds for the nearest free
+            online driver of the category to reach the pickup (the dispatch road estimate, no Google call per candidate);
+            null with no driver online and on a booked ride. Select ride and Finding show it as "N min" (never a constant);
+            arrive-by = now + pickupEtaSeconds + tripSeconds. Always sent by a v0.18.194 server (null when no driver); optional
+            in the schema only so answers of older servers stay valid (additive rule).'
     RouteQuote:
       type: object
       description: 'Price for a route change after request; apply with PATCH /trips/{tripId}. Priced from the booking (owner
@@ -32497,6 +32557,17 @@ components:
                     or by the first ETA tick, whichever comes first; the other follows the stored route) and the rest for
                     re-routes and ETA re-calls (off the route, behind). The rider''s maps add 0 calls. POST /routes is unchanged
                     (estimate). 1 to 4, default 4.'
+                reroutesPerTrip:
+                  type: integer
+                  minimum: 0
+                  maximum: 20
+                  description: 'v0.18.194 (contract.json#routeEtaEverywhere): DispatchDocument.liveTraffic.roadLines.reroutesPerTrip
+                    (owner 2026-12-01 "More Google calls"): a SEPARATE allowance: the quote and the drive to the pickup are
+                    counted under maxCallsPerTrip; re-routes (off the route, wrong way, behind, the driver''s off-route re-ask)
+                    may go on until maxCallsPerTrip + reroutesPerTrip. Integer 0 to 20, default 8, per zone or country Standard.
+                    The daily budget defaults become 1,000 quotes / 1,000 road lines of 2,000 (the admin sets them on Settings
+                    > Google budget; the budget alert is unchanged).'
+                  default: 8
               additionalProperties: false
           additionalProperties: false
         upgradeOffer:
@@ -33098,15 +33169,24 @@ components:
           enum:
           - driven
           - planned
+          - estimate
           description: 'driven: thinned from the trip''s GPS trace; planned: the server''s road route (trace deleted or never
-            sent).'
+            sent). estimate (v0.18.194): no road line known, points [] (never the stops joined straight).'
         points:
           type: array
           items:
             $ref: '#/components/schemas/LatLng'
-          minItems: 2
+          minItems: 0
           maxItems: 300
-          description: The line, in order.
+          description: 'The line, in order. v0.18.194 (contract.json#routeEtaEverywhere): Every map in the rider app, the
+            driver app and the admin panel draws a route only when it has MORE than two points (a road line). A line of two
+            points or fewer (the straight estimate, source estimate, or a straight join of the stops) is never drawn: no line
+            until the road line is there, or the last real road line kept and marked approximate. The driven GPS trace (admin)
+            is real and is drawn as it is. A straight JOIN of points (two points, or three or more points joined straight:
+            the stops, the waypoints, the asked points) is never a road line either: the server sends no geometry for it (POST
+            /routes points [], GET /routes/driving coordinates [], GET /trips/{tripId}/path points [] with source estimate)
+            and no client draws one. The only straight piece allowed is the short connector (at most 300 m) from the car to
+            the nearest point of a real road line.'
         pickup:
           $ref: '#/components/schemas/LatLng'
         dropoff:
@@ -33276,8 +33356,16 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LatLng'
-          minItems: 2
-          description: The road geometry, in order.
+          minItems: 0
+          description: 'The road geometry, in order. v0.18.194 (contract.json#routeEtaEverywhere): Every map in the rider
+            app, the driver app and the admin panel draws a route only when it has MORE than two points (a road line). A line
+            of two points or fewer (the straight estimate, source estimate, or a straight join of the stops) is never drawn:
+            no line until the road line is there, or the last real road line kept and marked approximate. The driven GPS trace
+            (admin) is real and is drawn as it is. A straight JOIN of points (two points, or three or more points joined straight:
+            the stops, the waypoints, the asked points) is never a road line either: the server sends no geometry for it (POST
+            /routes points [], GET /routes/driving coordinates [], GET /trips/{tripId}/path points [] with source estimate)
+            and no client draws one. The only straight piece allowed is the short connector (at most 300 m) from the car to
+            the nearest point of a real road line.'
         distanceMeters:
           type: integer
           minimum: 0
@@ -33379,8 +33467,16 @@ components:
                   type: number
                 minItems: 2
                 maxItems: 2
-              minItems: 2
-              description: '[lng, lat] pairs'
+              minItems: 0
+              description: '[lng, lat] pairs v0.18.194 (contract.json#routeEtaEverywhere): Every map in the rider app, the
+                driver app and the admin panel draws a route only when it has MORE than two points (a road line). A line of
+                two points or fewer (the straight estimate, source estimate, or a straight join of the stops) is never drawn:
+                no line until the road line is there, or the last real road line kept and marked approximate. The driven GPS
+                trace (admin) is real and is drawn as it is. A straight JOIN of points (two points, or three or more points
+                joined straight: the stops, the waypoints, the asked points) is never a road line either: the server sends
+                no geometry for it (POST /routes points [], GET /routes/driving coordinates [], GET /trips/{tripId}/path points
+                [] with source estimate) and no client draws one. The only straight piece allowed is the short connector (at
+                most 300 m) from the car to the nearest point of a real road line.'
         distance:
           type: number
           minimum: 0
@@ -39769,6 +39865,33 @@ components:
               minLength: 1
               description: Google encoded polyline (precision 5).
           additionalProperties: false
+        legVersion:
+          type: integer
+          minimum: 0
+          description: 'v0.18.194 (contract.json#routeEtaEverywhere): TripEta.legVersion (every location event, every viewer,
+            and the stored trip ETA): the leg.version the ETA follows (0 = no stored route). A client whose leg.version differs
+            re-reads the trip; there is no "sent once" event any more (TripEta.legRoute on the rider copy stays for older
+            apps).'
+        nextStop:
+          type: object
+          description: 'v0.18.194 (contract.json#routeEtaEverywhere): TripEta.nextStop {index, etaSeconds, distanceMeters}
+            (to the drop-off through stops): the next stop not yet visited, measured along the stored route from the car at
+            the route''s average speed; absent with no stored route or when the stop is off it.'
+          required:
+          - index
+          - etaSeconds
+          - distanceMeters
+          properties:
+            index:
+              type: integer
+              minimum: 0
+            etaSeconds:
+              type: integer
+              minimum: 0
+            distanceMeters:
+              type: integer
+              minimum: 0
+          additionalProperties: false
     WaitingRuleOverride:
       type: object
       description: 'v0.18.8: DriverAppConfig.waiting (Admin › Dispatch › Waiting at pickup, per zone): farPickup { on, km,
@@ -45644,12 +45767,14 @@ components:
           type: integer
           minimum: 0
           maximum: 100000
-          description: The part kept for prices (quotes), default 1400.
+          description: 'The part kept for prices (quotes), default 1400. v0.18.194 (contract.json#routeEtaEverywhere): default
+            1000.'
         roadLinesPerDay:
           type: integer
           minimum: 0
           maximum: 100000
-          description: 'dailyLimit - quotesPerDay: the part for road lines, default 600.'
+          description: 'dailyLimit - quotesPerDay: the part for road lines, default 600. v0.18.194 (contract.json#routeEtaEverywhere):
+            default 1000.'
         today:
           type: object
           required:
@@ -46872,4 +46997,53 @@ components:
           minimum: 1
           maximum: 168
           description: Default trace_settings.defaultHours.
+      additionalProperties: false
+    TripLeg:
+      type: object
+      description: 'v0.18.194 (contract.json#routeEtaEverywhere): TripProjection.leg (route-eta-2026-12-01, Fable single-source
+        design): {legId, target, polyline, meters, seconds, source, version, computedAt}: the stored Google route of the leg
+        under way (trips.eta_route), the SAME object on the trip reads of the rider (GET /trips/{tripId}, GET /rider/trips/active),
+        the driver (GET /trips/{tripId}) and the admin (GET /admin/trips/{tripId}); never in events, lists or command answers;
+        absent with no stored route (then no line is drawn). version = computedAt in whole seconds; legId = tripId:target:version.'
+      required:
+      - legId
+      - target
+      - polyline
+      - meters
+      - seconds
+      - source
+      - version
+      - computedAt
+      properties:
+        legId:
+          type: string
+          description: tripId:target:version.
+        target:
+          type: string
+          enum:
+          - pickup
+          - dropoff
+          description: pickup or dropoff.
+        polyline:
+          type: string
+          minLength: 1
+          description: Google encoded polyline (precision 5).
+        meters:
+          type: integer
+          minimum: 0
+        seconds:
+          type: integer
+          minimum: 0
+        source:
+          type: string
+          enum:
+          - google
+          description: google.
+        version:
+          type: integer
+          minimum: 1
+          description: computedAt in whole seconds; a new route = a higher version.
+        computedAt:
+          type: string
+          format: date-time
       additionalProperties: false

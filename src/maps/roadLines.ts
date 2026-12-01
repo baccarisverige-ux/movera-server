@@ -25,6 +25,10 @@ import { EstimateRouter, haversineKm, type LatLng, type Router } from "./routing
 export const OFF_ROUTE_METERS = 50;
 export const TRUST_METERS = 150;
 export const CACHE_TTL_MS = 120_000;
+/** route-eta-2026-12-01 (review): the most legs one cache keeps. */
+export const MAX_CACHE_ENTRIES = 2000;
+/** route-eta-2026-12-01 (review): the asked destination must be the active leg's target within this. */
+export const LEG_MATCH_METERS = 150;
 
 export type RoadLine = { source: "google" | "stored" | "estimate"; points: LatLng[]; distanceMeters: number; durationSeconds: number };
 
@@ -47,14 +51,24 @@ export class RoadLineCache {
     return hit.line;
   }
   put(key: string, line: RoadLine, now: number): void {
-    if (this.entries.size > 2000) for (const [k, v] of this.entries) if (now - v.at > this.ttlMs) this.entries.delete(k);
+    if (this.entries.size > MAX_CACHE_ENTRIES) for (const [k, v] of this.entries) if (now - v.at > this.ttlMs) this.entries.delete(k);
+    this.entries.delete(key);
     this.entries.set(key, { at: now, line });
+    // route-eta-2026-12-01 (review): a hard cap; the oldest entries go first (Map keeps insertion order).
+    while (this.entries.size > MAX_CACHE_ENTRIES) this.entries.delete(this.entries.keys().next().value!);
+  }
+  get size(): number {
+    return this.entries.size;
   }
 }
 
+/**
+ * route-eta-2026-12-01 (contract.json#routeEtaEverywhere.neverStraight): no road line = NO geometry (source estimate);
+ * the distance and time of the estimate are still answered. A straight join is never sent as a route.
+ */
 const straight = async (points: LatLng[]): Promise<RoadLine> => {
   const leg = await new EstimateRouter().route(points);
-  return { source: "estimate", points, distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds };
+  return { source: "estimate", points: [], distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds };
 };
 
 /** Review #345 M1: never a ride queued behind the current one, nor a booked ride held for later (NOT_HELD). */
@@ -92,6 +106,11 @@ export async function driverRoadLine(db: Db, driverId: string, asked: LatLng[], 
   const active = await ownActiveLeg(db, driverId);
   if (active === null) return straight(asked);
   const { trip, target } = active;
+  // route-eta-2026-12-01 (review): the active leg only when the asked destination IS that leg's target; any other asked
+  // route (destination mode, a preview) gets no Google call and no geometry.
+  const legTarget = (target === "pickup" ? trip.pickup : trip.dropoff) as LatLng;
+  const askedEnd = asked[asked.length - 1]!;
+  if (haversineKm(askedEnd, { lat: legTarget.lat, lng: legTarget.lng }) * 1000 > LEG_MATCH_METERS) return straight(asked);
   const fix = await db.selectFrom("driver_locations").select(["lat", "lng", "received_at"]).where("driver_id", "=", driverId).executeTakeFirst();
   const first = asked[0]!;
   const stored = storedLeg(trip, target);
@@ -111,7 +130,7 @@ export async function driverRoadLine(db: Db, driverId: string, asked: LatLng[], 
   if (traffic === undefined) return fallback();
   const settings = await liveTrafficSettings(db, trip.zone_id);
   if (!settings.roadLines.on) return fallback();
-  const cap = tripCallCap(settings.roadLines);
+  const cap = ask0Stage(trip, target) === "pickup" ? settings.roadLines.maxCallsPerTrip : tripCallCap(settings.roadLines);
   if ((trip.google_route_calls ?? 0) >= cap || tooSoon(trip.eta_route, target, now)) return fallback();
   const ask: GoogleCallBudget = { kind: "road_line", stage: target === "pickup" && asRoute(trip.eta_route)?.target !== "pickup" ? "pickup" : "reroute" };
   const country = await zoneCountry(db, trip.zone_id);
@@ -149,3 +168,8 @@ export async function driverRoadLine(db: Db, driverId: string, asked: LatLng[], 
 }
 
 const strip = (line: RoadLine & { offMeters?: number }): RoadLine => ({ source: line.source, points: line.points, distanceMeters: line.distanceMeters, durationSeconds: line.durationSeconds });
+
+/** route-eta-2026-12-01 (review): the first call of the pickup leg counts under maxCallsPerTrip, every later one is a re-route. */
+function ask0Stage(trip: TripRow, target: "pickup" | "dropoff"): "pickup" | "reroute" {
+  return target === "pickup" && asRoute(trip.eta_route)?.target !== "pickup" ? "pickup" : "reroute";
+}
