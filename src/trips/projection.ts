@@ -286,7 +286,7 @@ function headingField(row: TripRow, now: Date): Record<string, unknown> {
 }
 
 /** v0.18.170 (contract.json#riderLegRouteLine): trips.eta_route when it is for the trip's current leg; no network call. */
-function riderLegRoute(row: TripRow): { target: "pickup" | "dropoff"; polyline: string } | null {
+export function riderLegRoute(row: TripRow): { target: "pickup" | "dropoff"; polyline: string } | null {
   // The leg the live ETA follows (contract.json#liveTraffic.calls): to the pickup, or to the drop-off; none while
   // waiting at the pickup or with no driver.
   const target = row.driver_id && !TERMINAL.has(row.status as TripStatus) ? statusTarget(row.status) : null;

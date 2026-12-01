@@ -23,7 +23,17 @@ export function liveTrafficDefault(country: string | null | undefined): boolean 
  */
 export const MAX_CALLS_PER_TRIP_DEFAULT = 4;
 export const MAX_CALLS_PER_TRIP_RANGE = [1, 4] as const;
-export type RoadLines = { on: boolean; maxCallsPerTrip: number };
+/**
+ * route-eta-2026-12-01 (owner 2026-12-01 "More Google calls"): a separate re-route allowance per trip on top of
+ * maxCallsPerTrip (quote + pickup stay as they were), so re-routes are never starved. Default 8, range 0-20, per zone:
+ * DispatchDocument.liveTraffic.roadLines.reroutesPerTrip. The trip's cap = maxCallsPerTrip + reroutesPerTrip.
+ */
+export const REROUTES_PER_TRIP_DEFAULT = 8;
+export const REROUTES_PER_TRIP_RANGE = [0, 20] as const;
+export type RoadLines = { on: boolean; maxCallsPerTrip: number; reroutesPerTrip: number };
+
+/** The trip's Google call cap: the base calls (quote + pickup + first re-routes) plus the re-route allowance. */
+export const tripCallCap = (roadLines: RoadLines): number => roadLines.maxCallsPerTrip + roadLines.reroutesPerTrip;
 
 export type LiveTrafficSettings = { on: boolean; roadLines: RoadLines } & Recall;
 
@@ -48,6 +58,11 @@ export async function liveTrafficSettings(ex: Executor, zoneId: string): Promise
     // `on` follows liveTraffic.on unless set; never on while live traffic itself is off.
     on: (on as boolean) && (typeof rl["on"] === "boolean" ? rl["on"] : true),
     maxCallsPerTrip: typeof max === "number" && Number.isInteger(max) && max >= lo && max <= hi ? max : MAX_CALLS_PER_TRIP_DEFAULT,
+    reroutesPerTrip: (() => {
+      const r = rl["reroutesPerTrip"];
+      const [rlo, rhi] = REROUTES_PER_TRIP_RANGE;
+      return typeof r === "number" && Number.isInteger(r) && r >= rlo && r <= rhi ? r : REROUTES_PER_TRIP_DEFAULT;
+    })(),
   };
   return { on: on as boolean, roadLines, offRouteMeters: pick("offRouteMeters"), offRouteSeconds: pick("offRouteSeconds"), behindMinutes: pick("behindMinutes") };
 }

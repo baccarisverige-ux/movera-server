@@ -7,7 +7,7 @@ import { NOT_HELD } from "../reservations/view.js";
 import { asRoute, claimRouteCall, releaseRouteCall, storeCountedRoute, tooSoon, zoneCountry, type EtaRoute } from "../trips/etaRoute.js";
 import { nextStopIndex, visitsOf } from "../trips/ride/stopClock.js";
 import { googleBudgetOpen, type GoogleCallBudget } from "./googleBudget.js";
-import { liveTrafficSettings } from "./liveTraffic.js";
+import { liveTrafficSettings, tripCallCap } from "./liveTraffic.js";
 import { cutFrom, decodePolyline } from "./polyline.js";
 import { EstimateRouter, haversineKm, type LatLng, type Router } from "./routing.js";
 
@@ -111,7 +111,7 @@ export async function driverRoadLine(db: Db, driverId: string, asked: LatLng[], 
   if (traffic === undefined) return fallback();
   const settings = await liveTrafficSettings(db, trip.zone_id);
   if (!settings.roadLines.on) return fallback();
-  const cap = settings.roadLines.maxCallsPerTrip;
+  const cap = tripCallCap(settings.roadLines);
   if ((trip.google_route_calls ?? 0) >= cap || tooSoon(trip.eta_route, target, now)) return fallback();
   const ask: GoogleCallBudget = { kind: "road_line", stage: target === "pickup" && asRoute(trip.eta_route)?.target !== "pickup" ? "pickup" : "reroute" };
   const country = await zoneCountry(db, trip.zone_id);

@@ -15,7 +15,7 @@ import { parseBody } from "../http/validate.js";
 import { narrowToZones, parseQuery, withoutZoneFilter, ZoneFilterQuery } from "./zoneFilter.js";
 import { TotalQuery } from "./listTotal.js";
 import { chooseRefundDestination, getWallet, payoutsToMake, riderRefunds, walletEntries } from "../riders/wallet.js";
-import { tripProjection } from "../trips/projection.js";
+import { riderLegRoute, tripProjection } from "../trips/projection.js";
 import { withDriverPosition } from "../trips/service.js";
 import { activeSendOf } from "../dispatch/radarSends.js";
 import { listAudit, listDrivers, listPayments, listRiders, listTrips, setDriverStatus, setRiderStatus, moderateRider } from "./lists.js";
@@ -82,7 +82,12 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     // v0.18.6 (G4-F4): the repeating radar-zone send, while one runs, for every admin who opens the trip.
     const radarZoneSend = await activeSendOf(deps.db, trip.trip_id);
     // v0.18.7 (contract.json#pickupWaiting.adminLiveRow): the driver's position and the live ETA, like the list rows.
-    return { ...(await withDriverPosition(deps.db, trip, tripProjection(trip, "admin", { now: now() }), now())), ...(radarZoneSend ? { radarZoneSend } : {}) };
+    // route-eta-2026-12-01 (owner 2026-12-01 "the ADMIN panel too"): the trip's stored Google road lines on the admin's
+    // own trip read only (never realtime, never the list), so the admin trip map draws the same road as both apps:
+    // routePolyline = the booked route, legRoute = the leg the live ETA follows (re-routes included). 0 Google calls.
+    const leg = riderLegRoute(trip);
+    const roads = { ...(trip.route_polyline ? { routePolyline: trip.route_polyline } : {}), ...(leg ? { legRoute: leg } : {}) };
+    return { ...(await withDriverPosition(deps.db, trip, tripProjection(trip, "admin", { now: now() }), now())), ...roads, ...(radarZoneSend ? { radarZoneSend } : {}) };
   });
   app.get(`${API_PREFIX}/admin/trips/:tripId/offers`, async (request) => {
     const who = await authenticateAdmin(request, guard, "trips.read");

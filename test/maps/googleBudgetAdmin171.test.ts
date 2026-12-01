@@ -28,7 +28,7 @@ describe("GET / PUT /admin/maps/google-budget (v0.18.171)", () => {
     await database.db.insertInto("google_route_calls_daily").values([{ day: googleDay(clock.now), country: "SE", kind: "quote", calls: 7 }, { day: googleDay(clock.now), country: "FR", kind: "road_line", calls: 3 }]).execute();
     const res = await call(app, "GET", "/admin/maps/google-budget", admin.headers);
     expect(res.statusCode, res.body).toBe(200);
-    expect(res.json()).toEqual({ dailyLimit: 2000, quotesPerDay: 1400, roadLinesPerDay: 600, today: { day: "2026-11-27", quotes: 7, roadLines: 3 } });
+    expect(res.json()).toEqual({ dailyLimit: 2000, quotesPerDay: 1000, roadLinesPerDay: 1000, today: { day: "2026-11-27", quotes: 7, roadLines: 3 } });
   });
 
   it("PUT by an all-countries admin saves it (audited); quotesPerDay above dailyLimit is 400 invalid_budget", async () => {

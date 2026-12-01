@@ -21,7 +21,7 @@ beforeEach(async () => {
 describe("ETA tick at the cap (v0.18.171)", () => {
   it("recall true at the cap: follows the stored line, no call, no estimate jump", async () => {
     const { tripId } = await w.accepted();
-    await w.database.db.updateTable("trips").set({ google_route_calls: 4 }).where("trip_id", "=", tripId).execute();
+    await w.database.db.updateTable("trips").set({ google_route_calls: 12 /* route-eta-2026-12-01: 4 + 8 re-routes */ }).where("trip_id", "=", tripId).execute();
     w.google.calls = 0;
     // 1 km east of the stored route for more than offRouteSeconds (30 s): the re-call rule fires.
     const off = { lat: FAR.lat, lng: FAR.lng + eastDeg(1000) };
@@ -36,6 +36,6 @@ describe("ETA tick at the cap (v0.18.171)", () => {
     // (1.64 km straight × the road factor 1.25).
     expect(eta.distanceMeters).toBeGreaterThan(1200);
     expect(eta.distanceMeters).toBeLessThan(1400);
-    expect((await w.trip(tripId)).google_route_calls).toBe(4);
+    expect((await w.trip(tripId)).google_route_calls).toBe(12);
   });
 });

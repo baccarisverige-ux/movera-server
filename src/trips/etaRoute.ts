@@ -3,7 +3,7 @@ import { sql } from "kysely";
 import type { Executor } from "../db/db.js";
 import { googleBudgetOpen, type GoogleCallBudget } from "../maps/googleBudget.js";
 import type { TripRow } from "../db/tripLog.js";
-import { liveTrafficSettings, type LiveTrafficSettings } from "../maps/liveTraffic.js";
+import { liveTrafficSettings, tripCallCap, type LiveTrafficSettings } from "../maps/liveTraffic.js";
 import { alongRoute, decodePolyline } from "../maps/polyline.js";
 import { EstimateRouter, type LatLng, type Router } from "../maps/routing.js";
 
@@ -30,6 +30,13 @@ export type EtaRoute = {
   calls: number;
   /** v0.18.171 (googleRoadLines.riderEvent): the hash of the route last sent to the rider as TripEta.legRoute. */
   sent?: string;
+  /**
+   * route-eta-2026-12-01 (owner 2026-12-01 "the driver goes a wrong way and the route is NOT recalculated"): the
+   * smallest remaining distance seen on this route. Driving away from the target ON the line (a U-turn, the wrong
+   * direction of the same road) is never "off the route", so the remaining metres growing by more than
+   * offRouteMeters counts as off the route too.
+   */
+  best?: number;
 };
 
 /** v0.18.171 (contract.json#googleRoadLines.spacing): at most one road-line Google call per trip leg per 60 s. */
@@ -99,14 +106,16 @@ export function followRoute(route: EtaRoute, fix: LatLng, now: Date, s: Pick<Liv
   const { offMeters, remainingMeters } = alongRoute(points, fix);
   const speed = route.meters > 0 && route.seconds > 0 ? route.meters / route.seconds : 0;
   const remainingSeconds = speed > 0 ? remainingMeters / speed : 0;
-  const off = offMeters > s.offRouteMeters;
+  const best = Math.min(route.best ?? remainingMeters, remainingMeters);
+  const away = remainingMeters - best > s.offRouteMeters;
+  const off = offMeters > s.offRouteMeters || away;
   const offSince = off ? (route.offSince ?? now.toISOString()) : null;
   const offTooLong = offSince !== null && now.getTime() - Date.parse(offSince) > s.offRouteSeconds * 1000;
   const planned = Date.parse(route.at) + route.seconds * 1000;
   const behind = now.getTime() + remainingSeconds * 1000 - planned > s.behindMinutes * 60_000;
   // Review #328 F3: almost there (or a 0 m route) never asks Google again.
   const near = remainingMeters < NEAR_END_METERS;
-  return { route: { ...route, offSince }, remainingMeters: Math.round(remainingMeters), remainingSeconds: Math.round(remainingSeconds), recall: !near && (offTooLong || behind || speed === 0) };
+  return { route: { ...route, offSince, best: Math.round(best) }, remainingMeters: Math.round(remainingMeters), remainingSeconds: Math.round(remainingSeconds), recall: !near && (offTooLong || behind || speed === 0) };
 }
 
 /**
@@ -132,7 +141,7 @@ export async function prepareEtaRoute(ex: Executor, trip: TripRow, target: "pick
   // v0.18.171 (contract.json#googleRoadLines.atCap / spacing / dailyBudget): no call at the trip's cap (the quote
   // included), within 60 s of the stored route, or with the road-line budget used. Then the stored route is followed
   // (never the estimate jump while one exists); with none at all, the estimate as before.
-  const cap = settings.roadLines.maxCallsPerTrip;
+  const cap = tripCallCap(settings.roadLines);
   const ask: GoogleCallBudget = { kind: "road_line", stage: route === null && target === "pickup" ? "pickup" : "reroute" };
   const country = await zoneCountry(ex, trip.zone_id);
   if (country !== undefined) ask.country = country;

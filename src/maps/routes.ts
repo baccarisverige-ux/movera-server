@@ -37,6 +37,7 @@ export async function mapsRoutes(app: FastifyInstance, deps: MapsDeps): Promise<
   const sessions = new Map<string, string>();
   const navCalls = new Map<string, number[]>();
   const roadLineCache = new RoadLineCache();
+  const postRouteCache = new RoadLineCache(30 * 60_000);
 
   async function language(request: FastifyRequest, actor: string, subjectId: string): Promise<string> {
     const header = request.headers["accept-language"];
@@ -121,8 +122,17 @@ export async function mapsRoutes(app: FastifyInstance, deps: MapsDeps): Promise<
     check("RouteRequest", body);
     // v0.18.41 §66 (A14): through every stop, with the same router as POST /quotes; no road = straight through them.
     const waypoints = [body.from, ...(body.via ?? []), body.to];
-    const leg = await deps.router.route(waypoints);
+    // route-eta-2026-12-01 (owner 2026-12-01: "the route must ALWAYS be a real road route, never a straight line"):
+    // with a Google router the road line is asked from Google (road-line share of the daily budget), one call per
+    // leg per 30 min (cache, 4 decimals ≈ 11 m). Over the budget / Google down: the straight estimate as before, and
+    // the apps draw nothing for a two-point line (never a straight line on a map).
+    const key = waypoints.map((p) => `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`).join(";");
+    const now = (deps.clock?.() ?? new Date()).getTime();
+    const hit = postRouteCache.get(key, now);
+    if (hit !== undefined) return { points: hit.points, distanceMeters: hit.distanceMeters, durationSeconds: hit.durationSeconds, provider: "google" };
+    const leg = deps.traffic ? await deps.traffic.route(waypoints, { budget: { kind: "road_line", stage: "reroute" } }) : await deps.router.route(waypoints);
     const points = leg.points && leg.points.length >= 2 ? leg.points : waypoints;
+    if (leg.source === "google" && points.length > 2) postRouteCache.put(key, { source: "google", points, distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds }, now);
     return { points, distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds, provider: leg.source };
   });
 

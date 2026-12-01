@@ -240,6 +240,8 @@ describe("GET /routes/driving road lines (v0.18.171)", () => {
     }
     expect(w.google.calls).toBe(2);
     expect((await w.trip(tripId)).google_route_calls).toBe(4);
+    // route-eta-2026-12-01 (owner "More Google calls"): the cap is now 4 + 8 re-routes; the trip is put at 12.
+    await w.database.db.updateTable("trips").set({ google_route_calls: 12 }).where("trip_id", "=", tripId).execute();
     w.google.calls = 0;
     const fifth = { lat: MID.lat, lng: MID.lng + eastDeg(400) };
     await w.moveTo(fifth);
@@ -247,7 +249,7 @@ describe("GET /routes/driving road lines (v0.18.171)", () => {
     const body = await w.nav(fifth);
     expect(body).toMatchObject({ code: "Ok", source: "stored" });
     expect(w.google.calls).toBe(0);
-    expect((await w.trip(tripId)).google_route_calls).toBe(4);
+    expect((await w.trip(tripId)).google_route_calls).toBe(12);
   });
 
   it("roadLines off: estimate, no call", async () => {

@@ -10,7 +10,8 @@ import type { Executor } from "../db/db.js";
  *  - Road lines stop first: re-routes and ETA re-calls at 80% of the road-line share, the drive to the pickup at 100%.
  * The numbers are in the DB (every server copy sees the same); a race between copies can overshoot by a call or two.
  */
-export const GOOGLE_BUDGET_DEFAULTS = { dailyLimit: 2000, quotesPerDay: 1400 } as const;
+/** route-eta-2026-12-01 (owner "More Google calls"): road lines 600 -> 1,000 a day by default (prices 1,400 -> 1,000); the admin sets both (Google budget page). */
+export const GOOGLE_BUDGET_DEFAULTS = { dailyLimit: 2000, quotesPerDay: 1000 } as const;
 export const DAILY_LIMIT_RANGE = [100, 100_000] as const;
 /** Re-routes and ETA re-calls stop at this part of the road-line share (the drive to the pickup goes on to 100%). */
 export const REROUTE_SHARE = 0.8;
