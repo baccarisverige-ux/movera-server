@@ -32,7 +32,7 @@ export const CLEANUP_TRIP_LOCATIONS = "cleanup_trip_locations";
 export const CLEANUP_TRIP_GAP_ROADS = "cleanup_trip_gap_roads";
 export const CLEANUP_TELEMETRY = "cleanup_telemetry";
 export const CLEANUP_ERROR_GROUPS = "cleanup_error_groups";
-/** v0.18.187 (contract.json#diagnosticTrace.server): app traces after trace_settings.keepDays (at most 30) and ended trace switches. */
+/** v0.18.193 (contract.json#diagnosticTrace.server): app traces after trace_settings.keepDays (at most 30) and ended trace switches. */
 export const CLEANUP_APP_TRACES = "cleanup_app_traces";
 export const CLEANUP_OFFER_PUSHES = "cleanup_offer_pushes";
 export const CLEANUP_ADMIN_EVENTS = "cleanup_admin_events";

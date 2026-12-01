@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { findCauses } from "../../src/alerts/detector.js";
+import { priceCheck } from "../../src/pricing/surgeLive.js";
 import { seedTestPhones, TEST_PHONES } from "../../src/auth/testPhones.js";
 import { forgetLiveDocuments } from "../../src/config/service.js";
 import { CONTRACTS_DIR } from "../../src/contract/contract.js";
@@ -143,5 +144,17 @@ describe("live traffic (v0.18.163)", () => {
     googleUp = true;
     await quote({ pickup: NORRMALM, dropoff: SODERMALM, stops: [], categoryIds: ["economy"] });
     expect((await findCauses(database.db, clock.now)).filter((c) => c.key.startsWith("system_health:live_traffic"))).toEqual([]);
+  });
+  it("v0.18.186: upgrade quotes (stored route, source estimate) raise no live-traffic alert and are not counted in the rider price check", async () => {
+    setLiveTrafficConfigured(true);
+    const one = (await quote({ pickup: NORRMALM, dropoff: SODERMALM, stops: [], categoryIds: ["economy"] })).json().quotes[0];
+    expect(one.routeSource).toBe("google");
+    const row = await database.db.selectFrom("quotes").selectAll().where("quote_id", "=", one.quoteId).executeTakeFirstOrThrow();
+    for (let k = 0; k < 6; k++) {
+      await database.db.insertInto("quotes").values({ ...row, pickup: JSON.stringify(row.pickup), dropoff: JSON.stringify(row.dropoff), stops: JSON.stringify(row.stops), price_extras: JSON.stringify(row.price_extras), fare_lines: JSON.stringify(row.fare_lines), quote_id: `qte_upgrade_${k}`, route_source: "estimate", surge_multiplier: "1.5", upgrade_for_trip_id: "trp_upgrade", used_at: null } as never).execute();
+    }
+    expect((await findCauses(database.db, clock.now)).filter((c) => c.key.startsWith("system_health:live_traffic"))).toEqual([]);
+    const check = await priceCheck(database.db, "Z001", new Date(clock.now.getTime() - 3600_000), new Date(clock.now.getTime() + 1000));
+    expect(check.saw).toBe(0);
   });
 });

@@ -1,11 +1,11 @@
-# Movera API v0.18.187 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.193 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.187
+  version: 0.18.193
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.187 in this folder; this file must agree with them.
+    v0.18.193 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.187
+  version: 0.18.193
   source: contract.json
 paths:
   /auth/otp/request:
@@ -2716,6 +2716,9 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      description: 'v0.18.188 (contract.json#deletionFollowUp): account_deletion is not in support.categories and never in
+        GET /support/topics or the support settings topics; POST /support/tickets with it answers 400 invalid_ticket_category
+        as before. The admin may change the topic of such a ticket like any other (the history then shows no ticket link).'
   /driver/availability:
     post:
       operationId: setDriverAvailability
@@ -7242,7 +7245,8 @@ paths:
     put:
       operationId: adminPutSupportSettings
       summary: Save the support settings of a country
-      description: v0.18.15. firstReplyMin 1-10080; solveHours 1-720; every contract topic once; at least one topic on.
+      description: 'v0.18.15. firstReplyMin 1-10080; solveHours 1-720; every contract topic once; at least one topic on. v0.18.188:
+        deletionFollowUpDays 1-365 (default 30; contract.json#deletionFollowUp.deadline).'
       tags:
       - Admin · Support
       x-actor:
@@ -11229,12 +11233,20 @@ paths:
         cancelled_by_rider, reason wait_too_long, no fee). Otherwise 409 invalid_transition with the projection. v0.18.39
         §63: The rider app shows the message with two buttons: Keep waiting (POST /trips/{tripId}/keep-waiting { answer: wait
         }: nothing else changes, the search goes on) and Cancel free (answer stop: the normal rider cancel, free because no
-        driver has accepted). keep-waiting accepts searchStep.kind keep_waiting or no_driver_nearby, once per step. No answer:
-        the search goes on. Owner N2 ''search keeps going until the rider cancels'': a LIVE ride''s search has no end time
-        any more. radius.maxWaitMin and the busy step no longer end it (busy is shown as a message only, never after no_driver_nearby;
-        keep_waiting is not shown after no_driver_nearby, which already asks). The trip leaves the search only when a driver
-        accepts, the rider cancels, or an admin acts. A zone with no published dispatch rules still ends after 10 min (nobody
-        can be dispatched). Supersedes, for live rides, the ''search end'' and ''busy: the search ends'' rules of contract.json#dispatch.rules.'
+        driver has accepted). keep-waiting accepts searchStep.kind keep_waiting or no_driver_nearby, once per step for wait;
+        v0.18.191: stop is always the free cancel while searching or offered (contract.json#cancelFreeAnyTime.keepWaitingStop).
+        No answer: the search goes on. Owner N2 ''search keeps going until the rider cancels'': a LIVE ride''s search has
+        no end time any more. radius.maxWaitMin and the busy step no longer end it (busy is shown as a message only, never
+        after no_driver_nearby; keep_waiting is not shown after no_driver_nearby, which already asks). The trip leaves the
+        search only when a driver accepts, the rider cancels, or an admin acts. A zone with no published dispatch rules still
+        ends after 10 min (nobody can be dispatched). Supersedes, for live rides, the ''search end'' and ''busy: the search
+        ends'' rules of contract.json#dispatch.rules. v0.18.191 (contract.json#cancelFreeAnyTime): POST /trips/{tripId}/keep-waiting
+        { answer: stop } (Cancel free) is ALWAYS the normal free rider cancel while the trip is searching or offered, even
+        when the current search step was already answered, is not a question, or there is none (before v0.18.191 it was 409
+        invalid_transition "There is no question to answer now."). The once-per-step rule (409 invalid_transition) applies
+        only to answer wait. A trip that is no longer searching or offered: 409 invalid_transition with the projection, as
+        before. No body change. Rider app: if the stop answer still fails it falls back to POST /rides/{id}/cancel (the X
+        › Cancel trip path), never an error toast.'
       tags:
       - Rider · Booking
       x-actor:
@@ -20117,7 +20129,27 @@ paths:
         the lawyer (FLAGGED, not decided; owner privacy Q2 + Q5 open). Until decided: nothing in this list is erased, the
         driver''s first and last name stay on his row for the money records. v0.18.134: Profile > Delete my account: a confirm
         step (what closes at once, what is kept, 30 days), then the request; on 202 the app signs out and wipes the phone;
-        409 deletion_open_trip shows "Finish or cancel your ride first". sv / fr / en.'
+        409 deletion_open_trip shows "Finish or cancel your ride first". sv / fr / en. v0.18.188 (contract.json#deletionFollowUp):
+        POST /driver/account/deletion (unchanged answer 202 AccountDeletion): on the FIRST request, in the same transaction,
+        the server inserts one SupportTicket { openedBy: driver, driverId, category: account_deletion, subject "Radera mitt
+        konto", priority normal, status open } with one driver message (the request time and the erase due date) and pokes
+        the admin alerts. A second request answers the first one again and opens no ticket. A refused request (409 deletion_open_trip)
+        opens no ticket. Riders: no ticket (rider deletion stays direct, unchanged). Support cannot block or undo the deletion
+        from the ticket: there is no admin deletion action; the ticket is for follow-up only (debts, documents, money owed).
+        The erase job, its setting and what is kept (accountDeletion.erase / kept / setting) are unchanged; support tickets
+        are not erased (as before). v0.18.188 (contract.json#deletionFollowUp): Owner 2026-11-29 "a driver who deleted his
+        account can REACTIVATE it within the 30 days (by signing in again with SMS); after 30 days the data is erased as today"
+        (answers accountDeletion.open Q4 for drivers). Window = the erase delay: requestedAt until requestedAt + CountryRules.accountDeletion.eraseAfterDays
+        (= eraseDueAt). A DRIVER sign-in in the window (POST /auth/otp/verify with app driver, or Apple / Google with a link
+        to that driver) restores the same account instead of 403 account_closed: deletion_requested_at is cleared (the erase
+        is cancelled), a row in account_deletion_history keeps requestedAt and reactivatedAt (server migration 0149), the
+        kept debt record of the closed account is removed (the live debt is unchanged and still owed: debtModel limits apply),
+        the account status and every block or suspension stay as they were, the driver stays offline, and the open account_deletion
+        follow-up ticket gets a note ("Reactivated by the driver by signing in on <date>") and is closed. The answer is the
+        normal AuthTokens with reactivated: true (the app shows the welcome-back text once). At or after eraseDueAt and before
+        the erase: 403 account_closed as before. After the erase the number signs up as a new account (unchanged). A later
+        delete request works again from the start (a new follow-up ticket). Riders: unchanged (no window; rider sign-in during
+        the 30 days stays 403 account_closed).'
       tags:
       - Driver · Account
       x-actor:
@@ -22262,13 +22294,306 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /trips/{tripId}/upgrade-quote:
+    post:
+      operationId: upgradeQuote
+      summary: A short-lived price to switch the searching ride to a higher category
+      description: 'v0.18.186 (contract.json#upgradeWhileSearching): POST /trips/{tripId}/upgrade-quote (rider, own trip,
+        Idempotency-Key; no body, or v0.18.191 optional { context: "cancel_sheet" } = at any time while searching, see contract.json#cancelFreeAnyTime.upgradeAnyTime;
+        v0.18.191: a quote without context also carries popup { seconds, sound }, contract.json#cancelFreeAnyTime.popup) ->
+        UpgradeQuote. kind category: upgradeQuoteId, fromCategoryId, toCategoryId, fare (the new trip fare = the target category''s
+        price for the trip''s stored route, kind, stops and price extras from the zone''s live pricing and surge now, plus
+        every rider_raise already on the trip), difference (fare minus the current fare, > 0), etaMinutes (the nearest free
+        online driver approved for the target category, by the dispatch eta formula; null when none), expiresAt (now + validitySeconds)
+        and validitySeconds. kind raise: fromCategoryId only (the app shows the raise card; the server price checks of raise-price
+        apply). Refusals (409 conflict): upgrade_not_offered (off, ladder none (an admin choice; no default is none), no higher
+        category, not pay in the car, a booked ride), upgrade_not_yet (before the upgrade step; details availableAt=<Timestamp>,
+        retryAfterSeconds); a trip that is not searching or offered: 409 invalid_transition reason upgrade_not_searching with
+        the projection. Each call stores a new quote (quotes table, upgrade_for_trip_id); an older one of the same trip stays
+        valid until its own expiresAt. Pay in the car only (RULE D, owner 2026-11-19): offered only when Trip.paymentMethod
+        is cash; the rider pays the new fare in the car. No card hold changes. v0.18.191 (contract.json#cancelFreeAnyTime):
+        POST /trips/{tripId}/upgrade-quote takes an optional body { context: "cancel_sheet" } (no body or {} = as before).
+        With context cancel_sheet (the rider opened the cancel sheet while searching) the offer is there at any time: the
+        `upgrade` waiting step''s on + afterMin are not read, so no upgrade_not_yet; DispatchDocument.upgradeOffer.on, the
+        ladder, pay in the car only and every other refusal still apply. Any other context value: 400 invalid_body. The timed
+        in-search card is unchanged (no context: from the upgrade step on). Rider app: opens the cancel sheet after asking
+        with context cancel_sheet (3 s at most) and shows the card on every searching cancel sheet; it decides "pay in the
+        car" by the payment method id (cash), never the display label. Owner 2026-11-30 "On avboka resan without time counting":
+        the card on the cancel sheet shows no count-down (no "Valid 0:30" chip, no bar); Switch stays on and an expired price
+        is answered with a fresh one (409 upgrade_quote_expired as before).'
+      tags:
+      - Rider · Booking
+      x-actor:
+      - rider
+      parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpgradeQuote'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpgradeQuoteRequest'
+  /trips/{tripId}/upgrade:
+    post:
+      operationId: upgradeTrip
+      summary: Switch the searching ride to the quoted category
+      description: 'v0.18.186 (contract.json#upgradeWhileSearching): POST /trips/{tripId}/upgrade { expectedVersion, upgradeQuoteId
+        } (rider, Idempotency-Key) -> TripProjection, transition upgrade_category (searching | offered -> searching), version
+        + 1. In one transaction with the trip row locked: categoryId = toCategoryId; fare, fareLines (the quote''s lines plus
+        the trip''s rider_raise lines), driverEarnings (the quote''s plus the raises) and the booked fare (the quote total,
+        so a later raise counts from it) take the quote''s numbers; the booking rules of the new category apply (the trip''s
+        PIN and wallet choice are kept); open offers are withdrawn (they carry the old category and price) and the search
+        starts again for the new category with the SAME search start (searchStartedAt is kept: the rider keeps his place;
+        the drivers asked before may be asked again). TripProjection.upgrade { fromCategoryId, at } is set (the first booked
+        category stays fromCategoryId after a second upgrade). The quote is used once. 409 answers, the trip unchanged: upgrade_quote_expired
+        (conflict; ask a new quote), upgrade_quote_used (conflict), a driver accepted first (409 invalid_transition reason
+        driver_already_accepted, with the projection: the rider keeps the accepted ride at the old price), another change
+        first (409 version_conflict as every command), upgrade_quote_not_found (404 for an unknown quote or one of another
+        trip or rider). Accept and upgrade lock the same trip row, so exactly one wins: an offer accepted after the upgrade
+        was withdrawn by it (409 offer_not_open as today).'
+      tags:
+      - Rider · Booking
+      x-actor:
+      - rider
+      x-transition: upgrade_category
+      parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpgradeCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripProjection'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/deleted-accounts:
+    get:
+      operationId: adminDeletedAccounts
+      summary: Deleted accounts history (drivers or riders)
+      description: 'v0.18.188 (contract.json#deletionFollowUp): GET /admin/deleted-accounts?kind=driver|rider&from&to&country&zoneId&cursor&limit
+        (limit 1-200, default 50; newest request first; kind driver needs drivers.read, rider needs riders.read, else 403;
+        own zones not applied: accounts are country-wide, as GET /admin/deletion-requests) -> DeletedAccountPage { items:
+        DeletedAccount[], nextCursor? }. DeletedAccount { accountKind, accountId, requestedAt, startedBy, status, eraseDueAt,
+        daysLeft?, erasedAt?, country?, firstName?, ticketId?, kept { trips, earningsEntries, walletEntries, debts } }. startedBy:
+        person (the user in the app; the only way today) or admin (reserved: no admin deletion action exists). status: closed
+        (before the erase; daysLeft = whole days until eraseDueAt, 0 when due) or erased. from / to filter requestedAt (ISO
+        dates, to inclusive); country: drivers.country, a rider: the country of the zone of the last trip, else SE; zoneId:
+        a driver''s zones contain it, a rider''s last trip zone. Each read is written in the audit (people.deleted_accounts.read).
+        Never the phone number. firstName only before the erase and only for an admin with drivers.viewSensitive (drivers)
+        / riders.viewSensitive (riders), else it is left out (adminMasking); after the erase only accountId (the anonymised
+        id) and the dates. kept is counts only: trips, earnings entries, wallet entries and kept debt records linked to the
+        account id.'
+      tags:
+      - Admin · Riders
+      x-actor:
+      - admin
+      x-permission: drivers.read
+      x-read-only: true
+      parameters:
+      - name: kind
+        in: query
+        required: true
+        schema:
+          type: string
+          enum:
+          - driver
+          - rider
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: country
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[A-Z]{2}$
+      - name: zoneId
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Id'
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeletedAccountPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/deleted-accounts.csv:
+    get:
+      operationId: adminDeletedAccountsCsv
+      summary: The same history as a CSV file
+      description: 'v0.18.188 (contract.json#deletionFollowUp): GET /admin/deleted-accounts.csv with the same query (no cursor;
+        every row, 200 at a time) -> text/csv (UTF-8 BOM), columns accountKind, accountId, requestedAt, startedBy, status,
+        eraseDueAt, daysLeft, erasedAt, country, firstName, ticketId, keptTrips, keptEarningsEntries, keptWalletEntries, keptDebts,
+        reactivatedAt; the same privacy; audited (people.deleted_accounts.csv). Same pattern as /admin/finance/driver-income.csv.'
+      tags:
+      - Admin · Riders
+      x-actor:
+      - admin
+      x-permission: drivers.read
+      parameters:
+      - name: kind
+        in: query
+        required: true
+        schema:
+          type: string
+          enum:
+          - driver
+          - rider
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: country
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[A-Z]{2}$
+      - name: zoneId
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: CSV file
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            text/csv:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /telemetry/traces:
     post:
       operationId: postTelemetryTrace
       summary: App diagnostic trace (bug log)
-      description: 'v0.18.187 (contract.json#diagnosticTrace): POST /telemetry/traces (body TelemetryTrace) through the crash
+      description: 'v0.18.193 (contract.json#diagnosticTrace): POST /telemetry/traces (body TelemetryTrace) through the crash
         outbox (contract.json#crashCatcher.outbox): kept in the outbox file until the server answers 2xx or 4xx, sent again
-        later and at the next launch. Only stored with a rider, driver or admin token (v0.18.187 addition: app admin); without
+        later and at the next launch. Only stored with a rider, driver or admin token (v0.18.193 addition: app admin); without
         one 202 and nothing stored. 202 with an empty body. At most 1 trace per 60 s and 20 per hour per app install (a suspicious
         or error trace may skip the 60 s wait once); a trace body is at most maxBodyBytes (the oldest events are dropped to
         fit). The server stores at most 30 traces per person per hour; over it 202 and nothing stored. No names, phone numbers,
@@ -22330,7 +22655,7 @@ paths:
     get:
       operationId: getTraceSwitch
       summary: Is the bug log on for me
-      description: 'v0.18.187 (contract.json#diagnosticTrace): GET /telemetry/trace-switch (rider, driver or admin token)
+      description: 'v0.18.193 (contract.json#diagnosticTrace): GET /telemetry/trace-switch (rider, driver or admin token)
         answers TraceSwitch {enabled, on, until, everyMinutes}. The apps read it at start, on resume and every 30 min. enabled
         false (the global switch) = the app sends no trace at all and keeps recording only in memory; on = the per-person
         switch is on until until.'
@@ -22371,7 +22696,7 @@ paths:
     get:
       operationId: adminListTraces
       summary: Bug traces, newest first
-      description: 'v0.18.187 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
         admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
         app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
         switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
@@ -22469,7 +22794,7 @@ paths:
     get:
       operationId: adminGetTrace
       summary: One bug trace with its events
-      description: 'v0.18.187 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
         admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
         app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
         switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
@@ -22515,7 +22840,7 @@ paths:
     get:
       operationId: adminGetTraceSettings
       summary: Bug trace settings
-      description: 'v0.18.187 (contract.json#diagnosticTrace): Table app_traces (migration 0147): id, app, actor, subject
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Table app_traces (migration 0150): id, app, actor, subject
         id, reason, app version, platform, event count, the scrubbed events, received at. trace_switches (actor, subject id,
         until, set by). trace_settings (one row): enabled (the master switch, default true), apps { driver, rider, admin }
         (one switch per app, default true), keepDays (1-30, default 30), everyMinutes (1-60, default 10), defaultHours (1-168,
@@ -22556,7 +22881,7 @@ paths:
     put:
       operationId: adminPutTraceSettings
       summary: Change the bug trace settings (global switch, keep days, every minutes, default hours)
-      description: 'v0.18.187 (contract.json#diagnosticTrace): Table app_traces (migration 0147): id, app, actor, subject
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Table app_traces (migration 0150): id, app, actor, subject
         id, reason, app version, platform, event count, the scrubbed events, received at. trace_switches (actor, subject id,
         until, set by). trace_settings (one row): enabled (the master switch, default true), apps { driver, rider, admin }
         (one switch per app, default true), keepDays (1-30, default 30), everyMinutes (1-60, default 10), defaultHours (1-168,
@@ -22608,7 +22933,7 @@ paths:
     get:
       operationId: adminGetTraceSwitch
       summary: Is tracing on for this person
-      description: 'v0.18.187 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
         admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
         app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
         switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
@@ -22662,7 +22987,7 @@ paths:
     put:
       operationId: adminPutTraceSwitch
       summary: Turn tracing on for this person for some hours
-      description: 'v0.18.187 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
         admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
         app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
         switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
@@ -22726,7 +23051,7 @@ paths:
     delete:
       operationId: adminDeleteTraceSwitch
       summary: Turn tracing off for this person
-      description: 'v0.18.187 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
         admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
         app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
         switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
@@ -24648,6 +24973,8 @@ components:
           description: 'v0.18.182 (contract.json#pinPerZone): TripProjection.pinSource: ''zone'' | ''rider'' | ''both'', only
             when pinRequired (rider and admin views; taken out of the driver''s view and stream). Kept in booking_rules.pin.source;
             a trip booked before v0.18.182 with pinRequired reads ''zone''.'
+        upgrade:
+          $ref: '#/components/schemas/TripUpgrade'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
@@ -26541,6 +26868,10 @@ components:
               type: boolean
             solve:
               type: boolean
+            followUp:
+              type: boolean
+              description: 'v0.18.188: an account_deletion ticket still open or pending after followUpDueAt (absent on other
+                tickets).'
         waitingSince:
           allOf:
           - $ref: '#/components/schemas/Timestamp'
@@ -26550,6 +26881,16 @@ components:
             (pending, resolved, closed) or support answered last (a case an admin opened, a reopened ticket support answered
             last). It starts again when the person writes or the ticket becomes open (reopen, waiting false) with a message
             still not answered.'
+        followUpDueAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 'Admin views, account_deletion tickets only: createdAt + deletionFollowUpDays. v0.18.188 (contract.json#deletionFollowUp):
+            Owner 2026-11-29 "Yes, 30 days alert": SupportSettings.deletionFollowUpDays (per country, default 30, 1-365; Admin
+            › Support › Settings; PUT /admin/support/settings without it keeps the stored value). An account_deletion ticket
+            still open or pending (not resolved / closed) createdAt + deletionFollowUpDays after is overdue: the admin ticket
+            views carry followUpDueAt and late.followUp, and the server alert deletion_follow_up (group riders like ticket_open,
+            level important) is raised once per ticket; solved when the ticket is solved or closed. Follow-up only: the alert
+            never blocks or undoes the deletion.'
     TicketMessage:
       type: object
       description: 'v0.9.0: one message on a support ticket.'
@@ -26813,6 +27154,13 @@ components:
           $ref: '#/components/schemas/Timestamp'
         updatedBy:
           $ref: '#/components/schemas/Id'
+        deletionFollowUpDays:
+          type: integer
+          minimum: 1
+          maximum: 365
+          description: Days before an open account_deletion follow-up ticket raises the deletion_follow_up alert. PUT without
+            it keeps the stored value.
+          default: 30
     AlertEvent:
       type: object
       required:
@@ -30278,6 +30626,22 @@ components:
         isNewDriver:
           type: boolean
           description: 'First sign-in: the app starts onboarding.'
+        reactivated:
+          type: boolean
+          description: 'Driver only, true once: this sign-in restored a deleted account within the window (show the welcome-back
+            text). v0.18.188 (contract.json#deletionFollowUp): Owner 2026-11-29 "a driver who deleted his account can REACTIVATE
+            it within the 30 days (by signing in again with SMS); after 30 days the data is erased as today" (answers accountDeletion.open
+            Q4 for drivers). Window = the erase delay: requestedAt until requestedAt + CountryRules.accountDeletion.eraseAfterDays
+            (= eraseDueAt). A DRIVER sign-in in the window (POST /auth/otp/verify with app driver, or Apple / Google with
+            a link to that driver) restores the same account instead of 403 account_closed: deletion_requested_at is cleared
+            (the erase is cancelled), a row in account_deletion_history keeps requestedAt and reactivatedAt (server migration
+            0149), the kept debt record of the closed account is removed (the live debt is unchanged and still owed: debtModel
+            limits apply), the account status and every block or suspension stay as they were, the driver stays offline, and
+            the open account_deletion follow-up ticket gets a note ("Reactivated by the driver by signing in on <date>") and
+            is closed. The answer is the normal AuthTokens with reactivated: true (the app shows the welcome-back text once).
+            At or after eraseDueAt and before the erase: 403 account_closed as before. After the erase the number signs up
+            as a new account (unchanged). A later delete request works again from the start (a new follow-up ticket). Riders:
+            unchanged (no window; rider sign-in during the 30 days stays 403 account_closed).'
     ProviderSignInRequest:
       type: object
       required:
@@ -30822,6 +31186,8 @@ components:
               description: The zone's switch.
               default: true
           additionalProperties: false
+        searchingSheet:
+          $ref: '#/components/schemas/SearchingSheetSettings'
     DriverAppConfig:
       type: object
       description: Per-zone driver document built by Admin exporters. Unknown keys are ignored; missing keys fall back to
@@ -32133,6 +32499,10 @@ components:
                     (estimate). 1 to 4, default 4.'
               additionalProperties: false
           additionalProperties: false
+        upgradeOffer:
+          $ref: '#/components/schemas/UpgradeOfferSettings'
+        upgradePopup:
+          $ref: '#/components/schemas/UpgradePopupSettings'
       x-server-only: true
       x-ranges:
         radar.drivers:
@@ -32231,9 +32601,10 @@ components:
         the app asks Keep waiting / Stop (POST /trips/{tripId}/keep-waiting); busy: the search ended. v0.18.39 §63: no_driver_nearby
         (The rider app shows the message with two buttons: Keep waiting (POST /trips/{tripId}/keep-waiting { answer: wait
         }: nothing else changes, the search goes on) and Cancel free (answer stop: the normal rider cancel, free because no
-        driver has accepted). keep-waiting accepts searchStep.kind keep_waiting or no_driver_nearby, once per step. No answer:
-        the search goes on.) and no_driver_found (P17 (owner ''Q-P17 15 min after pickup past''): a booked ride with no driver
-        (requested, searching or offered) noDriverStopAfterMin minutes after its pickup time (DriverAppConfig.reservations.noDriverStopAfterMin,
+        driver has accepted). keep-waiting accepts searchStep.kind keep_waiting or no_driver_nearby, once per step for wait;
+        v0.18.191: stop is always the free cancel while searching or offered (contract.json#cancelFreeAnyTime.keepWaitingStop).
+        No answer: the search goes on.) and no_driver_found (P17 (owner ''Q-P17 15 min after pickup past''): a booked ride
+        with no driver (requested, searching or offered) noDriverStopAfterMin minutes after its pickup time (DriverAppConfig.reservations.noDriverStopAfterMin,
         default 15, 1-240, per zone, Admin › Dispatch › Book later) is ended by the server: open offers withdrawn, system
         expire (status expired, ended_by_command expire), TripProjection.reservation.noDriverFound true, searchStep { kind
         no_driver_found, message ''No driver was found for your booked ride. You pay nothing.'' }. No fee. Nothing is charged
@@ -45751,9 +46122,407 @@ components:
         hidden:
           type: boolean
       additionalProperties: false
+    UpgradeOfferSettings:
+      type: object
+      description: 'v0.18.186 (contract.json#upgradeWhileSearching): DispatchDocument.upgradeOffer { on (default true), validitySeconds
+        (default 30, 10-120), ladder (map categoryId -> categoryId | raise | none | next) }. Missing or a wrong value = the
+        default. When the offer starts: the zone''s `upgrade` waiting step (DispatchDocument.waiting kind upgrade, its afterMin
+        from the search start; step off = never). The step stays in dispatch.skippedWaitingKinds for the search timeline (no
+        searchStep event, no timing change); only its on + afterMin are read for the offer. v0.18.191: from the cancel sheet
+        (context cancel_sheet) the offer is there at any time; the step timing is only for the in-search card.'
+      properties:
+        'on':
+          type: boolean
+          description: Off = no upgrade offer in this zone.
+          default: true
+        validitySeconds:
+          type: integer
+          minimum: 10
+          maximum: 120
+          description: How long an upgrade quote holds.
+          default: 30
+        ladder:
+          type: object
+          additionalProperties:
+            type: string
+            description: A category id, raise, none or next.
+          default:
+            economy: priority
+            comfort: premium
+            xl: raise
+            child_seat: raise
+            premium: raise
+          description: 'v0.18.186 (contract.json#upgradeWhileSearching): DispatchDocument.upgradeOffer.ladder (per zone or
+            the country standard; admin Dispatch › Upgrade while searching) maps the BOOKED category id to its offer: another
+            category id (switch to it), "raise" (no switch; the rider app shows the existing raise-price card, POST /trips/{tripId}/raise-price,
+            same category, higher price), "none" (no offer) or "next" (the enabled category of the zone whose price for this
+            trip is the lowest one strictly above the trip''s current fare; none when there is none). A category missing from
+            the ladder = "next". Defaults (configDefaults.dispatch.zone.upgradeOffer.ladder): economy (Movera) -> priority,
+            comfort -> premium, xl -> raise, child_seat (baby seat) -> raise, premium -> raise (owner correction 2026-11-29
+            "Premium ask to add money"); every other category -> next. A category target that is not enabled in the zone''s
+            pricing, is the booked category itself, or does not cost more than the current fare = no offer.'
+      additionalProperties: false
+    UpgradeQuote:
+      type: object
+      description: 'v0.18.186 (contract.json#upgradeWhileSearching): POST /trips/{tripId}/upgrade-quote (rider, own trip,
+        Idempotency-Key; no body, or v0.18.191 optional { context: "cancel_sheet" } = at any time while searching, see contract.json#cancelFreeAnyTime.upgradeAnyTime;
+        v0.18.191: a quote without context also carries popup { seconds, sound }, contract.json#cancelFreeAnyTime.popup) ->
+        UpgradeQuote. kind category: upgradeQuoteId, fromCategoryId, toCategoryId, fare (the new trip fare = the target category''s
+        price for the trip''s stored route, kind, stops and price extras from the zone''s live pricing and surge now, plus
+        every rider_raise already on the trip), difference (fare minus the current fare, > 0), etaMinutes (the nearest free
+        online driver approved for the target category, by the dispatch eta formula; null when none), expiresAt (now + validitySeconds)
+        and validitySeconds. kind raise: fromCategoryId only (the app shows the raise card; the server price checks of raise-price
+        apply). Refusals (409 conflict): upgrade_not_offered (off, ladder none (an admin choice; no default is none), no higher
+        category, not pay in the car, a booked ride), upgrade_not_yet (before the upgrade step; details availableAt=<Timestamp>,
+        retryAfterSeconds); a trip that is not searching or offered: 409 invalid_transition reason upgrade_not_searching with
+        the projection. Each call stores a new quote (quotes table, upgrade_for_trip_id); an older one of the same trip stays
+        valid until its own expiresAt.'
+      required:
+      - kind
+      - tripId
+      - fromCategoryId
+      properties:
+        kind:
+          type: string
+          enum:
+          - category
+          - raise
+        tripId:
+          $ref: '#/components/schemas/Id'
+        fromCategoryId:
+          type: string
+          pattern: ^[a-z][a-z0-9_]{1,31}$
+        toCategoryId:
+          type: string
+          pattern: ^[a-z][a-z0-9_]{1,31}$
+        upgradeQuoteId:
+          $ref: '#/components/schemas/Id'
+        fare:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: The trip's fare after the switch (pay in the car).
+        difference:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: fare minus the current fare; always more than zero.
+        etaMinutes:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+          description: The nearest free driver of the target category; null when none.
+        expiresAt:
+          $ref: '#/components/schemas/Timestamp'
+        validitySeconds:
+          type: integer
+          minimum: 10
+          maximum: 120
+        popup:
+          $ref: '#/components/schemas/UpgradePopupSettings'
+      additionalProperties: false
+    UpgradeCommand:
+      type: object
+      description: 'v0.18.186 (contract.json#upgradeWhileSearching): POST /trips/{tripId}/upgrade { expectedVersion, upgradeQuoteId
+        } (rider, Idempotency-Key) -> TripProjection, transition upgrade_category (searching | offered -> searching), version
+        + 1. In one transaction with the trip row locked: categoryId = toCategoryId; fare, fareLines (the quote''s lines plus
+        the trip''s rider_raise lines), driverEarnings (the quote''s plus the raises) and the booked fare (the quote total,
+        so a later raise counts from it) take the quote''s numbers; the booking rules of the new category apply (the trip''s
+        PIN and wallet choice are kept); open offers are withdrawn (they carry the old category and price) and the search
+        starts again for the new category with the SAME search start (searchStartedAt is kept: the rider keeps his place;
+        the drivers asked before may be asked again). TripProjection.upgrade { fromCategoryId, at } is set (the first booked
+        category stays fromCategoryId after a second upgrade). The quote is used once.'
+      required:
+      - expectedVersion
+      - upgradeQuoteId
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+        upgradeQuoteId:
+          $ref: '#/components/schemas/Id'
+      additionalProperties: false
+    TripUpgrade:
+      type: object
+      description: 'v0.18.186 (contract.json#upgradeWhileSearching): TripProjection.upgrade (optional): { fromCategoryId,
+        toCategoryId, at } when the rider upgraded while searching; all viewers.'
+      required:
+      - fromCategoryId
+      - toCategoryId
+      - at
+      properties:
+        fromCategoryId:
+          type: string
+          pattern: ^[a-z][a-z0-9_]{1,31}$
+        toCategoryId:
+          type: string
+          pattern: ^[a-z][a-z0-9_]{1,31}$
+        at:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    DeletedAccount:
+      type: object
+      description: 'v0.18.188 (contract.json#deletionFollowUp): Never the phone number. firstName only before the erase and
+        only for an admin with drivers.viewSensitive (drivers) / riders.viewSensitive (riders), else it is left out (adminMasking);
+        after the erase only accountId (the anonymised id) and the dates. kept is counts only: trips, earnings entries, wallet
+        entries and kept debt records linked to the account id.'
+      required:
+      - accountKind
+      - accountId
+      - requestedAt
+      - startedBy
+      - status
+      - eraseDueAt
+      - kept
+      properties:
+        accountKind:
+          type: string
+          enum:
+          - driver
+          - rider
+        accountId:
+          $ref: '#/components/schemas/Id'
+        requestedAt:
+          $ref: '#/components/schemas/Timestamp'
+        startedBy:
+          type: string
+          enum:
+          - person
+          - admin
+          description: person = the user in the app; admin is reserved (no admin deletion action exists).
+        status:
+          type: string
+          enum:
+          - closed
+          - erased
+          - reactivated
+        eraseDueAt:
+          $ref: '#/components/schemas/Timestamp'
+        daysLeft:
+          type: integer
+          minimum: 0
+          description: 'Only while closed: whole days until eraseDueAt (0 when due).'
+        erasedAt:
+          $ref: '#/components/schemas/Timestamp'
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+        firstName:
+          type: string
+          maxLength: 100
+          description: Only before the erase.
+        ticketId:
+          $ref: '#/components/schemas/Id'
+        kept:
+          type: object
+          description: Kept by law, counts only.
+          required:
+          - trips
+          - earningsEntries
+          - walletEntries
+          - debts
+          properties:
+            trips:
+              type: integer
+              minimum: 0
+            earningsEntries:
+              type: integer
+              minimum: 0
+            walletEntries:
+              type: integer
+              minimum: 0
+            debts:
+              type: integer
+              minimum: 0
+          additionalProperties: false
+        reactivatedAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 'v0.18.188 (contract.json#deletionFollowUp): GET /admin/deleted-accounts also lists reactivated deletions:
+            DeletedAccount.status reactivated with reactivatedAt (and requestedAt, eraseDueAt, ticketId of that deletion).
+            The CSV gains the column reactivatedAt at the end.'
+      additionalProperties: false
+    DeletedAccountPage:
+      type: object
+      description: 'v0.18.188 (contract.json#deletionFollowUp): newest request first.'
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeletedAccount'
+          maxItems: 200
+        nextCursor:
+          type: string
+      additionalProperties: false
+    UpgradeQuoteRequest:
+      type: object
+      description: 'v0.18.191 (contract.json#cancelFreeAnyTime): POST /trips/{tripId}/upgrade-quote takes an optional body
+        { context: "cancel_sheet" } (no body or {} = as before). With context cancel_sheet (the rider opened the cancel sheet
+        while searching) the offer is there at any time: the `upgrade` waiting step''s on + afterMin are not read, so no upgrade_not_yet;
+        DispatchDocument.upgradeOffer.on, the ladder, pay in the car only and every other refusal still apply. Any other context
+        value: 400 invalid_body. The timed in-search card is unchanged (no context: from the upgrade step on). Rider app:
+        opens the cancel sheet after asking with context cancel_sheet (3 s at most) and shows the card on every searching
+        cancel sheet; it decides "pay in the car" by the payment method id (cash), never the display label. Owner 2026-11-30
+        "On avboka resan without time counting": the card on the cancel sheet shows no count-down (no "Valid 0:30" chip, no
+        bar); Switch stays on and an expired price is answered with a fresh one (409 upgrade_quote_expired as before).'
+      properties:
+        context:
+          type: string
+          enum:
+          - cancel_sheet
+          description: 'cancel_sheet = asked from the cancel sheet: the offer at any time while searching.'
+      additionalProperties: false
+    UpgradePopupSettings:
+      type: object
+      description: 'v0.18.191 (contract.json#cancelFreeAnyTime): Owner 2026-11-30 "Also create like popup on the search screen
+        like that after 2 min waiting", "popup yes with time disappear in 25 second", sound, mockup v3 "Yes, build" (Rules
+        plan/screens-2026-11-29/cancel-adjust-pickup/upgrade-popup-v3-*.png): when the in-search upgrade offer starts (the
+        zone''s `upgrade` waiting step, default 2 min) the rider app shows ONCE per search a floating card over the search
+        map (bolt, offer line, new price and ETA, count-down, Switch, a small close X; no sheet, no title). It counts down
+        from DispatchDocument.upgradePopup.seconds (default 25, 10-120) and closes by itself at 0; X or the end keeps the
+        search going; Switch is the normal confirm (POST /trips/{tripId}/upgrade). If upgradePopup.sound is true (default)
+        the app plays one short soft sound when the card appears, never in silent mode (iOS ambient, Android notification
+        stream). Server: an UpgradeQuote asked WITHOUT context carries `popup` { seconds, sound } from the zone''s DispatchDocument.upgradePopup
+        (missing or wrong = the default); with context cancel_sheet no popup. Admin: Dispatch › Upgrade while searching gets
+        "Popup shows for (s)" and "Popup sound" per zone. Driver: not affected. A kind raise offer has no popup (the raise
+        card as before).'
+      properties:
+        seconds:
+          type: integer
+          minimum: 10
+          maximum: 120
+          description: How long the floating card shows (count-down), then it closes by itself.
+          default: 25
+        sound:
+          type: boolean
+          description: One short soft sound when the card appears (never in silent mode).
+          default: true
+      additionalProperties: false
+    SearchingSheetCard:
+      type: object
+      description: 'v0.18.192 (contract.json#searchingSheet): The cards are an iPhone-style Smart Stack: ONE card in place
+        (about 340 x 360, picture top about 190, a dark coloured band with title, text and a white pill button), the next
+        card visible slightly behind; vertical swipe changes the card with a 3D tilt (the outgoing card tilts back about 40
+        degrees, flies up, blurs and fades; the next one rises from behind); side dots on the right. Auto-advance every autoAdvanceSeconds
+        (default 10) for ONE round only, then it stops on the first card; any touch stops the auto-advance. Default order
+        and buttons: safety (Säkerhet -> Safety Kit), payment (Så funkar det -> the existing pay-in-car info), places (Sparade
+        platser -> Saved places), game (Spela -> Movera Park).'
+      required:
+      - id
+      properties:
+        id:
+          type: string
+          enum:
+          - safety
+          - payment
+          - places
+          - game
+        'on':
+          type: boolean
+        image:
+          oneOf:
+          - type: string
+            maxLength: 150000
+            pattern: ^(https://|data:image/(jpeg|png|webp);base64,)
+          - type: 'null'
+          description: An image is either an https URL (at most 2,048 characters) or an uploaded picture as a data URL "data:image/jpeg|png|webp;base64,..."
+            of at most 150,000 characters (the admin compresses an upload before saving; five pictures must fit in the 1 MB
+            save body). Anything else is refused on save (400 invalid_document). The app shows the built-in picture while
+            a remote one loads or when it fails.
+        title:
+          type: object
+          description: Card title per language.
+          properties:
+            sv:
+              type: string
+              maxLength: 80
+              minLength: 1
+            fr:
+              type: string
+              maxLength: 80
+              minLength: 1
+            en:
+              type: string
+              maxLength: 80
+              minLength: 1
+          additionalProperties: false
+        text:
+          type: object
+          description: Card text per language.
+          properties:
+            sv:
+              type: string
+              maxLength: 160
+              minLength: 1
+            fr:
+              type: string
+              maxLength: 160
+              minLength: 1
+            en:
+              type: string
+              maxLength: 160
+              minLength: 1
+          additionalProperties: false
+        button:
+          type: object
+          description: Button label per language.
+          properties:
+            sv:
+              type: string
+              maxLength: 30
+              minLength: 1
+            fr:
+              type: string
+              maxLength: 30
+              minLength: 1
+            en:
+              type: string
+              maxLength: 30
+              minLength: 1
+          additionalProperties: false
+      additionalProperties: false
+    SearchingSheetSettings:
+      type: object
+      description: 'v0.18.192 (contract.json#searchingSheet): Per zone in the zone''s rider document (rider_app_config; its
+        own, else its country standard): searchingSheet { autoAdvanceSeconds (integer 0 or 3-60; 0 = no auto-advance; default
+        10, one round), gameOn (boolean, default true), popupImage (image or null), cards (array, the order shown; each id
+        at most once of safety | payment | places | game; a missing id is added at the end with its defaults): { id, on (boolean),
+        image (image or null = the built-in picture), title, text, button ({ sv, fr, en }; each 1-80 / 1-160 / 1-30 characters;
+        a missing language = the default text) } }. Defaults: configDefaults.searchingSheet. Saved and published like every
+        rider document field (settings.edit / settings.publish). PUT/publish of rider_app_config checks searchingSheet (400
+        invalid_document with the field). GET /rider/config ALWAYS serves searchingSheet complete: the stored values, every
+        missing or bad value replaced by its default, the four cards present (stored order first, then the missing ones).'
+      properties:
+        autoAdvanceSeconds:
+          type: integer
+          minimum: 0
+          maximum: 60
+          default: 10
+          description: 0 = no auto-advance; else 3-60 (one round, then it stops on the first card).
+        gameOn:
+          type: boolean
+          description: Movera Park game card shown.
+          default: true
+        popupImage:
+          oneOf:
+          - type: string
+            maxLength: 150000
+            pattern: ^(https://|data:image/(jpeg|png|webp);base64,)
+          - type: 'null'
+          description: An image is either an https URL (at most 2,048 characters) or an uploaded picture as a data URL "data:image/jpeg|png|webp;base64,..."
+            of at most 150,000 characters (the admin compresses an upload before saving; five pictures must fit in the 1 MB
+            save body). Anything else is refused on save (400 invalid_document). The app shows the built-in picture while
+            a remote one loads or when it fails.
+        cards:
+          type: array
+          items:
+            $ref: '#/components/schemas/SearchingSheetCard'
+          maxItems: 4
+      additionalProperties: false
     TraceEvent:
       type: object
-      description: 'v0.18.187 (contract.json#diagnosticTrace): Each app keeps the last bufferSize events in memory and in
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Each app keeps the last bufferSize events in memory and in
         one small file (written at most every 2 s and on pause), so a trace survives an app kill. An event is {t, m, a, n,
         f}: t = RFC 3339 UTC time, m = monotonic milliseconds since the app process started (wall-clock jumps do not move
         it), a = area, n = event name, f = at most 8 safe fields. Nothing is shown in the apps. No names, phone numbers, e-mails,
@@ -45809,9 +46578,9 @@ components:
       additionalProperties: false
     TelemetryTrace:
       type: object
-      description: 'v0.18.187 (contract.json#diagnosticTrace): POST /telemetry/traces (body TelemetryTrace) through the crash
+      description: 'v0.18.193 (contract.json#diagnosticTrace): POST /telemetry/traces (body TelemetryTrace) through the crash
         outbox (contract.json#crashCatcher.outbox): kept in the outbox file until the server answers 2xx or 4xx, sent again
-        later and at the next launch. Only stored with a rider, driver or admin token (v0.18.187 addition: app admin); without
+        later and at the next launch. Only stored with a rider, driver or admin token (v0.18.193 addition: app admin); without
         one 202 and nothing stored. 202 with an empty body. At most 1 trace per 60 s and 20 per hour per app install (a suspicious
         or error trace may skip the 60 s wait once); a trace body is at most maxBodyBytes (the oldest events are dropped to
         fit). The server stores at most 30 traces per person per hour; over it 202 and nothing stored.'
@@ -45852,7 +46621,7 @@ components:
       additionalProperties: false
     TraceSwitch:
       type: object
-      description: 'v0.18.187 (contract.json#diagnosticTrace): GET /telemetry/trace-switch (rider, driver or admin token)
+      description: 'v0.18.193 (contract.json#diagnosticTrace): GET /telemetry/trace-switch (rider, driver or admin token)
         answers TraceSwitch {enabled, on, until, everyMinutes}. The apps read it at start, on resume and every 30 min. enabled
         false (the global switch) = the app sends no trace at all and keeps recording only in memory; on = the per-person
         switch is on until until.'
@@ -45878,7 +46647,7 @@ components:
       additionalProperties: false
     AdminTraceSummary:
       type: object
-      description: 'v0.18.187 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
         admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
         app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
         switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
@@ -45936,7 +46705,7 @@ components:
       additionalProperties: false
     AdminTracePage:
       type: object
-      description: 'v0.18.187 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
         admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
         app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
         switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
@@ -45957,7 +46726,7 @@ components:
       additionalProperties: false
     AdminTrace:
       type: object
-      description: 'v0.18.187 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
         admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
         app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
         switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
@@ -45976,7 +46745,7 @@ components:
       additionalProperties: false
     AdminTraceSettings:
       type: object
-      description: 'v0.18.187 (contract.json#diagnosticTrace): Table app_traces (migration 0147): id, app, actor, subject
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Table app_traces (migration 0150): id, app, actor, subject
         id, reason, app version, platform, event count, the scrubbed events, received at. trace_switches (actor, subject id,
         until, set by). trace_settings (one row): enabled (the master switch, default true), apps { driver, rider, admin }
         (one switch per app, default true), keepDays (1-30, default 30), everyMinutes (1-60, default 10), defaultHours (1-168,
@@ -46026,7 +46795,7 @@ components:
       additionalProperties: false
     AdminTraceSettingsCommand:
       type: object
-      description: 'v0.18.187 (contract.json#diagnosticTrace): Table app_traces (migration 0147): id, app, actor, subject
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Table app_traces (migration 0150): id, app, actor, subject
         id, reason, app version, platform, event count, the scrubbed events, received at. trace_switches (actor, subject id,
         until, set by). trace_settings (one row): enabled (the master switch, default true), apps { driver, rider, admin }
         (one switch per app, default true), keepDays (1-30, default 30), everyMinutes (1-60, default 10), defaultHours (1-168,
@@ -46062,7 +46831,7 @@ components:
       additionalProperties: false
     AdminTracePersonSwitch:
       type: object
-      description: 'v0.18.187 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
         admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
         app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
         switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
@@ -46091,7 +46860,7 @@ components:
       additionalProperties: false
     AdminTracePersonSwitchCommand:
       type: object
-      description: 'v0.18.187 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
         admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
         app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
         switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings

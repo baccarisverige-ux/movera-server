@@ -11,7 +11,7 @@ import { parseBody } from "../http/validate.js";
 import { deviceHash } from "./errors.js";
 
 /**
- * v0.18.187 (contract.json#diagnosticTrace; owner 2026-11-29 "Could u add log in different area all kind to find bugs?",
+ * v0.18.193 (contract.json#diagnosticTrace; owner 2026-11-29 "Could u add log in different area all kind to find bugs?",
  * "I want bug log for each functionality of both apps"): the apps' diagnostic traces (the bug log). POST
  * /telemetry/traces stores a scrubbed trace (rider or driver token only); GET /telemetry/trace-switch tells the app
  * whether the global switch is on and whether tracing is on for that person; the admin reads traces, switches tracing

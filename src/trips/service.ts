@@ -86,6 +86,8 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
 
   const quote = await trx.selectFrom("quotes").selectAll().where("quote_id", "=", body.quoteId).forUpdate().executeTakeFirst();
   if (quote === undefined || quote.rider_id !== riderId) throw new ApiError("not_found", "No such quote.", { reason: "quote_not_found" });
+  // v0.18.186 (contract.json#upgradeWhileSearching): an upgrade price belongs to its searching trip; it books nothing.
+  if ((quote as { upgrade_for_trip_id?: string | null }).upgrade_for_trip_id) throw new ApiError("not_found", "No such quote.", { reason: "quote_not_found" });
   if (quote.used_at !== null) throw new ApiError("conflict", "This price was already used for a ride.", { reason: "quote_used" });
   if (quote.expires_at.getTime() <= now.getTime()) throw new ApiError("conflict", "This price expired. Ask for a new one.", { reason: "quote_expired" });
   const quotedStops = (quote.stops as Place[]) ?? [];

@@ -10,9 +10,9 @@ import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 
 /**
- * v0.18.187 (contract.json#diagnosticTrace; owner 2026-11-29 "I want bug log for each functionality of both apps", a
+ * v0.18.193 (contract.json#diagnosticTrace; owner 2026-11-29 "I want bug log for each functionality of both apps", a
  * trace_summary log line per trace and a global admin switch). Rule 36: fails on main — there is no /telemetry/traces,
- * no trace switch, no admin Bug traces, no app_traces table (migration 0147) and no cleanup_app_traces.
+ * no trace switch, no admin Bug traces, no app_traces table (migration 0150) and no cleanup_app_traces.
  */
 let database: TestDatabase;
 let app: FastifyInstance;

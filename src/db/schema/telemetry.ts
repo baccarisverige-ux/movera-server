@@ -41,7 +41,7 @@ export interface ErrorGroupDevicesTable {
   last_seen: Timestamp;
 }
 
-/** v0.18.187 (contract.json#diagnosticTrace; migration 0147): an app's diagnostic trace (bug log), scrubbed, at most 30 days. */
+/** v0.18.193 (contract.json#diagnosticTrace; migration 0150): an app's diagnostic trace (bug log), scrubbed, at most 30 days. */
 export interface AppTracesTable {
   trace_id: Generated<string>;
   app: "driver" | "rider" | "admin";
@@ -58,7 +58,7 @@ export interface AppTracesTable {
   received_at: Timestamp;
 }
 
-/** v0.18.187: the admin's per-person trace switch (on until `until`). */
+/** v0.18.193: the admin's per-person trace switch (on until `until`). */
 export interface TraceSwitchesTable {
   actor: "driver" | "rider" | "admin";
   subject_id: string;
@@ -67,7 +67,7 @@ export interface TraceSwitchesTable {
   set_at: Timestamp;
 }
 
-/** v0.18.187: the trace settings, one row (id 1); no row = the defaults. */
+/** v0.18.193: the trace settings, one row (id 1); no row = the defaults. */
 export interface TraceSettingsTable {
   id: number;
   enabled: ColumnType<boolean, boolean | undefined, boolean>;

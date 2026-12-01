@@ -1,4 +1,4 @@
--- v0.18.187 (contract.json#diagnosticTrace; owner 2026-11-29 "Could u add log in different area all kind to find bugs?",
+-- v0.18.193 (job 0.18.187, renumbered 2026-12-01 from migration 0147; contract.json#diagnosticTrace; owner 2026-11-29 "Could u add log in different area all kind to find bugs?",
 -- "I want bug log for each functionality of both apps"; Rules plan/PLAN-0.18.187-diagnostic-trace.md): the apps'
 -- diagnostic traces and the admin panel's own (app admin; owner addition 2026-11-29) (scrubbed, at most 30 days), the admin's per-person trace switch and the trace settings (one row).
 -- Additive only (Rule 21): new tables, no change to existing ones.

@@ -1,5 +1,5 @@
 {
-  "note": "v0.18.187 (contract.json#diagnosticTrace): the scrubber cases every app and the server must pass. in = what the app recorded; out = what may be kept (null = the whole event is dropped).",
+  "note": "v0.18.193 (contract.json#diagnosticTrace): the scrubber cases every app and the server must pass. in = what the app recorded; out = what may be kept (null = the whole event is dropped).",
   "cases": [
     {"name": "safe event kept", "in": {"a": "online", "n": "radar_on", "f": {"source": "tap"}}, "out": {"a": "online", "n": "radar_on", "f": {"source": "tap"}}},
     {"name": "unknown key dropped", "in": {"a": "action", "n": "tap", "f": {"route": "home", "riderName": "Anna"}}, "out": {"a": "action", "n": "tap", "f": {"route": "home"}}},

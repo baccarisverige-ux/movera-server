@@ -86,7 +86,7 @@ export function fingerprint(app: string, platform: string, message: string, stac
     .digest("hex");
 }
 
-/** v0.18.187: the stored device hash (a trace finds its crash group by it). */
+/** v0.18.193: the stored device hash (a trace finds its crash group by it). */
 export const deviceHash = (value: string) => hash(value);
 const hash = (value: string) => createHash("sha256").update(`movera-error-device:${value}`).digest("hex").slice(0, 32);
 
