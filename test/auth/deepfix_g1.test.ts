@@ -111,6 +111,14 @@ describe("G1-D3 / G1-B6: why the app was signed out, and the retry window", () =
 });
 
 describe("G1-B2: terms and privacy per country (SE and FR), sv/fr/en, from the admin, readable before sign-in", () => {
+  it("v0.18.193 (owner 2026-12-01): the privacy policy says the bug log keeps anonymous technical logs up to 30 days", async () => {
+    const sentence = { sv: "Vi sparar anonyma tekniska loggar i upp till 30 dagar för att hitta och rätta fel.", fr: "Nous conservons des journaux techniques anonymes pendant 30 jours au maximum pour trouver et corriger les bugs.", en: "We save anonymous technical logs for up to 30 days to find and fix bugs." } as const;
+    for (const country of ["SE", "FR"]) {
+      const body = (await app.inject({ method: "GET", url: `/api/v1/legal/${country}` })).json();
+      for (const lang of ["sv", "fr", "en"] as const) expect(body.privacy.text[lang]).toContain(sentence[lang]);
+    }
+  });
+
   it("GET /legal/{country} needs no token and is on the before-sign-in list", async () => {
     expect(AUTH.beforeSignIn.allowed).toContain("GET /legal/{country}");
     for (const country of ["SE", "FR"]) {

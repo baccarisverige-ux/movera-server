@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.192",
+  "version": "0.18.193",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -6519,9 +6519,9 @@
             "en": "Privacy policy"
           },
           "text": {
-            "sv": "Utkast – granskas av jurist före lansering.\n\n1. Vilka uppgifter. Mobilnummer, namn, e-post, språk, position under bokning och resa, resor, betalningar, betyg och meddelanden till support. För förare även dokument och fordon.\n\n2. Varför. För att förmedla och genomföra resor, ta betalt, hålla tjänsten säker och följa lagen (bl.a. taxilagens krav på uppgifter om resor).\n\n3. Delning. Föraren ser ditt förnamn, upphämtning och mål. Du ser förarens förnamn, godkända profilbild, bil och registreringsnummer. Inga telefonnummer visas.\n\n4. Chatt. Meddelanden mellan resenärer och förare sparas inte i apparna. Movera sparar dem i 90 dagar för support och säkerhet.\n\n5. Lagring. Uppgifterna lagras inom EU och raderas när de inte längre behövs eller lagen inte kräver dem.\n\n6. Dina rättigheter. Du kan begära utdrag, rättelse eller radering och invända mot behandling. Du kan klaga hos Integritetsskyddsmyndigheten (IMY).\n\nMovera drivs av {companyName}.\n\nOrganisationsnummer: {orgNumber}.\n\nAdress: {address}.\n\nE-post: {supportEmail}.\n\nTelefon: {supportPhone}.",
-            "fr": "Projet – à relire par un avocat avant le lancement.\n\n1. Données. Numéro de mobile, nom, e-mail, langue, position pendant la réservation et la course, courses, paiements, notes et messages au support. Pour les chauffeurs aussi documents et véhicule.\n\n2. Pourquoi. Mettre en relation et réaliser les courses, encaisser, garder le service sûr et respecter la loi (dont la loi suédoise sur le taxi).\n\n3. Partage. Le chauffeur voit votre prénom, le départ et la destination. Vous voyez le prénom du chauffeur, sa photo approuvée, sa voiture et sa plaque. Aucun numéro de téléphone n’est affiché.\n\n4. Messages. Les messages entre passager et chauffeur ne sont pas conservés dans les applications. Movera les garde 90 jours pour le support et la sécurité.\n\n5. Conservation. Les données sont stockées dans l’UE et supprimées quand elles ne sont plus nécessaires ou exigées par la loi.\n\n6. Vos droits. Accès, rectification, effacement et opposition. Vous pouvez saisir l’autorité suédoise IMY.\n\nMovera est exploité par {companyName}.\n\nNuméro d’immatriculation : {orgNumber}.\n\nAdresse : {address}.\n\nE-mail : {supportEmail}.\n\nTéléphone : {supportPhone}.",
-            "en": "Draft – to be reviewed by a lawyer before launch.\n\n1. What data. Mobile number, name, e-mail, language, location while booking and riding, rides, payments, ratings and messages to support. For drivers also documents and car.\n\n2. Why. To connect and carry out rides, take payment, keep the service safe and follow the law (including the Swedish Taxi Act's ride records).\n\n3. Sharing. The driver sees your first name, pickup and destination. You see the driver's first name, approved profile photo, car and plate. No phone numbers are shown.\n\n4. Chat. Messages between rider and driver are not kept in the apps. Movera keeps them 90 days for support and safety.\n\n5. Storage. Data is stored in the EU and deleted when no longer needed or required by law.\n\n6. Your rights. Access, correction, deletion and objection. You can complain to the Swedish Authority for Privacy Protection (IMY).\n\nMovera is run by {companyName}.\n\nCompany number: {orgNumber}.\n\nAddress: {address}.\n\nE-mail: {supportEmail}.\n\nPhone: {supportPhone}."
+            "sv": "Utkast – granskas av jurist före lansering.\n\n1. Vilka uppgifter. Mobilnummer, namn, e-post, språk, position under bokning och resa, resor, betalningar, betyg och meddelanden till support. För förare även dokument och fordon.\n\n2. Varför. För att förmedla och genomföra resor, ta betalt, hålla tjänsten säker och följa lagen (bl.a. taxilagens krav på uppgifter om resor).\n\n3. Delning. Föraren ser ditt förnamn, upphämtning och mål. Du ser förarens förnamn, godkända profilbild, bil och registreringsnummer. Inga telefonnummer visas.\n\n4. Chatt. Meddelanden mellan resenärer och förare sparas inte i apparna. Movera sparar dem i 90 dagar för support och säkerhet.\n\n5. Lagring. Uppgifterna lagras inom EU och raderas när de inte längre behövs eller lagen inte kräver dem. Vi sparar anonyma tekniska loggar i upp till 30 dagar för att hitta och rätta fel.\n\n6. Dina rättigheter. Du kan begära utdrag, rättelse eller radering och invända mot behandling. Du kan klaga hos Integritetsskyddsmyndigheten (IMY).\n\nMovera drivs av {companyName}.\n\nOrganisationsnummer: {orgNumber}.\n\nAdress: {address}.\n\nE-post: {supportEmail}.\n\nTelefon: {supportPhone}.",
+            "fr": "Projet – à relire par un avocat avant le lancement.\n\n1. Données. Numéro de mobile, nom, e-mail, langue, position pendant la réservation et la course, courses, paiements, notes et messages au support. Pour les chauffeurs aussi documents et véhicule.\n\n2. Pourquoi. Mettre en relation et réaliser les courses, encaisser, garder le service sûr et respecter la loi (dont la loi suédoise sur le taxi).\n\n3. Partage. Le chauffeur voit votre prénom, le départ et la destination. Vous voyez le prénom du chauffeur, sa photo approuvée, sa voiture et sa plaque. Aucun numéro de téléphone n’est affiché.\n\n4. Messages. Les messages entre passager et chauffeur ne sont pas conservés dans les applications. Movera les garde 90 jours pour le support et la sécurité.\n\n5. Conservation. Les données sont stockées dans l’UE et supprimées quand elles ne sont plus nécessaires ou exigées par la loi. Nous conservons des journaux techniques anonymes pendant 30 jours au maximum pour trouver et corriger les bugs.\n\n6. Vos droits. Accès, rectification, effacement et opposition. Vous pouvez saisir l’autorité suédoise IMY.\n\nMovera est exploité par {companyName}.\n\nNuméro d’immatriculation : {orgNumber}.\n\nAdresse : {address}.\n\nE-mail : {supportEmail}.\n\nTéléphone : {supportPhone}.",
+            "en": "Draft – to be reviewed by a lawyer before launch.\n\n1. What data. Mobile number, name, e-mail, language, location while booking and riding, rides, payments, ratings and messages to support. For drivers also documents and car.\n\n2. Why. To connect and carry out rides, take payment, keep the service safe and follow the law (including the Swedish Taxi Act's ride records).\n\n3. Sharing. The driver sees your first name, pickup and destination. You see the driver's first name, approved profile photo, car and plate. No phone numbers are shown.\n\n4. Chat. Messages between rider and driver are not kept in the apps. Movera keeps them 90 days for support and safety.\n\n5. Storage. Data is stored in the EU and deleted when no longer needed or required by law. We save anonymous technical logs for up to 30 days to find and fix bugs.\n\n6. Your rights. Access, correction, deletion and objection. You can complain to the Swedish Authority for Privacy Protection (IMY).\n\nMovera is run by {companyName}.\n\nCompany number: {orgNumber}.\n\nAddress: {address}.\n\nE-mail: {supportEmail}.\n\nPhone: {supportPhone}."
           }
         }
       },
@@ -6545,9 +6545,9 @@
             "en": "Privacy policy"
           },
           "text": {
-            "sv": "Utkast – granskas av jurist före lansering.\n\n1. Vilka uppgifter. Mobilnummer, namn, e-post, språk, position under bokning och resa, resor, betalningar, betyg och meddelanden till support. För förare även dokument och fordon.\n\n2. Varför. För att förmedla och genomföra resor, ta betalt, hålla tjänsten säker och följa fransk lag.\n\n3. Delning. Föraren ser ditt förnamn, upphämtning och mål. Du ser förarens förnamn, godkända profilbild, bil och registreringsnummer. Inga telefonnummer visas.\n\n4. Chatt. Meddelanden mellan resenärer och förare sparas inte i apparna. Movera sparar dem i 90 dagar för support och säkerhet.\n\n5. Lagring. Uppgifterna lagras inom EU och raderas när de inte längre behövs eller lagen inte kräver dem.\n\n6. Dina rättigheter. Du kan begära utdrag, rättelse eller radering och invända mot behandling. Du kan klaga hos CNIL.\n\nMovera drivs av {companyName}.\n\nOrganisationsnummer: {orgNumber}.\n\nAdress: {address}.\n\nE-post: {supportEmail}.\n\nTelefon: {supportPhone}.",
-            "fr": "Projet – à relire par un avocat avant le lancement.\n\n1. Données. Numéro de mobile, nom, e-mail, langue, position pendant la réservation et la course, courses, paiements, notes et messages au support. Pour les chauffeurs aussi documents et véhicule.\n\n2. Pourquoi. Mettre en relation et réaliser les courses, encaisser, garder le service sûr et respecter la loi française.\n\n3. Partage. Le chauffeur voit votre prénom, le départ et la destination. Vous voyez le prénom du chauffeur, sa photo approuvée, sa voiture et sa plaque. Aucun numéro de téléphone n’est affiché.\n\n4. Messages. Les messages entre passager et chauffeur ne sont pas conservés dans les applications. Movera les garde 90 jours pour le support et la sécurité.\n\n5. Conservation. Les données sont stockées dans l’UE et supprimées quand elles ne sont plus nécessaires ou exigées par la loi.\n\n6. Vos droits. Accès, rectification, effacement, opposition et portabilité. Vous pouvez saisir la CNIL.\n\nMovera est exploité par {companyName}.\n\nNuméro d’immatriculation : {orgNumber}.\n\nAdresse : {address}.\n\nE-mail : {supportEmail}.\n\nTéléphone : {supportPhone}.",
-            "en": "Draft – to be reviewed by a lawyer before launch.\n\n1. What data. Mobile number, name, e-mail, language, location while booking and riding, rides, payments, ratings and messages to support. For drivers also documents and car.\n\n2. Why. To connect and carry out rides, take payment, keep the service safe and follow French law.\n\n3. Sharing. The driver sees your first name, pickup and destination. You see the driver's first name, approved profile photo, car and plate. No phone numbers are shown.\n\n4. Chat. Messages between rider and driver are not kept in the apps. Movera keeps them 90 days for support and safety.\n\n5. Storage. Data is stored in the EU and deleted when no longer needed or required by law.\n\n6. Your rights. Access, correction, deletion, objection and portability. You can complain to the CNIL.\n\nMovera is run by {companyName}.\n\nCompany number: {orgNumber}.\n\nAddress: {address}.\n\nE-mail: {supportEmail}.\n\nPhone: {supportPhone}."
+            "sv": "Utkast – granskas av jurist före lansering.\n\n1. Vilka uppgifter. Mobilnummer, namn, e-post, språk, position under bokning och resa, resor, betalningar, betyg och meddelanden till support. För förare även dokument och fordon.\n\n2. Varför. För att förmedla och genomföra resor, ta betalt, hålla tjänsten säker och följa fransk lag.\n\n3. Delning. Föraren ser ditt förnamn, upphämtning och mål. Du ser förarens förnamn, godkända profilbild, bil och registreringsnummer. Inga telefonnummer visas.\n\n4. Chatt. Meddelanden mellan resenärer och förare sparas inte i apparna. Movera sparar dem i 90 dagar för support och säkerhet.\n\n5. Lagring. Uppgifterna lagras inom EU och raderas när de inte längre behövs eller lagen inte kräver dem. Vi sparar anonyma tekniska loggar i upp till 30 dagar för att hitta och rätta fel.\n\n6. Dina rättigheter. Du kan begära utdrag, rättelse eller radering och invända mot behandling. Du kan klaga hos CNIL.\n\nMovera drivs av {companyName}.\n\nOrganisationsnummer: {orgNumber}.\n\nAdress: {address}.\n\nE-post: {supportEmail}.\n\nTelefon: {supportPhone}.",
+            "fr": "Projet – à relire par un avocat avant le lancement.\n\n1. Données. Numéro de mobile, nom, e-mail, langue, position pendant la réservation et la course, courses, paiements, notes et messages au support. Pour les chauffeurs aussi documents et véhicule.\n\n2. Pourquoi. Mettre en relation et réaliser les courses, encaisser, garder le service sûr et respecter la loi française.\n\n3. Partage. Le chauffeur voit votre prénom, le départ et la destination. Vous voyez le prénom du chauffeur, sa photo approuvée, sa voiture et sa plaque. Aucun numéro de téléphone n’est affiché.\n\n4. Messages. Les messages entre passager et chauffeur ne sont pas conservés dans les applications. Movera les garde 90 jours pour le support et la sécurité.\n\n5. Conservation. Les données sont stockées dans l’UE et supprimées quand elles ne sont plus nécessaires ou exigées par la loi. Nous conservons des journaux techniques anonymes pendant 30 jours au maximum pour trouver et corriger les bugs.\n\n6. Vos droits. Accès, rectification, effacement, opposition et portabilité. Vous pouvez saisir la CNIL.\n\nMovera est exploité par {companyName}.\n\nNuméro d’immatriculation : {orgNumber}.\n\nAdresse : {address}.\n\nE-mail : {supportEmail}.\n\nTéléphone : {supportPhone}.",
+            "en": "Draft – to be reviewed by a lawyer before launch.\n\n1. What data. Mobile number, name, e-mail, language, location while booking and riding, rides, payments, ratings and messages to support. For drivers also documents and car.\n\n2. Why. To connect and carry out rides, take payment, keep the service safe and follow French law.\n\n3. Sharing. The driver sees your first name, pickup and destination. You see the driver's first name, approved profile photo, car and plate. No phone numbers are shown.\n\n4. Chat. Messages between rider and driver are not kept in the apps. Movera keeps them 90 days for support and safety.\n\n5. Storage. Data is stored in the EU and deleted when no longer needed or required by law. We save anonymous technical logs for up to 30 days to find and fix bugs.\n\n6. Your rights. Access, correction, deletion, objection and portability. You can complain to the CNIL.\n\nMovera is run by {companyName}.\n\nCompany number: {orgNumber}.\n\nAddress: {address}.\n\nE-mail: {supportEmail}.\n\nPhone: {supportPhone}."
           }
         }
       }
@@ -12824,5 +12824,155 @@
     "server": "PUT/publish of rider_app_config checks searchingSheet (400 invalid_document with the field). GET /rider/config ALWAYS serves searchingSheet complete: the stored values, every missing or bad value replaced by its default, the four cards present (stored order first, then the missing ones).",
     "admin": "Admin: Dispatch, per zone (and the country standard), card \"Searching sheet cards\": auto-advance seconds (0 = off), game on/off, popup image (upload or URL, Remove = built-in); per card: on/off, move up/down (order), title / text / button for sv, fr and en, image (upload or URL, Remove = built-in).",
     "driver": "Driver app: not affected (contract copy sync only)."
+  },
+  "diagnosticTrace": {
+    "since": "0.18.193",
+    "note": "v0.18.193 (job 0.18.187, diagnostic trace, the bug log; renumbered 2026-12-01 because v0.18.186 to v0.18.192 merged first; owner 2026-11-29 \"Could u add log in different area all kind to find bugs? Also for all ride lifecycle both app and all screens and functionalities\", \"I want bug log for each functionality of both apps\", a trace_summary log line and a global admin on/off switch; first trigger the driver radar_on sound on reopen with no tap (Rules audits/radar-audit-2026-11-29.md); Rules plan/PLAN-0.18.187-diagnostic-trace.md, plan/NUMBERS.md; Rule 0; X-Api-Version stays `0.5`; additive, optional; server migration 0150; openapi part 2080; follows v0.18.192): both apps keep a **ring buffer of the last 300 safe events** (app lifecycle, screens, actions, online and radar state with its source, sound play requests and player state, pushes, realtime events, the full ride lifecycle, network calls as method + route template + status + ms, permissions and connectivity) and send it as kind `trace` through the crash outbox to **`POST /telemetry/traces`** on a crash or error, on a suspicious event (the radar_on sound within 5 s of resume with no tap) and, while the admin turned tracing on for that person, every N minutes and when the app goes to the background. Privacy: allow-listed names and short tokens only; no names, phones, e-mails, free text, coordinates or addresses; ids hashed. The server scrubs again, keeps traces at most 30 days (admin setting, can only lower) and writes one `trace_summary` log line per stored trace. Admin: Bug traces timeline viewer, a global on/off switch, a per-person switch with an expiry (default 24 h) and the retention setting. The admin panel logs its own crashes and errors the same way (app admin: window errors, unhandled rejections, a render error boundary, failed admin API actions, its screens and buttons; `contract.json#diagnosticTrace.admin_panel`). The apps show nothing new (`contract.json#diagnosticTrace`).",
+    "buffer": "Each app keeps the last bufferSize events in memory and in one small file (written at most every 2 s and on pause), so a trace survives an app kill. An event is {t, m, a, n, f}: t = RFC 3339 UTC time, m = monotonic milliseconds since the app process started (wall-clock jumps do not move it), a = area, n = event name, f = at most 8 safe fields. Nothing is shown in the apps.",
+    "bufferSize": 300,
+    "maxFieldsPerEvent": 8,
+    "areas": {
+      "app": [
+        "start",
+        "resumed",
+        "inactive",
+        "hidden",
+        "paused",
+        "detached",
+        "restored",
+        "killed_last_run"
+      ],
+      "screen": [
+        "shown",
+        "popped"
+      ],
+      "action": [
+        "tap"
+      ],
+      "online": [
+        "go_online_tap",
+        "going_online",
+        "online",
+        "go_offline_tap",
+        "offline",
+        "radar_on",
+        "radar_off",
+        "next_trips_on",
+        "next_trips_off"
+      ],
+      "sound": [
+        "play",
+        "loop",
+        "stop",
+        "prime",
+        "player_state"
+      ],
+      "push": [
+        "received",
+        "opened"
+      ],
+      "realtime": [
+        "event",
+        "connected",
+        "disconnected"
+      ],
+      "ride": [
+        "quote",
+        "book",
+        "search",
+        "offer_shown",
+        "accept",
+        "decline",
+        "arrived",
+        "pin",
+        "start",
+        "stop",
+        "end",
+        "pay_in_car",
+        "rating",
+        "cancel",
+        "upgrade",
+        "raise_price",
+        "no_show",
+        "scheduled",
+        "status"
+      ],
+      "net": [
+        "call",
+        "error"
+      ],
+      "perm": [
+        "permission",
+        "location",
+        "connectivity"
+      ],
+      "trace": [
+        "suspicious",
+        "sent"
+      ],
+      "error": [
+        "window_error",
+        "unhandled_rejection",
+        "render_error",
+        "api_error"
+      ]
+    },
+    "fields": "Allowed field keys (anything else is dropped): source (tap | server | restore | timer | push | realtime | system), route (screen or network route template), method, status, ms, file, caller, state, kind, sound, by, reasonCode, category, count, index, granted, on, type, tripId, offerId, result, code, sinceResumeMs, app. A value is a boolean, an integer, or a short token matching tokenPattern; anything else is dropped.",
+    "tokenPattern": "^[A-Za-z0-9_.:/-]{1,48}$",
+    "privacy": "No names, phone numbers, e-mails, free text (chat, notes, addresses typed), coordinates or addresses ever enter a trace. Locations are not traced at all (only location on/off and permission). Ids are hashed on the phone to h: + 8 hex characters (sha-256 of the id, first 8), so the same trip lines up inside one trace but cannot be looked up. Network calls keep the method, the route template (every id or number becomes :id, no query, no host), the status and the duration only, never bodies or headers. A value with an @, a phone number (8-15 digits) or a decimal coordinate is dropped. The server runs the same allow-list again before storing.",
+    "triggers": {
+      "error": "A crash or error report (any crashCatcher kind) also sends the trace (reason error).",
+      "suspicious": "A suspicious event sends the trace at once (reason suspicious). Defined now: sound radar_on played within suspiciousResumeMs of app resumed with no online go_online_tap in that window (the driver bug of 2026-11-29).",
+      "switch": "While the admin switch is on for this person: every everyMinutes and when the app goes to the background (reason switch)."
+    },
+    "suspiciousResumeMs": 5000,
+    "limits": "At most 1 trace per 60 s and 20 per hour per app install (a suspicious or error trace may skip the 60 s wait once); a trace body is at most maxBodyBytes (the oldest events are dropped to fit). The server stores at most 30 traces per person per hour; over it 202 and nothing stored.",
+    "maxBodyBytes": 49152,
+    "send": "POST /telemetry/traces (body TelemetryTrace) through the crash outbox (contract.json#crashCatcher.outbox): kept in the outbox file until the server answers 2xx or 4xx, sent again later and at the next launch. Only stored with a rider, driver or admin token (v0.18.193 addition: app admin); without one 202 and nothing stored. 202 with an empty body.",
+    "switchRead": "GET /telemetry/trace-switch (rider, driver or admin token) answers TraceSwitch {enabled, on, until, everyMinutes}. The apps read it at start, on resume and every 30 min. enabled false (the global switch) = the app sends no trace at all and keeps recording only in memory; on = the per-person switch is on until until.",
+    "privacyPolicy": "Owner 2026-12-01 (retention 30 days max OK; add one sentence): legal.defaults.*.privacy.text paragraph 5 (Storage) ends with: sv Vi sparar anonyma tekniska loggar i upp till 30 dagar för att hitta och rätta fel. / fr Nous conservons des journaux techniques anonymes pendant 30 jours au maximum pour trouver et corriger les bugs. / en We save anonymous technical logs for up to 30 days to find and fix bugs. The apps show it where they show the privacy policy (GET /legal/{country}); a version the admin already published is changed in Admin › Content › Legal.",
+    "server": "Table app_traces (migration 0150): id, app, actor, subject id, reason, app version, platform, event count, the scrubbed events, received at. trace_switches (actor, subject id, until, set by). trace_settings (one row): enabled (the master switch, default true), apps { driver, rider, admin } (one switch per app, default true), keepDays (1-30, default 30), everyMinutes (1-60, default 10), defaultHours (1-168, default 24). The housekeeping job cleanup_app_traces deletes traces older than keepDays and switches past until. One structured log line per stored trace: {msg: trace_summary, app, person (h: + 8 hex of actor:subjectId), trigger (the reason), top (the first error or suspicious event as area.name, else the last event), count}; no PII.",
+    "admin": "Admin › Crashes & errors › Bug traces (area c76; any signed-in admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings keepDays, everyMinutes, defaultHours. GET /admin/traces, GET /admin/traces/{traceId}, GET/PUT /admin/traces/settings, GET/PUT/DELETE /admin/traces/switches/{actor}/{subjectId} (changes audited).",
+    "texts": {
+      "adminTraces": {
+        "sv": "Felspår",
+        "fr": "Traces de bugs",
+        "en": "Bug traces"
+      },
+      "adminTraceGlobal": {
+        "sv": "Felspår på",
+        "fr": "Traces de bugs activées",
+        "en": "Bug traces on"
+      },
+      "adminTracePerson": {
+        "sv": "Spåra den här personen",
+        "fr": "Tracer cette personne",
+        "en": "Trace this person"
+      },
+      "adminTraceUntil": {
+        "sv": "På till {time}",
+        "fr": "Activé jusqu’à {time}",
+        "en": "On until {time}"
+      },
+      "adminTraceKeepDays": {
+        "sv": "Spara spår (dagar)",
+        "fr": "Conserver les traces (jours)",
+        "en": "Keep traces (days)"
+      },
+      "adminTraceEvery": {
+        "sv": "Skicka var N:e minut",
+        "fr": "Envoyer toutes les N minutes",
+        "en": "Send every N minutes"
+      },
+      "adminTraceHours": {
+        "sv": "Påslagen i (timmar)",
+        "fr": "Activée pendant (heures)",
+        "en": "On for (hours)"
+      }
+    },
+    "driver": "Driver app: TraceLog ring buffer + scrubber; the radar_on detector; sound, online/radar (source tap | server | restore | timer), offers, trip steps, pushes, the driver stream, network, lifecycle, routes and permissions traced. No visible change.",
+    "rider": "Rider app: the same TraceLog + scrubber; quote, book, search, driver assigned, arrived, PIN, start, stops, end, pay in car, rating, cancel (by, reason code), upgrade, raise price, no-show, scheduled rides, pushes, realtime, network, lifecycle, routes and permissions traced. No visible change.",
+    "admin_panel": "Owner 2026-11-29 (addition): the admin panel logs its own crashes and errors the same way, app = admin. The panel keeps the same 300-event trace (screens as route templates, actions as the data-command id of the button, network calls as method + route template + status + ms, never a body) and adds the area error: window_error (window.onerror), unhandled_rejection (unhandledrejection), render_error (a React error boundary; the panel shows a short 'Something went wrong' with Reload), api_error (a failed admin API action: route template and status). Only the error's type name goes in the trace (never its message or stack, which can hold names or e-mails). It is sent as kind trace, reason error, to POST /telemetry/traces with the admin's token, kept in the browser's storage until sent; the trace switch (GET /telemetry/trace-switch) and the per-person switch work per admin user (actor admin). The traces show in Crashes & errors › Bug traces (app Admin) and in the trace_summary line; the global switch covers them too.",
+    "separation": "Owner 2026-11-29 \"add log for admin itself! Make it clear separation for each app and admin panel\": Crashes & errors has three top-level tabs, Rider app | Driver app | Admin panel. Each tab has its own crash list (GET /admin/errors?app=), its own bug traces that are not crashes (GET /admin/traces?app=&other=true: suspicious events, admin switch traces and, for the admin panel, its errors), its own counts and its own switch (trace_settings apps.driver / apps.rider / apps.admin, default on) under the master switch enabled. Each crash group row opens the bug-log timeline of the events before it (GET /admin/traces?errorId=: an error trace is linked to the crash group the same device reported within 2 minutes). The trace_summary line carries app = rider, driver or admin."
   }
 }

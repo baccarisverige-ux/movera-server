@@ -1,11 +1,11 @@
-# Movera API v0.18.192 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.193 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.192
+  version: 0.18.193
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.192 in this folder; this file must agree with them.
+    v0.18.193 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.192
+  version: 0.18.193
   source: contract.json
 paths:
   /auth/otp/request:
@@ -22583,6 +22583,525 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /telemetry/traces:
+    post:
+      operationId: postTelemetryTrace
+      summary: App diagnostic trace (bug log)
+      description: 'v0.18.193 (contract.json#diagnosticTrace): POST /telemetry/traces (body TelemetryTrace) through the crash
+        outbox (contract.json#crashCatcher.outbox): kept in the outbox file until the server answers 2xx or 4xx, sent again
+        later and at the next launch. Only stored with a rider, driver or admin token (v0.18.193 addition: app admin); without
+        one 202 and nothing stored. 202 with an empty body. At most 1 trace per 60 s and 20 per hour per app install (a suspicious
+        or error trace may skip the 60 s wait once); a trace body is at most maxBodyBytes (the oldest events are dropped to
+        fit). The server stores at most 30 traces per person per hour; over it 202 and nothing stored. No names, phone numbers,
+        e-mails, free text (chat, notes, addresses typed), coordinates or addresses ever enter a trace. Locations are not
+        traced at all (only location on/off and permission). Ids are hashed on the phone to h: + 8 hex characters (sha-256
+        of the id, first 8), so the same trip lines up inside one trace but cannot be looked up. Network calls keep the method,
+        the route template (every id or number becomes :id, no query, no host), the status and the duration only, never bodies
+        or headers. A value with an @, a phone number (8-15 digits) or a decimal coordinate is dropped. The server runs the
+        same allow-list again before storing. Owner 2026-11-29 (addition): the admin panel logs its own crashes and errors
+        the same way, app = admin. The panel keeps the same 300-event trace (screens as route templates, actions as the data-command
+        id of the button, network calls as method + route template + status + ms, never a body) and adds the area error: window_error
+        (window.onerror), unhandled_rejection (unhandledrejection), render_error (a React error boundary; the panel shows
+        a short ''Something went wrong'' with Reload), api_error (a failed admin API action: route template and status). Only
+        the error''s type name goes in the trace (never its message or stack, which can hold names or e-mails). It is sent
+        as kind trace, reason error, to POST /telemetry/traces with the admin''s token, kept in the browser''s storage until
+        sent; the trace switch (GET /telemetry/trace-switch) and the per-person switch work per admin user (actor admin).
+        The traces show in Crashes & errors › Bug traces (app Admin) and in the trace_summary line; the global switch covers
+        them too.'
+      tags:
+      - Telemetry
+      x-actor:
+      - rider
+      - driver
+      - admin
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TelemetryTrace'
+      responses:
+        '202':
+          description: Accepted (empty body)
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      security:
+      - {}
+      - bearerAuth: []
+  /telemetry/trace-switch:
+    get:
+      operationId: getTraceSwitch
+      summary: Is the bug log on for me
+      description: 'v0.18.193 (contract.json#diagnosticTrace): GET /telemetry/trace-switch (rider, driver or admin token)
+        answers TraceSwitch {enabled, on, until, everyMinutes}. The apps read it at start, on resume and every 30 min. enabled
+        false (the global switch) = the app sends no trace at all and keeps recording only in memory; on = the per-person
+        switch is on until until.'
+      tags:
+      - Telemetry
+      x-actor:
+      - rider
+      - driver
+      - admin
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TraceSwitch'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/traces:
+    get:
+      operationId: adminListTraces
+      summary: Bug traces, newest first
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+        admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
+        app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
+        switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
+        keepDays, everyMinutes, defaultHours. GET /admin/traces, GET /admin/traces/{traceId}, GET/PUT /admin/traces/settings,
+        GET/PUT/DELETE /admin/traces/switches/{actor}/{subjectId} (changes audited). Owner 2026-11-29 "add log for admin itself!
+        Make it clear separation for each app and admin panel": Crashes & errors has three top-level tabs, Rider app | Driver
+        app | Admin panel. Each tab has its own crash list (GET /admin/errors?app=), its own bug traces that are not crashes
+        (GET /admin/traces?app=&other=true: suspicious events, admin switch traces and, for the admin panel, its errors),
+        its own counts and its own switch (trace_settings apps.driver / apps.rider / apps.admin, default on) under the master
+        switch enabled. Each crash group row opens the bug-log timeline of the events before it (GET /admin/traces?errorId=:
+        an error trace is linked to the crash group the same device reported within 2 minutes). The trace_summary line carries
+        app = rider, driver or admin.'
+      tags:
+      - Admin · System
+      x-actor:
+      - admin
+      parameters:
+      - name: app
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - driver
+          - rider
+          - admin
+      - name: reason
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - error
+          - suspicious
+          - switch
+      - name: subjectId
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Id'
+      - name: errorId
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Id'
+      - name: other
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - 'true'
+          - 'false'
+          description: true = only traces that are not app crashes.
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 512
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTracePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/traces/{traceId}:
+    get:
+      operationId: adminGetTrace
+      summary: One bug trace with its events
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+        admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
+        app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
+        switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
+        keepDays, everyMinutes, defaultHours. GET /admin/traces, GET /admin/traces/{traceId}, GET/PUT /admin/traces/settings,
+        GET/PUT/DELETE /admin/traces/switches/{actor}/{subjectId} (changes audited).'
+      tags:
+      - Admin · System
+      x-actor:
+      - admin
+      parameters:
+      - name: traceId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTrace'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/traces/settings:
+    get:
+      operationId: adminGetTraceSettings
+      summary: Bug trace settings
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Table app_traces (migration 0150): id, app, actor, subject
+        id, reason, app version, platform, event count, the scrubbed events, received at. trace_switches (actor, subject id,
+        until, set by). trace_settings (one row): enabled (the master switch, default true), apps { driver, rider, admin }
+        (one switch per app, default true), keepDays (1-30, default 30), everyMinutes (1-60, default 10), defaultHours (1-168,
+        default 24). The housekeeping job cleanup_app_traces deletes traces older than keepDays and switches past until. One
+        structured log line per stored trace: {msg: trace_summary, app, person (h: + 8 hex of actor:subjectId), trigger (the
+        reason), top (the first error or suspicious event as area.name, else the last event), count}; no PII.'
+      tags:
+      - Admin · System
+      x-actor:
+      - admin
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTraceSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: adminPutTraceSettings
+      summary: Change the bug trace settings (global switch, keep days, every minutes, default hours)
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Table app_traces (migration 0150): id, app, actor, subject
+        id, reason, app version, platform, event count, the scrubbed events, received at. trace_switches (actor, subject id,
+        until, set by). trace_settings (one row): enabled (the master switch, default true), apps { driver, rider, admin }
+        (one switch per app, default true), keepDays (1-30, default 30), everyMinutes (1-60, default 10), defaultHours (1-168,
+        default 24). The housekeeping job cleanup_app_traces deletes traces older than keepDays and switches past until. One
+        structured log line per stored trace: {msg: trace_summary, app, person (h: + 8 hex of actor:subjectId), trigger (the
+        reason), top (the first error or suspicious event as area.name, else the last event), count}; no PII.'
+      tags:
+      - Admin · System
+      x-actor:
+      - admin
+      x-permission: settings.publish
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminTraceSettingsCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTraceSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/traces/switches/{actor}/{subjectId}:
+    get:
+      operationId: adminGetTraceSwitch
+      summary: Is tracing on for this person
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+        admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
+        app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
+        switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
+        keepDays, everyMinutes, defaultHours. GET /admin/traces, GET /admin/traces/{traceId}, GET/PUT /admin/traces/settings,
+        GET/PUT/DELETE /admin/traces/switches/{actor}/{subjectId} (changes audited).'
+      tags:
+      - Admin · System
+      x-actor:
+      - admin
+      parameters:
+      - name: actor
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - driver
+          - rider
+          - admin
+      - name: subjectId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTracePersonSwitch'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: adminPutTraceSwitch
+      summary: Turn tracing on for this person for some hours
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+        admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
+        app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
+        switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
+        keepDays, everyMinutes, defaultHours. GET /admin/traces, GET /admin/traces/{traceId}, GET/PUT /admin/traces/settings,
+        GET/PUT/DELETE /admin/traces/switches/{actor}/{subjectId} (changes audited).'
+      tags:
+      - Admin · System
+      x-actor:
+      - admin
+      x-permission: settings.publish
+      parameters:
+      - name: actor
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - driver
+          - rider
+          - admin
+      - name: subjectId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminTracePersonSwitchCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTracePersonSwitch'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    delete:
+      operationId: adminDeleteTraceSwitch
+      summary: Turn tracing off for this person
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+        admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
+        app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
+        switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
+        keepDays, everyMinutes, defaultHours. GET /admin/traces, GET /admin/traces/{traceId}, GET/PUT /admin/traces/settings,
+        GET/PUT/DELETE /admin/traces/switches/{actor}/{subjectId} (changes audited).'
+      tags:
+      - Admin · System
+      x-actor:
+      - admin
+      x-permission: settings.publish
+      parameters:
+      - name: actor
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - driver
+          - rider
+          - admin
+      - name: subjectId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTracePersonSwitch'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -46000,4 +46519,357 @@ components:
           items:
             $ref: '#/components/schemas/SearchingSheetCard'
           maxItems: 4
+      additionalProperties: false
+    TraceEvent:
+      type: object
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Each app keeps the last bufferSize events in memory and in
+        one small file (written at most every 2 s and on pause), so a trace survives an app kill. An event is {t, m, a, n,
+        f}: t = RFC 3339 UTC time, m = monotonic milliseconds since the app process started (wall-clock jumps do not move
+        it), a = area, n = event name, f = at most 8 safe fields. Nothing is shown in the apps. No names, phone numbers, e-mails,
+        free text (chat, notes, addresses typed), coordinates or addresses ever enter a trace. Locations are not traced at
+        all (only location on/off and permission). Ids are hashed on the phone to h: + 8 hex characters (sha-256 of the id,
+        first 8), so the same trip lines up inside one trace but cannot be looked up. Network calls keep the method, the route
+        template (every id or number becomes :id, no query, no host), the status and the duration only, never bodies or headers.
+        A value with an @, a phone number (8-15 digits) or a decimal coordinate is dropped. The server runs the same allow-list
+        again before storing.'
+      required:
+      - t
+      - m
+      - a
+      - n
+      properties:
+        t:
+          $ref: '#/components/schemas/Timestamp'
+        m:
+          type: integer
+          minimum: 0
+          description: Monotonic ms since the app process started.
+        a:
+          type: string
+          enum:
+          - app
+          - screen
+          - action
+          - online
+          - sound
+          - push
+          - realtime
+          - ride
+          - net
+          - perm
+          - trace
+          - error
+        n:
+          type: string
+          pattern: ^[a-z][a-z0-9_]{0,39}$
+        f:
+          type: object
+          maxProperties: 8
+          additionalProperties:
+            oneOf:
+            - type: string
+              pattern: ^[A-Za-z0-9_.:/-]{1,48}$
+            - type: integer
+            - type: boolean
+          description: 'Allowed field keys (anything else is dropped): source (tap | server | restore | timer | push | realtime
+            | system), route (screen or network route template), method, status, ms, file, caller, state, kind, sound, by,
+            reasonCode, category, count, index, granted, on, type, tripId, offerId, result, code, sinceResumeMs, app. A value
+            is a boolean, an integer, or a short token matching tokenPattern; anything else is dropped.'
+      additionalProperties: false
+    TelemetryTrace:
+      type: object
+      description: 'v0.18.193 (contract.json#diagnosticTrace): POST /telemetry/traces (body TelemetryTrace) through the crash
+        outbox (contract.json#crashCatcher.outbox): kept in the outbox file until the server answers 2xx or 4xx, sent again
+        later and at the next launch. Only stored with a rider, driver or admin token (v0.18.193 addition: app admin); without
+        one 202 and nothing stored. 202 with an empty body. At most 1 trace per 60 s and 20 per hour per app install (a suspicious
+        or error trace may skip the 60 s wait once); a trace body is at most maxBodyBytes (the oldest events are dropped to
+        fit). The server stores at most 30 traces per person per hour; over it 202 and nothing stored.'
+      required:
+      - app
+      - reason
+      - events
+      properties:
+        app:
+          type: string
+          enum:
+          - driver
+          - rider
+          - admin
+        platform:
+          type: string
+          enum:
+          - android
+          - ios
+          - web
+        appVersion:
+          type: string
+          maxLength: 40
+        reason:
+          type: string
+          enum:
+          - error
+          - suspicious
+          - switch
+        detail:
+          type: string
+          pattern: ^[A-Za-z0-9_.:/-]{1,48}$
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/TraceEvent'
+          maxItems: 300
+      additionalProperties: false
+    TraceSwitch:
+      type: object
+      description: 'v0.18.193 (contract.json#diagnosticTrace): GET /telemetry/trace-switch (rider, driver or admin token)
+        answers TraceSwitch {enabled, on, until, everyMinutes}. The apps read it at start, on resume and every 30 min. enabled
+        false (the global switch) = the app sends no trace at all and keeps recording only in memory; on = the per-person
+        switch is on until until.'
+      required:
+      - enabled
+      - 'on'
+      - everyMinutes
+      properties:
+        enabled:
+          type: boolean
+          description: The global switch (Admin › Bug traces). false = no trace is sent.
+        'on':
+          type: boolean
+          description: The per-person switch is on now.
+        until:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+        everyMinutes:
+          type: integer
+          minimum: 1
+          maximum: 60
+      additionalProperties: false
+    AdminTraceSummary:
+      type: object
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+        admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
+        app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
+        switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
+        keepDays, everyMinutes, defaultHours. GET /admin/traces, GET /admin/traces/{traceId}, GET/PUT /admin/traces/settings,
+        GET/PUT/DELETE /admin/traces/switches/{actor}/{subjectId} (changes audited).'
+      required:
+      - traceId
+      - app
+      - actor
+      - subjectId
+      - person
+      - reason
+      - eventCount
+      - receivedAt
+      properties:
+        traceId:
+          $ref: '#/components/schemas/Id'
+        app:
+          type: string
+          enum:
+          - driver
+          - rider
+          - admin
+        actor:
+          type: string
+          enum:
+          - driver
+          - rider
+          - admin
+        subjectId:
+          $ref: '#/components/schemas/Id'
+        person:
+          type: string
+          description: 'h: + 8 hex (the trace_summary person id).'
+        reason:
+          type: string
+          enum:
+          - error
+          - suspicious
+          - switch
+        detail:
+          type: string
+        platform:
+          type: string
+        appVersion:
+          type: string
+        eventCount:
+          type: integer
+          minimum: 0
+        receivedAt:
+          $ref: '#/components/schemas/Timestamp'
+        errorId:
+          type: string
+          description: The crash group this error trace belongs to.
+      additionalProperties: false
+    AdminTracePage:
+      type: object
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+        admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
+        app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
+        switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
+        keepDays, everyMinutes, defaultHours. GET /admin/traces, GET /admin/traces/{traceId}, GET/PUT /admin/traces/settings,
+        GET/PUT/DELETE /admin/traces/switches/{actor}/{subjectId} (changes audited).'
+      required:
+      - items
+      - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminTraceSummary'
+        nextCursor:
+          oneOf:
+          - type: string
+          - type: 'null'
+      additionalProperties: false
+    AdminTrace:
+      type: object
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+        admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
+        app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
+        switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
+        keepDays, everyMinutes, defaultHours. GET /admin/traces, GET /admin/traces/{traceId}, GET/PUT /admin/traces/settings,
+        GET/PUT/DELETE /admin/traces/switches/{actor}/{subjectId} (changes audited).'
+      required:
+      - summary
+      - events
+      properties:
+        summary:
+          $ref: '#/components/schemas/AdminTraceSummary'
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/TraceEvent'
+      additionalProperties: false
+    AdminTraceSettings:
+      type: object
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Table app_traces (migration 0150): id, app, actor, subject
+        id, reason, app version, platform, event count, the scrubbed events, received at. trace_switches (actor, subject id,
+        until, set by). trace_settings (one row): enabled (the master switch, default true), apps { driver, rider, admin }
+        (one switch per app, default true), keepDays (1-30, default 30), everyMinutes (1-60, default 10), defaultHours (1-168,
+        default 24). The housekeeping job cleanup_app_traces deletes traces older than keepDays and switches past until. One
+        structured log line per stored trace: {msg: trace_summary, app, person (h: + 8 hex of actor:subjectId), trigger (the
+        reason), top (the first error or suspicious event as area.name, else the last event), count}; no PII. Owner 2026-11-29
+        "add log for admin itself! Make it clear separation for each app and admin panel": Crashes & errors has three top-level
+        tabs, Rider app | Driver app | Admin panel. Each tab has its own crash list (GET /admin/errors?app=), its own bug
+        traces that are not crashes (GET /admin/traces?app=&other=true: suspicious events, admin switch traces and, for the
+        admin panel, its errors), its own counts and its own switch (trace_settings apps.driver / apps.rider / apps.admin,
+        default on) under the master switch enabled. Each crash group row opens the bug-log timeline of the events before
+        it (GET /admin/traces?errorId=: an error trace is linked to the crash group the same device reported within 2 minutes).
+        The trace_summary line carries app = rider, driver or admin.'
+      required:
+      - enabled
+      - apps
+      - keepDays
+      - everyMinutes
+      - defaultHours
+      properties:
+        enabled:
+          type: boolean
+          description: The master switch.
+        apps:
+          type: object
+          description: One switch per app (default on).
+          properties:
+            driver:
+              type: boolean
+            rider:
+              type: boolean
+            admin:
+              type: boolean
+          additionalProperties: false
+        keepDays:
+          type: integer
+          minimum: 1
+          maximum: 30
+        everyMinutes:
+          type: integer
+          minimum: 1
+          maximum: 60
+        defaultHours:
+          type: integer
+          minimum: 1
+          maximum: 168
+      additionalProperties: false
+    AdminTraceSettingsCommand:
+      type: object
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Table app_traces (migration 0150): id, app, actor, subject
+        id, reason, app version, platform, event count, the scrubbed events, received at. trace_switches (actor, subject id,
+        until, set by). trace_settings (one row): enabled (the master switch, default true), apps { driver, rider, admin }
+        (one switch per app, default true), keepDays (1-30, default 30), everyMinutes (1-60, default 10), defaultHours (1-168,
+        default 24). The housekeeping job cleanup_app_traces deletes traces older than keepDays and switches past until. One
+        structured log line per stored trace: {msg: trace_summary, app, person (h: + 8 hex of actor:subjectId), trigger (the
+        reason), top (the first error or suspicious event as area.name, else the last event), count}; no PII.'
+      properties:
+        enabled:
+          type: boolean
+        apps:
+          type: object
+          description: One switch per app (default on).
+          properties:
+            driver:
+              type: boolean
+            rider:
+              type: boolean
+            admin:
+              type: boolean
+          additionalProperties: false
+        keepDays:
+          type: integer
+          minimum: 1
+          maximum: 30
+        everyMinutes:
+          type: integer
+          minimum: 1
+          maximum: 60
+        defaultHours:
+          type: integer
+          minimum: 1
+          maximum: 168
+      additionalProperties: false
+    AdminTracePersonSwitch:
+      type: object
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+        admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
+        app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
+        switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
+        keepDays, everyMinutes, defaultHours. GET /admin/traces, GET /admin/traces/{traceId}, GET/PUT /admin/traces/settings,
+        GET/PUT/DELETE /admin/traces/switches/{actor}/{subjectId} (changes audited).'
+      required:
+      - actor
+      - subjectId
+      - 'on'
+      - until
+      properties:
+        actor:
+          type: string
+          enum:
+          - driver
+          - rider
+          - admin
+        subjectId:
+          $ref: '#/components/schemas/Id'
+        'on':
+          type: boolean
+        until:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+      additionalProperties: false
+    AdminTracePersonSwitchCommand:
+      type: object
+      description: 'v0.18.193 (contract.json#diagnosticTrace): Admin › Crashes & errors › Bug traces (area c76; any signed-in
+        admin may read, settings.publish to change): the trace list (person short id, app, reason, events, time; filter by
+        app, reason and person), a timeline viewer per trace (time, +ms, area, event, fields; filter by area), the global
+        switch, the per-person switch on the driver and rider pages (on for defaultHours, or off; shows until) and the settings
+        keepDays, everyMinutes, defaultHours. GET /admin/traces, GET /admin/traces/{traceId}, GET/PUT /admin/traces/settings,
+        GET/PUT/DELETE /admin/traces/switches/{actor}/{subjectId} (changes audited).'
+      properties:
+        hours:
+          type: integer
+          minimum: 1
+          maximum: 168
+          description: Default trace_settings.defaultHours.
       additionalProperties: false

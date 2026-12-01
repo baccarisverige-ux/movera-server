@@ -1,0 +1,20 @@
+{
+  "note": "v0.18.193 (contract.json#diagnosticTrace): the scrubber cases every app and the server must pass. in = what the app recorded; out = what may be kept (null = the whole event is dropped).",
+  "cases": [
+    {"name": "safe event kept", "in": {"a": "online", "n": "radar_on", "f": {"source": "tap"}}, "out": {"a": "online", "n": "radar_on", "f": {"source": "tap"}}},
+    {"name": "unknown key dropped", "in": {"a": "action", "n": "tap", "f": {"route": "home", "riderName": "Anna"}}, "out": {"a": "action", "n": "tap", "f": {"route": "home"}}},
+    {"name": "e-mail value dropped", "in": {"a": "action", "n": "tap", "f": {"kind": "a@b.se"}}, "out": {"a": "action", "n": "tap", "f": {}}},
+    {"name": "phone value dropped", "in": {"a": "action", "n": "tap", "f": {"kind": "46701234567"}}, "out": {"a": "action", "n": "tap", "f": {}}},
+    {"name": "coordinate dropped", "in": {"a": "action", "n": "tap", "f": {"kind": "59.329323"}}, "out": {"a": "action", "n": "tap", "f": {}}},
+    {"name": "free text dropped", "in": {"a": "ride", "n": "cancel", "f": {"by": "rider", "reasonCode": "too long wait please"}}, "out": {"a": "ride", "n": "cancel", "f": {"by": "rider"}}},
+    {"name": "route template", "in": {"a": "net", "n": "call", "f": {"method": "POST", "route": "https://api.movera.app/api/v1/trips/trp_8f2c1a99/cancel?x=1", "status": 200, "ms": 140}}, "out": {"a": "net", "n": "call", "f": {"method": "POST", "route": "/api/v1/trips/:id/cancel", "status": 200, "ms": 140}}},
+    {"name": "unknown area dropped", "in": {"a": "gps", "n": "fix", "f": {}}, "out": null},
+    {"name": "trip id hashed", "in": {"a": "ride", "n": "accept", "f": {"tripId": "trp_8f2c1a"}}, "out": {"a": "ride", "n": "accept", "f": {"tripId": "h:HASH"}}}
+  ],
+  "suspicious": [
+    {"name": "radar_on 1.2 s after resume, no tap", "events": [{"a": "app", "n": "resumed", "m": 1000}, {"a": "sound", "n": "play", "m": 2200, "f": {"file": "radar_on_clean.mp3"}}], "suspicious": true},
+    {"name": "radar_on after a tap", "events": [{"a": "app", "n": "resumed", "m": 1000}, {"a": "online", "n": "go_online_tap", "m": 1500, "f": {"source": "tap"}}, {"a": "sound", "n": "play", "m": 2900, "f": {"file": "radar_on_clean.mp3"}}], "suspicious": false},
+    {"name": "radar_on 6 s after resume", "events": [{"a": "app", "n": "resumed", "m": 1000}, {"a": "sound", "n": "play", "m": 7001, "f": {"file": "radar_on_clean.mp3"}}], "suspicious": false},
+    {"name": "offer sound after resume", "events": [{"a": "app", "n": "resumed", "m": 1000}, {"a": "sound", "n": "loop", "m": 1200, "f": {"file": "radar_offer.mp3"}}], "suspicious": false}
+  ]
+}

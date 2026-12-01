@@ -49,6 +49,9 @@ export const SHARED_ROWS: Record<string, Row> = {
   "POST /telemetry/logs": { scope: "self" },
   "POST /telemetry/analytics": { scope: "self" },
   "POST /telemetry/crashes": { scope: "self" },
+  // v0.18.193 (contract.json#diagnosticTrace): the bug-log trace and the trace switch, for the signed-in rider or driver.
+  "POST /telemetry/traces": { scope: "self" },
+  "GET /telemetry/trace-switch": { scope: "self" },
   "GET /trips/:tripId/path": { scope: "trip" },
   "POST /account/terms/accept": { scope: "self" },
   "POST /account/legal/accept": { scope: "self" },
