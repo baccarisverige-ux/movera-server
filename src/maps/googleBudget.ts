@@ -45,7 +45,9 @@ export async function googleUse(ex: Executor, now: Date): Promise<GoogleUse> {
 /** May one more Google call of this kind go out today? (no count) */
 export function budgetAllows(budget: GoogleBudget, use: GoogleUse, ask: GoogleCallBudget): boolean {
   if (use.quotes + use.roadLines >= budget.dailyLimit) return false;
-  if (ask.kind === "quote") return true;
+  // Review round 3 (route-eta-2026-12-01): prices (quotes and the POST /routes previews) stay inside quotesPerDay, so
+  // they can never use the road-line share the first pickup route and the re-routes need.
+  if (ask.kind === "quote") return use.quotes < budget.quotesPerDay;
   const share = Math.max(0, budget.dailyLimit - budget.quotesPerDay);
   const cap = ask.stage === "pickup" ? share : Math.floor(share * REROUTE_SHARE);
   return use.roadLines < cap;

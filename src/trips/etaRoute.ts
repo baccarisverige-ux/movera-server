@@ -5,7 +5,7 @@ import { googleBudgetOpen, type GoogleCallBudget } from "../maps/googleBudget.js
 import type { TripRow } from "../db/tripLog.js";
 import { liveTrafficSettings, tripCallCap, type LiveTrafficSettings } from "../maps/liveTraffic.js";
 import { alongRoute, decodePolyline } from "../maps/polyline.js";
-import { EstimateRouter, type LatLng, type Router } from "../maps/routing.js";
+import { EstimateRouter, haversineKm, type LatLng, type Router } from "../maps/routing.js";
 
 /**
  * v0.18.163 (contract.json#liveTraffic.calls; owner 2026-11-25 "the cheapest method, about 2 Google calls per trip"):
@@ -28,6 +28,10 @@ export type EtaRoute = {
   offSince: string | null;
   /** Google calls this trip's ETA made (for the logs / the cost check). */
   calls: number;
+  /** Review round 3: the re-routes (Google calls after the first pickup route) this trip used; reroutesPerTrip caps it. */
+  reroutes?: number;
+  /** Review round 3: the straight distance from the car to the route's end when `best` was seen (wrong-way guard). */
+  bestStraight?: number;
   /** v0.18.171 (googleRoadLines.riderEvent): the hash of the route last sent to the rider as TripEta.legRoute. */
   sent?: string;
   /**
@@ -83,7 +87,10 @@ export async function storeCountedRoute(ex: Executor, trip: Pick<TripRow, "trip_
     .set({ eta_route: JSON.stringify(route) })
     .where("trip_id", "=", trip.trip_id)
     .where("driver_id", "=", driverId)
-    .where(sql<boolean>`eta_route IS NOT DISTINCT FROM ${trip.eta_route === null || trip.eta_route === undefined ? null : JSON.stringify(trip.eta_route)}::jsonb`)
+    // Review round 3: compare the ROUTE the answer was worked out from (target, polyline, taken at), not the whole
+    // object: the ETA tick rewrites its follow fields (best, offSince) every 30 s and must not make this write lose.
+    .where(sql<boolean>`(eta_route->>'at') IS NOT DISTINCT FROM ${asRoute(trip.eta_route)?.at ?? null}::text`)
+    .where(sql<boolean>`(eta_route->>'polyline') IS NOT DISTINCT FROM ${asRoute(trip.eta_route)?.polyline ?? null}::text`)
     .where(sql<boolean>`route_polyline IS NOT DISTINCT FROM ${trip.route_polyline ?? null}::text`)
     .executeTakeFirst();
   return Number(result.numUpdatedRows) === 1;
@@ -106,8 +113,14 @@ export function followRoute(route: EtaRoute, fix: LatLng, now: Date, s: Pick<Liv
   const { offMeters, remainingMeters } = alongRoute(points, fix);
   const speed = route.meters > 0 && route.seconds > 0 ? route.meters / route.seconds : 0;
   const remainingSeconds = speed > 0 ? remainingMeters / speed : 0;
-  const best = Math.min(route.best ?? remainingMeters, remainingMeters);
-  const away = remainingMeters - best > s.offRouteMeters;
+  const end = points.length > 0 ? points[points.length - 1]! : fix;
+  const straightNow = haversineKm(fix, end) * 1000;
+  const better = route.best === undefined || remainingMeters < route.best;
+  const best = better ? remainingMeters : route.best!;
+  const bestStraight = better ? straightNow : (route.bestStraight ?? straightNow);
+  // Review round 3: "away" needs the remaining distance along the line to grow AND the car to be farther from the end
+  // in a straight line too; a route that runs back alongside itself (snap jumps) is no wrong way.
+  const away = remainingMeters - best > s.offRouteMeters && straightNow - bestStraight > s.offRouteMeters / 2;
   const off = offMeters > s.offRouteMeters || away;
   const offSince = off ? (route.offSince ?? now.toISOString()) : null;
   // Review round 2: >= so a re-route lands on the tick offRouteSeconds after (the tick period is 30 s too).
@@ -116,7 +129,7 @@ export function followRoute(route: EtaRoute, fix: LatLng, now: Date, s: Pick<Liv
   const behind = now.getTime() + remainingSeconds * 1000 - planned > s.behindMinutes * 60_000;
   // Review #328 F3: almost there (or a 0 m route) never asks Google again.
   const near = remainingMeters < NEAR_END_METERS;
-  return { route: { ...route, offSince, best: Math.round(best) }, remainingMeters: Math.round(remainingMeters), remainingSeconds: Math.round(remainingSeconds), recall: !near && (offTooLong || behind || speed === 0) };
+  return { route: { ...route, offSince, best: Math.round(best), bestStraight: Math.round(bestStraight) }, remainingMeters: Math.round(remainingMeters), remainingSeconds: Math.round(remainingSeconds), recall: !near && (offTooLong || behind || speed === 0) };
 }
 
 /**
@@ -144,8 +157,15 @@ export async function prepareEtaRoute(ex: Executor, trip: TripRow, target: "pick
   // (never the estimate jump while one exists); with none at all, the estimate as before.
   const ask: GoogleCallBudget = { kind: "road_line", stage: route === null && target === "pickup" ? "pickup" : "reroute" };
   // route-eta-2026-12-01 (review): a SEPARATE allowance: the quote + the drive to the pickup under maxCallsPerTrip,
-  // re-routes until maxCallsPerTrip + reroutesPerTrip.
+  // re-routes until maxCallsPerTrip + reroutesPerTrip. Review round 3 (owner: 8 re-routes per trip): re-routes are
+  // ALSO counted on their own (eta_route.reroutes): 0 = none, 8 = 8, whatever the base calls used.
   const cap = ask.stage === "pickup" ? settings.roadLines.maxCallsPerTrip : tripCallCap(settings.roadLines);
+  const reroutesUsed = asRoute(trip.eta_route)?.reroutes ?? 0;
+  if (ask.stage === "reroute" && reroutesUsed >= settings.roadLines.reroutesPerTrip) {
+    if (followed !== null) return { kind: "eta_route", target, basis, route: followed.route, leg: { distanceMeters: followed.remainingMeters, durationSeconds: followed.remainingSeconds, source: "google" } };
+    const estimate = await new EstimateRouter().route([fix, ...via, to]);
+    return { kind: "eta_route", target, basis, route: null, leg: { distanceMeters: estimate.distanceMeters, durationSeconds: estimate.durationSeconds, source: "estimate" } };
+  }
   const country = await zoneCountry(ex, trip.zone_id);
   if (country !== undefined) ask.country = country;
   // Review #345 S5: a DB error in the budget tables holds the call (no Google), never fails the tick.
@@ -167,7 +187,7 @@ export async function prepareEtaRoute(ex: Executor, trip: TripRow, target: "pick
   const leg = await traffic.route([fix, ...via, to], { shape: false, budget: ask });
   if (leg.source !== "google" || !leg.polyline) await releaseRouteCall(ex, trip.trip_id);
   if (leg.source === "google" && leg.polyline) {
-    return { kind: "eta_route", target, basis, route: { target, polyline: leg.polyline, meters: leg.distanceMeters, seconds: leg.durationSeconds, at: now.toISOString(), offSince: null, calls }, leg: { distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds, source: "google" }, called: true, cap };
+    return { kind: "eta_route", target, basis, route: { target, polyline: leg.polyline, meters: leg.distanceMeters, seconds: leg.durationSeconds, at: now.toISOString(), offSince: null, calls, reroutes: reroutesUsed + (ask.stage === "reroute" ? 1 : 0) }, leg: { distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds, source: "google" }, called: true, cap };
   }
   // v0.18.171 (atCap): Google refused (quota, budget, failure) while a stored route exists: keep following it.
   if (followed !== null) return { kind: "eta_route", target, basis, route: followed.route, leg: { distanceMeters: followed.remainingMeters, durationSeconds: followed.remainingSeconds, source: "google" } };

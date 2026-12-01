@@ -93,4 +93,27 @@ describe("route-eta review (server)", () => {
     expect(Math.abs(last[1]! - stop.lat)).toBeLessThan(0.0005);
     expect(w.google.calls).toBe(0);
   });
+
+  it("round 3: reroutesPerTrip counts re-routes ONLY: 0 = no re-route even with base calls left", async () => {
+    await w.setRoadLines({ on: true, maxCallsPerTrip: 4, reroutesPerTrip: 0 });
+    const { tripId } = await w.accepted();
+    w.google.calls = 0;
+    const off = { lat: MID.lat, lng: MID.lng + eastDeg(300) };
+    await w.moveTo(off);
+    w.wait(61);
+    expect((await w.nav(off)).source).not.toBe("google");
+    expect(w.google.calls).toBe(0);
+    expect((await w.trip(tripId)).google_route_calls).toBe(2);
+  });
+
+  it("round 3: the driver's route ask keeps its write when the tick rewrote the follow fields meanwhile", async () => {
+    const { tripId } = await w.accepted();
+    const { storeCountedRoute, asRoute } = await import("../../src/trips/etaRoute.js");
+    const before = await w.database.db.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    const r = asRoute(before.eta_route)!;
+    // The ETA tick writes its follow fields (best, offSince) in between.
+    await w.database.db.updateTable("trips").set({ eta_route: JSON.stringify({ ...r, best: 123, bestStraight: 100, offSince: w.clock.now.toISOString() }) as never }).where("trip_id", "=", tripId).execute();
+    const stored = await storeCountedRoute(w.database.db, before, { ...r, polyline: r.polyline, at: new Date(w.clock.now.getTime() + 1000).toISOString(), calls: r.calls + 1 }, w.driver.id);
+    expect(stored).toBe(true);
+  });
 });
