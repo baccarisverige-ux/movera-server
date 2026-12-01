@@ -54,6 +54,7 @@ describe("TripProjection.leg (route-eta-2026-12-01)", () => {
       (await call(app, "GET", `/admin/trips/${tripId}`, admin.headers)).json(),
     ];
     const version = Math.floor(Date.parse(at) / 1000);
+    for (const body of reads) expect(typeof body.tripSeconds).toBe("number");
     for (const body of reads) expect(body.leg).toEqual({ legId: `${tripId}:pickup:${version}`, target: "pickup", polyline: LINE, meters: 1200, seconds: 300, source: "google", version, computedAt: at });
     await database.db.updateTable("trips").set({ eta_route: JSON.stringify(route("pickup", "2026-12-01T10:02:00.000Z")) as never }).where("trip_id", "=", tripId).execute();
     const row = await database.db.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();

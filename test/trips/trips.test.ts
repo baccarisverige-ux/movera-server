@@ -110,8 +110,10 @@ describe("reading a trip", () => {
   it("the rider sees their own trip (also at /rides/{id}); others get 404; an admin sees the money split", async () => {
     const trip = (await book(await economyQuote())).json();
     const mine = await call(app, "GET", `/trips/${trip.tripId}`, rider);
-    expect(mine.json()).toEqual(trip);
-    expect((await call(app, "GET", `/rides/${trip.tripId}`, rider)).json()).toEqual(trip);
+    // route-eta-2026-12-01: the trip reads also carry the booked trip time (TripProjection.tripSeconds).
+    const read = { ...trip, tripSeconds: expect.any(Number) };
+    expect(mine.json()).toEqual(read);
+    expect((await call(app, "GET", `/rides/${trip.tripId}`, rider)).json()).toEqual(read);
     expect((await call(app, "GET", `/trips/${trip.tripId}`, other)).json()).toMatchObject({ code: "not_found", reason: "trip_not_found" });
     const driver = (await signIn(app, TEST_PHONES[1]!, "driver")).headers;
     expect((await call(app, "GET", `/trips/${trip.tripId}`, driver)).statusCode).toBe(404);

@@ -512,6 +512,9 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
   if (overrides.leg && !TERMINAL.has(row.status as TripStatus)) {
     const leg = tripLeg(row);
     if (leg) projection["leg"] = leg;
+    // The booked trip time (pickup to drop-off, the quote's route): Waiting for driver's arrive-by = the pickup ETA +
+    // this, never a local estimate.
+    if (typeof row.duration_seconds === "number" && row.duration_seconds > 0) projection["tripSeconds"] = row.duration_seconds;
   }
   if (viewer === "driver") return hidePinFromDriver(projection);
   return viewer === "rider" ? hideDriverMoney(projection) : projection;
