@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_PHONES } from "../../src/auth/testPhones.js";
 import { CONTRACTS_DIR } from "../../src/contract/contract.js";
-import { SEARCHING_SHEET_DEFAULTS, searchingSheetProblem, searchingSheetSetting } from "../../src/config/searchingSheet.js";
+import { SEARCHING_SHEET_DEFAULTS, searchingSheetProblem, searchingSheetSetting, validImage } from "../../src/config/searchingSheet.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { call, signIn, testWorld } from "../support/world.js";
@@ -41,6 +41,15 @@ describe("searchingSheet unit", () => {
     expect(searchingSheetProblem({ searchingSheet: { cards: [{ id: "game" }, { id: "game" }] } })).toMatch(/once/);
     expect(searchingSheetProblem({ searchingSheet: { popupImage: "http://x.test/a.jpg" } })).toMatch(/popupImage/);
     expect(searchingSheetProblem({ searchingSheet: { cards: [{ id: "game", title: { sv: "x".repeat(81) } }] } })).toMatch(/title/);
+  });
+  it("an uploaded picture is at most 150,000 characters, so five fit in the 1 MB save body", () => {
+    const pic = (len: number) => "data:image/jpeg;base64," + "A".repeat(len - 23);
+    expect(validImage(pic(150_000))).toBe(true);
+    expect(validImage(pic(150_001))).toBe(false);
+    expect(searchingSheetProblem({ searchingSheet: { popupImage: pic(150_001) } })).toMatch(/150,000/);
+    const five = { searchingSheet: { popupImage: pic(150_000), cards: ["safety", "payment", "places", "game"].map((id) => ({ id, image: pic(150_000) })) } };
+    expect(searchingSheetProblem(five)).toBeNull();
+    expect(JSON.stringify(five).length).toBeLessThan(1_048_576);
   });
 });
 

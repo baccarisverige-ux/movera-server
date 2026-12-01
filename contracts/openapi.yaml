@@ -45904,12 +45904,13 @@ components:
         image:
           oneOf:
           - type: string
-            maxLength: 400000
+            maxLength: 150000
             pattern: ^(https://|data:image/(jpeg|png|webp);base64,)
           - type: 'null'
           description: An image is either an https URL (at most 2,048 characters) or an uploaded picture as a data URL "data:image/jpeg|png|webp;base64,..."
-            of at most 400,000 characters (the admin compresses an upload before saving). Anything else is refused on save
-            (400 invalid_document). The app shows the built-in picture while a remote one loads or when it fails.
+            of at most 150,000 characters (the admin compresses an upload before saving; five pictures must fit in the 1 MB
+            save body). Anything else is refused on save (400 invalid_document). The app shows the built-in picture while
+            a remote one loads or when it fails.
         title:
           type: object
           description: Card title per language.
@@ -45987,12 +45988,13 @@ components:
         popupImage:
           oneOf:
           - type: string
-            maxLength: 400000
+            maxLength: 150000
             pattern: ^(https://|data:image/(jpeg|png|webp);base64,)
           - type: 'null'
           description: An image is either an https URL (at most 2,048 characters) or an uploaded picture as a data URL "data:image/jpeg|png|webp;base64,..."
-            of at most 400,000 characters (the admin compresses an upload before saving). Anything else is refused on save
-            (400 invalid_document). The app shows the built-in picture while a remote one loads or when it fails.
+            of at most 150,000 characters (the admin compresses an upload before saving; five pictures must fit in the 1 MB
+            save body). Anything else is refused on save (400 invalid_document). The app shows the built-in picture while
+            a remote one loads or when it fails.
         cards:
           type: array
           items:

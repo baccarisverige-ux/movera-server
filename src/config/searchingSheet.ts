@@ -19,11 +19,11 @@ const LANGS = ["sv", "fr", "en"] as const;
 
 const isObject = (value: unknown): value is Doc => typeof value === "object" && value !== null && !Array.isArray(value);
 const validSeconds = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && (v === 0 || (v >= 3 && v <= 60));
-/** An https URL (≤ 2,048) or an uploaded data URL (jpeg/png/webp, ≤ 400,000 characters). */
+/** An https URL (≤ 2,048) or an uploaded data URL (jpeg/png/webp, ≤ 150,000 characters). */
 export function validImage(v: unknown): v is string {
   if (typeof v !== "string") return false;
   if (v.startsWith("https://")) return v.length <= 2048 && !/\s/.test(v);
-  return /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= 400_000;
+  return /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v) && v.length <= 150_000;
 }
 const validText = (v: unknown, max: number): v is string => typeof v === "string" && v.trim().length >= 1 && v.length <= max;
 
@@ -70,7 +70,7 @@ export function searchingSheetProblem(document: unknown): string | null {
   for (const key of Object.keys(own)) if (!["autoAdvanceSeconds", "gameOn", "popupImage", "cards"].includes(key)) return `searchingSheet.${key} is not a field`;
   if ("autoAdvanceSeconds" in own && !validSeconds(own["autoAdvanceSeconds"])) return "searchingSheet.autoAdvanceSeconds must be 0 (off) or a whole number 3-60";
   if ("gameOn" in own && typeof own["gameOn"] !== "boolean") return "searchingSheet.gameOn must be true or false";
-  if ("popupImage" in own && own["popupImage"] !== null && !validImage(own["popupImage"])) return "searchingSheet.popupImage must be an https link or an uploaded jpeg/png/webp picture (at most 400,000 characters), or null";
+  if ("popupImage" in own && own["popupImage"] !== null && !validImage(own["popupImage"])) return "searchingSheet.popupImage must be an https link or an uploaded jpeg/png/webp picture (at most 150,000 characters), or null";
   if ("cards" in own) {
     if (!Array.isArray(own["cards"]) || own["cards"].length > 4) return "searchingSheet.cards must be a list of at most 4 cards";
     const seen = new Set<string>();

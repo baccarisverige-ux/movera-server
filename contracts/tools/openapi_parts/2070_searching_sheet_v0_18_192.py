@@ -4,7 +4,7 @@ _SS = C["searchingSheet"]
 _SD = C["configDefaults"]["searchingSheet"]
 _V192 = "v0.18.192 (contract.json#searchingSheet): "
 assert "SearchingSheetSettings" not in S and "searchingSheet" not in S["RiderAppConfig"]["properties"]
-_IMG = {"oneOf": [{"type": "string", "maxLength": 400000, "pattern": "^(https://|data:image/(jpeg|png|webp);base64,)"}, {"type": "null"}],
+_IMG = {"oneOf": [{"type": "string", "maxLength": 150000, "pattern": "^(https://|data:image/(jpeg|png|webp);base64,)"}, {"type": "null"}],
         "description": _SS["image"]}
 def _lang(mx, d):
     return obj(OrderedDict([(k, s(maxLength=mx, minLength=1)) for k in ("sv", "fr", "en")]), (), d, addl=False)
