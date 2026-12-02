@@ -23126,11 +23126,13 @@ paths:
         crashes and app hangs come from the native SDK on iOS / Android with the user { id } and role from the scope; Sentry''s
         own server-side data scrubbing and IP scrubbing are on in the three projects (owner 2026-12-02). Tracing is OFF everywhere:
         no transactions and no spans. Never: name, phone, e-mail, address, coordinates, IP address, search text or URL queries,
-        free text typed by a person, tokens or cookies. sendDefaultPii = false (Dart and the native SDKs), no screenshot or
-        view hierarchy; beforeSend, beforeSendTransaction and beforeBreadcrumb scrub every message, exception value, breadcrumb,
-        extra, tag, span description and URL with the rules in scrub; user is reset to { id } only; the request (headers,
-        cookies, body, query) is dropped. The rule cases are in fixtures/sentry_scrub.json and every client and the server
-        test them.'
+        free text typed by a person, tokens or cookies. The event is rebuilt from an allowlist in beforeSend (see allow),
+        breadcrumbs in beforeBreadcrumb; sendDefaultPii = false (Dart and the native SDKs; admin: dataCollection all off),
+        no screenshot or view hierarchy, no native HTTP breadcrumbs or failed-request events, no Sentry JS SDK on Flutter
+        web. The regex scrubber (scrub, fixtures/sentry_scrub.json) is a second layer on the few allowed strings. fixtures/sentry_adversarial.json
+        proves it through the real SDK hooks in every client and through the server relay. Native crash and hang events from
+        the iOS / Android SDKs do not pass the Dart hooks; Sentry''s server-side data scrubbing and IP scrubbing are on in
+        the three projects.'
       tags:
       - Telemetry
       x-actor:
