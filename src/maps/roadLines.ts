@@ -166,7 +166,9 @@ async function legRoadLine(db: Db, driverId: string, trip: TripRow, target: "pic
   const cap = ask0Stage(trip, target) === "pickup" ? settings.roadLines.maxCallsPerTrip : tripCallCap(settings.roadLines);
   if ((trip.google_route_calls ?? 0) >= cap || tooSoon(trip.eta_route, target, now)) return fallback();
   // Review round 3 (owner: 8 re-routes per trip): re-routes counted on their own.
-  if (ask0Stage(trip, target) === "reroute" && (asRoute(trip.eta_route)?.reroutes ?? 0) >= settings.roadLines.reroutesPerTrip) return fallback();
+  // Fable round 4: the TRIP's count (route_reroutes); the first route of a leg (none stored) is never a re-route.
+  const isReroute = stored !== null;
+  if (isReroute && (trip.route_reroutes ?? 0) >= settings.roadLines.reroutesPerTrip) return fallback();
   const ask: GoogleCallBudget = { kind: "road_line", stage: target === "pickup" && asRoute(trip.eta_route)?.target !== "pickup" ? "pickup" : "reroute" };
   const country = await zoneCountry(db, trip.zone_id);
   if (country !== undefined) ask.country = country;
@@ -193,10 +195,9 @@ async function legRoadLine(db: Db, driverId: string, trip: TripRow, target: "pic
     return fallback();
   }
   const previous = asRoute(trip.eta_route);
-  const stage = ask0Stage(trip, target);
-  const route: EtaRoute = { target, polyline: leg.polyline, meters: leg.distanceMeters, seconds: leg.durationSeconds, at: now.toISOString(), offSince: null, calls: (previous?.calls ?? 0) + 1, reroutes: (previous?.reroutes ?? 0) + (stage === "reroute" ? 1 : 0) };
+  const route: EtaRoute = { target, polyline: leg.polyline, meters: leg.distanceMeters, seconds: leg.durationSeconds, at: now.toISOString(), offSince: null, calls: (previous?.calls ?? 0) + 1, reroutes: (trip.route_reroutes ?? 0) + (isReroute ? 1 : 0) };
   // ONE update: the route and the trip counter, only if the trip still holds what this was worked out from.
-  if (!(await storeCountedRoute(db, trip, route, driverId))) await releaseRouteCall(db, trip.trip_id);
+  if (!(await storeCountedRoute(db, trip, route, driverId, isReroute))) await releaseRouteCall(db, trip.trip_id);
   const points = leg.points && leg.points.length >= 2 ? leg.points : decodePolyline(leg.polyline);
   const line: RoadLine = { source: "google", points, distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds };
   cache.put(key, line, now.getTime());

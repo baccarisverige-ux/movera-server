@@ -526,9 +526,27 @@ async function googleBudgetCauses(ctx: Ctx): Promise<Cause[]> {
   const use = await googleUse(ctx.ex, ctx.now);
   const share = Math.max(0, budget.dailyLimit - budget.quotesPerDay);
   const critical = use.quotes + use.roadLines >= budget.dailyLimit;
-  if (!critical && !(share > 0 && use.roadLines >= share)) return [];
+  // Fable round 4 (v0.18.194): prices stop at quotesPerDay, so that is alerted too (its own key, level important).
+  const pricesFull = !critical && budget.quotesPerDay > 0 && use.quotes >= budget.quotesPerDay;
   const countries = [...new Set([...ctx.zones.values()].map((z) => z.country))];
-  return countries.flatMap((country): Cause[] => {
+  const prices = !pricesFull
+    ? []
+    : countries.flatMap((country): Cause[] => {
+        const k = settingsOf(ctx, country).kind("system_health");
+        if (!k.on) return [];
+        return [{
+          key: `system_health:google_routes_prices:${country}`,
+          kind: "system_health",
+          country,
+          zoneId: null,
+          level: "important",
+          title: T("Google price calls used their daily share ({0} calls): prices are estimated until midnight Pacific time", [budget.quotesPerDay]),
+          detail: T("Today {0}: {1} price calls, {2} road-line calls (all countries)", [use.day, use.quotes, use.roadLines]),
+          ref: {},
+        }];
+      });
+  if (!critical && !(share > 0 && use.roadLines >= share)) return prices;
+  return [...prices, ...countries.flatMap((country): Cause[] => {
     const k = settingsOf(ctx, country).kind("system_health");
     if (!k.on) return [];
     return [{
@@ -541,7 +559,7 @@ async function googleBudgetCauses(ctx: Ctx): Promise<Cause[]> {
       detail: T("Today {0}: {1} price calls, {2} road-line calls (all countries)", [use.day, use.quotes, use.roadLines]),
       ref: {},
     }];
-  });
+  })];
 }
 
 /** v0.18.158 (contract.json#crashCatcher.alert): app crash kinds that alert (never a caught error, never the server). */

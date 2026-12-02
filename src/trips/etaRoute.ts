@@ -81,10 +81,11 @@ export async function releaseRouteCall(ex: Executor, tripId: string): Promise<vo
  * (review #345 S2). GET /routes/driving and the ETA tick both write this way, so only one of them wins the same need;
  * the other writes nothing and gives its slot back. True = stored.
  */
-export async function storeCountedRoute(ex: Executor, trip: Pick<TripRow, "trip_id" | "eta_route" | "route_polyline">, route: EtaRoute, driverId: string): Promise<boolean> {
+export async function storeCountedRoute(ex: Executor, trip: Pick<TripRow, "trip_id" | "eta_route" | "route_polyline">, route: EtaRoute, driverId: string, reroute = false): Promise<boolean> {
   const result = await ex
     .updateTable("trips")
-    .set({ eta_route: JSON.stringify(route) })
+    // Fable round 4: a re-route counts on the TRIP (route_reroutes), so boarding / a driver change never restart it.
+    .set(reroute ? { eta_route: JSON.stringify(route), route_reroutes: sql<number>`route_reroutes + 1` } : { eta_route: JSON.stringify(route) })
     .where("trip_id", "=", trip.trip_id)
     .where("driver_id", "=", driverId)
     // Review round 3: compare the ROUTE the answer was worked out from (target, polyline, taken at), not the whole
@@ -100,7 +101,7 @@ export async function storeCountedRoute(ex: Executor, trip: Pick<TripRow, "trip_
 export const NEAR_END_METERS = 50;
 
 /** `called`: the route is a NEW Google answer of this tick; its slot is claimed (claimRouteCall), the handler stores it or gives the slot back. */
-export type EtaRoutePrepared = { kind: "eta_route"; target: "pickup" | "dropoff"; basis: string; route: EtaRoute | null; leg: { distanceMeters: number; durationSeconds: number; source: "google" | "estimate" }; called?: boolean; cap?: number };
+export type EtaRoutePrepared = { kind: "eta_route"; target: "pickup" | "dropoff"; basis: string; route: EtaRoute | null; leg: { distanceMeters: number; durationSeconds: number; source: "google" | "estimate" }; called?: boolean; cap?: number; reroute?: boolean };
 
 export const asRoute = (value: unknown): EtaRoute | null => {
   const r = value as Partial<EtaRoute> | null;
@@ -160,8 +161,11 @@ export async function prepareEtaRoute(ex: Executor, trip: TripRow, target: "pick
   // re-routes until maxCallsPerTrip + reroutesPerTrip. Review round 3 (owner: 8 re-routes per trip): re-routes are
   // ALSO counted on their own (eta_route.reroutes): 0 = none, 8 = 8, whatever the base calls used.
   const cap = ask.stage === "pickup" ? settings.roadLines.maxCallsPerTrip : tripCallCap(settings.roadLines);
-  const reroutesUsed = asRoute(trip.eta_route)?.reroutes ?? 0;
-  if (ask.stage === "reroute" && reroutesUsed >= settings.roadLines.reroutesPerTrip) {
+  // Fable round 4: the count is the TRIP's (route_reroutes); the first route of a leg (none stored for it yet, e.g.
+  // the drop-off after an estimate quote) is never a re-route.
+  const reroutesUsed = trip.route_reroutes ?? 0;
+  const isReroute = route !== null;
+  if (isReroute && reroutesUsed >= settings.roadLines.reroutesPerTrip) {
     if (followed !== null) return { kind: "eta_route", target, basis, route: followed.route, leg: { distanceMeters: followed.remainingMeters, durationSeconds: followed.remainingSeconds, source: "google" } };
     const estimate = await new EstimateRouter().route([fix, ...via, to]);
     return { kind: "eta_route", target, basis, route: null, leg: { distanceMeters: estimate.distanceMeters, durationSeconds: estimate.durationSeconds, source: "estimate" } };
@@ -187,7 +191,7 @@ export async function prepareEtaRoute(ex: Executor, trip: TripRow, target: "pick
   const leg = await traffic.route([fix, ...via, to], { shape: false, budget: ask });
   if (leg.source !== "google" || !leg.polyline) await releaseRouteCall(ex, trip.trip_id);
   if (leg.source === "google" && leg.polyline) {
-    return { kind: "eta_route", target, basis, route: { target, polyline: leg.polyline, meters: leg.distanceMeters, seconds: leg.durationSeconds, at: now.toISOString(), offSince: null, calls, reroutes: reroutesUsed + (ask.stage === "reroute" ? 1 : 0) }, leg: { distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds, source: "google" }, called: true, cap };
+    return { kind: "eta_route", target, basis, route: { target, polyline: leg.polyline, meters: leg.distanceMeters, seconds: leg.durationSeconds, at: now.toISOString(), offSince: null, calls, reroutes: reroutesUsed + (isReroute ? 1 : 0) }, leg: { distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds, source: "google" }, called: true, cap, reroute: isReroute };
   }
   // v0.18.171 (atCap): Google refused (quota, budget, failure) while a stored route exists: keep following it.
   if (followed !== null) return { kind: "eta_route", target, basis, route: followed.route, leg: { distanceMeters: followed.remainingMeters, durationSeconds: followed.remainingSeconds, source: "google" } };

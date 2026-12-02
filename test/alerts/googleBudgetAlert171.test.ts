@@ -43,4 +43,15 @@ describe("the Google budget alert (v0.18.171)", () => {
     for (const a of alerts) expect(a.level).toBe("critical");
     expect(await budget(new Date("2026-11-28T08:30:00Z"))).toEqual([]);
   });
+
+  // Fable round 4 (v0.18.194): prices stop at quotesPerDay (1,000), so reaching it is alerted (important).
+  it("1,000 price calls: the prices alert in every country's book; 999: none", async () => {
+    const prices = async () => (await findCauses(database.db, now)).filter((c) => c.key.startsWith("system_health:google_routes_prices"));
+    await used("SE", "quote", 999);
+    expect(await prices()).toEqual([]);
+    await used("FR", "quote", 1);
+    const alerts = await prices();
+    expect(alerts.length).toBeGreaterThan(0);
+    for (const a of alerts) expect(a).toMatchObject({ kind: "system_health", level: "important", zoneId: null });
+  });
 });

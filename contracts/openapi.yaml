@@ -21706,10 +21706,11 @@ paths:
         / 1,000 road lines; POST /routes previews count on the prices share.) One daily budget for all countries together
         (Google''s quota is per project): dailyLimit (default 2000, the owner''s Google Cloud quota) split into quotesPerDay
         (default 1000) for prices and the rest (default 1,000) for road lines. The limits are checked against the SUM over
-        all countries; per-country counts are for reporting only. Quotes may use the whole limit. Road-line calls stop first:
-        re-routes and ETA re-calls at 80% of the road-line share, the drive to the pickup at 100%. Over it: source stored
-        / estimate as above. (v0.18.194: default 1,000 prices / 1,000 road lines; quotes and the POST /routes previews count
-        on the prices share and stop at quotesPerDay, so they never use the road-line share.)'
+        all countries; per-country counts are for reporting only. Quotes stop at quotesPerDay (a budget alert is raised when
+        they reach it). Road-line calls stop first: re-routes and ETA re-calls at 80% of the road-line share, the drive to
+        the pickup at 100%. Over it: source stored / estimate as above. (v0.18.194: default 1,000 prices / 1,000 road lines;
+        quotes and the POST /routes previews count on the prices share and stop at quotesPerDay, so they never use the road-line
+        share.)'
       tags:
       - Admin · Config
       x-actor:
@@ -25260,9 +25261,10 @@ components:
           minimum: 0
           description: 'v0.18.163 (contract.json#liveTraffic): the drive time this price used, in seconds (live traffic when
             routeSource is google). The rider app shows the server''s Quote.tripSeconds as the trip time (Select ride, the
-            search screen); its own straight-line minutes only when the quote has no tripSeconds (an older server). The contract
-            QuoteRequest never sent a duration; the old non-contract quote call no longer sends a placeholder 600 s (durationSeconds
-            is sent only when the app really has one). Absent from an older server.'
+            search screen); with no tripSeconds it shows no trip time and no arrival (v0.18.194: never its own straight-line
+            minutes). The contract QuoteRequest never sent a duration; the old non-contract quote call no longer sends a placeholder
+            600 s (durationSeconds is sent only when the app really has one). The old text is kept as riderBefore194 (Rule
+            21). Absent from an older server.'
         tripMeters:
           type: integer
           minimum: 0
@@ -32567,10 +32569,13 @@ components:
                   description: 'v0.18.194 (contract.json#routeEtaEverywhere): DispatchDocument.liveTraffic.roadLines.reroutesPerTrip
                     (owner 2026-12-01 "More Google calls", 8 re-routes per trip): counts the RE-ROUTES only (Google calls
                     after the first route to the pickup: off the route, wrong way, behind, the driver''s off-route re-ask),
-                    on their own: 0 = no re-route, 8 = 8 re-routes. The quote and the first pickup route are counted under
-                    maxCallsPerTrip. Integer 0 to 20, default 8, per zone or country Standard. The daily budget defaults become
-                    1,000 quotes / 1,000 road lines of 2,000; quotes and previews stay inside quotesPerDay so they never use
-                    the road-line share (the admin sets them on Settings > Google budget; the budget alert is unchanged).'
+                    on their own: 0 = no re-route, 8 = 8 re-routes. The first route of each leg (to the pickup, to each stop,
+                    to the drop-off) is never a re-route. The count is kept for the WHOLE trip: boarding and a driver change
+                    do not restart it (8 = 8 per trip). The quote and the first pickup route are counted under maxCallsPerTrip.
+                    Integer 0 to 20, default 8, per zone or country Standard. The daily budget defaults become 1,000 quotes
+                    / 1,000 road lines of 2,000; quotes and previews stay inside quotesPerDay so they never use the road-line
+                    share (the admin sets them on Settings > Google budget; the budget alert is also raised when quotes reach
+                    quotesPerDay).'
                   default: 8
               additionalProperties: false
           additionalProperties: false
@@ -33529,10 +33534,11 @@ components:
           - stored
           - estimate
           description: 'v0.18.171 (contract.json#googleRoadLines): OsrmRouteResponse.source: google (Google answered now),
-            stored (the stored Google route, cut at the car), estimate (the straight line). Absent from an older server: the
-            apps treat the answer as before. Owner 2026-11-27 (Q1): code stays Ok on every 200 answer, also the straight line,
-            so driver builds from before v0.18.171 (which treat any other code as no route) still draw a line; source estimate
-            marks it.'
+            stored (the stored Google route, cut at the car), estimate (no road line: from v0.18.194 no geometry, never a
+            straight line, routeEtaEverywhere.neverStraight). The old text is kept as sourceBefore194 (Rule 21). Absent from
+            an older server: the apps treat the answer as before. Owner 2026-11-27 (Q1): code stays Ok on every 200 answer,
+            also the straight line, so driver builds from before v0.18.171 (which treat any other code as no route) still
+            draw a line; source estimate marks it.'
     TelemetryLog:
       type: object
       required:
@@ -45754,10 +45760,10 @@ components:
       description: 'v0.18.171 (contract.json#googleRoadLines): One daily budget for all countries together (Google''s quota
         is per project): dailyLimit (default 2000, the owner''s Google Cloud quota) split into quotesPerDay (default 1000)
         for prices and the rest (default 1,000) for road lines. The limits are checked against the SUM over all countries;
-        per-country counts are for reporting only. Quotes may use the whole limit. Road-line calls stop first: re-routes and
-        ETA re-calls at 80% of the road-line share, the drive to the pickup at 100%. Over it: source stored / estimate as
-        above. (v0.18.194: default 1,000 prices / 1,000 road lines; quotes and the POST /routes previews count on the prices
-        share and stop at quotesPerDay, so they never use the road-line share.)'
+        per-country counts are for reporting only. Quotes stop at quotesPerDay (a budget alert is raised when they reach it).
+        Road-line calls stop first: re-routes and ETA re-calls at 80% of the road-line share, the drive to the pickup at 100%.
+        Over it: source stored / estimate as above. (v0.18.194: default 1,000 prices / 1,000 road lines; quotes and the POST
+        /routes previews count on the prices share and stop at quotesPerDay, so they never use the road-line share.)'
       required:
       - dailyLimit
       - quotesPerDay

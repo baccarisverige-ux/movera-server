@@ -116,4 +116,68 @@ describe("route-eta review (server)", () => {
     const stored = await storeCountedRoute(w.database.db, before, { ...r, polyline: r.polyline, at: new Date(w.clock.now.getTime() + 1000).toISOString(), calls: r.calls + 1 }, w.driver.id);
     expect(stored).toBe(true);
   });
+
+  // Fable round 4 (blocker): the re-route count is the TRIP's; boarding builds a new eta_route but never restarts it.
+  it("round 4: cap 1, one re-route before boarding: the re-route after boarding is refused", async () => {
+    await w.setRoadLines({ on: true, maxCallsPerTrip: 4, reroutesPerTrip: 1 });
+    const { tripId, version } = await w.accepted();
+    const off = { lat: MID.lat, lng: MID.lng + eastDeg(150) };
+    await w.moveTo(off);
+    w.wait(61);
+    expect((await w.nav(off)).source).toBe("google"); // the one re-route
+    let v = (await w.step(tripId, "head-to-pickup", version)).json().version;
+    await w.moveTo(w.NORRMALM);
+    await w.worker.runDue();
+    v = (await w.step(tripId, "arrive", v)).json().version;
+    await w.advance(20);
+    expect((await w.step(tripId, "board", v)).statusCode).toBe(200);
+    await w.worker.runDue(); // the first drop-off tick: the booked route (new eta_route object)
+    w.google.calls = 0;
+    const offTrip = { lat: w.SODERMALM.lat + 0.004, lng: w.SODERMALM.lng + eastDeg(500) };
+    await w.moveTo(offTrip);
+    w.wait(61);
+    const res = await w.nav(offTrip, w.SODERMALM);
+    expect(res.source).not.toBe("google");
+    expect(w.google.calls).toBe(0);
+    for (let i = 0; i < 4; i++) await w.advance(31); // the ETA ticks off the route: no re-route either
+    expect(w.google.calls).toBe(0);
+  });
+
+  // Fable round 4 (blocker): a driver change keeps the trip's count.
+  it("round 4: the trip's re-route count survives an eta_route reset (driver change)", async () => {
+    await w.setRoadLines({ on: true, maxCallsPerTrip: 4, reroutesPerTrip: 1 });
+    const { tripId } = await w.accepted();
+    const off = { lat: MID.lat, lng: MID.lng + eastDeg(150) };
+    await w.moveTo(off);
+    w.wait(61);
+    expect((await w.nav(off)).source).toBe("google");
+    // What accept by a new driver does to the stored route: cleared.
+    await w.database.db.updateTable("trips").set({ eta_route: null }).where("trip_id", "=", tripId).execute();
+    await w.worker.runDue(); // a first pickup route again (not a re-route)
+    w.google.calls = 0;
+    const off2 = { lat: MID.lat, lng: MID.lng + eastDeg(450) };
+    await w.moveTo(off2);
+    w.wait(61);
+    expect((await w.nav(off2)).source).not.toBe("google");
+    expect(w.google.calls).toBe(0);
+  });
+
+  // Fable round 4 (risk): the first route of a leg is never a re-route (reroutesPerTrip 0, an estimate quote).
+  it("round 4: reroutesPerTrip 0 and no booked route: the first drop-off route still goes out", async () => {
+    await w.setRoadLines({ on: true, maxCallsPerTrip: 4, reroutesPerTrip: 0 });
+    const { tripId, version } = await w.accepted();
+    await w.database.db.updateTable("trips").set({ route_polyline: null }).where("trip_id", "=", tripId).execute();
+    let v = (await w.step(tripId, "head-to-pickup", version)).json().version;
+    await w.moveTo(w.NORRMALM);
+    await w.worker.runDue();
+    v = (await w.step(tripId, "arrive", v)).json().version;
+    await w.advance(20);
+    expect((await w.step(tripId, "board", v)).statusCode).toBe(200);
+    w.google.calls = 0;
+    w.wait(61);
+    await w.worker.runDue();
+    await w.advance(31);
+    expect(w.google.calls).toBeGreaterThan(0);
+    expect(((await w.trip(tripId)).eta_route as { target?: string } | null)?.target).toBe("dropoff");
+  });
 });

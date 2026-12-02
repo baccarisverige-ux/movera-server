@@ -2,11 +2,11 @@ import { sql } from "kysely";
 import type { Executor } from "../db/db.js";
 
 /**
- * v0.18.171 (contract.json#googleRoadLines.dailyBudget / dayBoundary; owner 2026-11-27: 2,000 Google Routes calls a day,
- * 1,400 for prices and 600 for road lines): ONE daily budget for all countries together, because Google's quota is per
+ * v0.18.171 (contract.json#googleRoadLines.dailyBudget / dayBoundary; owner 2026-11-27: 2,000 Google Routes calls a day;
+ * v0.18.194 defaults 1,000 for prices and 1,000 for road lines): ONE daily budget for all countries together, because Google's quota is per
  * project. The day is the America/Los_Angeles calendar day (Google's per-day quota resets at midnight Pacific time).
  * The per-country rows of google_route_calls_daily are for reporting only; every limit is checked on the day's SUM.
- *  - Quotes may use the whole daily limit.
+ *  - Quotes (prices and POST /routes previews) stop at quotesPerDay (v0.18.194 round 3); a budget alert is raised then.
  *  - Road lines stop first: re-routes and ETA re-calls at 80% of the road-line share, the drive to the pickup at 100%.
  * The numbers are in the DB (every server copy sees the same); a race between copies can overshoot by a call or two.
  */
