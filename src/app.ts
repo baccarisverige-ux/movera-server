@@ -352,7 +352,7 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     // v0.18.193 (contract.json#diagnosticTrace): the apps' bug-log traces, the trace switch and the admin Bug traces.
     await traceRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     // v0.18.196 (contract.json#sentry): the apps' Sentry switch and Admin › Crashes & errors › Sentry (read through the server).
-    await sentryRoutes(app, { db, jwtSecret, token: env.SENTRY_API_TOKEN, org: env.SENTRY_ORG, ...(sentryFetch ? { fetch: sentryFetch } : {}), ...(clock ? { clock } : {}) });
+    await sentryRoutes(app, { db, jwtSecret, token: env.SENTRY_API_TOKEN, ...(env.SENTRY_ORG ? { org: env.SENTRY_ORG } : {}), ...(sentryFetch ? { fetch: sentryFetch } : {}), ...(clock ? { clock } : {}) });
     await telemetryRoutes(app, { db, jwtSecret, perAddressPerMinute: shareOf(env.TELEMETRY_PER_ADDRESS_PER_MINUTE ?? TELEMETRY.perAddressPerMinute, env.WEB_COPIES), anonRowsPerMinute: env.TELEMETRY_ANON_ROWS_PER_MINUTE ?? TELEMETRY.anonRowsPerMinute, anonBytesPerMinute: env.TELEMETRY_ANON_BYTES_PER_MINUTE ?? TELEMETRY.anonBytesPerMinute, ...(clock ? { clock } : {}) });
     // SMS: none until the owner picks a provider; messages are kept in sms_outbox as skipped.
     const invites = { sms: { provider: sms, warn: (data: Record<string, unknown>, message: string) => app.log.warn(data, message) }, appLink: env.DRIVER_APP_LINK };

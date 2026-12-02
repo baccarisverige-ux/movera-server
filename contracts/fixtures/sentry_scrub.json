@@ -1,16 +1,161 @@
 {
-  "note": "v0.18.196 (contract.json#sentry.neverSent): what the apps' beforeSend and the admin panel's beforeSend do to text before anything reaches Sentry. Same results in Dart and TypeScript.",
+  "note": "v0.18.196 (contract.json#sentry.scrub): the one scrub rule set of the server, the admin panel and both apps, applied before anything reaches Sentry (apps, panel) and before Sentry text reaches an admin (server). Same results in Dart and TypeScript. cases = text, values = a deep map (risky keys), exceptions = exception values by type, user = the Sentry user.",
   "cases": [
-    {"in": "Failed for anna.svensson@example.com", "out": "Failed for [email]"},
-    {"in": "Call +46 70 123 45 67 now", "out": "Call [phone] now"},
-    {"in": "phone=0701234567", "out": "phone=[phone]"},
-    {"in": "+33612345678", "out": "[phone]"},
-    {"in": "name: Anna Svensson", "out": "name: [name]"},
-    {"in": "first_name=Houssem", "out": "first_name=[name]"},
-    {"in": "pos 59.33258,18.06490", "out": "pos [geo]"},
-    {"in": "HTTP 500 at /trips/:id", "out": "HTTP 500 at /trips/:id"},
-    {"in": "build 1.4.0+52", "out": "build 1.4.0+52"},
-    {"in": "timeout after 12000 ms", "out": "timeout after 12000 ms"}
+    {
+      "in": "Failed for anna.svensson@example.com",
+      "out": "Failed for [email]"
+    },
+    {
+      "in": "Call +46 70 123 45 67 now",
+      "out": "Call [phone] now"
+    },
+    {
+      "in": "phone=0701234567",
+      "out": "phone=[redacted]"
+    },
+    {
+      "in": "+33612345678",
+      "out": "[phone]"
+    },
+    {
+      "in": "call 06 12 34 56 78",
+      "out": "call [phone]"
+    },
+    {
+      "in": "name: Anna Svensson",
+      "out": "name: [redacted]"
+    },
+    {
+      "in": "first_name=Houssem",
+      "out": "first_name=[redacted]"
+    },
+    {
+      "in": "riderName: Anna",
+      "out": "riderName: [redacted]"
+    },
+    {
+      "in": "{\"firstName\":\"Anna\",\"id\":7}",
+      "out": "{\"firstName\":\"[redacted]\",\"id\":7}"
+    },
+    {
+      "in": "{\"rider_name\": \"Anna B\", \"ok\": true}",
+      "out": "{\"rider_name\": \"[redacted]\", \"ok\": true}"
+    },
+    {
+      "in": "surname=Svensson",
+      "out": "surname=[redacted]"
+    },
+    {
+      "in": "pickupAddress: Storgatan 12",
+      "out": "pickupAddress: [redacted]"
+    },
+    {
+      "in": "Storgatan 12, 114 51 Stockholm",
+      "out": "[address], [address]"
+    },
+    {
+      "in": "12 rue de la Paix, 75002 Paris",
+      "out": "[address], [address]"
+    },
+    {
+      "in": "pos 59.33258,18.06490",
+      "out": "pos [geo]"
+    },
+    {
+      "in": "{\"lat\":59.3325,\"lng\":18.0649}",
+      "out": "{\"lat\":\"[redacted]\",\"lng\":\"[redacted]\"}"
+    },
+    {
+      "in": "{lat: 59.3325, lng: 18.0649}",
+      "out": "{lat: [redacted], lng: [redacted]}"
+    },
+    {
+      "in": "GET /search?q=anna%40example.com",
+      "out": "GET /search"
+    },
+    {
+      "in": "https://admin.movera.se/riders?q=Anna+Svensson&zone=Z1",
+      "out": "https://admin.movera.se/riders"
+    },
+    {
+      "in": "mail anna%40example.com",
+      "out": "mail [email]"
+    },
+    {
+      "in": "HTTP 500 at /trips/:id",
+      "out": "HTTP 500 at /trips/:id"
+    },
+    {
+      "in": "build 1.4.0+52",
+      "out": "build 1.4.0+52"
+    },
+    {
+      "in": "timeout after 12000 ms",
+      "out": "timeout after 12000 ms"
+    },
+    {
+      "in": "at 1733140800000",
+      "out": "at 1733140800000"
+    },
+    {
+      "in": "trip 1234567890123",
+      "out": "trip 1234567890123"
+    },
+    {
+      "in": "host 192.168.10.12",
+      "out": "host 192.168.10.12"
+    },
+    {
+      "in": "order 46701234567",
+      "out": "order 46701234567"
+    }
   ],
-  "user": {"in": {"id": "rdr_8f2a91c4", "email": "a@b.se", "username": "Anna", "ip_address": "1.2.3.4"}, "out": {"id": "rdr_8f2a91c4"}}
+  "values": [
+    {
+      "in": {
+        "riderName": "Anna",
+        "destination": {
+          "street": "x"
+        },
+        "lat": 59.3,
+        "n": 3,
+        "note": "+46701234567"
+      },
+      "out": {
+        "riderName": "[redacted]",
+        "destination": "[redacted]",
+        "lat": "[redacted]",
+        "n": 3,
+        "note": "[phone]"
+      }
+    }
+  ],
+  "exceptions": [
+    {
+      "type": "FormatException",
+      "value": "Unexpected character (at character 1)\n{\"name\":\"Anna\"}",
+      "out": "[redacted]"
+    },
+    {
+      "type": "SyntaxError",
+      "value": "Unexpected token A in JSON at position 9",
+      "out": "[redacted]"
+    },
+    {
+      "type": "StateError",
+      "value": "Bad state: no rider anna@example.se",
+      "out": "Bad state: no rider [email]"
+    }
+  ],
+  "user": {
+    "in": {
+      "id": "rdr_8f2a91c4",
+      "email": "a@b.se",
+      "username": "Anna",
+      "ip_address": "1.2.3.4"
+    },
+    "out": {
+      "id": "rdr_8f2a91c4"
+    }
+  }
 }
