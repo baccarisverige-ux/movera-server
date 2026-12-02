@@ -172,8 +172,9 @@ describe("GET /routes/driving road lines (v0.18.171)", () => {
     expect(w.google.calls).toBe(1);
     expect((after.eta as { source: string }).source).toBe("google");
     expect((after.eta_route as { polyline: string }).polyline).toBe(winner.polyline);
-    // The tick's own claimed slot was given back: only the winner's write counts.
-    expect(after.google_route_calls).toBe(callsBefore);
+    // Fable round 7 (owner "Yes, OK" to reversing old tests): Google WAS called, so the tick's slot stays counted
+    // under the safety ceiling (was: given back, only the winner's write counted).
+    expect(after.google_route_calls).toBe(callsBefore + 1);
   });
 
   it("no active trip: 0 calls and nothing written", async () => {
@@ -202,10 +203,10 @@ describe("GET /routes/driving road lines (v0.18.171)", () => {
     const lost = await w.nav(off);
     expect(lost.source).toBe("google");
     expect(w.google.calls).toBe(1);
-    // The loser wrote and counted nothing.
+    // The loser wrote nothing. Fable round 7 (owner "Yes, OK"): its Google call stays counted (was: counted nothing).
     const after = await w.trip(tripId);
     expect(after.eta_route).toEqual(JSON.parse(elsewhere));
-    expect(after.google_route_calls).toBe(2);
+    expect(after.google_route_calls).toBe(3);
     w.google.during = undefined;
     const again = await w.nav(off);
     expect(w.google.calls).toBe(1);

@@ -245,4 +245,25 @@ describe("route-eta review (server)", () => {
     const row = await w.database.db.selectFrom("trips").select(["route_reroutes", "google_route_calls"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
     expect(row).toEqual({ route_reroutes: 8, google_route_calls: 10 });
   });
+
+  // Fable round 7: a call Google ANSWERED counts under the ceiling even when its store loses the race (another writer
+  // changed the trip's route during the call). Only a call that was never made gives its slot back.
+  it("round 7: a Google call whose store loses the race still counts under the ceiling", async () => {
+    const { tripId } = await w.accepted();
+    const before = (await w.trip(tripId)).google_route_calls;
+    w.google.calls = 0;
+    // During the Google call the ETA tick (another writer) stores a different route: this answer loses the store.
+    w.google.during = async () => {
+      const row = await w.database.db.selectFrom("trips").select("eta_route").where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+      const r = row.eta_route as Record<string, unknown>;
+      await w.database.db.updateTable("trips").set({ eta_route: JSON.stringify({ ...r, at: new Date(w.clock.now.getTime() - 5000).toISOString(), polyline: "_p~iF~ps|U_ulLnnqC" }) as never }).where("trip_id", "=", tripId).execute();
+    };
+    const off = { lat: MID.lat, lng: MID.lng + eastDeg(300) };
+    await w.moveTo(off);
+    w.wait(61);
+    await w.nav(off);
+    w.google.during = undefined;
+    expect(w.google.calls).toBe(1);
+    expect((await w.trip(tripId)).google_route_calls, "the answered call is counted").toBe(before + 1);
+  });
 });

@@ -3,7 +3,7 @@ import { sql } from "kysely";
 import type { Executor } from "../db/db.js";
 import { googleBudgetOpen, type GoogleCallBudget } from "../maps/googleBudget.js";
 import type { TripRow } from "../db/tripLog.js";
-import { liveTrafficSettings, tripCallCap, type LiveTrafficSettings } from "../maps/liveTraffic.js";
+import { liveTrafficSettings, type LiveTrafficSettings } from "../maps/liveTraffic.js";
 import { alongRoute, decodePolyline } from "../maps/polyline.js";
 import { EstimateRouter, haversineKm, type LatLng, type Router } from "../maps/routing.js";
 
@@ -88,7 +88,11 @@ export type RouteCallLimit = { kind: "first_of_leg"; ceiling: number } | { kind:
 export const routeCallLimit = (isReroute: boolean, roadLines: { reroutesPerTrip: number; maxCallsPerTrip: number }): RouteCallLimit =>
   isReroute ? { kind: "reroute", reroutesPerTrip: roadLines.reroutesPerTrip, ceiling: roadLines.maxCallsPerTrip } : { kind: "first_of_leg", ceiling: roadLines.maxCallsPerTrip };
 
-/** Gives a claimed slot back (Google did not answer, or the answer lost the write); a re-route gives its count back too. */
+/**
+ * Gives a claimed slot back when NO Google call was made with it (the router answered the estimate: breaker, budget,
+ * failure); a re-route gives its count back too. Fable round 7: a call Google answered always stays counted, even when
+ * its store loses the race, so the safety ceiling counts every real call.
+ */
 export async function releaseRouteCall(ex: Executor, tripId: string, reroute = false): Promise<void> {
   await ex
     .updateTable("trips")
@@ -123,7 +127,7 @@ export async function storeCountedRoute(ex: Executor, trip: Pick<TripRow, "trip_
 export const NEAR_END_METERS = 50;
 
 /** `called`: the route is a NEW Google answer of this tick; its slot is claimed (claimRouteCall), the handler stores it or gives the slot back. */
-export type EtaRoutePrepared = { kind: "eta_route"; target: "pickup" | "dropoff"; basis: string; route: EtaRoute | null; leg: { distanceMeters: number; durationSeconds: number; source: "google" | "estimate" }; called?: boolean; cap?: number; reroute?: boolean };
+export type EtaRoutePrepared = { kind: "eta_route"; target: "pickup" | "dropoff"; basis: string; route: EtaRoute | null; leg: { distanceMeters: number; durationSeconds: number; source: "google" | "estimate" }; called?: boolean; reroute?: boolean };
 
 export const asRoute = (value: unknown): EtaRoute | null => {
   const r = value as Partial<EtaRoute> | null;
@@ -182,7 +186,6 @@ export async function prepareEtaRoute(ex: Executor, trip: TripRow, target: "pick
   // Fable rounds 5-6: the first route of a leg is always allowed (a new driver included); a re-route needs
   // route_reroutes < reroutesPerTrip; every call stays under the safety ceiling maxCallsPerTrip (default 20) and the
   // daily budget. Both limits are claimed in ONE update (claimRouteCall).
-  const cap = tripCallCap(settings.roadLines);
   // Fable round 4: the count is the TRIP's (route_reroutes); the first route of a leg (none stored for it yet, e.g.
   // the drop-off after an estimate quote) is never a re-route.
   const reroutesUsed = trip.route_reroutes ?? 0;
@@ -213,7 +216,7 @@ export async function prepareEtaRoute(ex: Executor, trip: TripRow, target: "pick
   const leg = await traffic.route([fix, ...via, to], { shape: false, budget: ask });
   if (leg.source !== "google" || !leg.polyline) await releaseRouteCall(ex, trip.trip_id, isReroute);
   if (leg.source === "google" && leg.polyline) {
-    return { kind: "eta_route", target, basis, route: { target, polyline: leg.polyline, meters: leg.distanceMeters, seconds: leg.durationSeconds, at: now.toISOString(), offSince: null, calls, reroutes: reroutesUsed + (isReroute ? 1 : 0) }, leg: { distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds, source: "google" }, called: true, cap, reroute: isReroute };
+    return { kind: "eta_route", target, basis, route: { target, polyline: leg.polyline, meters: leg.distanceMeters, seconds: leg.durationSeconds, at: now.toISOString(), offSince: null, calls, reroutes: reroutesUsed + (isReroute ? 1 : 0) }, leg: { distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds, source: "google" }, called: true, reroute: isReroute };
   }
   // v0.18.171 (atCap): Google refused (quota, budget, failure) while a stored route exists: keep following it.
   if (followed !== null) return { kind: "eta_route", target, basis, route: followed.route, leg: { distanceMeters: followed.remainingMeters, durationSeconds: followed.remainingSeconds, source: "google" } };

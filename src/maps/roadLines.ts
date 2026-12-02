@@ -197,7 +197,8 @@ async function legRoadLine(db: Db, driverId: string, trip: TripRow, target: "pic
   const previous = asRoute(trip.eta_route);
   const route: EtaRoute = { target, polyline: leg.polyline, meters: leg.distanceMeters, seconds: leg.durationSeconds, at: now.toISOString(), offSince: null, calls: (previous?.calls ?? 0) + 1, reroutes: (trip.route_reroutes ?? 0) + (isReroute ? 1 : 0) };
   // ONE update: the route and the trip counter, only if the trip still holds what this was worked out from.
-  if (!(await storeCountedRoute(db, trip, route, driverId))) await releaseRouteCall(db, trip.trip_id, isReroute);
+  // Fable round 7: the call was made: it stays counted even if the store loses the race.
+  await storeCountedRoute(db, trip, route, driverId);
   const points = leg.points && leg.points.length >= 2 ? leg.points : decodePolyline(leg.polyline);
   const line: RoadLine = { source: "google", points, distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds };
   cache.put(key, line, now.getTime());

@@ -26,7 +26,7 @@ beforeEach(async () => {
 describe("e2e trip scenario (route + ETA)", () => {
   it("quote to drop-off: road line always, version grows, google ETA, re-routes per trip, cap kept", async () => {
     w.google.bend = true;
-    await w.setRoadLines({ on: true, maxCallsPerTrip: 2, reroutesPerTrip: 2 });
+    await w.setRoadLines({ on: true, maxCallsPerTrip: 20, reroutesPerTrip: 2 }); // Fable round 7: the real default ceiling
     const { tripId } = await w.accepted();
     let lastVersion = 0;
     const check = async (step: string, opts: { changed?: boolean; reroutes: number }) => {

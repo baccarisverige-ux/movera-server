@@ -208,3 +208,61 @@ describe("route-eta-2026-12-01: liveTraffic.roadLines.reroutesPerTrip saves (con
     expect((await liveTrafficSettings(database.db, "Z004")).roadLines.reroutesPerTrip).toBe(6);
   });
 });
+
+// Fable round 7 (blocker): an OLD saved maxCallsPerTrip (1-4, the v0.18.171 range) must still publish and restore;
+// the server reads any value below 10 as the safety ceiling 20.
+describe("Fable round 7: an old maxCallsPerTrip 1-4 still publishes and restores (reads as 20)", () => {
+  const ZONE = "Z009";
+  const publish = async (headers: Record<string, string>, expectedVersion: number, key: string) =>
+    app.inject({ method: "POST", url: "/api/v1/admin/config/dispatch/publish", headers: { ...headers, "content-type": "application/json", "idempotency-key": key }, payload: { expectedVersion, zoneId: ZONE } });
+  const draftOf = async (headers: Record<string, string>) => {
+    const res = await send("GET", `/admin/config/dispatch?zoneId=${ZONE}`, headers);
+    if (res.statusCode === 404) return { version: 1, liveVersion: 0 }; // no document yet: the first save uses 1
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json() as { version: number; liveVersion: number };
+  };
+  const oldDoc = () => {
+    const base = forZone(sample("dispatch_document"), ZONE) as Record<string, unknown>;
+    return { ...base, liveTraffic: { on: true, offRouteMeters: 200, offRouteSeconds: 30, behindMinutes: 5, roadLines: { on: true, maxCallsPerTrip: 20, reroutesPerTrip: 8 } } };
+  };
+  /** Sets maxCallsPerTrip inside a stored document (as it was saved before v0.18.194). */
+  const withCalls = (document: unknown, n: number) => {
+    const d = structuredClone(document) as { liveTraffic: { roadLines: Record<string, unknown> } };
+    d.liveTraffic.roadLines.maxCallsPerTrip = n;
+    return JSON.stringify(d);
+  };
+
+  it("publish an old draft with maxCallsPerTrip 4: 200, effective 20", async () => {
+    const owner = await adminSession(app, database.db, "super", { now: clock.now });
+    const saved = await send("PUT", "/admin/config/dispatch", owner.headers, { expectedVersion: (await draftOf(owner.headers)).version, zoneId: ZONE, document: oldDoc() });
+    expect(saved.statusCode, saved.body).toBe(200);
+    const row = await database.db.selectFrom("config_drafts").select("document").where("doc", "=", "dispatch").where("zone_id", "=", ZONE).executeTakeFirstOrThrow();
+    await database.db.updateTable("config_drafts").set({ document: withCalls(row.document, 4) as never }).where("doc", "=", "dispatch").where("zone_id", "=", ZONE).execute();
+    const published = await publish(owner.headers, saved.json().version, "r7-publish-old-draft-key");
+    expect(published.statusCode, published.body).toBe(200);
+    const { liveTrafficSettings } = await import("../../src/maps/liveTraffic.js");
+    expect((await liveTrafficSettings(database.db, ZONE)).roadLines.maxCallsPerTrip).toBe(20);
+  });
+
+  it("restore an old published version with maxCallsPerTrip 4: 200, effective 20", async () => {
+    const owner = await adminSession(app, database.db, "super", { now: clock.now });
+    const first = await draftOf(owner.headers);
+    const a = await send("PUT", "/admin/config/dispatch", owner.headers, { expectedVersion: first.version, zoneId: ZONE, document: oldDoc() });
+    expect(a.statusCode, a.body).toBe(200);
+    const pa = await publish(owner.headers, a.json().version, "r7-restore-version-a-key");
+    expect(pa.statusCode, pa.body).toBe(200);
+    const oldVersion = (await draftOf(owner.headers)).liveVersion;
+    // The history row of that version, as it was saved before v0.18.194 (maxCallsPerTrip 4).
+    const hist = await database.db.selectFrom("config_history").select("document").where("doc", "=", "dispatch").where("zone_id", "=", ZONE).where("version", "=", oldVersion).executeTakeFirstOrThrow();
+    await database.db.updateTable("config_history").set({ document: withCalls(hist.document, 4) as never }).where("doc", "=", "dispatch").where("zone_id", "=", ZONE).where("version", "=", oldVersion).execute();
+    const b = await send("PUT", "/admin/config/dispatch", owner.headers, { expectedVersion: (await draftOf(owner.headers)).version, zoneId: ZONE, document: { ...oldDoc(), liveTraffic: { ...oldDoc().liveTraffic, roadLines: { on: true, maxCallsPerTrip: 30, reroutesPerTrip: 8 } } } });
+    expect(b.statusCode, b.body).toBe(200);
+    const pb = await publish(owner.headers, b.json().version, "r7-restore-version-b-key");
+    expect(pb.statusCode, pb.body).toBe(200);
+    const live = (await draftOf(owner.headers)).liveVersion;
+    const restored = await send("POST", "/admin/config/dispatch/restore", owner.headers, { zoneId: ZONE, expectedVersion: live, version: oldVersion });
+    expect(restored.statusCode, restored.body).toBe(200);
+    const { liveTrafficSettings } = await import("../../src/maps/liveTraffic.js");
+    expect((await liveTrafficSettings(database.db, ZONE)).roadLines.maxCallsPerTrip).toBe(20);
+  });
+});

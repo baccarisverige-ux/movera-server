@@ -20,6 +20,9 @@ const BLOCKERS: Array<[string, string, string]> = [
   ["R5 4th driver got no pickup route", "test/maps/route_eta_review.test.ts", "round 5: a 4th driver after 3 driver changes still gets a pickup route"],
   ["R6 no safety ceiling on a runaway trip", "test/maps/route_eta_review.test.ts", "round 6: the safety ceiling stops call 21 (first routes included)"],
   ["R6 parallel re-routes overshot the cap", "test/maps/route_eta_review.test.ts", "round 6: parallel re-route claims at 7 of 8 make exactly 1 call"],
+  ["R7 an old maxCallsPerTrip 4 broke publish", "test/config/config.test.ts", "publish an old draft with maxCallsPerTrip 4: 200, effective 20"],
+  ["R7 an old maxCallsPerTrip 4 broke restore", "test/config/config.test.ts", "restore an old published version with maxCallsPerTrip 4: 200, effective 20"],
+  ["R7 an answered call lost to the store was given back", "test/maps/route_eta_review.test.ts", "round 7: a Google call whose store loses the race still counts under the ceiling"],
   ["E2E whole trip scenario", "test/e2e/trip_scenario_route_eta.test.ts", "quote to drop-off: road line always, version grows, google ETA, re-routes per trip, cap kept"],
 ];
 

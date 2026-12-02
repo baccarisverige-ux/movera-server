@@ -13,7 +13,7 @@ import { headingTick } from "./headingCheck.js";
 import { takeBackLateBooked } from "./ride.js";
 import { statusTarget, TRIP_ETA } from "./etaNow.js";
 import { maybePushArriving } from "../notifications/tripPush.js";
-import { asRoute, etaRouteBasis, followRoute, nextStopEta, isEtaRoutePrepared, prepareEtaRoute, releaseRouteCall, routeHash, storeCountedRoute, type EtaRoutePrepared } from "./etaRoute.js";
+import { asRoute, etaRouteBasis, followRoute, nextStopEta, isEtaRoutePrepared, prepareEtaRoute, routeHash, storeCountedRoute, type EtaRoutePrepared } from "./etaRoute.js";
 import { liveTrafficSettings } from "../maps/liveTraffic.js";
 import { nextStopIndex, visitsOf } from "./ride/stopClock.js";
 
@@ -106,8 +106,7 @@ export function etaHandler(router: Router, traffic?: Router): TimerHandler {
       // cleared the stored route in between is not written back over.
       const prepared = isEtaRoutePrepared(timer.prepared) ? timer.prepared : null;
       let followed: EtaRoutePrepared | null = prepared !== null && prepared.target === target && prepared.basis === etaRouteBasis(trip) ? prepared : null;
-      // A claimed Google slot whose answer is not used here is given back.
-      if (prepared?.called && followed === null) await releaseRouteCall(trx, trip.trip_id, prepared.reroute === true);
+      // Fable round 7: a claimed slot whose Google answer is not used here stays counted (Google was called).
       // Review #345 M2: the trip changed under the tick (GET /routes/driving stored a route meanwhile): follow the route
       // the locked trip now holds for this target, with no network call, instead of the estimate.
       const held = asRoute(trip.eta_route);
@@ -127,7 +126,7 @@ export function etaHandler(router: Router, traffic?: Router): TimerHandler {
         const route = followed.route.sent === hash ? followed.route : { ...followed.route, sent: hash };
         // v0.18.171 (googleRoadLines.counter): a new Google answer is stored with the trip's counter in ONE update.
         const stored = followed.called ? await storeCountedRoute(trx, trip, route, trip.driver_id!) : (await trx.updateTable("trips").set({ eta_route: JSON.stringify(route) }).where("trip_id", "=", trip.trip_id).execute(), true);
-        if (followed.called && !stored) await releaseRouteCall(trx, trip.trip_id, followed.reroute === true);
+        // Fable round 7: a Google answer that lost the store stays counted (the call was made): no give-back.
         if (stored && followed.route.sent !== hash) legRoute = { target: route.target, polyline: route.polyline };
       }
       // v0.18.13 (G5-8): the heading-to-pickup check runs with every tick to the pickup. v0.18.35 (owner Q-A, job 4): a

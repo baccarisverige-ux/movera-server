@@ -32558,7 +32558,7 @@ components:
                     driver''s road line; default follows liveTraffic.on.'
                 maxCallsPerTrip:
                   type: integer
-                  minimum: 10
+                  minimum: 1
                   maximum: 50
                   description: 'v0.18.171 (contract.json#googleRoadLines): v0.18.194 (Fable round 6, the rule in force): (1)
                     the FIRST route of each leg (to the pickup, to each stop, to the drop-off; a new driver''s first pickup
@@ -32568,7 +32568,8 @@ components:
                     Google calls (trips.google_route_calls: the Google quote, every first route, every re-route) stops a runaway
                     trip and never a normal one; (4) the daily budget (road-line share, prices inside quotesPerDay). The rider''s
                     maps add 0 calls; POST /routes is on the prices share. The safety ceiling: 10 to 50, default 20 (v0.18.194;
-                    was 1 to 4, default 4).'
+                    was 1 to 4, default 4). The schema accepts 1 to 50 so an old saved 1-4 still publishes and restores; any
+                    value below 10 READS as 20.'
                 reroutesPerTrip:
                   type: integer
                   minimum: 0
