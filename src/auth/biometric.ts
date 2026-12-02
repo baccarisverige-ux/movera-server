@@ -7,6 +7,7 @@ import { riderBlocked, suspendedError } from "../riders/moderation.js";
 import { closedError, isClosed } from "../accounts/deletion.js";
 import { countryOfPhone } from "../config/countryLimits.js";
 import { audit } from "../admin/audit.js";
+import { notify } from "../notifications/service.js";
 import type { Principal } from "./guard.js";
 import { assertSubjectInScope, signOutReason, type SessionSubject } from "./adminSessions.js";
 import { sessionsRevoked } from "./sessionCache.js";
@@ -25,7 +26,7 @@ type BiometricContract = {
   maxAgeDaysRange: [number, number];
 };
 const BIO = (contract as unknown as { biometricSignIn: BiometricContract }).biometricSignIn;
-const DEFAULTS = (contract as unknown as { configDefaults: { biometricSignIn: { enabled: boolean; maxAgeDays: number | null } } }).configDefaults.biometricSignIn;
+const DEFAULTS = (contract as unknown as { configDefaults: { biometricSignIn: BiometricSetting } }).configDefaults.biometricSignIn;
 export const DEVICE_ID = new RegExp(BIO.deviceIdPattern);
 export const LOST_ANSWER_MS = BIO.lostAnswerSeconds * 1000;
 const DAY_MS = 24 * 3_600_000;
@@ -39,17 +40,20 @@ const refused = (reason: string) => new ApiError("unauthenticated", "Please sign
 
 /* ---------------------------------------------------------------- the country setting */
 
-export type BiometricSetting = { enabled: boolean; maxAgeDays: number | null };
+export type BiometricSetting = { enabled: boolean; maxAgeDays: number | null; askScreen: boolean; invitePush: boolean };
 
 const ageOk = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= BIO.maxAgeDaysRange[0] && value <= BIO.maxAgeDaysRange[1];
 
 /** CountryRules.biometricSignIn as stored; anything missing or wrong reads as the default (on, no maximum age). */
 export function biometricSettingOf(rules: unknown): BiometricSetting {
   const raw = (rules as { biometricSignIn?: unknown } | null | undefined)?.biometricSignIn;
-  const value = (raw && typeof raw === "object" ? raw : {}) as { enabled?: unknown; maxAgeDays?: unknown };
+  const value = (raw && typeof raw === "object" ? raw : {}) as { enabled?: unknown; maxAgeDays?: unknown; askScreen?: unknown; invitePush?: unknown };
   return {
     enabled: typeof value.enabled === "boolean" ? value.enabled : DEFAULTS.enabled,
     maxAgeDays: ageOk(value.maxAgeDays) ? value.maxAgeDays : DEFAULTS.maxAgeDays,
+    // v0.18.195 (owner 2026-12-02): the choice screen (default on) and the one-time push (default off).
+    askScreen: typeof value.askScreen === "boolean" ? value.askScreen : DEFAULTS.askScreen,
+    invitePush: typeof value.invitePush === "boolean" ? value.invitePush : DEFAULTS.invitePush,
   };
 }
 
@@ -60,7 +64,7 @@ export async function biometricSettingFor(ex: Executor, country: string | null):
   return biometricSettingOf(row?.document);
 }
 
-/** PUT country_rules: only the country standard carries it; enabled true / false, maxAgeDays null or 1-365, no other key. */
+/** PUT country_rules: only the country standard carries it; enabled / askScreen / invitePush true or false, maxAgeDays null or 1-365, no other key. */
 export function checkBiometricSignIn(zoneKind: string, document: unknown): void {
   if (!document || typeof document !== "object" || !("biometricSignIn" in document)) return;
   if (zoneKind !== "standard") throw new ApiError("invalid_request", "Biometric sign-in is set per country, on the country standard.", { reason: "biometric_sign_in_country_only" });
@@ -68,8 +72,9 @@ export function checkBiometricSignIn(zoneKind: string, document: unknown): void 
   const bad = (message: string) => new ApiError("invalid_request", message, { reason: "invalid_document" });
   if (!value || typeof value !== "object" || Array.isArray(value)) throw bad("biometricSignIn must be an object.");
   const v = value as Record<string, unknown>;
-  for (const key of Object.keys(v)) if (key !== "enabled" && key !== "maxAgeDays") throw bad(`biometricSignIn has no ${key.slice(0, 40)}.`);
-  if ("enabled" in v && typeof v["enabled"] !== "boolean") throw bad("biometricSignIn.enabled must be true or false.");
+  const KEYS = ["enabled", "maxAgeDays", "askScreen", "invitePush"];
+  for (const key of Object.keys(v)) if (!KEYS.includes(key)) throw bad(`biometricSignIn has no ${key.slice(0, 40)}.`);
+  for (const key of ["enabled", "askScreen", "invitePush"]) if (key in v && typeof v[key] !== "boolean") throw bad(`biometricSignIn.${key} must be true or false.`);
   if ("maxAgeDays" in v && v["maxAgeDays"] !== null && !ageOk(v["maxAgeDays"])) {
     throw bad(`biometricSignIn.maxAgeDays must be empty (no limit) or a whole number from ${BIO.maxAgeDaysRange[0]} to ${BIO.maxAgeDaysRange[1]}.`);
   }
@@ -327,3 +332,79 @@ export async function adminRevokeBiometric(trx: Trx, who: Principal, subject: Se
   return { revoked: revoked.length, items: await activeBiometricDevices(trx, subject) };
 }
 
+
+/* ---------------------------------------------------------------- status + the one-time push (v0.18.195) */
+
+export type StatusBody = { deviceId: string; platform: "ios" | "android"; capable: boolean; declined: boolean };
+
+/** PUT /auth/biometric/status (contract.json#biometricSignIn.status): the phone's report; answers the country's switches. */
+export async function reportBiometricStatus(trx: Trx, who: { actor: App; subjectId: string }, body: StatusBody, now: Date): Promise<{ enabled: boolean; askScreen: boolean }> {
+  await trx
+    .insertInto("biometric_status")
+    .values({ actor: who.actor, subject_id: who.subjectId, device_id: body.deviceId, platform: body.platform, capable: body.capable, declined: body.declined, reported_at: now, invite_sent_at: null })
+    .onConflict((oc) => oc.columns(["actor", "subject_id", "device_id"]).doUpdateSet({ platform: body.platform, capable: body.capable, declined: body.declined, reported_at: now }))
+    .execute();
+  const phone = await phoneOf(trx, who.actor, who.subjectId);
+  const setting = await biometricSettingFor(trx, phone === null ? null : countryOfPhone(phone));
+  return { enabled: setting.enabled, askScreen: setting.enabled && setting.askScreen };
+}
+
+type InviteTexts = { pushTitle: Record<string, string>; pushBody: Record<string, string> };
+const QUIET = (contract as unknown as { biometricSignIn: { quietHours: { from: number; to: number } } }).biometricSignIn.quietHours;
+const METHOD: Record<"ios" | "android", Record<string, string>> = { ios: { sv: "Face ID", fr: "Face ID", en: "Face ID" }, android: { sv: "biometri", fr: "biométrie", en: "biometrics" } };
+
+/** True inside quiet hours (21:00-08:00) in [timeZone]. */
+export function inQuietHours(now: Date, timeZone: string): boolean {
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", hourCycle: "h23" }).format(now));
+  return hour >= QUIET.from || hour < QUIET.to;
+}
+
+/**
+ * POST /admin/biometric-invite/send { country } (contract.json#biometricSignIn.invitePush; owner 2026-12-02): ONE push to
+ * each rider / driver of the country whose phone reported capable and not declined, with no active biometric device and
+ * never sent. Quiet hours (21-08 in the country's time zone): nothing is sent, they wait for the next send. Audited.
+ */
+export async function sendBiometricInvites(trx: Trx, who: Principal, country: string, now: Date): Promise<{ sent: number; quietHours: number; already: number }> {
+  const setting = await biometricSettingFor(trx, country);
+  if (!setting.enabled || !setting.invitePush) throw new ApiError("conflict", "The Face ID push is off for this country.", { reason: "invite_push_off" });
+  const zone = await trx.selectFrom("zones").select("time_zone").where("zone_id", "=", `standard-${country}`).executeTakeFirst();
+  const rows = await trx
+    .selectFrom("biometric_status")
+    .selectAll()
+    .where("capable", "=", true)
+    .where("declined", "=", false)
+    .orderBy("reported_at", "desc")
+    .execute();
+  const texts = (contract as unknown as { biometricSignIn: { texts: InviteTexts } }).biometricSignIn.texts;
+  const quiet = inQuietHours(now, zone?.time_zone ?? "Europe/Stockholm");
+  const seen = new Set<string>();
+  let sent = 0;
+  let waiting = 0;
+  let already = 0;
+  for (const row of rows) {
+    const key = `${row.actor}:${row.subject_id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const phone = await phoneOf(trx, row.actor, row.subject_id);
+    if (phone === null || countryOfPhone(phone) !== country) continue;
+    const sentBefore = await trx.selectFrom("biometric_status").select("device_id").where("actor", "=", row.actor).where("subject_id", "=", row.subject_id).where("invite_sent_at", "is not", null).executeTakeFirst();
+    const anyDeclined = await trx.selectFrom("biometric_status").select("device_id").where("actor", "=", row.actor).where("subject_id", "=", row.subject_id).where("declined", "=", true).executeTakeFirst();
+    const active = await trx.selectFrom("biometric_devices").select("id").where("actor", "=", row.actor).where("subject_id", "=", row.subject_id).where("revoked_at", "is", null).executeTakeFirst();
+    if (sentBefore !== undefined || anyDeclined !== undefined || active !== undefined) {
+      already++;
+      continue;
+    }
+    if (quiet) {
+      waiting++;
+      continue;
+    }
+    const fill = (m: Record<string, string>) => Object.fromEntries(Object.entries(m).map(([lang, text]) => [lang, text.replace("{method}", METHOD[row.platform][lang] ?? "Face ID")]));
+    const title = fill(texts.pushTitle);
+    const body = fill(texts.pushBody);
+    await notify(trx, { audience: row.actor, subjectId: row.subject_id, kind: "biometric_invite", title: title["sv"]!, body: body["sv"]!, deepLink: row.actor === "driver" ? "movera-driver://face-id" : "movera://face-id", data: { texts: { title, body } }, bell: false }, now);
+    await trx.updateTable("biometric_status").set({ invite_sent_at: now }).where("actor", "=", row.actor).where("subject_id", "=", row.subject_id).execute();
+    sent++;
+  }
+  await audit(trx, { adminId: who.subjectId, action: "biometric.invite_push", targetType: "country", targetId: country, zoneId: `standard-${country}`, detail: { sent, quietHours: waiting, already }, at: now });
+  return { sent, quietHours: waiting, already };
+}

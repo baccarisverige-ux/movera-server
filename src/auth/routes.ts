@@ -7,7 +7,7 @@ import { authenticate, authenticateAdmin } from "./guard.js";
 import { unlockSignIn, refreshTokens, requestOtp, signInWithProvider, signOut, verifyOtp, type AuthDeps } from "./service.js";
 import { startEmailChange, startPhoneChange, verifyEmailChange, verifyPhoneChange } from "./accountChange.js";
 import { joinWaitlist, listTestAccounts, listWaitlist } from "./waitlist.js";
-import { DEVICE_ID, enrollBiometric, refreshWithBiometric, revokeOwnBiometric } from "./biometric.js";
+import { DEVICE_ID, enrollBiometric, refreshWithBiometric, reportBiometricStatus, revokeOwnBiometric } from "./biometric.js";
 
 /** contract §8: /auth/otp/request, /auth/otp/verify, /auth/provider, /auth/refresh, /auth/sign-out, /push/devices(/unregister). */
 
@@ -41,6 +41,7 @@ const DeviceId = z.string().regex(DEVICE_ID);
 const BiometricEnrollBody = z.object({ deviceId: DeviceId, platform: z.enum(["ios", "android"]), kind: z.enum(["face", "fingerprint", "iris", "unknown"]) }).strict();
 const BiometricRefreshBody = z.object({ deviceId: DeviceId, biometricToken: z.string().min(1).max(128) }).strict();
 const BiometricRevokeBody = z.object({ deviceId: DeviceId }).strict();
+const BiometricStatusBody = z.object({ deviceId: DeviceId, platform: z.enum(["ios", "android"]), capable: z.boolean(), declined: z.boolean() }).strict();
 
 export async function authRoutes(app: FastifyInstance, deps: AuthDeps): Promise<void> {
   const client = (request: { ip: string; headers: Record<string, unknown> }) => ({
@@ -102,6 +103,12 @@ export async function authRoutes(app: FastifyInstance, deps: AuthDeps): Promise<
     const now = deps.clock?.() ?? new Date();
     const made = await deps.db.transaction().execute((trx) => enrollBiometric(trx, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId, sessionId: who.sessionId }, body, now));
     return reply.status(201).send(made);
+  });
+  // v0.18.195 (contract.json#biometricSignIn.status; owner 2026-12-02): the phone's report + the country's switches.
+  app.put(`${API_PREFIX}/auth/biometric/status`, async (request) => {
+    const who = await authenticate(request, guard, ["rider", "driver"]);
+    const body = parseBody(BiometricStatusBody, request.body);
+    return deps.db.transaction().execute((trx) => reportBiometricStatus(trx, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId }, body, deps.clock?.() ?? new Date()));
   });
   app.post(`${API_PREFIX}/auth/biometric/revoke`, async (request, reply) => {
     const who = await authenticate(request, guard, ["rider", "driver"], { allowEndedSession: true });

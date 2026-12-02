@@ -6,7 +6,7 @@ _V189 = "v0.18.195 (job 0.18.189, contract.json#biometricSignIn): "
 for _n in ("BiometricEnrollRequest", "BiometricEnrollment", "BiometricRefreshRequest", "BiometricSignInTokens", "BiometricRevokeRequest",
            "AdminBiometricDevice", "AdminBiometricDeviceList", "AdminBiometricRevokeCommand", "AdminBiometricRevokeResult"):
     assert _n not in S, _n + " exists before v0.18.189"
-for _p in ("/auth/biometric/enroll", "/auth/biometric/refresh", "/auth/biometric/revoke"):
+for _p in ("/auth/biometric/enroll", "/auth/biometric/refresh", "/auth/biometric/revoke", "/auth/biometric/status", "/admin/biometric-invite/send"):
     assert _p not in PATHS, _p + " exists before v0.18.189"
 _DID = s("A random id the app made once for this install (" + _BS["deviceIdPattern"] + ").", pattern=_BS["deviceIdPattern"])
 _BT = s("Opaque; single use. " + _BS["token"], minLength=1, maxLength=128)
@@ -22,7 +22,7 @@ S["BiometricSignInTokens"] = obj(_tok, list(S["AuthTokens"]["required"]) + ["bio
 S["BiometricRevokeRequest"] = obj({"deviceId": _DID}, ["deviceId"], _V189 + _BS["revoke"], addl=False)
 for o in [
     op("post", "/auth/biometric/refresh", "biometricRefresh", "Sign in again with the phone's biometric token (no SMS)", ["rider", "driver"], "Auth",
-       body="BiometricRefreshRequest", ok=(200, "BiometricSignInTokens"), desc=_V189 + _BS["refresh"] + " " + _BS["lostAnswer"] + " " + _BS["smsAskedWhen"] + " " + _BS["apps"]["endedByMovera"]),
+       body="BiometricRefreshRequest", ok=(200, "BiometricSignInTokens"), desc=_V189 + _BS["refresh"] + " " + _BS["lostAnswer"] + " " + _BS["smsAskedWhen"] + " " + _BS["apps"]["endedByMovera"] + " " + _BS["apps"]["quickSignIn"]),
 ]:
     o["security"] = []
 op("post", "/auth/biometric/enroll", "biometricEnroll", "Turn biometric sign-in on for this phone", ["rider", "driver"], "Auth",
@@ -37,7 +37,19 @@ S["CountryRules"]["properties"]["biometricSignIn"] = obj(OrderedDict([
     ("enabled", {**b("Biometric sign-in for this country's numbers."), "default": _d189["enabled"]}),
     ("maxAgeDays", {"oneOf": [i(minimum=_BS["maxAgeDaysRange"][0], maximum=_BS["maxAgeDaysRange"][1]), {"type": "null"}],
                     "description": "null = no limit (default): days since the last SMS sign-in on the phone.", "default": _d189["maxAgeDays"]}),
+    ("askScreen", {**b("The Face ID choice screen (after the first SMS sign-in and once for people already signed in)."), "default": _d189["askScreen"]}),
+    ("invitePush", {**b("The one-time Face ID push to existing accounts (owner 2026-12-02: off until the job ships)."), "default": _d189["invitePush"]}),
 ]), [], _V189 + _BS["setting"], addl=False)
+S["BiometricStatusRequest"] = obj(OrderedDict([("deviceId", _DID), ("platform", s(enum=["ios", "android"])), ("capable", b("Biometrics enrolled on the phone.")),
+                                               ("declined", b("The person chose not to use it."))]), ["deviceId", "platform", "capable", "declined"], _V189 + _BS["status"], addl=False)
+S["BiometricStatus"] = obj(OrderedDict([("enabled", b("Biometric sign-in on in the person's country.")), ("askScreen", b("The choice screen may be shown."))]),
+                           ["enabled", "askScreen"], _V189 + _BS["status"])
+op("put", "/auth/biometric/status", "biometricStatus", "Report this phone's biometrics and read the country's Face ID settings", ["rider", "driver"], "Auth",
+   body="BiometricStatusRequest", ok=(200, "BiometricStatus"), desc=_V189 + _BS["status"])
+S["AdminBiometricInviteSend"] = obj({"country": s(pattern="^[A-Z]{2}$")}, ["country"], _V189 + _BS["invitePush"], addl=False)
+S["AdminBiometricInviteResult"] = obj(OrderedDict([("sent", i(minimum=0)), ("quietHours", i(minimum=0)), ("already", i(minimum=0))]), ["sent", "quietHours", "already"], _V189 + _BS["invitePush"])
+op("post", "/admin/biometric-invite/send", "adminSendBiometricInvite", "Send the one-time Face ID push now (one country)", ["admin"], "Admin · Settings",
+   body="AdminBiometricInviteSend", ok=(200, "AdminBiometricInviteResult"), mutation=True, permission="settings.publish", desc=_V189 + _BS["invitePush"])
 S["AdminBiometricDevice"] = obj(OrderedDict([
     ("deviceId", _DID), ("platform", s(enum=["ios", "android"])), ("kind", _KIND),
     ("createdAt", ref("Timestamp")), ("lastUsedAt", {"oneOf": [ref("Timestamp"), {"type": "null"}]}), ("lastSmsAt", ref("Timestamp")),

@@ -23128,7 +23128,16 @@ paths:
         ends with a 401 reason other than session_expired (signed_out_by_movera, session_ended, session_revoked, refresh_token_reused
         and any other), the app deletes its kept token and opens the SMS sign-in at once, with no scan. Only session_expired
         (or an app opened with no session) starts the scan. On POST /auth/biometric/refresh a 401, 403, 404 or 410 deletes
-        the token and asks for SMS; 408, 429, 5xx and no answer keep it (Försök igen / Logga in med SMS).'
+        the token and asks for SMS; 408, 429, 5xx and no answer keep it (Försök igen / Logga in med SMS). The bottom block
+        in the Movera sign-in design (today''s font, button radius and colours): texts.welcomeBack and the masked phone (+46
+        70 *** ** 67: country code, the first 2 digits, the last 2; kept on the phone at the SMS sign-in, never sent); one
+        black full-width button with the method''s glyph and texts.quickButton (Android: the method name, e.g. biometri);
+        under it one white full-width button with a light grey border (as the Apple / Google buttons), texts.otherMethod.
+        The black button opens the system''s own Face ID / BiometricPrompt at once; success: POST /auth/biometric/refresh,
+        straight in. Cancel or a failed scan: stay on this screen (no fallback screen). otherMethod shows today''s sign-in
+        block exactly as it is (phone number, terms, Continue, or, Apple / Google, Need help?) plus only a small tap at the
+        very bottom: the glyph and texts.quickButton, back to this block. A server refusal or a changed key: the token goes,
+        changedBody / revokedBody and SMS.'
       tags:
       - Auth
       x-actor:
@@ -23181,14 +23190,12 @@ paths:
         be signed in. It can never turn Face ID on again with that session: POST /auth/biometric/enroll from any session of
         the person that began before the latest Movera revoke is 403 biometric_revoked. A new SMS sign-in (a new session)
         lifts it. The revoked token itself is refused for good (401 biometric_revoked). After a successful SMS sign-in (not
-        after a biometric one), when the phone has biometrics enrolled, the platform is iOS or Android and Face ID is not
-        already on for this person on this phone: the opt-in sheet. Ja: the phone''s own scan once, then POST /auth/biometric/enroll
-        and the token is saved behind biometrics. Inte nu: never asked on app start; asked again only on a later SMS sign-in,
-        at most offersMax times in all per phone (counted on the phone). The settings switch can always turn it on. Owner
-        2026-11-30: a person who is ALREADY signed in on this phone (no new SMS sign-in), with biometrics enrolled and Face
-        ID not on, gets the short question once when the app opens: askTitle with Ja and Inte nu, NO body text. It counts
-        as one of the offersMax offers (at most 2 in all per phone with the sheet after an SMS sign-in) and is shown at most
-        once on open per phone (counted on the phone). Ja: the same as the sheet''s Ja. Never on the web.'
+        after a biometric one), when the phone has biometrics enrolled, the platform is iOS or Android, Face ID is not already
+        on for this person on this phone and the country''s askScreen is on: the choice screen (choice). At most offersMax
+        times in all per phone (counted on the phone); "Använd inte Face ID" ends the offers. The settings switch can always
+        turn it on. Owner 2026-12-02: a person ALREADY signed in on this phone who was never asked (no offer shown on this
+        phone, Face ID off, biometrics enrolled, no SMS sign-in in this app run, askScreen on) gets the choice screen ONCE
+        on the next app open, and from the invitePush push. Never asked again on open after it.'
       tags:
       - Auth
       x-actor:
@@ -23263,6 +23270,107 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /auth/biometric/status:
+    put:
+      operationId: biometricStatus
+      summary: Report this phone's biometrics and read the country's Face ID settings
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): PUT /auth/biometric/status (bearer, rider or
+        driver; owner 2026-12-02): body { deviceId, platform ios | android, capable (biometrics enrolled on the phone), declined
+        ("Använd inte Face ID" / "Ställ in senare" chosen) }. 200 { enabled, askScreen } (the person''s country setting).
+        The app sends it on every open with a live session and after the choice screen. One row per app, person and deviceId;
+        nothing biometric, no place.'
+      tags:
+      - Auth
+      x-actor:
+      - rider
+      - driver
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BiometricStatusRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BiometricStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/biometric-invite/send:
+    post:
+      operationId: adminSendBiometricInvite
+      summary: Send the one-time Face ID push now (one country)
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Owner 2026-12-02: ONE push to existing accounts
+        that have not turned Face ID on and did not choose "Använd inte Face ID": riders and drivers whose phone reported
+        capable true and declined false (status), with no active biometric device, never sent before. Sent through the normal
+        push path (notification kind biometric_invite, push only, no bell; deep link movera://face-id (rider) / movera-driver://face-id
+        (driver) opens the choice screen), so only phones that allowed notifications get it. Quiet hours: never between 21:00
+        and 08:00 in the country standard''s time zone; those people wait for the next send. Admin: CountryRules.biometricSignIn.invitePush
+        on/off per country (default off) and "Skicka nu" (POST /admin/biometric-invite/send { country }, permission settings.publish,
+        409 invite_push_off when off; answer { sent, quietHours, already }), audited biometric.invite_push. Recorded per person
+        (invite_sent_at), never repeated.'
+      tags:
+      - Admin · Settings
+      x-actor:
+      - admin
+      x-permission: settings.publish
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBiometricInviteSend'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminBiometricInviteResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -29700,11 +29808,14 @@ components:
           additionalProperties: false
         biometricSignIn:
           type: object
-          description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): CountryRules.biometricSignIn { enabled, maxAgeDays
-            } on the country standard only (400 biometric_sign_in_country_only elsewhere). enabled: default true. maxAgeDays:
-            null = no limit (default, owner "no SMS needed again"), else 1-365 days since the last SMS sign-in on that phone.
-            The person''s country is his phone number''s country (as SMS sign-in). A switch-off holds at once: enrol and refresh
-            read the live setting.'
+          description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): CountryRules.biometricSignIn { enabled, maxAgeDays,
+            askScreen, invitePush } on the country standard only (400 biometric_sign_in_country_only elsewhere). enabled:
+            default true. maxAgeDays: null = no limit (default, owner "no SMS needed again"), else 1-365 days since the last
+            SMS sign-in on that phone. askScreen: default true; the Face ID choice screen (apps.choice) after the first SMS
+            sign-in and once on open (apps.askSignedIn); off: never shown (the settings switch still works). invitePush: default
+            false (owner 2026-12-02: off until the job ships); the one-time push (invitePush). The person''s country is his
+            phone number''s country (as SMS sign-in). A switch-off holds at once: enrol, refresh and status read the live
+            setting.'
           properties:
             enabled:
               type: boolean
@@ -29718,6 +29829,14 @@ components:
               - type: 'null'
               description: 'null = no limit (default): days since the last SMS sign-in on the phone.'
               default: null
+            askScreen:
+              type: boolean
+              description: The Face ID choice screen (after the first SMS sign-in and once for people already signed in).
+              default: true
+            invitePush:
+              type: boolean
+              description: 'The one-time Face ID push to existing accounts (owner 2026-12-02: off until the job ships).'
+              default: false
           additionalProperties: false
       x-server-only: true
     FeeRule:
@@ -47403,6 +47522,95 @@ components:
           pattern: ^[A-Za-z0-9_-]{16,64}$
           description: A random id the app made once for this install (^[A-Za-z0-9_-]{16,64}$).
       additionalProperties: false
+    BiometricStatusRequest:
+      type: object
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): PUT /auth/biometric/status (bearer, rider or
+        driver; owner 2026-12-02): body { deviceId, platform ios | android, capable (biometrics enrolled on the phone), declined
+        ("Använd inte Face ID" / "Ställ in senare" chosen) }. 200 { enabled, askScreen } (the person''s country setting).
+        The app sends it on every open with a live session and after the choice screen. One row per app, person and deviceId;
+        nothing biometric, no place.'
+      required:
+      - deviceId
+      - platform
+      - capable
+      - declined
+      properties:
+        deviceId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{16,64}$
+          description: A random id the app made once for this install (^[A-Za-z0-9_-]{16,64}$).
+        platform:
+          type: string
+          enum:
+          - ios
+          - android
+        capable:
+          type: boolean
+          description: Biometrics enrolled on the phone.
+        declined:
+          type: boolean
+          description: The person chose not to use it.
+      additionalProperties: false
+    BiometricStatus:
+      type: object
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): PUT /auth/biometric/status (bearer, rider or
+        driver; owner 2026-12-02): body { deviceId, platform ios | android, capable (biometrics enrolled on the phone), declined
+        ("Använd inte Face ID" / "Ställ in senare" chosen) }. 200 { enabled, askScreen } (the person''s country setting).
+        The app sends it on every open with a live session and after the choice screen. One row per app, person and deviceId;
+        nothing biometric, no place.'
+      required:
+      - enabled
+      - askScreen
+      properties:
+        enabled:
+          type: boolean
+          description: Biometric sign-in on in the person's country.
+        askScreen:
+          type: boolean
+          description: The choice screen may be shown.
+    AdminBiometricInviteSend:
+      type: object
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Owner 2026-12-02: ONE push to existing accounts
+        that have not turned Face ID on and did not choose "Använd inte Face ID": riders and drivers whose phone reported
+        capable true and declined false (status), with no active biometric device, never sent before. Sent through the normal
+        push path (notification kind biometric_invite, push only, no bell; deep link movera://face-id (rider) / movera-driver://face-id
+        (driver) opens the choice screen), so only phones that allowed notifications get it. Quiet hours: never between 21:00
+        and 08:00 in the country standard''s time zone; those people wait for the next send. Admin: CountryRules.biometricSignIn.invitePush
+        on/off per country (default off) and "Skicka nu" (POST /admin/biometric-invite/send { country }, permission settings.publish,
+        409 invite_push_off when off; answer { sent, quietHours, already }), audited biometric.invite_push. Recorded per person
+        (invite_sent_at), never repeated.'
+      required:
+      - country
+      properties:
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+      additionalProperties: false
+    AdminBiometricInviteResult:
+      type: object
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Owner 2026-12-02: ONE push to existing accounts
+        that have not turned Face ID on and did not choose "Använd inte Face ID": riders and drivers whose phone reported
+        capable true and declined false (status), with no active biometric device, never sent before. Sent through the normal
+        push path (notification kind biometric_invite, push only, no bell; deep link movera://face-id (rider) / movera-driver://face-id
+        (driver) opens the choice screen), so only phones that allowed notifications get it. Quiet hours: never between 21:00
+        and 08:00 in the country standard''s time zone; those people wait for the next send. Admin: CountryRules.biometricSignIn.invitePush
+        on/off per country (default off) and "Skicka nu" (POST /admin/biometric-invite/send { country }, permission settings.publish,
+        409 invite_push_off when off; answer { sent, quietHours, already }), audited biometric.invite_push. Recorded per person
+        (invite_sent_at), never repeated.'
+      required:
+      - sent
+      - quietHours
+      - already
+      properties:
+        sent:
+          type: integer
+          minimum: 0
+        quietHours:
+          type: integer
+          minimum: 0
+        already:
+          type: integer
+          minimum: 0
     AdminBiometricDevice:
       type: object
       description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Active devices only, newest first, at most 20:

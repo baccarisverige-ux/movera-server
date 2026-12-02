@@ -25,6 +25,8 @@ export const SHARED_ROWS: Record<string, Row> = {
   // v0.18.189 (contract.json#biometricSignIn): the caller's own phone (rider or driver; no admin).
   "POST /auth/biometric/enroll": { scope: "self" },
   "POST /auth/biometric/revoke": { scope: "self" },
+  // v0.18.195 (contract.json#biometricSignIn.status): the caller's own phone report.
+  "PUT /auth/biometric/status": { scope: "self" },
   "GET /trips/:tripId": { scope: "trip", admin: "trips.read" },
   "POST /trips/:tripId/cancel": { scope: "trip" },
   "GET /trips/:tripId/events": { scope: "trip", admin: "trips.read" },

@@ -71,9 +71,9 @@ async function enrolled(phone: string, appName: "rider" | "driver" = "rider") {
 }
 
 describe("contract v0.18.195 (job 0.18.189) biometricSignIn", () => {
-  it("is in the server's contract copy with the owner's defaults (on, no maximum age)", () => {
+  it("is in the server's contract copy with the owner's defaults (on, no maximum age, ask screen on, push off until shipped)", () => {
     expect(BIO.since).toBe("0.18.195");
-    expect((contract as unknown as { configDefaults: { biometricSignIn: unknown } }).configDefaults.biometricSignIn).toEqual({ enabled: true, maxAgeDays: null });
+    expect((contract as unknown as { configDefaults: { biometricSignIn: unknown } }).configDefaults.biometricSignIn).toEqual({ enabled: true, maxAgeDays: null, askScreen: true, invitePush: false });
   });
 });
 
@@ -303,5 +303,76 @@ describe("admin: biometric devices of a rider / driver", () => {
     const list = await app.inject({ method: "GET", url: `/api/v1/admin/drivers/${d.sub}/biometric-devices`, headers: superAdmin });
     expect(list.json().items.map((x: { deviceId: string }) => x.deviceId)).toEqual([d.deviceId]);
     expect((await app.inject({ method: "GET", url: `/api/v1/admin/riders/rdr_nobody/biometric-devices`, headers: superAdmin })).statusCode).toBe(404);
+  });
+});
+
+// v0.18.195 (owner 2026-12-02; contract.json#biometricSignIn.status / invitePush / setting). Fail-before: no
+// PUT /auth/biometric/status, no POST /admin/biometric-invite/send, askScreen / invitePush refused as unknown keys.
+describe("status + the one-time Face ID push", () => {
+  const status = (headers: Record<string, string>, deviceId: string, capable = true, declined = false) =>
+    app.inject({ method: "PUT", url: "/api/v1/auth/biometric/status", headers: { "content-type": "application/json", ...headers }, payload: JSON.stringify({ deviceId, platform: "ios", capable, declined }) });
+  let key = 0;
+  // A fresh admin token each time: the tests move the clock by hours.
+  const send = async (country = "SE") => {
+    const headers = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
+    return post("/admin/biometric-invite/send", { country }, { ...headers, "idempotency-key": `biometric-invite-${++key}-${clock.now.getTime()}` });
+  };
+  const invites = (sub: string) => database.db.selectFrom("notifications").select(["kind", "title", "body", "deep_link", "bell"]).where("subject_id", "=", sub).where("kind", "=", "biometric_invite").execute();
+  const daytime = () => {
+    clock.now = new Date(Math.ceil(clock.now.getTime() / 86_400_000) * 86_400_000 + 10 * 3_600_000); // 11:00 Stockholm
+  };
+
+  it("status answers the country's switches (defaults: enabled, askScreen on); askScreen off is read live", async () => {
+    const r = await smsSignIn(TEST_PHONES[0]!, "rider");
+    const res = await status(r.headers, newDevice());
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toEqual({ enabled: true, askScreen: true });
+    await setRules({ biometricSignIn: { askScreen: false } });
+    expect((await status(r.headers, newDevice())).json()).toEqual({ enabled: true, askScreen: false });
+  });
+
+  it("the push is off by default (409 invite_push_off); on: sent once, push only, deep link, never repeated", async () => {
+    daytime();
+    const r = await smsSignIn(TEST_PHONES[4]!, "driver");
+    await status(r.headers, newDevice());
+    expect((await send()).json().reason).toBe("invite_push_off");
+    await setRules({ biometricSignIn: { invitePush: true } });
+    const first = await send();
+    expect(first.statusCode, first.body).toBe(200);
+    expect(first.json().sent).toBeGreaterThanOrEqual(1);
+    const rows = await invites(r.sub);
+    expect(rows).toEqual([{ kind: "biometric_invite", title: "Logga in med Face ID", body: "Aktivera Face ID och logga in snabbare utan SMS-kod.", deep_link: "movera-driver://face-id", bell: false }]);
+    await send();
+    expect((await invites(r.sub)).length).toBe(1);
+    const audits = await database.db.selectFrom("admin_audit").select("action").where("action", "=", "biometric.invite_push").execute();
+    expect(audits.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("never to a phone with no biometrics, one that said no, or a person with Face ID on; never in quiet hours", async () => {
+    await setRules({ biometricSignIn: { invitePush: true } });
+    const noBio = await smsSignIn(TEST_PHONES[0]!, "rider");
+    await status(noBio.headers, newDevice(), false, false);
+    const said = await smsSignIn(TEST_PHONES[1]!, "rider");
+    await status(said.headers, newDevice(), true, true);
+    const on = await enrolled(TEST_PHONES[5]!, "rider");
+    await status(on.headers, on.deviceId, true, false);
+    const night = await smsSignIn(TEST_PHONES[2]!, "driver");
+    await status(night.headers, newDevice());
+    clock.now = new Date(Math.ceil(clock.now.getTime() / 86_400_000) * 86_400_000 + 22 * 3_600_000); // 23:00 Stockholm
+    const res = await send();
+    expect(res.json().sent).toBe(0);
+    expect(res.json().quietHours).toBeGreaterThanOrEqual(1);
+    for (const p of [noBio, said, on, night]) expect(await invites(p.sub)).toEqual([]);
+    daytime();
+    await send();
+    expect((await invites(night.sub)).length).toBe(1);
+    for (const p of [noBio, said, on]) expect(await invites(p.sub)).toEqual([]);
+  });
+
+  it("the admin save takes askScreen / invitePush as true / false only; the send needs settings.publish", async () => {
+    const { checkBiometricSignIn } = await import("../../src/auth/biometric.js");
+    expect(() => checkBiometricSignIn("standard", { biometricSignIn: { askScreen: false, invitePush: true } })).not.toThrow();
+    expect(() => checkBiometricSignIn("standard", { biometricSignIn: { invitePush: "yes" } })).toThrow();
+    expect((await post("/admin/biometric-invite/send", { country: "SE" }, { ...viewer, "idempotency-key": `biometric-invite-v-${clock.now.getTime()}` })).statusCode).toBe(403);
   });
 });

@@ -19,3 +19,15 @@ export interface BiometricDevicesTable {
   revoked_at: Date | null;
   revoked_reason: string | null;
 }
+
+/** v0.18.195 (contract.json#biometricSignIn.status / invitePush): what a phone reported; when the one-time push went. */
+export interface BiometricStatusTable {
+  actor: "rider" | "driver";
+  subject_id: string;
+  device_id: string;
+  platform: "ios" | "android";
+  capable: boolean;
+  declined: boolean;
+  reported_at: Date;
+  invite_sent_at: Date | null;
+}
