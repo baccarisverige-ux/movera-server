@@ -12804,13 +12804,13 @@
       }
     },
     "iosUsage": {
-      "rider": "Movera uses Face ID so you can sign in without an SMS code. Your face never leaves your phone. Face ID can also be used to confirm a payment.",
-      "driver": "Movera Driver uses Face ID so you can sign in without an SMS code. Your face never leaves your phone. Face ID can also be used to confirm a payment."
+      "rider": "Movera uses Face ID so you can sign in without an SMS code. Your face never leaves your phone.",
+      "driver": "Movera Driver uses Face ID so you can sign in without an SMS code. Your face never leaves your phone."
     },
     "privacy": "Nothing biometric leaves the phone: the phone's system compares the face or finger and only unlocks the token. The server stores the token's SHA-256, the deviceId (a random id the app made), the platform and the kind, and the times. No IP, no place, no picture. Per person at most 5 status reports (the oldest go; a year unseen goes too); superseded token hashes go after historyDays; account erasure deletes every Face ID row.",
     "toConfirm": [
       "Decided (owner 2026-11-29 \"SMS again after a new phone\", built 2026-12-02): an SMS or Apple / Google sign-in on another phone ends the old phone's Face ID, for a rider too (deviceHeader); a driver is signed in on one phone only (v0.18.14).",
-      "The iOS Face ID text keeps the payment sentence.",
+      "Decided (owner 2026-12-02 \"Remove it\"): the iOS Face ID text says only that Face ID is used to sign in (no payment sentence), en / sv / fr, both apps.",
       "No shared-phone warning on the opt-in sheet (biometryCurrentSet already invalidates the token when a face or finger is added)."
     ],
     "adminRevokeHolds": "Revoke fix 1 (owner 2026-12-02): a phone that Movera revoked (Återkalla / Återkalla alla) may still be signed in. It can never turn Face ID on again with that session: POST /auth/biometric/enroll from any session of the person that began before the latest Movera revoke is 403 biometric_revoked. A new SMS sign-in (a new session) lifts it. The revoked token itself is refused for good (401 biometric_revoked).",
