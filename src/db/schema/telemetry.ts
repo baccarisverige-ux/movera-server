@@ -79,3 +79,24 @@ export interface TraceSettingsTable {
   default_hours: ColumnType<number, number | undefined, number>;
   updated_at: ColumnType<Date, Date | string | undefined, Date | string>;
 }
+
+/** v0.18.196 (contract.json#sentry; migration 0152): one switch per app for Sentry; one row (id 1); no row = all on. */
+export interface SentrySettingsTable {
+  id: number;
+  rider_on: ColumnType<boolean, boolean | undefined, boolean>;
+  driver_on: ColumnType<boolean, boolean | undefined, boolean>;
+  admin_on: ColumnType<boolean, boolean | undefined, boolean>;
+  updated_at: ColumnType<Date, Date | string | undefined, Date | string>;
+}
+
+/** v0.18.196: one row per admin view of a Sentry issue (owner 2026-12-02 "every view is logged"). */
+export interface SentryViewsTable {
+  view_id: Generated<string>;
+  admin_id: string;
+  admin_role: string;
+  app: "rider" | "driver" | "admin";
+  issue_id: string;
+  persons: ColumnType<unknown, string | undefined, string>;
+  revealed: boolean;
+  viewed_at: Timestamp;
+}

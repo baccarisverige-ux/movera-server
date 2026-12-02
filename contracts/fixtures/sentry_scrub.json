@@ -1,0 +1,16 @@
+{
+  "note": "v0.18.196 (contract.json#sentry.neverSent): what the apps' beforeSend and the admin panel's beforeSend do to text before anything reaches Sentry. Same results in Dart and TypeScript.",
+  "cases": [
+    {"in": "Failed for anna.svensson@example.com", "out": "Failed for [email]"},
+    {"in": "Call +46 70 123 45 67 now", "out": "Call [phone] now"},
+    {"in": "phone=0701234567", "out": "phone=[phone]"},
+    {"in": "+33612345678", "out": "[phone]"},
+    {"in": "name: Anna Svensson", "out": "name: [name]"},
+    {"in": "first_name=Houssem", "out": "first_name=[name]"},
+    {"in": "pos 59.33258,18.06490", "out": "pos [geo]"},
+    {"in": "HTTP 500 at /trips/:id", "out": "HTTP 500 at /trips/:id"},
+    {"in": "build 1.4.0+52", "out": "build 1.4.0+52"},
+    {"in": "timeout after 12000 ms", "out": "timeout after 12000 ms"}
+  ],
+  "user": {"in": {"id": "rdr_8f2a91c4", "email": "a@b.se", "username": "Anna", "ip_address": "1.2.3.4"}, "out": {"id": "rdr_8f2a91c4"}}
+}

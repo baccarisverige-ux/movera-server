@@ -90,6 +90,9 @@ const schema = z.object({
   OSRM_BREAKER_COOLDOWN_SECONDS: z.coerce.number().int().min(1).max(3600).default(OSRM_BREAKER_COOLDOWN_SECONDS_DEFAULT),
   /** Google Places / Geocoding key for address search (owner decision 4). Unset: address search answers 503. */
   GOOGLE_MAPS_API_KEY: z.string().min(10).optional(),
+  // v0.18.196 (contract.json#sentry.server): read-only Sentry API token for Admin › Crashes & errors › Sentry; missing = "not configured".
+  SENTRY_API_TOKEN: z.string().min(1).optional(),
+  SENTRY_ORG: z.string().regex(/^[a-z0-9-]{1,64}$/).default("houssem-baccari"),
   /**
    * v0.18.163 (contract.json#liveTraffic): the same key also asks Google Routes for trip times with live traffic. Knobs
    * (defaults fine; no need to set them): how long one ask waits before the estimate takes it, and the per-copy cap of Google

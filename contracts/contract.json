@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.193",
+  "version": "0.18.196",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -12974,5 +12974,100 @@
     "rider": "Rider app: the same TraceLog + scrubber; quote, book, search, driver assigned, arrived, PIN, start, stops, end, pay in car, rating, cancel (by, reason code), upgrade, raise price, no-show, scheduled rides, pushes, realtime, network, lifecycle, routes and permissions traced. No visible change.",
     "admin_panel": "Owner 2026-11-29 (addition): the admin panel logs its own crashes and errors the same way, app = admin. The panel keeps the same 300-event trace (screens as route templates, actions as the data-command id of the button, network calls as method + route template + status + ms, never a body) and adds the area error: window_error (window.onerror), unhandled_rejection (unhandledrejection), render_error (a React error boundary; the panel shows a short 'Something went wrong' with Reload), api_error (a failed admin API action: route template and status). Only the error's type name goes in the trace (never its message or stack, which can hold names or e-mails). It is sent as kind trace, reason error, to POST /telemetry/traces with the admin's token, kept in the browser's storage until sent; the trace switch (GET /telemetry/trace-switch) and the per-person switch work per admin user (actor admin). The traces show in Crashes & errors › Bug traces (app Admin) and in the trace_summary line; the global switch covers them too.",
     "separation": "Owner 2026-11-29 \"add log for admin itself! Make it clear separation for each app and admin panel\": Crashes & errors has three top-level tabs, Rider app | Driver app | Admin panel. Each tab has its own crash list (GET /admin/errors?app=), its own bug traces that are not crashes (GET /admin/traces?app=&other=true: suspicious events, admin switch traces and, for the admin panel, its errors), its own counts and its own switch (trace_settings apps.driver / apps.rider / apps.admin, default on) under the master switch enabled. Each crash group row opens the bug-log timeline of the events before it (GET /admin/traces?errorId=: an error trace is linked to the crash group the same device reported within 2 minutes). The trace_summary line carries app = rider, driver or admin."
+  },
+  "sentry": {
+    "since": "0.18.196",
+    "note": "v0.18.196 (Sentry crash reporting; owner 2026-12-02 \"Yes, add Sentry\" (EU region), \"Owner + support role\"; Rules decisions/session-2026-12-01.md, plan/NUMBERS.md; Rule 0; X-Api-Version stays 0.5; additive, optional; server migration 0152; openapi part 2110; follows v0.18.193): Sentry (EU, de.sentry.io) is added NEXT TO the crash catcher (v0.18.158) and the bug log (v0.18.193); it does not replace them. Sentry catches native crashes and app hangs our own log cannot see. Projects: movera-rider, movera-driver, movera-admin (organization in the server env, never in the apps).",
+    "region": "EU: ingest and API at de.sentry.io (https://de.sentry.io/api/0).",
+    "dsn": "Each app reads its DSN only from a build-time define: Flutter --dart-define=SENTRY_DSN, admin VITE_SENTRY_DSN. CI passes it from the GitHub Actions secret SENTRY_DSN. An empty DSN = Sentry is never started. A DSN or token is never written in code, the contract, PRs or Rules.",
+    "init": "An app starts Sentry only when (1) its DSN is non-empty AND (2) the server setting for that app is on (GET /telemetry/sentry-switch?app=). The app keeps the last answer and uses it at the next start (default off until the first answer). Off = Sentry.init is never called and nothing is sent.",
+    "sent": "Only: the error or crash (type, message after scrubbing, stack frames), native crashes and app hangs (ANR / watchdog, 5 s), the release (app version + build, e.g. 1.4.0+52), environment, platform, OS and device model, breadcrumbs after scrubbing, user = { id } (the internal rider / driver / admin id, never anything else) and the tag role (rider | driver | admin). Performance traces sample rate 0.1.",
+    "neverSent": "Never: name, phone, e-mail, address, coordinates, IP address, free text typed by a person, tokens or cookies. sendDefaultPii = false; a beforeSend hook scrubs every message, exception value, breadcrumb message/data, extra and tag: e-mails -> [email], phone numbers (8-15 digits, +, spaces, dashes) -> [phone], words after name / first_name / last_name / fullName keys -> [name], coordinates -> [geo]; user is reset to { id } only. The same scrubbing rule is in fixtures/sentry_scrub.json.",
+    "scrub": {
+      "email": "[email]",
+      "phone": "[phone]",
+      "name": "[name]",
+      "geo": "[geo]",
+      "nameKeys": [
+        "name",
+        "firstName",
+        "first_name",
+        "lastName",
+        "last_name",
+        "fullName",
+        "full_name",
+        "displayName"
+      ]
+    },
+    "options": {
+      "sendDefaultPii": false,
+      "tracesSampleRate": 0.1,
+      "enableNativeCrashHandling": true,
+      "enableAppHangTracking": true,
+      "anrEnabled": true,
+      "appHangTimeoutSeconds": 5,
+      "attachScreenshot": false,
+      "attachViewHierarchy": false
+    },
+    "keepCrashCatcher": "The crash catcher (POST /telemetry/crashes) and the bug log (POST /telemetry/traces) keep working unchanged whether Sentry is on or off; the app's error handlers call ours first, then Sentry.",
+    "setting": "Server table sentry_settings (one row): rider_on, driver_on, admin_on (default true). Admin › Crashes & errors › Sentry: one switch per app (permission settings.publish, audited sentry_settings.update). GET /telemetry/sentry-switch?app=rider|driver|admin -> { on } (no sign-in needed, so a crash before sign-in is caught).",
+    "server": "The server reads SENTRY_API_TOKEN (and SENTRY_ORG, default houssem-baccari) from env. Missing token = configured false: the admin Sentry tab says \"not configured\" and the proxy reads answer 503 unavailable / sentry_not_configured. The server only reads from Sentry (issues per project, issue detail, latest events) at https://de.sentry.io/api/0; it never writes to Sentry. Project per app: rider -> movera-rider, driver -> movera-driver, admin -> movera-admin.",
+    "admin": "Admin › Crashes & errors › Sentry (one tab per app: Rider app | Driver app | Admin panel), read through the server only (the panel never calls Sentry). List: title, culprit, level, count (events), users, first seen, last seen, status. Detail: the issue, its latest events (release, platform, OS, device, time, top frames, breadcrumbs) and the person.",
+    "person": "The Sentry user id is mapped to our person with its role tag (rider -> riders, driver -> drivers, admin -> admins). Every admin sees \"Rider #1234\" (the role and the last 4 characters of the id). Only the roles super (owner) and support also see the first name and the phone. Every issue-detail view writes one row in sentry_views (admin, admin role, app, issue, person, revealed true/false, time). Never in Sentry.",
+    "roles": {
+      "revealRoles": [
+        "super",
+        "support"
+      ],
+      "readRoles": "any signed-in admin (like Crashes & errors, v0.18.158)",
+      "settingsPermission": "settings.publish"
+    },
+    "projects": {
+      "rider": "movera-rider",
+      "driver": "movera-driver",
+      "admin": "movera-admin"
+    },
+    "texts": {
+      "adminSentry": {
+        "sv": "Sentry",
+        "fr": "Sentry",
+        "en": "Sentry"
+      },
+      "adminSentryNotConfigured": {
+        "sv": "Sentry är inte konfigurerat",
+        "fr": "Sentry n’est pas configuré",
+        "en": "Sentry is not configured"
+      },
+      "adminSentryOn": {
+        "sv": "Skicka till Sentry",
+        "fr": "Envoyer à Sentry",
+        "en": "Send to Sentry"
+      },
+      "adminSentryEvents": {
+        "sv": "Förekomster",
+        "fr": "Occurrences",
+        "en": "Occurrences"
+      },
+      "adminSentryUsers": {
+        "sv": "Användare",
+        "fr": "Utilisateurs",
+        "en": "Users"
+      },
+      "adminSentryLastSeen": {
+        "sv": "Senast sedd",
+        "fr": "Vu la dernière fois",
+        "en": "Last seen"
+      },
+      "adminSentryPerson": {
+        "sv": "Person",
+        "fr": "Personne",
+        "en": "Person"
+      },
+      "adminSentryEmpty": {
+        "sv": "Inga problem",
+        "fr": "Aucun problème",
+        "en": "No issues"
+      }
+    }
   }
 }
