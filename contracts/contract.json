@@ -13008,7 +13008,7 @@
       "appHangTimeoutSeconds": 5,
       "attachScreenshot": false,
       "attachViewHierarchy": false,
-      "environment": "production for the production build, else test (apps: MOVERA_FLAVOR; admin: VITE_SENTRY_ENV)"
+      "environment": "production only for production builds (apps: --dart-define=SENTRY_ENVIRONMENT=production in the production release workflows; admin: VITE_SENTRY_ENV=production in the production build); every other build is test"
     },
     "keepCrashCatcher": "The crash catcher (POST /telemetry/crashes) and the bug log (POST /telemetry/traces) keep working unchanged whether Sentry is on or off; the app's error handlers call ours first, then Sentry.",
     "setting": "Server table sentry_settings (one row): rider_on, driver_on, admin_on (default false: off until the owner turns each app on) and keep_days (the view log, 1-365, default 90). Admin › Crashes & errors › Sentry: one switch per app, shown to every admin and usable only with settings.publish (audited sentry_settings.update). GET /telemetry/sentry-switch?app=rider|driver|admin -> { on } (no sign-in needed, so a crash before sign-in is caught; signed in without app = the caller's own app; neither = off); at most 30 calls per address per minute (429 rate_limited).",
