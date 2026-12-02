@@ -129,6 +129,61 @@ jobs:
           retention-days: 14
       - run: npm run build
 
+  # CI all-tests job (2026-12-02): the date and money tests that read wall-clock
+  # time run again under zones with daylight saving on each side of UTC, so a
+  # test that only passes on a UTC runner fails the pull request. Same skip
+  # rules as "checks"; runs in parallel with it (about 2 min).
+  tz-reruns:
+    name: Time-zone reruns (Stockholm, New York, Tokyo)
+    needs: [changes]
+    if: >-
+      needs.changes.outputs.code == 'true'
+      && github.event.pull_request.draft != true
+      && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+      && github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: movera
+          POSTGRES_PASSWORD: movera
+          POSTGRES_DB: movera
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U movera"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgres://movera:movera@127.0.0.1:5432/movera
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Zone-dependent tests under three time zones
+        run: |
+          for tz in Europe/Stockholm America/New_York Asia/Tokyo; do
+            echo "::group::TZ=$tz"
+            TZ=$tz npx vitest run \
+              test/reservations/zone_time.test.ts \
+              test/trips/earnings_period_end.test.ts \
+              test/trips/earnings_ride_counts.test.ts \
+              test/trips/earnings_net_bonus.test.ts \
+              test/cleanup/payouts.test.ts \
+              test/cleanup/next_payout_a5.test.ts \
+              test/rules/pricing_v071.test.ts \
+              test/admin/kpis_money.test.ts \
+              test/admin/kpi_resum.test.ts \
+              test/bonuses/bonus_api.test.ts \
+              test/tools/datagen.test.ts
+            echo "::endgroup::"
+          done
+
   secret-scan:
     runs-on: ubuntu-latest
     permissions:
