@@ -26,6 +26,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # CI all-tests job (2026-12-02, coordinator): test jobs run on draft PRs too
+  # (all PRs stay draft until review); only release/signing/deploy jobs skip drafts.
   # CI cost cut (owner 2026-11-06): docs-only pull requests and drafts skip the
   # heavy jobs. paths-ignore is not used on pull_request here because the
   # required checks would then never report and the PR would wait forever; a
@@ -67,7 +69,6 @@ jobs:
     # Not on drafts; a manual run (workflow_dispatch) only on main (step 48).
     if: >-
       needs.changes.outputs.code == 'true'
-      && github.event.pull_request.draft != true
       && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     # 2026-11-12: the suite (2,000+ tests with coverage) takes ~18 min on a runner and the build
@@ -138,7 +139,6 @@ jobs:
     needs: [changes]
     if: >-
       needs.changes.outputs.code == 'true'
-      && github.event.pull_request.draft != true
       && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
       && github.event_name != 'push'
     runs-on: ubuntu-latest
