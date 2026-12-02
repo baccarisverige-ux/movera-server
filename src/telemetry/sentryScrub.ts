@@ -25,7 +25,7 @@ export function scrubText(text: string): string {
     .replace(QUOTED, (_m, k: string, sep: string) => `"${k}"${sep}"[redacted]"`)
     .replace(BARE, (_m, k: string, sep: string) => `${k}${sep}[redacted]`)
     .replace(EMAIL, "[email]")
-    .replace(QUERY, "$1")
+    .replace(QUERY, (_m, path: string) => path)
     .replace(GEO, "[geo]")
     .replace(STREET, "[address]")
     .replace(FR_STREET, "[address]")
