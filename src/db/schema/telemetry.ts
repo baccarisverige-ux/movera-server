@@ -80,7 +80,7 @@ export interface TraceSettingsTable {
   updated_at: ColumnType<Date, Date | string | undefined, Date | string>;
 }
 
-/** v0.18.196 (contract.json#sentry; migration 0152): one switch per app for Sentry + view-log retention; one row (id 1); no row = all off, 90 days. */
+/** v0.18.196 (contract.json#sentry; migration 0153): one switch per app for Sentry + view-log retention; one row (id 1); no row = all off, 90 days. */
 export interface SentrySettingsTable {
   id: number;
   rider_on: ColumnType<boolean, boolean | undefined, boolean>;

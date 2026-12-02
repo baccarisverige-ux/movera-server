@@ -10,7 +10,7 @@ import { freshDatabase, type TestDatabase } from "../support/db.js";
 
 /**
  * v0.18.196 (contract.json#sentry; owner 2026-12-02 "Yes, add Sentry", "Owner + support role"). Rule 36: fails on
- * main — there is no /telemetry/sentry-switch, no /admin/sentry/*, no sentry_settings / sentry_views (migration 0152).
+ * main — there is no /telemetry/sentry-switch, no /admin/sentry/*, no sentry_settings / sentry_views (migration 0153).
  * The Sentry API is a fake fetch; no network.
  */
 let database: TestDatabase;
