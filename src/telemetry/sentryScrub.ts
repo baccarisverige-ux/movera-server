@@ -20,7 +20,7 @@ const MAX_DEPTH = 8;
 
 /** True when one word of the key is risky (riderName, rider_name, http.query; not latency, Platform, LateInitializationError). */
 export function riskyKey(key: string): boolean {
-  const words = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/);
+  const words = key.replace(/([a-z0-9])([A-Z])/g, (_m, a: string, b: string) => `${a} ${b}`).toLowerCase().split(/[^a-z0-9]+/);
   return words.some((w) => RISKY.has(w)) || RISKY.has(key.toLowerCase().replace(/[^a-z]/g, ""));
 }
 
