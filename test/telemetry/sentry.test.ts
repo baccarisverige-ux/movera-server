@@ -214,18 +214,24 @@ describe("round 5 (Fable): allowlist on the relay", () => {
     expect(relayTitle("Null check operator used on a null value")).toBe("Null check operator used on a null value");
     expect(relayTitle("FormatException: Bad state: No element")).toBe("FormatException: Bad state: No element");
     expect(relayTitle("Anna Svensson")).toBe("[message removed]");
+    expect(relayTitle("App Hanging: App hanging for at least 2000 ms (Anna)")).toBe("App Hanging: [message removed]");
+  });
+  it("route templates keep only known segments; other segments are :x", async () => {
+    const { pathTemplate } = await import("../../src/telemetry/sentryAllow.js");
+    expect(pathTemplate("https://api.movera.se/api/v1/riders/rdr_1/trips?q=Anna")).toBe("/api/v1/riders/:x/trips");
+    expect(pathTemplate("/places/anna/svensson")).toBe("/places/:x/:x");
   });
   it("no adversarial text from the Sentry API reaches an admin (list + detail; the viewer's label, not our own person data)", async () => {
     const hostile = (async (input: string | URL) => {
       const url = String(input);
       const texts = adv.cases.map((c) => c.text);
       const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "content-type": "application/json" } });
-      const issue = (i: number) => ({ id: String(9000 + i), shortId: texts[i], title: `StateError: ${texts[i]}`, culprit: texts[i], level: "error", status: "unresolved", count: "1", userCount: 1, firstSeen: "2026-12-01T09:00:00Z", lastSeen: "2026-12-02T09:00:00Z", project: { slug: "movera-rider" } });
+      const issue = (i: number) => ({ id: String(9000 + i), shortId: texts[i], title: i === 3 ? `App Hanging: ${texts[i]}` : `StateError: ${texts[i]}`, culprit: texts[i], level: i === 4 ? texts[i] : "error", status: i === 5 ? texts[i] : "unresolved", count: "1", userCount: 1, firstSeen: "2026-12-01T09:00:00Z", lastSeen: "2026-12-02T09:00:00Z", project: { slug: "movera-rider" } });
       if (url.includes("/projects/test-org/movera-rider/issues/")) return json(texts.map((_, i) => issue(i)));
       if (url.endsWith("/organizations/test-org/issues/9000/")) return json(issue(0));
       if (url.includes("/organizations/test-org/issues/9000/events/"))
         return json(texts.map((t, i) => ({
-          eventID: `e${i}`, dateCreated: "2026-12-02T09:00:00Z", title: t, message: t, platform: "dart", release: t,
+          eventID: i === 1 ? t : `e${i}`, dateCreated: "2026-12-02T09:00:00Z", title: t, message: t, platform: i === 2 ? t : "dart", level: t, release: t,
           user: { id: "rdr_sentry1234" }, tags: [{ key: "role", value: "rider" }, { key: "os", value: t }, { key: "device", value: t }],
           entries: [
             { type: "exception", data: { values: [{ type: "StateError", value: t, stacktrace: { frames: [{ function: t, filename: "pickup_screen.dart", lineNo: 42 }] } }] } },

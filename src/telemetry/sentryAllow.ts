@@ -81,16 +81,18 @@ export const frameText = (v: unknown): string | undefined => {
   return FRAME.test(cut) ? cut : "[frame]";
 };
 
-/** A path as a template: no scheme, host, query or fragment; a segment with a digit, a long one or one with @ = :id. */
+/** The only path segments kept in a template (contract.json#sentry.allow.breadcrumbs); every other segment is :x. */
+export const ROUTE_WORDS: ReadonlySet<string> = new Set(["account", "admin", "alerts", "api", "arrived", "auth", "autocomplete", "bonus", "calls", "cancel", "car", "cars", "chat", "config", "content", "crashes", "dashboard", "devices", "dispatch", "documents", "driver", "drivers", "earnings", "end", "errors", "events", "finance", "finish", "fleet", "games", "geocode", "growth", "health", "healthz", "help", "history", "home", "invite", "legal", "live", "locations", "login", "map", "me", "menu", "messages", "notifications", "offer", "offers", "offline", "onboarding", "online", "otp", "path", "payments", "payouts", "pickup", "places", "pricing", "privacy", "profile", "promotion", "promotions", "push", "quote", "quotes", "radar", "rating", "refresh", "reports", "reservations", "reverse-geocode", "rider", "riders", "route", "routes", "safety", "search", "sentry", "settings", "share", "sign-in", "sign-out", "signup", "sos", "start", "status", "stream", "support", "team", "telemetry", "terms", "ticket", "tickets", "traces", "trip", "trips", "upgrade", "upgrade-quote", "v1", "vehicles", "wallet", "zone", "zones"]);
+
+/** A path as a template: no scheme, host, query or fragment; a segment not in ROUTE_WORDS = :x. */
 export function pathTemplate(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const path = raw.replace(/^[a-z]+:\/\/[^/]+/i, "").split("?")[0]!.split("#")[0]!;
-  const t = path
+  return path
     .split("/")
     .slice(0, 12)
-    .map((s) => (s === "" || /^:?[a-z][a-z_-]{0,23}$/.test(s) ? s : ":id"))
+    .map((s) => (s === "" || ROUTE_WORDS.has(s) ? s : ":x"))
     .join("/");
-  return /^[/a-z0-9_:-]{0,120}$/.test(t) ? t : undefined;
 }
 
 type Obj = Record<string, unknown>;

@@ -6,12 +6,19 @@ import { riderInZones, zonesOf } from "../admin/lists.js";
 import { allowBreadcrumb, ALLOWED_MESSAGES, frameText, REMOVED, safeNameVersion, safeToken, safeType } from "./sentryAllow.js";
 
 /** Allowlist on the relay (contract.json#sentry.allow): a title / message is "Type: [message removed]" unless it is a fixed safe text. */
+const TITLE_HEADS = new Set(["App Hanging", "App hanging", "ANR", "Application Not Responding", "Fatal Exception", "WatchdogTermination", "Fatal error"]);
+const LEVELS = new Set(["fatal", "error", "warning", "info", "debug", "sample"]);
+const STATUSES = new Set(["unresolved", "resolved", "ignored", "reprocessing", "muted"]);
+const PLATFORMS = new Set(["dart", "flutter", "cocoa", "java", "javascript", "native", "android", "node", "python", "objc", "swift", "other"]);
+const EVENT_ID = /^[0-9a-f]{8,40}$/;
 export function relayTitle(raw: string | undefined): string {
   const t = (raw ?? "").trim();
   if (ALLOWED_MESSAGES.includes(t)) return t;
   const i = t.indexOf(":");
   const head = i >= 0 ? t.slice(0, i) : t;
   const rest = i >= 0 ? t.slice(i + 1).trim() : "";
+  // Native titles like "App Hanging: ..." / "ANR: ..." keep their kind; anything else needs an identifier type.
+  if (TITLE_HEADS.has(head)) return `${head}: ${ALLOWED_MESSAGES.includes(rest) ? rest : REMOVED}`;
   if (safeType(head) !== head) return REMOVED;
   return i < 0 ? head : `${head}: ${ALLOWED_MESSAGES.includes(rest) ? rest : REMOVED}`;
 }
@@ -81,8 +88,8 @@ const issueOut = (r: RawIssue) => ({
   ...(r.shortId && /^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){1,4}$/.test(r.shortId) ? { shortId: r.shortId } : {}),
   title: relayTitle(r.title),
   ...(frameText(r.culprit) && frameText(r.culprit) !== "[frame]" ? { culprit: frameText(r.culprit) } : {}),
-  ...(r.level ? { level: r.level } : {}),
-  ...(r.status ? { status: r.status } : {}),
+  ...(r.level && LEVELS.has(r.level) ? { level: r.level } : {}),
+  ...(r.status && STATUSES.has(r.status) ? { status: r.status } : {}),
   count: Number(r.count ?? 0),
   userCount: Number(r.userCount ?? 0),
   ...(iso(r.firstSeen) ? { firstSeen: iso(r.firstSeen) } : {}),
@@ -227,7 +234,7 @@ export async function sentryRoutes(app: FastifyInstance, deps: SentryDeps): Prom
     const { body, link } = await sentry(`/projects/${deps.org}/${SENTRY_PROJECTS[p.app]}/issues/?${qs}`);
     // An admin opening the list is logged (view=open); the panel's automatic refresh is not.
     if (q.view === "open") await logView(who, p.app, "list", [], false);
-    return { items: (Array.isArray(body) ? (body as RawIssue[]) : []).map(issueOut), nextCursor: nextCursor(link) };
+    return { items: (Array.isArray(body) ? (body as RawIssue[]) : []).filter((r) => /^\d{1,20}$/.test(String(r.id))).map(issueOut), nextCursor: nextCursor(link) };
   });
 
   app.get(`${API_PREFIX}/admin/sentry/:app/issues/:issueId`, async (request) => {
@@ -259,11 +266,11 @@ export async function sentryRoutes(app: FastifyInstance, deps: SentryDeps): Prom
       const os = tag(e, "os") ?? ([e.contexts?.os?.name, e.contexts?.os?.version].filter(Boolean).join(" ") || undefined);
       const device = tag(e, "device") ?? e.contexts?.device?.model;
       out.push({
-        eventId: String(e.eventID ?? e.id ?? ""),
+        eventId: EVENT_ID.test(String(e.eventID ?? e.id ?? "")) ? String(e.eventID ?? e.id) : "",
         at: iso(e.dateCreated) ?? new Date(0).toISOString(),
           ...(e.title || e.message ? { message: relayTitle(e.title ?? e.message) } : {}),
         ...(safeToken(release) ? { release: safeToken(release)! } : {}),
-        ...(e.platform ? { platform: e.platform } : {}),
+        ...(e.platform && PLATFORMS.has(e.platform) ? { platform: e.platform } : {}),
         ...(safeNameVersion(os) ? { os: safeNameVersion(os)! } : {}),
         ...(safeNameVersion(device) ? { device: safeNameVersion(device)! } : {}),
         frames: frames(e),
