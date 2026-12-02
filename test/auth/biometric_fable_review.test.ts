@@ -243,3 +243,75 @@ describe("biometric sign-in: Fable round 2", () => {
     expect(left).toEqual([`new-${clock.now.getTime()}`]);
   });
 });
+
+/** Fable review round 3 (2026-12-02), written before the fixes. */
+describe("biometric sign-in: Fable round 3", () => {
+  const status = (headers: Record<string, string>, deviceId: string) =>
+    app.inject({ method: "PUT", url: "/api/v1/auth/biometric/status", headers: { ...headers, "content-type": "application/json" }, payload: JSON.stringify({ deviceId, platform: "ios", capable: true, declined: false }) });
+
+  it("S-B2: a Face ID session cannot restart maxAgeDays by enrolling another deviceId", async () => {
+    await setRules({ biometricSignIn: { maxAgeDays: 30 } });
+    const r = await enrolled(TEST_PHONES[0]!);
+    clock.now = new Date(clock.now.getTime() + 25 * 86_400_000);
+    const bio = (await bioRefresh(r.deviceId, r.token)).json();
+    const other = newDevice();
+    const again = await enroll({ authorization: `Bearer ${bio.accessToken}` }, other);
+    expect(again.statusCode, again.body).toBe(201);
+    clock.now = new Date(clock.now.getTime() + 10 * 86_400_000);
+    expect((await bioRefresh(other, again.json().biometricToken)).json().reason).toBe("biometric_expired");
+  });
+
+  it("the admin sign-out revoke uses revoked_by_movera (enrol from an older session is held) and is audited", async () => {
+    const r = await enrolled(TEST_PHONES[1]!);
+    const admin = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
+    await post(`/admin/riders/${r.sub}/sessions/sign-out`, { all: true, reason: "lost phone" }, { ...admin, "idempotency-key": `r3-${clock.now.getTime()}` });
+    const row = await database.db.selectFrom("biometric_devices").select("revoked_reason").where("device_id", "=", r.deviceId).executeTakeFirstOrThrow();
+    expect(row.revoked_reason).toBe("revoked_by_movera");
+    const audited = await database.db.selectFrom("admin_audit").select("action").where("target_id", "=", r.sub).where("action", "=", "biometric.revoke").execute();
+    expect(audited.length).toBe(1);
+  });
+
+  it("the admin revoke reason is at most 500 characters", async () => {
+    const r = await enrolled(TEST_PHONES[1]!);
+    const admin = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
+    const res = await post(`/admin/riders/${r.sub}/biometric-devices/revoke`, { all: true, reason: "x".repeat(501) }, { ...admin, "idempotency-key": `r3r-${clock.now.getTime()}` });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("PUT status: another account's device id is refused; at most 5 rows per person (the oldest go)", async () => {
+    const a = await enrolled(TEST_PHONES[2]!);
+    const b = await smsSignIn(TEST_PHONES[3]!, "rider");
+    expect((await status(b.headers, a.deviceId)).statusCode).toBe(403);
+    for (let k = 0; k < 7; k++) {
+      clock.now = new Date(clock.now.getTime() + 1000);
+      expect((await status(b.headers, newDevice())).statusCode).toBe(200);
+    }
+    const rows = await database.db.selectFrom("biometric_status").select("device_id").where("subject_id", "=", b.sub).execute();
+    expect(rows.length).toBe(5);
+  });
+
+  it("account deletion revokes Face ID; erasure deletes the biometric rows", async () => {
+    const r = await enrolled(TEST_PHONES[4]!);
+    await status(r.headers, r.deviceId);
+    expect((await post("/account/deletion", {}, { ...r.headers, "idempotency-key": `del-${clock.now.getTime()}` })).statusCode).toBe(202);
+    expect((await bioRefresh(r.deviceId, r.token)).statusCode).not.toBe(200);
+    const { eraseBiometricRows } = await import("../../src/auth/biometric.js");
+    await database.db.transaction().execute((trx) => eraseBiometricRows(trx, "rider", r.sub));
+    expect(await database.db.selectFrom("biometric_devices").select("id").where("subject_id", "=", r.sub).execute()).toEqual([]);
+    expect(await database.db.selectFrom("biometric_status").select("device_id").where("subject_id", "=", r.sub).execute()).toEqual([]);
+  });
+
+  it("a driver's own Face ID sign-in on the same phone ends the orphan session with no 'signed in elsewhere' notice", async () => {
+    const r = await enrolled(TEST_PHONES[5]!, "driver");
+    const first = (await bioRefresh(r.deviceId, r.token)).json(); // the answer the app dropped (Avbryt)
+    await database.db.deleteFrom("notifications").where("subject_id", "=", r.sub).where("kind", "=", "signed_in_elsewhere").execute();
+    const second = await bioRefresh(r.deviceId, first.biometricToken);
+    expect(second.statusCode, second.body).toBe(200);
+    const notices = await database.db.selectFrom("notifications").select("kind").where("subject_id", "=", r.sub).where("kind", "=", "signed_in_elsewhere").execute();
+    expect(notices).toEqual([]);
+  });
+
+  it("the contract no longer has lostAnswerSeconds", () => {
+    expect((BIO as unknown as Record<string, unknown>)["lostAnswerSeconds"]).toBeUndefined();
+  });
+});

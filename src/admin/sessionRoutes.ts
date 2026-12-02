@@ -18,7 +18,7 @@ export type SessionRoutesDeps = { db: Db; jwtSecret: string; clock?: () => Date 
 const ID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const SignOutBody = z.object({ sessionId: ID.optional(), all: z.literal(true).optional(), reason: z.string().max(2000).optional() }).strict();
 const BiometricInviteBody = z.object({ country: z.string().regex(/^[A-Z]{2}$/) }).strict();
-const BiometricRevokeBody = z.object({ deviceId: z.string().regex(DEVICE_ID).optional(), all: z.literal(true).optional(), reason: z.string().max(2000).optional() }).strict();
+const BiometricRevokeBody = z.object({ deviceId: z.string().regex(DEVICE_ID).optional(), all: z.literal(true).optional(), reason: z.string().max(500).optional() }).strict();
 
 const keyOf = (request: FastifyRequest) => {
   const value = request.headers["idempotency-key"];
@@ -67,6 +67,7 @@ export async function adminSessionRoutes(app: FastifyInstance, deps: SessionRout
   app.post(`${API_PREFIX}/admin/biometric-invite/send`, async (request) => {
     const who = await authenticateAdmin(request, guard, "settings.publish");
     const body = parseBody(BiometricInviteBody, request.body ?? {});
-    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await sendBiometricInvites(trx, who, body.country, now()) }))).body;
+    // Fable round 3: the sends run in small transactions; each person is marked with their push, so a retry never sends twice.
+    return sendBiometricInvites(deps.db, who, body.country, now());
   });
 }

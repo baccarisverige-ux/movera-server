@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { contract } from "../contract/contract.js";
-import type { Executor, Trx } from "../db/db.js";
+import type { Db, Executor, Trx } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { riderBlocked, suspendedError } from "../riders/moderation.js";
@@ -23,7 +23,6 @@ import { startSession, type AuthDeps, type AuthTokens, type ClientInfo, type App
 
 type BiometricContract = {
   deviceIdPattern: string;
-  lostAnswerSeconds: number;
   maxAgeDaysRange: [number, number];
   askAgainDaysRange: [number, number];
   devicesMax: number;
@@ -32,10 +31,13 @@ type BiometricContract = {
 const BIO = (contract as unknown as { biometricSignIn: BiometricContract }).biometricSignIn;
 const DEFAULTS = (contract as unknown as { configDefaults: { biometricSignIn: BiometricSetting } }).configDefaults.biometricSignIn;
 export const DEVICE_ID = new RegExp(BIO.deviceIdPattern);
+/** Fable round 3: status rows kept per person. */
+const STATUS_ROWS_MAX = 5;
+const INVITE_BATCH = 200;
 const DAY_MS = 24 * 3_600_000;
 const ADMIN_LIST_MAX = 20;
 /** revoked_reason of a Movera (admin) revoke; it holds enrol until an SMS sign-in (adminRevokeHolds). */
-const ADMIN_REVOKED = "revoked_by_movera";
+export const ADMIN_REVOKED = "revoked_by_movera";
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const newBiometricToken = () => `bt_${randomBytes(32).toString("base64url")}`;
@@ -148,16 +150,15 @@ export async function enrollBiometric(trx: Trx, who: { actor: App; subjectId: st
     .limit(1)
     .executeTakeFirst();
   if (held !== undefined) throw new ApiError("forbidden", "Please sign in with an SMS code first.", { reason: "biometric_revoked" });
-  const chained = await trx
-    .selectFrom("biometric_devices")
-    .select(["last_sms_at"])
-    .where("actor", "=", who.actor)
-    .where("subject_id", "=", who.subjectId)
-    .where("device_id", "=", body.deviceId)
-    .where("session_id", "=", who.sessionId)
-    .orderBy("created_at", "desc")
-    .executeTakeFirst();
-  const lastSms = chained?.last_sms_at ?? session?.created_at ?? now;
+  // Fable round 3 (S-B2): a session opened by Face ID carries its device's lastSmsAt, whatever deviceId the body names,
+  // so enrolling "another" phone never restarts maxAgeDays. Its device is unknown: SMS first.
+  const opened = await trx.selectFrom("auth_sessions").select(["opened_by", "biometric_device_row_id"]).where("session_id", "=", who.sessionId).executeTakeFirst();
+  let lastSms: Date = session?.created_at ?? now;
+  if (opened?.opened_by === "biometric") {
+    const from = opened.biometric_device_row_id === null ? undefined : await trx.selectFrom("biometric_devices").select("last_sms_at").where("id", "=", opened.biometric_device_row_id).executeTakeFirst();
+    if (from === undefined) throw new ApiError("forbidden", "Please sign in with an SMS code first.", { reason: "biometric_revoked" });
+    lastSms = from.last_sms_at;
+  }
   await trx
     .updateTable("biometric_devices")
     .set({ revoked_at: now, revoked_reason: "replaced" })
@@ -323,7 +324,25 @@ export async function purgeBiometricTokenHistory(ex: Executor, now: Date, limit:
   const cut = new Date(now.getTime() - BIO.historyDays * DAY_MS);
   const old = ex.selectFrom("biometric_token_history").select("token_sha256").where("superseded_at", "<", cut).limit(limit);
   const gone = await ex.deleteFrom("biometric_token_history").where("superseded_at", "<", cut).where("token_sha256", "in", old).executeTakeFirst();
-  return Number(gone.numDeletedRows);
+  // Fable round 3: status reports of phones not seen for a year go too (never the sent / said-no marks).
+  const stale = new Date(now.getTime() - 365 * DAY_MS);
+  const oldStatus = ex.selectFrom("biometric_status").select("device_id").where("reported_at", "<", stale).where("invite_sent_at", "is", null).where("declined", "=", false).limit(limit);
+  const goneStatus = await ex.deleteFrom("biometric_status").where("reported_at", "<", stale).where("invite_sent_at", "is", null).where("declined", "=", false).where("device_id", "in", oldStatus).executeTakeFirst();
+  return Number(gone.numDeletedRows) + Number(goneStatus.numDeletedRows);
+}
+
+/** Fable round 3: account deletion revokes the devices; erasure deletes every biometric row of the person. */
+export async function revokeBiometricOfAccount(trx: Trx, actor: App, subjectId: string, now: Date): Promise<void> {
+  const gone = await trx.updateTable("biometric_devices").set({ revoked_at: now, revoked_reason: "account_closed" }).where("actor", "=", actor).where("subject_id", "=", subjectId).where("revoked_at", "is", null).returning("device_id").execute();
+  if (gone.length > 0) await audit(trx, { adminId: null, action: "biometric.account_closed", targetType: actor, targetId: subjectId, detail: { deviceIds: gone.map((g) => g.device_id) }, at: now });
+}
+
+export async function eraseBiometricRows(ex: Executor, actor: App, subjectId: string): Promise<number> {
+  const ids = ex.selectFrom("biometric_devices").select("id").where("actor", "=", actor).where("subject_id", "=", subjectId);
+  const history = await ex.deleteFrom("biometric_token_history").where("device_row_id", "in", ids).executeTakeFirst();
+  const devices = await ex.deleteFrom("biometric_devices").where("actor", "=", actor).where("subject_id", "=", subjectId).executeTakeFirst();
+  const status = await ex.deleteFrom("biometric_status").where("actor", "=", actor).where("subject_id", "=", subjectId).executeTakeFirst();
+  return Number(history.numDeletedRows) + Number(devices.numDeletedRows) + Number(status.numDeletedRows);
 }
 
 /* ---------------------------------------------------------------- admin */
@@ -380,11 +399,19 @@ export type StatusBody = { deviceId: string; platform: "ios" | "android"; capabl
 
 /** PUT /auth/biometric/status (contract.json#biometricSignIn.status): the phone's report; answers the country's switches. */
 export async function reportBiometricStatus(trx: Trx, who: { actor: App; subjectId: string }, body: StatusBody, now: Date): Promise<{ enabled: boolean; askScreen: boolean; askAgainDays: number; autoScan: boolean }> {
+  // Fable round 3: another account's install id is refused; at most STATUS_ROWS_MAX phones per person (the oldest go).
+  const foreign = await trx.selectFrom("biometric_devices").select("id").where("device_id", "=", body.deviceId).where((eb) => eb.or([eb("actor", "<>", who.actor), eb("subject_id", "<>", who.subjectId)])).executeTakeFirst();
+  if (foreign !== undefined) {
+    await audit(trx, { adminId: null, action: "biometric.device_header_mismatch", targetType: who.actor, targetId: who.subjectId, detail: { deviceId: body.deviceId, where: "status" }, at: now });
+    throw new ApiError("forbidden", "This phone belongs to another account.", { reason: "biometric_device_not_yours" });
+  }
   await trx
     .insertInto("biometric_status")
     .values({ actor: who.actor, subject_id: who.subjectId, device_id: body.deviceId, platform: body.platform, capable: body.capable, declined: body.declined, reported_at: now, invite_sent_at: null })
     .onConflict((oc) => oc.columns(["actor", "subject_id", "device_id"]).doUpdateSet({ platform: body.platform, capable: body.capable, declined: body.declined, reported_at: now }))
     .execute();
+  const keep = trx.selectFrom("biometric_status").select("device_id").where("actor", "=", who.actor).where("subject_id", "=", who.subjectId).orderBy("reported_at", "desc").limit(STATUS_ROWS_MAX);
+  await trx.deleteFrom("biometric_status").where("actor", "=", who.actor).where("subject_id", "=", who.subjectId).where("device_id", "not in", keep).where("invite_sent_at", "is", null).where("declined", "=", false).execute();
   const phone = await phoneOf(trx, who.actor, who.subjectId);
   const setting = await biometricSettingFor(trx, phone === null ? null : countryOfPhone(phone));
   return { enabled: setting.enabled, askScreen: setting.enabled && setting.askScreen, askAgainDays: setting.askAgainDays, autoScan: setting.autoScan };
@@ -405,59 +432,58 @@ export function inQuietHours(now: Date, timeZone: string): boolean {
  * each rider / driver of the country whose phone reported capable and not declined, with no active biometric device and
  * never sent. Quiet hours (21-08 in the country's time zone): nothing is sent, they wait for the next send. Audited.
  */
-export async function sendBiometricInvites(trx: Trx, who: Principal, country: string, now: Date): Promise<{ sent: number; quietHours: number; already: number }> {
+export async function sendBiometricInvites(db: Db, who: Principal, country: string, now: Date): Promise<{ sent: number; quietHours: number; already: number }> {
   // Fable review 2026-12-02 (S4): only an admin who covers this country's standard.
   if (!adminCoversZone(who, `standard-${country}`)) throw new ApiError("forbidden", "This country is outside your scope.", { reason: "zone_out_of_scope" });
-  const setting = await biometricSettingFor(trx, country);
+  const setting = await biometricSettingFor(db, country);
   if (!setting.enabled || !setting.invitePush) throw new ApiError("conflict", "The Face ID push is off for this country.", { reason: "invite_push_off" });
-  const zone = await trx.selectFrom("zones").select("time_zone").where("zone_id", "=", `standard-${country}`).executeTakeFirst();
-  const rows = await trx
-    .selectFrom("biometric_status")
-    .selectAll()
-    .where("capable", "=", true)
-    .where("declined", "=", false)
-    .orderBy("reported_at", "desc")
-    .execute();
-  const texts = (contract as unknown as { biometricSignIn: { texts: InviteTexts } }).biometricSignIn.texts;
+  const zone = await db.selectFrom("zones").select("time_zone").where("zone_id", "=", `standard-${country}`).executeTakeFirst();
   const quiet = inQuietHours(now, zone?.time_zone ?? "Europe/Stockholm");
-  const seen = new Set<string>();
-  let sent = 0;
-  let waiting = 0;
-  let already = 0;
-  // Fable round 2: a few set-based reads instead of several queries per person.
+  // Fable round 2-3: set-based reads, then the sends in small transactions (never one big one); each person is marked
+  // in the same transaction as their push, so a retry or a second press never sends twice.
+  const rows = await db.selectFrom("biometric_status").select(["actor", "subject_id", "platform"]).where("capable", "=", true).where("declined", "=", false).orderBy("reported_at", "desc").execute();
   const keyOf = (r: { actor: string; subject_id: string }) => `${r.actor}:${r.subject_id}`;
-  const done = new Set(
-    (await trx.selectFrom("biometric_status").select(["actor", "subject_id"]).where((eb) => eb.or([eb("invite_sent_at", "is not", null), eb("declined", "=", true)])).execute()).map(keyOf),
-  );
-  for (const r of await trx.selectFrom("biometric_devices").select(["actor", "subject_id"]).where("revoked_at", "is", null).execute()) done.add(keyOf(r));
+  const done = new Set((await db.selectFrom("biometric_status").select(["actor", "subject_id"]).where((eb) => eb.or([eb("invite_sent_at", "is not", null), eb("declined", "=", true)])).execute()).map(keyOf));
+  for (const r of await db.selectFrom("biometric_devices").select(["actor", "subject_id"]).where("revoked_at", "is", null).execute()) done.add(keyOf(r));
   const riderIds = [...new Set(rows.filter((r) => r.actor === "rider").map((r) => r.subject_id))];
   const driverIds = [...new Set(rows.filter((r) => r.actor === "driver").map((r) => r.subject_id))];
   const phones = new Map<string, string>();
-  if (riderIds.length > 0) for (const r of await trx.selectFrom("riders").select(["rider_id", "phone"]).where("rider_id", "in", riderIds).execute()) if (r.phone) phones.set(`rider:${r.rider_id}`, r.phone);
-  if (driverIds.length > 0) for (const d of await trx.selectFrom("drivers").select(["driver_id", "phone"]).where("driver_id", "in", driverIds).execute()) if (d.phone) phones.set(`driver:${d.driver_id}`, d.phone);
+  if (riderIds.length > 0) for (const r of await db.selectFrom("riders").select(["rider_id", "phone"]).where("rider_id", "in", riderIds).execute()) if (r.phone) phones.set(`rider:${r.rider_id}`, r.phone);
+  if (driverIds.length > 0) for (const d of await db.selectFrom("drivers").select(["driver_id", "phone"]).where("driver_id", "in", driverIds).execute()) if (d.phone) phones.set(`driver:${d.driver_id}`, d.phone);
+  const seen = new Set<string>();
+  const todo: typeof rows = [];
+  let waiting = 0;
+  let already = 0;
   for (const row of rows) {
     const key = keyOf(row);
     if (seen.has(key)) continue;
     seen.add(key);
     const phone = phones.get(key);
     if (phone === undefined || countryOfPhone(phone) !== country) continue;
-    if (done.has(key)) {
-      already++;
-      continue;
-    }
-    if (quiet) {
-      waiting++;
-      continue;
-    }
-    const fill = (m: Record<string, string>) => Object.fromEntries(Object.entries(m).map(([lang, text]) => [lang, text.replace("{method}", METHOD[row.platform][lang] ?? "Face ID")]));
-    const title = fill(texts.pushTitle);
-    const body = fill(texts.pushBody);
-    // Fable review 2026-12-02 (S3): in the person's own language (else the country's).
-    const lang = await noticeLanguage(trx, { actor: row.actor, id: row.subject_id }, `standard-${country}`);
-    await notify(trx, { audience: row.actor, subjectId: row.subject_id, kind: "biometric_invite", title: title[lang] ?? title["sv"]!, body: body[lang] ?? body["sv"]!, deepLink: row.actor === "driver" ? "movera-driver://face-id" : "movera://face-id", data: { texts: { title, body } }, bell: false }, now);
-    await trx.updateTable("biometric_status").set({ invite_sent_at: now }).where("actor", "=", row.actor).where("subject_id", "=", row.subject_id).execute();
-    sent++;
+    if (done.has(key)) already++;
+    else if (quiet) waiting++;
+    else todo.push(row);
   }
-  await audit(trx, { adminId: who.subjectId, action: "biometric.invite_push", targetType: "country", targetId: country, zoneId: `standard-${country}`, detail: { sent, quietHours: waiting, already }, at: now });
+  const texts = (contract as unknown as { biometricSignIn: { texts: InviteTexts } }).biometricSignIn.texts;
+  let sent = 0;
+  for (let k = 0; k < todo.length; k += INVITE_BATCH) {
+    sent += await db.transaction().execute(async (trx) => {
+      let n = 0;
+      for (const row of todo.slice(k, k + INVITE_BATCH)) {
+        // Sent meanwhile (another press): skip.
+        const marked = await trx.updateTable("biometric_status").set({ invite_sent_at: now }).where("actor", "=", row.actor).where("subject_id", "=", row.subject_id).where("invite_sent_at", "is", null).returning("device_id").execute();
+        if (marked.length === 0) continue;
+        const fill = (m: Record<string, string>) => Object.fromEntries(Object.entries(m).map(([lang, text]) => [lang, text.replace("{method}", METHOD[row.platform][lang] ?? "Face ID")]));
+        const title = fill(texts.pushTitle);
+        const body = fill(texts.pushBody);
+        // Fable review 2026-12-02 (S3): in the person's own language (else the country's).
+        const lang = await noticeLanguage(trx, { actor: row.actor, id: row.subject_id }, `standard-${country}`);
+        await notify(trx, { audience: row.actor, subjectId: row.subject_id, kind: "biometric_invite", title: title[lang] ?? title["sv"]!, body: body[lang] ?? body["sv"]!, deepLink: row.actor === "driver" ? "movera-driver://face-id" : "movera://face-id", data: { texts: { title, body } }, bell: false }, now);
+        n++;
+      }
+      return n;
+    });
+  }
+  await audit(db, { adminId: who.subjectId, action: "biometric.invite_push", targetType: "country", targetId: country, zoneId: `standard-${country}`, detail: { sent, quietHours: waiting, already }, at: now });
   return { sent, quietHours: waiting, already };
 }

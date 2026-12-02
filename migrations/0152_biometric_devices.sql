@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS biometric_token_history (
 ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS opened_by text;
 -- Fable round 2 (B1): the biometric device (biometric_devices.id) that opened the session; a reused token ends them all.
 ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS biometric_device_row_id text;
-CREATE INDEX IF NOT EXISTS auth_sessions_biometric_device ON auth_sessions (biometric_device_row_id) WHERE biometric_device_row_id IS NOT NULL AND revoked_at IS NULL;
+-- Its index is built CONCURRENTLY in 0152_biometric_sessions_index.sql (Fable round 3 S-B1: no lock on auth_sessions).
 CREATE INDEX IF NOT EXISTS biometric_token_history_age ON biometric_token_history (superseded_at);
 -- undo: (Rule 21: only with the owner's OK; every phone would need an SMS sign-in again)
 -- ALTER TABLE auth_sessions DROP COLUMN IF EXISTS biometric_device_row_id; ALTER TABLE auth_sessions DROP COLUMN IF EXISTS opened_by; DROP TABLE IF EXISTS biometric_token_history; DROP TABLE IF EXISTS biometric_status; DROP TABLE IF EXISTS biometric_devices;

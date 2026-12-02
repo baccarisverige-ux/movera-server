@@ -264,7 +264,8 @@ describe("admin: biometric devices of a rider / driver", () => {
     expect((await bioRefresh(a.deviceId, a.token)).json().reason).toBe("biometric_revoked");
     const all = await post(`/admin/riders/${a.sub}/biometric-devices/revoke`, { all: true, reason: "support" }, { ...superAdmin, "idempotency-key": "biometric-key-0004-${clock.now.getTime()}" });
     expect(all.json()).toEqual({ revoked: 1, items: [] });
-    const audits = await database.db.selectFrom("admin_audit").select(["action", "detail"]).where("action", "=", "biometric.revoke").execute();
+    // This person's revokes only (Fable round 3: an admin sign-out in another test audits its revoke too).
+    const audits = await database.db.selectFrom("admin_audit").select(["action", "detail"]).where("action", "=", "biometric.revoke").where("target_id", "=", a.sub).execute();
     expect(audits.length).toBe(2);
   });
 

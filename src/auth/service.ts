@@ -658,13 +658,13 @@ export async function startSession(
   const sessionId = newId("sid", now.getTime());
   // v0.18.14 (owner 2026-11-02 "New sign-in signs the old phone out"): a driver is signed in on one phone only. A new
   // sign-in ends his other sessions (reason signed_in_elsewhere), sets the old phone offline (a free driver goes offline) and tells him (bell + push).
-  if (subject.actor === "driver") await signOutOtherPhones(trx, subject.subjectId, now);
   // Fable review 2026-12-02 (S1) + owner 2026-11-29 "SMS again after a new phone" (contract.json#biometricSignIn.revokedWhen):
   // a driver's new sign-in, and a rider's SMS / Apple / Google sign-in, end the Face ID of every OTHER phone directly
   // (expired sessions included); this phone's device follows the new session.
   // Fable round 2: the header counts only when that install id is one of THIS account's devices; another account's
   // id is ignored and logged (audit biometric.device_header_mismatch).
   const keep = subject.actor === "admin" ? undefined : await ownDeviceHeader(trx, subject.actor, subject.subjectId, client.biometricDeviceId, now);
+  if (subject.actor === "driver") await signOutOtherPhones(trx, subject.subjectId, now, keep);
   if (subject.actor === "driver" || (subject.actor === "rider" && (client.openedBy === "sms" || client.openedBy === "provider"))) {
     await revokeOtherBiometricDevices(trx, subject.actor, subject.subjectId, keep, now);
   }
@@ -888,11 +888,17 @@ async function ownDeviceHeader(trx: Trx, actor: "rider" | "driver", subjectId: s
   return undefined;
 }
 
-async function signOutOtherPhones(trx: Trx, driverId: string, now: Date): Promise<void> {
-  const ended = await trx.updateTable("auth_sessions").set({ revoked_at: now, revoked_reason: "signed_in_elsewhere" }).where("actor", "=", "driver").where("subject_id", "=", driverId).where("revoked_at", "is", null).where("expires_at", ">", now).returning("session_id").execute();
+async function signOutOtherPhones(trx: Trx, driverId: string, now: Date, samePhone?: string): Promise<void> {
+  const ended = await trx.updateTable("auth_sessions").set({ revoked_at: now, revoked_reason: "signed_in_elsewhere" }).where("actor", "=", "driver").where("subject_id", "=", driverId).where("revoked_at", "is", null).where("expires_at", ">", now).returning(["session_id", "biometric_device_row_id"]).execute();
   if (ended.length === 0) return;
   // S4c fix 3: the old phone is refused at once on every copy (session check cache).
   await sessionsRevoked(trx, ended.map((r) => r.session_id));
+  // Fable round 3: sessions this same phone opened with Face ID (an answer the app dropped after Avbryt) end silently:
+  // no "signed in elsewhere" notice and no offline step, it is the same phone.
+  if (samePhone !== undefined) {
+    const mine = new Set((await trx.selectFrom("biometric_devices").select("id").where("actor", "=", "driver").where("subject_id", "=", driverId).where("device_id", "=", samePhone).execute()).map((r) => r.id));
+    if (ended.every((r) => r.biometric_device_row_id !== null && mine.has(r.biometric_device_row_id))) return;
+  }
   // Decision (driver-g1.md): the OLD phone goes offline — a free driver is set offline (offers withdrawn) and goes
   // online again from the new phone; one on a trip keeps it (the new phone carries on with it).
   const driver = await trx.selectFrom("drivers").select(["language", "online_status", "version"]).where("driver_id", "=", driverId).executeTakeFirst();
