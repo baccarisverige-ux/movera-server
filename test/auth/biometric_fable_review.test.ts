@@ -168,3 +168,78 @@ describe("biometric sign-in: Fable review fixes", () => {
     expect(sent.title).toBe((BIO as unknown as { texts: { pushTitle: Record<string, string> } }).texts.pushTitle["fr"]!.replace("{method}", "Face ID"));
   });
 });
+
+/** Fable review round 2 (2026-12-02), written before the fixes. */
+describe("biometric sign-in: Fable round 2", () => {
+  const sms = async (phone: string, appName: "rider" | "driver", device?: string) => {
+    const challenge = await app.inject({ method: "POST", url: "/api/v1/auth/otp/request", payload: { phone, app: appName } });
+    const verify = await app.inject({ method: "POST", url: "/api/v1/auth/otp/verify", headers: device ? { "x-movera-device": device } : {}, payload: { phone, sessionId: challenge.json().sessionId, code: TEST_CODE } });
+    expect(verify.statusCode, verify.body).toBe(200);
+    return verify.json() as { accessToken: string };
+  };
+  const live = async (accessToken: string) => (await app.inject({ method: "GET", url: "/api/v1/rider/profile", headers: { authorization: `Bearer ${accessToken}` } })).statusCode;
+
+  it("B1: a copied token used twice, then the real phone: every session the device opened ends", async () => {
+    const r = await enrolled(TEST_PHONES[0]!);
+    const thief1 = (await bioRefresh(r.deviceId, r.token)).json();
+    const thief2 = (await bioRefresh(r.deviceId, thief1.biometricToken)).json();
+    expect(await live(thief1.accessToken)).toBe(200);
+    const real = await bioRefresh(r.deviceId, r.token);
+    expect(real.json().reason).toBe("biometric_token_reused");
+    expect(await live(thief1.accessToken)).toBe(401);
+    expect(await live(thief2.accessToken)).toBe(401);
+  });
+
+  it("S6: refused sign-ins, the switch-off, sign-out and new-phone revokes are audited", async () => {
+    const a = await enrolled(TEST_PHONES[1]!);
+    await post("/auth/biometric/revoke", { deviceId: a.deviceId }, a.headers);
+    await bioRefresh(a.deviceId, a.token);
+    const b = await enrolled(TEST_PHONES[1]!);
+    await post("/auth/sign-out", {}, b.headers);
+    const c = await enrolled(TEST_PHONES[1]!);
+    await sms(TEST_PHONES[1]!, "rider", newDevice());
+    const actions = (await database.db.selectFrom("admin_audit").select(["action", "detail"]).where("target_id", "=", a.sub).execute()).map((x) => x.action);
+    expect(actions).toEqual(expect.arrayContaining(["biometric.turned_off", "biometric.sign_in_refused", "biometric.signed_out", "biometric.new_phone"]));
+    void c;
+  });
+
+  it("an admin sign-out of ONE expired session keeps the device revoke (no rollback)", async () => {
+    const r = await enrolled(TEST_PHONES[2]!);
+    clock.now = new Date(clock.now.getTime() + 40 * 86_400_000);
+    const admin = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
+    await post(`/admin/riders/${r.sub}/sessions/sign-out`, { sessionId: r.sid, reason: "lost phone" }, { ...admin, "idempotency-key": `one-${clock.now.getTime()}` });
+    expect((await bioRefresh(r.deviceId, r.token)).json().reason).toBe("biometric_revoked");
+  });
+
+  it("an SMS sign-in on the same phone refreshes last_sms_at (maxAgeDays counts from it)", async () => {
+    const r = await enrolled(TEST_PHONES[3]!);
+    clock.now = new Date(clock.now.getTime() + 5 * 86_400_000);
+    await sms(TEST_PHONES[3]!, "rider", r.deviceId);
+    const row = await database.db.selectFrom("biometric_devices").select("last_sms_at").where("device_id", "=", r.deviceId).where("revoked_at", "is", null).executeTakeFirstOrThrow();
+    expect(row.last_sms_at.getTime()).toBe(clock.now.getTime());
+  });
+
+  it("X-Movera-Device of another account is not trusted: this account's other phones still lose Face ID", async () => {
+    const victim = await enrolled(TEST_PHONES[4]!);
+    const mine = await enrolled(TEST_PHONES[5]!);
+    await sms(TEST_PHONES[5]!, "rider", victim.deviceId);
+    expect((await bioRefresh(mine.deviceId, mine.token)).json().reason).toBe("biometric_revoked");
+    expect((await bioRefresh(victim.deviceId, victim.token)).statusCode).toBe(200);
+    const logged = await database.db.selectFrom("admin_audit").select("action").where("target_id", "=", mine.sub).where("action", "=", "biometric.device_header_mismatch").execute();
+    expect(logged.length).toBe(1);
+  });
+
+  it("biometric_token_history is kept 90 days (housekeeping)", async () => {
+    const { housekeepingHandlers, CLEANUP_BIOMETRIC_TOKEN_HISTORY, HOUSEKEEPING_KINDS } = await import("../../src/jobs/housekeeping.js");
+    expect(HOUSEKEEPING_KINDS).toContain(CLEANUP_BIOMETRIC_TOKEN_HISTORY);
+    await database.db.insertInto("biometric_token_history").values([
+      { token_sha256: `old-${clock.now.getTime()}`, device_row_id: "bio_x", superseded_at: new Date(clock.now.getTime() - 91 * 86_400_000) },
+      { token_sha256: `new-${clock.now.getTime()}`, device_row_id: "bio_x", superseded_at: new Date(clock.now.getTime() - 10 * 86_400_000) },
+    ]).execute();
+    expect(housekeepingHandlers[CLEANUP_BIOMETRIC_TOKEN_HISTORY]).toBeDefined();
+    const { purgeBiometricTokenHistory } = await import("../../src/auth/biometric.js");
+    await purgeBiometricTokenHistory(database.db, clock.now, 1000);
+    const left = (await database.db.selectFrom("biometric_token_history").select("token_sha256").where("device_row_id", "=", "bio_x").execute()).map((x) => x.token_sha256);
+    expect(left).toEqual([`new-${clock.now.getTime()}`]);
+  });
+});

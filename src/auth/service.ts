@@ -148,7 +148,7 @@ export const LINK_TOKEN_TTL_MS = 15 * 60_000;
  * Fable review 2026-12-02 (S1, S6): biometricDeviceId = the app's install id (header x-movera-device) or, for a biometric
  * sign-in, the device's; openedBy marks the session (sms, provider, biometric).
  */
-export type ClientInfo = { ip?: string | undefined; userAgent?: string | undefined; biometricDeviceId?: string | undefined; openedBy?: "sms" | "provider" | "biometric" | undefined };
+export type ClientInfo = { ip?: string | undefined; userAgent?: string | undefined; biometricDeviceId?: string | undefined; biometricDeviceRowId?: string | undefined; openedBy?: "sms" | "provider" | "biometric" | undefined };
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const codeHash = (sessionId: string, code: string) => sha256(`${sessionId}:${code}`);
@@ -662,8 +662,11 @@ export async function startSession(
   // Fable review 2026-12-02 (S1) + owner 2026-11-29 "SMS again after a new phone" (contract.json#biometricSignIn.revokedWhen):
   // a driver's new sign-in, and a rider's SMS / Apple / Google sign-in, end the Face ID of every OTHER phone directly
   // (expired sessions included); this phone's device follows the new session.
+  // Fable round 2: the header counts only when that install id is one of THIS account's devices; another account's
+  // id is ignored and logged (audit biometric.device_header_mismatch).
+  const keep = subject.actor === "admin" ? undefined : await ownDeviceHeader(trx, subject.actor, subject.subjectId, client.biometricDeviceId, now);
   if (subject.actor === "driver" || (subject.actor === "rider" && (client.openedBy === "sms" || client.openedBy === "provider"))) {
-    await revokeOtherBiometricDevices(trx, subject.actor, subject.subjectId, client.biometricDeviceId, now);
+    await revokeOtherBiometricDevices(trx, subject.actor, subject.subjectId, keep, now);
   }
   const expiresAt = new Date(now.getTime() + ttlMs);
   await trx
@@ -680,10 +683,19 @@ export async function startSession(
       revoked_reason: null,
       last_refresh_at: null,
       opened_by: client.openedBy ?? null,
+      biometric_device_row_id: client.biometricDeviceRowId ?? null,
     })
     .execute();
-  if (client.biometricDeviceId !== undefined && subject.actor !== "admin") {
-    await trx.updateTable("biometric_devices").set({ session_id: sessionId }).where("actor", "=", subject.actor).where("subject_id", "=", subject.subjectId).where("device_id", "=", client.biometricDeviceId).where("revoked_at", "is", null).execute();
+  if (keep !== undefined && subject.actor !== "admin") {
+    // Fable round 2: an SMS sign-in on this phone restarts its maxAgeDays count.
+    await trx
+      .updateTable("biometric_devices")
+      .set(client.openedBy === "sms" ? { session_id: sessionId, last_sms_at: now } : { session_id: sessionId })
+      .where("actor", "=", subject.actor)
+      .where("subject_id", "=", subject.subjectId)
+      .where("device_id", "=", keep)
+      .where("revoked_at", "is", null)
+      .execute();
   }
   const refreshToken = newRefreshToken();
   await trx.insertInto("refresh_tokens").values({ token_sha256: sha256(refreshToken), session_id: sessionId, expires_at: expiresAt, used_at: null, replaced_by: null, created_at: now }).execute();
@@ -859,11 +871,21 @@ export async function sessionIsActive(ex: Executor, sessionId: string, now: Date
 
 const ELSEWHERE = { sv: { title: "Inloggad på en annan telefon", body: "Ditt konto loggades in på en annan telefon. Den här telefonen loggades ut." }, fr: { title: "Connecté sur un autre téléphone", body: "Votre compte s’est connecté sur un autre téléphone. Ce téléphone a été déconnecté." }, en: { title: "Signed in on another phone", body: "Your account signed in on another phone. This phone was signed out." } } as const;
 
-/** Ends the biometric devices of a person's other phones (all of them when the phone is not known). */
+/** Ends the biometric devices of a person's other phones (all of them when the phone is not known); audited. */
 export async function revokeOtherBiometricDevices(trx: Trx, actor: "rider" | "driver", subjectId: string, keepDeviceId: string | undefined, now: Date): Promise<void> {
   let q = trx.updateTable("biometric_devices").set({ revoked_at: now, revoked_reason: "new_phone" }).where("actor", "=", actor).where("subject_id", "=", subjectId).where("revoked_at", "is", null);
   if (keepDeviceId !== undefined) q = q.where("device_id", "<>", keepDeviceId);
-  await q.execute();
+  const gone = (await q.returning("device_id").execute()).map((r) => r.device_id);
+  if (gone.length > 0) await audit(trx, { adminId: null, action: "biometric.new_phone", targetType: actor, targetId: subjectId, detail: { deviceIds: gone, kept: keepDeviceId ?? null }, at: now });
+}
+
+/** The X-Movera-Device install id when it is one of this account's devices; another account's id is logged and ignored. */
+async function ownDeviceHeader(trx: Trx, actor: "rider" | "driver", subjectId: string, deviceId: string | undefined, now: Date): Promise<string | undefined> {
+  if (deviceId === undefined) return undefined;
+  const rows = await trx.selectFrom("biometric_devices").select(["actor", "subject_id"]).where("device_id", "=", deviceId).execute();
+  if (rows.some((r) => r.actor === actor && r.subject_id === subjectId)) return deviceId;
+  if (rows.length > 0) await audit(trx, { adminId: null, action: "biometric.device_header_mismatch", targetType: actor, targetId: subjectId, detail: { deviceId }, at: now });
+  return undefined;
 }
 
 async function signOutOtherPhones(trx: Trx, driverId: string, now: Date): Promise<void> {

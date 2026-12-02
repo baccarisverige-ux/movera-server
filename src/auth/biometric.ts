@@ -27,6 +27,7 @@ type BiometricContract = {
   maxAgeDaysRange: [number, number];
   askAgainDaysRange: [number, number];
   devicesMax: number;
+  historyDays: number;
 };
 const BIO = (contract as unknown as { biometricSignIn: BiometricContract }).biometricSignIn;
 const DEFAULTS = (contract as unknown as { configDefaults: { biometricSignIn: BiometricSetting } }).configDefaults.biometricSignIn;
@@ -215,6 +216,11 @@ export async function refreshWithBiometric(deps: Pick<AuthDeps, "db" | "jwtSecre
   const now = deps.clock?.() ?? new Date();
   const hash = sha256(body.biometricToken);
   const outcome = await deps.db.transaction().execute(async (trx): Promise<Outcome> => {
+    // Fable round 2 (S6): every refused Face ID sign-in is audited (the person when known, else the install id).
+    const no = async (reason: string, who?: { actor: App; subject_id: string }): Promise<Outcome> => {
+      await audit(trx, { adminId: null, action: "biometric.sign_in_refused", targetType: who?.actor ?? "device", targetId: who?.subject_id ?? body.deviceId, detail: { reason, deviceId: body.deviceId }, at: now });
+      return { ok: false, error: refused(reason) };
+    };
     const revoke = async (id: string, reason: string) => {
       await trx.updateTable("biometric_devices").set({ revoked_at: now, revoked_reason: reason }).where("id", "=", id).where("revoked_at", "is", null).execute();
     };
@@ -223,36 +229,39 @@ export async function refreshWithBiometric(deps: Pick<AuthDeps, "db" | "jwtSecre
       // Fable review 2026-12-02 (S2, contract.json#biometricSignIn.lostAnswer): a superseded token is never accepted
       // again. Presenting one (a lost answer, a copy, a replay) ends the device and the sessions it opened.
       const old = await trx.selectFrom("biometric_token_history").select("device_row_id").where("token_sha256", "=", hash).executeTakeFirst();
-      if (old === undefined) return { ok: false, error: refused("biometric_unknown") };
+      if (old === undefined) return no("biometric_unknown");
       const dev = await trx.selectFrom("biometric_devices").selectAll().where("id", "=", old.device_row_id).forUpdate().executeTakeFirst();
-      if (dev === undefined || dev.device_id !== body.deviceId) return { ok: false, error: refused("biometric_unknown") };
+      if (dev === undefined || dev.device_id !== body.deviceId) return no("biometric_unknown");
       await revoke(dev.id, "biometric_token_reused");
-      if (dev.session_id !== null) await endSessions(trx, [dev.session_id], now);
+      // Fable round 2 (B1): every session this device opened ends, not only the last.
+      const opened = (await trx.selectFrom("auth_sessions").select("session_id").where("biometric_device_row_id", "=", dev.id).where("revoked_at", "is", null).execute()).map((x) => x.session_id);
+      const all = [...new Set([...opened, ...(dev.session_id !== null ? [dev.session_id] : [])])];
+      if (all.length > 0) await endSessions(trx, all, now);
       await audit(trx, { adminId: null, action: "biometric.token_reused", targetType: dev.actor, targetId: dev.subject_id, detail: { deviceId: dev.device_id }, at: now });
       return { ok: false, error: refused("biometric_token_reused") };
     }
-    if (row.device_id !== body.deviceId) return { ok: false, error: refused("biometric_unknown") };
-    if (row.revoked_at !== null) return { ok: false, error: refused("biometric_revoked") };
+    if (row.device_id !== body.deviceId) return no("biometric_unknown");
+    if (row.revoked_at !== null) return no("biometric_revoked", row);
     // The session this phone last opened: ended by anything but its own expiry (sign-out, an admin, a new phone for a
     // driver, a phone or e-mail change, a reused refresh token) ends the device too.
     if (row.session_id !== null) {
       const last = await trx.selectFrom("auth_sessions").select(["revoked_at", "revoked_reason"]).where("session_id", "=", row.session_id).executeTakeFirst();
       if (last?.revoked_at != null) {
         await revoke(row.id, `session_${last.revoked_reason ?? "ended"}`);
-        return { ok: false, error: refused("biometric_revoked") };
+        return no("biometric_revoked", row);
       }
     }
     const person = await personFor(trx, row.actor, row.subject_id, now);
     const setting = await biometricSettingFor(trx, countryOfPhone(person.phone));
     if (!setting.enabled) {
       await revoke(row.id, "biometric_disabled");
-      return { ok: false, error: refused("biometric_disabled") };
+      return no("biometric_disabled", row);
     }
     if (setting.maxAgeDays !== null && now.getTime() - row.last_sms_at.getTime() > setting.maxAgeDays * DAY_MS) {
       await revoke(row.id, "biometric_expired");
-      return { ok: false, error: refused("biometric_expired") };
+      return no("biometric_expired", row);
     }
-    const started = await startSession(trx, deps, { actor: row.actor, subjectId: row.subject_id, zones: person.zones }, { ...client, biometricDeviceId: row.device_id, openedBy: "biometric" }, now);
+    const started = await startSession(trx, deps, { actor: row.actor, subjectId: row.subject_id, zones: person.zones }, { ...client, biometricDeviceId: row.device_id, biometricDeviceRowId: row.id, openedBy: "biometric" }, now);
     await trx.insertInto("biometric_token_history").values({ token_sha256: row.token_sha256, device_row_id: row.id, superseded_at: now }).onConflict((oc) => oc.column("token_sha256").doNothing()).execute();
     const next = newBiometricToken();
     await trx
@@ -289,19 +298,32 @@ async function endSessions(trx: Trx, sessionIds: string[], now: Date, reason = "
 
 /** POST /auth/biometric/revoke: the person's own phone (the settings switch off). Nothing active: nothing changes. */
 export async function revokeOwnBiometric(trx: Trx, who: { actor: App; subjectId: string }, deviceId: string, now: Date): Promise<void> {
-  await trx
+  const gone = await trx
     .updateTable("biometric_devices")
     .set({ revoked_at: now, revoked_reason: "turned_off" })
     .where("actor", "=", who.actor)
     .where("subject_id", "=", who.subjectId)
     .where("device_id", "=", deviceId)
     .where("revoked_at", "is", null)
+    .returning("id")
     .execute();
+  // Fable round 2 (S6): audited.
+  if (gone.length > 0) await audit(trx, { adminId: null, action: "biometric.turned_off", targetType: who.actor, targetId: who.subjectId, detail: { deviceId }, at: now });
 }
 
 /** POST /auth/sign-out: the device whose last session this is ends with it. */
 export async function revokeBiometricOfSession(trx: Trx, sessionId: string, now: Date): Promise<void> {
-  await trx.updateTable("biometric_devices").set({ revoked_at: now, revoked_reason: "signed_out" }).where("session_id", "=", sessionId).where("revoked_at", "is", null).execute();
+  const gone = await trx.updateTable("biometric_devices").set({ revoked_at: now, revoked_reason: "signed_out" }).where("session_id", "=", sessionId).where("revoked_at", "is", null).returning(["actor", "subject_id", "device_id"]).execute();
+  // Fable round 2 (S6): audited.
+  for (const g of gone) await audit(trx, { adminId: null, action: "biometric.signed_out", targetType: g.actor, targetId: g.subject_id, detail: { deviceId: g.device_id }, at: now });
+}
+
+/** Fable round 2: superseded token hashes are kept 90 days (contract.json#biometricSignIn.historyDays). */
+export async function purgeBiometricTokenHistory(ex: Executor, now: Date, limit: number): Promise<number> {
+  const cut = new Date(now.getTime() - BIO.historyDays * DAY_MS);
+  const old = ex.selectFrom("biometric_token_history").select("token_sha256").where("superseded_at", "<", cut).limit(limit);
+  const gone = await ex.deleteFrom("biometric_token_history").where("superseded_at", "<", cut).where("token_sha256", "in", old).executeTakeFirst();
+  return Number(gone.numDeletedRows);
 }
 
 /* ---------------------------------------------------------------- admin */
@@ -402,16 +424,24 @@ export async function sendBiometricInvites(trx: Trx, who: Principal, country: st
   let sent = 0;
   let waiting = 0;
   let already = 0;
+  // Fable round 2: a few set-based reads instead of several queries per person.
+  const keyOf = (r: { actor: string; subject_id: string }) => `${r.actor}:${r.subject_id}`;
+  const done = new Set(
+    (await trx.selectFrom("biometric_status").select(["actor", "subject_id"]).where((eb) => eb.or([eb("invite_sent_at", "is not", null), eb("declined", "=", true)])).execute()).map(keyOf),
+  );
+  for (const r of await trx.selectFrom("biometric_devices").select(["actor", "subject_id"]).where("revoked_at", "is", null).execute()) done.add(keyOf(r));
+  const riderIds = [...new Set(rows.filter((r) => r.actor === "rider").map((r) => r.subject_id))];
+  const driverIds = [...new Set(rows.filter((r) => r.actor === "driver").map((r) => r.subject_id))];
+  const phones = new Map<string, string>();
+  if (riderIds.length > 0) for (const r of await trx.selectFrom("riders").select(["rider_id", "phone"]).where("rider_id", "in", riderIds).execute()) if (r.phone) phones.set(`rider:${r.rider_id}`, r.phone);
+  if (driverIds.length > 0) for (const d of await trx.selectFrom("drivers").select(["driver_id", "phone"]).where("driver_id", "in", driverIds).execute()) if (d.phone) phones.set(`driver:${d.driver_id}`, d.phone);
   for (const row of rows) {
-    const key = `${row.actor}:${row.subject_id}`;
+    const key = keyOf(row);
     if (seen.has(key)) continue;
     seen.add(key);
-    const phone = await phoneOf(trx, row.actor, row.subject_id);
-    if (phone === null || countryOfPhone(phone) !== country) continue;
-    const sentBefore = await trx.selectFrom("biometric_status").select("device_id").where("actor", "=", row.actor).where("subject_id", "=", row.subject_id).where("invite_sent_at", "is not", null).executeTakeFirst();
-    const anyDeclined = await trx.selectFrom("biometric_status").select("device_id").where("actor", "=", row.actor).where("subject_id", "=", row.subject_id).where("declined", "=", true).executeTakeFirst();
-    const active = await trx.selectFrom("biometric_devices").select("id").where("actor", "=", row.actor).where("subject_id", "=", row.subject_id).where("revoked_at", "is", null).executeTakeFirst();
-    if (sentBefore !== undefined || anyDeclined !== undefined || active !== undefined) {
+    const phone = phones.get(key);
+    if (phone === undefined || countryOfPhone(phone) !== country) continue;
+    if (done.has(key)) {
       already++;
       continue;
     }

@@ -1,3 +1,4 @@
+import { purgeBiometricTokenHistory } from "../auth/biometric.js";
 import type { Executor } from "../db/db.js";
 import { sweepIdempotencyKeys } from "../http/idempotency.js";
 import { bookSilenceChecks } from "../trips/ride.js";
@@ -38,6 +39,8 @@ export const CLEANUP_OFFER_PUSHES = "cleanup_offer_pushes";
 export const CLEANUP_ADMIN_EVENTS = "cleanup_admin_events";
 export const CLEANUP_QUOTES = "cleanup_quotes";
 export const CLEANUP_TRIP_SHARES = "cleanup_trip_shares";
+// Fable round 2: superseded Face ID token hashes after contract.json#biometricSignIn.historyDays.
+export const CLEANUP_BIOMETRIC_TOKEN_HISTORY = "cleanup_biometric_token_history";
 export const BOOK_SILENCE_CHECKS = "book_silence_checks";
 export const DOCUMENT_EXPIRY = "document_expiry";
 export const SIGN_UP_REMINDERS = "sign_up_reminders";
@@ -86,6 +89,7 @@ const CLEANUPS: Record<string, Cleanup> = {
   },
   // v0.18.116 §94 (owner S10 Q7): share-my-trip rows 30 days after they were made (contract.json#shareTrip.retentionDays).
   [CLEANUP_TRIP_SHARES]: purgeOldShares,
+  [CLEANUP_BIOMETRIC_TOKEN_HISTORY]: purgeBiometricTokenHistory,
 };
 
 /** The hourly jobs that delete nothing (they book timers, send notices or lift pauses), each on its own timer too. */

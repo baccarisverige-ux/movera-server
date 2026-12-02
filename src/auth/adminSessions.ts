@@ -135,6 +135,8 @@ export async function adminSignOutSessions(trx: Trx, who: Principal, subject: Se
   if (ended.length === 0 && bioEnded.length > 0) {
     await audit(trx, { adminId: who.subjectId, action: "biometric.revoke", targetType: subject.actor, targetId: subject.subjectId, zoneId, detail: { reason, all, deviceIds: bioEnded }, at: now });
   }
+  // Fable round 2: an expired session whose phone kept Face ID: the revoke stays (no throw, no rollback).
+  if (!all && ended.length === 0 && bioEnded.length > 0) return { signedOut: 0, items: await activeSessions(trx, subject, now) };
   if (!all && ended.length === 0) throw notFound("No such signed-in session for this person.", "session_not_found");
   // `all: true` that ends nothing changes nothing: no audit row, no NOTIFY, no offline step.
   if (ended.length === 0) return { signedOut: 0, items: await activeSessions(trx, subject, now) };
