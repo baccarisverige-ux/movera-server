@@ -10,7 +10,7 @@ import { eastDeg, MID, roadWorld, type RoadWorld } from "../support/roadLines171
  * route-eta-2026-12-01: road-line share 600 -> 1,000 by default (owner "More Google calls"); 80% = 800.
  * v0.18.171 (contract.json#googleRoadLines.dailyBudget / dayBoundary; owner 2026-11-27 1,400 prices / 600 road lines of
  * 2,000 a day): one budget for all countries, on the America/Los_Angeles day. Road lines stop first (re-routes at 80%
- * of their share, the drive to the pickup at 100%); quotes go on to the whole limit.
+ * of their share, the drive to the pickup at 100%); quotes stop at their own share (quotesPerDay, review round 3).
  */
 let database: TestDatabase;
 const clock = { now: new Date("2026-11-27T20:00:00Z") };
@@ -56,8 +56,9 @@ describe("the daily Google budget (v0.18.171)", () => {
     expect(rows).toEqual([{ kind: "quote", calls: 1 }, { kind: "road_line", calls: 1000 }]);
   });
 
-  it("SE + FR together stop at the limit", async () => {
-    await used([{ country: "SE", kind: "quote", calls: 1200 }, { country: "FR", kind: "quote", calls: 799 }]);
+  // Review round 3 (route-eta-2026-12-01, owner "Yes, OK" to reversing old tests): prices stop at quotesPerDay (1,000), not the whole limit.
+  it("SE + FR together stop at the prices' share", async () => {
+    await used([{ country: "SE", kind: "quote", calls: 600 }, { country: "FR", kind: "quote", calls: 399 }]);
     expect((await router.route([A, B], { budget: { kind: "quote", country: "FR" } })).source).toBe("google");
     expect((await router.route([A, B], { budget: { kind: "quote", country: "SE" } })).source).toBe("estimate");
     expect(fetched).toBe(1);
