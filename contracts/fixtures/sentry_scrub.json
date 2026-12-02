@@ -1,5 +1,5 @@
 {
-  "note": "v0.18.196 (contract.json#sentry.scrub): the one scrub rule set of the server, the admin panel and both apps, applied before anything reaches Sentry (apps, panel) and before Sentry text reaches an admin (server). Same results in Dart and TypeScript. cases = text (also over-scrub checks: ports, durations, ids, epoch ms, IPv4, latency, Platform, LateInitializationError), values = a deep map (risky keys), exceptions = exception values by type, user = the Sentry user. Limit: free-text names without a key cannot be found by a pattern (documented in contract.json#sentry.scrub.names).",
+  "note": "v0.18.196 (contract.json#sentry.scrub): the one scrub rule set of the server, the admin panel and both apps, applied before anything reaches Sentry (apps, panel) and before Sentry text reaches an admin (server). Same results in Dart and TypeScript. cases = text, longer than 8192 characters cut with [truncated] first (also over-scrub checks: ports, durations, ids, epoch ms, IPv4, latency, Platform, LateInitializationError), values = a deep map (risky keys), exceptions = exception values by type, user = the Sentry user. Nested and array values under non-risky keys are scanned on (also Dart Map.toString). Limit: free-text names without a key cannot be found by a pattern (documented in contract.json#sentry.scrub.names).",
   "cases": [
     {
       "in": "Failed for anna.svensson@example.com",
@@ -63,7 +63,7 @@
     },
     {
       "in": "{\"lat\":59.3325,\"lng\":18.0649}",
-      "out": "{\"lat\":\"[redacted]\",\"lng\":\"[redacted]\"}"
+      "out": "{\"lat\":[redacted],\"lng\":[redacted]}"
     },
     {
       "in": "{lat: 59.3325, lng: 18.0649}",
@@ -107,7 +107,7 @@
     },
     {
       "in": "order 46701234567",
-      "out": "order 46701234567"
+      "out": "order [phone]"
     },
     {
       "in": "Call 08-123 456 78",
@@ -212,6 +212,134 @@
     {
       "in": "version [1.4, 2.0]",
       "out": "version [1.4, 2.0]"
+    },
+    {
+      "in": "{\"rider\":{\"name\":\"Anna\",\"id\":7}}",
+      "out": "{\"rider\":[redacted]}"
+    },
+    {
+      "in": "{\"trip\":{\"driver\":{\"firstName\":\"Bo\",\"car\":\"ABC123\"}},\"ok\":true}",
+      "out": "{\"trip\":{\"driver\":{\"firstName\":\"[redacted]\",\"car\":\"ABC123\"}},\"ok\":true}"
+    },
+    {
+      "in": "{trip: {pickupAddress: Storgatan 12, id: 7}}",
+      "out": "{trip: {pickupAddress: [redacted], id: 7}}"
+    },
+    {
+      "in": "{\"stops\":[{\"lat\":59.33,\"lng\":18.06},{\"lat\":59.4,\"lng\":18.1}],\"n\":2}",
+      "out": "{\"stops\":[{\"lat\":[redacted],\"lng\":[redacted]},{\"lat\":[redacted],\"lng\":[redacted]}],\"n\":2}"
+    },
+    {
+      "in": "{rider: {name: Anna}, trip: {id: 7}}",
+      "out": "{rider: [redacted], trip: {id: 7}}"
+    },
+    {
+      "in": "{stops: [{lat: 59.33, lng: 18.06}]}",
+      "out": "{stops: [{lat: [redacted], lng: [redacted]}]}"
+    },
+    {
+      "in": "{'name': 'Anna', 'id': 7}",
+      "out": "{'name': '[redacted]', 'id': 7}"
+    },
+    {
+      "in": "namn: Anna",
+      "out": "namn: [redacted]"
+    },
+    {
+      "in": "adress=Storgatan 12",
+      "out": "adress=[redacted]"
+    },
+    {
+      "in": "telefon: 0701234567",
+      "out": "telefon: [redacted]"
+    },
+    {
+      "in": "prénom: Houssem",
+      "out": "prénom: [redacted]"
+    },
+    {
+      "in": "passenger: Anna B",
+      "out": "passenger: [redacted]"
+    },
+    {
+      "in": "from: Odenplan, to: T-Centralen",
+      "out": "from: [redacted], to: [redacted]"
+    },
+    {
+      "in": "ring (070) 123 45 67",
+      "out": "ring [phone]"
+    },
+    {
+      "in": "msisdn 46701234567",
+      "out": "msisdn [phone]"
+    },
+    {
+      "in": "+1 (415) 555-2671",
+      "out": "[phone]"
+    },
+    {
+      "in": "Call 08-12 34 56",
+      "out": "Call [phone]"
+    },
+    {
+      "in": "anna[at]example.com",
+      "out": "[email]"
+    },
+    {
+      "in": "åsa.öberg@exempel.se",
+      "out": "[email]"
+    },
+    {
+      "in": "pos 59.33,18.07",
+      "out": "pos [geo]"
+    },
+    {
+      "in": "pos 59,3293 18,0686",
+      "out": "pos [geo]"
+    },
+    {
+      "in": "pos 59.3293;18.0686",
+      "out": "pos [geo]"
+    },
+    {
+      "in": "59.3293 N, 18.0686 E",
+      "out": "[geo]"
+    },
+    {
+      "in": "N 59.3293, E 18.0686",
+      "out": "[geo]"
+    },
+    {
+      "in": "59°19'45\"N 18°04'07\"E",
+      "out": "[geo] [geo]"
+    },
+    {
+      "in": "12 Baker Street",
+      "out": "[address]"
+    },
+    {
+      "in": "Storgatan nr 7",
+      "out": "Storgatan [address]"
+    },
+    {
+      "in": "Strandkajen 3",
+      "out": "[address]"
+    },
+    {
+      "in": "Tullkajen 12",
+      "out": "[address]"
+    },
+    {
+      "in": "took 250 ms at 2026-12-02T10:00:00Z",
+      "out": "took 250 ms at 2026-12-02T10:00:00Z"
+    },
+    {
+      "in": "retry 3 of 5",
+      "out": "retry 3 of 5"
+    },
+    {
+      "in": "HTTP 404 /api/v1/trips/trp_12345678",
+      "out": "HTTP 404 /api/v1/trips/trp_12345678"
     }
   ],
   "values": [
@@ -288,6 +416,41 @@
           }
         }
       }
+    },
+    {
+      "in": {
+        "rider": {
+          "name": "Anna",
+          "id": 7
+        },
+        "stops": [
+          {
+            "lat": 59.3,
+            "lng": 18
+          }
+        ],
+        "meta": {
+          "trip": {
+            "pickupAddress": "x",
+            "n": 1
+          }
+        }
+      },
+      "out": {
+        "rider": "[redacted]",
+        "stops": [
+          {
+            "lat": "[redacted]",
+            "lng": "[redacted]"
+          }
+        ],
+        "meta": {
+          "trip": {
+            "pickupAddress": "[redacted]",
+            "n": 1
+          }
+        }
+      }
     }
   ],
   "exceptions": [
@@ -317,5 +480,9 @@
     "out": {
       "id": "rdr_8f2a91c4"
     }
+  },
+  "truncate": {
+    "inLength": 9000,
+    "outLength": 8203
   }
 }

@@ -159,6 +159,14 @@ describe("round 2 (Fable 2026-12-02)", () => {
     cases: { in: string; out: string }[]; values: { in: unknown; out: unknown }[]; exceptions: { type: string; value: string; out: string }[];
   };
   for (const c of fx.cases) it(`scrub: ${c.in}`, () => expect(scrubText(c.in)).toBe(c.out));
+  it("scrub: a string over 8192 characters is cut with [truncated]; 8 KB of hostile text scrubs fast", () => {
+    expect(scrubText("a".repeat(9000))).toBe(`${"a".repeat(8192)}[truncated]`);
+    for (const s of ["a".repeat(8192), "0-".repeat(4096), "a: ".repeat(2730), "aaa.".repeat(2048), "{".repeat(8192)]) {
+      const t0 = performance.now();
+      scrubText(s);
+      expect(performance.now() - t0).toBeLessThan(200);
+    }
+  });
   it("scrub: deep values and exception values", () => {
     for (const v of fx.values) expect(scrubValue(v.in)).toEqual(v.out);
     for (const e of fx.exceptions) expect(scrubExceptionValue(e.type, e.value)).toBe(e.out);

@@ -12984,24 +12984,25 @@
     "sent": "Only: the error or crash (type, message after scrubbing, stack frames), native crashes and app hangs (ANR / watchdog, 5 s), the release (app version + build, e.g. 1.4.0+52), environment (production for the production build, test for every other build), platform, OS and device model, breadcrumbs after scrubbing, user = { id } (the internal rider / driver / admin id) and the tag role (rider | driver | admin), both set on the Sentry scope so native crash and hang events (sent by the native SDK, not through the Dart beforeSend) carry them too; updated on sign-in, cleared on sign-out or an account switch. Performance traces sample rate 0.1, every transaction through the same scrubber (beforeSendTransaction).",
     "neverSent": "Never: name, phone, e-mail, address, coordinates, IP address, search text or URL queries, free text typed by a person, tokens or cookies. sendDefaultPii = false (Dart and the native SDKs), no screenshot or view hierarchy; beforeSend, beforeSendTransaction and beforeBreadcrumb scrub every message, exception value, breadcrumb, extra, tag, span description and URL with the rules in scrub; user is reset to { id } only; the request (headers, cookies, body, query) is dropped. The rule cases are in fixtures/sentry_scrub.json and every client and the server test them.",
     "scrub": {
-      "riskyKeys": "risky keys are matched on whole words of the key (camelCase, snake_case, dots and dashes split; not latency, Platform, LateInitializationError): name, firstname, lastname, surname, fullname, displayname, username, address, street, pickup, dropoff, destination, email, mail, phone, mobile, tel, msisdn, number, lat, lng, lon, latitude, longitude, coord(s), coordinates, x, y, query, fragment, search, q -> the whole value [redacted] (maps, quoted JSON keys, key: / key= text)",
-      "email": "e-mails (@, %40, %2540, (at)) -> [email]",
+      "riskyKeys": "risky keys are matched on whole words of the key (camelCase, snake_case, dots and dashes split; not latency, Platform, LateInitializationError): name, firstname, lastname, surname, fullname, displayname, username, namn, nom, prénom, address, adress, street, pickup, dropoff, destination, from, to, rider, passenger, email, mail, phone, telefon, mobile, tel, msisdn, number, lat, lng, lon, latitude, longitude, coord(s), coordinates, x, y, query, fragment, search, q -> the whole value [redacted] (maps; text with \"key\", 'key' or key then : or =; an object or array value whole). The value of a non-risky key is scanned on, so nested objects and arrays (also Dart Map.toString) are covered.",
+      "email": "e-mails (@, %40, %2540, (at), [at]; non-ASCII local parts) -> [email]",
       "query": "the ?query of every URL or path is dropped (search text)",
-      "geo": "coordinate pairs with a comma or a space, [lat,lng] arrays of two floats, and lat / lng followed by a number -> [geo] / [redacted]",
-      "address": "street + number (Swedish -gatan/-vägen/-torg/-strand..., French number + rue/avenue..., English Street/Road/Avenue/Lane/Drive) and postcode + town -> [address]",
-      "phone": "+ country code (also +46 (0)70...), 00 + country code, or a 0-number of 8-13 digits (08-123 456 78, 01 23 45 67 89) -> [phone]; never epoch ms, numeric ids, IPv4, ports or durations",
+      "geo": "coordinates: pairs with a comma, semicolon or space (also decimal commas), [lat,lng] arrays, N/E forms, degrees-minutes-seconds, and lat / lng followed by a number -> [geo] / [redacted]",
+      "address": "street + number (Swedish -gatan/-vägen/-torg/-strand/-kajen..., French number + rue/avenue..., English 12 Baker Street / Main Street 12), nr 7, and postcode + town -> [address]",
+      "phone": "+ country code (also +46 (0)70..., +1 (415) ...), 00 + country code, 46 / 33 + 8-10 digits, (070) 123 45 67, or a 0-number of 8-14 digits (08-12 34 56, 01 23 45 67 89) -> [phone]; never epoch ms, plain ids, IPv4, ports or durations",
       "exceptions": "FormatException / SyntaxError / JSON parse errors -> the whole value [redacted] (they quote the input)",
       "depth": "deeper than 8 levels -> [redacted] (fail closed)",
       "names": "Limit: a free-text name without a key (\"for Anna Svensson\") cannot be found by a pattern. The apps and the panel never put a person's name in an error message; exception values of JSON parse errors are dropped whole.",
       "dart": "The Dart scrubber also covers contexts (except the os / device / app / browser name and version), culprit, fingerprint, serverName and the exception mechanism data and description. On iOS and Android the native HTTP breadcrumbs and failed-request events are off (recordHttpBreadcrumbs false, captureFailedRequests false); breadcrumb values under keys with query or fragment are redacted. On the web the Sentry JS SDK is not loaded (no CDN script, no JS global handlers); Dart errors go through the Dart scrubber.",
-      "admin": "The admin panel also sets dataCollection { userInfo: false, cookies: false, httpHeaders: false, httpBodies: [], urlQueryParams: false } (sendDefaultPii has no effect in @sentry/react 11); the browser and OS name and version stay.",
+      "admin": "The admin panel also sets dataCollection { userInfo: false, cookies: false, httpHeaders: false, httpBodies: [], urlQueryParams: false } (sendDefaultPii has no effect in @sentry/react 11) and turns the DOM click / key breadcrumbs off (breadcrumbsIntegration({ dom: false })); any ui.* breadcrumb that still comes has every [attr=\"...\"] value removed (aria-label, title, alt can hold names). The browser and OS name and version stay.",
       "marks": [
         "[redacted]",
         "[email]",
         "[geo]",
         "[address]",
         "[phone]"
-      ]
+      ],
+      "length": "a string longer than 8192 characters is cut there and ends with [truncated] before scrubbing (bounded work; tested at 8 KB)"
     },
     "options": {
       "sendDefaultPii": false,

@@ -2,56 +2,107 @@
  * Contract v0.18.196 (contract.json#sentry.scrub, fixtures/sentry_scrub.json; owner 2026-12-02: Sentry never receives a
  * name, phone, e-mail, address, coordinates or search text). One rule set, the same in the server, the admin panel and
  * both apps (Dart port: sentry_scrub.dart):
- * 1. risky keys, matched on whole words of the key (camelCase, snake_case, dots and dashes split): name, firstname,
- *    lastname, surname, fullname, displayname, username, address, street, pickup, dropoff, destination, email, mail,
- *    phone, mobile, tel, msisdn, number, lat, lng, lon, latitude, longitude, coord(s), coordinates, x, y, query,
- *    fragment, search, q -> the whole value [redacted] (in maps, quoted JSON and key: / key= text);
- * 2. e-mails (@, %40, %2540, (at)) -> [email]; 3. the ?query of a URL or path is dropped;
- * 4. coordinates (pairs with a comma or a space, [lat,lng] arrays, "lat 59.3") -> [geo] / [redacted];
- * 5. street + number (Swedish, French, English forms, torg / strand) and postcode + town -> [address];
- * 6. phones: + country code (also "(0)"), 00 country code, or a 0-number of 8-11 digits -> [phone];
- *    never epoch ms, ids, IPv4, ports or durations;
+ * 0. a string longer than 8192 characters is cut there and ends with [truncated] (bounded work);
+ * 1. risky keys, matched on whole words of the key (camelCase, snake_case, dots, dashes; not latency, Platform,
+ *    LateInitializationError) -> the whole value [redacted], in maps and in text ("key", 'key' or key, then : or =;
+ *    an object or array value is redacted whole). A non-risky key's value is scanned on, so nested and array values
+ *    ({"rider":{"name":..}}, {"stops":[{"lat":..}]}, Dart Map.toString) are covered;
+ * 2. e-mails (@, %40, %2540, (at), [at]; non-ASCII local parts) -> [email]; 3. the ?query of a URL or path is dropped;
+ * 4. coordinates (pairs with comma, semicolon or space, decimal commas, [lat,lng], N/E forms, DMS) -> [geo];
+ * 5. street + number (Swedish, French, English), "nr 7", postcode + town -> [address];
+ * 6. phones: +cc (with (0) or an area code in brackets), 00cc, 46 / 33 + 8-10 digits, (070) ..., 0-numbers of 8-13
+ *    digits -> [phone]; never epoch ms, plain ids, IPv4, ports or durations;
  * 7. JSON parse errors lose their whole message; deeper than 8 levels -> [redacted] (fail closed).
- * Limit: free-text names without a key ("for Anna Svensson") cannot be found by a pattern; the apps never put names
- * in messages, and exception values of JSON parse errors are dropped whole.
+ * Limit: a free-text name without a key ("for Anna Svensson") cannot be found by a pattern.
  */
-const RISKY = new Set(["name", "firstname", "lastname", "surname", "fullname", "displayname", "username", "address", "street", "pickup", "dropoff", "destination", "email", "mail", "phone", "mobile", "tel", "msisdn", "number", "lat", "lng", "lon", "latitude", "longitude", "coord", "coords", "coordinates", "x", "y", "query", "fragment", "search", "q"]);
+const RISKY = new Set(["name", "firstname", "lastname", "surname", "fullname", "displayname", "username", "namn", "nom", "prénom", "prenom", "address", "adress", "street", "pickup", "dropoff", "destination", "from", "to", "email", "mail", "phone", "telefon", "mobile", "tel", "msisdn", "number", "lat", "lng", "lon", "latitude", "longitude", "coord", "coords", "coordinates", "x", "y", "query", "fragment", "search", "q", "rider", "passenger"]);
 const MAX_DEPTH = 8;
+export const MAX_TEXT = 8192;
 
-/** True when one word of the key is risky (riderName, rider_name, http.query; not latency, Platform, LateInitializationError). */
+/** True when one word of the key is risky (riderName, rider_name, http.query; not latency, Platform). */
 export function riskyKey(key: string): boolean {
-  const words = key.replace(/([a-z0-9])([A-Z])/g, (_m, a: string, b: string) => `${a} ${b}`).toLowerCase().split(/[^a-z0-9]+/);
-  return words.some((w) => RISKY.has(w)) || RISKY.has(key.toLowerCase().replace(/[^a-z]/g, ""));
+  const words = key.replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, (_m, a: string, b: string) => `${a} ${b}`).toLowerCase().split(/[^\p{L}\p{N}]+/u);
+  return words.some((w) => RISKY.has(w)) || RISKY.has(key.toLowerCase().replace(/[^\p{L}]/gu, ""));
 }
 
-const QUOTED = /"([A-Za-z_][A-Za-z0-9_.-]{0,40})"(\s*:\s*)("(?:[^"\\]|\\.)*"|\[[^\]]*\]|[^,}\]\n]+)/g;
-const BARE = /\b([A-Za-z_][A-Za-z0-9_.-]{0,40})(\s*[:=]\s*)(?!"?\[redacted\])(\[[^\]]*\]|[^,;&}\]\n]+)/g;
-const WORD_GEO = /\b(lat|latitude|lng|lon|long|longitude)(\s+)-?\d{1,3}\.\d+/gi;
-const EMAIL = /[A-Za-z0-9._%+-]+(?:@|%2540|%40|\s?\(at\)\s?)[A-Za-z0-9.-]+\.[A-Za-z]{2,}/gi;
-const QUERY = /((?:https?:\/\/[^\s/?#]+)?\/[^\s?#"']*)\?[^\s#"']*/g;
-const GEO = /-?\d{1,3}\.\d{3,}(?:\s*,\s*|\s+)-?\d{1,3}\.\d{3,}/g;
-const GEO_ARRAY = /\[\s*-?\d{1,2}\.\d{2,}\s*,\s*-?\d{1,3}\.\d{2,}\s*\]/g;
-const STREET = /[A-Za-zÅÄÖåäöÉéÈèÜü-]*(?:gatan|gata|vägen|väg|gränd|torget|torg|strand|plan|allén|stigen|backen|street|road|avenue|lane|drive)\s+\d+[A-Za-z]?\b/gi;
-const FR_STREET = /\b\d+(?:\s?(?:bis|ter))?,?\s+(?:rue|avenue|boulevard|bd|allée|place|chemin|impasse|quai)\s+[^,;\n]+/gi;
-const POSTCODE = /\b(?:\d{3}\s\d{2}|\d{5})\s+[A-ZÅÄÖÉ][a-zåäöéèü]+(?:-[A-Z][a-zåäöéèü]+)?\b/g;
-const PHONE = /(?:\+\d{1,3}\s?(?:\(0\)\s?)?(?:[\s.-]?\d){6,12}|\b0\d(?:[\s.-]?\d){7,12})\b/g;
+const KEY_AT = /(["']?)([\p{L}_][\p{L}\p{N}_.-]{0,40})\1(\s*[:=]\s*)/gu;
+const OPEN: Record<string, string> = { "{": "}", "[": "]" };
 
-export function scrubText(text: string): string {
-  return text
-    .replace(QUOTED, (m, k: string, sep: string) => (riskyKey(k) ? `"${k}"${sep}"[redacted]"` : m))
-    .replace(BARE, (m, k: string, sep: string) => (riskyKey(k) ? `${k}${sep}[redacted]` : m))
+/** The end of the value that starts at i: a quoted string, a balanced object / array, or up to , ; & } ] or a new line. */
+function valueEnd(text: string, i: number): number {
+  const c = text[i];
+  if (c === '"' || c === "'") {
+    for (let j = i + 1; j < text.length; j++) {
+      if (text[j] === "\\") j++;
+      else if (text[j] === c) return j + 1;
+    }
+    return text.length;
+  }
+  if (c !== undefined && OPEN[c]) {
+    let depth = 0;
+    for (let j = i; j < text.length; j++) {
+      if (text[j] === "{" || text[j] === "[") depth++;
+      else if ((text[j] === "}" || text[j] === "]") && --depth === 0) return j + 1;
+    }
+    return text.length;
+  }
+  let j = i;
+  while (j < text.length && !",;&}]\n".includes(text[j]!)) j++;
+  return j;
+}
+
+/** Risky key: value -> [redacted] (quoted value keeps its quote); other keys: scanning goes on inside the value. */
+function scrubPairs(text: string): string {
+  let out = "";
+  let last = 0;
+  KEY_AT.lastIndex = 0;
+  for (let m = KEY_AT.exec(text); m !== null; m = KEY_AT.exec(text)) {
+    if (m.index < last) continue;
+    if (!riskyKey(m[2]!)) continue;
+    const start = m.index + m[0].length;
+    if (text.startsWith("[redacted]", start) || text.startsWith('"[redacted]"', start)) continue;
+    const end = valueEnd(text, start);
+    const q = text[start] === '"' || text[start] === "'" ? text[start]! : "";
+    out += text.slice(last, start) + `${q}[redacted]${q}`;
+    last = end;
+    KEY_AT.lastIndex = end;
+  }
+  return out + text.slice(last);
+}
+
+const WORD_GEO = /\b(lat|latitude|lng|lon|long|longitude)(\s+)-?\d{1,3}[.,]\d+/giu;
+const EMAIL = /[\p{L}\p{N}._%+-]{1,64}(?:@|%2540|%40|\s?[([]at[)\]]\s?)[\p{L}\p{N}.-]+\.[A-Za-z]{2,}/giu;
+const QUERY = /((?:https?:\/\/[^\s/?#]+)?\/[^\s?#"']*)\?[^\s#"']*/g;
+const DMS = /\d{1,3}°\s?\d{1,2}['′]\s?\d{1,2}(?:[.,]\d+)?["″]?\s?[NSEWÖV]?/gu;
+const NE = /(?:\b[NS]\s?\d{1,3}(?:[.,]\d+)?°?[,\s]+[EWÖV]\s?\d{1,3}(?:[.,]\d+)?°?|\b\d{1,3}(?:[.,]\d+)?°?\s?[NS][,\s]+\d{1,3}(?:[.,]\d+)?°?\s?[EWÖV])\b/gu;
+const GEO_ARRAY = /\[\s*-?\d{1,2}\.\d{2,}\s*,\s*-?\d{1,3}\.\d{2,}\s*\]/g;
+const GEO = /-?\d{1,3}\.\d{2,}\s*[,;]\s*-?\d{1,3}\.\d{2,}|-?\d{1,3},\d{3,}\s+-?\d{1,3},\d{3,}|-?\d{1,3}\.\d{3,}\s+-?\d{1,3}\.\d{3,}/g;
+const STREET = /[\p{L}-]{0,30}(?:gatan|gata|vägen|väg|gränd|torget|torg|strand|kajen|plan|allén|stigen|backen|street|road|avenue|lane|drive)\s+\d+[A-Za-z]?\b/giu;
+const EN_STREET = /\b\d+[A-Za-z]?\s+(?:[A-Z][a-z]+\s+){1,3}(?:Street|St|Road|Rd|Avenue|Ave|Lane|Drive|Way|Place)\b/g;
+const FR_STREET = /\b\d+(?:\s?(?:bis|ter))?,?\s+(?:rue|avenue|boulevard|bd|allée|place|chemin|impasse|quai)\s+[^,;\n]+/giu;
+const NR = /\bnr\.?\s?\d+[A-Za-z]?\b/gi;
+const POSTCODE = /\b(?:\d{3}\s\d{2}|\d{5})\s+\p{Lu}\p{Ll}+(?:-\p{Lu}\p{Ll}+)?/gu;
+const PHONE = /(?:\+\d{1,3}\s?(?:\(\d{1,4}\)\s?)?(?:[\s.-]?\d){6,12}|\(0\d{1,3}\)\s?(?:[\s.-]?\d){5,8}|\b(?:46|33)\d{8,10}|\b0\d(?:[\s.-]?\d){6,12})\b/g;
+
+export function scrubText(input: string): string {
+  const text = input.length > MAX_TEXT ? `${input.slice(0, MAX_TEXT)}[truncated]` : input;
+  return scrubPairs(text)
     .replace(WORD_GEO, (_m, k: string, sp: string) => `${k}${sp}[redacted]`)
     .replace(EMAIL, "[email]")
     .replace(QUERY, (_m, path: string) => path)
+    .replace(DMS, "[geo]")
+    .replace(NE, "[geo]")
     .replace(GEO_ARRAY, "[geo]")
     .replace(GEO, "[geo]")
     .replace(STREET, "[address]")
+    .replace(EN_STREET, "[address]")
     .replace(FR_STREET, "[address]")
+    .replace(NR, "[address]")
     .replace(POSTCODE, "[address]")
     .replace(PHONE, "[phone]");
 }
 
-/** Deep: a risky key's value -> [redacted]; every other string through scrubText; deeper than 8 -> [redacted]. */
+/** Deep: a risky key's value -> [redacted]; other values scanned on; deeper than 8 -> [redacted] (fail closed). */
 export function scrubValue(value: unknown, key: string | null = null, depth = 0): unknown {
   if (key !== null && riskyKey(key)) return "[redacted]";
   if (typeof value === "string") return scrubText(value);
