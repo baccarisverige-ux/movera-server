@@ -23189,18 +23189,21 @@ paths:
         (S5): at most devicesMax active devices per person: enrolling one more revokes the least recently used. Audited (biometric.enroll).
         The device is tied to this session: lastSmsAt is the SMS sign-in that started the chain of sessions on this phone.
         403 forbidden reason biometric_revoked when Movera revoked one of the person''s phones (adminRevokeHolds) after this
-        session began: an SMS sign-in first. A time window after a fresh sign-in (review S5) is NOT applied: it would stop
-        the owner''s choice screen for people already signed in (askSignedIn, invitePush); owner decision pending. Revoke
-        fix 1 (owner 2026-12-02): a phone that Movera revoked (Återkalla / Återkalla alla) may still be signed in. It can
-        never turn Face ID on again with that session: POST /auth/biometric/enroll from any session of the person that began
-        before the latest Movera revoke is 403 biometric_revoked. A new SMS sign-in (a new session) lifts it. The revoked
-        token itself is refused for good (401 biometric_revoked). After a successful SMS sign-in (not after a biometric one),
-        when the phone has biometrics enrolled, the platform is iOS or Android, Face ID is not already on for this person
-        on this phone and the country''s askScreen is on: the choice screen (choice). At most offersMax times in all per phone
-        (counted on the phone); "Använd inte Face ID" ends the offers. The settings switch can always turn it on. Owner 2026-12-02:
-        a person ALREADY signed in on this phone who was never asked (no offer shown on this phone, Face ID off, biometrics
-        enrolled, no SMS sign-in in this app run, askScreen on) gets the choice screen ONCE on the next app open, and from
-        the invitePush push. Never asked again on open after it.'
+        session began: an SMS sign-in first. Decision 2026-12-02 (Fable review S5): no time window after a fresh sign-in (it
+        would stop the choice screen for people already signed in, askSignedIn / invitePush); instead every enrol needs the
+        system biometric scan at enrol time: iOS asks Face ID / Touch ID before the call, Android seals the new token with
+        the per-use Keystore key, so its BiometricPrompt runs right after the call and a cancelled or failed scan revokes
+        the new device at once (POST /auth/biometric/revoke). Together with devicesMax. Revoke fix 1 (owner 2026-12-02): a
+        phone that Movera revoked (Återkalla / Återkalla alla) may still be signed in. It can never turn Face ID on again
+        with that session: POST /auth/biometric/enroll from any session of the person that began before the latest Movera
+        revoke is 403 biometric_revoked. A new SMS sign-in (a new session) lifts it. The revoked token itself is refused for
+        good (401 biometric_revoked). After a successful SMS sign-in (not after a biometric one), when the phone has biometrics
+        enrolled, the platform is iOS or Android, Face ID is not already on for this person on this phone and the country''s
+        askScreen is on: the choice screen (choice). At most offersMax times in all per phone (counted on the phone); "Använd
+        inte Face ID" ends the offers. The settings switch can always turn it on. Owner 2026-12-02: a person ALREADY signed
+        in on this phone who was never asked (no offer shown on this phone, Face ID off, biometrics enrolled, no SMS sign-in
+        in this app run, askScreen on) gets the choice screen ONCE on the next app open, and from the invitePush push. Never
+        asked again on open after it.'
       tags:
       - Auth
       x-actor:
@@ -47402,8 +47405,11 @@ components:
         (S5): at most devicesMax active devices per person: enrolling one more revokes the least recently used. Audited (biometric.enroll).
         The device is tied to this session: lastSmsAt is the SMS sign-in that started the chain of sessions on this phone.
         403 forbidden reason biometric_revoked when Movera revoked one of the person''s phones (adminRevokeHolds) after this
-        session began: an SMS sign-in first. A time window after a fresh sign-in (review S5) is NOT applied: it would stop
-        the owner''s choice screen for people already signed in (askSignedIn, invitePush); owner decision pending.'
+        session began: an SMS sign-in first. Decision 2026-12-02 (Fable review S5): no time window after a fresh sign-in (it
+        would stop the choice screen for people already signed in, askSignedIn / invitePush); instead every enrol needs the
+        system biometric scan at enrol time: iOS asks Face ID / Touch ID before the call, Android seals the new token with
+        the per-use Keystore key, so its BiometricPrompt runs right after the call and a cancelled or failed scan revokes
+        the new device at once (POST /auth/biometric/revoke). Together with devicesMax.'
       required:
       - deviceId
       - platform
@@ -47430,8 +47436,14 @@ components:
       type: object
       description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Keep biometricToken behind biometrics only. iOS:
         a Keychain item with access control biometryCurrentSet, this device only, never synced or in backups (a new face or
-        finger invalidates it). Android: a Keystore key that needs strong biometrics for every use and is invalidated by a
-        new enrolment. A changed or invalidated key: the token is deleted and the person signs in by SMS (text changedBody).'
+        finger invalidates it); -25293 (a failed scan or a lockout) keeps it. Android (Fable review 2026-12-02 A1 / A3): the
+        app''s own Keystore key, AES-256-GCM, setUserAuthenticationRequired with timeout 0 (strong biometrics for EVERY use),
+        setInvalidatedByBiometricEnrollment, StrongBox when the phone has it; every read and write goes through a BiometricPrompt
+        with a CryptoObject (a scan each time, nothing cached); the sealed token is a file in noBackupFilesDir; deleting it
+        (sign-out, switch off, a refusal) is a Keystore deleteEntry and a file delete with no prompt. A token kept the old
+        way (flutter_secure_storage) is dropped once at the first start of this version: Face ID is off and the next sign-in
+        is by SMS (no live users yet). A changed or invalidated key: the token is deleted and the person signs in by SMS (text
+        changedBody).'
       required:
       - deviceId
       - biometricToken
