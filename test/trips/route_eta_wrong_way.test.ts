@@ -32,10 +32,14 @@ describe("followRoute: wrong way on the line", () => {
 
 import { REROUTES_PER_TRIP_DEFAULT, tripCallCap } from "../../src/maps/liveTraffic.js";
 describe("re-route allowance (owner 2026-12-01 \"More Google calls\")", () => {
-  it("the trip cap is the base calls plus 8 re-routes by default", () => {
+  // Fable round 6 (owner "Yes, OK" to reversing old tests): the trip cap is the safety ceiling maxCallsPerTrip
+  // (default 20, 10-50) on all calls; re-routes are counted on their own (was: 4 + 8 = 12).
+  it("the trip cap is the safety ceiling (default 20); 8 re-routes by default", async () => {
+    const { MAX_CALLS_PER_TRIP_DEFAULT, MAX_CALLS_PER_TRIP_RANGE } = await import("../../src/maps/liveTraffic.js");
     expect(REROUTES_PER_TRIP_DEFAULT).toBe(8);
-    expect(tripCallCap({ on: true, maxCallsPerTrip: 4, reroutesPerTrip: 8 })).toBe(12);
-    expect(tripCallCap({ on: true, maxCallsPerTrip: 4, reroutesPerTrip: 0 })).toBe(4);
+    expect(MAX_CALLS_PER_TRIP_DEFAULT).toBe(20);
+    expect(MAX_CALLS_PER_TRIP_RANGE).toEqual([10, 50]);
+    expect(tripCallCap({ on: true, maxCallsPerTrip: 20, reroutesPerTrip: 8 })).toBe(20);
   });
 });
 

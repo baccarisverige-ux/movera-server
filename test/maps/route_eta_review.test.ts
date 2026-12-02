@@ -214,4 +214,35 @@ describe("route-eta review (server)", () => {
       expect(w.google.calls, `driver ${i + 2}`).toBe(1);
     }
   });
+
+  // Fable round 6: the safety ceiling (maxCallsPerTrip, default 20) on ALL calls; it stops call 21.
+  it("round 6: the safety ceiling stops call 21 (first routes included)", async () => {
+    await w.setRoadLines({ on: true, reroutesPerTrip: 8 });
+    const { tripId } = await w.accepted();
+    const { claimRouteCall, routeCallLimit } = await import("../../src/trips/etaRoute.js");
+    await w.database.db.updateTable("trips").set({ google_route_calls: 19 }).where("trip_id", "=", tripId).execute();
+    const first = routeCallLimit(false, { reroutesPerTrip: 8, maxCallsPerTrip: 20 });
+    expect(await claimRouteCall(w.database.db, tripId, w.driver.id, first)).toBe(true); // call 20
+    expect(await claimRouteCall(w.database.db, tripId, w.driver.id, first)).toBe(false); // call 21
+    expect((await w.trip(tripId)).google_route_calls).toBe(20);
+    // Through the real path: a new leg's first route is held at the ceiling too.
+    await w.database.db.updateTable("trips").set({ eta_route: null }).where("trip_id", "=", tripId).execute();
+    w.google.calls = 0;
+    w.wait(61);
+    await w.moveTo(MID);
+    await w.advance(31);
+    expect(w.google.calls).toBe(0);
+  });
+
+  // Fable round 6: the claim and the re-route count are ONE update: parallel asks at 7 of 8 make exactly 1 call.
+  it("round 6: parallel re-route claims at 7 of 8 make exactly 1 call", async () => {
+    const { tripId } = await w.accepted();
+    const { claimRouteCall, routeCallLimit } = await import("../../src/trips/etaRoute.js");
+    await w.database.db.updateTable("trips").set({ route_reroutes: 7, google_route_calls: 9 }).where("trip_id", "=", tripId).execute();
+    const limit = routeCallLimit(true, { reroutesPerTrip: 8, maxCallsPerTrip: 20 });
+    const claims = await Promise.all(Array.from({ length: 6 }, () => claimRouteCall(w.database.db, tripId, w.driver.id, limit)));
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    const row = await w.database.db.selectFrom("trips").select(["route_reroutes", "google_route_calls"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    expect(row).toEqual({ route_reroutes: 8, google_route_calls: 10 });
+  });
 });

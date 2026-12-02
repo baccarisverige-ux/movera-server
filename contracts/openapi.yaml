@@ -10965,17 +10965,20 @@ paths:
         which stays for the ETA tick. Only the caller''s own active trip leg is routed and written. The origin is the first
         asked point only when it is within 150 m of the driver''s last stored position (driver_locations, at most 120 s old);
         otherwise the stored position. No active leg or no stored position: no Google call and nothing written (source estimate).
-        At most maxCallsPerTrip Google Routes calls per trip (default 4), the quote call INCLUDED: the trip''s counter starts
-        at 1 when its quote was answered by Google (quote route source google), else at 0; then 1 for the drive to the pickup
-        (made by GET /routes/driving or by the first ETA tick, whichever comes first; the other follows the stored route)
-        and the rest for re-routes and ETA re-calls (off the route, behind). The rider''s maps add 0 calls. POST /routes is
-        unchanged (estimate). At the cap (or with the road-line budget used): no Google call. The ETA tick keeps following
-        the stored Google route (remaining distance along it, source google), never jumps to the straight-line estimate while
-        a stored route exists; GET /routes/driving answers source stored, else estimate. At most one road-line Google call
-        per trip leg per 60 s, checked against the stored route''s time (trips.eta_route.at) in the database, so it holds
-        across server copies. Any in-memory cache is best effort per copy. v0.18.194 (contract.json#routeEtaEverywhere): GET
-        /routes/driving answers the active trip leg only when the asked destination (last point) is that leg''s target or
-        a stop still ahead (within 150 m; a stop gets the leg''s road line cut at the stop); any other asked route (destination
+        v0.18.194 (Fable round 6, the rule in force): (1) the FIRST route of each leg (to the pickup, to each stop, to the
+        drop-off; a new driver''s first pickup route included) is ALWAYS allowed and counted; (2) re-routes (off the route,
+        wrong way, behind, the driver''s off-route re-ask) are at most reroutesPerTrip per TRIP (trips.route_reroutes, kept
+        over boarding and driver changes; default 8, 0-20); (3) a SAFETY CEILING of maxCallsPerTrip (default 20, 10-50) on
+        ALL the trip''s Google calls (trips.google_route_calls: the Google quote, every first route, every re-route) stops
+        a runaway trip and never a normal one; (4) the daily budget (road-line share, prices inside quotesPerDay). The rider''s
+        maps add 0 calls; POST /routes is on the prices share. At a limit (the safety ceiling, reroutesPerTrip for a re-route,
+        or the daily budget): no Google call. The ETA tick keeps following the stored Google route (remaining distance along
+        it, source google), never jumps to the straight-line estimate while a stored route exists; GET /routes/driving answers
+        source stored, else estimate (no geometry). The first route of a leg is refused only by the safety ceiling or the
+        daily budget. At most one road-line Google call per trip leg per 60 s, checked against the stored route''s time (trips.eta_route.at)
+        in the database, so it holds across server copies. Any in-memory cache is best effort per copy. v0.18.194 (contract.json#routeEtaEverywhere):
+        GET /routes/driving answers the active trip leg only when the asked destination (last point) is that leg''s target
+        or a stop still ahead (within 150 m; a stop gets the leg''s road line cut at the stop); any other asked route (destination
         mode, a preview) gets no Google call and no geometry (source estimate). Every map in the rider app, the driver app
         and the admin panel draws a route only when it has MORE than two points (a road line). A line of two points or fewer
         (the straight estimate, source estimate, or a straight join of the stops) is never drawn: no line until the road line
@@ -32544,9 +32547,10 @@ components:
                 is asked again, 1 to 60, default 5.'
             roadLines:
               type: object
-              description: 'v0.18.171 (contract.json#googleRoadLines): DispatchDocument.liveTraffic.roadLines { on, maxCallsPerTrip
-                } per zone or country standard: on (default: follows liveTraffic.on) and maxCallsPerTrip 1..4, default 4.
-                The owner allows only lowering it: 4 is the maximum. Missing or out of range reads its default.'
+              description: 'v0.18.171 (contract.json#googleRoadLines): DispatchDocument.liveTraffic.roadLines { on, maxCallsPerTrip,
+                reroutesPerTrip } per zone or country standard: on (default: follows liveTraffic.on); maxCallsPerTrip = the
+                SAFETY CEILING on all the trip''s Google calls, 10..50, default 20 (v0.18.194; was 1..4, default 4, see settingBefore194);
+                reroutesPerTrip 0..20, default 8. Missing or out of range reads its default (an old stored 1-4 reads 20).'
               properties:
                 'on':
                   type: boolean
@@ -32554,28 +32558,32 @@ components:
                     driver''s road line; default follows liveTraffic.on.'
                 maxCallsPerTrip:
                   type: integer
-                  minimum: 1
-                  maximum: 4
-                  description: 'v0.18.171 (contract.json#googleRoadLines): At most maxCallsPerTrip Google Routes calls per
-                    trip (default 4), the quote call INCLUDED: the trip''s counter starts at 1 when its quote was answered
-                    by Google (quote route source google), else at 0; then 1 for the drive to the pickup (made by GET /routes/driving
-                    or by the first ETA tick, whichever comes first; the other follows the stored route) and the rest for
-                    re-routes and ETA re-calls (off the route, behind). The rider''s maps add 0 calls. POST /routes is unchanged
-                    (estimate). 1 to 4, default 4.'
+                  minimum: 10
+                  maximum: 50
+                  description: 'v0.18.171 (contract.json#googleRoadLines): v0.18.194 (Fable round 6, the rule in force): (1)
+                    the FIRST route of each leg (to the pickup, to each stop, to the drop-off; a new driver''s first pickup
+                    route included) is ALWAYS allowed and counted; (2) re-routes (off the route, wrong way, behind, the driver''s
+                    off-route re-ask) are at most reroutesPerTrip per TRIP (trips.route_reroutes, kept over boarding and driver
+                    changes; default 8, 0-20); (3) a SAFETY CEILING of maxCallsPerTrip (default 20, 10-50) on ALL the trip''s
+                    Google calls (trips.google_route_calls: the Google quote, every first route, every re-route) stops a runaway
+                    trip and never a normal one; (4) the daily budget (road-line share, prices inside quotesPerDay). The rider''s
+                    maps add 0 calls; POST /routes is on the prices share. The safety ceiling: 10 to 50, default 20 (v0.18.194;
+                    was 1 to 4, default 4).'
                 reroutesPerTrip:
                   type: integer
                   minimum: 0
                   maximum: 20
                   description: 'v0.18.194 (contract.json#routeEtaEverywhere): DispatchDocument.liveTraffic.roadLines.reroutesPerTrip
-                    (owner 2026-12-01 "More Google calls", 8 re-routes per trip): counts the RE-ROUTES only (Google calls
-                    after the first route to the pickup: off the route, wrong way, behind, the driver''s off-route re-ask),
-                    on their own: 0 = no re-route, 8 = 8 re-routes. The first route of each leg (to the pickup, to each stop,
-                    to the drop-off) is never a re-route. The count is kept for the WHOLE trip: boarding and a driver change
-                    do not restart it (8 = 8 per trip). The quote and the first pickup route are counted under maxCallsPerTrip.
-                    Integer 0 to 20, default 8, per zone or country Standard. The daily budget defaults become 1,000 quotes
-                    / 1,000 road lines of 2,000; quotes and previews stay inside quotesPerDay so they never use the road-line
-                    share (the admin sets them on Settings > Google budget; the budget alert is also raised when quotes reach
-                    quotesPerDay).'
+                    (owner 2026-12-01 "More Google calls", 8 re-routes per trip): counts the RE-ROUTES only (off the route,
+                    wrong way, behind, the driver''s off-route re-ask): 0 = no re-route, 8 = 8 re-routes. The first route
+                    of each leg (to the pickup, to each stop, to the drop-off; a new driver''s first pickup route included)
+                    is never a re-route and is ALWAYS allowed. The count (trips.route_reroutes) is kept for the WHOLE trip:
+                    boarding and a driver change do not restart it, and it is claimed with the call in one update. Every call
+                    also stays under the safety ceiling maxCallsPerTrip (default 20, 10-50, all calls of the trip) and the
+                    daily budget. Integer 0 to 20, default 8, per zone or country Standard. The daily budget defaults are
+                    1,000 quotes / 1,000 road lines of 2,000; quotes and previews stay inside quotesPerDay so they never use
+                    the road-line share (the admin sets them on Settings > Google budget; the budget alert is also raised
+                    when quotes reach quotesPerDay).'
                   default: 8
               additionalProperties: false
           additionalProperties: false

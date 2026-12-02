@@ -192,13 +192,14 @@ describe("driver config", () => {
 });
 
 describe("route-eta-2026-12-01: liveTraffic.roadLines.reroutesPerTrip saves (contract copy 0.18.194)", () => {
+  // Fable round 6: maxCallsPerTrip is the safety ceiling (10-50); the schema refuses an old 1-4 value on save.
   it("a published reroutesPerTrip is kept and read by the server; out of range is refused", async () => {
     const owner = await adminSession(app, database.db, "super", { now: clock.now });
     const base = forZone(sample("dispatch_document"), "Z004") as Record<string, unknown>;
-    const doc = { ...base, liveTraffic: { on: true, offRouteMeters: 200, offRouteSeconds: 30, behindMinutes: 5, roadLines: { on: true, maxCallsPerTrip: 4, reroutesPerTrip: 6 } } };
+    const doc = { ...base, liveTraffic: { on: true, offRouteMeters: 200, offRouteSeconds: 30, behindMinutes: 5, roadLines: { on: true, maxCallsPerTrip: 20, reroutesPerTrip: 6 } } };
     const saved = await send("PUT", "/admin/config/dispatch", owner.headers, { expectedVersion: 1, zoneId: "Z004", document: doc });
     expect(saved.statusCode, saved.body).toBe(200);
-    const bad = await send("PUT", "/admin/config/dispatch", owner.headers, { expectedVersion: saved.json().version, zoneId: "Z004", document: { ...doc, liveTraffic: { ...doc.liveTraffic, roadLines: { on: true, maxCallsPerTrip: 4, reroutesPerTrip: 21 } } } });
+    const bad = await send("PUT", "/admin/config/dispatch", owner.headers, { expectedVersion: saved.json().version, zoneId: "Z004", document: { ...doc, liveTraffic: { ...doc.liveTraffic, roadLines: { on: true, maxCallsPerTrip: 20, reroutesPerTrip: 21 } } } });
     expect(bad.statusCode).toBe(400);
     const headers = { ...owner.headers, "content-type": "application/json", "idempotency-key": "publish-dispatch-z004-reroutes" };
     const published = await app.inject({ method: "POST", url: "/api/v1/admin/config/dispatch/publish", headers, payload: { expectedVersion: saved.json().version, zoneId: "Z004" } });

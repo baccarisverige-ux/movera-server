@@ -18,13 +18,23 @@ const BLOCKERS: Array<[string, string, string]> = [
   ["R4 re-route count restarted at a driver change", "test/maps/route_eta_review.test.ts", "round 4: the trip's re-route count survives an eta_route reset (driver change)"],
   ["R5 new driver got no pickup route after 2 re-routes", "test/maps/route_eta_review.test.ts", "round 5: 2 re-routes, then a driver change: the new driver gets a Google pickup route"],
   ["R5 4th driver got no pickup route", "test/maps/route_eta_review.test.ts", "round 5: a 4th driver after 3 driver changes still gets a pickup route"],
+  ["R6 no safety ceiling on a runaway trip", "test/maps/route_eta_review.test.ts", "round 6: the safety ceiling stops call 21 (first routes included)"],
+  ["R6 parallel re-routes overshot the cap", "test/maps/route_eta_review.test.ts", "round 6: parallel re-route claims at 7 of 8 make exactly 1 call"],
   ["E2E whole trip scenario", "test/e2e/trip_scenario_route_eta.test.ts", "quote to drop-off: road line always, version grows, google ETA, re-routes per trip, cap kept"],
 ];
 
 describe("Fable blockers: each has its named regression test", () => {
   for (const [blocker, file, title] of BLOCKERS) {
     it(blocker, () => {
-      expect(readFileSync(file, "utf8"), `${file} must keep: ${title}`).toContain(JSON.stringify(title).slice(1, -1));
+      const src = readFileSync(file, "utf8");
+      const at = src.indexOf(JSON.stringify(title).slice(1, -1));
+      expect(at, `${file} must keep: ${title}`).toBeGreaterThan(-1);
+      // Fable round 6: the named test runs (no .skip / .todo / .only-elsewhere marker on it) and asserts something.
+      const head = src.slice(Math.max(0, src.lastIndexOf("\n", at)), at);
+      expect(head, `${title}: not skipped`).toMatch(/\bit\("$/);
+      const next = src.slice(at).search(/\n\s*(it|test|describe)(\.\w+)?\(/);
+      const body = next === -1 ? src.slice(at) : src.slice(at, at + next);
+      expect((body.match(/\bexpect\(/g) ?? []).length, `${title}: at least 1 expect`).toBeGreaterThan(0);
     });
   }
 });

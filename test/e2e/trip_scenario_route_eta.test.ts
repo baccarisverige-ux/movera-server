@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { decodePolyline } from "../../src/maps/polyline.js";
-import { call } from "../support/world.js";
+import { TEST_PHONES } from "../../src/auth/testPhones.js";
+import { seedDriver } from "../../src/drivers/service.js";
+import { call, signIn } from "../support/world.js";
 import { eastDeg, MID, roadWorld, type RoadWorld } from "../support/roadLines171.js";
 
 /**
@@ -25,7 +27,7 @@ describe("e2e trip scenario (route + ETA)", () => {
   it("quote to drop-off: road line always, version grows, google ETA, re-routes per trip, cap kept", async () => {
     w.google.bend = true;
     await w.setRoadLines({ on: true, maxCallsPerTrip: 2, reroutesPerTrip: 2 });
-    const { tripId, version } = await w.accepted();
+    const { tripId } = await w.accepted();
     let lastVersion = 0;
     const check = async (step: string, opts: { changed?: boolean; reroutes: number }) => {
       const row = await w.database.db.selectFrom("trips").select(["eta_route", "route_reroutes"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
@@ -50,16 +52,37 @@ describe("e2e trip scenario (route + ETA)", () => {
     await w.advance(30);
     await check("re-route 1 (to pickup)", { changed: true, reroutes: 1 });
 
-    // Driver change: a new driver's accept clears the stored route; he must get a pickup route (never refused).
-    await w.database.db.updateTable("trips").set({ eta_route: null }).where("trip_id", "=", tripId).execute();
-    lastVersion = 0;
+    // Driver change, for REAL (Fable round 6): driver A cancels before the pickup, the trip goes back to dispatch,
+    // driver B takes the offer. B must get a pickup route (never refused) and the leg version must grow.
+    const { driverCancelReasonsOf } = await import("../../src/trips/ride/cancel.js");
+    const reason = (await driverCancelReasonsOf(w.database.db, "Z001")).driverBeforeTrip[0]!;
+    const before = (await call(w.app, "GET", `/trips/${tripId}`, w.rider())).json();
+    const cancelled = await call(w.app, "POST", `/trips/${tripId}/cancel`, w.driver.headers, { expectedVersion: before.version, reasonCode: reason });
+    expect(cancelled.statusCode, cancelled.body).toBe(200);
+    const made = await w.database.db.transaction().execute((trx) =>
+      seedDriver(trx, { phone: TEST_PHONES[2]!, firstName: "Second", make: "Volvo", model: "V90", year: 2022, color: "White", plate: "RL0172", categoryIds: ["economy"], zoneIds: ["Z001"] }, w.clock.now),
+    );
+    const b = { id: made.driverId, headers: (await signIn(w.app, TEST_PHONES[2]!, "driver")).headers };
+    await w.database.db.updateTable("drivers").set({ online_status: "online", last_free_at: w.clock.now }).where("driver_id", "=", b.id).execute();
+    w.driver.id = b.id;
+    w.driver.headers = b.headers;
+    await w.moveTo(MID);
+    await w.worker.runDue();
+    await w.advance(5);
+    const [offer] = (await call(w.app, "GET", "/driver/offers", b.headers)).json().items;
+    expect(offer, "driver B gets the offer").toBeDefined();
+    const accept = await call(w.app, "POST", `/offers/${offer.offerId}/accept`, b.headers, { expectedVersion: offer.version });
+    expect(accept.statusCode, accept.body).toBe(200);
+    expect((await w.trip(tripId)).driver_id).toBe(b.id);
     w.wait(61);
     await w.moveTo(MID);
     await w.advance(31);
     await check("new driver: pickup route", { changed: true, reroutes: 1 });
+    let version = accept.json().version as number;
 
     // Board: the drop-off leg (the booked Google route).
     let v = (await w.step(tripId, "head-to-pickup", version)).json().version;
+    version = v;
     await w.moveTo(w.NORRMALM);
     await w.worker.runDue();
     v = (await w.step(tripId, "arrive", v)).json().version;
