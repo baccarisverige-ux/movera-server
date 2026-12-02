@@ -23280,9 +23280,9 @@ paths:
       summary: Report this phone's biometrics and read the country's Face ID settings
       description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): PUT /auth/biometric/status (bearer, rider or
         driver; owner 2026-12-02): body { deviceId, platform ios | android, capable (biometrics enrolled on the phone), declined
-        ("Använd inte Face ID" / "Ställ in senare" chosen) }. 200 { enabled, askScreen } (the person''s country setting).
-        The app sends it on every open with a live session and after the choice screen. One row per app, person and deviceId;
-        nothing biometric, no place.'
+        ("Använd inte Face ID", or "Ställ in senare" / Tillbaka for the second time) }. 200 { enabled, askScreen, askAgainDays
+        } (the person''s country setting). The app sends it on every open with a live session and after the choice screen.
+        One row per app, person and deviceId; nothing biometric, no place.'
       tags:
       - Auth
       x-actor:
@@ -23382,10 +23382,11 @@ paths:
       description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Rider and driver pages, Account security: "Biometriska
         enheter" lists the active devices (platform, kind, created, last used, last SMS) with Återkalla per row and Återkalla
         alla, each with a required reason (audited, never shown to the person). Same permissions and zone scope as adminSessions.
-        Settings › Country › Sign-in: Biometrisk inloggning on/off and Max tid utan SMS (dagar), empty = no limit. Zone-scoped
-        like the other admin people routes: a driver outside every zone of the admin, or a rider who never rode in the admin''s
-        zones, is 403 forbidden, reason zone_out_of_scope (all-zones admins see everyone). Unknown person: 404 rider_not_found
-        / driver_not_found.'
+        Settings › Country › Sign-in: Biometrisk inloggning on/off and Max tid utan SMS (dagar), empty = no limit. Pricing
+        › Tips & limits › Face ID sign-in: "Ask again after (days)" (askAgainDays, 7-180, default 30). Zone-scoped like the
+        other admin people routes: a driver outside every zone of the admin, or a rider who never rode in the admin''s zones,
+        is 403 forbidden, reason zone_out_of_scope (all-zones admins see everyone). Unknown person: 404 rider_not_found /
+        driver_not_found.'
       tags:
       - Admin · People
       x-actor:
@@ -23481,10 +23482,11 @@ paths:
       description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Rider and driver pages, Account security: "Biometriska
         enheter" lists the active devices (platform, kind, created, last used, last SMS) with Återkalla per row and Återkalla
         alla, each with a required reason (audited, never shown to the person). Same permissions and zone scope as adminSessions.
-        Settings › Country › Sign-in: Biometrisk inloggning on/off and Max tid utan SMS (dagar), empty = no limit. Zone-scoped
-        like the other admin people routes: a driver outside every zone of the admin, or a rider who never rode in the admin''s
-        zones, is 403 forbidden, reason zone_out_of_scope (all-zones admins see everyone). Unknown person: 404 rider_not_found
-        / driver_not_found.'
+        Settings › Country › Sign-in: Biometrisk inloggning on/off and Max tid utan SMS (dagar), empty = no limit. Pricing
+        › Tips & limits › Face ID sign-in: "Ask again after (days)" (askAgainDays, 7-180, default 30). Zone-scoped like the
+        other admin people routes: a driver outside every zone of the admin, or a rider who never rode in the admin''s zones,
+        is 403 forbidden, reason zone_out_of_scope (all-zones admins see everyone). Unknown person: 404 rider_not_found /
+        driver_not_found.'
       tags:
       - Admin · People
       x-actor:
@@ -29809,13 +29811,14 @@ components:
         biometricSignIn:
           type: object
           description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): CountryRules.biometricSignIn { enabled, maxAgeDays,
-            askScreen, invitePush } on the country standard only (400 biometric_sign_in_country_only elsewhere). enabled:
-            default true. maxAgeDays: null = no limit (default, owner "no SMS needed again"), else 1-365 days since the last
-            SMS sign-in on that phone. askScreen: default true; the Face ID choice screen (apps.choice) after the first SMS
-            sign-in and once on open (apps.askSignedIn); off: never shown (the settings switch still works). invitePush: default
-            false (owner 2026-12-02: off until the job ships); the one-time push (invitePush). The person''s country is his
-            phone number''s country (as SMS sign-in). A switch-off holds at once: enrol, refresh and status read the live
-            setting.'
+            askScreen, invitePush, askAgainDays } on the country standard only (400 biometric_sign_in_country_only elsewhere).
+            enabled: default true. maxAgeDays: null = no limit (default, owner "no SMS needed again"), else 1-365 days since
+            the last SMS sign-in on that phone. askScreen: default true; the Face ID choice screen (apps.choice) after the
+            first SMS sign-in and once on open (apps.askSignedIn); off: never shown (the settings switch still works). invitePush:
+            default false (owner 2026-12-02: off until the job ships); the one-time push (invitePush). askAgainDays: default
+            30, 7-180 (owner 2026-12-02): days after "Ställ in senare" or Tillbaka before the choice screen is shown ONCE
+            more (apps.askAgain). The person''s country is his phone number''s country (as SMS sign-in). A switch-off holds
+            at once: enrol, refresh and status read the live setting.'
           properties:
             enabled:
               type: boolean
@@ -29837,6 +29840,12 @@ components:
               type: boolean
               description: 'The one-time Face ID push to existing accounts (owner 2026-12-02: off until the job ships).'
               default: false
+            askAgainDays:
+              type: integer
+              minimum: 7
+              maximum: 180
+              description: Days after "Ställ in senare" / Tillbaka before the choice screen is shown once more (apps.askAgain).
+              default: 30
           additionalProperties: false
       x-server-only: true
     FeeRule:
@@ -47526,9 +47535,9 @@ components:
       type: object
       description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): PUT /auth/biometric/status (bearer, rider or
         driver; owner 2026-12-02): body { deviceId, platform ios | android, capable (biometrics enrolled on the phone), declined
-        ("Använd inte Face ID" / "Ställ in senare" chosen) }. 200 { enabled, askScreen } (the person''s country setting).
-        The app sends it on every open with a live session and after the choice screen. One row per app, person and deviceId;
-        nothing biometric, no place.'
+        ("Använd inte Face ID", or "Ställ in senare" / Tillbaka for the second time) }. 200 { enabled, askScreen, askAgainDays
+        } (the person''s country setting). The app sends it on every open with a live session and after the choice screen.
+        One row per app, person and deviceId; nothing biometric, no place.'
       required:
       - deviceId
       - platform
@@ -47555,12 +47564,13 @@ components:
       type: object
       description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): PUT /auth/biometric/status (bearer, rider or
         driver; owner 2026-12-02): body { deviceId, platform ios | android, capable (biometrics enrolled on the phone), declined
-        ("Använd inte Face ID" / "Ställ in senare" chosen) }. 200 { enabled, askScreen } (the person''s country setting).
-        The app sends it on every open with a live session and after the choice screen. One row per app, person and deviceId;
-        nothing biometric, no place.'
+        ("Använd inte Face ID", or "Ställ in senare" / Tillbaka for the second time) }. 200 { enabled, askScreen, askAgainDays
+        } (the person''s country setting). The app sends it on every open with a live session and after the choice screen.
+        One row per app, person and deviceId; nothing biometric, no place.'
       required:
       - enabled
       - askScreen
+      - askAgainDays
       properties:
         enabled:
           type: boolean
@@ -47568,6 +47578,10 @@ components:
         askScreen:
           type: boolean
           description: The choice screen may be shown.
+        askAgainDays:
+          type: integer
+          minimum: 7
+          maximum: 180
     AdminBiometricInviteSend:
       type: object
       description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Owner 2026-12-02: ONE push to existing accounts

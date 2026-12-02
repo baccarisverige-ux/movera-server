@@ -39,11 +39,14 @@ S["CountryRules"]["properties"]["biometricSignIn"] = obj(OrderedDict([
                     "description": "null = no limit (default): days since the last SMS sign-in on the phone.", "default": _d189["maxAgeDays"]}),
     ("askScreen", {**b("The Face ID choice screen (after the first SMS sign-in and once for people already signed in)."), "default": _d189["askScreen"]}),
     ("invitePush", {**b("The one-time Face ID push to existing accounts (owner 2026-12-02: off until the job ships)."), "default": _d189["invitePush"]}),
+    ("askAgainDays", {**i(minimum=_BS["askAgainDaysRange"][0], maximum=_BS["askAgainDaysRange"][1]),
+                      "description": "Days after \"Ställ in senare\" / Tillbaka before the choice screen is shown once more (apps.askAgain).", "default": _d189["askAgainDays"]}),
 ]), [], _V189 + _BS["setting"], addl=False)
 S["BiometricStatusRequest"] = obj(OrderedDict([("deviceId", _DID), ("platform", s(enum=["ios", "android"])), ("capable", b("Biometrics enrolled on the phone.")),
                                                ("declined", b("The person chose not to use it."))]), ["deviceId", "platform", "capable", "declined"], _V189 + _BS["status"], addl=False)
-S["BiometricStatus"] = obj(OrderedDict([("enabled", b("Biometric sign-in on in the person's country.")), ("askScreen", b("The choice screen may be shown."))]),
-                           ["enabled", "askScreen"], _V189 + _BS["status"])
+S["BiometricStatus"] = obj(OrderedDict([("enabled", b("Biometric sign-in on in the person's country.")), ("askScreen", b("The choice screen may be shown.")),
+                                        ("askAgainDays", i(minimum=_BS["askAgainDaysRange"][0], maximum=_BS["askAgainDaysRange"][1]))]),
+                           ["enabled", "askScreen", "askAgainDays"], _V189 + _BS["status"])
 op("put", "/auth/biometric/status", "biometricStatus", "Report this phone's biometrics and read the country's Face ID settings", ["rider", "driver"], "Auth",
    body="BiometricStatusRequest", ok=(200, "BiometricStatus"), desc=_V189 + _BS["status"])
 S["AdminBiometricInviteSend"] = obj({"country": s(pattern="^[A-Z]{2}$")}, ["country"], _V189 + _BS["invitePush"], addl=False)

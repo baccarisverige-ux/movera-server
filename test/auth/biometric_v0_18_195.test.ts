@@ -73,7 +73,7 @@ async function enrolled(phone: string, appName: "rider" | "driver" = "rider") {
 describe("contract v0.18.195 (job 0.18.189) biometricSignIn", () => {
   it("is in the server's contract copy with the owner's defaults (on, no maximum age, ask screen on, push off until shipped)", () => {
     expect(BIO.since).toBe("0.18.195");
-    expect((contract as unknown as { configDefaults: { biometricSignIn: unknown } }).configDefaults.biometricSignIn).toEqual({ enabled: true, maxAgeDays: null, askScreen: true, invitePush: false });
+    expect((contract as unknown as { configDefaults: { biometricSignIn: unknown } }).configDefaults.biometricSignIn).toEqual({ enabled: true, maxAgeDays: null, askScreen: true, invitePush: false, askAgainDays: 30 });
   });
 });
 
@@ -326,9 +326,20 @@ describe("status + the one-time Face ID push", () => {
     const r = await smsSignIn(TEST_PHONES[0]!, "rider");
     const res = await status(r.headers, newDevice());
     expect(res.statusCode, res.body).toBe(200);
-    expect(res.json()).toEqual({ enabled: true, askScreen: true });
+    expect(res.json()).toEqual({ enabled: true, askScreen: true, askAgainDays: 30 });
     await setRules({ biometricSignIn: { askScreen: false } });
-    expect((await status(r.headers, newDevice())).json()).toEqual({ enabled: true, askScreen: false });
+    expect((await status(r.headers, newDevice())).json()).toEqual({ enabled: true, askScreen: false, askAgainDays: 30 });
+  });
+
+  // Owner 2026-12-02 answer 3: "Ställ in senare" asks once more after askAgainDays (admin, default 30, 7-180).
+  it("status answers the country's askAgainDays, read live; the admin save takes 7-180 only", async () => {
+    const { checkBiometricSignIn, biometricSettingOf } = await import("../../src/auth/biometric.js");
+    const r = await smsSignIn(TEST_PHONES[0]!, "rider");
+    await setRules({ biometricSignIn: { askAgainDays: 90 } });
+    expect((await status(r.headers, newDevice())).json()).toEqual({ enabled: true, askScreen: true, askAgainDays: 90 });
+    for (const ok of [7, 30, 180]) expect(() => checkBiometricSignIn("standard", { biometricSignIn: { askAgainDays: ok } })).not.toThrow();
+    for (const bad of [6, 181, 30.5, null, "30"]) expect(() => checkBiometricSignIn("standard", { biometricSignIn: { askAgainDays: bad } })).toThrow();
+    expect(biometricSettingOf({ biometricSignIn: { askAgainDays: 500 } }).askAgainDays).toBe(30);
   });
 
   it("the push is off by default (409 invite_push_off); on: sent once, push only, deep link, never repeated", async () => {

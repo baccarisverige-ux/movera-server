@@ -24,6 +24,7 @@ type BiometricContract = {
   deviceIdPattern: string;
   lostAnswerSeconds: number;
   maxAgeDaysRange: [number, number];
+  askAgainDaysRange: [number, number];
 };
 const BIO = (contract as unknown as { biometricSignIn: BiometricContract }).biometricSignIn;
 const DEFAULTS = (contract as unknown as { configDefaults: { biometricSignIn: BiometricSetting } }).configDefaults.biometricSignIn;
@@ -40,20 +41,25 @@ const refused = (reason: string) => new ApiError("unauthenticated", "Please sign
 
 /* ---------------------------------------------------------------- the country setting */
 
-export type BiometricSetting = { enabled: boolean; maxAgeDays: number | null; askScreen: boolean; invitePush: boolean };
+export type BiometricSetting = { enabled: boolean; maxAgeDays: number | null; askScreen: boolean; invitePush: boolean; askAgainDays: number };
+
+const askAgainOk = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= BIO.askAgainDaysRange[0] && value <= BIO.askAgainDaysRange[1];
 
 const ageOk = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= BIO.maxAgeDaysRange[0] && value <= BIO.maxAgeDaysRange[1];
 
 /** CountryRules.biometricSignIn as stored; anything missing or wrong reads as the default (on, no maximum age). */
 export function biometricSettingOf(rules: unknown): BiometricSetting {
   const raw = (rules as { biometricSignIn?: unknown } | null | undefined)?.biometricSignIn;
-  const value = (raw && typeof raw === "object" ? raw : {}) as { enabled?: unknown; maxAgeDays?: unknown; askScreen?: unknown; invitePush?: unknown };
+  const value = (raw && typeof raw === "object" ? raw : {}) as { enabled?: unknown; maxAgeDays?: unknown; askScreen?: unknown; invitePush?: unknown; askAgainDays?: unknown };
   return {
     enabled: typeof value.enabled === "boolean" ? value.enabled : DEFAULTS.enabled,
     maxAgeDays: ageOk(value.maxAgeDays) ? value.maxAgeDays : DEFAULTS.maxAgeDays,
     // v0.18.195 (owner 2026-12-02): the choice screen (default on) and the one-time push (default off).
     askScreen: typeof value.askScreen === "boolean" ? value.askScreen : DEFAULTS.askScreen,
     invitePush: typeof value.invitePush === "boolean" ? value.invitePush : DEFAULTS.invitePush,
+    // Owner 2026-12-02 answer 3: "Ställ in senare" asks once more after these days (default 30, 7-180).
+    askAgainDays: askAgainOk(value.askAgainDays) ? value.askAgainDays : DEFAULTS.askAgainDays,
   };
 }
 
@@ -72,11 +78,14 @@ export function checkBiometricSignIn(zoneKind: string, document: unknown): void 
   const bad = (message: string) => new ApiError("invalid_request", message, { reason: "invalid_document" });
   if (!value || typeof value !== "object" || Array.isArray(value)) throw bad("biometricSignIn must be an object.");
   const v = value as Record<string, unknown>;
-  const KEYS = ["enabled", "maxAgeDays", "askScreen", "invitePush"];
+  const KEYS = ["enabled", "maxAgeDays", "askScreen", "invitePush", "askAgainDays"];
   for (const key of Object.keys(v)) if (!KEYS.includes(key)) throw bad(`biometricSignIn has no ${key.slice(0, 40)}.`);
   for (const key of ["enabled", "askScreen", "invitePush"]) if (key in v && typeof v[key] !== "boolean") throw bad(`biometricSignIn.${key} must be true or false.`);
   if ("maxAgeDays" in v && v["maxAgeDays"] !== null && !ageOk(v["maxAgeDays"])) {
     throw bad(`biometricSignIn.maxAgeDays must be empty (no limit) or a whole number from ${BIO.maxAgeDaysRange[0]} to ${BIO.maxAgeDaysRange[1]}.`);
+  }
+  if ("askAgainDays" in v && !askAgainOk(v["askAgainDays"])) {
+    throw bad(`biometricSignIn.askAgainDays must be a whole number from ${BIO.askAgainDaysRange[0]} to ${BIO.askAgainDaysRange[1]}.`);
   }
 }
 
@@ -338,7 +347,7 @@ export async function adminRevokeBiometric(trx: Trx, who: Principal, subject: Se
 export type StatusBody = { deviceId: string; platform: "ios" | "android"; capable: boolean; declined: boolean };
 
 /** PUT /auth/biometric/status (contract.json#biometricSignIn.status): the phone's report; answers the country's switches. */
-export async function reportBiometricStatus(trx: Trx, who: { actor: App; subjectId: string }, body: StatusBody, now: Date): Promise<{ enabled: boolean; askScreen: boolean }> {
+export async function reportBiometricStatus(trx: Trx, who: { actor: App; subjectId: string }, body: StatusBody, now: Date): Promise<{ enabled: boolean; askScreen: boolean; askAgainDays: number }> {
   await trx
     .insertInto("biometric_status")
     .values({ actor: who.actor, subject_id: who.subjectId, device_id: body.deviceId, platform: body.platform, capable: body.capable, declined: body.declined, reported_at: now, invite_sent_at: null })
@@ -346,7 +355,7 @@ export async function reportBiometricStatus(trx: Trx, who: { actor: App; subject
     .execute();
   const phone = await phoneOf(trx, who.actor, who.subjectId);
   const setting = await biometricSettingFor(trx, phone === null ? null : countryOfPhone(phone));
-  return { enabled: setting.enabled, askScreen: setting.enabled && setting.askScreen };
+  return { enabled: setting.enabled, askScreen: setting.enabled && setting.askScreen, askAgainDays: setting.askAgainDays };
 }
 
 type InviteTexts = { pushTitle: Record<string, string>; pushBody: Record<string, string> };
