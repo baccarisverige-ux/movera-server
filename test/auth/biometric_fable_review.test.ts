@@ -1,0 +1,170 @@
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { buildApp } from "../../src/app.js";
+import { TEST_PHONES, seedTestPhones } from "../../src/auth/testPhones.js";
+import { TEST_CODE } from "../../src/auth/service.js";
+import { contract } from "../../src/contract/contract.js";
+import { readEnv } from "../../src/env.js";
+import { adminSession } from "../support/admin.js";
+import { freshDatabase, type TestDatabase } from "../support/db.js";
+import { fixedRouter } from "../support/world.js";
+
+/**
+ * Contract v0.18.189 (contract.json#biometricSignIn; owner 2026-11-29 "Build now", "SMS only the first time to sign in.
+ * After Face ID is registered, no SMS is needed again"): a phone trades its single-use biometric token for a new
+ * session with no SMS. Fail-before: the three /auth/biometric routes and the admin device routes did not exist (404),
+ * CountryRules.biometricSignIn was refused as an unknown key, and a sign-out left nothing to revoke.
+ */
+type Bio = { since: string; lostAnswerSeconds: number; maxAgeDaysRange: [number, number] };
+const BIO = (contract as unknown as { biometricSignIn: Bio }).biometricSignIn;
+
+let database: TestDatabase;
+let app: FastifyInstance;
+let superAdmin: Record<string, string>;
+const clock = { now: new Date("2026-11-29T09:00:00Z") };
+let deviceCounter = 0;
+const newDevice = () => `dev-${String(++deviceCounter).padStart(4, "0")}-abcdefghijklmnop`;
+
+beforeAll(async () => {
+  database = await freshDatabase();
+  await seedTestPhones(database.db);
+  app = await buildApp({ env: readEnv({ MOVERA_ENV: "staging", DATABASE_URL: database.url, JWT_SECRET: "biometric-secret".padEnd(48, "b") }), logger: false, db: database.db, clock: () => clock.now, router: fixedRouter });
+});
+afterAll(async () => {
+  await app.close();
+  await database.drop();
+});
+beforeEach(async () => {
+  clock.now = new Date(clock.now.getTime() + 3600_000);
+  await database.db.deleteFrom("config_live").where("doc", "=", "country_rules").where("zone_id", "=", "standard-SE").execute();
+  // Admin access tokens live 15 minutes; the clock moves an hour per test.
+  superAdmin = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
+});
+
+const claims = (token: string) => JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString()) as { sid: string; sub: string; actor: string };
+async function smsSignIn(phone: string, appName: "rider" | "driver") {
+  const challenge = await app.inject({ method: "POST", url: "/api/v1/auth/otp/request", payload: { phone, app: appName } });
+  const verify = await app.inject({ method: "POST", url: "/api/v1/auth/otp/verify", payload: { phone, sessionId: challenge.json().sessionId, code: TEST_CODE } });
+  expect(verify.statusCode, verify.body).toBe(200);
+  const body = verify.json() as { accessToken: string; refreshToken: string };
+  return { headers: { authorization: `Bearer ${body.accessToken}` } as Record<string, string>, refreshToken: body.refreshToken, ...claims(body.accessToken) };
+}
+const post = (url: string, payload: unknown, headers: Record<string, string> = {}) =>
+  app.inject({ method: "POST", url: `/api/v1${url}`, headers: { "content-type": "application/json", ...headers }, payload: JSON.stringify(payload) });
+const enroll = (headers: Record<string, string>, deviceId: string) => post("/auth/biometric/enroll", { deviceId, platform: "ios", kind: "face" }, headers);
+const bioRefresh = (deviceId: string, biometricToken: string) => post("/auth/biometric/refresh", { deviceId, biometricToken });
+async function setRules(rules: unknown) {
+  await database.db
+    .insertInto("config_live")
+    .values({ doc: "country_rules", zone_id: "standard-SE", version: 900, document: JSON.stringify({ country: "SE", ...(rules as object) }), published_at: clock.now, published_by: null })
+    .onConflict((oc) => oc.columns(["doc", "zone_id"]).doUpdateSet({ document: JSON.stringify({ country: "SE", ...(rules as object) }) }))
+    .execute();
+}
+async function enrolled(phone: string, appName: "rider" | "driver" = "rider") {
+  const person = await smsSignIn(phone, appName);
+  const deviceId = newDevice();
+  const res = await enroll(person.headers, deviceId);
+  expect(res.statusCode, res.body).toBe(201);
+  return { ...person, deviceId, token: res.json().biometricToken as string };
+}
+
+
+/** Fable review 2026-12-02 of the Face ID job (S1, S3-S7), written before the fixes. */
+describe("biometric sign-in: Fable review fixes", () => {
+  const signInWithDevice = async (phone: string, appName: "rider" | "driver", device: string) => {
+    const challenge = await app.inject({ method: "POST", url: "/api/v1/auth/otp/request", payload: { phone, app: appName } });
+    const verify = await app.inject({ method: "POST", url: "/api/v1/auth/otp/verify", headers: { "x-movera-device": device }, payload: { phone, sessionId: challenge.json().sessionId, code: TEST_CODE } });
+    expect(verify.statusCode, verify.body).toBe(200);
+    return verify.json() as { accessToken: string };
+  };
+
+  it("autoScan (owner \"Yes, automatic\"): default on, in the status answer, checked on save", async () => {
+    const { checkBiometricSignIn, biometricSettingOf } = await import("../../src/auth/biometric.js");
+    expect(biometricSettingOf(undefined).autoScan).toBe(true);
+    expect(() => checkBiometricSignIn("standard", { biometricSignIn: { autoScan: false } })).not.toThrow();
+    expect(() => checkBiometricSignIn("standard", { biometricSignIn: { autoScan: "no" } })).toThrow();
+    const r = await smsSignIn(TEST_PHONES[0]!, "rider");
+    await setRules({ biometricSignIn: { autoScan: false } });
+    const res = await app.inject({ method: "PUT", url: "/api/v1/auth/biometric/status", headers: { ...r.headers, "content-type": "application/json" }, payload: JSON.stringify({ deviceId: newDevice(), platform: "ios", capable: true, declined: false }) });
+    expect(res.json().autoScan).toBe(false);
+  });
+
+  it("S1: an admin sign-out of all ends a device whose session EXPIRED (40 days later)", async () => {
+    const r = await enrolled(TEST_PHONES[0]!);
+    clock.now = new Date(clock.now.getTime() + 40 * 86_400_000);
+    superAdmin = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
+    await post(`/admin/riders/${r.sub}/sessions/sign-out`, { all: true, reason: "lost phone" }, { ...superAdmin, "idempotency-key": `s1-${clock.now.getTime()}` });
+    expect((await bioRefresh(r.deviceId, r.token)).json().reason).toBe("biometric_revoked");
+  });
+
+  it("S1: a driver's SMS sign-in on phone B ends phone A's Face ID, even with A's session expired; the same phone keeps it", async () => {
+    const r = await enrolled(TEST_PHONES[1]!, "driver");
+    await signInWithDevice(TEST_PHONES[1]!, "driver", r.deviceId);
+    const same = await bioRefresh(r.deviceId, r.token); // the same phone keeps its Face ID (the device follows the new session)
+    expect(same.statusCode, same.body).toBe(200);
+    const again = { deviceId: r.deviceId };
+    await signInWithDevice(TEST_PHONES[1]!, "driver", again.deviceId);
+    const kept = await database.db.selectFrom("biometric_devices").select("revoked_at").where("device_id", "=", again.deviceId).executeTakeFirstOrThrow();
+    expect(kept.revoked_at).toBeNull();
+    clock.now = new Date(clock.now.getTime() + 40 * 86_400_000);
+    await signInWithDevice(TEST_PHONES[1]!, "driver", newDevice());
+    const gone = await database.db.selectFrom("biometric_devices").select(["revoked_at", "revoked_reason"]).where("device_id", "=", again.deviceId).orderBy("created_at", "desc").executeTakeFirstOrThrow();
+    expect(gone.revoked_at).not.toBeNull();
+  });
+
+  it("owner rule 2026-11-29 \"SMS again after a new phone\": a rider's SMS sign-in on phone B ends phone A's Face ID", async () => {
+    const r = await enrolled(TEST_PHONES[2]!);
+    await signInWithDevice(TEST_PHONES[2]!, "rider", newDevice());
+    expect((await bioRefresh(r.deviceId, r.token)).json().reason).toBe("biometric_revoked");
+  });
+
+  it("A4 (server side): an Apple / Google sign-in on another phone ends the other phones' Face ID too", async () => {
+    const { startSession } = await import("../../src/auth/service.js");
+    const r = await enrolled(TEST_PHONES[2]!);
+    await database.db.transaction().execute((trx) => startSession(trx, { jwtSecret: "x".repeat(48) }, { actor: "rider", subjectId: r.sub, zones: [] }, { biometricDeviceId: newDevice(), openedBy: "provider" }, clock.now));
+    expect((await bioRefresh(r.deviceId, r.token)).json().reason).toBe("biometric_revoked");
+  });
+
+  it("S5: at most devicesMax (3) active devices per person; one more ends the least recently used", async () => {
+    const person = await smsSignIn(TEST_PHONES[3]!, "rider");
+    const ids: string[] = [];
+    for (let k = 0; k < 4; k++) {
+      ids.push(newDevice());
+      clock.now = new Date(clock.now.getTime() + 1000);
+      expect((await enroll(person.headers, ids[k]!)).statusCode).toBe(201);
+    }
+    const active = await database.db.selectFrom("biometric_devices").select("device_id").where("subject_id", "=", person.sub).where("revoked_at", "is", null).execute();
+    expect(active.map((a) => a.device_id).sort()).toEqual(ids.slice(1).sort());
+  });
+
+  it("S6: enrol, a biometric sign-in and a reused token are audited; the session is marked as opened by Face ID", async () => {
+    const r = await enrolled(TEST_PHONES[0]!);
+    const next = (await bioRefresh(r.deviceId, r.token)).json();
+    await bioRefresh(r.deviceId, r.token);
+    const actions = (await database.db.selectFrom("admin_audit").select("action").where("target_id", "=", r.sub).execute()).map((a) => a.action);
+    expect(actions).toEqual(expect.arrayContaining(["biometric.enroll", "biometric.sign_in", "biometric.token_reused"]));
+    const sid = claims(next.accessToken).sid;
+    expect((await database.db.selectFrom("auth_sessions").select("opened_by").where("session_id", "=", sid).executeTakeFirstOrThrow()).opened_by).toBe("biometric");
+  });
+
+  it("S7: /auth/biometric/refresh is a refresh route (sign-in rate limit)", async () => {
+    const { REFRESH_ROUTES } = await import("../../src/http/rateLimit.js");
+    expect(REFRESH_ROUTES.has("POST /api/v1/auth/biometric/refresh")).toBe(true);
+  });
+
+  it("S3: the push is in each person's own language; S4: Send now checks the admin's country scope", async () => {
+    const r = await smsSignIn(TEST_PHONES[4]!, "rider");
+    await database.db.updateTable("riders").set({ language: "fr" }).where("rider_id", "=", r.sub).execute();
+    await post("/auth/biometric/status", {}, r.headers);
+    await app.inject({ method: "PUT", url: "/api/v1/auth/biometric/status", headers: { ...r.headers, "content-type": "application/json" }, payload: JSON.stringify({ deviceId: newDevice(), platform: "ios", capable: true, declined: false }) });
+    await setRules({ biometricSignIn: { invitePush: true } });
+    clock.now = new Date(Math.ceil(clock.now.getTime() / 86_400_000) * 86_400_000 + 10 * 3_600_000);
+    const french = (await adminSession(app, database.db, "super", { now: clock.now, zoneIds: ["standard-FR"] })).headers;
+    const out = await post("/admin/biometric-invite/send", { country: "SE" }, { ...french, "idempotency-key": `s4-${clock.now.getTime()}` });
+    expect([out.statusCode, out.json().reason]).toEqual([403, "zone_out_of_scope"]);
+    const all = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
+    expect((await post("/admin/biometric-invite/send", { country: "SE" }, { ...all, "idempotency-key": `s3-${clock.now.getTime()}` })).statusCode).toBe(200);
+    const sent = await database.db.selectFrom("notifications").select("title").where("subject_id", "=", r.sub).where("kind", "=", "biometric_invite").executeTakeFirstOrThrow();
+    expect(sent.title).toBe((BIO as unknown as { texts: { pushTitle: Record<string, string> } }).texts.pushTitle["fr"]!.replace("{method}", "Face ID"));
+  });
+});

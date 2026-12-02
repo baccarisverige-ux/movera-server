@@ -97,6 +97,8 @@ export interface AuthSessionsTable {
   ip: string | null;
   created_at: Timestamp;
   last_refresh_at: Timestamp | null;
+  /** Fable review 2026-12-02 (S6, migration 0152): sms, provider or biometric; null before. */
+  opened_by: string | null;
 }
 
 export interface RefreshTokensTable {

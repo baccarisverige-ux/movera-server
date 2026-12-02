@@ -128,6 +128,13 @@ export async function adminSignOutSessions(trx: Trx, who: Principal, subject: Se
     .where("expires_at", ">", now);
   if (!all) q = q.where("session_id", "=", body.sessionId!);
   const ended = (await q.returning("session_id").execute()).map((r) => r.session_id);
+  // Fable review 2026-12-02 (S1): the phones' Face ID ends directly, also when their session already expired.
+  let bio = trx.updateTable("biometric_devices").set({ revoked_at: now, revoked_reason: SIGNED_OUT_BY_MOVERA }).where("actor", "=", subject.actor).where("subject_id", "=", subject.subjectId).where("revoked_at", "is", null);
+  if (!all) bio = bio.where("session_id", "=", body.sessionId!);
+  const bioEnded = (await bio.returning("device_id").execute()).map((r) => r.device_id);
+  if (ended.length === 0 && bioEnded.length > 0) {
+    await audit(trx, { adminId: who.subjectId, action: "biometric.revoke", targetType: subject.actor, targetId: subject.subjectId, zoneId, detail: { reason, all, deviceIds: bioEnded }, at: now });
+  }
   if (!all && ended.length === 0) throw notFound("No such signed-in session for this person.", "session_not_found");
   // `all: true` that ends nothing changes nothing: no audit row, no NOTIFY, no offline step.
   if (ended.length === 0) return { signedOut: 0, items: await activeSessions(trx, subject, now) };

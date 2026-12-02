@@ -47,6 +47,8 @@ export async function authRoutes(app: FastifyInstance, deps: AuthDeps): Promise<
   const client = (request: { ip: string; headers: Record<string, unknown> }) => ({
     ip: request.ip,
     userAgent: typeof request.headers["user-agent"] === "string" ? (request.headers["user-agent"] as string) : undefined,
+    // Fable review 2026-12-02 (S1): the app's install id, so a sign-in keeps this phone's Face ID and ends the others'.
+    biometricDeviceId: typeof request.headers["x-movera-device"] === "string" && DEVICE_ID.test(request.headers["x-movera-device"] as string) ? (request.headers["x-movera-device"] as string) : undefined,
   });
   const guard = { db: deps.db, jwtSecret: deps.jwtSecret, ...(deps.clock ? { clock: deps.clock } : {}) };
 
@@ -57,13 +59,13 @@ export async function authRoutes(app: FastifyInstance, deps: AuthDeps): Promise<
 
   app.post(`${API_PREFIX}/auth/otp/verify`, async (request) => {
     const body = parseBody(OtpVerifyBody, request.body);
-    return verifyOtp(deps, { phone: body.phone, sessionId: body.sessionId, code: body.code, linkToken: body.linkToken }, client(request));
+    return verifyOtp(deps, { phone: body.phone, sessionId: body.sessionId, code: body.code, linkToken: body.linkToken }, { ...client(request), openedBy: "sms" });
   });
 
   // v0.5.3: Apple / Google. Without the provider's client ids: 503 provider_not_configured (the apps say coming soon).
   app.post(`${API_PREFIX}/auth/provider`, async (request) => {
     const body = parseBody(ProviderBody, request.body);
-    return signInWithProvider(deps, { provider: body.provider, idToken: body.idToken, app: body.app, name: body.name }, client(request));
+    return signInWithProvider(deps, { provider: body.provider, idToken: body.idToken, app: body.app, name: body.name }, { ...client(request), openedBy: "provider" });
   });
 
   // v0.15.0 §24 (owner 2026-10-29, decision 5): a number answered sign_in_restricted joins the waiting list.

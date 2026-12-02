@@ -73,7 +73,7 @@ async function enrolled(phone: string, appName: "rider" | "driver" = "rider") {
 describe("contract v0.18.195 (job 0.18.189) biometricSignIn", () => {
   it("is in the server's contract copy with the owner's defaults (on, no maximum age, ask screen on, push off until shipped)", () => {
     expect(BIO.since).toBe("0.18.195");
-    expect((contract as unknown as { configDefaults: { biometricSignIn: unknown } }).configDefaults.biometricSignIn).toEqual({ enabled: true, maxAgeDays: null, askScreen: true, invitePush: false, askAgainDays: 30 });
+    expect((contract as unknown as { configDefaults: { biometricSignIn: unknown } }).configDefaults.biometricSignIn).toEqual({ enabled: true, maxAgeDays: null, askScreen: true, invitePush: false, askAgainDays: 30, autoScan: true });
   });
 });
 
@@ -103,26 +103,25 @@ describe("enrol + refresh: SMS only the first time", () => {
     expect(again.statusCode, again.body).toBe(200);
   });
 
-  it("a lost answer: the previous token works once more within 60 s; later it is theft and the device ends", async () => {
+  // Fable review 2026-12-02 (S2): the previous token is never accepted again; presenting it ends the device and its sessions.
+  it("the previous token, even within 60 s, is reuse: the device and its sessions end (biometric_token_reused)", async () => {
     const r = await enrolled(TEST_PHONES[0]!);
     const first = await bioRefresh(r.deviceId, r.token);
     expect(first.statusCode).toBe(200);
     clock.now = new Date(clock.now.getTime() + 10_000);
-    const retry = await bioRefresh(r.deviceId, r.token);
-    expect(retry.statusCode, retry.body).toBe(200);
-    // the answer that was lost is gone
-    expect((await bioRefresh(r.deviceId, first.json().biometricToken)).json().reason).toBe("biometric_unknown");
-    // a second replay of the same old token is theft
-    const theft = await bioRefresh(r.deviceId, r.token);
-    expect([theft.statusCode, theft.json().reason]).toEqual([401, "biometric_token_reused"]);
-    expect((await bioRefresh(r.deviceId, retry.json().biometricToken)).json().reason).toBe("biometric_revoked");
+    const replay = await bioRefresh(r.deviceId, r.token);
+    expect([replay.statusCode, replay.json().reason]).toEqual([401, "biometric_token_reused"]);
+    expect((await bioRefresh(r.deviceId, first.json().biometricToken)).json().reason).toBe("biometric_revoked");
+    const me = await app.inject({ method: "GET", url: "/api/v1/rider/profile", headers: { authorization: `Bearer ${first.json().accessToken}` } });
+    expect(me.statusCode).toBe(401);
   });
 
-  it("an old token after 60 s is theft (device revoked)", async () => {
+  it("a token two rotations old is reuse too", async () => {
     const r = await enrolled(TEST_PHONES[0]!);
-    expect((await bioRefresh(r.deviceId, r.token)).statusCode).toBe(200);
-    clock.now = new Date(clock.now.getTime() + (BIO.lostAnswerSeconds + 1) * 1000);
+    const a = (await bioRefresh(r.deviceId, r.token)).json();
+    const b = (await bioRefresh(r.deviceId, a.biometricToken)).json();
     expect((await bioRefresh(r.deviceId, r.token)).json().reason).toBe("biometric_token_reused");
+    expect((await bioRefresh(r.deviceId, b.biometricToken)).json().reason).toBe("biometric_revoked");
   });
 
   it("unknown token or another deviceId: 401 biometric_unknown", async () => {
@@ -188,10 +187,11 @@ describe("revoke and the cases that ask for SMS again", () => {
     expect((await bioRefresh(old.deviceId, old.token)).json().reason).toBe("biometric_revoked");
   });
 
-  it("a rider's SMS sign-in on another phone keeps the old phone's Face ID (owner item to confirm)", async () => {
+  // Owner rule 2026-11-29 "SMS again after a new phone" (Fable review 2026-12-02): the old phone's Face ID ends.
+  it("a rider's SMS sign-in on another phone ends the old phone's Face ID", async () => {
     const old = await enrolled(TEST_PHONES[2]!, "rider");
     await smsSignIn(TEST_PHONES[2]!, "rider");
-    expect((await bioRefresh(old.deviceId, old.token)).statusCode).toBe(200);
+    expect((await bioRefresh(old.deviceId, old.token)).json().reason).toBe("biometric_revoked");
   });
 
   it("a blocked rider is refused by the server (403 account_suspended), as with SMS", async () => {
@@ -326,9 +326,9 @@ describe("status + the one-time Face ID push", () => {
     const r = await smsSignIn(TEST_PHONES[0]!, "rider");
     const res = await status(r.headers, newDevice());
     expect(res.statusCode, res.body).toBe(200);
-    expect(res.json()).toEqual({ enabled: true, askScreen: true, askAgainDays: 30 });
+    expect(res.json()).toEqual({ enabled: true, askScreen: true, askAgainDays: 30, autoScan: true });
     await setRules({ biometricSignIn: { askScreen: false } });
-    expect((await status(r.headers, newDevice())).json()).toEqual({ enabled: true, askScreen: false, askAgainDays: 30 });
+    expect((await status(r.headers, newDevice())).json()).toEqual({ enabled: true, askScreen: false, askAgainDays: 30, autoScan: true });
   });
 
   // Owner 2026-12-02 answer 3: "Ställ in senare" asks once more after askAgainDays (admin, default 30, 7-180).
@@ -336,13 +336,13 @@ describe("status + the one-time Face ID push", () => {
     const { checkBiometricSignIn, biometricSettingOf } = await import("../../src/auth/biometric.js");
     const r = await smsSignIn(TEST_PHONES[0]!, "rider");
     await setRules({ biometricSignIn: { askAgainDays: 90 } });
-    expect((await status(r.headers, newDevice())).json()).toEqual({ enabled: true, askScreen: true, askAgainDays: 90 });
+    expect((await status(r.headers, newDevice())).json()).toEqual({ enabled: true, askScreen: true, askAgainDays: 90, autoScan: true });
     for (const ok of [7, 30, 180]) expect(() => checkBiometricSignIn("standard", { biometricSignIn: { askAgainDays: ok } })).not.toThrow();
     for (const bad of [6, 181, 30.5, null, "30"]) expect(() => checkBiometricSignIn("standard", { biometricSignIn: { askAgainDays: bad } })).toThrow();
     expect(biometricSettingOf({ biometricSignIn: { askAgainDays: 500 } }).askAgainDays).toBe(30);
   });
 
-  it("the push is off by default (409 invite_push_off); on: sent once, push only, deep link, never repeated", async () => {
+  it("the push is off by default (409 invite_push_off); on: sent once in the person's own language (S3; this driver's is en), push only, deep link, never repeated", async () => {
     daytime();
     const r = await smsSignIn(TEST_PHONES[4]!, "driver");
     await status(r.headers, newDevice());
@@ -352,7 +352,7 @@ describe("status + the one-time Face ID push", () => {
     expect(first.statusCode, first.body).toBe(200);
     expect(first.json().sent).toBeGreaterThanOrEqual(1);
     const rows = await invites(r.sub);
-    expect(rows).toEqual([{ kind: "biometric_invite", title: "Logga in med Face ID", body: "Aktivera Face ID och logga in snabbare utan SMS-kod.", deep_link: "movera-driver://face-id", bell: false }]);
+    expect(rows).toEqual([{ kind: "biometric_invite", title: "Sign in with Face ID", body: "Turn on Face ID and sign in faster without an SMS code.", deep_link: "movera-driver://face-id", bell: false }]);
     await send();
     expect((await invites(r.sub)).length).toBe(1);
     const audits = await database.db.selectFrom("admin_audit").select("action").where("action", "=", "biometric.invite_push").execute();
@@ -361,6 +361,9 @@ describe("status + the one-time Face ID push", () => {
 
   it("never to a phone with no biometrics, one that said no, or a person with Face ID on; never in quiet hours", async () => {
     await setRules({ biometricSignIn: { invitePush: true } });
+    // Earlier tests left other phones' reports of these test numbers (a rider's new phone now ends the old one's Face ID).
+    await database.db.deleteFrom("biometric_status").execute();
+    await database.db.deleteFrom("notifications").where("kind", "=", "biometric_invite").execute();
     const noBio = await smsSignIn(TEST_PHONES[0]!, "rider");
     await status(noBio.headers, newDevice(), false, false);
     const said = await smsSignIn(TEST_PHONES[1]!, "rider");
@@ -373,11 +376,11 @@ describe("status + the one-time Face ID push", () => {
     const res = await send();
     expect(res.json().sent).toBe(0);
     expect(res.json().quietHours).toBeGreaterThanOrEqual(1);
-    for (const p of [noBio, said, on, night]) expect(await invites(p.sub)).toEqual([]);
+    for (const [n, p] of Object.entries({ noBio, said, on, night })) expect(await invites(p.sub), n).toEqual([]);
     daytime();
     await send();
     expect((await invites(night.sub)).length).toBe(1);
-    for (const p of [noBio, said, on]) expect(await invites(p.sub)).toEqual([]);
+    for (const [n, p] of Object.entries({ noBio, said, on })) expect(await invites(p.sub), `${n} day`).toEqual([]);
   });
 
   it("the admin save takes askScreen / invitePush as true / false only; the send needs settings.publish", async () => {

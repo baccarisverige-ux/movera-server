@@ -8,7 +8,8 @@ import { closedError, isClosed } from "../accounts/deletion.js";
 import { countryOfPhone } from "../config/countryLimits.js";
 import { audit } from "../admin/audit.js";
 import { notify } from "../notifications/service.js";
-import type { Principal } from "./guard.js";
+import { adminCoversZone, type Principal } from "./guard.js";
+import { noticeLanguage } from "../notifications/noticeLanguage.js";
 import { assertSubjectInScope, signOutReason, type SessionSubject } from "./adminSessions.js";
 import { sessionsRevoked } from "./sessionCache.js";
 import { startSession, type AuthDeps, type AuthTokens, type ClientInfo, type App } from "./service.js";
@@ -25,11 +26,11 @@ type BiometricContract = {
   lostAnswerSeconds: number;
   maxAgeDaysRange: [number, number];
   askAgainDaysRange: [number, number];
+  devicesMax: number;
 };
 const BIO = (contract as unknown as { biometricSignIn: BiometricContract }).biometricSignIn;
 const DEFAULTS = (contract as unknown as { configDefaults: { biometricSignIn: BiometricSetting } }).configDefaults.biometricSignIn;
 export const DEVICE_ID = new RegExp(BIO.deviceIdPattern);
-export const LOST_ANSWER_MS = BIO.lostAnswerSeconds * 1000;
 const DAY_MS = 24 * 3_600_000;
 const ADMIN_LIST_MAX = 20;
 /** revoked_reason of a Movera (admin) revoke; it holds enrol until an SMS sign-in (adminRevokeHolds). */
@@ -41,7 +42,7 @@ const refused = (reason: string) => new ApiError("unauthenticated", "Please sign
 
 /* ---------------------------------------------------------------- the country setting */
 
-export type BiometricSetting = { enabled: boolean; maxAgeDays: number | null; askScreen: boolean; invitePush: boolean; askAgainDays: number };
+export type BiometricSetting = { enabled: boolean; maxAgeDays: number | null; askScreen: boolean; invitePush: boolean; askAgainDays: number; autoScan: boolean };
 
 const askAgainOk = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= BIO.askAgainDaysRange[0] && value <= BIO.askAgainDaysRange[1];
@@ -51,7 +52,7 @@ const ageOk = (value: unknown): value is number => typeof value === "number" && 
 /** CountryRules.biometricSignIn as stored; anything missing or wrong reads as the default (on, no maximum age). */
 export function biometricSettingOf(rules: unknown): BiometricSetting {
   const raw = (rules as { biometricSignIn?: unknown } | null | undefined)?.biometricSignIn;
-  const value = (raw && typeof raw === "object" ? raw : {}) as { enabled?: unknown; maxAgeDays?: unknown; askScreen?: unknown; invitePush?: unknown; askAgainDays?: unknown };
+  const value = (raw && typeof raw === "object" ? raw : {}) as { enabled?: unknown; maxAgeDays?: unknown; askScreen?: unknown; invitePush?: unknown; askAgainDays?: unknown; autoScan?: unknown };
   return {
     enabled: typeof value.enabled === "boolean" ? value.enabled : DEFAULTS.enabled,
     maxAgeDays: ageOk(value.maxAgeDays) ? value.maxAgeDays : DEFAULTS.maxAgeDays,
@@ -60,6 +61,8 @@ export function biometricSettingOf(rules: unknown): BiometricSetting {
     invitePush: typeof value.invitePush === "boolean" ? value.invitePush : DEFAULTS.invitePush,
     // Owner 2026-12-02 answer 3: "Ställ in senare" asks once more after these days (default 30, 7-180).
     askAgainDays: askAgainOk(value.askAgainDays) ? value.askAgainDays : DEFAULTS.askAgainDays,
+    // Owner 2026-12-02 "Yes, automatic": the scan starts by itself on the sign-in screen (default on).
+    autoScan: typeof value.autoScan === "boolean" ? value.autoScan : DEFAULTS.autoScan,
   };
 }
 
@@ -78,9 +81,9 @@ export function checkBiometricSignIn(zoneKind: string, document: unknown): void 
   const bad = (message: string) => new ApiError("invalid_request", message, { reason: "invalid_document" });
   if (!value || typeof value !== "object" || Array.isArray(value)) throw bad("biometricSignIn must be an object.");
   const v = value as Record<string, unknown>;
-  const KEYS = ["enabled", "maxAgeDays", "askScreen", "invitePush", "askAgainDays"];
+  const KEYS = ["enabled", "maxAgeDays", "askScreen", "invitePush", "askAgainDays", "autoScan"];
   for (const key of Object.keys(v)) if (!KEYS.includes(key)) throw bad(`biometricSignIn has no ${key.slice(0, 40)}.`);
-  for (const key of ["enabled", "askScreen", "invitePush"]) if (key in v && typeof v[key] !== "boolean") throw bad(`biometricSignIn.${key} must be true or false.`);
+  for (const key of ["enabled", "askScreen", "invitePush", "autoScan"]) if (key in v && typeof v[key] !== "boolean") throw bad(`biometricSignIn.${key} must be true or false.`);
   if ("maxAgeDays" in v && v["maxAgeDays"] !== null && !ageOk(v["maxAgeDays"])) {
     throw bad(`biometricSignIn.maxAgeDays must be empty (no limit) or a whole number from ${BIO.maxAgeDaysRange[0]} to ${BIO.maxAgeDaysRange[1]}.`);
   }
@@ -173,7 +176,6 @@ export async function enrollBiometric(trx: Trx, who: { actor: App; subjectId: st
       platform: body.platform,
       kind: body.kind,
       token_sha256: sha256(token),
-      prev_token_sha256: null,
       rotated_at: null,
       session_id: who.sessionId,
       last_sms_at: lastSms,
@@ -183,6 +185,20 @@ export async function enrollBiometric(trx: Trx, who: { actor: App; subjectId: st
       revoked_reason: null,
     })
     .execute();
+  // Fable review 2026-12-02 (S5): at most devicesMax active phones per person; the least recently used ends.
+  const active = await trx
+    .selectFrom("biometric_devices")
+    .select(["id", "device_id"])
+    .where("actor", "=", who.actor)
+    .where("subject_id", "=", who.subjectId)
+    .where("revoked_at", "is", null)
+    .orderBy((eb) => eb.fn.coalesce("last_used_at", "created_at"), "desc")
+    .orderBy("created_at", "desc")
+    .execute();
+  const over = active.slice(BIO.devicesMax).map((r) => r.id);
+  if (over.length > 0) await trx.updateTable("biometric_devices").set({ revoked_at: now, revoked_reason: "devices_max" }).where("id", "in", over).execute();
+  // Fable review 2026-12-02 (S6): audited.
+  await audit(trx, { adminId: null, action: "biometric.enroll", targetType: who.actor, targetId: who.subjectId, detail: { deviceId: body.deviceId, platform: body.platform, kind: body.kind, endedOldest: over.length }, at: now });
   return { deviceId: body.deviceId, biometricToken: token, createdAt: now.toISOString() };
 }
 
@@ -202,21 +218,18 @@ export async function refreshWithBiometric(deps: Pick<AuthDeps, "db" | "jwtSecre
     const revoke = async (id: string, reason: string) => {
       await trx.updateTable("biometric_devices").set({ revoked_at: now, revoked_reason: reason }).where("id", "=", id).where("revoked_at", "is", null).execute();
     };
-    let row = await trx.selectFrom("biometric_devices").selectAll().where("token_sha256", "=", hash).forUpdate().executeTakeFirst();
-    let lostAnswer = false;
+    const row = await trx.selectFrom("biometric_devices").selectAll().where("token_sha256", "=", hash).forUpdate().executeTakeFirst();
     if (row === undefined) {
-      // The token before the current one: a lost answer (once its replacement is still unused and within 60 s), else theft.
-      const prev = await trx.selectFrom("biometric_devices").selectAll().where("prev_token_sha256", "=", hash).forUpdate().executeTakeFirst();
-      if (prev === undefined || prev.device_id !== body.deviceId) return { ok: false, error: refused("biometric_unknown") };
-      if (prev.revoked_at !== null) return { ok: false, error: refused("biometric_revoked") };
-      const fresh = prev.rotated_at !== null && now.getTime() - prev.rotated_at.getTime() <= LOST_ANSWER_MS && !prev.prev_token_used;
-      if (!fresh) {
-        await revoke(prev.id, "biometric_token_reused");
-        if (prev.session_id !== null) await endSessions(trx, [prev.session_id], now);
-        return { ok: false, error: refused("biometric_token_reused") };
-      }
-      row = prev;
-      lostAnswer = true;
+      // Fable review 2026-12-02 (S2, contract.json#biometricSignIn.lostAnswer): a superseded token is never accepted
+      // again. Presenting one (a lost answer, a copy, a replay) ends the device and the sessions it opened.
+      const old = await trx.selectFrom("biometric_token_history").select("device_row_id").where("token_sha256", "=", hash).executeTakeFirst();
+      if (old === undefined) return { ok: false, error: refused("biometric_unknown") };
+      const dev = await trx.selectFrom("biometric_devices").selectAll().where("id", "=", old.device_row_id).forUpdate().executeTakeFirst();
+      if (dev === undefined || dev.device_id !== body.deviceId) return { ok: false, error: refused("biometric_unknown") };
+      await revoke(dev.id, "biometric_token_reused");
+      if (dev.session_id !== null) await endSessions(trx, [dev.session_id], now);
+      await audit(trx, { adminId: null, action: "biometric.token_reused", targetType: dev.actor, targetId: dev.subject_id, detail: { deviceId: dev.device_id }, at: now });
+      return { ok: false, error: refused("biometric_token_reused") };
     }
     if (row.device_id !== body.deviceId) return { ok: false, error: refused("biometric_unknown") };
     if (row.revoked_at !== null) return { ok: false, error: refused("biometric_revoked") };
@@ -239,23 +252,20 @@ export async function refreshWithBiometric(deps: Pick<AuthDeps, "db" | "jwtSecre
       await revoke(row.id, "biometric_expired");
       return { ok: false, error: refused("biometric_expired") };
     }
-    // The lost answer's session is dropped (the app never got it); the new one replaces it.
-    if (lostAnswer && row.session_id !== null) await endSessions(trx, [row.session_id], now, "biometric_lost_answer");
-    const started = await startSession(trx, deps, { actor: row.actor, subjectId: row.subject_id, zones: person.zones }, client, now);
+    const started = await startSession(trx, deps, { actor: row.actor, subjectId: row.subject_id, zones: person.zones }, { ...client, biometricDeviceId: row.device_id, openedBy: "biometric" }, now);
+    await trx.insertInto("biometric_token_history").values({ token_sha256: row.token_sha256, device_row_id: row.id, superseded_at: now }).onConflict((oc) => oc.column("token_sha256").doNothing()).execute();
     const next = newBiometricToken();
     await trx
       .updateTable("biometric_devices")
       .set({
         token_sha256: sha256(next),
-        prev_token_sha256: lostAnswer ? row.prev_token_sha256 : row.token_sha256,
         rotated_at: now,
-        prev_token_used: false,
         session_id: started.sessionId,
         last_used_at: now,
       })
       .where("id", "=", row.id)
       .execute();
-    if (lostAnswer) await trx.updateTable("biometric_devices").set({ prev_token_used: true }).where("id", "=", row.id).execute();
+    await audit(trx, { adminId: null, action: "biometric.sign_in", targetType: row.actor, targetId: row.subject_id, detail: { deviceId: row.device_id, sessionId: started.sessionId }, at: now });
     return {
       ok: true,
       tokens: { accessToken: started.accessToken, refreshToken: started.refreshToken, expiresIn: started.expiresIn, actor: row.actor, biometricToken: next },
@@ -347,7 +357,7 @@ export async function adminRevokeBiometric(trx: Trx, who: Principal, subject: Se
 export type StatusBody = { deviceId: string; platform: "ios" | "android"; capable: boolean; declined: boolean };
 
 /** PUT /auth/biometric/status (contract.json#biometricSignIn.status): the phone's report; answers the country's switches. */
-export async function reportBiometricStatus(trx: Trx, who: { actor: App; subjectId: string }, body: StatusBody, now: Date): Promise<{ enabled: boolean; askScreen: boolean; askAgainDays: number }> {
+export async function reportBiometricStatus(trx: Trx, who: { actor: App; subjectId: string }, body: StatusBody, now: Date): Promise<{ enabled: boolean; askScreen: boolean; askAgainDays: number; autoScan: boolean }> {
   await trx
     .insertInto("biometric_status")
     .values({ actor: who.actor, subject_id: who.subjectId, device_id: body.deviceId, platform: body.platform, capable: body.capable, declined: body.declined, reported_at: now, invite_sent_at: null })
@@ -355,7 +365,7 @@ export async function reportBiometricStatus(trx: Trx, who: { actor: App; subject
     .execute();
   const phone = await phoneOf(trx, who.actor, who.subjectId);
   const setting = await biometricSettingFor(trx, phone === null ? null : countryOfPhone(phone));
-  return { enabled: setting.enabled, askScreen: setting.enabled && setting.askScreen, askAgainDays: setting.askAgainDays };
+  return { enabled: setting.enabled, askScreen: setting.enabled && setting.askScreen, askAgainDays: setting.askAgainDays, autoScan: setting.autoScan };
 }
 
 type InviteTexts = { pushTitle: Record<string, string>; pushBody: Record<string, string> };
@@ -374,6 +384,8 @@ export function inQuietHours(now: Date, timeZone: string): boolean {
  * never sent. Quiet hours (21-08 in the country's time zone): nothing is sent, they wait for the next send. Audited.
  */
 export async function sendBiometricInvites(trx: Trx, who: Principal, country: string, now: Date): Promise<{ sent: number; quietHours: number; already: number }> {
+  // Fable review 2026-12-02 (S4): only an admin who covers this country's standard.
+  if (!adminCoversZone(who, `standard-${country}`)) throw new ApiError("forbidden", "This country is outside your scope.", { reason: "zone_out_of_scope" });
   const setting = await biometricSettingFor(trx, country);
   if (!setting.enabled || !setting.invitePush) throw new ApiError("conflict", "The Face ID push is off for this country.", { reason: "invite_push_off" });
   const zone = await trx.selectFrom("zones").select("time_zone").where("zone_id", "=", `standard-${country}`).executeTakeFirst();
@@ -410,7 +422,9 @@ export async function sendBiometricInvites(trx: Trx, who: Principal, country: st
     const fill = (m: Record<string, string>) => Object.fromEntries(Object.entries(m).map(([lang, text]) => [lang, text.replace("{method}", METHOD[row.platform][lang] ?? "Face ID")]));
     const title = fill(texts.pushTitle);
     const body = fill(texts.pushBody);
-    await notify(trx, { audience: row.actor, subjectId: row.subject_id, kind: "biometric_invite", title: title["sv"]!, body: body["sv"]!, deepLink: row.actor === "driver" ? "movera-driver://face-id" : "movera://face-id", data: { texts: { title, body } }, bell: false }, now);
+    // Fable review 2026-12-02 (S3): in the person's own language (else the country's).
+    const lang = await noticeLanguage(trx, { actor: row.actor, id: row.subject_id }, `standard-${country}`);
+    await notify(trx, { audience: row.actor, subjectId: row.subject_id, kind: "biometric_invite", title: title[lang] ?? title["sv"]!, body: body[lang] ?? body["sv"]!, deepLink: row.actor === "driver" ? "movera-driver://face-id" : "movera://face-id", data: { texts: { title, body } }, bell: false }, now);
     await trx.updateTable("biometric_status").set({ invite_sent_at: now }).where("actor", "=", row.actor).where("subject_id", "=", row.subject_id).execute();
     sent++;
   }

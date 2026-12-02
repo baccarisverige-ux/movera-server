@@ -41,12 +41,14 @@ S["CountryRules"]["properties"]["biometricSignIn"] = obj(OrderedDict([
     ("invitePush", {**b("The one-time Face ID push to existing accounts (owner 2026-12-02: off until the job ships)."), "default": _d189["invitePush"]}),
     ("askAgainDays", {**i(minimum=_BS["askAgainDaysRange"][0], maximum=_BS["askAgainDaysRange"][1]),
                       "description": "Days after \"Ställ in senare\" / Tillbaka before the choice screen is shown once more (apps.askAgain).", "default": _d189["askAgainDays"]}),
+    ("autoScan", {**b("Start the system Face ID / BiometricPrompt by itself on the sign-in screen (apps.autoScan; owner 2026-12-02 \"Yes, automatic\")."), "default": _d189["autoScan"]}),
 ]), [], _V189 + _BS["setting"], addl=False)
 S["BiometricStatusRequest"] = obj(OrderedDict([("deviceId", _DID), ("platform", s(enum=["ios", "android"])), ("capable", b("Biometrics enrolled on the phone.")),
                                                ("declined", b("The person chose not to use it."))]), ["deviceId", "platform", "capable", "declined"], _V189 + _BS["status"], addl=False)
 S["BiometricStatus"] = obj(OrderedDict([("enabled", b("Biometric sign-in on in the person's country.")), ("askScreen", b("The choice screen may be shown.")),
-                                        ("askAgainDays", i(minimum=_BS["askAgainDaysRange"][0], maximum=_BS["askAgainDaysRange"][1]))]),
-                           ["enabled", "askScreen", "askAgainDays"], _V189 + _BS["status"])
+                                        ("askAgainDays", i(minimum=_BS["askAgainDaysRange"][0], maximum=_BS["askAgainDaysRange"][1])),
+                                        ("autoScan", b("Start the scan by itself on the sign-in screen; the app keeps the last value for when it is signed out."))]),
+                           ["enabled", "askScreen", "askAgainDays", "autoScan"], _V189 + _BS["status"])
 op("put", "/auth/biometric/status", "biometricStatus", "Report this phone's biometrics and read the country's Face ID settings", ["rider", "driver"], "Auth",
    body="BiometricStatusRequest", ok=(200, "BiometricStatus"), desc=_V189 + _BS["status"])
 S["AdminBiometricInviteSend"] = obj({"country": s(pattern="^[A-Z]{2}$")}, ["country"], _V189 + _BS["invitePush"], addl=False)
