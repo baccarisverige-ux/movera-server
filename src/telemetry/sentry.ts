@@ -51,7 +51,7 @@ export type SentryDeps = { db: Db; jwtSecret: string; token?: string | undefined
 const AppQuery = z.object({ app: z.enum(["rider", "driver", "admin"]).optional() });
 const AppParam = z.object({ app: z.enum(["rider", "driver", "admin"]) });
 const IssueParam = z.object({ app: z.enum(["rider", "driver", "admin"]), issueId: z.string().regex(/^[0-9]{1,20}$/) });
-const ListQuery = z.object({ cursor: z.string().regex(/^[0-9:-]{1,200}$/).optional() });
+const ListQuery = z.object({ cursor: z.string().regex(/^[0-9:-]{1,200}$/).optional(), view: z.enum(["open"]).optional() });
 const SettingsBody = z.object({ apps: z.object({ rider: z.boolean().optional(), driver: z.boolean().optional(), admin: z.boolean().optional() }).strict().optional(), keepDays: z.number().int().min(1).max(365).optional() }).strict();
 const ViewsQuery = z.object({ cursor: z.string().max(200).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -207,8 +207,8 @@ export async function sentryRoutes(app: FastifyInstance, deps: SentryDeps): Prom
     const q = parseBody(ListQuery, request.query);
     const qs = new URLSearchParams({ statsPeriod: "14d", sort: "date", limit: "50", ...(q.cursor ? { cursor: q.cursor } : {}) });
     const { body, link } = await sentry(`/projects/${deps.org}/${SENTRY_PROJECTS[p.app]}/issues/?${qs}`);
-    // Every issue-list read is logged too.
-    await logView(who, p.app, "list", [], false);
+    // An admin opening the list is logged (view=open); the panel's automatic refresh is not.
+    if (q.view === "open") await logView(who, p.app, "list", [], false);
     return { items: (Array.isArray(body) ? (body as RawIssue[]) : []).map(issueOut), nextCursor: nextCursor(link) };
   });
 

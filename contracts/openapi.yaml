@@ -23112,19 +23112,21 @@ paths:
       summary: Is Sentry on for this app
       description: 'v0.18.196 (contract.json#sentry): An app starts Sentry only when (1) its DSN is non-empty AND (2) the
         server answered on for that app (GET /telemetry/sentry-switch?app=). Nothing starts from a kept answer: no answer
-        = not started. The app asks again each time it comes back to the front (apps) or the tab becomes visible (admin panel);
-        an answer off closes Sentry at once. Off = Sentry.init is never called and nothing is sent. Only: the error or crash
-        (type, message after scrubbing, stack frames), native crashes and app hangs (ANR / watchdog, 5 s), the release (app
-        version + build, e.g. 1.4.0+52), environment (production for the production build, test for every other build), platform,
-        OS and device model, breadcrumbs after scrubbing, user = { id } (the internal rider / driver / admin id) and the tag
-        role (rider | driver | admin), both set on the Sentry scope so native crash and hang events (sent by the native SDK,
-        not through the Dart beforeSend) carry them too; updated on sign-in, cleared on sign-out or an account switch. Performance
-        traces sample rate 0.1, every transaction through the same scrubber (beforeSendTransaction). Never: name, phone, e-mail,
-        address, coordinates, IP address, search text or URL queries, free text typed by a person, tokens or cookies. sendDefaultPii
-        = false (Dart and the native SDKs), no screenshot or view hierarchy; beforeSend, beforeSendTransaction and beforeBreadcrumb
-        scrub every message, exception value, breadcrumb, extra, tag, span description and URL with the rules in scrub; user
-        is reset to { id } only; the request (headers, cookies, body, query) is dropped. The rule cases are in fixtures/sentry_scrub.json
-        and every client and the server test them.'
+        = not started. The app asks again each time it comes back to the front and every minute while running (apps), or when
+        the tab becomes visible and every minute while it is visible (admin panel); an answer off closes Sentry at once. Sentry
+        counts as started only after init succeeded; a failed init is tried again at the next check. Off = Sentry.init is
+        never called and nothing is sent. Only: the error or crash (type, message after scrubbing, stack frames), native crashes
+        and app hangs (ANR / watchdog, 5 s), the release (app version + build, e.g. 1.4.0+52), environment (production for
+        the production build, test for every other build), platform, OS and device model, breadcrumbs after scrubbing, user
+        = { id } (the internal rider / driver / admin id) and the tag role (rider | driver | admin), both set on the Sentry
+        scope so native crash and hang events (sent by the native SDK, not through the Dart beforeSend) carry them too; updated
+        on sign-in, cleared on sign-out or an account switch. Performance traces sample rate 0.1, every transaction through
+        the same scrubber (beforeSendTransaction). Never: name, phone, e-mail, address, coordinates, IP address, search text
+        or URL queries, free text typed by a person, tokens or cookies. sendDefaultPii = false (Dart and the native SDKs),
+        no screenshot or view hierarchy; beforeSend, beforeSendTransaction and beforeBreadcrumb scrub every message, exception
+        value, breadcrumb, extra, tag, span description and URL with the rules in scrub; user is reset to { id } only; the
+        request (headers, cookies, body, query) is dropped. The rule cases are in fixtures/sentry_scrub.json and every client
+        and the server test them.'
       tags:
       - Telemetry
       x-actor:
@@ -23300,6 +23302,14 @@ paths:
         schema:
           type: string
           maxLength: 200
+      - name: view
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - open
+          description: open = an admin opened the list (logged in sentry_views); the automatic refresh sends none.
       - $ref: '#/components/parameters/RequestId'
       - $ref: '#/components/parameters/ApiVersion'
       responses:
@@ -23334,9 +23344,10 @@ paths:
         -> riders, driver -> drivers, admin -> admins). Every admin sees "Rider #1234" (the role and the last 4 characters
         of the id). Only the roles super (owner) and support also see the first name and the phone, and support only for a
         rider or driver in their zones (all zones = everyone); an admin person shows the first name to super only. Every issue-list
-        read and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people, revealed
-        true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin › Crashes
-        & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.'
+        open by an admin (GET /admin/sentry/{app}/issues?view=open; the panel''s automatic refresh sends no view and is not
+        logged) and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people,
+        revealed true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin
+        › Crashes & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.'
       tags:
       - Admin · System
       x-actor:
@@ -23393,9 +23404,10 @@ paths:
         -> riders, driver -> drivers, admin -> admins). Every admin sees "Rider #1234" (the role and the last 4 characters
         of the id). Only the roles super (owner) and support also see the first name and the phone, and support only for a
         rider or driver in their zones (all zones = everyone); an admin person shows the first name to super only. Every issue-list
-        read and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people, revealed
-        true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin › Crashes
-        & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.'
+        open by an admin (GET /admin/sentry/{app}/issues?view=open; the panel''s automatic refresh sends no view and is not
+        logged) and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people,
+        revealed true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin
+        › Crashes & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.'
       tags:
       - Admin · System
       x-actor:
@@ -47213,13 +47225,14 @@ components:
       type: object
       description: 'v0.18.196 (contract.json#sentry): An app starts Sentry only when (1) its DSN is non-empty AND (2) the
         server answered on for that app (GET /telemetry/sentry-switch?app=). Nothing starts from a kept answer: no answer
-        = not started. The app asks again each time it comes back to the front (apps) or the tab becomes visible (admin panel);
-        an answer off closes Sentry at once. Off = Sentry.init is never called and nothing is sent. Server table sentry_settings
-        (one row): rider_on, driver_on, admin_on (default false: off until the owner turns each app on) and keep_days (the
-        view log, 1-365, default 90). Admin › Crashes & errors › Sentry: one switch per app, shown to every admin and usable
-        only with settings.publish (audited sentry_settings.update). GET /telemetry/sentry-switch?app=rider|driver|admin ->
-        { on } (no sign-in needed, so a crash before sign-in is caught; signed in without app = the caller''s own app; neither
-        = off); at most 30 calls per address per minute (429 rate_limited).'
+        = not started. The app asks again each time it comes back to the front and every minute while running (apps), or when
+        the tab becomes visible and every minute while it is visible (admin panel); an answer off closes Sentry at once. Sentry
+        counts as started only after init succeeded; a failed init is tried again at the next check. Off = Sentry.init is
+        never called and nothing is sent. Server table sentry_settings (one row): rider_on, driver_on, admin_on (default false:
+        off until the owner turns each app on) and keep_days (the view log, 1-365, default 90). Admin › Crashes & errors ›
+        Sentry: one switch per app, shown to every admin and usable only with settings.publish (audited sentry_settings.update).
+        GET /telemetry/sentry-switch?app=rider|driver|admin -> { on } (no sign-in needed, so a crash before sign-in is caught;
+        signed in without app = the caller''s own app; neither = off); at most 30 calls per address per minute (429 rate_limited).'
       required:
       - 'on'
       properties:
@@ -47350,9 +47363,10 @@ components:
         -> riders, driver -> drivers, admin -> admins). Every admin sees "Rider #1234" (the role and the last 4 characters
         of the id). Only the roles super (owner) and support also see the first name and the phone, and support only for a
         rider or driver in their zones (all zones = everyone); an admin person shows the first name to super only. Every issue-list
-        read and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people, revealed
-        true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin › Crashes
-        & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.'
+        open by an admin (GET /admin/sentry/{app}/issues?view=open; the panel''s automatic refresh sends no view and is not
+        logged) and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people,
+        revealed true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin
+        › Crashes & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.'
       required:
       - role
       - subjectId
@@ -47385,9 +47399,10 @@ components:
         -> riders, driver -> drivers, admin -> admins). Every admin sees "Rider #1234" (the role and the last 4 characters
         of the id). Only the roles super (owner) and support also see the first name and the phone, and support only for a
         rider or driver in their zones (all zones = everyone); an admin person shows the first name to super only. Every issue-list
-        read and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people, revealed
-        true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin › Crashes
-        & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.'
+        open by an admin (GET /admin/sentry/{app}/issues?view=open; the panel''s automatic refresh sends no view and is not
+        logged) and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people,
+        revealed true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin
+        › Crashes & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.'
       required:
       - eventId
       - at
@@ -47443,9 +47458,10 @@ components:
         -> riders, driver -> drivers, admin -> admins). Every admin sees "Rider #1234" (the role and the last 4 characters
         of the id). Only the roles super (owner) and support also see the first name and the phone, and support only for a
         rider or driver in their zones (all zones = everyone); an admin person shows the first name to super only. Every issue-list
-        read and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people, revealed
-        true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin › Crashes
-        & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.'
+        open by an admin (GET /admin/sentry/{app}/issues?view=open; the panel''s automatic refresh sends no view and is not
+        logged) and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people,
+        revealed true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin
+        › Crashes & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.'
       required:
       - viewId
       - adminId
@@ -47488,9 +47504,10 @@ components:
         -> riders, driver -> drivers, admin -> admins). Every admin sees "Rider #1234" (the role and the last 4 characters
         of the id). Only the roles super (owner) and support also see the first name and the phone, and support only for a
         rider or driver in their zones (all zones = everyone); an admin person shows the first name to super only. Every issue-list
-        read and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people, revealed
-        true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin › Crashes
-        & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.'
+        open by an admin (GET /admin/sentry/{app}/issues?view=open; the panel''s automatic refresh sends no view and is not
+        logged) and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people,
+        revealed true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin
+        › Crashes & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.'
       required:
       - items
       - nextCursor

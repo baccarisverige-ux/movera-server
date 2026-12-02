@@ -104,10 +104,10 @@ describe("admin Sentry tab", () => {
       items: [{ issueId: "4501", shortId: "MOVERA-RIDER-1", title: "StateError: Bad state for [email]", culprit: "trip_sheet.dart", level: "error", status: "unresolved", count: 17, userCount: 3, firstSeen: "2026-12-01T09:00:00.000Z", lastSeen: "2026-12-02T09:00:00.000Z" }],
       nextCursor: "0:100:0",
     });
-    expect((await app.inject({ method: "GET", url: "/api/v1/admin/sentry/driver/issues", headers: viewer.headers })).json()).toEqual({ items: [], nextCursor: null });
-    // Every list read is logged too.
+    expect((await app.inject({ method: "GET", url: "/api/v1/admin/sentry/driver/issues?view=open", headers: viewer.headers })).json()).toEqual({ items: [], nextCursor: null });
+    // Only an admin opening the list is logged (view=open), not the automatic refresh.
     const rows = await database.db.selectFrom("sentry_views").selectAll().where("admin_id", "=", viewer.adminId).execute();
-    expect(rows.map((r) => [r.app, r.issue_id, r.revealed])).toEqual(expect.arrayContaining([["rider", "list", false], ["driver", "list", false]]));
+    expect(rows.map((r) => [r.app, r.issue_id, r.revealed])).toEqual([["driver", "list", false]]);
   });
   it("needs an admin", async () => {
     expect((await app.inject({ method: "GET", url: "/api/v1/admin/sentry/rider/issues" })).statusCode).toBe(401);

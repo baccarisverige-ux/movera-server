@@ -46,7 +46,8 @@ op("get", "/admin/sentry/settings", "adminGetSentrySettings", "Sentry: configure
 op("put", "/admin/sentry/settings", "adminPutSentrySettings", "Turn Sentry on or off per app", ["admin"], "Admin · System", body="AdminSentrySettingsCommand",
    ok=(200, "AdminSentrySettings"), mutation=True, permission="settings.publish", desc=_V196 + _SN["setting"])
 op("get", "/admin/sentry/{app}/issues", "adminListSentryIssues", "Sentry issues of one app, last seen first", ["admin"], "Admin · System",
-   params=[_SA, {"name": "cursor", "in": "query", "required": False, "schema": s(maxLength=200)}], ok=(200, "AdminSentryIssuePage"), desc=_V196 + _SN["admin"] + " " + _SN["server"])
+   params=[_SA, {"name": "cursor", "in": "query", "required": False, "schema": s(maxLength=200)},
+           {"name": "view", "in": "query", "required": False, "schema": s("open = an admin opened the list (logged in sentry_views); the automatic refresh sends none.", enum=["open"])}], ok=(200, "AdminSentryIssuePage"), desc=_V196 + _SN["admin"] + " " + _SN["server"])
 op("get", "/admin/sentry/views", "adminListSentryViews", "Sentry view log, newest first", ["admin"], "Admin · System",
    params=[{"name": "cursor", "in": "query", "required": False, "schema": s(maxLength=200)}, {"name": "limit", "in": "query", "required": False, "schema": i(minimum=1, maximum=200)}],
    ok=(200, "AdminSentryViewPage"), permission="audit.read", desc=_V196 + _SN["person"])

@@ -1,5 +1,5 @@
 {
-  "note": "v0.18.196 (contract.json#sentry.scrub): the one scrub rule set of the server, the admin panel and both apps, applied before anything reaches Sentry (apps, panel) and before Sentry text reaches an admin (server). Same results in Dart and TypeScript. cases = text, values = a deep map (risky keys), exceptions = exception values by type, user = the Sentry user.",
+  "note": "v0.18.196 (contract.json#sentry.scrub): the one scrub rule set of the server, the admin panel and both apps, applied before anything reaches Sentry (apps, panel) and before Sentry text reaches an admin (server). Same results in Dart and TypeScript. cases = text (also over-scrub checks: ports, durations, ids, epoch ms, IPv4, latency, Platform, LateInitializationError), values = a deep map (risky keys), exceptions = exception values by type, user = the Sentry user. Limit: free-text names without a key cannot be found by a pattern (documented in contract.json#sentry.scrub.names).",
   "cases": [
     {
       "in": "Failed for anna.svensson@example.com",
@@ -108,6 +108,110 @@
     {
       "in": "order 46701234567",
       "out": "order 46701234567"
+    },
+    {
+      "in": "Call 08-123 456 78",
+      "out": "Call [phone]"
+    },
+    {
+      "in": "Appelez le 01 23 45 67 89",
+      "out": "Appelez le [phone]"
+    },
+    {
+      "in": "ring 0046701234567",
+      "out": "ring [phone]"
+    },
+    {
+      "in": "+46 (0)70 123 45 67",
+      "out": "[phone]"
+    },
+    {
+      "in": "tel=0812345678",
+      "out": "tel=[redacted]"
+    },
+    {
+      "in": "msisdn: 46701234567",
+      "out": "msisdn: [redacted]"
+    },
+    {
+      "in": "mobile: 0701234567",
+      "out": "mobile: [redacted]"
+    },
+    {
+      "in": "orderNumber=12345",
+      "out": "orderNumber=[redacted]"
+    },
+    {
+      "in": "at 59.3325 18.0649",
+      "out": "at [geo]"
+    },
+    {
+      "in": "lat 59.33 lng 18.06",
+      "out": "lat [redacted] lng [redacted]"
+    },
+    {
+      "in": "x=59.3325, y=18.0649",
+      "out": "x=[redacted], y=[redacted]"
+    },
+    {
+      "in": "coords [59.33,18.06]",
+      "out": "coords [geo]"
+    },
+    {
+      "in": "Strandvägen 7",
+      "out": "[address]"
+    },
+    {
+      "in": "Main Street 12",
+      "out": "Main [address]"
+    },
+    {
+      "in": "Stora Torg 3",
+      "out": "Stora [address]"
+    },
+    {
+      "in": "Ågatan 4B",
+      "out": "[address]"
+    },
+    {
+      "in": "anna%2540example.com",
+      "out": "[email]"
+    },
+    {
+      "in": "anna(at)example.com",
+      "out": "[email]"
+    },
+    {
+      "in": "anna (at) example.com",
+      "out": "[email]"
+    },
+    {
+      "in": "LateInitializationError: Field 'x' has not been initialized",
+      "out": "LateInitializationError: Field 'x' has not been initialized"
+    },
+    {
+      "in": "latency=120ms",
+      "out": "latency=120ms"
+    },
+    {
+      "in": "Platform: iOS 18.1",
+      "out": "Platform: iOS 18.1"
+    },
+    {
+      "in": "port 8080 on localhost:3000/api",
+      "out": "port 8080 on localhost:3000/api"
+    },
+    {
+      "in": "took 1500 ms",
+      "out": "took 1500 ms"
+    },
+    {
+      "in": "duration 00:01:30",
+      "out": "duration 00:01:30"
+    },
+    {
+      "in": "version [1.4, 2.0]",
+      "out": "version [1.4, 2.0]"
     }
   ],
   "values": [
@@ -127,6 +231,62 @@
         "lat": "[redacted]",
         "n": 3,
         "note": "[phone]"
+      }
+    },
+    {
+      "in": {
+        "http.query": "q=Anna",
+        "http.fragment": "x",
+        "url": "/s?q=1",
+        "latency": 5,
+        "platformName": "iOS",
+        "LateInit": 1
+      },
+      "out": {
+        "http.query": "[redacted]",
+        "http.fragment": "[redacted]",
+        "url": "/s",
+        "latency": 5,
+        "platformName": "[redacted]",
+        "LateInit": 1
+      }
+    },
+    {
+      "in": {
+        "a": {
+          "b": {
+            "c": {
+              "d": {
+                "e": {
+                  "f": {
+                    "g": {
+                      "h": {
+                        "i": "deep"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "out": {
+        "a": {
+          "b": {
+            "c": {
+              "d": {
+                "e": {
+                  "f": {
+                    "g": {
+                      "h": "[redacted]"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
   ],
