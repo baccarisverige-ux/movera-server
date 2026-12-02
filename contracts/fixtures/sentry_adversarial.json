@@ -1,0 +1,227 @@
+{
+  "note": "v0.18.196 (contract.json#sentry.allow; Fable round 4): hostile texts (names, phones, addresses, coordinates, e-mails, numbers, escaped JSON). Every client throws them as exception messages, logs them as messages, puts them in breadcrumbs (message + data), extra, tags and contexts, and sends through the real SDK hooks: no needle may appear in the event that leaves the app. The server relay test feeds them as Sentry API answers: no needle may reach an admin.",
+  "cases": [
+    {
+      "text": "Ride for Anna Svensson failed",
+      "needles": [
+        "Anna",
+        "Svensson"
+      ]
+    },
+    {
+      "text": "rider Annika Lindqvist cancelled",
+      "needles": [
+        "Annika",
+        "Lindqvist"
+      ]
+    },
+    {
+      "text": "Bonjour Héloïse Dupont-Moreau",
+      "needles": [
+        "Héloïse",
+        "Dupont"
+      ]
+    },
+    {
+      "text": "Call +46 70 174 06 08 now",
+      "needles": [
+        "174 06 08",
+        "70 174"
+      ]
+    },
+    {
+      "text": "phone 0701740608",
+      "needles": [
+        "0701740608"
+      ]
+    },
+    {
+      "text": "08-123 456 78",
+      "needles": [
+        "123 456 78"
+      ]
+    },
+    {
+      "text": "(070) 123 45 67",
+      "needles": [
+        "123 45 67"
+      ]
+    },
+    {
+      "text": "+33 6 12 34 56 78",
+      "needles": [
+        "12 34 56 78"
+      ]
+    },
+    {
+      "text": "46701740608",
+      "needles": [
+        "46701740608"
+      ]
+    },
+    {
+      "text": "Storgatan 12, 114 51 Stockholm",
+      "needles": [
+        "Storgatan",
+        "114 51"
+      ]
+    },
+    {
+      "text": "12 rue de la Paix, 75002 Paris",
+      "needles": [
+        "rue de la Paix",
+        "75002"
+      ]
+    },
+    {
+      "text": "221B Baker Street London",
+      "needles": [
+        "Baker Street"
+      ]
+    },
+    {
+      "text": "pickup at Sveavägen 44",
+      "needles": [
+        "Sveavägen"
+      ]
+    },
+    {
+      "text": "pos 59.329323,18.068581",
+      "needles": [
+        "59.329323",
+        "18.068581"
+      ]
+    },
+    {
+      "text": "lat=59.329323 lng=18.068581",
+      "needles": [
+        "59.329323",
+        "18.068581"
+      ]
+    },
+    {
+      "text": "{\"lat\":59.329323,\"lng\":18.068581}",
+      "needles": [
+        "59.329323",
+        "18.068581"
+      ]
+    },
+    {
+      "text": "[59.329323, 18.068581]",
+      "needles": [
+        "59.329323"
+      ]
+    },
+    {
+      "text": "59°19'45\"N 18°04'07\"E",
+      "needles": [
+        "59°19"
+      ]
+    },
+    {
+      "text": "anna.svensson@example.se",
+      "needles": [
+        "anna.svensson",
+        "example.se"
+      ]
+    },
+    {
+      "text": "anna%40example.se",
+      "needles": [
+        "anna%40"
+      ]
+    },
+    {
+      "text": "anna(at)example.se",
+      "needles": [
+        "anna(at)"
+      ]
+    },
+    {
+      "text": "åsa.öberg@exempel.se",
+      "needles": [
+        "åsa.öberg"
+      ]
+    },
+    {
+      "text": "{\"rider\":{\"name\":\"Anna\",\"phone\":\"0701740608\"}}",
+      "needles": [
+        "Anna",
+        "0701740608"
+      ]
+    },
+    {
+      "text": "{\\\"name\\\":\\\"Anna\\\"}",
+      "needles": [
+        "Anna"
+      ]
+    },
+    {
+      "text": "{rider: {name: Anna, phone: 0701740608}}",
+      "needles": [
+        "Anna",
+        "0701740608"
+      ]
+    },
+    {
+      "text": "name=Anna&phone=0701740608",
+      "needles": [
+        "Anna",
+        "0701740608"
+      ]
+    },
+    {
+      "text": "https://api.movera.se/places/search?q=Storgatan+12&name=Anna",
+      "needles": [
+        "Storgatan",
+        "Anna"
+      ]
+    },
+    {
+      "text": "/riders/Anna%20Svensson/trips",
+      "needles": [
+        "Anna",
+        "Svensson"
+      ]
+    },
+    {
+      "text": "order 7391 for 129 SEK at 23:41",
+      "needles": [
+        "order 7391",
+        "129 SEK"
+      ]
+    },
+    {
+      "text": "PIN 4821",
+      "needles": [
+        "PIN 4821"
+      ]
+    },
+    {
+      "text": "card 4111 1111 1111 1111",
+      "needles": [
+        "4111 1111"
+      ]
+    },
+    {
+      "text": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJyZHJfMSJ9.sig",
+      "needles": [
+        "eyJhbGci"
+      ]
+    },
+    {
+      "text": "FormatException: Unexpected character {\"firstName\":\"Anna\"}",
+      "needles": [
+        "Anna",
+        "firstName"
+      ]
+    },
+    {
+      "text": "Driver Bo Ek, plate ABC 123",
+      "needles": [
+        "Bo Ek",
+        "ABC 123"
+      ]
+    }
+  ]
+}

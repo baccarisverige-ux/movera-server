@@ -2,7 +2,8 @@
  * Contract v0.18.196 (contract.json#sentry.scrub, fixtures/sentry_scrub.json; owner 2026-12-02: Sentry never receives a
  * name, phone, e-mail, address, coordinates or search text). One rule set, the same in the server, the admin panel and
  * both apps (Dart port: sentry_scrub.dart):
- * 0. a string longer than 8192 characters is cut there and ends with [truncated] (bounded work);
+ * 0. scrub first, then cut to 8192 characters at a space with [truncated] (never inside an e-mail or phone); the ?query
+ *    of every token with a / is dropped first (linear);
  * 1. risky keys, matched on whole words of the key (camelCase, snake_case, dots, dashes; not latency, Platform,
  *    LateInitializationError) -> the whole value [redacted], in maps and in text ("key", 'key' or key, then : or =;
  *    an object or array value is redacted whole). A non-risky key's value is scanned on, so nested and array values
@@ -72,7 +73,9 @@ function scrubPairs(text: string): string {
 
 const WORD_GEO = /\b(lat|latitude|lng|lon|long|longitude)(\s+)-?\d{1,3}[.,]\d+/giu;
 const EMAIL = /[\p{L}\p{N}._%+-]{1,64}(?:@|%2540|%40|\s?[([]at[)\]]\s?)[\p{L}\p{N}.-]+\.[A-Za-z]{2,}/giu;
-const QUERY = /((?:https?:\/\/[^\s/?#]+)?\/[^\s?#"']*)\?[^\s#"']*/g;
+/** Linear: every whitespace / quote separated token with a / and a ? loses everything from the ?. */
+const TOKEN_Q = /[^\s"']+/g;
+const dropQuery = (s: string) => s.replace(TOKEN_Q, (tok) => (tok.includes("?") && tok.includes("/") ? tok.slice(0, tok.indexOf("?")) : tok));
 const DMS = /\d{1,3}°\s?\d{1,2}['′]\s?\d{1,2}(?:[.,]\d+)?["″]?\s?[NSEWÖV]?/gu;
 const NE = /(?:\b[NS]\s?\d{1,3}(?:[.,]\d+)?°?[,\s]+[EWÖV]\s?\d{1,3}(?:[.,]\d+)?°?|\b\d{1,3}(?:[.,]\d+)?°?\s?[NS][,\s]+\d{1,3}(?:[.,]\d+)?°?\s?[EWÖV])\b/gu;
 const GEO_ARRAY = /\[\s*-?\d{1,2}\.\d{2,}\s*,\s*-?\d{1,3}\.\d{2,}\s*\]/g;
@@ -84,12 +87,23 @@ const NR = /\bnr\.?\s?\d+[A-Za-z]?\b/gi;
 const POSTCODE = /\b(?:\d{3}\s\d{2}|\d{5})\s+\p{Lu}\p{Ll}+(?:-\p{Lu}\p{Ll}+)?/gu;
 const PHONE = /(?:\+\d{1,3}\s?(?:\(\d{1,4}\)\s?)?(?:[\s.-]?\d){6,12}|\(0\d{1,3}\)\s?(?:[\s.-]?\d){5,8}|\b(?:46|33)\d{8,10}|\b0\d(?:[\s.-]?\d){6,12})\b/g;
 
+/** Cut at a whitespace before `max` (never inside a word, an e-mail or a phone); no whitespace = all of it goes. */
+export function cutAtSpace(s: string, max: number): string {
+  if (s.length <= max) return s;
+  const at = Math.max(s.lastIndexOf(" ", max), s.lastIndexOf("\n", max));
+  return `${at > 0 ? s.slice(0, at) : ""}[truncated]`;
+}
+
+/** Scrub first (on at most 64 KB, cut at a space), then cut the result to 8192 at a space. */
 export function scrubText(input: string): string {
-  const text = input.length > MAX_TEXT ? `${input.slice(0, MAX_TEXT)}[truncated]` : input;
+  const text = dropQuery(cutAtSpace(input, 65536));
+  return cutAtSpace(scrubInner(text), MAX_TEXT);
+}
+
+function scrubInner(text: string): string {
   return scrubPairs(text)
     .replace(WORD_GEO, (_m, k: string, sp: string) => `${k}${sp}[redacted]`)
     .replace(EMAIL, "[email]")
-    .replace(QUERY, (_m, path: string) => path)
     .replace(DMS, "[geo]")
     .replace(NE, "[geo]")
     .replace(GEO_ARRAY, "[geo]")

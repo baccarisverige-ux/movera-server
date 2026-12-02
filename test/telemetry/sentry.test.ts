@@ -5,6 +5,7 @@ import { readEnv } from "../../src/env.js";
 import { readFileSync } from "node:fs";
 import { CLEANUP_SENTRY_VIEWS, housekeepingHandlers } from "../../src/jobs/housekeeping.js";
 import { scrubExceptionValue, scrubText, scrubValue } from "../../src/telemetry/sentryScrub.js";
+import { relayTitle } from "../../src/telemetry/sentry.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 
@@ -101,7 +102,7 @@ describe("admin Sentry tab", () => {
     expect(res.statusCode).toBe(200);
     expect(calls[0]).toMatch(/^https:\/\/de\.sentry\.io\/api\/0\/projects\/test-org\/movera-rider\/issues\//);
     expect(res.json()).toEqual({
-      items: [{ issueId: "4501", shortId: "MOVERA-RIDER-1", title: "StateError: Bad state for [email]", culprit: "trip_sheet.dart", level: "error", status: "unresolved", count: 17, userCount: 3, firstSeen: "2026-12-01T09:00:00.000Z", lastSeen: "2026-12-02T09:00:00.000Z" }],
+      items: [{ issueId: "4501", shortId: "MOVERA-RIDER-1", title: "StateError: [message removed]", culprit: "trip_sheet.dart", level: "error", status: "unresolved", count: 17, userCount: 3, firstSeen: "2026-12-01T09:00:00.000Z", lastSeen: "2026-12-02T09:00:00.000Z" }],
       nextCursor: "0:100:0",
     });
     expect((await app.inject({ method: "GET", url: "/api/v1/admin/sentry/driver/issues?view=open", headers: viewer.headers })).json()).toEqual({ items: [], nextCursor: null });
@@ -132,8 +133,8 @@ describe("the role gate and the view log", () => {
     expect(p).toEqual({ role: "rider", subjectId: "rdr_sentry1234", label: "Rider #1234" });
     expect(JSON.stringify(body)).not.toContain("Anna");
     expect(JSON.stringify(body)).not.toContain("+4670");
-    expect(body.events[0]).toMatchObject({ release: "1.4.0+52", os: "iOS 18.1", device: "iPhone15,2", frames: ["build (trip_sheet.dart:10)"], breadcrumbs: ["navigation /trip"] });
-    expect(body.issue.title).toBe("StateError: Bad state for [email]");
+    expect(body.events[0]).toMatchObject({ release: "1.4.0+52", os: "iOS 18.1", device: "iPhone15,2", frames: ["build (trip_sheet.dart:10)"], breadcrumbs: ["navigation"] });
+    expect(body.issue.title).toBe("StateError: [message removed]");
     const rows = await database.db.selectFrom("sentry_views").selectAll().where("admin_id", "=", adminId).execute();
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ admin_role: "viewer", app: "rider", issue_id: "4501", revealed: false });
@@ -160,7 +161,13 @@ describe("round 2 (Fable 2026-12-02)", () => {
   };
   for (const c of fx.cases) it(`scrub: ${c.in}`, () => expect(scrubText(c.in)).toBe(c.out));
   it("scrub: a string over 8192 characters is cut with [truncated]; 8 KB of hostile text scrubs fast", () => {
-    expect(scrubText("a".repeat(9000))).toBe(`${"a".repeat(8192)}[truncated]`);
+    // Scrub first, then cut at a space (never inside an e-mail or phone); no space = all of it goes.
+    expect(scrubText("a".repeat(9000))).toBe("[truncated]");
+    const cut = scrubText(`${"w ".repeat(4094)}anna@example.se`);
+    expect(cut.endsWith("[truncated]") && !cut.includes("anna")).toBe(true);
+    const t1 = performance.now();
+    scrubText("/".repeat(65536) + "?q=Anna");
+    expect(performance.now() - t1).toBeLessThan(50);
     for (const s of ["a".repeat(8192), "0-".repeat(4096), "a: ".repeat(2730), "aaa.".repeat(2048), "{".repeat(8192)]) {
       const t0 = performance.now();
       scrubText(s);
@@ -197,5 +204,45 @@ describe("round 2 (Fable 2026-12-02)", () => {
     let last = 0;
     for (let i = 0; i < 32; i++) last = (await bare.inject({ method: "GET", url: "/api/v1/telemetry/sentry-switch?app=rider", remoteAddress: "10.9.9.9" })).statusCode;
     expect(last).toBe(429);
+  });
+});
+
+describe("round 5 (Fable): allowlist on the relay", () => {
+  const adv = JSON.parse(readFileSync(new URL("../../contracts/fixtures/sentry_adversarial.json", import.meta.url), "utf8")) as { cases: { text: string; needles: string[] }[] };
+  it("relayTitle keeps the type and fixed safe texts only", () => {
+    expect(relayTitle("StateError: Bad state for Anna")).toBe("StateError: [message removed]");
+    expect(relayTitle("Null check operator used on a null value")).toBe("Null check operator used on a null value");
+    expect(relayTitle("FormatException: Bad state: No element")).toBe("FormatException: Bad state: No element");
+    expect(relayTitle("Anna Svensson")).toBe("[message removed]");
+  });
+  it("no adversarial text from the Sentry API reaches an admin (list + detail; the viewer's label, not our own person data)", async () => {
+    const hostile = (async (input: string | URL) => {
+      const url = String(input);
+      const texts = adv.cases.map((c) => c.text);
+      const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "content-type": "application/json" } });
+      const issue = (i: number) => ({ id: String(9000 + i), shortId: texts[i], title: `StateError: ${texts[i]}`, culprit: texts[i], level: "error", status: "unresolved", count: "1", userCount: 1, firstSeen: "2026-12-01T09:00:00Z", lastSeen: "2026-12-02T09:00:00Z", project: { slug: "movera-rider" } });
+      if (url.includes("/projects/test-org/movera-rider/issues/")) return json(texts.map((_, i) => issue(i)));
+      if (url.endsWith("/organizations/test-org/issues/9000/")) return json(issue(0));
+      if (url.includes("/organizations/test-org/issues/9000/events/"))
+        return json(texts.map((t, i) => ({
+          eventID: `e${i}`, dateCreated: "2026-12-02T09:00:00Z", title: t, message: t, platform: "dart", release: t,
+          user: { id: "rdr_sentry1234" }, tags: [{ key: "role", value: "rider" }, { key: "os", value: t }, { key: "device", value: t }],
+          entries: [
+            { type: "exception", data: { values: [{ type: "StateError", value: t, stacktrace: { frames: [{ function: t, filename: "pickup_screen.dart", lineNo: 42 }] } }] } },
+            { type: "breadcrumbs", data: { values: [{ category: "console", message: t, data: { arguments: [t] } }, { category: "navigation", data: { from: t, to: t } }, { category: "http", data: { method: "GET", url: `https://x/riders/${t}?q=${t}`, status_code: 500 } }] } },
+          ],
+        })));
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+    const relay = await buildApp({ env: readEnv({ MOVERA_ENV: "staging", DATABASE_URL: database.url, JWT_SECRET: SECRET, SENTRY_API_TOKEN: "test-token-not-real", SENTRY_ORG: "test-org" }), logger: false, db: database.db, clock: () => clock.now, sentryFetch: hostile });
+    const sup = await adminSession(relay, database.db, "viewer", { now: clock.now });
+    const list = await relay.inject({ method: "GET", url: "/api/v1/admin/sentry/rider/issues", headers: sup.headers });
+    const detail = await relay.inject({ method: "GET", url: "/api/v1/admin/sentry/rider/issues/9000", headers: sup.headers });
+    await relay.close();
+    expect(list.statusCode).toBe(200);
+    expect(detail.statusCode).toBe(200);
+    const shown = list.body + detail.body;
+    for (const c of adv.cases) for (const n of c.needles) expect(shown.includes(n) || shown.includes(JSON.stringify(n).slice(1, -1)), `leaked: ${n}`).toBe(false);
+    expect(detail.body).toContain("pickup_screen.dart:42");
   });
 });

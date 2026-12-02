@@ -3,7 +3,18 @@ import { z } from "zod";
 import { audit } from "../admin/audit.js";
 import { adminCoversZone, authenticate, authenticateAdmin, type Principal } from "../auth/guard.js";
 import { riderInZones, zonesOf } from "../admin/lists.js";
-import { scrubText } from "./sentryScrub.js";
+import { allowBreadcrumb, ALLOWED_MESSAGES, frameText, REMOVED, safeNameVersion, safeToken, safeType } from "./sentryAllow.js";
+
+/** Allowlist on the relay (contract.json#sentry.allow): a title / message is "Type: [message removed]" unless it is a fixed safe text. */
+export function relayTitle(raw: string | undefined): string {
+  const t = (raw ?? "").trim();
+  if (ALLOWED_MESSAGES.includes(t)) return t;
+  const i = t.indexOf(":");
+  const head = i >= 0 ? t.slice(0, i) : t;
+  const rest = i >= 0 ? t.slice(i + 1).trim() : "";
+  if (safeType(head) !== head) return REMOVED;
+  return i < 0 ? head : `${head}: ${ALLOWED_MESSAGES.includes(rest) ? rest : REMOVED}`;
+}
 import type { Db, Executor } from "../db/db.js";
 import { ApiError, notFound } from "../http/errors.js";
 import { API_PREFIX } from "../http/prefix.js";
@@ -67,9 +78,9 @@ type RawEvent = {
 const iso = (v: string | undefined) => (v && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : undefined);
 const issueOut = (r: RawIssue) => ({
   issueId: String(r.id),
-  ...(r.shortId ? { shortId: r.shortId } : {}),
-  title: scrubText(r.title ?? ""),
-  ...(r.culprit ? { culprit: scrubText(r.culprit) } : {}),
+  ...(r.shortId && /^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){1,4}$/.test(r.shortId) ? { shortId: r.shortId } : {}),
+  title: relayTitle(r.title),
+  ...(frameText(r.culprit) && frameText(r.culprit) !== "[frame]" ? { culprit: frameText(r.culprit) } : {}),
   ...(r.level ? { level: r.level } : {}),
   ...(r.status ? { status: r.status } : {}),
   count: Number(r.count ?? 0),
@@ -92,7 +103,8 @@ function frames(e: RawEvent): string[] {
   const out: string[] = [];
   for (const v of (ex?.data?.values ?? []) as { stacktrace?: { frames?: { function?: string; filename?: string; module?: string; lineNo?: number }[] } }[]) {
     for (const f of [...(v.stacktrace?.frames ?? [])].reverse()) {
-      out.push(scrubText(`${f.function ?? "?"} (${f.filename ?? f.module ?? "?"}${f.lineNo !== undefined ? `:${f.lineNo}` : ""})`));
+      // File names and line numbers are kept; a function or file that is not a plain identifier / path is [frame].
+      out.push(`${frameText(f.function) ?? "?"} (${frameText(f.filename ?? f.module) ?? "?"}${Number.isInteger(f.lineNo) ? `:${f.lineNo}` : ""})`);
       if (out.length >= 20) return out;
     }
   }
@@ -100,7 +112,13 @@ function frames(e: RawEvent): string[] {
 }
 function crumbs(e: RawEvent): string[] {
   const b = e.entries?.find((x) => x.type === "breadcrumbs");
-  return ((b?.data?.values ?? []) as { category?: string; message?: string }[]).slice(-30).map((c) => scrubText(`${c.category ?? ""} ${c.message ?? ""}`.trim()));
+  // Category, level and the allowed route / HTTP templates only; never the message or other data.
+  return ((b?.data?.values ?? []) as unknown[]).slice(-30).map((raw) => {
+    const c = allowBreadcrumb(raw) ?? {};
+    const d = (c["data"] ?? {}) as Record<string, unknown>;
+    return [c["category"] ?? c["type"] ?? "", d["from"] !== undefined || d["to"] !== undefined ? `${d["from"] ?? ""} -> ${d["to"] ?? ""}` : "", d["method"] ?? "", d["status_code"] ?? "", d["url"] ?? ""]
+      .map(String).filter(Boolean).join(" ");
+  });
 }
 const tag = (e: RawEvent, k: string) => e.tags?.find((t) => t.key === k)?.value;
 
@@ -243,11 +261,11 @@ export async function sentryRoutes(app: FastifyInstance, deps: SentryDeps): Prom
       out.push({
         eventId: String(e.eventID ?? e.id ?? ""),
         at: iso(e.dateCreated) ?? new Date(0).toISOString(),
-          ...(e.title || e.message ? { message: scrubText((e.title ?? e.message)!) } : {}),
-        ...(release ? { release: scrubText(release) } : {}),
+          ...(e.title || e.message ? { message: relayTitle(e.title ?? e.message) } : {}),
+        ...(safeToken(release) ? { release: safeToken(release)! } : {}),
         ...(e.platform ? { platform: e.platform } : {}),
-        ...(os ? { os: scrubText(os) } : {}),
-        ...(device ? { device: scrubText(device) } : {}),
+        ...(safeNameVersion(os) ? { os: safeNameVersion(os)! } : {}),
+        ...(safeNameVersion(device) ? { device: safeNameVersion(device)! } : {}),
         frames: frames(e),
         breadcrumbs: crumbs(e),
         ...(person ? { person } : {}),

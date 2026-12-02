@@ -23115,18 +23115,22 @@ paths:
         = not started. The app asks again each time it comes back to the front and every minute while running (apps), or when
         the tab becomes visible and every minute while it is visible (admin panel); an answer off closes Sentry at once. Sentry
         counts as started only after init succeeded; a failed init is tried again at the next check. Off = Sentry.init is
-        never called and nothing is sent. Only: the error or crash (type, message after scrubbing, stack frames), native crashes
-        and app hangs (ANR / watchdog, 5 s), the release (app version + build, e.g. 1.4.0+52), environment (production for
-        the production build, test for every other build), platform, OS and device model, breadcrumbs after scrubbing, user
-        = { id } (the internal rider / driver / admin id) and the tag role (rider | driver | admin), both set on the Sentry
-        scope so native crash and hang events (sent by the native SDK, not through the Dart beforeSend) carry them too; updated
-        on sign-in, cleared on sign-out or an account switch. Performance traces sample rate 0.1, every transaction through
-        the same scrubber (beforeSendTransaction). Never: name, phone, e-mail, address, coordinates, IP address, search text
-        or URL queries, free text typed by a person, tokens or cookies. sendDefaultPii = false (Dart and the native SDKs),
-        no screenshot or view hierarchy; beforeSend, beforeSendTransaction and beforeBreadcrumb scrub every message, exception
-        value, breadcrumb, extra, tag, span description and URL with the rules in scrub; user is reset to { id } only; the
-        request (headers, cookies, body, query) is dropped. The rule cases are in fixtures/sentry_scrub.json and every client
-        and the server test them.'
+        never called and nothing is sent. ALLOWLIST, deny by default (Fable round 4 design change 2026-12-02; see allow):
+        the event is rebuilt in beforeSend from these fields only — exception type + stack frames (file, function, line, column,
+        in_app; no variables or source lines) + mechanism type and handled; the exception message and any message / logentry
+        only when it is exactly one of allow.messages, else "[message removed]"; breadcrumbs as category, type, level and
+        timestamp, with data only for navigation (from / to as route templates) and http (method, status code, URL as a path
+        template with ids replaced); contexts os / browser / runtime name + version, device model + family + simulator + arch,
+        app version + build + in_foreground; tag role; user { id }; release, environment, platform, level, timestamp, sdk,
+        debug_meta. Nothing else (no extra, no other tags or contexts, no request, no fingerprint, no server name). Native
+        crashes and app hangs come from the native SDK on iOS / Android with the user { id } and role from the scope; Sentry''s
+        own server-side data scrubbing and IP scrubbing are on in the three projects (owner 2026-12-02). Tracing is OFF everywhere:
+        no transactions and no spans. Never: name, phone, e-mail, address, coordinates, IP address, search text or URL queries,
+        free text typed by a person, tokens or cookies. sendDefaultPii = false (Dart and the native SDKs), no screenshot or
+        view hierarchy; beforeSend, beforeSendTransaction and beforeBreadcrumb scrub every message, exception value, breadcrumb,
+        extra, tag, span description and URL with the rules in scrub; user is reset to { id } only; the request (headers,
+        cookies, body, query) is dropped. The rule cases are in fixtures/sentry_scrub.json and every client and the server
+        test them.'
       tags:
       - Telemetry
       x-actor:

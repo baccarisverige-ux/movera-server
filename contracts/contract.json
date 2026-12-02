@@ -12981,7 +12981,7 @@
     "region": "EU: ingest and API at de.sentry.io (https://de.sentry.io/api/0).",
     "dsn": "Each app reads its DSN only from a build-time define: Flutter --dart-define=SENTRY_DSN, admin VITE_SENTRY_DSN. CI passes it from the GitHub Actions secret SENTRY_DSN. An empty DSN = Sentry is never started. A DSN or token is never written in code, the contract, PRs or Rules.",
     "init": "An app starts Sentry only when (1) its DSN is non-empty AND (2) the server answered on for that app (GET /telemetry/sentry-switch?app=). Nothing starts from a kept answer: no answer = not started. The app asks again each time it comes back to the front and every minute while running (apps), or when the tab becomes visible and every minute while it is visible (admin panel); an answer off closes Sentry at once. Sentry counts as started only after init succeeded; a failed init is tried again at the next check. Off = Sentry.init is never called and nothing is sent.",
-    "sent": "Only: the error or crash (type, message after scrubbing, stack frames), native crashes and app hangs (ANR / watchdog, 5 s), the release (app version + build, e.g. 1.4.0+52), environment (production for the production build, test for every other build), platform, OS and device model, breadcrumbs after scrubbing, user = { id } (the internal rider / driver / admin id) and the tag role (rider | driver | admin), both set on the Sentry scope so native crash and hang events (sent by the native SDK, not through the Dart beforeSend) carry them too; updated on sign-in, cleared on sign-out or an account switch. Performance traces sample rate 0.1, every transaction through the same scrubber (beforeSendTransaction).",
+    "sent": "ALLOWLIST, deny by default (Fable round 4 design change 2026-12-02; see allow): the event is rebuilt in beforeSend from these fields only — exception type + stack frames (file, function, line, column, in_app; no variables or source lines) + mechanism type and handled; the exception message and any message / logentry only when it is exactly one of allow.messages, else \"[message removed]\"; breadcrumbs as category, type, level and timestamp, with data only for navigation (from / to as route templates) and http (method, status code, URL as a path template with ids replaced); contexts os / browser / runtime name + version, device model + family + simulator + arch, app version + build + in_foreground; tag role; user { id }; release, environment, platform, level, timestamp, sdk, debug_meta. Nothing else (no extra, no other tags or contexts, no request, no fingerprint, no server name). Native crashes and app hangs come from the native SDK on iOS / Android with the user { id } and role from the scope; Sentry's own server-side data scrubbing and IP scrubbing are on in the three projects (owner 2026-12-02). Tracing is OFF everywhere: no transactions and no spans.",
     "neverSent": "Never: name, phone, e-mail, address, coordinates, IP address, search text or URL queries, free text typed by a person, tokens or cookies. sendDefaultPii = false (Dart and the native SDKs), no screenshot or view hierarchy; beforeSend, beforeSendTransaction and beforeBreadcrumb scrub every message, exception value, breadcrumb, extra, tag, span description and URL with the rules in scrub; user is reset to { id } only; the request (headers, cookies, body, query) is dropped. The rule cases are in fixtures/sentry_scrub.json and every client and the server test them.",
     "scrub": {
       "riskyKeys": "risky keys are matched on whole words of the key (camelCase, snake_case, dots and dashes split; not latency, Platform, LateInitializationError): name, firstname, lastname, surname, fullname, displayname, username, namn, nom, prénom, address, adress, street, pickup, dropoff, destination, from, to, rider, passenger, email, mail, phone, telefon, mobile, tel, msisdn, number, lat, lng, lon, latitude, longitude, coord(s), coordinates, x, y, query, fragment, search, q -> the whole value [redacted] (maps; text with \"key\", 'key' or key then : or =; an object or array value whole). The value of a non-risky key is scanned on, so nested objects and arrays (also Dart Map.toString) are covered.",
@@ -13006,7 +13006,7 @@
     },
     "options": {
       "sendDefaultPii": false,
-      "tracesSampleRate": 0.1,
+      "tracesSampleRate": 0,
       "enableNativeCrashHandling": true,
       "enableAppHangTracking": true,
       "anrEnabled": true,
@@ -13092,6 +13092,39 @@
         "en": "Keep the view log (days)"
       }
     },
-    "nativeSymbols": "Follow-up (not in v0.18.196): upload iOS dSYMs and Android R8 / ProGuard mappings so native stack frames are readable."
+    "nativeSymbols": "Follow-up (not in v0.18.196): upload iOS dSYMs and Android R8 / ProGuard mappings so native stack frames are readable.",
+    "allow": {
+      "messages": [
+        "[message removed]",
+        "Null check operator used on a null value",
+        "Unexpected null value.",
+        "Bad state: No element",
+        "Bad state: Too many elements",
+        "Bad state: Stream has already been listened to.",
+        "setState() called after dispose()",
+        "Connection closed before full header was received",
+        "Connection refused",
+        "Connection reset by peer",
+        "Connection timed out",
+        "Software caused connection abort",
+        "Failed host lookup",
+        "Failed to fetch",
+        "Load failed",
+        "NetworkError when attempting to fetch resource.",
+        "Network request failed",
+        "ResizeObserver loop completed with undelivered notifications.",
+        "ResizeObserver loop limit exceeded",
+        "Request timed out"
+      ],
+      "exceptionType": "an identifier ([A-Za-z_$][\\w$.<>]{0,80}), else Error",
+      "frames": "filename, abs_path, function, module, package (query and fragment cut; else [frame]), lineno, colno, in_app; at most 60 frames; never vars, context_line, pre_context or post_context; file names and line numbers are never redacted",
+      "breadcrumbs": "category / type ([a-z][a-z0-9_.-]{0,40}), level, timestamp; data only: navigation from / to and http method / status_code / url, every path as a template (no host, query or fragment; a segment that is not lowercase letters is :id); never message or other data",
+      "contexts": "os name/version/build, browser name/version, runtime name/version, device model/family/simulator/arch, app app_version/app_build/in_foreground; each value a short token the scrubber leaves unchanged",
+      "tags": "role only",
+      "user": "{ id } only",
+      "tracing": "tracesSampleRate 0; beforeSendTransaction and beforeSendSpan drop",
+      "secondLayer": "the regex scrubber (scrub) runs on the few allowed strings; it scrubs first and then cuts at a space before 8192 characters; the query rule is linear",
+      "adversarial": "fixtures/sentry_adversarial.json: every client sends each text through the real SDK hooks as exception, message, breadcrumb, extra, tag and context; no needle may reach the sent event; the server relay test feeds them as Sentry API answers"
+    }
   }
 }
