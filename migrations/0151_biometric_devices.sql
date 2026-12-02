@@ -1,4 +1,4 @@
--- v0.18.189 (contract.json#biometricSignIn; owner 2026-11-29 "Build now", "SMS only the first time to sign in"; Rules
+-- v0.18.195 (job 0.18.189, renumbered 2026-12-02 from 0148; contract.json#biometricSignIn; owner 2026-11-29 "Build now", "SMS only the first time to sign in"; Rules
 -- plan/PLAN-biometric-signin.md): one row per phone on which a rider or driver turned biometric sign-in on. Only the
 -- SHA-256 of the random token is kept (never the token, never anything biometric). Additive only (Rule 21): a new table.
 CREATE TABLE IF NOT EXISTS biometric_devices (

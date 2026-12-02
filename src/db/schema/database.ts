@@ -4,7 +4,7 @@ import type { RidersTable } from "./riders.js";
 import type { DriversTable, DriverLocationsTable, VehiclesTable, DriverCancelsTable, DriverPublicProfilesTable, DriverComplimentCountsTable, DriverReviewsTable } from "./drivers.js";
 import type { FleetsTable, FleetJoinAttemptsTable, FleetInvitationsTable } from "./fleets.js";
 import type { DocumentUploadAttemptsTable, DocumentsTable, DocumentFilesTable, DocumentRenewalsTable, LegalTextsTable, LegalAcceptancesTable, DocumentNoticesTable, SignUpRemindersTable, TermsAcceptancesTable } from "./documents.js";
-import type { TelemetryTable, ErrorGroupsTable, ErrorGroupDevicesTable } from "./telemetry.js";
+import type { TelemetryTable, ErrorGroupsTable, ErrorGroupDevicesTable, AppTracesTable, TraceSwitchesTable, TraceSettingsTable } from "./telemetry.js";
 import type { TripsTable, TripEventsTable, TripCallsTable, CompletePreviewsTable, TripLocationsTable, TripGapRoadsTable, TripSharesTable, TripMessagesTable, TripMessageTranslationsTable, RatingsTable, RideChecksTable, RouteQuotesTable, AdminTripNotesTable, BlockedPairsTable, TripStreamPresenceTable } from "./trips.js";
 import type { IdempotencyKeysTable, TimersTable, TestPhonesTable, SignInWaitlistTable, SignInWaitlistAsksTable, OtpSessionsTable, EmailChangesTable, AccountChangeStartsTable, OutboundNoticesTable, AuthSessionsTable, RefreshTokensTable, PushDevicesTable, NotificationsTable, SmsOutboxTable, AuthProviderLinksTable, AuthLinkTokensTable } from "./auth.js";
 import type { AdminsTable, AdminSetupLinksTable, AdminSignInFailuresTable, ConfigDraftsTable, ConfigLiveTable, ConfigHistoryTable, ApprovalsTable, AdminAuditTable, AdminLiveEventsTable, AdminLivePrunedTable, KpiDaysTable, ContentItemsTable } from "./admin.js";
@@ -77,6 +77,9 @@ export interface Database {
   fleet_join_attempts: FleetJoinAttemptsTable;
   document_upload_attempts: DocumentUploadAttemptsTable;
   telemetry: TelemetryTable;
+  app_traces: AppTracesTable;
+  trace_switches: TraceSwitchesTable;
+  trace_settings: TraceSettingsTable;
   error_groups: ErrorGroupsTable;
   error_group_devices: ErrorGroupDevicesTable;
   documents: DocumentsTable;
@@ -126,6 +129,8 @@ export interface Database {
   rider_favourite_drivers: { rider_id: string; driver_id: string; created_at: Generated<Date> };
   /** v0.18.134 (migration 0123): the debt record kept after an account deletion until paid or written off. */
   kept_debts: { account_kind: "rider" | "driver"; account_id: string; first_name: string; last_name: string; phone: string; amount_minor: ColumnType<string, number | string, number | string>; currency: string; created_at: Date; settled_at: ColumnType<Date | null, Date | null | undefined, Date | null> };
+  /** v0.18.188 (migration 0149, contract.json#deletionFollowUp.reactivation): deletions undone by a sign-in in the window. */
+  account_deletion_history: { history_id: string; account_kind: "rider" | "driver"; account_id: string; requested_at: Date; reactivated_at: Date; ticket_id: string | null };
   radar_zones: RadarZonesTable;
   radar_zone_rules: RadarZoneRulesTable;
   radar_zone_sends: RadarZoneSendsTable;

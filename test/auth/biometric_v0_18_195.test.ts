@@ -70,9 +70,9 @@ async function enrolled(phone: string, appName: "rider" | "driver" = "rider") {
   return { ...person, deviceId, token: res.json().biometricToken as string };
 }
 
-describe("contract v0.18.189 biometricSignIn", () => {
+describe("contract v0.18.195 (job 0.18.189) biometricSignIn", () => {
   it("is in the server's contract copy with the owner's defaults (on, no maximum age)", () => {
-    expect(BIO.since).toBe("0.18.189");
+    expect(BIO.since).toBe("0.18.195");
     expect((contract as unknown as { configDefaults: { biometricSignIn: unknown } }).configDefaults.biometricSignIn).toEqual({ enabled: true, maxAgeDays: null });
   });
 });
@@ -266,6 +266,36 @@ describe("admin: biometric devices of a rider / driver", () => {
     expect(all.json()).toEqual({ revoked: 1, items: [] });
     const audits = await database.db.selectFrom("admin_audit").select(["action", "detail"]).where("action", "=", "biometric.revoke").execute();
     expect(audits.length).toBe(2);
+  });
+
+  // Revoke fix 1 (owner 2026-12-02; contract.json#biometricSignIn.adminRevokeHolds). Fail-before: enrol from the revoked
+  // phone's still-live session answered 201, so a lost phone turned Face ID on again with no SMS.
+  it("revoke fix 1: a phone Movera revoked cannot turn Face ID on again with its old session; an SMS sign-in lifts it", async () => {
+    const r = await enrolled(TEST_PHONES[2]!);
+    const res = await post(`/admin/riders/${r.sub}/biometric-devices/revoke`, { deviceId: r.deviceId, reason: "lost phone" }, { ...superAdmin, "idempotency-key": `biometric-key-0101-${clock.now.getTime()}` });
+    expect(res.json()).toMatchObject({ revoked: 1 });
+    // the revoked token never signs in
+    expect((await bioRefresh(r.deviceId, r.token)).json().reason).toBe("biometric_revoked");
+    // the old session cannot enrol again, on the same deviceId or a new one
+    for (const deviceId of [r.deviceId, newDevice()]) {
+      const again = await enroll(r.headers, deviceId);
+      expect(again.statusCode, again.body).toBe(403);
+      expect(again.json().reason).toBe("biometric_revoked");
+    }
+    // still refused a minute later with the same session
+    clock.now = new Date(clock.now.getTime() + 60_000);
+    expect((await enroll(r.headers, newDevice())).statusCode).toBe(403);
+    // a new SMS sign-in: allowed again
+    const fresh = await smsSignIn(TEST_PHONES[2]!, "rider");
+    const ok = await enroll(fresh.headers, r.deviceId);
+    expect(ok.statusCode, ok.body).toBe(201);
+    expect((await bioRefresh(r.deviceId, ok.json().biometricToken)).statusCode).toBe(200);
+  });
+
+  it("revoke fix 1: the person's own switch-off does not hold (the switch can turn it on again at once)", async () => {
+    const r = await enrolled(TEST_PHONES[2]!);
+    expect((await post("/auth/biometric/revoke", { deviceId: r.deviceId }, r.headers)).statusCode).toBe(204);
+    expect((await enroll(r.headers, r.deviceId)).statusCode).toBe(201);
   });
 
   it("driver routes exist with the driver permissions; unknown person 404", async () => {

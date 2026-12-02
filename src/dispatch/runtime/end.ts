@@ -123,15 +123,24 @@ export async function keepWaiting(trx: Trx, riderId: string, tripId: string, ans
   const search = await loadSearch(trx, tripId);
   const step = trip.search_step as { id: string; kind: string; extraMin: number | null } | null;
   const answered = (search?.answered as string[] | undefined) ?? [];
+  const isQuestion = step?.kind === "keep_waiting" || step?.kind === "no_driver_nearby";
+  // v0.18.191 (owner 2026-11-30 "Yes, fix both"): "stop" (Cancel free) is always the free rider cancel while the trip is
+  // still searching or offered, even when the step was already answered or no question is current. Once per step is
+  // only for "wait".
+  if (answer === "stop" && search && OPEN_STATUSES.includes(trip.status)) {
+    if (isQuestion && !answered.includes(step!.id)) {
+      await trx.updateTable("searches").set({ answered: JSON.stringify([...answered, step!.id]), updated_at: now }).where("trip_id", "=", tripId).execute();
+    }
+    return cancel(trip);
+  }
   // v0.18.39 §63: "No driver nearby" asks the same (Keep waiting / Cancel free).
-  if (!search || !OPEN_STATUSES.includes(trip.status) || (step?.kind !== "keep_waiting" && step?.kind !== "no_driver_nearby") || answered.includes(step.id)) {
+  if (!search || !OPEN_STATUSES.includes(trip.status) || !isQuestion || answered.includes(step!.id)) {
     throw new ApiError("invalid_transition", "There is no question to answer now.", { projection: tripProjection(trip, "rider") });
   }
-  await trx.updateTable("searches").set({ answered: JSON.stringify([...answered, step.id]), updated_at: now }).where("trip_id", "=", tripId).execute();
-  if (answer === "stop") return cancel(trip);
+  await trx.updateTable("searches").set({ answered: JSON.stringify([...answered, step!.id]), updated_at: now }).where("trip_id", "=", tripId).execute();
   // v0.18.39 §63: a live search has no end to move; Keep waiting changes nothing else.
   if (search.end_at.getTime() >= NO_END.getTime()) return trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
-  const endAt = new Date(search.end_at.getTime() + (step.extraMin ?? 0) * 60_000);
+  const endAt = new Date(search.end_at.getTime() + (step!.extraMin ?? 0) * 60_000);
   const steps = (search.steps as Step[]).map((s) => (s.kind === "busy" && !(search.fired as string[]).includes(s.id) ? { ...s, atSec: Math.max(s.atSec, (endAt.getTime() - search.started_at.getTime()) / 1000) } : s));
   await trx.updateTable("searches").set({ end_at: endAt, steps: JSON.stringify(steps), updated_at: now }).where("trip_id", "=", tripId).execute();
   await scheduleTimer(trx, { kind: END, refId: tripId, dueAt: endAt, payload: {} });

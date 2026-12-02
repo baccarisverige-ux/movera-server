@@ -62,6 +62,8 @@ export async function priceCheck(ex: Executor, zoneId: string, from: Date, to: D
     .where("created_at", ">=", from)
     .where("created_at", "<", to)
     .where("surge_multiplier", ">", "1")
+    // v0.18.186: upgrade quotes are not riders looking at a price and leaving; they are not counted.
+    .where("upgrade_for_trip_id", "is", null)
     .execute();
   const saw = rows.length;
   const left = rows.filter((r) => r.used_at === null).length;

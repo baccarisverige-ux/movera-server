@@ -1,8 +1,8 @@
-# Runs inside tools/gen_openapi.py in name order with its globals (rule 25 split). v0.18.189 (owner 2026-11-29 "Build
+# Runs inside tools/gen_openapi.py in name order with its globals (rule 25 split). v0.18.195 (job 0.18.189, renumbered 2026-12-02; part 2040 -> 2100; owner 2026-11-29 "Build
 # now", "SMS only the first time to sign in", "Yes, build"): biometric sign-in for existing accounts. Three auth routes,
 # two admin routes per app, one optional CountryRules field (contract.json#biometricSignIn).
 _BS = C["biometricSignIn"]
-_V189 = "v0.18.189 (contract.json#biometricSignIn): "
+_V189 = "v0.18.195 (job 0.18.189, contract.json#biometricSignIn): "
 for _n in ("BiometricEnrollRequest", "BiometricEnrollment", "BiometricRefreshRequest", "BiometricSignInTokens", "BiometricRevokeRequest",
            "AdminBiometricDevice", "AdminBiometricDeviceList", "AdminBiometricRevokeCommand", "AdminBiometricRevokeResult"):
     assert _n not in S, _n + " exists before v0.18.189"
@@ -22,11 +22,11 @@ S["BiometricSignInTokens"] = obj(_tok, list(S["AuthTokens"]["required"]) + ["bio
 S["BiometricRevokeRequest"] = obj({"deviceId": _DID}, ["deviceId"], _V189 + _BS["revoke"], addl=False)
 for o in [
     op("post", "/auth/biometric/refresh", "biometricRefresh", "Sign in again with the phone's biometric token (no SMS)", ["rider", "driver"], "Auth",
-       body="BiometricRefreshRequest", ok=(200, "BiometricSignInTokens"), desc=_V189 + _BS["refresh"] + " " + _BS["lostAnswer"] + " " + _BS["smsAskedWhen"]),
+       body="BiometricRefreshRequest", ok=(200, "BiometricSignInTokens"), desc=_V189 + _BS["refresh"] + " " + _BS["lostAnswer"] + " " + _BS["smsAskedWhen"] + " " + _BS["apps"]["endedByMovera"]),
 ]:
     o["security"] = []
 op("post", "/auth/biometric/enroll", "biometricEnroll", "Turn biometric sign-in on for this phone", ["rider", "driver"], "Auth",
-   body="BiometricEnrollRequest", ok=(201, "BiometricEnrollment"), desc=_V189 + _BS["enroll"] + " " + _BS["apps"]["offer"])
+   body="BiometricEnrollRequest", ok=(201, "BiometricEnrollment"), desc=_V189 + _BS["enroll"] + " " + _BS["adminRevokeHolds"] + " " + _BS["apps"]["offer"] + " " + _BS["apps"]["askSignedIn"])
 op("post", "/auth/biometric/revoke", "biometricRevoke", "Turn biometric sign-in off for this phone", ["rider", "driver"], "Auth",
    body="BiometricRevokeRequest", ok=(204, None), desc=_V189 + _BS["revoke"])
 _so = PATHS["/auth/sign-out"]["post"]
@@ -52,4 +52,4 @@ for _who, _P, _par in (("rider", "riders", "RiderId"), ("driver", "drivers", "Dr
        params=[pref(_par)], ok=(200, "AdminBiometricDeviceList"), permission=_BS["permissions"]["list" + _W], desc=_V189 + _BS["admin"] + " " + C["adminSessions"]["scope"])
     op("post", "/admin/" + _P + "/{" + _who + "Id}/biometric-devices/revoke", "adminRevoke" + _W + "BiometricDevices", "Revoke one or all of a " + _who + "'s biometric devices (reason, audited)", ["admin"], "Admin · People",
        params=[pref(_par)], body="AdminBiometricRevokeCommand", ok=(200, "AdminBiometricRevokeResult"), mutation=True, permission=_BS["permissions"]["revoke" + _W],
-       desc=_V189 + _BS["adminRevoke"] + " " + C["adminSessions"]["scope"])
+       desc=_V189 + _BS["adminRevoke"] + " " + _BS["adminRevokeHolds"] + " " + C["adminSessions"]["scope"])

@@ -40,3 +40,42 @@ export interface ErrorGroupDevicesTable {
   device: string;
   last_seen: Timestamp;
 }
+
+/** v0.18.193 (contract.json#diagnosticTrace; migration 0150): an app's diagnostic trace (bug log), scrubbed, at most 30 days. */
+export interface AppTracesTable {
+  trace_id: Generated<string>;
+  app: "driver" | "rider" | "admin";
+  actor: "driver" | "rider" | "admin";
+  subject_id: string;
+  reason: "error" | "suspicious" | "switch";
+  /** The crash group of an error trace (same device, within 2 min); null otherwise. */
+  error_id: ColumnType<string | null, string | null | undefined, string | null>;
+  detail: string | null;
+  platform: string | null;
+  app_version: string | null;
+  event_count: number;
+  events: ColumnType<unknown, string, string>;
+  received_at: Timestamp;
+}
+
+/** v0.18.193: the admin's per-person trace switch (on until `until`). */
+export interface TraceSwitchesTable {
+  actor: "driver" | "rider" | "admin";
+  subject_id: string;
+  until: Timestamp;
+  set_by: string | null;
+  set_at: Timestamp;
+}
+
+/** v0.18.193: the trace settings, one row (id 1); no row = the defaults. */
+export interface TraceSettingsTable {
+  id: number;
+  enabled: ColumnType<boolean, boolean | undefined, boolean>;
+  driver_on: ColumnType<boolean, boolean | undefined, boolean>;
+  rider_on: ColumnType<boolean, boolean | undefined, boolean>;
+  admin_on: ColumnType<boolean, boolean | undefined, boolean>;
+  keep_days: ColumnType<number, number | undefined, number>;
+  every_minutes: ColumnType<number, number | undefined, number>;
+  default_hours: ColumnType<number, number | undefined, number>;
+  updated_at: ColumnType<Date, Date | string | undefined, Date | string>;
+}

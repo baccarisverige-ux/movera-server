@@ -29,6 +29,7 @@ import { withCrashReports } from "./crashReports.js";
 import { withDriverProfile, zoneDriverProfile } from "../drivers/publicProfile.js";
 import { withOneStream } from "./oneStream.js";
 import { withLiveLocation } from "../trips/liveLocation.js";
+import { withSearchingSheet } from "./searchingSheet.js";
 import { attachOfferFeed, offerHead } from "../dispatch/offerFeed.js";
 import { COUNTRY_ONLY_DOCS, CONFIG_DOCS, EDIT_PERMISSION, PUBLISH_PERMISSION, getDraft, getZone, liveDocument, publishDraft, putDraft, useStandard, withLivePricing } from "./service.js";
 
@@ -131,6 +132,8 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     if (doc === "rider_app_config") document = withPinFeature(document, await zonePinOn(deps.db, zoneId, who.preview === true && draft === "1"));
     // v0.18.144 (contract.json#liveLocation.setting): liveLocation is always served with its three keys.
     if (doc === "rider_app_config") document = withLiveLocation(document);
+    // v0.18.192 (contract.json#searchingSheet.server): the searching sheet cards are always served complete.
+    if (doc === "rider_app_config") document = withSearchingSheet(document);
     // v0.18.155 (contract.json#driverProfile.setting): both apps get the zone's driverProfile { on, reviews } from its rider document.
     if (doc === "rider_app_config") document = withDriverProfile(document);
     if (doc === "driver_app_config") document = { ...document, driverProfile: await zoneDriverProfile(deps.db, zoneId) };

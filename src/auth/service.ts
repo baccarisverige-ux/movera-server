@@ -8,7 +8,7 @@ import { contract } from "../contract/contract.js";
 import type { Db, Executor, Trx } from "../db/db.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { riderBlocked, suspendedError } from "../riders/moderation.js";
-import { closedError, isClosed } from "../accounts/deletion.js";
+import { closedError, isClosed, reactivateDriverInWindow } from "../accounts/deletion.js";
 import { newId } from "../ids.js";
 import { signAccessToken, type Actor } from "./jwt.js";
 import { splitName, type Provider, type ProviderIdentity, type ProviderVerifier } from "./provider.js";
@@ -415,6 +415,8 @@ export type AuthTokens = {
   actor: App;
   isNewRider?: boolean;
   isNewDriver?: boolean;
+  /** v0.18.188 (contract.json#deletionFollowUp.reactivation): driver only, true once when this sign-in restored a deleted account. */
+  reactivated?: boolean;
 };
 
 type VerifyOutcome = { ok: true; tokens: AuthTokens } | { ok: false; error: ApiError };
@@ -473,6 +475,7 @@ export async function verifyOtp(
         ...tokens,
         actor: session.app,
         ...(session.app === "rider" ? { isNewRider: account.created } : { isNewDriver: account.created }),
+        ...(account.reactivated ? { reactivated: true } : {}),
       },
     };
   });
@@ -480,7 +483,7 @@ export async function verifyOtp(
   return outcome.tokens;
 }
 
-async function findOrCreateAccount(trx: Trx, app: App, phone: string, now: Date): Promise<{ id: string; created: boolean; zones: string[] }> {
+async function findOrCreateAccount(trx: Trx, app: App, phone: string, now: Date): Promise<{ id: string; created: boolean; zones: string[]; reactivated?: boolean }> {
   if (app === "rider") {
     const inserted = await trx
       .insertInto("riders")
@@ -508,8 +511,9 @@ async function findOrCreateAccount(trx: Trx, app: App, phone: string, now: Date)
   }
   // A suspended driver still signs in: the driver app shows its Suspended screen (contract §6 account status).
   const driver = await trx.selectFrom("drivers").select(["driver_id", "zone_ids", "deletion_requested_at", "erased_at"]).where("phone", "=", phone).executeTakeFirstOrThrow();
-  if (isClosed(driver)) throw closedError();
-  return { id: driver.driver_id, created: false, zones: driver.zone_ids };
+  // v0.18.188 (contract.json#deletionFollowUp.reactivation): in the erase window the sign-in restores the account; after it, 403 as before.
+  const reactivated = isClosed(driver) ? await reactivateDriverInWindow(trx, driver.driver_id, now) : false;
+  return { id: driver.driver_id, created: false, zones: driver.zone_ids, ...(reactivated ? { reactivated } : {}) };
 }
 
 /* ---------------------------------------------------------------- Apple / Google */
@@ -541,7 +545,7 @@ export async function signInWithProvider(
       if (account !== undefined) {
         const { sessionId: _sid, ...tokens } = await startSession(trx, deps, { actor: input.app, subjectId: account.id, zones: account.zones }, client, now);
         void _sid;
-        return { ...tokens, actor: input.app, ...(input.app === "rider" ? { isNewRider: false } : { isNewDriver: false }) };
+        return { ...tokens, actor: input.app, ...(input.app === "rider" ? { isNewRider: false } : { isNewDriver: false }), ...(account.reactivated ? { reactivated: true } : {}) };
       }
       // The account went away; the link is stale.
       await trx.deleteFrom("auth_provider_links").where("provider", "=", input.provider).where("provider_subject", "=", identity.subject).where("actor", "=", input.app).execute();
@@ -575,7 +579,7 @@ export async function signInWithProvider(
   });
 }
 
-async function existingAccount(ex: Executor, app: App, subjectId: string, now: Date): Promise<{ id: string; zones: string[] } | undefined> {
+async function existingAccount(ex: Trx, app: App, subjectId: string, now: Date): Promise<{ id: string; zones: string[]; reactivated?: boolean } | undefined> {
   if (app === "rider") {
     const rider = await ex.selectFrom("riders").select(["rider_id", "status", "moderation_level", "moderation_reason", "moderation_until", "moderation_set_at", "deletion_requested_at", "erased_at"]).where("rider_id", "=", subjectId).executeTakeFirst();
     if (rider === undefined) return undefined;
@@ -584,8 +588,10 @@ async function existingAccount(ex: Executor, app: App, subjectId: string, now: D
     return { id: rider.rider_id, zones: [] };
   }
   const driver = await ex.selectFrom("drivers").select(["driver_id", "zone_ids", "deletion_requested_at", "erased_at"]).where("driver_id", "=", subjectId).executeTakeFirst();
-  if (driver !== undefined && isClosed(driver)) throw closedError();
-  return driver === undefined ? undefined : { id: driver.driver_id, zones: driver.zone_ids };
+  if (driver === undefined) return undefined;
+  // v0.18.188: Apple / Google sign-in of a linked driver restores him in the window too.
+  const reactivated = isClosed(driver) ? await reactivateDriverInWindow(ex, driver.driver_id, now) : false;
+  return { id: driver.driver_id, zones: driver.zone_ids, ...(reactivated ? { reactivated } : {}) };
 }
 
 async function loadLinkToken(ex: Executor, linkToken: string, app: App, now: Date): Promise<LinkTokenRow> {

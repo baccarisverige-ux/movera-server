@@ -13,7 +13,7 @@ import { sessionsRevoked } from "./sessionCache.js";
 import { startSession, type AuthDeps, type AuthTokens, type ClientInfo, type App } from "./service.js";
 
 /**
- * Contract v0.18.189 (contract.json#biometricSignIn; owner 2026-11-29 "Build now", "SMS only the first time to sign in.
+ * Contract v0.18.195 (job 0.18.189; contract.json#biometricSignIn; owner 2026-11-29 "Build now", "SMS only the first time to sign in.
  * After Face ID is registered, no SMS is needed again"; Rules plan/PLAN-biometric-signin.md): a phone keeps a random,
  * single-use token behind Face ID / Touch ID / Android biometrics and trades it for a new session with no SMS.
  * The server keeps the token's SHA-256 only; nothing biometric ever reaches it.
@@ -30,6 +30,8 @@ export const DEVICE_ID = new RegExp(BIO.deviceIdPattern);
 export const LOST_ANSWER_MS = BIO.lostAnswerSeconds * 1000;
 const DAY_MS = 24 * 3_600_000;
 const ADMIN_LIST_MAX = 20;
+/** revoked_reason of a Movera (admin) revoke; it holds enrol until an SMS sign-in (adminRevokeHolds). */
+const ADMIN_REVOKED = "revoked_by_movera";
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const newBiometricToken = () => `bt_${randomBytes(32).toString("base64url")}`;
@@ -116,6 +118,18 @@ export async function enrollBiometric(trx: Trx, who: { actor: App; subjectId: st
   const setting = await biometricSettingFor(trx, phone === null ? null : countryOfPhone(phone));
   if (!setting.enabled) throw new ApiError("forbidden", "Biometric sign-in is not available.", { reason: "biometric_disabled" });
   const session = await trx.selectFrom("auth_sessions").select(["created_at"]).where("session_id", "=", who.sessionId).executeTakeFirst();
+  // Revoke fix 1 (owner 2026-12-02; contract.json#biometricSignIn.adminRevokeHolds): a phone Movera revoked may still be
+  // signed in. No session of the person that began before the latest Movera revoke may turn Face ID on again: SMS first.
+  const held = await trx
+    .selectFrom("biometric_devices")
+    .select("id")
+    .where("actor", "=", who.actor)
+    .where("subject_id", "=", who.subjectId)
+    .where("revoked_reason", "=", ADMIN_REVOKED)
+    .where("revoked_at", ">=", session?.created_at ?? now)
+    .limit(1)
+    .executeTakeFirst();
+  if (held !== undefined) throw new ApiError("forbidden", "Please sign in with an SMS code first.", { reason: "biometric_revoked" });
   const chained = await trx
     .selectFrom("biometric_devices")
     .select(["last_sms_at"])
@@ -301,7 +315,7 @@ export async function adminRevokeBiometric(trx: Trx, who: Principal, subject: Se
   if (all === (body.deviceId !== undefined)) throw new ApiError("invalid_request", "Send either deviceId or all: true.", { reason: "device_or_all" });
   let q = trx
     .updateTable("biometric_devices")
-    .set({ revoked_at: now, revoked_reason: "revoked_by_movera" })
+    .set({ revoked_at: now, revoked_reason: ADMIN_REVOKED })
     .where("actor", "=", subject.actor)
     .where("subject_id", "=", subject.subjectId)
     .where("revoked_at", "is", null);
