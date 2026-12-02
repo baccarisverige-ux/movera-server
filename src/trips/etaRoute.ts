@@ -65,10 +65,21 @@ export async function zoneCountry(ex: Executor, zoneId: string): Promise<string 
  * call, in ONE update under the cap and only for the trip's own driver, so parallel askers can never pass the cap.
  * True = claimed. A call that then brings nothing stored gives the slot back (releaseRouteCall).
  */
-export async function claimRouteCall(ex: Executor, tripId: string, driverId: string, cap: number): Promise<boolean> {
-  const result = await ex.updateTable("trips").set({ google_route_calls: sql`google_route_calls + 1` }).where("trip_id", "=", tripId).where("driver_id", "=", driverId).where("google_route_calls", "<", cap).executeTakeFirst();
+export async function claimRouteCall(ex: Executor, tripId: string, driverId: string, cap: number | RouteCallLimit): Promise<boolean> {
+  let q = ex.updateTable("trips").set({ google_route_calls: sql`google_route_calls + 1` }).where("trip_id", "=", tripId).where("driver_id", "=", driverId);
+  // Fable round 5: a re-route is limited by the trip's re-route count only; the first route of a leg (a new driver
+  // included) is always counted but never refused here (only the daily budget can stop it).
+  if (typeof cap === "number") q = q.where("google_route_calls", "<", cap);
+  else if (cap.kind === "reroute") q = q.where("route_reroutes", "<", cap.reroutesPerTrip);
+  const result = await q.executeTakeFirst();
   return Number(result.numUpdatedRows) === 1;
 }
+
+/** Fable round 5: what limits one Google road-line call. */
+export type RouteCallLimit = { kind: "first_of_leg" } | { kind: "reroute"; reroutesPerTrip: number };
+
+/** The limit for a call: the first route of a leg (no stored route for it) or a re-route. */
+export const routeCallLimit = (isReroute: boolean, reroutesPerTrip: number): RouteCallLimit => (isReroute ? { kind: "reroute", reroutesPerTrip } : { kind: "first_of_leg" });
 
 /** Gives a claimed slot back (Google did not answer, or the answer lost the write). */
 export async function releaseRouteCall(ex: Executor, tripId: string): Promise<void> {
@@ -160,7 +171,9 @@ export async function prepareEtaRoute(ex: Executor, trip: TripRow, target: "pick
   // route-eta-2026-12-01 (review): a SEPARATE allowance: the quote + the drive to the pickup under maxCallsPerTrip,
   // re-routes until maxCallsPerTrip + reroutesPerTrip. Review round 3 (owner: 8 re-routes per trip): re-routes are
   // ALSO counted on their own (eta_route.reroutes): 0 = none, 8 = 8, whatever the base calls used.
-  const cap = ask.stage === "pickup" ? settings.roadLines.maxCallsPerTrip : tripCallCap(settings.roadLines);
+  // Fable round 5: no google_route_calls cap here (it also counts re-routes and every earlier driver's first route):
+  // a re-route is limited by route_reroutes, the first route of a leg is always allowed (daily budget permitting).
+  const cap = tripCallCap(settings.roadLines);
   // Fable round 4: the count is the TRIP's (route_reroutes); the first route of a leg (none stored for it yet, e.g.
   // the drop-off after an estimate quote) is never a re-route.
   const reroutesUsed = trip.route_reroutes ?? 0;
@@ -180,7 +193,7 @@ export async function prepareEtaRoute(ex: Executor, trip: TripRow, target: "pick
       return false;
     }
   };
-  const held = (trip.google_route_calls ?? 0) >= cap || tooSoon(trip.eta_route, target, now) || !(await budgetOpen()) || trip.driver_id === null || !(await claimRouteCall(ex, trip.trip_id, trip.driver_id, cap));
+  const held = tooSoon(trip.eta_route, target, now) || !(await budgetOpen()) || trip.driver_id === null || !(await claimRouteCall(ex, trip.trip_id, trip.driver_id, routeCallLimit(isReroute, settings.roadLines.reroutesPerTrip)));
   if (held) {
     if (followed !== null) return { kind: "eta_route", target, basis, route: followed.route, leg: { distanceMeters: followed.remainingMeters, durationSeconds: followed.remainingSeconds, source: "google" } };
     const estimate = await new EstimateRouter().route([fix, ...via, to]);

@@ -4,10 +4,10 @@ import { STALE_AFTER_SECONDS } from "../drivers/service.js";
 import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { etaTarget } from "../trips/eta.js";
 import { NOT_HELD } from "../reservations/view.js";
-import { asRoute, claimRouteCall, releaseRouteCall, storeCountedRoute, tooSoon, zoneCountry, type EtaRoute } from "../trips/etaRoute.js";
+import { asRoute, claimRouteCall, routeCallLimit, releaseRouteCall, storeCountedRoute, tooSoon, zoneCountry, type EtaRoute } from "../trips/etaRoute.js";
 import { nextStopIndex, visitsOf } from "../trips/ride/stopClock.js";
 import { googleBudgetOpen, type GoogleCallBudget } from "./googleBudget.js";
-import { liveTrafficSettings, tripCallCap } from "./liveTraffic.js";
+import { liveTrafficSettings } from "./liveTraffic.js";
 import { alongRoute, cutFrom, decodePolyline } from "./polyline.js";
 import { EstimateRouter, haversineKm, type LatLng, type Router } from "./routing.js";
 
@@ -163,8 +163,8 @@ async function legRoadLine(db: Db, driverId: string, trip: TripRow, target: "pic
   if (traffic === undefined) return fallback();
   const settings = await liveTrafficSettings(db, trip.zone_id);
   if (!settings.roadLines.on) return fallback();
-  const cap = ask0Stage(trip, target) === "pickup" ? settings.roadLines.maxCallsPerTrip : tripCallCap(settings.roadLines);
-  if ((trip.google_route_calls ?? 0) >= cap || tooSoon(trip.eta_route, target, now)) return fallback();
+  // Fable round 5: no google_route_calls cap (see etaRoute.ts routeCallLimit).
+  if (tooSoon(trip.eta_route, target, now)) return fallback();
   // Review round 3 (owner: 8 re-routes per trip): re-routes counted on their own.
   // Fable round 4: the TRIP's count (route_reroutes); the first route of a leg (none stored) is never a re-route.
   const isReroute = stored !== null;
@@ -188,7 +188,7 @@ async function legRoadLine(db: Db, driverId: string, trip: TripRow, target: "pic
   const next = target === "dropoff" ? nextStopIndex(stops.length, visitsOf({ stop_visits: trip.stop_visits })) : null;
   const via = next === null ? [] : stops.slice(next);
   // Review #345 S1: the trip-cap slot is claimed BEFORE the call, so parallel asks never pass the cap.
-  if (!(await claimRouteCall(db, trip.trip_id, driverId, cap))) return fallback();
+  if (!(await claimRouteCall(db, trip.trip_id, driverId, routeCallLimit(isReroute, settings.roadLines.reroutesPerTrip)))) return fallback();
   const leg = await traffic.route([origin, ...via, { lat: to.lat, lng: to.lng }], { budget: ask });
   if (leg.source !== "google" || !leg.polyline) {
     await releaseRouteCall(db, trip.trip_id);
@@ -207,6 +207,3 @@ async function legRoadLine(db: Db, driverId: string, trip: TripRow, target: "pic
 const strip = (line: RoadLine & { offMeters?: number }): RoadLine => ({ source: line.source, points: line.points, distanceMeters: line.distanceMeters, durationSeconds: line.durationSeconds });
 
 /** route-eta-2026-12-01 (review): the first call of the pickup leg counts under maxCallsPerTrip, every later one is a re-route. */
-function ask0Stage(trip: TripRow, target: "pickup" | "dropoff"): "pickup" | "reroute" {
-  return target === "pickup" && asRoute(trip.eta_route)?.target !== "pickup" ? "pickup" : "reroute";
-}

@@ -54,11 +54,12 @@ describe("route-eta review (server)", () => {
     expect(w.google.calls).toBe(0);
   });
 
-  it("the drive to the pickup counts under maxCallsPerTrip only (the re-route allowance never pays for it)", async () => {
+  // Fable round 5 (owner "Yes, OK" to reversing old tests): the first route of a leg is always allowed (counted);
+  // was: refused once the quote used maxCallsPerTrip.
+  it("the drive to the pickup is always routed (counted), even with maxCallsPerTrip used by the quote", async () => {
     await w.setRoadLines({ on: true, maxCallsPerTrip: 1, reroutesPerTrip: 8 });
     const { tripId } = await w.accepted();
-    // The Google quote used the 1 call: no pickup call even with 8 re-routes left.
-    expect((await w.trip(tripId)).google_route_calls).toBe(1);
+    expect((await w.trip(tripId)).google_route_calls).toBe(2);
   });
 
   it("wrong way ON the line (U-turn), driven by the real ETA ticks: a new Google route and a new leg version", async () => {
@@ -179,5 +180,38 @@ describe("route-eta review (server)", () => {
     await w.advance(31);
     expect(w.google.calls).toBeGreaterThan(0);
     expect(((await w.trip(tripId)).eta_route as { target?: string } | null)?.target).toBe("dropoff");
+  });
+
+  // Fable round 5 (blocker): re-routes never eat the base allowance; a new driver always gets his pickup route.
+  it("round 5: 2 re-routes, then a driver change: the new driver gets a Google pickup route", async () => {
+    await w.setRoadLines({ on: true, maxCallsPerTrip: 2, reroutesPerTrip: 8 });
+    const { tripId } = await w.accepted();
+    for (const m of [150, 450]) {
+      const off = { lat: MID.lat, lng: MID.lng + eastDeg(m) };
+      await w.moveTo(off);
+      w.wait(61);
+      expect((await w.nav(off)).source).toBe("google");
+    }
+    // What a new driver's accept does to the stored route: cleared.
+    await w.database.db.updateTable("trips").set({ eta_route: null }).where("trip_id", "=", tripId).execute();
+    w.google.calls = 0;
+    w.wait(61);
+    await w.moveTo({ lat: MID.lat, lng: MID.lng + eastDeg(460) });
+    await w.advance(31);
+    expect(w.google.calls).toBe(1);
+    expect(((await w.trip(tripId)).eta_route as { target?: string } | null)?.target).toBe("pickup");
+  });
+
+  it("round 5: a 4th driver after 3 driver changes still gets a pickup route", async () => {
+    await w.setRoadLines({ on: true, maxCallsPerTrip: 2, reroutesPerTrip: 1 });
+    const { tripId } = await w.accepted();
+    for (let i = 0; i < 3; i++) {
+      await w.database.db.updateTable("trips").set({ eta_route: null }).where("trip_id", "=", tripId).execute();
+      w.google.calls = 0;
+      w.wait(61);
+      await w.moveTo(MID);
+      await w.advance(31);
+      expect(w.google.calls, `driver ${i + 2}`).toBe(1);
+    }
   });
 });
