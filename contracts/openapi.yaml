@@ -32015,9 +32015,10 @@ components:
                     when the driver was away longer than the reopen grace. The server decides (never the phone''s clock);
                     the no-position job (noFixMinutes, default 5) stays the safety net; a driver on a trip (on_trip) is never
                     touched. 0 = today''s behaviour before v0.18.198: every restart while online sets the driver offline (decision
-                    3). Admin › Settings › Driver app (per zone), next to ''No position → offline (minutes)'': ''Reconnect
-                    grace after app restart (seconds)'', integer 0-600, default 120, 0 = always offline after a restart; saved
-                    with the usual config save (a reason is required, the audit line keeps it).'
+                    3). Admin › Dispatch › Offers (per zone), in the ''Set offline without position'' card next to ''Set offline
+                    after minutes without position'': ''Stay online after an app restart (seconds)'', integer 0-600, default
+                    120, 0 = always offline after a restart; saved with the Dispatch save / publish (a reason is required,
+                    the audit line keeps it).'
         pickupPay:
           $ref: '#/components/schemas/DriverPickupPay'
         driverBonus:
