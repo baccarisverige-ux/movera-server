@@ -524,7 +524,10 @@ paths:
         person himself ends the session but keeps the phone''s biometric device; the app keeps its biometric token and shows
         the sign-in screen with the Face ID block again (apps.signedOut); POST /auth/biometric/refresh accepts that token
         (refresh). Audited biometric.signed_out with kept true. false: the v0.18.195 rule (a sign-out revokes the device whose
-        last session it is). Every other revoke in revokedWhen is unchanged.'
+        last session it is). Every other revoke in revokedWhen is unchanged. Fable round 1 (P1): publishing the country standard
+        with keepAfterSignOut going from on to off ends, at once, the Face ID of that country''s phones whose last session
+        ended with the person''s own sign-out (revoked_reason keep_after_sign_out_off, audited biometric.keep_turned_off),
+        so turning it on again never brings them back; phones still signed in keep it.'
       tags:
       - Auth
       x-actor:
@@ -23197,10 +23200,14 @@ paths:
         default on) the app keeps its biometric token and opens the sign-in screen exactly as on open with Face ID on (apps.open,
         quickSignIn; mockup plan/screens-2026-12-02/face-id/mockup-faceid-v3.png, driver/rider-01-sign-in-face-id-sv.png):
         today''s top, "Välkommen tillbaka", the masked number, the black "Logga in med Face ID" and the white "Annan metod"
-        (today''s screen unchanged with the small "Logga in med Face ID" tap at the bottom); the same autoScan, scanBlur and
-        signingIn ("Loggar in…" + Avbryt). No new screen. A server refusal deletes the token and shows today''s SMS screen
-        with today''s texts. With keepAfterSignOut off the app deletes the token on sign-out (the v0.18.195 rule). The settings
-        switch off still revokes.'
+        (today''s screen unchanged with the small "Logga in med Face ID" tap at the bottom); the same scanBlur and signingIn
+        ("Loggar in…" + Avbryt). Owner 2026-12-03 "Wait for a tap": right after the person''s own "Logga ut" the scan does
+        NOT start by itself; it waits for a tap on "Logga in med Face ID". After a cold start (the app opened again later)
+        autoScan works as on open. Fable round 1: the app marks its own sign-out before it calls the server, so a background
+        request answered 401 session_ended (or any other reason) during or after that sign-out is never read as "ended by
+        Movera" (apps.endedByMovera) and never deletes the kept token. No new screen. A server refusal deletes the token and
+        shows today''s SMS screen with today''s texts. With keepAfterSignOut off the app deletes the token on sign-out (the
+        v0.18.195 rule). The settings switch off still revokes.'
       tags:
       - Auth
       x-actor:
@@ -29932,7 +29939,10 @@ components:
             device; the app keeps its biometric token and shows the sign-in screen with the Face ID block again (apps.signedOut);
             POST /auth/biometric/refresh accepts that token (refresh). Audited biometric.signed_out with kept true. false:
             the v0.18.195 rule (a sign-out revokes the device whose last session it is). Every other revoke in revokedWhen
-            is unchanged.'
+            is unchanged. Fable round 1 (P1): publishing the country standard with keepAfterSignOut going from on to off ends,
+            at once, the Face ID of that country''s phones whose last session ended with the person''s own sign-out (revoked_reason
+            keep_after_sign_out_off, audited biometric.keep_turned_off), so turning it on again never brings them back; phones
+            still signed in keep it.'
           properties:
             enabled:
               type: boolean
@@ -47841,10 +47851,14 @@ components:
         default on) the app keeps its biometric token and opens the sign-in screen exactly as on open with Face ID on (apps.open,
         quickSignIn; mockup plan/screens-2026-12-02/face-id/mockup-faceid-v3.png, driver/rider-01-sign-in-face-id-sv.png):
         today''s top, "Välkommen tillbaka", the masked number, the black "Logga in med Face ID" and the white "Annan metod"
-        (today''s screen unchanged with the small "Logga in med Face ID" tap at the bottom); the same autoScan, scanBlur and
-        signingIn ("Loggar in…" + Avbryt). No new screen. A server refusal deletes the token and shows today''s SMS screen
-        with today''s texts. With keepAfterSignOut off the app deletes the token on sign-out (the v0.18.195 rule). The settings
-        switch off still revokes.'
+        (today''s screen unchanged with the small "Logga in med Face ID" tap at the bottom); the same scanBlur and signingIn
+        ("Loggar in…" + Avbryt). Owner 2026-12-03 "Wait for a tap": right after the person''s own "Logga ut" the scan does
+        NOT start by itself; it waits for a tap on "Logga in med Face ID". After a cold start (the app opened again later)
+        autoScan works as on open. Fable round 1: the app marks its own sign-out before it calls the server, so a background
+        request answered 401 session_ended (or any other reason) during or after that sign-out is never read as "ended by
+        Movera" (apps.endedByMovera) and never deletes the kept token. No new screen. A server refusal deletes the token and
+        shows today''s SMS screen with today''s texts. With keepAfterSignOut off the app deletes the token on sign-out (the
+        v0.18.195 rule). The settings switch off still revokes.'
       required:
       - enabled
       - askScreen
