@@ -1,11 +1,11 @@
-# Movera API v0.18.198 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.199 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.198
+  version: 0.18.199
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.198 in this folder; this file must agree with them.
+    v0.18.199 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.198
+  version: 0.18.199
   source: contract.json
 paths:
   /auth/otp/request:
@@ -517,7 +517,17 @@ paths:
         texts.finishTripFirst in the driver''s language. The session, the push devices and the trip stay as they are. The
         rider app is not refused. A session already ended is still 204 (signing out twice is fine); an expired access token
         of an active session is checked like any other. v0.18.195 (job 0.18.189, contract.json#biometricSignIn): also revokes
-        the biometric device whose last session this is.'
+        the biometric device whose last session this is. v0.18.199 (contract.json#biometricSignIn.keepAfterSignOut): with
+        keepAfterSignOut on (the default) the person''s own sign-out ends the session but keeps the biometric device; off:
+        it revokes it. Owner 2026-12-03 "Keep Face ID after logout" (tested build 57: Face ID on, "Logga ut", got the SMS
+        screen; like bank apps): CountryRules.biometricSignIn.keepAfterSignOut, default true. On: POST /auth/sign-out by the
+        person himself ends the session but keeps the phone''s biometric device; the app keeps its biometric token and shows
+        the sign-in screen with the Face ID block again (apps.signedOut); POST /auth/biometric/refresh accepts that token
+        (refresh). Audited biometric.signed_out with kept true. false: the v0.18.195 rule (a sign-out revokes the device whose
+        last session it is). Every other revoke in revokedWhen is unchanged. Fable round 1 (P1): publishing the country standard
+        with keepAfterSignOut going from on to off ends, at once, the Face ID of that country''s phones whose last session
+        ended with the person''s own sign-out (revoked_reason keep_after_sign_out_off, audited biometric.keep_turned_off),
+        so turning it on again never brings them back; phones still signed in keep it.'
       tags:
       - Auth
       x-actor:
@@ -23157,34 +23167,47 @@ paths:
         and the next biometric token. The account checks of POST /auth/otp/verify run first: a closed account, a blocked or
         suspended rider is refused the same way; a suspended driver signs in and sees his Suspended screen, as with SMS. Refused
         with 401 unauthenticated and a reason: biometric_unknown (no such token), biometric_revoked (revoked, or the session
-        it last opened was ended by a sign-out, an admin, a new phone for a driver, a phone or e-mail change or a reused refresh
-        token; an expired session is fine), biometric_expired (the country''s maxAgeDays since lastSmsAt passed), biometric_disabled
-        (the country has it off), biometric_token_reused (see lostAnswer). On any of these the app deletes its token and asks
-        for SMS. The session it opens is marked as opened by biometrics; the sign-in is audited (biometric.sign_in), as is
-        a reused token (biometric.token_reused). Listed in the refresh routes (no bearer, own rate limit). Every refusal is
-        audited (biometric.sign_in_refused); so are the person''s own switch-off (biometric.turned_off), a sign-out (biometric.signed_out)
-        and a new phone (biometric.new_phone). Fable review 2026-12-02 (S2): the previous token is never accepted again. Its
-        hash is kept after the rotation; presenting it (a lost answer, a copy or a replay) revokes the device, ends EVERY
-        session it opened (auth_sessions records the device that opened each one; Fable round 2 B1) and answers 401 unauthenticated,
-        reason biometric_token_reused (audited). After a lost answer the app asks for SMS once. Superseded hashes are kept
-        historyDays (90) days, then deleted (housekeeping). SMS is asked ONLY when: Face ID is not set up or is turned off;
-        the scan fails or is cancelled and the person taps Annan metod; the phone''s biometrics changed or were removed (the
-        key is invalidated); the person signed out; the server refused the token (any reason above); it is a new phone (and
-        the other phones lose Face ID, deviceHeader); the account is being deleted; or the country''s maxAgeDays is set and
-        passed. With Face ID on there is no periodic SMS check (owner 2026-11-29). Revoke fix 2 (owner 2026-12-02): when a
-        session ends with a 401 reason other than session_expired (signed_out_by_movera, session_ended, session_revoked, refresh_token_reused
-        and any other), the app deletes its kept token and opens the SMS sign-in at once, with no scan. Only session_expired
-        (or an app opened with no session) starts the scan. On POST /auth/biometric/refresh a 401, 403, 404 or 410 deletes
-        the token and asks for SMS; 408, 429, 5xx and no answer keep it (Försök igen / Logga in med SMS). The bottom block
-        in the Movera sign-in design (today''s font, button radius and colours): texts.welcomeBack and the masked phone (+46
-        70 *** ** 67: country code, the first 2 digits, the last 2; kept on the phone at the SMS sign-in, never sent); one
-        black full-width button with the method''s glyph and texts.quickButton (Android: the method name, e.g. biometri);
-        under it one white full-width button with a light grey border (as the Apple / Google buttons), texts.otherMethod.
-        The black button opens the system''s own Face ID / BiometricPrompt at once; success: POST /auth/biometric/refresh,
-        straight in. Cancel or a failed scan: stay on this screen (no fallback screen). otherMethod shows today''s sign-in
-        block exactly as it is (phone number, terms, Continue, or, Apple / Google, Need help?) plus only a small tap at the
-        very bottom: the glyph and texts.quickButton, back to this block. A server refusal or a changed key: the token goes,
-        changedBody / revokedBody and SMS.'
+        it last opened was ended by a sign-out (except the person''s own sign-out while keepAfterSignOut is on, owner 2026-12-03),
+        an admin, a new phone for a driver, a phone or e-mail change or a reused refresh token; an expired session is fine),
+        biometric_expired (the country''s maxAgeDays since lastSmsAt passed), biometric_disabled (the country has it off),
+        biometric_token_reused (see lostAnswer). On any of these the app deletes its token and asks for SMS. The session it
+        opens is marked as opened by biometrics; the sign-in is audited (biometric.sign_in), as is a reused token (biometric.token_reused).
+        Listed in the refresh routes (no bearer, own rate limit). Every refusal is audited (biometric.sign_in_refused); so
+        are the person''s own switch-off (biometric.turned_off), a sign-out (biometric.signed_out) and a new phone (biometric.new_phone).
+        Fable review 2026-12-02 (S2): the previous token is never accepted again. Its hash is kept after the rotation; presenting
+        it (a lost answer, a copy or a replay) revokes the device, ends EVERY session it opened (auth_sessions records the
+        device that opened each one; Fable round 2 B1) and answers 401 unauthenticated, reason biometric_token_reused (audited).
+        After a lost answer the app asks for SMS once. Superseded hashes are kept historyDays (90) days, then deleted (housekeeping).
+        SMS is asked ONLY when: Face ID is not set up or is turned off; the scan fails or is cancelled and the person taps
+        Annan metod; the phone''s biometrics changed or were removed (the key is invalidated); the person signed out while
+        keepAfterSignOut is off (on, the default: the Face ID block is shown again, apps.signedOut); the server refused the
+        token (any reason above); it is a new phone (and the other phones lose Face ID, deviceHeader); the account is being
+        deleted; or the country''s maxAgeDays is set and passed. With Face ID on there is no periodic SMS check (owner 2026-11-29).
+        Revoke fix 2 (owner 2026-12-02): when a session ends with a 401 reason other than session_expired (signed_out_by_movera,
+        session_ended, session_revoked, refresh_token_reused and any other), the app deletes its kept token and opens the
+        SMS sign-in at once, with no scan. Only session_expired (or an app opened with no session) starts the scan. On POST
+        /auth/biometric/refresh a 401, 403, 404 or 410 deletes the token and asks for SMS; 408, 429, 5xx and no answer keep
+        it (Försök igen / Logga in med SMS). The bottom block in the Movera sign-in design (today''s font, button radius and
+        colours): texts.welcomeBack and the masked phone (+46 70 *** ** 67: country code, the first 2 digits, the last 2;
+        kept on the phone at the SMS sign-in, never sent); one black full-width button with the method''s glyph and texts.quickButton
+        (Android: the method name, e.g. biometri); under it one white full-width button with a light grey border (as the Apple
+        / Google buttons), texts.otherMethod. The black button opens the system''s own Face ID / BiometricPrompt at once;
+        success: POST /auth/biometric/refresh, straight in. Cancel or a failed scan: stay on this screen (no fallback screen).
+        otherMethod shows today''s sign-in block exactly as it is (phone number, terms, Continue, or, Apple / Google, Need
+        help?) plus only a small tap at the very bottom: the glyph and texts.quickButton, back to this block. A server refusal
+        or a changed key: the token goes, changedBody / revokedBody and SMS. v0.18.199 (contract.json#biometricSignIn.keepAfterSignOut):
+        Owner 2026-12-03 "Keep Face ID after logout": after "Logga ut" with keepAfterSignOut on (the last value from status;
+        default on) the app keeps its biometric token and opens the sign-in screen exactly as on open with Face ID on (apps.open,
+        quickSignIn; mockup plan/screens-2026-12-02/face-id/mockup-faceid-v3.png, driver/rider-01-sign-in-face-id-sv.png):
+        today''s top, "Välkommen tillbaka", the masked number, the black "Logga in med Face ID" and the white "Annan metod"
+        (today''s screen unchanged with the small "Logga in med Face ID" tap at the bottom); the same scanBlur and signingIn
+        ("Loggar in…" + Avbryt). Owner 2026-12-03 "Wait for a tap": right after the person''s own "Logga ut" the scan does
+        NOT start by itself; it waits for a tap on "Logga in med Face ID". After a cold start (the app opened again later)
+        autoScan works as on open. Fable round 1: the app marks its own sign-out before it calls the server, so a background
+        request answered 401 session_ended (or any other reason) during or after that sign-out is never read as "ended by
+        Movera" (apps.endedByMovera) and never deletes the kept token. No new screen. A server refusal deletes the token and
+        shows today''s SMS screen with today''s texts. With keepAfterSignOut off the app deletes the token on sign-out (the
+        v0.18.195 rule). The settings switch off still revokes.'
       tags:
       - Auth
       x-actor:
@@ -23335,8 +23358,8 @@ paths:
       description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): PUT /auth/biometric/status (bearer, rider or
         driver; owner 2026-12-02): body { deviceId, platform ios | android, capable (biometrics enrolled on the phone), declined
         ("Använd inte Face ID", or "Ställ in senare" / Tillbaka for the second time) }. 200 { enabled, askScreen, askAgainDays,
-        autoScan } (the person''s country setting). The app sends it on every open with a live session and after the choice
-        screen. One row per app, person and deviceId; nothing biometric, no place.'
+        autoScan, keepAfterSignOut } (the person''s country setting). The app sends it on every open with a live session and
+        after the choice screen. One row per app, person and deviceId; nothing biometric, no place.'
       tags:
       - Auth
       x-actor:
@@ -23441,10 +23464,11 @@ paths:
         zone scope as adminSessions. A session sign-out by an admin also revokes that phone''s Face ID (revoked_by_movera,
         audited). Pricing › Tips & limits › Face ID sign-in card (country standard only): Face ID sign-in on/off; Ask for
         SMS again after some days (maxAgeDays, empty = no limit); Face ID question screen on/off (askScreen); Ask again after
-        (days) (askAgainDays, 7-180, default 30); Start Face ID automatically (autoScan, default on); Face ID push to existing
-        accounts on/off (invitePush) + Send now. Zone-scoped like the other admin people routes: a driver outside every zone
-        of the admin, or a rider who never rode in the admin''s zones, is 403 forbidden, reason zone_out_of_scope (all-zones
-        admins see everyone). Unknown person: 404 rider_not_found / driver_not_found.'
+        (days) (askAgainDays, 7-180, default 30); Start Face ID automatically (autoScan, default on); Keep Face ID after logging
+        out (keepAfterSignOut, default on; owner 2026-12-03); Face ID push to existing accounts on/off (invitePush) + Send
+        now. Zone-scoped like the other admin people routes: a driver outside every zone of the admin, or a rider who never
+        rode in the admin''s zones, is 403 forbidden, reason zone_out_of_scope (all-zones admins see everyone). Unknown person:
+        404 rider_not_found / driver_not_found.'
       tags:
       - Admin · People
       x-actor:
@@ -23543,10 +23567,11 @@ paths:
         zone scope as adminSessions. A session sign-out by an admin also revokes that phone''s Face ID (revoked_by_movera,
         audited). Pricing › Tips & limits › Face ID sign-in card (country standard only): Face ID sign-in on/off; Ask for
         SMS again after some days (maxAgeDays, empty = no limit); Face ID question screen on/off (askScreen); Ask again after
-        (days) (askAgainDays, 7-180, default 30); Start Face ID automatically (autoScan, default on); Face ID push to existing
-        accounts on/off (invitePush) + Send now. Zone-scoped like the other admin people routes: a driver outside every zone
-        of the admin, or a rider who never rode in the admin''s zones, is 403 forbidden, reason zone_out_of_scope (all-zones
-        admins see everyone). Unknown person: 404 rider_not_found / driver_not_found.'
+        (days) (askAgainDays, 7-180, default 30); Start Face ID automatically (autoScan, default on); Keep Face ID after logging
+        out (keepAfterSignOut, default on; owner 2026-12-03); Face ID push to existing accounts on/off (invitePush) + Send
+        now. Zone-scoped like the other admin people routes: a driver outside every zone of the admin, or a rider who never
+        rode in the admin''s zones, is 403 forbidden, reason zone_out_of_scope (all-zones admins see everyone). Unknown person:
+        404 rider_not_found / driver_not_found.'
       tags:
       - Admin · People
       x-actor:
@@ -30268,7 +30293,7 @@ components:
         biometricSignIn:
           type: object
           description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): CountryRules.biometricSignIn { enabled, maxAgeDays,
-            askScreen, invitePush, askAgainDays, autoScan } on the country standard only (400 biometric_sign_in_country_only
+            askScreen, invitePush, askAgainDays, autoScan, keepAfterSignOut } on the country standard only (400 biometric_sign_in_country_only
             elsewhere). enabled: default true. maxAgeDays: null = no limit (default, owner "no SMS needed again"), else 1-365
             days since the last SMS sign-in on that phone. askScreen: default true; the Face ID choice screen (apps.choice)
             after the first SMS sign-in and once on open (apps.askSignedIn); off: never shown (the settings switch still works).
@@ -30276,7 +30301,18 @@ components:
             default 30, 7-180 (owner 2026-12-02): days after "Ställ in senare" or Tillbaka before the choice screen is shown
             ONCE more (apps.askAgain). autoScan: default true (owner 2026-12-02 "Yes, automatic"): the scan starts by itself
             on the sign-in screen (apps.autoScan); off: only on a tap. The person''s country is his phone number''s country
-            (as SMS sign-in). A switch-off holds at once: enrol, refresh and status read the live setting.'
+            (as SMS sign-in). keepAfterSignOut: default true (owner 2026-12-03 "Keep Face ID after logout"): a plain sign-out
+            keeps the phone''s Face ID (keepAfterSignOut); false: a sign-out revokes it. A switch-off holds at once: enrol,
+            refresh and status read the live setting. v0.18.199 (contract.json#biometricSignIn.keepAfterSignOut): Owner 2026-12-03
+            "Keep Face ID after logout" (tested build 57: Face ID on, "Logga ut", got the SMS screen; like bank apps): CountryRules.biometricSignIn.keepAfterSignOut,
+            default true. On: POST /auth/sign-out by the person himself ends the session but keeps the phone''s biometric
+            device; the app keeps its biometric token and shows the sign-in screen with the Face ID block again (apps.signedOut);
+            POST /auth/biometric/refresh accepts that token (refresh). Audited biometric.signed_out with kept true. false:
+            the v0.18.195 rule (a sign-out revokes the device whose last session it is). Every other revoke in revokedWhen
+            is unchanged. Fable round 1 (P1): publishing the country standard with keepAfterSignOut going from on to off ends,
+            at once, the Face ID of that country''s phones whose last session ended with the person''s own sign-out (revoked_reason
+            keep_after_sign_out_off, audited biometric.keep_turned_off), so turning it on again never brings them back; phones
+            still signed in keep it.'
           properties:
             enabled:
               type: boolean
@@ -30308,6 +30344,10 @@ components:
               type: boolean
               description: Start the system Face ID / BiometricPrompt by itself on the sign-in screen (apps.autoScan; owner
                 2026-12-02 "Yes, automatic").
+              default: true
+            keepAfterSignOut:
+              type: boolean
+              description: 'A plain sign-out keeps the phone''s Face ID (false: a sign-out revokes it, the v0.18.195 rule).'
               default: true
           additionalProperties: false
       x-server-only: true
@@ -48065,13 +48105,13 @@ components:
         and the next biometric token. The account checks of POST /auth/otp/verify run first: a closed account, a blocked or
         suspended rider is refused the same way; a suspended driver signs in and sees his Suspended screen, as with SMS. Refused
         with 401 unauthenticated and a reason: biometric_unknown (no such token), biometric_revoked (revoked, or the session
-        it last opened was ended by a sign-out, an admin, a new phone for a driver, a phone or e-mail change or a reused refresh
-        token; an expired session is fine), biometric_expired (the country''s maxAgeDays since lastSmsAt passed), biometric_disabled
-        (the country has it off), biometric_token_reused (see lostAnswer). On any of these the app deletes its token and asks
-        for SMS. The session it opens is marked as opened by biometrics; the sign-in is audited (biometric.sign_in), as is
-        a reused token (biometric.token_reused). Listed in the refresh routes (no bearer, own rate limit). Every refusal is
-        audited (biometric.sign_in_refused); so are the person''s own switch-off (biometric.turned_off), a sign-out (biometric.signed_out)
-        and a new phone (biometric.new_phone).'
+        it last opened was ended by a sign-out (except the person''s own sign-out while keepAfterSignOut is on, owner 2026-12-03),
+        an admin, a new phone for a driver, a phone or e-mail change or a reused refresh token; an expired session is fine),
+        biometric_expired (the country''s maxAgeDays since lastSmsAt passed), biometric_disabled (the country has it off),
+        biometric_token_reused (see lostAnswer). On any of these the app deletes its token and asks for SMS. The session it
+        opens is marked as opened by biometrics; the sign-in is audited (biometric.sign_in), as is a reused token (biometric.token_reused).
+        Listed in the refresh routes (no bearer, own rate limit). Every refusal is audited (biometric.sign_in_refused); so
+        are the person''s own switch-off (biometric.turned_off), a sign-out (biometric.signed_out) and a new phone (biometric.new_phone).'
       required:
       - deviceId
       - biometricToken
@@ -48163,8 +48203,8 @@ components:
       description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): PUT /auth/biometric/status (bearer, rider or
         driver; owner 2026-12-02): body { deviceId, platform ios | android, capable (biometrics enrolled on the phone), declined
         ("Använd inte Face ID", or "Ställ in senare" / Tillbaka for the second time) }. 200 { enabled, askScreen, askAgainDays,
-        autoScan } (the person''s country setting). The app sends it on every open with a live session and after the choice
-        screen. One row per app, person and deviceId; nothing biometric, no place.'
+        autoScan, keepAfterSignOut } (the person''s country setting). The app sends it on every open with a live session and
+        after the choice screen. One row per app, person and deviceId; nothing biometric, no place.'
       required:
       - deviceId
       - platform
@@ -48192,8 +48232,20 @@ components:
       description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): PUT /auth/biometric/status (bearer, rider or
         driver; owner 2026-12-02): body { deviceId, platform ios | android, capable (biometrics enrolled on the phone), declined
         ("Använd inte Face ID", or "Ställ in senare" / Tillbaka for the second time) }. 200 { enabled, askScreen, askAgainDays,
-        autoScan } (the person''s country setting). The app sends it on every open with a live session and after the choice
-        screen. One row per app, person and deviceId; nothing biometric, no place.'
+        autoScan, keepAfterSignOut } (the person''s country setting). The app sends it on every open with a live session and
+        after the choice screen. One row per app, person and deviceId; nothing biometric, no place. v0.18.199 (contract.json#biometricSignIn.keepAfterSignOut):
+        Owner 2026-12-03 "Keep Face ID after logout": after "Logga ut" with keepAfterSignOut on (the last value from status;
+        default on) the app keeps its biometric token and opens the sign-in screen exactly as on open with Face ID on (apps.open,
+        quickSignIn; mockup plan/screens-2026-12-02/face-id/mockup-faceid-v3.png, driver/rider-01-sign-in-face-id-sv.png):
+        today''s top, "Välkommen tillbaka", the masked number, the black "Logga in med Face ID" and the white "Annan metod"
+        (today''s screen unchanged with the small "Logga in med Face ID" tap at the bottom); the same scanBlur and signingIn
+        ("Loggar in…" + Avbryt). Owner 2026-12-03 "Wait for a tap": right after the person''s own "Logga ut" the scan does
+        NOT start by itself; it waits for a tap on "Logga in med Face ID". After a cold start (the app opened again later)
+        autoScan works as on open. Fable round 1: the app marks its own sign-out before it calls the server, so a background
+        request answered 401 session_ended (or any other reason) during or after that sign-out is never read as "ended by
+        Movera" (apps.endedByMovera) and never deletes the kept token. No new screen. A server refusal deletes the token and
+        shows today''s SMS screen with today''s texts. With keepAfterSignOut off the app deletes the token on sign-out (the
+        v0.18.195 rule). The settings switch off still revokes.'
       required:
       - enabled
       - askScreen
@@ -48214,6 +48266,9 @@ components:
           type: boolean
           description: Start the scan by itself on the sign-in screen; the app keeps the last value for when it is signed
             out.
+        keepAfterSignOut:
+          type: boolean
+          description: Keep the token after "Logga ut" (apps.signedOut); absent from an older server = true.
     AdminBiometricInviteSend:
       type: object
       description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Owner 2026-12-02: ONE push to existing accounts

@@ -1,4 +1,5 @@
 import { sessionsRevoked } from "./sessionCache.js";
+import { revokeKeptBiometricOnChange } from "./biometric.js";
 import { createHash, randomInt, timingSafeEqual } from "node:crypto";
 import { sql } from "kysely";
 import { contract } from "../contract/contract.js";
@@ -263,4 +264,6 @@ async function afterChange(trx: Trx, who: Who, what: "phone" | "email", old: str
   const ended = await trx.updateTable("auth_sessions").set({ revoked_at: now, revoked_reason: "account_changed" }).where("actor", "=", who.actor).where("subject_id", "=", who.subjectId).where("session_id", "!=", who.sessionId).where("revoked_at", "is", null).returning("session_id").execute();
   // S4c fix 3: refused at once on every copy (session check cache).
   await sessionsRevoked(trx, ended.map((r) => r.session_id));
+  // v0.18.199 (contract.json#biometricSignIn.revokedWhen): a phone kept after its sign-out loses Face ID too.
+  await revokeKeptBiometricOnChange(trx, who.actor, who.subjectId, now);
 }
