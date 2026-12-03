@@ -4,7 +4,7 @@ import type { RidersTable } from "./riders.js";
 import type { DriversTable, DriverLocationsTable, VehiclesTable, DriverCancelsTable, DriverPublicProfilesTable, DriverComplimentCountsTable, DriverReviewsTable } from "./drivers.js";
 import type { FleetsTable, FleetJoinAttemptsTable, FleetInvitationsTable } from "./fleets.js";
 import type { DocumentUploadAttemptsTable, DocumentsTable, DocumentFilesTable, DocumentRenewalsTable, LegalTextsTable, LegalAcceptancesTable, DocumentNoticesTable, SignUpRemindersTable, TermsAcceptancesTable } from "./documents.js";
-import type { TelemetryTable, ErrorGroupsTable, ErrorGroupDevicesTable, AppTracesTable, TraceSwitchesTable, TraceSettingsTable } from "./telemetry.js";
+import type { TelemetryTable, ErrorGroupsTable, ErrorGroupDevicesTable, AppTracesTable, TraceSwitchesTable, TraceSettingsTable, SentrySettingsTable, SentryViewsTable } from "./telemetry.js";
 import type { TripsTable, TripEventsTable, TripCallsTable, CompletePreviewsTable, TripLocationsTable, TripGapRoadsTable, TripSharesTable, TripMessagesTable, TripMessageTranslationsTable, RatingsTable, RideChecksTable, RouteQuotesTable, AdminTripNotesTable, BlockedPairsTable, TripStreamPresenceTable } from "./trips.js";
 import type { IdempotencyKeysTable, TimersTable, TestPhonesTable, SignInWaitlistTable, SignInWaitlistAsksTable, OtpSessionsTable, EmailChangesTable, AccountChangeStartsTable, OutboundNoticesTable, AuthSessionsTable, RefreshTokensTable, PushDevicesTable, NotificationsTable, SmsOutboxTable, AuthProviderLinksTable, AuthLinkTokensTable } from "./auth.js";
 import type { AdminsTable, AdminSetupLinksTable, AdminSignInFailuresTable, ConfigDraftsTable, ConfigLiveTable, ConfigHistoryTable, ApprovalsTable, AdminAuditTable, AdminLiveEventsTable, AdminLivePrunedTable, KpiDaysTable, ContentItemsTable } from "./admin.js";
@@ -12,6 +12,7 @@ import type { ZonesTable, SurgeSamplesTable, QuotesTable, SurgeSchedulesTable, S
 import type { SearchesTable, OffersTable, OfferEventsTable, DispatchControlsTable, DispatchEventsTable, DispatchPresetsTable, DriverGroupsTable, RadarZonesTable, RadarZoneRulesTable, RadarZoneSendsTable, AreaEventsTable, ReservationPolicyTable, AirportQueueAreasTable, AirportQueueEntriesTable } from "./dispatch.js";
 import type { AreasTable, AreaSeedRunsTable } from "./areas.js";
 import type { CarCatalogueSeedRunsTable, CarMakesTable, CarModelsTable } from "./carCatalogue.js";
+import type { BiometricDevicesTable, BiometricStatusTable, BiometricTokenHistoryTable } from "./biometric.js";
 import type { BonusCampaignsTable, BonusProgressTable, BonusTripsCountedTable, BonusRiderDaysTable } from "./bonuses.js";
 import type { RiderFeesTable, EarningsEntriesTable, PayoutsTable, WalletEntriesTable, RefundsTable } from "./payments.js";
 import type { SupportTicketsTable, SupportSettingsTable, AdminAlertBookTable, AdminAlertRecordsTable, AdminAlertQuietTable, AdminIncidentSettingsTable, ReviewRulesTable, ReviewPeopleTable, TicketMessagesTable, IncidentsTable, IncidentEventsTable } from "./support.js";
@@ -36,6 +37,9 @@ export interface Database {
   areas: AreasTable;
   area_seed_runs: AreaSeedRunsTable;
   car_makes: CarMakesTable;
+  biometric_devices: BiometricDevicesTable;
+  biometric_status: BiometricStatusTable;
+  biometric_token_history: BiometricTokenHistoryTable;
   car_models: CarModelsTable;
   car_catalogue_seed_runs: CarCatalogueSeedRunsTable;
   trip_events: TripEventsTable;
@@ -78,6 +82,8 @@ export interface Database {
   app_traces: AppTracesTable;
   trace_switches: TraceSwitchesTable;
   trace_settings: TraceSettingsTable;
+  sentry_settings: SentrySettingsTable;
+  sentry_views: SentryViewsTable;
   error_groups: ErrorGroupsTable;
   error_group_devices: ErrorGroupDevicesTable;
   documents: DocumentsTable;

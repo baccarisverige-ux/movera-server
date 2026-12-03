@@ -23635,6 +23635,360 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /telemetry/sentry-switch:
+    get:
+      operationId: getSentrySwitch
+      summary: Is Sentry on for this app
+      description: 'v0.18.196 (contract.json#sentry): An app starts Sentry only when (1) its DSN is non-empty AND (2) the
+        server answered on for that app (GET /telemetry/sentry-switch?app=). Nothing starts from a kept answer: no answer
+        = not started. The app asks again each time it comes back to the front and every minute while running (apps), or when
+        the tab becomes visible and every minute while it is visible (admin panel); an answer off closes Sentry at once. Sentry
+        counts as started only after init succeeded; a failed init is tried again at the next check. Off = Sentry.init is
+        never called and nothing is sent. ALLOWLIST, deny by default (Fable round 4 design change 2026-12-02; see allow):
+        the event is rebuilt in beforeSend from these fields only — exception type + stack frames (file, function, line, column,
+        in_app; no variables or source lines) + mechanism type and handled; the exception message and any message / logentry
+        only when it is exactly one of allow.messages, else "[message removed]"; breadcrumbs as category, type, level and
+        timestamp, with data only for navigation (from / to as route templates) and http (method, status code, URL as a path
+        template with ids replaced); contexts os / browser / runtime name + version, device model + family + simulator + arch,
+        app version + build + in_foreground; tag role; user { id }; release, environment, platform, level, timestamp, sdk,
+        debug_meta. Nothing else (no extra, no other tags or contexts, no request, no fingerprint, no server name). Native
+        crashes and app hangs come from the native SDK on iOS / Android with the user { id } and role from the scope; Sentry''s
+        own server-side data scrubbing and IP scrubbing are on in the three projects (owner 2026-12-02). Tracing is OFF everywhere:
+        no transactions and no spans. Never: name, phone, e-mail, address, coordinates, IP address, search text or URL queries,
+        free text typed by a person, tokens or cookies. The event is rebuilt from an allowlist in beforeSend (see allow),
+        breadcrumbs in beforeBreadcrumb; sendDefaultPii = false (Dart and the native SDKs; admin: dataCollection all off),
+        no screenshot or view hierarchy, no native HTTP breadcrumbs or failed-request events, no Sentry JS SDK on Flutter
+        web. The regex scrubber (scrub, fixtures/sentry_scrub.json) is a second layer on the few allowed strings. fixtures/sentry_adversarial.json
+        proves it through the real SDK hooks in every client and through the server relay. Native crash and hang events from
+        the iOS / Android SDKs do not pass the Dart hooks; Sentry''s server-side data scrubbing and IP scrubbing are on in
+        the three projects.'
+      tags:
+      - Telemetry
+      x-actor:
+      - rider
+      - driver
+      - admin
+      parameters:
+      - name: app
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - rider
+          - driver
+          - admin
+        description: 'Before sign-in the app names itself; signed in, the caller''s own app is used when it is left out; neither
+          = { on: false }.'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SentrySwitch'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      security:
+      - {}
+      - bearerAuth: []
+  /admin/sentry/settings:
+    get:
+      operationId: adminGetSentrySettings
+      summary: 'Sentry: configured + one switch per app'
+      description: 'v0.18.196 (contract.json#sentry): Server table sentry_settings (one row): rider_on, driver_on, admin_on
+        (default false: off until the owner turns each app on) and keep_days (the view log, 1-365, default 90). Admin › Crashes
+        & errors › Sentry: one switch per app, shown to every admin and usable only with settings.publish (audited sentry_settings.update).
+        GET /telemetry/sentry-switch?app=rider|driver|admin -> { on } (no sign-in needed, so a crash before sign-in is caught;
+        signed in without app = the caller''s own app; neither = off); at most 30 calls per address per minute (429 rate_limited).
+        The server reads SENTRY_API_TOKEN and SENTRY_ORG from env (both set by env, no default). Missing either = configured
+        false: the admin Sentry tab says "not configured" and the proxy reads answer 503 unavailable / sentry_not_configured.
+        The server only reads from Sentry (issues per project, issue detail, latest events) at https://de.sentry.io/api/0;
+        it never writes to Sentry. Every text it relays (title, culprit, message, frames, breadcrumbs, release, OS, device)
+        goes through the same scrub rules first. Project per app: rider -> movera-rider, driver -> movera-driver, admin ->
+        movera-admin.'
+      tags:
+      - Admin · System
+      x-actor:
+      - admin
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSentrySettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: adminPutSentrySettings
+      summary: Turn Sentry on or off per app
+      description: 'v0.18.196 (contract.json#sentry): Server table sentry_settings (one row): rider_on, driver_on, admin_on
+        (default false: off until the owner turns each app on) and keep_days (the view log, 1-365, default 90). Admin › Crashes
+        & errors › Sentry: one switch per app, shown to every admin and usable only with settings.publish (audited sentry_settings.update).
+        GET /telemetry/sentry-switch?app=rider|driver|admin -> { on } (no sign-in needed, so a crash before sign-in is caught;
+        signed in without app = the caller''s own app; neither = off); at most 30 calls per address per minute (429 rate_limited).'
+      tags:
+      - Admin · System
+      x-actor:
+      - admin
+      x-permission: settings.publish
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminSentrySettingsCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSentrySettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/sentry/{app}/issues:
+    get:
+      operationId: adminListSentryIssues
+      summary: Sentry issues of one app, last seen first
+      description: 'v0.18.196 (contract.json#sentry): Admin › Crashes & errors › Sentry (one tab per app: Rider app | Driver
+        app | Admin panel), read through the server only (the panel never calls Sentry). List: title, culprit, level, count
+        (events), users, first seen, last seen, status. Detail: the issue, its latest events (release, platform, OS, device,
+        time, top frames, breadcrumbs) and the person. The server reads SENTRY_API_TOKEN and SENTRY_ORG from env (both set
+        by env, no default). Missing either = configured false: the admin Sentry tab says "not configured" and the proxy reads
+        answer 503 unavailable / sentry_not_configured. The server only reads from Sentry (issues per project, issue detail,
+        latest events) at https://de.sentry.io/api/0; it never writes to Sentry. Every text it relays (title, culprit, message,
+        frames, breadcrumbs, release, OS, device) goes through the same scrub rules first. Project per app: rider -> movera-rider,
+        driver -> movera-driver, admin -> movera-admin.'
+      tags:
+      - Admin · System
+      x-actor:
+      - admin
+      parameters:
+      - name: app
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - rider
+          - driver
+          - admin
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 200
+      - name: view
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - open
+          description: open = an admin opened the list (logged in sentry_views); the automatic refresh sends none.
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSentryIssuePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/sentry/views:
+    get:
+      operationId: adminListSentryViews
+      summary: Sentry view log, newest first
+      description: 'v0.18.196 (contract.json#sentry): The Sentry user id is mapped to our person with its role tag (rider
+        -> riders, driver -> drivers, admin -> admins). Every admin sees "Rider #1234" (the role and the last 4 characters
+        of the id). Only the roles super (owner) and support also see the first name and the phone, and support only for a
+        rider or driver in their zones (all zones = everyone); an admin person shows the first name to super only. Every issue-list
+        open by an admin (GET /admin/sentry/{app}/issues?view=open; the panel''s automatic refresh sends no view and is not
+        logged) and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people,
+        revealed true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin
+        › Crashes & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.'
+      tags:
+      - Admin · System
+      x-actor:
+      - admin
+      x-permission: audit.read
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 200
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSentryViewPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/sentry/{app}/issues/{issueId}:
+    get:
+      operationId: adminGetSentryIssue
+      summary: One Sentry issue with its latest events and the person
+      description: 'v0.18.196 (contract.json#sentry): Admin › Crashes & errors › Sentry (one tab per app: Rider app | Driver
+        app | Admin panel), read through the server only (the panel never calls Sentry). List: title, culprit, level, count
+        (events), users, first seen, last seen, status. Detail: the issue, its latest events (release, platform, OS, device,
+        time, top frames, breadcrumbs) and the person. The Sentry user id is mapped to our person with its role tag (rider
+        -> riders, driver -> drivers, admin -> admins). Every admin sees "Rider #1234" (the role and the last 4 characters
+        of the id). Only the roles super (owner) and support also see the first name and the phone, and support only for a
+        rider or driver in their zones (all zones = everyone); an admin person shows the first name to super only. Every issue-list
+        open by an admin (GET /admin/sentry/{app}/issues?view=open; the panel''s automatic refresh sends no view and is not
+        logged) and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people,
+        revealed true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin
+        › Crashes & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.'
+      tags:
+      - Admin · System
+      x-actor:
+      - admin
+      parameters:
+      - name: app
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - rider
+          - driver
+          - admin
+      - name: issueId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9]{1,20}$
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSentryIssueDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -47993,3 +48347,303 @@ components:
           items:
             $ref: '#/components/schemas/AdminBiometricDevice'
           maxItems: 20
+    SentrySwitch:
+      type: object
+      description: 'v0.18.196 (contract.json#sentry): An app starts Sentry only when (1) its DSN is non-empty AND (2) the
+        server answered on for that app (GET /telemetry/sentry-switch?app=). Nothing starts from a kept answer: no answer
+        = not started. The app asks again each time it comes back to the front and every minute while running (apps), or when
+        the tab becomes visible and every minute while it is visible (admin panel); an answer off closes Sentry at once. Sentry
+        counts as started only after init succeeded; a failed init is tried again at the next check. Off = Sentry.init is
+        never called and nothing is sent. Server table sentry_settings (one row): rider_on, driver_on, admin_on (default false:
+        off until the owner turns each app on) and keep_days (the view log, 1-365, default 90). Admin › Crashes & errors ›
+        Sentry: one switch per app, shown to every admin and usable only with settings.publish (audited sentry_settings.update).
+        GET /telemetry/sentry-switch?app=rider|driver|admin -> { on } (no sign-in needed, so a crash before sign-in is caught;
+        signed in without app = the caller''s own app; neither = off); at most 30 calls per address per minute (429 rate_limited).'
+      required:
+      - 'on'
+      properties:
+        'on':
+          type: boolean
+          description: Start Sentry (only when the app's DSN is also set).
+      additionalProperties: false
+    AdminSentrySettings:
+      type: object
+      description: 'v0.18.196 (contract.json#sentry): Server table sentry_settings (one row): rider_on, driver_on, admin_on
+        (default false: off until the owner turns each app on) and keep_days (the view log, 1-365, default 90). Admin › Crashes
+        & errors › Sentry: one switch per app, shown to every admin and usable only with settings.publish (audited sentry_settings.update).
+        GET /telemetry/sentry-switch?app=rider|driver|admin -> { on } (no sign-in needed, so a crash before sign-in is caught;
+        signed in without app = the caller''s own app; neither = off); at most 30 calls per address per minute (429 rate_limited).
+        The server reads SENTRY_API_TOKEN and SENTRY_ORG from env (both set by env, no default). Missing either = configured
+        false: the admin Sentry tab says "not configured" and the proxy reads answer 503 unavailable / sentry_not_configured.
+        The server only reads from Sentry (issues per project, issue detail, latest events) at https://de.sentry.io/api/0;
+        it never writes to Sentry. Every text it relays (title, culprit, message, frames, breadcrumbs, release, OS, device)
+        goes through the same scrub rules first. Project per app: rider -> movera-rider, driver -> movera-driver, admin ->
+        movera-admin.'
+      required:
+      - configured
+      - apps
+      - keepDays
+      properties:
+        configured:
+          type: boolean
+          description: SENTRY_API_TOKEN and SENTRY_ORG are set on the server.
+        apps:
+          type: object
+          description: One switch per app (default off until the owner turns it on).
+          properties:
+            rider:
+              type: boolean
+            driver:
+              type: boolean
+            admin:
+              type: boolean
+          additionalProperties: false
+        keepDays:
+          type: integer
+          minimum: 1
+          maximum: 365
+          description: How long the view log is kept (default 90).
+      additionalProperties: false
+    AdminSentrySettingsCommand:
+      type: object
+      description: 'v0.18.196 (contract.json#sentry): Server table sentry_settings (one row): rider_on, driver_on, admin_on
+        (default false: off until the owner turns each app on) and keep_days (the view log, 1-365, default 90). Admin › Crashes
+        & errors › Sentry: one switch per app, shown to every admin and usable only with settings.publish (audited sentry_settings.update).
+        GET /telemetry/sentry-switch?app=rider|driver|admin -> { on } (no sign-in needed, so a crash before sign-in is caught;
+        signed in without app = the caller''s own app; neither = off); at most 30 calls per address per minute (429 rate_limited).'
+      properties:
+        apps:
+          type: object
+          description: One switch per app (default off until the owner turns it on).
+          properties:
+            rider:
+              type: boolean
+            driver:
+              type: boolean
+            admin:
+              type: boolean
+          additionalProperties: false
+        keepDays:
+          type: integer
+          minimum: 1
+          maximum: 365
+      additionalProperties: false
+    AdminSentryIssue:
+      type: object
+      description: 'v0.18.196 (contract.json#sentry): Admin › Crashes & errors › Sentry (one tab per app: Rider app | Driver
+        app | Admin panel), read through the server only (the panel never calls Sentry). List: title, culprit, level, count
+        (events), users, first seen, last seen, status. Detail: the issue, its latest events (release, platform, OS, device,
+        time, top frames, breadcrumbs) and the person.'
+      required:
+      - issueId
+      - title
+      - count
+      - userCount
+      - lastSeen
+      properties:
+        issueId:
+          type: string
+        shortId:
+          type: string
+        title:
+          type: string
+        culprit:
+          type: string
+        level:
+          type: string
+        status:
+          type: string
+        count:
+          type: integer
+          minimum: 0
+        userCount:
+          type: integer
+          minimum: 0
+        firstSeen:
+          $ref: '#/components/schemas/Timestamp'
+        lastSeen:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    AdminSentryIssuePage:
+      type: object
+      description: 'v0.18.196 (contract.json#sentry): Admin › Crashes & errors › Sentry (one tab per app: Rider app | Driver
+        app | Admin panel), read through the server only (the panel never calls Sentry). List: title, culprit, level, count
+        (events), users, first seen, last seen, status. Detail: the issue, its latest events (release, platform, OS, device,
+        time, top frames, breadcrumbs) and the person.'
+      required:
+      - items
+      - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminSentryIssue'
+        nextCursor:
+          oneOf:
+          - type: string
+          - type: 'null'
+      additionalProperties: false
+    AdminSentryPerson:
+      type: object
+      description: 'v0.18.196 (contract.json#sentry): The Sentry user id is mapped to our person with its role tag (rider
+        -> riders, driver -> drivers, admin -> admins). Every admin sees "Rider #1234" (the role and the last 4 characters
+        of the id). Only the roles super (owner) and support also see the first name and the phone, and support only for a
+        rider or driver in their zones (all zones = everyone); an admin person shows the first name to super only. Every issue-list
+        open by an admin (GET /admin/sentry/{app}/issues?view=open; the panel''s automatic refresh sends no view and is not
+        logged) and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people,
+        revealed true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin
+        › Crashes & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.'
+      required:
+      - role
+      - subjectId
+      - label
+      properties:
+        role:
+          type: string
+          enum:
+          - rider
+          - driver
+          - admin
+        subjectId:
+          type: string
+        label:
+          type: string
+          description: 'e.g. Rider #1234 (every admin).'
+        firstName:
+          type: string
+          description: Only for the roles super and support.
+        phone:
+          type: string
+          description: Only for the roles super and support.
+      additionalProperties: false
+    AdminSentryEvent:
+      type: object
+      description: 'v0.18.196 (contract.json#sentry): Admin › Crashes & errors › Sentry (one tab per app: Rider app | Driver
+        app | Admin panel), read through the server only (the panel never calls Sentry). List: title, culprit, level, count
+        (events), users, first seen, last seen, status. Detail: the issue, its latest events (release, platform, OS, device,
+        time, top frames, breadcrumbs) and the person. The Sentry user id is mapped to our person with its role tag (rider
+        -> riders, driver -> drivers, admin -> admins). Every admin sees "Rider #1234" (the role and the last 4 characters
+        of the id). Only the roles super (owner) and support also see the first name and the phone, and support only for a
+        rider or driver in their zones (all zones = everyone); an admin person shows the first name to super only. Every issue-list
+        open by an admin (GET /admin/sentry/{app}/issues?view=open; the panel''s automatic refresh sends no view and is not
+        logged) and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people,
+        revealed true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin
+        › Crashes & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.'
+      required:
+      - eventId
+      - at
+      properties:
+        eventId:
+          type: string
+        at:
+          $ref: '#/components/schemas/Timestamp'
+        message:
+          type: string
+        release:
+          type: string
+        platform:
+          type: string
+        os:
+          type: string
+        device:
+          type: string
+        frames:
+          type: array
+          items:
+            type: string
+          maxItems: 20
+        breadcrumbs:
+          type: array
+          items:
+            type: string
+          maxItems: 30
+        person:
+          $ref: '#/components/schemas/AdminSentryPerson'
+      additionalProperties: false
+    AdminSentryIssueDetail:
+      type: object
+      description: 'v0.18.196 (contract.json#sentry): Admin › Crashes & errors › Sentry (one tab per app: Rider app | Driver
+        app | Admin panel), read through the server only (the panel never calls Sentry). List: title, culprit, level, count
+        (events), users, first seen, last seen, status. Detail: the issue, its latest events (release, platform, OS, device,
+        time, top frames, breadcrumbs) and the person.'
+      required:
+      - issue
+      - events
+      properties:
+        issue:
+          $ref: '#/components/schemas/AdminSentryIssue'
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminSentryEvent'
+          maxItems: 10
+      additionalProperties: false
+    AdminSentryView:
+      type: object
+      description: 'v0.18.196 (contract.json#sentry): The Sentry user id is mapped to our person with its role tag (rider
+        -> riders, driver -> drivers, admin -> admins). Every admin sees "Rider #1234" (the role and the last 4 characters
+        of the id). Only the roles super (owner) and support also see the first name and the phone, and support only for a
+        rider or driver in their zones (all zones = everyone); an admin person shows the first name to super only. Every issue-list
+        open by an admin (GET /admin/sentry/{app}/issues?view=open; the panel''s automatic refresh sends no view and is not
+        logged) and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people,
+        revealed true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin
+        › Crashes & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.'
+      required:
+      - viewId
+      - adminId
+      - adminRole
+      - app
+      - issueId
+      - persons
+      - revealed
+      - viewedAt
+      properties:
+        viewId:
+          $ref: '#/components/schemas/Id'
+        adminId:
+          type: string
+        adminRole:
+          type: string
+        app:
+          type: string
+          enum:
+          - rider
+          - driver
+          - admin
+        issueId:
+          type: string
+          description: An issue id, or list for an issue-list read.
+        persons:
+          type: array
+          items:
+            type: string
+            description: role:subjectId
+        revealed:
+          type: boolean
+          description: The first name and phone were shown.
+        viewedAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    AdminSentryViewPage:
+      type: object
+      description: 'v0.18.196 (contract.json#sentry): The Sentry user id is mapped to our person with its role tag (rider
+        -> riders, driver -> drivers, admin -> admins). Every admin sees "Rider #1234" (the role and the last 4 characters
+        of the id). Only the roles super (owner) and support also see the first name and the phone, and support only for a
+        rider or driver in their zones (all zones = everyone); an admin person shows the first name to super only. Every issue-list
+        open by an admin (GET /admin/sentry/{app}/issues?view=open; the panel''s automatic refresh sends no view and is not
+        logged) and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people,
+        revealed true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin
+        › Crashes & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.'
+      required:
+      - items
+      - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminSentryView'
+        nextCursor:
+          oneOf:
+          - type: string
+          - type: 'null'
+      additionalProperties: false

@@ -53,6 +53,7 @@ import { scrubLogError } from "./telemetry/scrub.js";
 import { loadSnapshot, registerServerTiming } from "./telemetry/load.js";
 import { TELEMETRY, telemetryRoutes } from "./telemetry/routes.js";
 import { traceRoutes } from "./telemetry/traces.js";
+import { sentryRoutes } from "./telemetry/sentry.js";
 import { notificationRoutes } from "./notifications/routes.js";
 import type { SmsProvider } from "./sms/sms.js";
 import { emailSenderFrom, type EmailSender } from "./email/resend.js";
@@ -82,7 +83,7 @@ const REQUEST_ID = /^[\x21-\x7e]{1,128}$/;
 /** B1.27: what a log line and a stored server error say for a request that matched no route (its path is never written). */
 const NO_ROUTE = "(no route)";
 
-export type BuildOptions = { env: Env; logger?: boolean | { stream: NodeJS.WritableStream }; db?: Db; clock?: () => Date; router?: Router; traffic?: Router | null; places?: Places; hub?: NotificationHub; sms?: SmsProvider; providers?: Partial<Record<Provider, ProviderVerifier>>; push?: PushServices; translator?: Translator; email?: EmailSender; signInSms?: CodeSmsSender; healthDb?: Db; shed?: ShedOptions; stripe?: StripeApi | null };
+export type BuildOptions = { env: Env; logger?: boolean | { stream: NodeJS.WritableStream }; db?: Db; clock?: () => Date; router?: Router; traffic?: Router | null; places?: Places; hub?: NotificationHub; sms?: SmsProvider; providers?: Partial<Record<Provider, ProviderVerifier>>; push?: PushServices; translator?: Translator; email?: EmailSender; signInSms?: CodeSmsSender; sentryFetch?: typeof fetch; healthDb?: Db; shed?: ShedOptions; stripe?: StripeApi | null };
 
 const READY_TIMEOUT_MS = 2000;
 const HEALTH_DB_TIMEOUT_MS = 1000;
@@ -124,7 +125,7 @@ async function timerBacklog(db: Db): Promise<Record<string, { parked: number; ov
 }
 const CORS_HEADERS = "Authorization, Content-Type, Idempotency-Key, X-Api-Version, X-Contract-Version, X-Request-Id, X-App-Version, X-App-Platform, Last-Event-ID, Accept, Accept-Language";
 
-export async function buildApp({ env, logger = true, db, clock, router, traffic, places, hub, sms, providers, push, translator, email, signInSms, healthDb, shed, stripe }: BuildOptions): Promise<FastifyInstance> {
+export async function buildApp({ env, logger = true, db, clock, router, traffic, places, hub, sms, providers, push, translator, email, signInSms, sentryFetch, healthDb, shed, stripe }: BuildOptions): Promise<FastifyInstance> {
   // G34 P2: the health checks ask the database on their own small pool (main.ts, db.ts createHealthPool) when given, so a
   // full app pool is never reported as "database not reachable"; without one (tests, tools) they use the app's.
   const probeDb = healthDb ?? db;
@@ -351,6 +352,8 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     await notificationRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     // v0.18.193 (contract.json#diagnosticTrace): the apps' bug-log traces, the trace switch and the admin Bug traces.
     await traceRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
+    // v0.18.196 (contract.json#sentry): the apps' Sentry switch and Admin › Crashes & errors › Sentry (read through the server).
+    await sentryRoutes(app, { db, jwtSecret, token: env.SENTRY_API_TOKEN, ...(env.SENTRY_ORG ? { org: env.SENTRY_ORG } : {}), ...(sentryFetch ? { fetch: sentryFetch } : {}), ...(clock ? { clock } : {}) });
     await telemetryRoutes(app, { db, jwtSecret, perAddressPerMinute: shareOf(env.TELEMETRY_PER_ADDRESS_PER_MINUTE ?? TELEMETRY.perAddressPerMinute, env.WEB_COPIES), anonRowsPerMinute: env.TELEMETRY_ANON_ROWS_PER_MINUTE ?? TELEMETRY.anonRowsPerMinute, anonBytesPerMinute: env.TELEMETRY_ANON_BYTES_PER_MINUTE ?? TELEMETRY.anonBytesPerMinute, ...(clock ? { clock } : {}) });
     // SMS: none until the owner picks a provider; messages are kept in sms_outbox as skipped.
     const invites = { sms: { provider: sms, warn: (data: Record<string, unknown>, message: string) => app.log.warn(data, message) }, appLink: env.DRIVER_APP_LINK };

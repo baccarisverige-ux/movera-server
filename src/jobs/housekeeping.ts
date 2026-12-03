@@ -1,3 +1,5 @@
+import { purgeOldSentryViews } from "../telemetry/sentry.js";
+import { purgeBiometricTokenHistory } from "../auth/biometric.js";
 import type { Executor } from "../db/db.js";
 import { sweepIdempotencyKeys } from "../http/idempotency.js";
 import { bookSilenceChecks } from "../trips/ride.js";
@@ -34,10 +36,14 @@ export const CLEANUP_TELEMETRY = "cleanup_telemetry";
 export const CLEANUP_ERROR_GROUPS = "cleanup_error_groups";
 /** v0.18.193 (contract.json#diagnosticTrace.server): app traces after trace_settings.keepDays (at most 30) and ended trace switches. */
 export const CLEANUP_APP_TRACES = "cleanup_app_traces";
+/** v0.18.196 (contract.json#sentry.person): the Sentry view log after sentry_settings.keep_days (default 90). */
+export const CLEANUP_SENTRY_VIEWS = "cleanup_sentry_views";
 export const CLEANUP_OFFER_PUSHES = "cleanup_offer_pushes";
 export const CLEANUP_ADMIN_EVENTS = "cleanup_admin_events";
 export const CLEANUP_QUOTES = "cleanup_quotes";
 export const CLEANUP_TRIP_SHARES = "cleanup_trip_shares";
+// Fable round 2: superseded Face ID token hashes after contract.json#biometricSignIn.historyDays.
+export const CLEANUP_BIOMETRIC_TOKEN_HISTORY = "cleanup_biometric_token_history";
 export const BOOK_SILENCE_CHECKS = "book_silence_checks";
 export const DOCUMENT_EXPIRY = "document_expiry";
 export const SIGN_UP_REMINDERS = "sign_up_reminders";
@@ -73,6 +79,7 @@ const CLEANUPS: Record<string, Cleanup> = {
   // contract v0.16.0: an error group not seen for 30 days goes too (its devices with it).
   [CLEANUP_ERROR_GROUPS]: (ex, now, limit) => purgeOldErrorGroups(ex, ago(now, 30 * DAY_MS), limit),
   [CLEANUP_APP_TRACES]: purgeOldTraces,
+  [CLEANUP_SENTRY_VIEWS]: purgeOldSentryViews,
   // v0.18.6 (checker LOW 10): new-offer push rows (never bell notices) a day after their offer ran out.
   [CLEANUP_OFFER_PUSHES]: (ex, now, limit) => purgeOfferPushes(ex, now, limit),
   // v0.18.22: admin live events after contract.json#adminLiveEvents.retentionHours (an older cursor gets resync).
@@ -86,6 +93,7 @@ const CLEANUPS: Record<string, Cleanup> = {
   },
   // v0.18.116 §94 (owner S10 Q7): share-my-trip rows 30 days after they were made (contract.json#shareTrip.retentionDays).
   [CLEANUP_TRIP_SHARES]: purgeOldShares,
+  [CLEANUP_BIOMETRIC_TOKEN_HISTORY]: purgeBiometricTokenHistory,
 };
 
 /** The hourly jobs that delete nothing (they book timers, send notices or lift pauses), each on its own timer too. */
