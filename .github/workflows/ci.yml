@@ -8,10 +8,10 @@ on:
       - '**.md'
       - 'docs/**'
   # Owner 2026-11-06: a push to main runs a quick check only (contract,
-  # typecheck, lint, build); the full test suite runs on PRs (not drafts) and
-  # every 12 hours on main (skipped when main has no new commit in 13 hours).
-  # Step 48 (2026-11-09): a manual run is allowed on main only; there is no
-  # manual full run on a draft branch (run the suite locally, then mark Ready once).
+  # typecheck, lint, build); the full test suite runs on every PR (drafts too,
+  # CI all-tests job 2026-12-02) and every 12 hours on main (skipped when main
+  # has no new commit in 13 hours). A manual run (workflow_dispatch) is allowed
+  # on any branch (CI all-tests job 2026-12-02; was main only, step 48).
   schedule:
     - cron: '41 3,15 * * *'
   workflow_dispatch:
@@ -28,7 +28,7 @@ concurrency:
 jobs:
   # CI all-tests job (2026-12-02, coordinator): test jobs run on draft PRs too
   # (all PRs stay draft until review); only release/signing/deploy jobs skip drafts.
-  # CI cost cut (owner 2026-11-06): docs-only pull requests and drafts skip the
+  # CI cost cut (owner 2026-11-06): docs-only pull requests skip the
   # heavy jobs. paths-ignore is not used on pull_request here because the
   # required checks would then never report and the PR would wait forever; a
   # skipped job reports as passed, so branch protection still works.
@@ -66,10 +66,9 @@ jobs:
 
   checks:
     needs: [changes]
-    # Not on drafts; a manual run (workflow_dispatch) only on main (step 48).
+    # Drafts too; a manual run (workflow_dispatch) on any branch (2026-12-02).
     if: >-
       needs.changes.outputs.code == 'true'
-      && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     # 2026-11-12: the suite (2,000+ tests with coverage) takes ~18 min on a runner and the build
     # follows; 20 min cut PR #208 off at 20:13 after every test passed. A ceiling, not a cost.
@@ -139,7 +138,6 @@ jobs:
     needs: [changes]
     if: >-
       needs.changes.outputs.code == 'true'
-      && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
       && github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
