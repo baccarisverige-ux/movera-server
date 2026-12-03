@@ -113,7 +113,17 @@ function priceFor(pricing: PricingDocument, trip: TripRow, categoryId: string, s
 }
 
 /** The nearest free online driver approved for the category, by the dispatch eta formula; null when none. */
-async function etaMinutesFor(ex: Executor, trip: TripRow, categoryId: string, now: Date): Promise<number | null> {
+async function etaMinutesFor(ex: Executor, trip: Pick<TripRow, "pickup" | "zone_id">, categoryId: string, now: Date): Promise<number | null> {
+  const seconds = await pickupEtaSecondsFor(ex, trip, categoryId, now);
+  return seconds === null ? null : Math.max(1, Math.floor(seconds / 60 + 0.5));
+}
+
+/**
+ * route-eta-2026-12-01 (owner: "N min" before booking from the nearest available driver, never a constant): seconds for
+ * the nearest free online driver approved for the category to reach the pickup (the dispatch road estimate: km x road
+ * factor at the pickup speed; no Google call per candidate, the daily budget is kept for road lines); null when none.
+ */
+export async function pickupEtaSecondsFor(ex: Executor, trip: Pick<TripRow, "pickup" | "zone_id">, categoryId: string, now: Date): Promise<number | null> {
   const pickup = trip.pickup as { lat: number; lng: number };
   const rows = await ex
     .selectFrom("drivers")
@@ -134,7 +144,7 @@ async function etaMinutesFor(ex: Executor, trip: TripRow, categoryId: string, no
     const km = dispatchKm({ lat: r.lat, lng: r.lng }, pickup);
     if (best === null || km < best) best = km;
   }
-  return best === null ? null : Math.max(1, Math.floor((best / SCORE.pickupKmh) * 60 + 0.5));
+  return best === null ? null : Math.max(60, Math.round((best / SCORE.pickupKmh) * 3600));
 }
 
 /** The target of the ladder for this trip: a category id with its price, "raise", or null (no offer). */

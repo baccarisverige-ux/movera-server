@@ -1,4 +1,5 @@
 import { contract } from "../contract/contract.js";
+import { decodePolyline } from "../maps/polyline.js";
 import type { Executor } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
 import { haversineKm, type LatLng, type Router } from "../maps/routing.js";
@@ -76,8 +77,15 @@ export async function tripPath(ex: Executor, router: Router, tripId: string, who
       };
     }
   }
+  // route-eta-2026-12-01: the planned line is the trip's stored Google route (its quote) when it has one, never a
+  // straight join; else the router as before (the apps never draw a line of 2 points or fewer).
+  if (trip.route_polyline) {
+    const stored = decodePolyline(trip.route_polyline);
+    if (stored.length > 2) return { ...base, source: "planned" as const, points: thin(stored.map(point)) };
+  }
   const waypoints = [pickup, ...stops, dropoff];
   const leg = await router.route(waypoints);
-  const line = leg.points !== undefined && leg.points.length >= 2 ? leg.points : waypoints;
-  return { ...base, source: "planned" as const, points: thin(line.map(point)) };
+  // route-eta-2026-12-01 (review, neverStraight): no road geometry = no line (source estimate), never the stops joined.
+  if (leg.source === "estimate" || leg.points === undefined || leg.points.length <= 2) return { ...base, source: "estimate" as const, points: [] };
+  return { ...base, source: "planned" as const, points: thin(leg.points.map(point)) };
 }

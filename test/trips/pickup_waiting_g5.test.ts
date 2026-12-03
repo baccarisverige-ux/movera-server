@@ -452,7 +452,7 @@ describe("Q4 / status item 2: one road-route ETA every 30 s for both apps (contr
     const first = (await events(tripId)).filter((e) => e["kind"] === "location" && e["eta"]);
     expect(first).toHaveLength(1);
     // The test router answers 8 km / 18 min for every route.
-    expect(first[0]!["eta"]).toEqual({ etaSeconds: 1080, distanceMeters: 8000, target: "pickup", at: clock.now.toISOString(), source: "osrm" });
+    expect(first[0]!["eta"]).toEqual({ etaSeconds: 1080, distanceMeters: 8000, target: "pickup", at: clock.now.toISOString(), source: "osrm", legVersion: 0 /* route-eta-2026-12-01: every location event carries the leg version */ });
     expect(first[0]!["etaSeconds"]).toBe(1080);
     const riderSees = await riderView(tripId);
     const driverSees = await driverView(tripId);

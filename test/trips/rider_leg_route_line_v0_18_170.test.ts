@@ -93,7 +93,9 @@ describe("TripProjection.legRoute (v0.18.170)", () => {
     expect(tripProjection(row, "rider")).not.toHaveProperty("legRoute");
     expect(tripProjection(row, "rider", { routeLine: true })).toMatchObject({ legRoute: { target: "pickup", polyline: PICKUP_LINE } });
     const admin = await adminSession(app, database.db, "super", { now: clock.now });
-    expect((await call(app, "GET", `/admin/trips/${tripId}`, admin.headers)).json()).not.toHaveProperty("legRoute");
+    // route-eta-2026-12-01 (owner 2026-12-01 "the ADMIN panel too"): the admin's own trip read now carries the leg's
+    // road line (was: never to the admin, 0.18.170); the projection, events and lists still never do.
+    expect((await call(app, "GET", `/admin/trips/${tripId}`, admin.headers)).json()).toMatchObject({ legRoute: { target: "pickup", polyline: PICKUP_LINE } });
     const events = (await call(app, "GET", `/trips/${tripId}/events?after=0`, rider)).json().items as Array<{ projection: Record<string, unknown> }>;
     for (const e of events) expect(e.projection).not.toHaveProperty("legRoute");
     const list = (await call(app, "GET", "/rider/trips", rider)).json().items as Array<Record<string, unknown>>;

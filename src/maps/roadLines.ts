@@ -4,11 +4,11 @@ import { STALE_AFTER_SECONDS } from "../drivers/service.js";
 import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { etaTarget } from "../trips/eta.js";
 import { NOT_HELD } from "../reservations/view.js";
-import { asRoute, claimRouteCall, releaseRouteCall, storeCountedRoute, tooSoon, zoneCountry, type EtaRoute } from "../trips/etaRoute.js";
+import { asRoute, claimRouteCall, routeCallLimit, releaseRouteCall, storeCountedRoute, tooSoon, zoneCountry, type EtaRoute } from "../trips/etaRoute.js";
 import { nextStopIndex, visitsOf } from "../trips/ride/stopClock.js";
 import { googleBudgetOpen, type GoogleCallBudget } from "./googleBudget.js";
 import { liveTrafficSettings } from "./liveTraffic.js";
-import { cutFrom, decodePolyline } from "./polyline.js";
+import { alongRoute, cutFrom, decodePolyline } from "./polyline.js";
 import { EstimateRouter, haversineKm, type LatLng, type Router } from "./routing.js";
 
 /**
@@ -25,6 +25,10 @@ import { EstimateRouter, haversineKm, type LatLng, type Router } from "./routing
 export const OFF_ROUTE_METERS = 50;
 export const TRUST_METERS = 150;
 export const CACHE_TTL_MS = 120_000;
+/** route-eta-2026-12-01 (review): the most legs one cache keeps. */
+export const MAX_CACHE_ENTRIES = 2000;
+/** route-eta-2026-12-01 (review): the asked destination must be the active leg's target within this. */
+export const LEG_MATCH_METERS = 150;
 
 export type RoadLine = { source: "google" | "stored" | "estimate"; points: LatLng[]; distanceMeters: number; durationSeconds: number };
 
@@ -47,14 +51,24 @@ export class RoadLineCache {
     return hit.line;
   }
   put(key: string, line: RoadLine, now: number): void {
-    if (this.entries.size > 2000) for (const [k, v] of this.entries) if (now - v.at > this.ttlMs) this.entries.delete(k);
+    if (this.entries.size > MAX_CACHE_ENTRIES) for (const [k, v] of this.entries) if (now - v.at > this.ttlMs) this.entries.delete(k);
+    this.entries.delete(key);
     this.entries.set(key, { at: now, line });
+    // route-eta-2026-12-01 (review): a hard cap; the oldest entries go first (Map keeps insertion order).
+    while (this.entries.size > MAX_CACHE_ENTRIES) this.entries.delete(this.entries.keys().next().value!);
+  }
+  get size(): number {
+    return this.entries.size;
   }
 }
 
+/**
+ * route-eta-2026-12-01 (contract.json#routeEtaEverywhere.neverStraight): no road line = NO geometry (source estimate);
+ * the distance and time of the estimate are still answered. A straight join is never sent as a route.
+ */
 const straight = async (points: LatLng[]): Promise<RoadLine> => {
   const leg = await new EstimateRouter().route(points);
-  return { source: "estimate", points, distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds };
+  return { source: "estimate", points: [], distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds };
 };
 
 /** Review #345 M1: never a ride queued behind the current one, nor a booked ride held for later (NOT_HELD). */
@@ -92,6 +106,44 @@ export async function driverRoadLine(db: Db, driverId: string, asked: LatLng[], 
   const active = await ownActiveLeg(db, driverId);
   if (active === null) return straight(asked);
   const { trip, target } = active;
+  // route-eta-2026-12-01 (review): the active leg only when the asked destination IS that leg's target; any other asked
+  // route (destination mode, a preview) gets no Google call and no geometry.
+  const legTarget = (target === "pickup" ? trip.pickup : trip.dropoff) as LatLng;
+  const askedEnd = asked[asked.length - 1]!;
+  // Review round 2 (multi-stop): on the way to the drop-off the driver app asks car -> NEXT STOP; a stop still ahead
+  // matches too, and the answer is the leg's road line cut at that stop.
+  const stopsAhead = (() => {
+    if (target !== "dropoff") return [] as LatLng[];
+    const all = (Array.isArray(trip.stops) ? (trip.stops as LatLng[]) : []).map((p) => ({ lat: p.lat, lng: p.lng }));
+    const next = nextStopIndex(all.length, visitsOf({ stop_visits: trip.stop_visits }));
+    return next === null ? [] : all.slice(next);
+  })();
+  const stopEnd = stopsAhead.find((s) => haversineKm(askedEnd, s) * 1000 <= LEG_MATCH_METERS) ?? null;
+  if (stopEnd === null && haversineKm(askedEnd, { lat: legTarget.lat, lng: legTarget.lng }) * 1000 > LEG_MATCH_METERS) return straight(asked);
+  const line = await legRoadLine(db, driverId, trip, target, asked, now, traffic, cache, log);
+  return stopEnd === null ? line : untilStop(line, stopEnd);
+}
+
+/** Review round 2: [line] up to the point nearest [stop] (distance and time in proportion); no geometry stays none. */
+export function untilStop(line: RoadLine, stop: LatLng): RoadLine {
+  if (line.points.length < 2) return line;
+  const full = alongRoute(line.points, line.points[0]!).remainingMeters;
+  const fromStop = alongRoute(line.points, stop).remainingMeters;
+  let best = 0;
+  let bestD = Infinity;
+  line.points.forEach((p, i) => {
+    const d = haversineKm(p, stop);
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  });
+  const points = [...line.points.slice(0, best + 1), stop];
+  const share = full > 0 ? Math.max(0, Math.min(1, (full - fromStop) / full)) : 1;
+  return { source: line.source, points: points.length > 2 ? points : [], distanceMeters: Math.round(line.distanceMeters * share), durationSeconds: Math.round(line.durationSeconds * share) };
+}
+
+async function legRoadLine(db: Db, driverId: string, trip: TripRow, target: "pickup" | "dropoff", asked: LatLng[], now: Date, traffic: Router | undefined, cache: RoadLineCache, log?: { warn(data: Record<string, unknown>, message: string): void }): Promise<RoadLine> {
   const fix = await db.selectFrom("driver_locations").select(["lat", "lng", "received_at"]).where("driver_id", "=", driverId).executeTakeFirst();
   const first = asked[0]!;
   const stored = storedLeg(trip, target);
@@ -111,8 +163,12 @@ export async function driverRoadLine(db: Db, driverId: string, asked: LatLng[], 
   if (traffic === undefined) return fallback();
   const settings = await liveTrafficSettings(db, trip.zone_id);
   if (!settings.roadLines.on) return fallback();
-  const cap = settings.roadLines.maxCallsPerTrip;
-  if ((trip.google_route_calls ?? 0) >= cap || tooSoon(trip.eta_route, target, now)) return fallback();
+  // Fable round 5: no google_route_calls cap (see etaRoute.ts routeCallLimit).
+  if (tooSoon(trip.eta_route, target, now)) return fallback();
+  // Review round 3 (owner: 8 re-routes per trip): re-routes counted on their own.
+  // Fable round 4: the TRIP's count (route_reroutes); the first route of a leg (none stored) is never a re-route.
+  const isReroute = stored !== null;
+  if (isReroute && (trip.route_reroutes ?? 0) >= settings.roadLines.reroutesPerTrip) return fallback();
   const ask: GoogleCallBudget = { kind: "road_line", stage: target === "pickup" && asRoute(trip.eta_route)?.target !== "pickup" ? "pickup" : "reroute" };
   const country = await zoneCountry(db, trip.zone_id);
   if (country !== undefined) ask.country = country;
@@ -132,16 +188,17 @@ export async function driverRoadLine(db: Db, driverId: string, asked: LatLng[], 
   const next = target === "dropoff" ? nextStopIndex(stops.length, visitsOf({ stop_visits: trip.stop_visits })) : null;
   const via = next === null ? [] : stops.slice(next);
   // Review #345 S1: the trip-cap slot is claimed BEFORE the call, so parallel asks never pass the cap.
-  if (!(await claimRouteCall(db, trip.trip_id, driverId, cap))) return fallback();
+  if (!(await claimRouteCall(db, trip.trip_id, driverId, routeCallLimit(isReroute, settings.roadLines)))) return fallback();
   const leg = await traffic.route([origin, ...via, { lat: to.lat, lng: to.lng }], { budget: ask });
   if (leg.source !== "google" || !leg.polyline) {
-    await releaseRouteCall(db, trip.trip_id);
+    await releaseRouteCall(db, trip.trip_id, isReroute);
     return fallback();
   }
   const previous = asRoute(trip.eta_route);
-  const route: EtaRoute = { target, polyline: leg.polyline, meters: leg.distanceMeters, seconds: leg.durationSeconds, at: now.toISOString(), offSince: null, calls: (previous?.calls ?? 0) + 1 };
+  const route: EtaRoute = { target, polyline: leg.polyline, meters: leg.distanceMeters, seconds: leg.durationSeconds, at: now.toISOString(), offSince: null, calls: (previous?.calls ?? 0) + 1, reroutes: (trip.route_reroutes ?? 0) + (isReroute ? 1 : 0) };
   // ONE update: the route and the trip counter, only if the trip still holds what this was worked out from.
-  if (!(await storeCountedRoute(db, trip, route, driverId))) await releaseRouteCall(db, trip.trip_id);
+  // Fable round 7: the call was made: it stays counted even if the store loses the race.
+  await storeCountedRoute(db, trip, route, driverId);
   const points = leg.points && leg.points.length >= 2 ? leg.points : decodePolyline(leg.polyline);
   const line: RoadLine = { source: "google", points, distanceMeters: leg.distanceMeters, durationSeconds: leg.durationSeconds };
   cache.put(key, line, now.getTime());
@@ -149,3 +206,5 @@ export async function driverRoadLine(db: Db, driverId: string, asked: LatLng[], 
 }
 
 const strip = (line: RoadLine & { offMeters?: number }): RoadLine => ({ source: line.source, points: line.points, distanceMeters: line.distanceMeters, durationSeconds: line.durationSeconds });
+
+/** route-eta-2026-12-01 (review): the first call of the pickup leg counts under maxCallsPerTrip, every later one is a re-route. */
