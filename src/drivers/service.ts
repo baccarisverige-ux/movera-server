@@ -20,7 +20,7 @@ import { documentSummaries, documentSummariesOf } from "../documents/service.js"
 import { EXTRA_CATEGORIES, carRuleProblems, categoryProblem, liveRequiredDocuments, onboardingSettings, onboardingSettingsOf, requiredOf, type Fuel, type OnboardingSettings } from "./onboardingSettings.js";
 import { expiredBlockers, pickableCars, vehicleCountry, vehicleDocumentBlockers } from "./readiness.js";
 import { signUpOf } from "./reminders.js";
-import { DRIVER_HOME, areaView, hasFreshPosition } from "./presence.js";
+import { DRIVER_HOME, areaView, hasFreshPosition, resumeOnline } from "./presence.js";
 import { RIDERS_ONLINE_WINDOW_SECONDS, ridersOnlineByZone } from "../riders/presence.js";
 import { onDriverPosition } from "../airportQueue/service.js";
 import { etaOnPosition } from "../trips/etaNow.js";
@@ -289,7 +289,11 @@ export function fixView(row: { lat: number; lng: number; accuracy: number; headi
 }
 
 export async function getDriverProfile(ex: Executor, driverId: string, now: Date = new Date()) {
-  return driverView(ex, await loadDriver(ex, driverId), "driver", now);
+  const row = await loadDriver(ex, driverId);
+  const view = await driverView(ex, row, "driver", now);
+  // v0.18.198 (contract.json#reopenGrace): only on his own profile, only while online (never on_trip).
+  if (row.online_status !== "online") return view;
+  return { ...view, resumeOnline: await resumeOnline(ex, row.driver_id, now) };
 }
 
 function stale(row: DriverRow, ex: Executor) {

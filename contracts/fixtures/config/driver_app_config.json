@@ -69,6 +69,7 @@
     "autoOffline": {
       "missedExclusive": 10,
       "noFixMinutes": 5,
+      "reopenGraceSeconds": 120,
       "hiddenComesBackMin": 2
     },
     "radarOn": true,

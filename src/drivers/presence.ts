@@ -39,6 +39,35 @@ export async function noFixMinutes(ex: Executor, zoneId: string): Promise<number
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : DEFAULT_NO_FIX_MINUTES;
 }
 
+/** v0.18.198 (contract.json#reopenGrace, owner 2026-12-03 "Stay online if quick"): the zone's reopen grace in seconds (0 = off); the contract default when the document has none or a bad value. Not switched off by autoOffline.on (it is no offline rule). */
+const REOPEN = (contract as unknown as { reopenGrace: { range: [number, number] }; configDefaults: { reopenGraceSeconds: number } });
+export async function reopenGraceSeconds(ex: Executor, zoneId: string | null | undefined): Promise<number> {
+  if (!zoneId) return REOPEN.configDefaults.reopenGraceSeconds;
+  const doc = await liveDocument<{ offers?: { autoOffline?: { reopenGraceSeconds?: unknown } } }>(ex, "driver_app_config", zoneId);
+  const value = doc?.document.offers?.autoOffline?.reopenGraceSeconds;
+  const [min, max] = REOPEN.reopenGrace.range;
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? value : REOPEN.configDefaults.reopenGraceSeconds;
+}
+
+/**
+ * v0.18.198: true when an online driver reopening the app stays online: the later of his latest position received and
+ * the moment he went online is at most the zone's reopenGraceSeconds before the server's now (the phone's clock never
+ * counts). The zone: his latest position's, else his first home zone.
+ */
+export async function resumeOnline(ex: Executor, driverId: string, now: Date): Promise<boolean> {
+  const d = await ex
+    .selectFrom("drivers")
+    .leftJoin("driver_locations", "driver_locations.driver_id", "drivers.driver_id")
+    .select(["drivers.zone_ids", "drivers.online_since", "driver_locations.received_at", "driver_locations.zone_id as fixZone"])
+    .where("drivers.driver_id", "=", driverId)
+    .executeTakeFirst();
+  if (!d) return false;
+  const seconds = await reopenGraceSeconds(ex, d.fixZone ?? d.zone_ids[0]);
+  if (seconds <= 0) return false;
+  const heard = Math.max(d.received_at?.getTime() ?? 0, d.online_since?.getTime() ?? 0);
+  return heard > 0 && now.getTime() - heard <= seconds * 1000;
+}
+
 /** Books the first run (every instance calls this at start; one row wins). */
 export async function ensureNoFixTimer(ex: Executor, now: Date): Promise<void> {
   await ex

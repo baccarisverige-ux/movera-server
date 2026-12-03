@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.194",
+  "version": "0.18.198",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -3926,6 +3926,7 @@
     },
     "cancelDriverSharePct": 100,
     "noFixMinutesBeforeOffline": 5,
+    "reopenGraceSeconds": 120,
     "raiseMaxFactor": 2,
     "offerCardRiderRating": true,
     "cancelAfterArrivedIsNoShow": true,
@@ -4351,6 +4352,14 @@
           }
         }
       ]
+    },
+    "biometricSignIn": {
+      "enabled": true,
+      "maxAgeDays": null,
+      "askScreen": true,
+      "invitePush": false,
+      "askAgainDays": 30,
+      "autoScan": true
     }
   },
   "realtime": {
@@ -6256,7 +6265,7 @@
   "driverHome": {
     "note": "v0.18.4 (owner decisions of 2026-10-29/30, driver group 3 'Home & going online', decisions 1–3 and G3-R1..R5, Rules decisions/driver-g3.md). Works the same in every country (SE and FR). G3-D2 performance, G3-D4 nearbyBlur, G3-D5 zoneSupply added on the same version (deep second audit).",
     "setOffline": {
-      "note": "G3-R1 + decision 3. Server: a driver whose onlineStatus is online (not on_trip, no active trip) and whose latest position (driver_locations, received by the server) is older than DriverAppConfig.offers.autoOffline.noFixMinutes minutes of the zone (default configDefaults.noFixMinutesBeforeOffline = 5; 0 = never) is set offline by a server job that runs every jobEverySeconds; a driver online with no position at all counts from online since. The driver's open offers are withdrawn as when going offline by hand, the Driver.version goes up, a bell notice (GET /notifications, also sent as a push, auth.devices.sending) of kind noticeKind in the driver's language opens deepLink, and the admin audit gets a line action auditAction (target driver, detail { reason: no_position, lastFixAt|null, minutes }). Driver app (decision 3): an app restarted while the driver was online sets him offline (POST /driver/availability offline) and shows the same text. v0.18.70 (B1.23): the minutes are counted from no earlier than the end of an outage of every server copy or the database: the job's first run after it or the first fix stored after it, whichever is earlier (outageGrace).",
+      "note": "G3-R1 + decision 3. Server: a driver whose onlineStatus is online (not on_trip, no active trip) and whose latest position (driver_locations, received by the server) is older than DriverAppConfig.offers.autoOffline.noFixMinutes minutes of the zone (default configDefaults.noFixMinutesBeforeOffline = 5; 0 = never) is set offline by a server job that runs every jobEverySeconds; a driver online with no position at all counts from online since. The driver's open offers are withdrawn as when going offline by hand, the Driver.version goes up, a bell notice (GET /notifications, also sent as a push, auth.devices.sending) of kind noticeKind in the driver's language opens deepLink, and the admin audit gets a line action auditAction (target driver, detail { reason: no_position, lastFixAt|null, minutes }). Driver app (decision 3): an app restarted while the driver was online sets him offline (POST /driver/availability offline) and shows the same text. v0.18.70 (B1.23): the minutes are counted from no earlier than the end of an outage of every server copy or the database: the job's first run after it or the first fix stored after it, whichever is earlier (outageGrace). v0.18.198 (decision 3 amended, owner 2026-12-03 'Stay online if quick'): the restart rule above only applies after the reopen grace; a driver who reopens the app within DriverAppConfig.offers.autoOffline.reopenGraceSeconds stays online (contract.json#reopenGrace).",
       "configPath": "DriverAppConfig.offers.autoOffline.noFixMinutes",
       "default": 5,
       "jobEverySeconds": 30,
@@ -12523,6 +12532,313 @@
     "admin": "Admin: not affected; no setting (owner: always on). The owes-limit pages are unchanged.",
     "rider": "Rider app: not affected; pay in car is shown as before."
   },
+  "biometricSignIn": {
+    "since": "0.18.195",
+    "note": "v0.18.195 (job 0.18.189, biometric sign-in for existing accounts; renumbered 2026-12-02 to merge after v0.18.194; owner 2026-11-29 \"Could we add Face ID connection when driver and rider have already account ?\", \"Build now\", \"SMS only the first time to sign in. After Face ID is registered, no SMS is needed again. Otherwise (without Face ID) it asks for SMS again.\", mockups v5 + flow video OK \"Yes, build\"; Rules plan/PLAN-biometric-signin.md; owner 2026-12-02 final design: the sign-in block (Välkommen tillbaka, Logga in med Face ID, Annan metod) the Face ID choice screen (after the first SMS sign-in and once for people already signed in), a one-time push to existing accounts (admin on/off per country + send now), admin askScreen on/off; owner 2026-12-02 the 2 revoke fixes; Rule 0; X-Api-Version stays `0.5`; additive, optional; server migration 0152 (+ 0152_biometric_sessions_index)): after an SMS sign-in the rider and driver apps may keep a device-bound biometric token in the phone's Keychain / Keystore behind Face ID, Touch ID or Android biometrics. On the next app open, or when the session has ended by itself, the phone's own scan starts at once and the token buys a new session with POST /auth/biometric/refresh: no SMS. Nothing biometric ever leaves the phone; the server keeps only a hash of a random token.",
+    "routes": {
+      "enroll": "POST /auth/biometric/enroll",
+      "refresh": "POST /auth/biometric/refresh",
+      "revoke": "POST /auth/biometric/revoke",
+      "listRider": "GET /admin/riders/{riderId}/biometric-devices",
+      "listDriver": "GET /admin/drivers/{driverId}/biometric-devices",
+      "revokeRider": "POST /admin/riders/{riderId}/biometric-devices/revoke",
+      "revokeDriver": "POST /admin/drivers/{driverId}/biometric-devices/revoke",
+      "status": "PUT /auth/biometric/status",
+      "invitePushSend": "POST /admin/biometric-invite/send"
+    },
+    "deviceIdPattern": "^[A-Za-z0-9_-]{16,64}$",
+    "token": "The biometric token is `bt_` + 32 random bytes (base64url). The server keeps only its SHA-256. One active token per app, person and deviceId: a new enrol on the same deviceId replaces the old one. It is single use: every POST /auth/biometric/refresh answers a new one.",
+    "devicesMax": 3,
+    "historyDays": 90,
+    "lostAnswer": "Fable review 2026-12-02 (S2): the previous token is never accepted again. Its hash is kept after the rotation; presenting it (a lost answer, a copy or a replay) revokes the device, ends EVERY session it opened (auth_sessions records the device that opened each one; Fable round 2 B1) and answers 401 unauthenticated, reason biometric_token_reused (audited). After a lost answer the app asks for SMS once. Superseded hashes are kept historyDays (90) days, then deleted (housekeeping).",
+    "enroll": "Bearer of the person's own active session (rider or driver). Body { deviceId, platform ios | android, kind face | fingerprint | iris | unknown }. 201 { deviceId, biometricToken, createdAt }. 403 forbidden reason biometric_disabled when the person's country has it off. Fable review 2026-12-02 (S5): at most devicesMax active devices per person: enrolling one more revokes the least recently used. Audited (biometric.enroll). The device is tied to this session: lastSmsAt is the SMS sign-in that started the chain of sessions on this phone. 403 forbidden reason biometric_revoked when Movera revoked one of the person's phones (adminRevokeHolds) after this session began: an SMS sign-in first. Decision 2026-12-02 (Fable review S5): no time window after a fresh sign-in (it would stop the choice screen for people already signed in, askSignedIn / invitePush); instead every enrol needs the system biometric scan at enrol time: iOS asks Face ID / Touch ID before the call, Android asks the system BiometricPrompt (strong biometrics) before the call too; sealing with the public key then needs no scan. A cancelled or failed scan enrols nothing. Together with devicesMax.",
+    "refresh": "No bearer. Body { deviceId, biometricToken }. 200 AuthTokens + biometricToken: a NEW session (the same as an SMS sign-in, including the driver's one-phone rule) and the next biometric token. The account checks of POST /auth/otp/verify run first: a closed account, a blocked or suspended rider is refused the same way; a suspended driver signs in and sees his Suspended screen, as with SMS. Refused with 401 unauthenticated and a reason: biometric_unknown (no such token), biometric_revoked (revoked, or the session it last opened was ended by a sign-out, an admin, a new phone for a driver, a phone or e-mail change or a reused refresh token; an expired session is fine), biometric_expired (the country's maxAgeDays since lastSmsAt passed), biometric_disabled (the country has it off), biometric_token_reused (see lostAnswer). On any of these the app deletes its token and asks for SMS. The session it opens is marked as opened by biometrics; the sign-in is audited (biometric.sign_in), as is a reused token (biometric.token_reused). Listed in the refresh routes (no bearer, own rate limit). Every refusal is audited (biometric.sign_in_refused); so are the person's own switch-off (biometric.turned_off), a sign-out (biometric.signed_out) and a new phone (biometric.new_phone).",
+    "revoke": "Bearer (an ended session is fine). Body { deviceId }. 204, also when nothing was active. The app calls it when the person turns the switch off.",
+    "revokedWhen": [
+      "the person turns \"Logga in med Face ID\" off (POST /auth/biometric/revoke)",
+      "the person signs out (POST /auth/sign-out revokes the device whose last session it is)",
+      "an admin revokes one or all devices, or signs the person out (adminSessions): the devices are revoked directly, expired sessions included (Fable review S1)",
+      "an SMS sign-in on another phone: the driver's one-phone rule, and (owner 2026-11-29 \"SMS again after a new phone\") for a rider too, revokes the other phones' biometric devices directly (Fable review S1)",
+      "the session it last opened is ended by anything but its own expiry (a new phone for a driver, a phone or e-mail change, a reused refresh token)",
+      "a reused biometric token (biometric_token_reused)",
+      "the account is closed (account deletion)",
+      "Movera revoked it: the token is refused and no session that began before the revoke can enrol again (adminRevokeHolds)"
+    ],
+    "smsAskedWhen": "SMS is asked ONLY when: Face ID is not set up or is turned off; the scan fails or is cancelled and the person taps Annan metod; the phone's biometrics changed or were removed (the key is invalidated); the person signed out; the server refused the token (any reason above); it is a new phone (and the other phones lose Face ID, deviceHeader); the account is being deleted; or the country's maxAgeDays is set and passed. With Face ID on there is no periodic SMS check (owner 2026-11-29).",
+    "setting": "CountryRules.biometricSignIn { enabled, maxAgeDays, askScreen, invitePush, askAgainDays, autoScan } on the country standard only (400 biometric_sign_in_country_only elsewhere). enabled: default true. maxAgeDays: null = no limit (default, owner \"no SMS needed again\"), else 1-365 days since the last SMS sign-in on that phone. askScreen: default true; the Face ID choice screen (apps.choice) after the first SMS sign-in and once on open (apps.askSignedIn); off: never shown (the settings switch still works). invitePush: default false (owner 2026-12-02: off until the job ships); the one-time push (invitePush). askAgainDays: default 30, 7-180 (owner 2026-12-02): days after \"Ställ in senare\" or Tillbaka before the choice screen is shown ONCE more (apps.askAgain). autoScan: default true (owner 2026-12-02 \"Yes, automatic\"): the scan starts by itself on the sign-in screen (apps.autoScan); off: only on a tap. The person's country is his phone number's country (as SMS sign-in). A switch-off holds at once: enrol, refresh and status read the live setting.",
+    "maxAgeDaysRange": [
+      1,
+      365
+    ],
+    "askAgainDaysRange": [
+      7,
+      180
+    ],
+    "admin": "Rider and driver pages, Account security: \"Biometriska enheter\" lists the active devices (platform, kind, created, last used, last SMS) with Återkalla per row and Återkalla alla, each with a required reason (at most 500 characters; audited, never shown to the person). Same permissions and zone scope as adminSessions. A session sign-out by an admin also revokes that phone's Face ID (revoked_by_movera, audited). Pricing › Tips & limits › Face ID sign-in card (country standard only): Face ID sign-in on/off; Ask for SMS again after some days (maxAgeDays, empty = no limit); Face ID question screen on/off (askScreen); Ask again after (days) (askAgainDays, 7-180, default 30); Start Face ID automatically (autoScan, default on); Face ID push to existing accounts on/off (invitePush) + Send now.",
+    "permissions": {
+      "listRider": "riders.read",
+      "listDriver": "drivers.read",
+      "revokeRider": "riders.block",
+      "revokeDriver": "drivers.activate",
+      "note": "Existing permissions, as adminSessions."
+    },
+    "adminList": "Active devices only, newest first, at most 20: { deviceId, platform, kind, createdAt, lastUsedAt, lastSmsAt }. Never the token, the IP or any place.",
+    "adminRevoke": "{ deviceId, reason } or { all: true, reason }; exactly one of deviceId / all (400 device_or_all); reason 1-500 characters after trimming (400 reason_required). 200 { revoked, items }. Unknown device: revoked 0. Audited (biometric.revoke).",
+    "apps": {
+      "offer": "After a successful SMS sign-in (not after a biometric one), when the phone has biometrics enrolled, the platform is iOS or Android, Face ID is not already on for this person on this phone and the country's askScreen is on: the choice screen (choice). At most offersMax times in all per phone (counted on the phone); \"Använd inte Face ID\" ends the offers; \"Ställ in senare\" / Tillbaka follow askAgain. The settings switch can always turn it on.",
+      "offersMax": 2,
+      "open": "Owner 2026-12-02 \"Yes, build\" (mockup plan/screens-2026-12-02/face-id/mockup-faceid-v3.png) and \"Yes, automatic\": on app open with no live session, or when POST /auth/refresh answers 401 session_expired, and a biometric token is stored, the app shows today's sign-in screen unchanged (top art, logo, language, steps) with only its bottom block replaced (quickSignIn). The scan starts by itself (autoScan) when the setting is on; else only on a tap.",
+      "storage": "iOS: a Keychain item with access control biometryCurrentSet, this device only, never synced or in backups (a new face or finger invalidates it); -25293 (a failed scan or a lockout) keeps it. Android (Fable review 2026-12-02 A1 / A3): (round 2 B2) the app's own Keystore RSA key pair (2048, OAEP SHA-256); the private key needs strong biometrics for EVERY use (setUserAuthenticationRequired, timeout 0), is invalidated by a new enrolment and sits in StrongBox when the phone has it (else the TEE). Sealing a token uses the public key and needs no scan; opening it decrypts with the private key through a BiometricPrompt with a CryptoObject: exactly one scan per sign-in, nothing cached, and the next token is sealed with no prompt. The sealed token is a file in noBackupFilesDir, replaced atomically; the key pair is made at enrol and the old key and file go only after the new file is in place. A prompt that never answers (a restored activity) gives up after 60 s; deleting it (sign-out, switch off, a refusal) is a Keystore deleteEntry and a file delete with no prompt. A token kept the old way (flutter_secure_storage) is dropped once at the first start of this version: Face ID is off and the next sign-in is by SMS (no live users yet). A changed or invalidated key: the token is deleted and the person signs in by SMS (text changedBody).",
+      "switch": "Settings › Säkerhet (rider) / Konto › Säkerhet (driver): \"Logga in med Face ID\". On: the scan, then enrol. Off: POST /auth/biometric/revoke and the token is deleted. The row is hidden when the country has Face ID off; a failed turn-on shows texts.switchFailed and the switch stays off.",
+      "web": "The web apps never show any of this.",
+      "endedByMovera": "Revoke fix 2 (owner 2026-12-02): when a session ends with a 401 reason other than session_expired (signed_out_by_movera, session_ended, session_revoked, refresh_token_reused and any other), the app deletes its kept token and opens the SMS sign-in at once, with no scan. Only session_expired (or an app opened with no session) starts the scan. On POST /auth/biometric/refresh a 401, 403, 404 or 410 deletes the token and asks for SMS; 408, 429, 5xx and no answer keep it (Försök igen / Logga in med SMS).",
+      "quickSignIn": "The bottom block in the Movera sign-in design (today's font, button radius and colours): texts.welcomeBack and the masked phone (+46 70 *** ** 67: country code, the first 2 digits, the last 2; kept on the phone at the SMS sign-in, never sent); one black full-width button with the method's glyph and texts.quickButton (Android: the method name, e.g. biometri); under it one white full-width button with a light grey border (as the Apple / Google buttons), texts.otherMethod. The black button opens the system's own Face ID / BiometricPrompt at once; success: POST /auth/biometric/refresh, straight in. Cancel or a failed scan: stay on this screen (no fallback screen). otherMethod shows today's sign-in block exactly as it is (phone number, terms, Continue, or, Apple / Google, Need help?) plus only a small tap at the very bottom: the glyph and texts.quickButton, back to this block. A server refusal or a changed key: the token goes, changedBody / revokedBody and SMS.",
+      "askSignedIn": "Owner 2026-12-02: a person ALREADY signed in on this phone who was never asked (no offer shown on this phone, Face ID off, biometrics enrolled, no SMS sign-in in this app run, askScreen on) gets the choice screen ONCE on the next app open, and from the invitePush push. After it, only askAgain (once more after askAgainDays when the answer was \"Ställ in senare\" or Tillbaka); \"Använd inte Face ID\" never again. Never over an active trip: it waits until the person is on Home with no trip.",
+      "choice": "Owner 2026-12-02 \"Yes, build this\" (mockups plan/screens-2026-12-02/face-id/mockup-faceid-choice-style.png, then mockup-faceid-choice-white.png): a full screen in the Movera design on plain white, with very light grey cards: \"‹ Tillbaka\" (green, closes), a big green glyph, texts.quickButton as the title, texts.choiceBodyFace (choiceBodyFinger for a fingerprint phone), the green link texts.choicePrivacyLink (opens texts.privacyText), two very light grey rounded cards with a chevron: texts.choiceUseTitle / optInBody (the system's own scan, then enrol) and a crossed glyph texts.choiceNoTitle / choiceNoLine (never asked again), and the bottom black link texts.choiceLater (asks once more after askAgainDays, apps.askAgain; owner 2026-12-02). Android uses the platform word (biometri, fingeravtryck). Replaces the opt-in sheet and the card. Not shown when askScreen is off.",
+      "askAgain": "Owner 2026-12-02 (answer 3): \"Ställ in senare\" or ‹ Tillbaka on the choice screen asks ONCE more: the phone keeps the date of that answer, and on the first app open (live session, askScreen on, Face ID off, biometrics enrolled) at least askAgainDays days later (from PUT /auth/biometric/status; default 30, 7-180) the choice screen is shown again. A second \"Ställ in senare\" or Tillbaka ends the offers for good. \"Använd inte Face ID\" never asks again, as before. The settings switch can always turn it on. This second ask is not counted in offersMax.",
+      "autoScan": "Owner 2026-12-02 \"Yes, automatic\" (replaces \"no scan by itself\"): when the person must sign in (no live session, or 401 session_expired; never after a session ended by Movera, endedByMovera) and this phone keeps a biometric token, the system Face ID / BiometricPrompt starts by itself once the sign-in screen with the Face ID block (quickSignIn) is fully shown and the app is in the foreground (iOS needs this). Success: POST /auth/biometric/refresh, straight in. Cancel or failure: stay on the screen with \"Logga in med Face ID\" (tap to retry) and \"Annan metod\"; no new automatic start until the screen is opened again (no loop). People still signed in open the app as today, with no scan. Admin setting CountryRules.biometricSignIn.autoScan (default on); a signed-out app cannot ask, so it uses the last value from PUT /auth/biometric/status (on when never told).",
+      "scanBlur": "Owner 2026-12-02 \"Blur it\": while the system Face ID / BiometricPrompt checks at sign-in (started by itself or by a tap), the sign-in screen behind it is covered by a soft white frosted blur (as banking apps). Success: straight into the app. Cancel or failure: the blur goes, back to the clear screen with \"Logga in med Face ID\" and \"Annan metod\". No own \"Try again\" screen: iOS and Android show theirs.",
+      "signingIn": "Owner 2026-12-02 \"Yes, build this\" (mockup plan/screens-2026-12-02/face-id/mockup-faceid-login-flow-wait.png): after the scan succeeds, today's top stays and the bottom block shows a green spinner, texts.signingIn and a white texts.signingInCancel button while POST /auth/biometric/refresh runs; then the app opens. Cancel: the clear sign-in screen comes back at once; when the answer still arrives the app keeps the NEXT token (the one sent is spent, lostAnswer) but opens no session, and a new tap waits for it; the clear sign-in screen with \"Logga in med Face ID\" and \"Annan metod\" is back. A server error (408, 429, 5xx, no answer) also goes back there with texts.signInError; a refusal (401/403/404/410) deletes the token and asks for SMS (endedByMovera).",
+      "choiceDone": "Owner 2026-12-02 \"Yes, build this\" (video-faceid-success-text.mp4 + correction): on the choice screen's \"Använd Face ID\" the big glyph fades fully out (0 %, 300 ms, its space kept) while the system scan runs; success: texts.doneTitle (bold, black) and texts.doneBodyFace / doneBodyFinger (green) in its place for about 1.5 s, then on; cancel or failure: the glyph comes back."
+    },
+    "methodNames": {
+      "faceId": {
+        "sv": "Face ID",
+        "fr": "Face ID",
+        "en": "Face ID"
+      },
+      "touchId": {
+        "sv": "Touch ID",
+        "fr": "Touch ID",
+        "en": "Touch ID"
+      },
+      "fingerprint": {
+        "sv": "fingeravtryck",
+        "fr": "empreinte digitale",
+        "en": "fingerprint"
+      },
+      "faceUnlock": {
+        "sv": "ansiktsupplåsning",
+        "fr": "reconnaissance faciale",
+        "en": "face unlock"
+      },
+      "biometrics": {
+        "sv": "biometri",
+        "fr": "biométrie",
+        "en": "biometrics"
+      }
+    },
+    "texts": {
+      "optInTitle": {
+        "sv": "Använd {method} nästa gång?",
+        "fr": "Utiliser {method} la prochaine fois ?",
+        "en": "Use {method} next time?"
+      },
+      "optInBody": {
+        "sv": "Logga in utan SMS-kod.",
+        "fr": "Connectez-vous sans code SMS.",
+        "en": "Sign in without an SMS code."
+      },
+      "yes": {
+        "sv": "Ja",
+        "fr": "Oui",
+        "en": "Yes"
+      },
+      "notNow": {
+        "sv": "Inte nu",
+        "fr": "Pas maintenant",
+        "en": "Not now"
+      },
+      "unlockTitle": {
+        "sv": "Lås upp Movera",
+        "fr": "Déverrouiller Movera",
+        "en": "Unlock Movera"
+      },
+      "unlockBody": {
+        "sv": "Logga in med {method}.",
+        "fr": "Connectez-vous avec {method}.",
+        "en": "Sign in with {method}."
+      },
+      "useSms": {
+        "sv": "Logga in med SMS",
+        "fr": "Se connecter par SMS",
+        "en": "Sign in with SMS"
+      },
+      "failTitle": {
+        "sv": "{method} kändes inte igen",
+        "fr": "{method} non reconnu",
+        "en": "{method} not recognised"
+      },
+      "failBody": {
+        "sv": "Försök igen eller använd SMS.",
+        "fr": "Réessayez ou utilisez le SMS.",
+        "en": "Try again or use SMS."
+      },
+      "retry": {
+        "sv": "Försök igen",
+        "fr": "Réessayer",
+        "en": "Try again"
+      },
+      "changedBody": {
+        "sv": "{method} har ändrats på telefonen. Logga in med SMS en gång för att slå på det igen.",
+        "fr": "{method} a changé sur ce téléphone. Connectez-vous une fois par SMS pour le réactiver.",
+        "en": "{method} changed on this phone. Sign in with SMS once to turn it on again."
+      },
+      "revokedBody": {
+        "sv": "Inloggning med {method} är avstängd för det här kontot. Logga in med SMS.",
+        "fr": "La connexion avec {method} est désactivée pour ce compte. Connectez-vous par SMS.",
+        "en": "{method} sign-in is turned off for this account. Sign in with SMS."
+      },
+      "settingRow": {
+        "sv": "Logga in med {method}",
+        "fr": "Se connecter avec {method}",
+        "en": "Sign in with {method}"
+      },
+      "systemReason": {
+        "sv": "Logga in på Movera",
+        "fr": "Se connecter à Movera",
+        "en": "Sign in to Movera"
+      },
+      "welcomeBack": {
+        "sv": "Välkommen tillbaka",
+        "fr": "Bon retour",
+        "en": "Welcome back"
+      },
+      "quickButton": {
+        "sv": "Logga in med {method}",
+        "fr": "Se connecter avec {method}",
+        "en": "Sign in with {method}"
+      },
+      "otherMethod": {
+        "sv": "Annan metod",
+        "fr": "Autre méthode",
+        "en": "Other method"
+      },
+      "choiceBack": {
+        "sv": "Tillbaka",
+        "fr": "Retour",
+        "en": "Back"
+      },
+      "choiceBodyFace": {
+        "sv": "Logga in i Movera snabbare och säkrare, utan SMS-kod. Ditt ansikte sparas aldrig hos Movera, det stannar på telefonen.",
+        "fr": "Connectez-vous à Movera plus vite et en toute sécurité, sans code SMS. Votre visage n'est jamais enregistré chez Movera, il reste sur le téléphone.",
+        "en": "Sign in to Movera faster and more securely, without an SMS code. Your face is never stored by Movera, it stays on the phone."
+      },
+      "choiceBodyFinger": {
+        "sv": "Logga in i Movera snabbare och säkrare, utan SMS-kod. Ditt fingeravtryck sparas aldrig hos Movera, det stannar på telefonen.",
+        "fr": "Connectez-vous à Movera plus vite et en toute sécurité, sans code SMS. Votre empreinte n'est jamais enregistrée chez Movera, elle reste sur le téléphone.",
+        "en": "Sign in to Movera faster and more securely, without an SMS code. Your fingerprint is never stored by Movera, it stays on the phone."
+      },
+      "choicePrivacyLink": {
+        "sv": "Om {method} och integritet…",
+        "fr": "À propos de {method} et de la confidentialité…",
+        "en": "About {method} and privacy…"
+      },
+      "choiceUseTitle": {
+        "sv": "Använd {method}",
+        "fr": "Utiliser {method}",
+        "en": "Use {method}"
+      },
+      "choiceNoTitle": {
+        "sv": "Använd inte {method}",
+        "fr": "Ne pas utiliser {method}",
+        "en": "Don't use {method}"
+      },
+      "choiceNoLine": {
+        "sv": "Du kan aktivera det senare i Inställningar.",
+        "fr": "Vous pourrez l'activer plus tard dans Réglages.",
+        "en": "You can turn it on later in Settings."
+      },
+      "choiceLater": {
+        "sv": "Ställ in senare i Inställningar",
+        "fr": "Configurer plus tard dans Réglages",
+        "en": "Set up later in Settings"
+      },
+      "privacyText": {
+        "sv": "Movera ser aldrig ditt ansikte eller fingeravtryck. Telefonen jämför dem själv och låser bara upp en slumpmässig nyckel som bara finns på den här telefonen. Movera sparar bara en kontrollsumma av nyckeln, telefonens typ och tider.",
+        "fr": "Movera ne voit jamais votre visage ni votre empreinte. Le téléphone les compare lui-même et déverrouille seulement une clé aléatoire qui n'existe que sur ce téléphone. Movera garde seulement une empreinte de la clé, le type de téléphone et les heures.",
+        "en": "Movera never sees your face or fingerprint. The phone compares them itself and only unlocks a random key that exists only on this phone. Movera keeps only a checksum of the key, the phone type and the times."
+      },
+      "pushTitle": {
+        "sv": "Logga in med {method}",
+        "fr": "Se connecter avec {method}",
+        "en": "Sign in with {method}"
+      },
+      "pushBody": {
+        "sv": "Aktivera {method} och logga in snabbare utan SMS-kod.",
+        "fr": "Activez {method} et connectez-vous plus vite, sans code SMS.",
+        "en": "Turn on {method} and sign in faster without an SMS code."
+      },
+      "signingIn": {
+        "sv": "Loggar in…",
+        "fr": "Connexion…",
+        "en": "Signing in…"
+      },
+      "signingInCancel": {
+        "sv": "Avbryt",
+        "fr": "Annuler",
+        "en": "Cancel"
+      },
+      "signInError": {
+        "sv": "Det gick inte att logga in. Försök igen.",
+        "fr": "La connexion a échoué. Réessayez.",
+        "en": "Could not sign in. Try again."
+      },
+      "doneTitle": {
+        "sv": "Klart!",
+        "fr": "C'est fait !",
+        "en": "Done!"
+      },
+      "doneBodyFace": {
+        "sv": "Nu loggar du in med bara ditt ansikte.",
+        "fr": "Vous vous connectez maintenant avec votre visage.",
+        "en": "Now you sign in with just your face."
+      },
+      "doneBodyFinger": {
+        "sv": "Nu loggar du in med bara ditt fingeravtryck.",
+        "fr": "Vous vous connectez maintenant avec votre empreinte.",
+        "en": "Now you sign in with just your fingerprint."
+      },
+      "switchFailed": {
+        "sv": "Det gick inte att slå på {method}. Försök igen.",
+        "fr": "Impossible d'activer {method}. Réessayez.",
+        "en": "Could not turn on {method}. Try again."
+      },
+      "scanLocked": {
+        "sv": "{method} är låst. Försök igen om en stund eller välj Annan metod.",
+        "fr": "{method} est verrouillé. Réessayez plus tard ou choisissez Autre méthode.",
+        "en": "{method} is locked. Try again later or choose Another method."
+      },
+      "scanUnavailable": {
+        "sv": "{method} fungerar inte just nu. Välj Annan metod.",
+        "fr": "{method} ne fonctionne pas pour le moment. Choisissez Autre méthode.",
+        "en": "{method} is not working right now. Choose Another method."
+      },
+      "scanFailed": {
+        "sv": "Det gick inte att öppna {method}. Försök igen eller välj Annan metod.",
+        "fr": "Impossible d'ouvrir {method}. Réessayez ou choisissez Autre méthode.",
+        "en": "Could not open {method}. Try again or choose Another method."
+      }
+    },
+    "iosUsage": {
+      "rider": "Movera uses Face ID so you can sign in without an SMS code. Your face never leaves your phone.",
+      "driver": "Movera Driver uses Face ID so you can sign in without an SMS code. Your face never leaves your phone."
+    },
+    "privacy": "Nothing biometric leaves the phone: the phone's system compares the face or finger and only unlocks the token. The server stores the token's SHA-256, the deviceId (a random id the app made), the platform and the kind, and the times. No IP, no place, no picture. Per person at most 5 status reports (the oldest go; a year unseen goes too); superseded token hashes go after historyDays; account erasure deletes every Face ID row.",
+    "toConfirm": [
+      "Decided (owner 2026-11-29 \"SMS again after a new phone\", built 2026-12-02): an SMS or Apple / Google sign-in on another phone ends the old phone's Face ID, for a rider too (deviceHeader); a driver is signed in on one phone only (v0.18.14).",
+      "Decided (owner 2026-12-02 \"Remove it\"): the iOS Face ID text says only that Face ID is used to sign in (no payment sentence), en / sv / fr, both apps.",
+      "No shared-phone warning on the opt-in sheet (biometryCurrentSet already invalidates the token when a face or finger is added)."
+    ],
+    "adminRevokeHolds": "Revoke fix 1 (owner 2026-12-02): a phone that Movera revoked (Återkalla / Återkalla alla) may still be signed in. It can never turn Face ID on again with that session: POST /auth/biometric/enroll from any session of the person that began before the latest Movera revoke is 403 biometric_revoked. A new SMS sign-in (a new session) lifts it. The revoked token itself is refused for good (401 biometric_revoked).",
+    "status": "PUT /auth/biometric/status (bearer, rider or driver; owner 2026-12-02): body { deviceId, platform ios | android, capable (biometrics enrolled on the phone), declined (\"Använd inte Face ID\", or \"Ställ in senare\" / Tillbaka for the second time) }. 200 { enabled, askScreen, askAgainDays, autoScan } (the person's country setting). The app sends it on every open with a live session and after the choice screen. One row per app, person and deviceId; nothing biometric, no place.",
+    "invitePush": "Owner 2026-12-02: ONE push to existing accounts that have not turned Face ID on and did not choose \"Använd inte Face ID\": riders and drivers whose phone reported capable true and declined false (status), with no active biometric device, never sent before. Sent through the normal push path (notification kind biometric_invite, push only, no bell; deep link movera://face-id (rider) / movera-driver://face-id (driver) opens the choice screen), so only phones that allowed notifications get it. Quiet hours: never between 21:00 and 08:00 in the country standard's time zone; those people are skipped and get it when an admin presses Send now again outside quiet hours (nothing is sent by itself). Each person gets it in their own app language (languageOf), else the country's. Admin: CountryRules.biometricSignIn.invitePush on/off per country (default off) and \"Skicka nu\" (POST /admin/biometric-invite/send { country }, permission settings.publish and the admin's country scope (403 forbidden reason zone_out_of_scope for another country), 409 invite_push_off when off; answer { sent, quietHours, already }), audited biometric.invite_push. Recorded per person (invite_sent_at), never repeated.",
+    "quietHours": {
+      "from": 21,
+      "to": 8
+    },
+    "deviceHeader": "Fable review 2026-12-02 (S1) + owner 2026-11-29 \"SMS again after a new phone\": the rider and driver apps send header x-movera-device (their install deviceId, deviceIdPattern) on POST /auth/otp/verify and /auth/provider. The new session keeps this phone's biometric device (it follows the new session) and revokes the person's other phones' devices (reason new_phone; a driver on every new sign-in, a rider on an SMS or Apple / Google sign-in). Without the header every device of the person is revoked. Sessions record how they were opened (sms, provider, biometric). Fable round 2: the header counts only when that install id is one of THIS account's devices; another account's id is ignored (as no header) and logged (audit biometric.device_header_mismatch). An SMS sign-in on the phone itself restarts its lastSmsAt (maxAgeDays)."
+  },
   "upgradeWhileSearching": {
     "since": "0.18.186",
     "note": "v0.18.186 (owner 2026-11-29: cancel mockups searching-cancel/mockup-v1 \"Everything now\"; upgrade rule \"If movera suggest priority if comfort suggest premium if xl suggest only add price if babyseat suggest add price if others suggest the next hight price\", correction 2026-11-29 \"Premium ask to add money\" (Premium = add price, like XL and baby seat); Rules decisions/session-2026-11-29.md, plan/NUMBERS.md; Rule 0; X-Api-Version stays `0.5`; additive, optional; server migration 0146; openapi part 2010; follows v0.18.185): while a live ride is still searching (searching or offered) the rider may switch it to a higher category for a faster pickup, at a server price that holds for a short time. Pay in the car only (RULE D): a trip with any other payment method is never offered an upgrade.",
@@ -13011,5 +13327,20 @@
     "oldApps": "Old app builds: an app that sends X-Contract-Version below 0.18.194 may read points[0] of a route, so POST /routes, GET /routes/driving and GET /trips/{tripId}/path still answer it the asked points (the old behaviour) where a 0.18.194 app gets no geometry. A request without the header is a new client. The schema minItems 0 is safe for old builds because of this rule.",
     "pickupEtaSource": "Quote.pickupEtaSeconds is the dispatch estimate (nearest free online driver, straight distance x road factor at the pickup speed), not Google: one Google call per candidate driver per quote would use the daily budget. Once matched, the waiting ETA follows the Google route, so the number can change at match; the apps show the server number on both screens (owner informed).",
     "rerouteTiming": "The ETA tick re-routes when off the route (or driving away) for AT LEAST offRouteSeconds (>=, so with the 30 s tick it lands on the next tick). Zones without Google road lines (live traffic or road lines off) and a server without a Google key log one warn line per zone per hour (googleRoutes: silent_fallback)."
+  },
+  "reopenGrace": {
+    "since": "0.18.198",
+    "note": "Owner 2026-12-03 'Stay online if quick' (Rules decisions/driver-g3.md, decision 3 amended; investigation: a driver online who closes the app and opens it again quickly was set offline by the app's own start check, D11 / decision 3). The decision-3 restart offline now only applies when the driver was away longer than the reopen grace. The server decides (never the phone's clock); the no-position job (noFixMinutes, default 5) stays the safety net; a driver on a trip (on_trip) is never touched.",
+    "configPath": "DriverAppConfig.offers.autoOffline.reopenGraceSeconds",
+    "default": 120,
+    "range": [
+      0,
+      600
+    ],
+    "off": "0 = today's behaviour before v0.18.198: every restart while online sets the driver offline (decision 3).",
+    "server": "GET /driver/profile carries Driver.resumeOnline (boolean, own profile only, only while onlineStatus is online): true when the zone's reopenGraceSeconds > 0 and the server's latest moment it heard the driver, the later of his latest position received (driver_locations.received_at) and the moment he went online (drivers.online_since), is at most reopenGraceSeconds before the server's now; else false. The zone is the zone of his latest position, else his first home zone; with no zone or a bad value configDefaults.reopenGraceSeconds. autoOffline.on false does not switch the grace off (it is not an offline rule). No new route, no migration.",
+    "admin": "Admin › Settings › Driver app (per zone), next to 'No position → offline (minutes)': 'Reconnect grace after app restart (seconds)', integer 0-600, default 120, 0 = always offline after a restart; saved with the usual config save (a reason is required, the audit line keeps it).",
+    "driver": "At each app start (cold start: the app was closed or killed, D11) before the driver goes online: GET /driver/profile; onlineStatus online and resumeOnline true -> the app resumes online as a Go online does with the server already online (no POST /driver/availability offline): the session goes online, the offer feed reconnects (only events after going online, the replay guard stays), location sending starts again; no 'You were set offline' card. If the resume is refused or blocked on the phone (location off, terms, a saved trip to finish, the server refuses) the app sets him offline as before (POST offline) and the card says why. onlineStatus online and resumeOnline false or missing (an older server) -> offline + the app_restart card, as before. on_trip -> untouched. iOS and Android the same.",
+    "rider": "Not affected: the rider app never reads Driver.onlineStatus nor the driver profile."
   }
 }
