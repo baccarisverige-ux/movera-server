@@ -133,6 +133,11 @@ function bodyFor(route: string): Json | undefined {
     // v0.18.149 (admin sign-out, #311): a valid body (strict schema), so the zone check is what answers.
     "POST /admin/riders/:riderId/sessions/sign-out": { all: true, reason: "audit matrix" },
     "POST /admin/drivers/:driverId/sessions/sign-out": { all: true, reason: "audit matrix" },
+    // v0.18.189 (contract.json#biometricSignIn.adminRevoke): a strict body, as the sessions sign-out.
+    "POST /admin/riders/:riderId/biometric-devices/revoke": { all: true, reason: "audit matrix" },
+    "POST /admin/drivers/:driverId/biometric-devices/revoke": { all: true, reason: "audit matrix" },
+    // v0.18.195 (contract.json#biometricSignIn.invitePush): one country.
+    "POST /admin/biometric-invite/send": { country: "SE" },
     "POST /admin/trips/:tripId/case": { about: "rider", category: "help", subject: "audit matrix", text: "audit matrix" },
     "POST /admin/trips/:tripId/reveal-contact": { who: "rider", reason: "audit matrix" },
     "POST /admin/incidents/:incidentId/level": { ...v, severity: "low" },

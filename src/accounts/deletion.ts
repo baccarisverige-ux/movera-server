@@ -1,3 +1,4 @@
+import { eraseBiometricRows, revokeBiometricOfAccount } from "../auth/biometric.js";
 import { sessionsRevoked } from "../auth/sessionCache.js";
 import { sql } from "kysely";
 import type { Executor, Trx } from "../db/db.js";
@@ -119,6 +120,8 @@ export async function requestAccountDeletion(trx: Trx, kind: Kind, id: string, n
   // S4c fix 3 (session check cache): the closed account is refused at once on every server copy.
   await sessionsRevoked(trx, ended.map((r) => r.session_id));
   await trx.deleteFrom("push_devices").where("actor", "=", kind).where("subject_id", "=", id).execute();
+  // Fable round 3: the phones' Face ID ends with the account.
+  await revokeBiometricOfAccount(trx, kind, id, now);
   const result = answer(now, setting);
   // v0.18.188 (contract.json#deletionFollowUp): one follow-up ticket for support; it never blocks or undoes the delete.
   if (kind === "driver") await openDeletionTicket(trx, id, now, result.eraseDueAt);
@@ -203,6 +206,8 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
   counts["auth_sessions"] = gone.rows.length;
   await sessionsRevoked(trx, gone.rows.map((r) => r.session_id));
   await run("push_devices", sql`DELETE FROM push_devices WHERE actor = ${a.kind} AND subject_id = ${a.id}`);
+  // Fable round 3: every Face ID row of the person (devices, status reports, old token hashes).
+  counts["biometric"] = await eraseBiometricRows(trx, a.kind, a.id);
   await run("notifications", sql`DELETE FROM notifications WHERE audience = ${a.kind} AND subject_id = ${a.id}`);
   // Review round 3 SHOULD: unused Apple / Google sign-in link tokens of the person's identities (name, e-mail) first.
   await run("auth_link_tokens", sql`DELETE FROM auth_link_tokens WHERE provider_subject IN (SELECT provider_subject FROM auth_provider_links WHERE actor = ${a.kind} AND subject_id = ${a.id}) AND app = ${a.kind}`);
