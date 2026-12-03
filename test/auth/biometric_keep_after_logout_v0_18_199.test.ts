@@ -132,6 +132,13 @@ describe("v0.18.199: every other revoke still revokes (also after a kept sign-ou
     expect((await bioRefresh(r.deviceId, r.token)).json().reason).toBe("biometric_revoked");
   });
 
+  it("an admin revoke of ONE device (Återkalla) after a kept sign-out", async () => {
+    const r = await signedOutKept(TEST_PHONES[2]!);
+    const res = await post(`/admin/riders/${r.sub}/biometric-devices/revoke`, { deviceId: r.deviceId, reason: "lost phone" }, { ...superAdmin, "idempotency-key": `rv1-${clock.now.getTime()}` });
+    expect(res.statusCode, res.body).toBe(200);
+    expect((await bioRefresh(r.deviceId, r.token)).json().reason).toBe("biometric_revoked");
+  });
+
   it("an admin sign-out after a kept sign-out", async () => {
     const r = await signedOutKept(TEST_PHONES[2]!);
     const res = await post(`/admin/riders/${r.sub}/sessions/sign-out`, { all: true, reason: "lost phone" }, { ...superAdmin, "idempotency-key": `so-${clock.now.getTime()}` });
