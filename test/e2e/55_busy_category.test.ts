@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { fakeOsrm, PLACES, Sim, type Driver, type Json, type Rider } from "./harness.js";
+import { bookAndAccept, fakeOsrm, PLACES, Sim, type Driver, type Json, type Rider } from "./harness.js";
 
 /**
  * v0.18.200 (contract.json#busyCategory; owner 2026-12-03 "Busy but still can book", "V1 grey Busy pill"): every quote
@@ -62,5 +62,45 @@ describe("v0.18.200 busy category", () => {
     for (const q of res.body["quotes"] as Json[]) expect(q["availability"]).toBe("available");
     const live = await rider.quote();
     for (const q of live.body["quotes"] as Json[]) expect(q["availability"]).toBe("busy");
+  });
+
+  describe("Fable: drivers that are not free make the category busy", () => {
+    const economy = async () => byCat(await rider.quote({ categoryIds: ["economy"] }))["economy"]!;
+    const online = async () => {
+      await sim.db.updateTable("drivers").set({ online_status: "online" }).where("driver_id", "=", a.id).execute();
+      await a.heartbeat();
+    };
+
+    it("control: the one free driver makes economy available", async () => {
+      await online();
+      const own = (await sim.db.selectFrom("drivers").select("category_ids").where("driver_id", "=", a.id).executeTakeFirstOrThrow()).category_ids as string[];
+      expect(own).toContain("economy");
+      expect((await economy())["availability"]).toBe("available");
+    });
+
+    it("stale location (older than the dispatch fix age): busy", async () => {
+      await online();
+      await sim.db.updateTable("driver_locations").set({ measured_at: new Date(sim.clock.now.getTime() - 3600_000) }).where("driver_id", "=", a.id).execute();
+      const q = await economy();
+      expect(q["availability"]).toBe("busy");
+      expect(q["pickupEtaSeconds"]).toBeNull();
+    });
+
+    it("driver of another zone: busy", async () => {
+      await online();
+      const zones = (await sim.db.selectFrom("drivers").select("zone_ids").where("driver_id", "=", a.id).executeTakeFirstOrThrow()).zone_ids;
+      await sim.db.updateTable("drivers").set({ zone_ids: ["Z999"] }).where("driver_id", "=", a.id).execute();
+      expect((await economy())["availability"]).toBe("busy");
+      await sim.db.updateTable("drivers").set({ zone_ids: zones }).where("driver_id", "=", a.id).execute();
+      expect((await economy())["availability"]).toBe("available");
+    });
+
+    it("driver on a trip (assigned): busy", async () => {
+      await online();
+      const other = await sim.rider(1);
+      const { tripId } = await bookAndAccept(sim, other, a, { categoryId: "economy" });
+      expect((await economy())["availability"]).toBe("busy");
+      await other.command(tripId, "cancel", { reasonCode: "plans_changed" });
+    });
   });
 });
