@@ -1,0 +1,650 @@
+{
+  "note": "v0.18.196 (contract.json#sentry.scrub): the one scrub rule set of the server, the admin panel and both apps, applied before anything reaches Sentry (apps, panel) and before Sentry text reaches an admin (server). Same results in Dart and TypeScript. cases = text, longer than 8192 characters cut with [truncated] first (also over-scrub checks: ports, durations, ids, epoch ms, IPv4, latency, Platform, LateInitializationError), values = a deep map (risky keys), exceptions = exception values by type, user = the Sentry user. Nested and array values under non-risky keys are scanned on (also Dart Map.toString). Nested and array values under non-risky keys are scanned on (also Dart Map.toString). Limit: free-text names without a key cannot be found by a pattern (documented in contract.json#sentry.scrub.names).",
+  "cases": [
+    {
+      "in": "Failed for anna.svensson@example.com",
+      "out": "Failed for [email]"
+    },
+    {
+      "in": "Call +46 70 123 45 67 now",
+      "out": "Call [phone] now"
+    },
+    {
+      "in": "phone=0701234567",
+      "out": "phone=[redacted]"
+    },
+    {
+      "in": "+33612345678",
+      "out": "[phone]"
+    },
+    {
+      "in": "call 06 12 34 56 78",
+      "out": "call [phone]"
+    },
+    {
+      "in": "name: Anna Svensson",
+      "out": "name: [redacted]"
+    },
+    {
+      "in": "first_name=Houssem",
+      "out": "first_name=[redacted]"
+    },
+    {
+      "in": "riderName: Anna",
+      "out": "riderName: [redacted]"
+    },
+    {
+      "in": "{\"firstName\":\"Anna\",\"id\":7}",
+      "out": "{\"firstName\":\"[redacted]\",\"id\":7}"
+    },
+    {
+      "in": "{\"rider_name\": \"Anna B\", \"ok\": true}",
+      "out": "{\"rider_name\": \"[redacted]\", \"ok\": true}"
+    },
+    {
+      "in": "surname=Svensson",
+      "out": "surname=[redacted]"
+    },
+    {
+      "in": "pickupAddress: Storgatan 12",
+      "out": "pickupAddress: [redacted]"
+    },
+    {
+      "in": "Storgatan 12, 114 51 Stockholm",
+      "out": "[address], [address]"
+    },
+    {
+      "in": "12 rue de la Paix, 75002 Paris",
+      "out": "[address], [address]"
+    },
+    {
+      "in": "pos 59.33258,18.06490",
+      "out": "pos [geo]"
+    },
+    {
+      "in": "{\"lat\":59.3325,\"lng\":18.0649}",
+      "out": "{\"lat\":[redacted],\"lng\":[redacted]}"
+    },
+    {
+      "in": "{lat: 59.3325, lng: 18.0649}",
+      "out": "{lat: [redacted], lng: [redacted]}"
+    },
+    {
+      "in": "GET /search?q=anna%40example.com",
+      "out": "GET /search"
+    },
+    {
+      "in": "https://admin.movera.se/riders?q=Anna+Svensson&zone=Z1",
+      "out": "https://admin.movera.se/riders"
+    },
+    {
+      "in": "mail anna%40example.com",
+      "out": "mail [email]"
+    },
+    {
+      "in": "HTTP 500 at /trips/:id",
+      "out": "HTTP 500 at /trips/:id"
+    },
+    {
+      "in": "build 1.4.0+52",
+      "out": "build 1.4.0+52"
+    },
+    {
+      "in": "timeout after 12000 ms",
+      "out": "timeout after 12000 ms"
+    },
+    {
+      "in": "at 1733140800000",
+      "out": "at 1733140800000"
+    },
+    {
+      "in": "trip 1234567890123",
+      "out": "trip 1234567890123"
+    },
+    {
+      "in": "host 192.168.10.12",
+      "out": "host 192.168.10.12"
+    },
+    {
+      "in": "order 46701234567",
+      "out": "order [phone]"
+    },
+    {
+      "in": "Call 08-123 456 78",
+      "out": "Call [phone]"
+    },
+    {
+      "in": "Appelez le 01 23 45 67 89",
+      "out": "Appelez le [phone]"
+    },
+    {
+      "in": "ring 0046701234567",
+      "out": "ring [phone]"
+    },
+    {
+      "in": "+46 (0)70 123 45 67",
+      "out": "[phone]"
+    },
+    {
+      "in": "tel=0812345678",
+      "out": "tel=[redacted]"
+    },
+    {
+      "in": "msisdn: 46701234567",
+      "out": "msisdn: [redacted]"
+    },
+    {
+      "in": "mobile: 0701234567",
+      "out": "mobile: [redacted]"
+    },
+    {
+      "in": "orderNumber=12345",
+      "out": "orderNumber=[redacted]"
+    },
+    {
+      "in": "at 59.3325 18.0649",
+      "out": "at [geo]"
+    },
+    {
+      "in": "lat 59.33 lng 18.06",
+      "out": "lat [redacted] lng [redacted]"
+    },
+    {
+      "in": "x=59.3325, y=18.0649",
+      "out": "x=[redacted], y=[redacted]"
+    },
+    {
+      "in": "coords [59.33,18.06]",
+      "out": "coords [geo]"
+    },
+    {
+      "in": "Strandvägen 7",
+      "out": "[address]"
+    },
+    {
+      "in": "Main Street 12",
+      "out": "Main [address]"
+    },
+    {
+      "in": "Stora Torg 3",
+      "out": "Stora [address]"
+    },
+    {
+      "in": "Ågatan 4B",
+      "out": "[address]"
+    },
+    {
+      "in": "anna%2540example.com",
+      "out": "[email]"
+    },
+    {
+      "in": "anna(at)example.com",
+      "out": "[email]"
+    },
+    {
+      "in": "anna (at) example.com",
+      "out": "[email]"
+    },
+    {
+      "in": "LateInitializationError: Field 'x' has not been initialized",
+      "out": "LateInitializationError: Field 'x' has not been initialized"
+    },
+    {
+      "in": "latency=120ms",
+      "out": "latency=120ms"
+    },
+    {
+      "in": "Platform: iOS 18.1",
+      "out": "Platform: iOS 18.1"
+    },
+    {
+      "in": "port 8080 on localhost:3000/api",
+      "out": "port 8080 on localhost:3000/api"
+    },
+    {
+      "in": "took 1500 ms",
+      "out": "took 1500 ms"
+    },
+    {
+      "in": "duration 00:01:30",
+      "out": "duration 00:01:30"
+    },
+    {
+      "in": "version [1.4, 2.0]",
+      "out": "version [1.4, 2.0]"
+    },
+    {
+      "in": "{\"rider\":{\"name\":\"Anna\",\"id\":7}}",
+      "out": "{\"rider\":[redacted]}"
+    },
+    {
+      "in": "{\"trip\":{\"driver\":{\"firstName\":\"Bo\",\"car\":\"ABC123\"}},\"ok\":true}",
+      "out": "{\"trip\":{\"driver\":{\"firstName\":\"[redacted]\",\"car\":\"ABC123\"}},\"ok\":true}"
+    },
+    {
+      "in": "{trip: {pickupAddress: Storgatan 12, id: 7}}",
+      "out": "{trip: {pickupAddress: [redacted], id: 7}}"
+    },
+    {
+      "in": "{\"stops\":[{\"lat\":59.33,\"lng\":18.06},{\"lat\":59.4,\"lng\":18.1}],\"n\":2}",
+      "out": "{\"stops\":[{\"lat\":[redacted],\"lng\":[redacted]},{\"lat\":[redacted],\"lng\":[redacted]}],\"n\":2}"
+    },
+    {
+      "in": "{rider: {name: Anna}, trip: {id: 7}}",
+      "out": "{rider: [redacted], trip: {id: 7}}"
+    },
+    {
+      "in": "{stops: [{lat: 59.33, lng: 18.06}]}",
+      "out": "{stops: [{lat: [redacted], lng: [redacted]}]}"
+    },
+    {
+      "in": "{'name': 'Anna', 'id': 7}",
+      "out": "{'name': '[redacted]', 'id': 7}"
+    },
+    {
+      "in": "namn: Anna",
+      "out": "namn: [redacted]"
+    },
+    {
+      "in": "adress=Storgatan 12",
+      "out": "adress=[redacted]"
+    },
+    {
+      "in": "telefon: 0701234567",
+      "out": "telefon: [redacted]"
+    },
+    {
+      "in": "prénom: Houssem",
+      "out": "prénom: [redacted]"
+    },
+    {
+      "in": "passenger: Anna B",
+      "out": "passenger: [redacted]"
+    },
+    {
+      "in": "from: Odenplan, to: T-Centralen",
+      "out": "from: [redacted], to: [redacted]"
+    },
+    {
+      "in": "ring (070) 123 45 67",
+      "out": "ring [phone]"
+    },
+    {
+      "in": "msisdn 46701234567",
+      "out": "msisdn [phone]"
+    },
+    {
+      "in": "+1 (415) 555-2671",
+      "out": "[phone]"
+    },
+    {
+      "in": "Call 08-12 34 56",
+      "out": "Call [phone]"
+    },
+    {
+      "in": "anna[at]example.com",
+      "out": "[email]"
+    },
+    {
+      "in": "åsa.öberg@exempel.se",
+      "out": "[email]"
+    },
+    {
+      "in": "pos 59.33,18.07",
+      "out": "pos [geo]"
+    },
+    {
+      "in": "pos 59,3293 18,0686",
+      "out": "pos [geo]"
+    },
+    {
+      "in": "pos 59.3293;18.0686",
+      "out": "pos [geo]"
+    },
+    {
+      "in": "59.3293 N, 18.0686 E",
+      "out": "[geo]"
+    },
+    {
+      "in": "N 59.3293, E 18.0686",
+      "out": "[geo]"
+    },
+    {
+      "in": "59°19'45\"N 18°04'07\"E",
+      "out": "[geo] [geo]"
+    },
+    {
+      "in": "12 Baker Street",
+      "out": "[address]"
+    },
+    {
+      "in": "Storgatan nr 7",
+      "out": "Storgatan [address]"
+    },
+    {
+      "in": "Strandkajen 3",
+      "out": "[address]"
+    },
+    {
+      "in": "Tullkajen 12",
+      "out": "[address]"
+    },
+    {
+      "in": "took 250 ms at 2026-12-02T10:00:00Z",
+      "out": "took 250 ms at 2026-12-02T10:00:00Z"
+    },
+    {
+      "in": "retry 3 of 5",
+      "out": "retry 3 of 5"
+    },
+    {
+      "in": "HTTP 404 /api/v1/trips/trp_12345678",
+      "out": "HTTP 404 /api/v1/trips/trp_12345678"
+    },
+    {
+      "in": "{\"rider\":{\"name\":\"Anna\",\"id\":7}}",
+      "out": "{\"rider\":[redacted]}"
+    },
+    {
+      "in": "{\"trip\":{\"driver\":{\"firstName\":\"Bo\",\"car\":\"ABC123\"}},\"ok\":true}",
+      "out": "{\"trip\":{\"driver\":{\"firstName\":\"[redacted]\",\"car\":\"ABC123\"}},\"ok\":true}"
+    },
+    {
+      "in": "{trip: {pickupAddress: Storgatan 12, id: 7}}",
+      "out": "{trip: {pickupAddress: [redacted], id: 7}}"
+    },
+    {
+      "in": "{\"stops\":[{\"lat\":59.33,\"lng\":18.06},{\"lat\":59.4,\"lng\":18.1}],\"n\":2}",
+      "out": "{\"stops\":[{\"lat\":[redacted],\"lng\":[redacted]},{\"lat\":[redacted],\"lng\":[redacted]}],\"n\":2}"
+    },
+    {
+      "in": "{rider: {name: Anna}, trip: {id: 7}}",
+      "out": "{rider: [redacted], trip: {id: 7}}"
+    },
+    {
+      "in": "{stops: [{lat: 59.33, lng: 18.06}]}",
+      "out": "{stops: [{lat: [redacted], lng: [redacted]}]}"
+    },
+    {
+      "in": "{'name': 'Anna', 'id': 7}",
+      "out": "{'name': '[redacted]', 'id': 7}"
+    },
+    {
+      "in": "namn: Anna",
+      "out": "namn: [redacted]"
+    },
+    {
+      "in": "adress=Storgatan 12",
+      "out": "adress=[redacted]"
+    },
+    {
+      "in": "telefon: 0701234567",
+      "out": "telefon: [redacted]"
+    },
+    {
+      "in": "prénom: Houssem",
+      "out": "prénom: [redacted]"
+    },
+    {
+      "in": "passenger: Anna B",
+      "out": "passenger: [redacted]"
+    },
+    {
+      "in": "from: Odenplan, to: T-Centralen",
+      "out": "from: [redacted], to: [redacted]"
+    },
+    {
+      "in": "ring (070) 123 45 67",
+      "out": "ring [phone]"
+    },
+    {
+      "in": "msisdn 46701234567",
+      "out": "msisdn [phone]"
+    },
+    {
+      "in": "+1 (415) 555-2671",
+      "out": "[phone]"
+    },
+    {
+      "in": "Call 08-12 34 56",
+      "out": "Call [phone]"
+    },
+    {
+      "in": "anna[at]example.com",
+      "out": "[email]"
+    },
+    {
+      "in": "åsa.öberg@exempel.se",
+      "out": "[email]"
+    },
+    {
+      "in": "pos 59.33,18.07",
+      "out": "pos [geo]"
+    },
+    {
+      "in": "pos 59,3293 18,0686",
+      "out": "pos [geo]"
+    },
+    {
+      "in": "pos 59.3293;18.0686",
+      "out": "pos [geo]"
+    },
+    {
+      "in": "59.3293 N, 18.0686 E",
+      "out": "[geo]"
+    },
+    {
+      "in": "N 59.3293, E 18.0686",
+      "out": "[geo]"
+    },
+    {
+      "in": "59°19'45\"N 18°04'07\"E",
+      "out": "[geo] [geo]"
+    },
+    {
+      "in": "12 Baker Street",
+      "out": "[address]"
+    },
+    {
+      "in": "Storgatan nr 7",
+      "out": "Storgatan [address]"
+    },
+    {
+      "in": "Strandkajen 3",
+      "out": "[address]"
+    },
+    {
+      "in": "Tullkajen 12",
+      "out": "[address]"
+    },
+    {
+      "in": "took 250 ms at 2026-12-02T10:00:00Z",
+      "out": "took 250 ms at 2026-12-02T10:00:00Z"
+    },
+    {
+      "in": "retry 3 of 5",
+      "out": "retry 3 of 5"
+    },
+    {
+      "in": "HTTP 404 /api/v1/trips/trp_12345678",
+      "out": "HTTP 404 /api/v1/trips/trp_12345678"
+    }
+  ],
+  "values": [
+    {
+      "in": {
+        "riderName": "Anna",
+        "destination": {
+          "street": "x"
+        },
+        "lat": 59.3,
+        "n": 3,
+        "note": "+46701234567"
+      },
+      "out": {
+        "riderName": "[redacted]",
+        "destination": "[redacted]",
+        "lat": "[redacted]",
+        "n": 3,
+        "note": "[phone]"
+      }
+    },
+    {
+      "in": {
+        "http.query": "q=Anna",
+        "http.fragment": "x",
+        "url": "/s?q=1",
+        "latency": 5,
+        "platformName": "iOS",
+        "LateInit": 1
+      },
+      "out": {
+        "http.query": "[redacted]",
+        "http.fragment": "[redacted]",
+        "url": "/s",
+        "latency": 5,
+        "platformName": "[redacted]",
+        "LateInit": 1
+      }
+    },
+    {
+      "in": {
+        "a": {
+          "b": {
+            "c": {
+              "d": {
+                "e": {
+                  "f": {
+                    "g": {
+                      "h": {
+                        "i": "deep"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "out": {
+        "a": {
+          "b": {
+            "c": {
+              "d": {
+                "e": {
+                  "f": {
+                    "g": {
+                      "h": "[redacted]"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "in": {
+        "rider": {
+          "name": "Anna",
+          "id": 7
+        },
+        "stops": [
+          {
+            "lat": 59.3,
+            "lng": 18
+          }
+        ],
+        "meta": {
+          "trip": {
+            "pickupAddress": "x",
+            "n": 1
+          }
+        }
+      },
+      "out": {
+        "rider": "[redacted]",
+        "stops": [
+          {
+            "lat": "[redacted]",
+            "lng": "[redacted]"
+          }
+        ],
+        "meta": {
+          "trip": {
+            "pickupAddress": "[redacted]",
+            "n": 1
+          }
+        }
+      }
+    },
+    {
+      "in": {
+        "rider": {
+          "name": "Anna",
+          "id": 7
+        },
+        "stops": [
+          {
+            "lat": 59.3,
+            "lng": 18
+          }
+        ],
+        "meta": {
+          "trip": {
+            "pickupAddress": "x",
+            "n": 1
+          }
+        }
+      },
+      "out": {
+        "rider": "[redacted]",
+        "stops": [
+          {
+            "lat": "[redacted]",
+            "lng": "[redacted]"
+          }
+        ],
+        "meta": {
+          "trip": {
+            "pickupAddress": "[redacted]",
+            "n": 1
+          }
+        }
+      }
+    }
+  ],
+  "exceptions": [
+    {
+      "type": "FormatException",
+      "value": "Unexpected character (at character 1)\n{\"name\":\"Anna\"}",
+      "out": "[redacted]"
+    },
+    {
+      "type": "SyntaxError",
+      "value": "Unexpected token A in JSON at position 9",
+      "out": "[redacted]"
+    },
+    {
+      "type": "StateError",
+      "value": "Bad state: no rider anna@example.se",
+      "out": "Bad state: no rider [email]"
+    }
+  ],
+  "user": {
+    "in": {
+      "id": "rdr_8f2a91c4",
+      "email": "a@b.se",
+      "username": "Anna",
+      "ip_address": "1.2.3.4"
+    },
+    "out": {
+      "id": "rdr_8f2a91c4"
+    }
+  },
+  "truncate": {
+    "rule": "scrub first, then cut at a space before 8192 with [truncated]"
+  }
+}

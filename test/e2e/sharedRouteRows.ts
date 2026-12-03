@@ -57,6 +57,8 @@ export const SHARED_ROWS: Record<string, Row> = {
   // v0.18.193 (contract.json#diagnosticTrace): the bug-log trace and the trace switch, for the signed-in rider or driver.
   "POST /telemetry/traces": { scope: "self" },
   "GET /telemetry/trace-switch": { scope: "self" },
+  // v0.18.196 (contract.json#sentry): the per-app Sentry switch (?app= before sign-in; else the caller's own app).
+  "GET /telemetry/sentry-switch": { scope: "self" },
   "GET /trips/:tripId/path": { scope: "trip" },
   "POST /account/terms/accept": { scope: "self" },
   "POST /account/legal/accept": { scope: "self" },
