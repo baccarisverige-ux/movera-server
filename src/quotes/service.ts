@@ -57,6 +57,8 @@ export type QuoteView = {
   tripMeters: number;
   /** route-eta-2026-12-01: seconds for the nearest available driver of the category to reach the pickup; null: none online or a booked ride. */
   pickupEtaSeconds: number | null;
+  /** v0.18.200 (contract.json#busyCategory): busy = no free online driver of the category now; a booked ride is never busy. */
+  availability: "available" | "busy";
   routeSource: "google" | "osrm" | "estimate";
   /** v0.18.167 (contract.json#googleRouteLine): the stored Google polyline, only when routeSource is google. */
   routePolyline?: string;
@@ -215,6 +217,8 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
         created_at: now,
       })
       .execute();
+    // route-eta-2026-12-01: the pickup time from the nearest available driver of the category (null: none online).
+    const pickupEtaSeconds = kind === "scheduled" ? null : await pickupEtaSecondsFor(trx, { pickup: body.pickup, zone_id: zone.zoneId }, categoryId, now);
     quotes.push({
       quoteId,
       categoryId,
@@ -229,8 +233,9 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
       // v0.18.163 (contract.json#liveTraffic.quote): the drive time and distance this price used, and where they came from.
       tripSeconds: leg.durationSeconds,
       tripMeters: leg.distanceMeters,
-      // route-eta-2026-12-01: the pickup time from the nearest available driver of the category (null: none online).
-      pickupEtaSeconds: kind === "scheduled" ? null : await pickupEtaSecondsFor(trx, { pickup: body.pickup, zone_id: zone.zoneId }, categoryId, now),
+      pickupEtaSeconds,
+      // v0.18.200 (contract.json#busyCategory, owner "Busy but still can book"): from the same driver query; booked = never busy.
+      availability: kind === "scheduled" || pickupEtaSeconds !== null ? "available" : "busy",
       routeSource: leg.source,
       // v0.18.167 (contract.json#googleRouteLine, owner 2026-11-26 "Oui, corriger"): the Google route this price used, so
       // the rider map draws it; the polyline the one quote call already stored, never a new call. Only when from Google.
