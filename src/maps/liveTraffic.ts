@@ -18,12 +18,24 @@ export function liveTrafficDefault(country: string | null | undefined): boolean 
 }
 
 /**
- * v0.18.171 (contract.json#googleRoadLines.setting; owner 2026-11-27 "4 Google calls per trip, the quote included", range
- * 1-4, the admin may only lower it): DispatchDocument.liveTraffic.roadLines { on, maxCallsPerTrip }.
+ * v0.18.194 Fable round 6 (contract.json#googleRoadLines.setting): DispatchDocument.liveTraffic.roadLines.maxCallsPerTrip
+ * is now the trip's SAFETY CEILING on ALL Google calls (the quote, every first route of a leg, every re-route):
+ * default 20, range 10-50 per zone. It never blocks a normal trip; it stops a runaway one. (Was v0.18.171: 4 calls a
+ * trip, range 1-4; an old stored value out of the new range reads as the default 20.)
  */
-export const MAX_CALLS_PER_TRIP_DEFAULT = 4;
-export const MAX_CALLS_PER_TRIP_RANGE = [1, 4] as const;
-export type RoadLines = { on: boolean; maxCallsPerTrip: number };
+export const MAX_CALLS_PER_TRIP_DEFAULT = 20;
+export const MAX_CALLS_PER_TRIP_RANGE = [10, 50] as const;
+/**
+ * route-eta-2026-12-01 (owner 2026-12-01 "More Google calls"; Fable rounds 4-6): re-routes per TRIP
+ * (trips.route_reroutes, kept over boarding and driver changes). Default 8, range 0-20, per zone:
+ * DispatchDocument.liveTraffic.roadLines.reroutesPerTrip. The first route of each leg is never a re-route.
+ */
+export const REROUTES_PER_TRIP_DEFAULT = 8;
+export const REROUTES_PER_TRIP_RANGE = [0, 20] as const;
+export type RoadLines = { on: boolean; maxCallsPerTrip: number; reroutesPerTrip: number };
+
+/** Fable round 6: the trip's safety ceiling on all Google calls (maxCallsPerTrip). */
+export const tripCallCap = (roadLines: RoadLines): number => roadLines.maxCallsPerTrip;
 
 export type LiveTrafficSettings = { on: boolean; roadLines: RoadLines } & Recall;
 
@@ -48,7 +60,13 @@ export async function liveTrafficSettings(ex: Executor, zoneId: string): Promise
     // `on` follows liveTraffic.on unless set; never on while live traffic itself is off.
     on: (on as boolean) && (typeof rl["on"] === "boolean" ? rl["on"] : true),
     maxCallsPerTrip: typeof max === "number" && Number.isInteger(max) && max >= lo && max <= hi ? max : MAX_CALLS_PER_TRIP_DEFAULT,
+    reroutesPerTrip: (() => {
+      const r = rl["reroutesPerTrip"];
+      const [rlo, rhi] = REROUTES_PER_TRIP_RANGE;
+      return typeof r === "number" && Number.isInteger(r) && r >= rlo && r <= rhi ? r : REROUTES_PER_TRIP_DEFAULT;
+    })(),
   };
+  if (!(on as boolean) || !roadLines.on) noteSilentFallback(zoneId, !(on as boolean) ? "live_traffic_off" : "road_lines_off");
   return { on: on as boolean, roadLines, offRouteMeters: pick("offRouteMeters"), offRouteSeconds: pick("offRouteSeconds"), behindMinutes: pick("behindMinutes") };
 }
 
@@ -67,4 +85,23 @@ export async function tripTimeRouter(ex: Executor, zoneId: string, routers: Traf
   } catch {
     return routers.roads;
   }
+}
+
+/**
+ * Review round 2 (silent fallbacks): one warn line per zone and reason per hour when a zone runs without Google road
+ * lines (live traffic or road lines off), so "no line, estimate ETA" is never silent. app.ts sets the logger.
+ */
+type FallbackLog = { warn(data: Record<string, unknown>, message: string): void };
+let fallbackLog: FallbackLog | undefined;
+const lastNoted = new Map<string, number>();
+export function setSilentFallbackLog(log: FallbackLog | undefined): void {
+  fallbackLog = log;
+}
+export function noteSilentFallback(zoneId: string, reason: "live_traffic_off" | "road_lines_off" | "no_google_key", now = Date.now()): void {
+  const key = `${zoneId}|${reason}`;
+  const last = lastNoted.get(key);
+  if (last !== undefined && now - last < 3_600_000) return;
+  lastNoted.set(key, now);
+  if (lastNoted.size > 1000) lastNoted.delete(lastNoted.keys().next().value!);
+  fallbackLog?.warn({ googleRoutes: "silent_fallback", zoneId, reason }, "Google road lines are not used here: no road line is drawn and ETAs are estimates");
 }

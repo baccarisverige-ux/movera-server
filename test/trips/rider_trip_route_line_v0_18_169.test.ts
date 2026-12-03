@@ -86,6 +86,7 @@ describe("TripProjection.routePolyline (v0.18.169)", () => {
     const admin = await adminSession(app, database.db, "super", { now: clock.now });
     const read = await call(app, "GET", `/admin/trips/${tripId}`, admin.headers);
     expect(read.statusCode).toBe(200);
-    expect(read.json()).not.toHaveProperty("routePolyline");
+    // route-eta-2026-12-01 (owner "the ADMIN panel too"): the admin's own trip read carries the road line now.
+    expect(read.json()).toMatchObject({ routePolyline: LINE });
   });
 });

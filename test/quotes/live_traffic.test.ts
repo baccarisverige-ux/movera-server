@@ -76,7 +76,8 @@ describe("live traffic (v0.18.163)", () => {
     try {
       const res = await app.inject({ method: "GET", url: "/api/v1/routes/driving/18.0649,59.3326;18.0735,59.3143?overview=full&geometries=geojson", headers: driver });
       expect(res.statusCode, res.body).toBe(200);
-      expect(res.json()).toMatchObject({ code: "Ok", routes: [{ geometry: { type: "LineString", coordinates: [[18.0649, 59.3326], [18.0735, 59.3143]] } }] });
+      // route-eta-2026-12-01 (neverStraight): no trip = no Google call and NO geometry (was: the straight line).
+      expect(res.json()).toMatchObject({ code: "Ok", source: "estimate", routes: [{ geometry: { coordinates: [] } }] });
       expect(calls).toBe(0);
     } finally {
       traffic.route = before;

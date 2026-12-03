@@ -23,8 +23,9 @@ const used = (country: string, kind: "quote" | "road_line", calls: number) => da
 const budget = async (at = now) => (await findCauses(database.db, at)).filter((c) => c.key.startsWith("system_health:google_routes_budget"));
 
 describe("the Google budget alert (v0.18.171)", () => {
-  it("599 road-line calls: none; 600 (SE + FR): the warning in every country's book", async () => {
-    await used("SE", "road_line", 400);
+  // route-eta-2026-12-01 (owner "More Google calls"): the road-line share is 1,000 by default (was 600).
+  it("999 road-line calls: none; 1,000 (SE + FR): the warning in every country's book", async () => {
+    await used("SE", "road_line", 800);
     await used("FR", "road_line", 199);
     expect(await budget()).toEqual([]);
     await database.db.updateTable("google_route_calls_daily").set({ calls: 200 }).where("country", "=", "FR").execute();
@@ -35,11 +36,22 @@ describe("the Google budget alert (v0.18.171)", () => {
   });
 
   it("2,000 calls in all: critical; the next Los Angeles day: gone", async () => {
-    await used("SE", "quote", 1400);
-    await used("FR", "road_line", 600);
+    await used("SE", "quote", 1000);
+    await used("FR", "road_line", 1000);
     const alerts = await budget();
     expect(alerts.length).toBeGreaterThan(0);
     for (const a of alerts) expect(a.level).toBe("critical");
     expect(await budget(new Date("2026-11-28T08:30:00Z"))).toEqual([]);
+  });
+
+  // Fable round 4 (v0.18.194): prices stop at quotesPerDay (1,000), so reaching it is alerted (important).
+  it("1,000 price calls: the prices alert in every country's book; 999: none", async () => {
+    const prices = async () => (await findCauses(database.db, now)).filter((c) => c.key.startsWith("system_health:google_routes_prices"));
+    await used("SE", "quote", 999);
+    expect(await prices()).toEqual([]);
+    await used("FR", "quote", 1);
+    const alerts = await prices();
+    expect(alerts.length).toBeGreaterThan(0);
+    for (const a of alerts) expect(a).toMatchObject({ kind: "system_health", level: "important", zoneId: null });
   });
 });

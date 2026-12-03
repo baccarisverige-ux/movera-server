@@ -4,6 +4,7 @@ import { checkTripLength, checkWindow } from "../reservations/service.js";
 import { checkMaxStops, maxStopsOf } from "../trips/onTripSettings.js";
 import { contract } from "../contract/contract.js";
 import type { Db, Executor, Trx } from "../db/db.js";
+import { pickupEtaSecondsFor } from "../trips/upgrade.js";
 import { tripTimeRouter } from "../maps/liveTraffic.js";
 import { schemaProblem } from "../contract/schemas.js";
 import { ApiError, badRequest } from "../http/errors.js";
@@ -54,6 +55,8 @@ export type QuoteView = {
   /** v0.18.163 (contract.json#liveTraffic.quote). */
   tripSeconds: number;
   tripMeters: number;
+  /** route-eta-2026-12-01: seconds for the nearest available driver of the category to reach the pickup; null: none online or a booked ride. */
+  pickupEtaSeconds: number | null;
   routeSource: "google" | "osrm" | "estimate";
   /** v0.18.167 (contract.json#googleRouteLine): the stored Google polyline, only when routeSource is google. */
   routePolyline?: string;
@@ -226,6 +229,8 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
       // v0.18.163 (contract.json#liveTraffic.quote): the drive time and distance this price used, and where they came from.
       tripSeconds: leg.durationSeconds,
       tripMeters: leg.distanceMeters,
+      // route-eta-2026-12-01: the pickup time from the nearest available driver of the category (null: none online).
+      pickupEtaSeconds: kind === "scheduled" ? null : await pickupEtaSecondsFor(trx, { pickup: body.pickup, zone_id: zone.zoneId }, categoryId, now),
       routeSource: leg.source,
       // v0.18.167 (contract.json#googleRouteLine, owner 2026-11-26 "Oui, corriger"): the Google route this price used, so
       // the rider map draws it; the polyline the one quote call already stored, never a new call. Only when from Google.

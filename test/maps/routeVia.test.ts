@@ -84,7 +84,8 @@ describe("POST /routes via the stops (A14, §66)", () => {
   it("no road: the straight line through every stop, never from → to", async () => {
     const res = await post(noRoad, { mode: "driving", from: SODERTALJE, via: [STOCKHOLM], to: ARLANDA });
     expect(res.statusCode).toBe(200);
-    expect(res.json().points).toEqual([SODERTALJE, STOCKHOLM, ARLANDA]);
+    // route-eta-2026-12-01 (contract.json#routeEtaEverywhere.neverStraight): no road line = no geometry, never a straight join.
+    expect(res.json().points).toEqual([]);
   });
 
   it("more than 10 stops or a bad stop is 400", async () => {
