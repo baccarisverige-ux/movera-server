@@ -12522,7 +12522,7 @@
   },
   "biometricSignIn": {
     "since": "0.18.195",
-    "note": "v0.18.195 (job 0.18.189, biometric sign-in for existing accounts; renumbered 2026-12-02 to merge after v0.18.194; owner 2026-11-29 \"Could we add Face ID connection when driver and rider have already account ?\", \"Build now\", \"SMS only the first time to sign in. After Face ID is registered, no SMS is needed again. Otherwise (without Face ID) it asks for SMS again.\", mockups v5 + flow video OK \"Yes, build\"; Rules plan/PLAN-biometric-signin.md; owner 2026-12-02 final design: the sign-in block (Välkommen tillbaka, Logga in med Face ID, Annan metod) the Face ID choice screen (after the first SMS sign-in and once for people already signed in), a one-time push to existing accounts (admin on/off per country + send now), admin askScreen on/off; owner 2026-12-02 the 2 revoke fixes; Rule 0; X-Api-Version stays `0.5`; additive, optional; server migration 0151): after an SMS sign-in the rider and driver apps may keep a device-bound biometric token in the phone's Keychain / Keystore behind Face ID, Touch ID or Android biometrics. On the next app open, or when the session has ended by itself, the phone's own scan starts at once and the token buys a new session with POST /auth/biometric/refresh: no SMS. Nothing biometric ever leaves the phone; the server keeps only a hash of a random token.",
+    "note": "v0.18.195 (job 0.18.189, biometric sign-in for existing accounts; renumbered 2026-12-02 to merge after v0.18.194; owner 2026-11-29 \"Could we add Face ID connection when driver and rider have already account ?\", \"Build now\", \"SMS only the first time to sign in. After Face ID is registered, no SMS is needed again. Otherwise (without Face ID) it asks for SMS again.\", mockups v5 + flow video OK \"Yes, build\"; Rules plan/PLAN-biometric-signin.md; owner 2026-12-02 final design: the sign-in block (Välkommen tillbaka, Logga in med Face ID, Annan metod) the Face ID choice screen (after the first SMS sign-in and once for people already signed in), a one-time push to existing accounts (admin on/off per country + send now), admin askScreen on/off; owner 2026-12-02 the 2 revoke fixes; Rule 0; X-Api-Version stays `0.5`; additive, optional; server migration 0152 (+ 0152_biometric_sessions_index)): after an SMS sign-in the rider and driver apps may keep a device-bound biometric token in the phone's Keychain / Keystore behind Face ID, Touch ID or Android biometrics. On the next app open, or when the session has ended by itself, the phone's own scan starts at once and the token buys a new session with POST /auth/biometric/refresh: no SMS. Nothing biometric ever leaves the phone; the server keeps only a hash of a random token.",
     "routes": {
       "enroll": "POST /auth/biometric/enroll",
       "refresh": "POST /auth/biometric/refresh",
@@ -12801,6 +12801,11 @@
         "sv": "{method} fungerar inte just nu. Välj Annan metod.",
         "fr": "{method} ne fonctionne pas pour le moment. Choisissez Autre méthode.",
         "en": "{method} is not working right now. Choose Another method."
+      },
+      "scanFailed": {
+        "sv": "Det gick inte att öppna {method}. Försök igen eller välj Annan metod.",
+        "fr": "Impossible d'ouvrir {method}. Réessayez ou choisissez Autre méthode.",
+        "en": "Could not open {method}. Try again or choose Another method."
       }
     },
     "iosUsage": {

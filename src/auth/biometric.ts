@@ -399,11 +399,12 @@ export type StatusBody = { deviceId: string; platform: "ios" | "android"; capabl
 
 /** PUT /auth/biometric/status (contract.json#biometricSignIn.status): the phone's report; answers the country's switches. */
 export async function reportBiometricStatus(trx: Trx, who: { actor: App; subjectId: string }, body: StatusBody, now: Date): Promise<{ enabled: boolean; askScreen: boolean; askAgainDays: number; autoScan: boolean }> {
-  // Fable round 3: another account's install id is refused; at most STATUS_ROWS_MAX phones per person (the oldest go).
+  // Fable round 4 (item 1): one app install can serve two accounts (a shared or handed-down phone keeps the first
+  // account's device rows). Answered like enrol (never refused: the rows are per person); the overlap is logged, and
+  // the log row commits with the answer. At most STATUS_ROWS_MAX phones per person (the oldest go).
   const foreign = await trx.selectFrom("biometric_devices").select("id").where("device_id", "=", body.deviceId).where((eb) => eb.or([eb("actor", "<>", who.actor), eb("subject_id", "<>", who.subjectId)])).executeTakeFirst();
   if (foreign !== undefined) {
     await audit(trx, { adminId: null, action: "biometric.device_header_mismatch", targetType: who.actor, targetId: who.subjectId, detail: { deviceId: body.deviceId, where: "status" }, at: now });
-    throw new ApiError("forbidden", "This phone belongs to another account.", { reason: "biometric_device_not_yours" });
   }
   await trx
     .insertInto("biometric_status")

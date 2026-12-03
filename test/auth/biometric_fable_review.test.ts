@@ -278,10 +278,15 @@ describe("biometric sign-in: Fable round 3", () => {
     expect(res.statusCode).toBe(400);
   });
 
-  it("PUT status: another account's device id is refused; at most 5 rows per person (the oldest go)", async () => {
+  // Fable round 4 (item 1): a shared phone (one app install, two accounts) keeps the first account's device row; the
+  // status of the second account is answered like enrol (never 403), and the overlap is logged and kept.
+  it("PUT status: another account's install id is answered (as enrol) and logged; at most 5 rows per person", async () => {
     const a = await enrolled(TEST_PHONES[2]!);
     const b = await smsSignIn(TEST_PHONES[3]!, "rider");
-    expect((await status(b.headers, a.deviceId)).statusCode).toBe(403);
+    expect((await status(b.headers, a.deviceId)).statusCode).toBe(200);
+    expect((await enroll(b.headers, a.deviceId)).statusCode).toBe(201);
+    const logged = await database.db.selectFrom("admin_audit").select("action").where("target_id", "=", b.sub).where("action", "=", "biometric.device_header_mismatch").execute();
+    expect(logged.length).toBeGreaterThanOrEqual(1);
     for (let k = 0; k < 7; k++) {
       clock.now = new Date(clock.now.getTime() + 1000);
       expect((await status(b.headers, newDevice())).statusCode).toBe(200);
