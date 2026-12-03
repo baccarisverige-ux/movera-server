@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.195",
+  "version": "0.18.196",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -13326,5 +13326,158 @@
     "oldApps": "Old app builds: an app that sends X-Contract-Version below 0.18.194 may read points[0] of a route, so POST /routes, GET /routes/driving and GET /trips/{tripId}/path still answer it the asked points (the old behaviour) where a 0.18.194 app gets no geometry. A request without the header is a new client. The schema minItems 0 is safe for old builds because of this rule.",
     "pickupEtaSource": "Quote.pickupEtaSeconds is the dispatch estimate (nearest free online driver, straight distance x road factor at the pickup speed), not Google: one Google call per candidate driver per quote would use the daily budget. Once matched, the waiting ETA follows the Google route, so the number can change at match; the apps show the server number on both screens (owner informed).",
     "rerouteTiming": "The ETA tick re-routes when off the route (or driving away) for AT LEAST offRouteSeconds (>=, so with the 30 s tick it lands on the next tick). Zones without Google road lines (live traffic or road lines off) and a server without a Google key log one warn line per zone per hour (googleRoutes: silent_fallback)."
+  },
+  "sentry": {
+    "since": "0.18.196",
+    "note": "v0.18.196 (Sentry crash reporting; owner 2026-12-02 \"Yes, add Sentry\" (EU region), \"Owner + support role\"; Rules decisions/session-2026-12-01.md, plan/NUMBERS.md; Rule 0; X-Api-Version stays 0.5; additive, optional; server migration 0153; openapi part 2110; follows v0.18.195): Sentry (EU, de.sentry.io) is added NEXT TO the crash catcher (v0.18.158) and the bug log (v0.18.193); it does not replace them. Sentry catches native crashes and app hangs our own log cannot see. Projects: movera-rider, movera-driver, movera-admin; the organization is set by env on the server (SENTRY_ORG), never in code or the apps.",
+    "region": "EU: ingest and API at de.sentry.io (https://de.sentry.io/api/0).",
+    "dsn": "Each app reads its DSN only from a build-time define: Flutter --dart-define=SENTRY_DSN, admin VITE_SENTRY_DSN. CI passes it from the GitHub Actions secret SENTRY_DSN. An empty DSN = Sentry is never started. A DSN or token is never written in code, the contract, PRs or Rules.",
+    "init": "An app starts Sentry only when (1) its DSN is non-empty AND (2) the server answered on for that app (GET /telemetry/sentry-switch?app=). Nothing starts from a kept answer: no answer = not started. The app asks again each time it comes back to the front and every minute while running (apps), or when the tab becomes visible and every minute while it is visible (admin panel); an answer off closes Sentry at once. Sentry counts as started only after init succeeded; a failed init is tried again at the next check. Off = Sentry.init is never called and nothing is sent.",
+    "sent": "ALLOWLIST, deny by default (Fable round 4 design change 2026-12-02; see allow): the event is rebuilt in beforeSend from these fields only — exception type + stack frames (file, function, line, column, in_app; no variables or source lines) + mechanism type and handled; the exception message and any message / logentry only when it is exactly one of allow.messages, else \"[message removed]\"; breadcrumbs as category, type, level and timestamp, with data only for navigation (from / to as route templates) and http (method, status code, URL as a path template with ids replaced); contexts os / browser / runtime name + version, device model + family + simulator + arch, app version + build + in_foreground; tag role; user { id }; release, environment, platform, level, timestamp, sdk, debug_meta. Nothing else (no extra, no other tags or contexts, no request, no fingerprint, no server name). Native crashes and app hangs come from the native SDK on iOS / Android with the user { id } and role from the scope; Sentry's own server-side data scrubbing and IP scrubbing are on in the three projects (owner 2026-12-02). Tracing is OFF everywhere: no transactions and no spans.",
+    "neverSent": "Never: name, phone, e-mail, address, coordinates, IP address, search text or URL queries, free text typed by a person, tokens or cookies. The event is rebuilt from an allowlist in beforeSend (see allow), breadcrumbs in beforeBreadcrumb; sendDefaultPii = false (Dart and the native SDKs; admin: dataCollection all off), no screenshot or view hierarchy, no native HTTP breadcrumbs or failed-request events, no Sentry JS SDK on Flutter web. The regex scrubber (scrub, fixtures/sentry_scrub.json) is a second layer on the few allowed strings. fixtures/sentry_adversarial.json proves it through the real SDK hooks in every client and through the server relay. Native crash and hang events from the iOS / Android SDKs do not pass the Dart hooks; Sentry's server-side data scrubbing and IP scrubbing are on in the three projects.",
+    "scrub": {
+      "riskyKeys": "risky keys are matched on whole words of the key (camelCase, snake_case, dots and dashes split; not latency, Platform, LateInitializationError): name, firstname, lastname, surname, fullname, displayname, username, namn, nom, prénom, address, adress, street, pickup, dropoff, destination, from, to, rider, passenger, email, mail, phone, telefon, mobile, tel, msisdn, number, lat, lng, lon, latitude, longitude, coord(s), coordinates, x, y, query, fragment, search, q -> the whole value [redacted] (maps; text with \"key\", 'key' or key then : or =; an object or array value whole). The value of a non-risky key is scanned on, so nested objects and arrays (also Dart Map.toString) are covered.",
+      "email": "e-mails (@, %40, %2540, (at), [at]; non-ASCII local parts) -> [email]",
+      "query": "the ?query of every URL or path is dropped (search text)",
+      "geo": "coordinates: pairs with a comma, semicolon or space (also decimal commas), [lat,lng] arrays, N/E forms, degrees-minutes-seconds, and lat / lng followed by a number -> [geo] / [redacted]",
+      "address": "street + number (Swedish -gatan/-vägen/-torg/-strand/-kajen..., French number + rue/avenue..., English 12 Baker Street / Main Street 12), nr 7, and postcode + town -> [address]",
+      "phone": "+ country code (also +46 (0)70..., +1 (415) ...), 00 + country code, 46 / 33 + 8-10 digits, (070) 123 45 67, or a 0-number of 8-14 digits (08-12 34 56, 01 23 45 67 89) -> [phone]; never epoch ms, plain ids, IPv4, ports or durations",
+      "exceptions": "FormatException / SyntaxError / JSON parse errors -> the whole value [redacted] (they quote the input)",
+      "depth": "deeper than 8 levels -> [redacted] (fail closed)",
+      "names": "Limit: a free-text name without a key (\"for Anna Svensson\") cannot be found by a pattern. The apps and the panel never put a person's name in an error message; exception values of JSON parse errors are dropped whole.",
+      "dart": "The Dart scrubber also covers contexts (except the os / device / app / browser name and version), culprit, fingerprint, serverName and the exception mechanism data and description. On iOS and Android the native HTTP breadcrumbs and failed-request events are off (recordHttpBreadcrumbs false, captureFailedRequests false); breadcrumb values under keys with query or fragment are redacted. On the web the Sentry JS SDK is not loaded (no CDN script, no JS global handlers); Dart errors go through the Dart scrubber.",
+      "admin": "The admin panel also sets dataCollection { userInfo: false, cookies: false, httpHeaders: false, httpBodies: [], urlQueryParams: false } (sendDefaultPii has no effect in @sentry/react 11) and turns the DOM click / key breadcrumbs off (breadcrumbsIntegration({ dom: false })); any ui.* breadcrumb that still comes has every [attr=\"...\"] value removed (aria-label, title, alt can hold names). The browser and OS name and version stay.",
+      "marks": [
+        "[redacted]",
+        "[email]",
+        "[geo]",
+        "[address]",
+        "[phone]"
+      ],
+      "length": "a string longer than 8192 characters is cut there and ends with [truncated] before scrubbing (bounded work; tested at 8 KB)"
+    },
+    "options": {
+      "sendDefaultPii": false,
+      "tracesSampleRate": 0,
+      "enableNativeCrashHandling": true,
+      "enableAppHangTracking": true,
+      "anrEnabled": true,
+      "appHangTimeoutSeconds": 5,
+      "attachScreenshot": false,
+      "attachViewHierarchy": false,
+      "environment": "production only for production builds (apps: --dart-define=SENTRY_ENVIRONMENT=production in the production release workflows; admin: VITE_SENTRY_ENV=production in the production build); every other build is test"
+    },
+    "keepCrashCatcher": "The crash catcher (POST /telemetry/crashes) and the bug log (POST /telemetry/traces) keep working unchanged whether Sentry is on or off; the app's error handlers call ours first, then Sentry.",
+    "setting": "Server table sentry_settings (one row): rider_on, driver_on, admin_on (default false: off until the owner turns each app on) and keep_days (the view log, 1-365, default 90). Admin › Crashes & errors › Sentry: one switch per app, shown to every admin and usable only with settings.publish (audited sentry_settings.update). GET /telemetry/sentry-switch?app=rider|driver|admin -> { on } (no sign-in needed, so a crash before sign-in is caught; signed in without app = the caller's own app; neither = off); at most 30 calls per address per minute (429 rate_limited).",
+    "server": "The server reads SENTRY_API_TOKEN and SENTRY_ORG from env (both set by env, no default). Missing either = configured false: the admin Sentry tab says \"not configured\" and the proxy reads answer 503 unavailable / sentry_not_configured. The server only reads from Sentry (issues per project, issue detail, latest events) at https://de.sentry.io/api/0; it never writes to Sentry. Every text it relays (title, culprit, message, frames, breadcrumbs, release, OS, device) goes through the same scrub rules first. Project per app: rider -> movera-rider, driver -> movera-driver, admin -> movera-admin.",
+    "admin": "Admin › Crashes & errors › Sentry (one tab per app: Rider app | Driver app | Admin panel), read through the server only (the panel never calls Sentry). List: title, culprit, level, count (events), users, first seen, last seen, status. Detail: the issue, its latest events (release, platform, OS, device, time, top frames, breadcrumbs) and the person.",
+    "person": "The Sentry user id is mapped to our person with its role tag (rider -> riders, driver -> drivers, admin -> admins). Every admin sees \"Rider #1234\" (the role and the last 4 characters of the id). Only the roles super (owner) and support also see the first name and the phone, and support only for a rider or driver in their zones (all zones = everyone); an admin person shows the first name to super only. Every issue-list open by an admin (GET /admin/sentry/{app}/issues?view=open; the panel's automatic refresh sends no view and is not logged) and every issue-detail read writes one row in sentry_views (admin, admin role, app, issue or list, people, revealed true/false, time); kept keep_days (default 90; housekeeping cleanup_sentry_views). The log is read in Admin › Crashes & errors › Sentry › View log (GET /admin/sentry/views, permission audit.read). Never in Sentry.",
+    "roles": {
+      "revealRoles": [
+        "super",
+        "support"
+      ],
+      "supportZones": "support: only people in the admin's zones",
+      "readRoles": "any signed-in admin (like Crashes & errors, v0.18.158)",
+      "settingsPermission": "settings.publish",
+      "viewLogPermission": "audit.read"
+    },
+    "projects": {
+      "rider": "movera-rider",
+      "driver": "movera-driver",
+      "admin": "movera-admin"
+    },
+    "texts": {
+      "adminSentry": {
+        "sv": "Sentry",
+        "fr": "Sentry",
+        "en": "Sentry"
+      },
+      "adminSentryNotConfigured": {
+        "sv": "Sentry är inte konfigurerat",
+        "fr": "Sentry n’est pas configuré",
+        "en": "Sentry is not configured"
+      },
+      "adminSentryOn": {
+        "sv": "Skicka till Sentry",
+        "fr": "Envoyer à Sentry",
+        "en": "Send to Sentry"
+      },
+      "adminSentryEvents": {
+        "sv": "Förekomster",
+        "fr": "Occurrences",
+        "en": "Occurrences"
+      },
+      "adminSentryUsers": {
+        "sv": "Användare",
+        "fr": "Utilisateurs",
+        "en": "Users"
+      },
+      "adminSentryLastSeen": {
+        "sv": "Senast sedd",
+        "fr": "Vu la dernière fois",
+        "en": "Last seen"
+      },
+      "adminSentryPerson": {
+        "sv": "Person",
+        "fr": "Personne",
+        "en": "Person"
+      },
+      "adminSentryEmpty": {
+        "sv": "Inga problem",
+        "fr": "Aucun problème",
+        "en": "No issues"
+      },
+      "adminSentryOff": {
+        "sv": "Av: appen slutar skicka till Sentry nästa gång den startar eller öppnas igen.",
+        "fr": "Désactivé : l’app arrête d’envoyer à Sentry au prochain démarrage ou retour dans l’app.",
+        "en": "Off: the app stops sending to Sentry the next time it starts or is opened again."
+      },
+      "adminSentryViews": {
+        "sv": "Visningslogg",
+        "fr": "Journal des consultations",
+        "en": "View log"
+      },
+      "adminSentryKeepDays": {
+        "sv": "Spara visningsloggen (dagar)",
+        "fr": "Conserver le journal (jours)",
+        "en": "Keep the view log (days)"
+      }
+    },
+    "nativeSymbols": "Follow-up (not in v0.18.196): upload iOS dSYMs and Android R8 / ProGuard mappings so native stack frames are readable.",
+    "allow": {
+      "messages": [
+        "[message removed]",
+        "Null check operator used on a null value",
+        "Unexpected null value.",
+        "Bad state: No element",
+        "Bad state: Too many elements",
+        "Bad state: Stream has already been listened to.",
+        "setState() called after dispose()",
+        "Connection closed before full header was received",
+        "Connection refused",
+        "Connection reset by peer",
+        "Connection timed out",
+        "Software caused connection abort",
+        "Failed host lookup",
+        "Failed to fetch",
+        "Load failed",
+        "NetworkError when attempting to fetch resource.",
+        "Network request failed",
+        "ResizeObserver loop completed with undelivered notifications.",
+        "ResizeObserver loop limit exceeded",
+        "Request timed out"
+      ],
+      "exceptionType": "an identifier ([A-Za-z_$][\\w$.<>]{0,80}), else Error",
+      "frames": "filename, abs_path, function, module, package (query and fragment cut; else [frame]), lineno, colno, in_app; at most 60 frames; never vars, context_line, pre_context or post_context; file names and line numbers are never redacted",
+      "breadcrumbs": "category / type ([a-z][a-z0-9_.-]{0,40}), level, timestamp; data only: navigation from / to and http method / status_code / url, every path as a template: no host, query or fragment, and only the segments of a fixed list of route words are kept (api, v1, riders, trips, ...; ROUTE_WORDS in sentryAllow.ts / sentry_allow.dart); every other segment is :x; never message or other data",
+      "contexts": "os name/version/build, browser name/version, runtime name/version, device model/family/simulator/arch, app app_version/app_build/in_foreground; each value a short token the scrubber leaves unchanged",
+      "tags": "role only",
+      "user": "{ id } only",
+      "tracing": "tracesSampleRate 0 in every client; the apps also turn auto performance tracing off; beforeSendTransaction returns null; the admin panel sets ignoreSpans [/.*/] so no span is sent (beforeSendSpan cannot drop a span in @sentry/react 11 and is not used)",
+      "secondLayer": "the regex scrubber (scrub) runs on the few allowed strings; it scrubs first and then cuts at a space before 8192 characters; the query rule is linear",
+      "adversarial": "fixtures/sentry_adversarial.json: every client sends each text through the real SDK hooks as exception, message, breadcrumb, extra, tag and context; no needle may reach the sent event; the server relay test feeds them as Sentry API answers",
+      "relay": "The server relay keeps only: issue id (digits), shortId in Sentry's form, title / message as \"Type: [message removed]\" unless a fixed safe text (native kinds App Hanging, ANR, Fatal Exception, WatchdogTermination keep their kind), culprit only as a frame, level / status / platform from fixed lists, event id (hex), frames, allowed breadcrumbs, release / OS / device by kind."
+    }
   }
 }
