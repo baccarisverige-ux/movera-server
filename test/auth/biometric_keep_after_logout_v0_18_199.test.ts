@@ -3,7 +3,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { TEST_PHONES, seedTestPhones } from "../../src/auth/testPhones.js";
 import { TEST_CODE } from "../../src/auth/service.js";
-import { contract } from "../../src/contract/contract.js";
+import { CONTRACTS_DIR, contract } from "../../src/contract/contract.js";
+import { readFileSync } from "node:fs";
 import { readEnv } from "../../src/env.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
@@ -33,6 +34,8 @@ afterAll(async () => {
 beforeEach(async () => {
   clock.now = new Date(clock.now.getTime() + 3600_000);
   await database.db.deleteFrom("config_live").where("doc", "=", "country_rules").where("zone_id", "=", "standard-SE").execute();
+  // The P1 tests publish for real: start each test with no history (versions start again at 1).
+  for (const table of ["config_history", "config_drafts"] as const) await database.db.deleteFrom(table).where("doc", "=", "country_rules").where("zone_id", "=", "standard-SE").execute();
   superAdmin = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
 });
 
@@ -44,7 +47,7 @@ async function smsSignIn(phone: string, appName: "rider" | "driver", device?: st
   const verify = await post("/auth/otp/verify", { phone, sessionId: challenge.json().sessionId, code: TEST_CODE }, device ? { "x-movera-device": device } : {});
   expect(verify.statusCode, verify.body).toBe(200);
   const body = verify.json() as { accessToken: string; refreshToken: string };
-  return { headers: { authorization: `Bearer ${body.accessToken}` } as Record<string, string>, accessToken: body.accessToken, ...claims(body.accessToken) };
+  return { headers: { authorization: `Bearer ${body.accessToken}` } as Record<string, string>, accessToken: body.accessToken, refreshToken: body.refreshToken, ...claims(body.accessToken) };
 }
 const bioRefresh = (deviceId: string, biometricToken: string) => post("/auth/biometric/refresh", { deviceId, biometricToken });
 async function setRules(rules: unknown) {
@@ -211,5 +214,57 @@ describe("v0.18.199: every other revoke still revokes (also after a kept sign-ou
     const again = await smsSignIn(TEST_PHONES[3]!, "rider", r.deviceId);
     expect((await post("/account/deletion", {}, { ...again.headers, "idempotency-key": `del-${clock.now.getTime()}` })).statusCode).toBe(202);
     expect((await bioRefresh(r.deviceId, r.token)).statusCode).toBe(401);
+  });
+});
+
+let keyCounter = 0;
+/** The admin's real save + publish of the SE country standard (Fable round 1, P1). */
+async function publishKeep(keep: boolean) {
+  const sample = (name: string) => JSON.parse(readFileSync(`${CONTRACTS_DIR}/fixtures/config/${name}.json`, "utf8"));
+  const r = sample("rider_app_config"), d = sample("driver_app_config");
+  const headers = { ...superAdmin, "content-type": "application/json" };
+  const draft = await app.inject({ method: "GET", url: "/api/v1/admin/config/country_rules?country=SE", headers });
+  const expectedVersion = draft.statusCode === 200 ? (draft.json() as { version: number }).version : 1;
+  const document = { version: 1, publishedAt: clock.now.toISOString(), country: "SE", currency: "SEK", tips: r.tips ?? [], raiseSteps: r.raiseSteps ?? [], driverBonus: d.driverBonus ?? {}, biometricSignIn: { keepAfterSignOut: keep } };
+  const put = await app.inject({ method: "PUT", url: "/api/v1/admin/config/country_rules", headers: { ...headers, "idempotency-key": `fable-p1-put-key-${++keyCounter}` }, payload: { expectedVersion, country: "SE", document } });
+  expect(put.statusCode, put.body).toBe(200);
+  const pub = await app.inject({ method: "POST", url: "/api/v1/admin/config/country_rules/publish", headers: { ...headers, "idempotency-key": `fable-p1-pub-key-${++keyCounter}` }, payload: { country: "SE", expectedVersion: (put.json() as { version: number }).version } });
+  expect(pub.statusCode, pub.body).toBe(200);
+}
+
+describe("Fable round 1 (v0.18.199)", () => {
+  it("P1: the switch off, then on again: a phone kept from before stays revoked (401); audited", async () => {
+    await publishKeep(true);
+    const r = await signedOutKept(TEST_PHONES[0]!);
+    await publishKeep(false);
+    await publishKeep(true);
+    const res = await bioRefresh(r.deviceId, r.token);
+    expect([res.statusCode, res.json().reason]).toEqual([401, "biometric_revoked"]);
+    const row = await database.db.selectFrom("admin_audit").select("detail").where("action", "=", "biometric.keep_turned_off").orderBy("at", "desc").executeTakeFirstOrThrow();
+    expect(JSON.stringify(row.detail)).toContain(r.deviceId);
+  });
+
+  it("P1: a phone still signed in keeps Face ID when the switch goes off", async () => {
+    await publishKeep(true);
+    const r = await enrolled(TEST_PHONES[1]!);
+    await publishKeep(false);
+    expect((await bioRefresh(r.deviceId, r.token)).statusCode).toBe(200);
+  });
+
+  it("P3: only the person's own sign-out is exempt: a reused refresh token still ends the device", async () => {
+    const r = await enrolled(TEST_PHONES[2]!);
+    // The session this phone last opened ends for another reason (a reused refresh token).
+    await database.db.updateTable("auth_sessions").set({ revoked_at: clock.now, revoked_reason: "refresh_token_reused" }).where("session_id", "=", r.sid).execute();
+    expect((await bioRefresh(r.deviceId, r.token)).json().reason).toBe("biometric_revoked");
+  });
+
+  it("P3: through the real route: refresh-token reuse ends the session, then the kept token is refused", async () => {
+    const r = await enrolled(TEST_PHONES[1]!);
+    const first = await post("/auth/refresh", { refreshToken: r.refreshToken });
+    expect(first.statusCode, first.body).toBe(200);
+    // The new refresh token is used, so the old one coming back is reuse (not a lost answer).
+    expect((await post("/auth/refresh", { refreshToken: first.json().refreshToken })).statusCode).toBe(200);
+    expect((await post("/auth/refresh", { refreshToken: r.refreshToken })).json().reason).toBe("refresh_token_reused");
+    expect((await bioRefresh(r.deviceId, r.token)).json().reason).toBe("biometric_revoked");
   });
 });

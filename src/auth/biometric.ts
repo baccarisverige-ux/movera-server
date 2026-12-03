@@ -339,6 +339,31 @@ export async function revokeBiometricOfSession(trx: Trx, sessionId: string, now:
 }
 
 /**
+ * Fable round 1 (v0.18.199, P1): when a country standard's keepAfterSignOut goes from on to off, the phones of that
+ * country kept after their own sign-out lose Face ID now, so turning the switch on again never brings them back.
+ * Phones still signed in keep it (their next sign-out follows the new setting). Audited once per publish.
+ */
+export async function revokeKeptBiometricOfCountry(trx: Trx, country: string, adminId: string | null, now: Date): Promise<number> {
+  const rows = await trx
+    .selectFrom("biometric_devices as bd")
+    .innerJoin("auth_sessions as s", "s.session_id", "bd.session_id")
+    .leftJoin("riders as r", (j) => j.onRef("r.rider_id", "=", "bd.subject_id").on("bd.actor", "=", "rider"))
+    .leftJoin("drivers as d", (j) => j.onRef("d.driver_id", "=", "bd.subject_id").on("bd.actor", "=", "driver"))
+    .select(["bd.id", "bd.device_id", "r.phone as riderPhone", "d.phone as driverPhone"])
+    .where("bd.revoked_at", "is", null)
+    .where("s.revoked_reason", "=", OWN_SIGN_OUT)
+    .execute();
+  const mine = rows.filter((row) => {
+    const phone = row.riderPhone ?? row.driverPhone;
+    return phone !== null && countryOfPhone(phone) === country;
+  });
+  if (mine.length === 0) return 0;
+  await trx.updateTable("biometric_devices").set({ revoked_at: now, revoked_reason: "keep_after_sign_out_off" }).where("id", "in", mine.map((row) => row.id)).where("revoked_at", "is", null).execute();
+  await audit(trx, { adminId, action: "biometric.keep_turned_off", targetType: "country", targetId: country, detail: { country, deviceIds: mine.map((row) => row.device_id) }, at: now });
+  return mine.length;
+}
+
+/**
  * v0.18.199: a phone or e-mail change ends the Face ID of phones kept after a sign-out (their session is already ended,
  * so the change cannot end it); the phone making the change keeps its own, as before.
  */
