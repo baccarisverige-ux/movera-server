@@ -1,4 +1,5 @@
 import { markRiderSeen } from "../riders/presence.js";
+import { wantsLegacyGeometry } from "../maps/routes.js";
 import { confirmUpgrade, upgradeQuote } from "./upgrade.js";
 import { appClientOf } from "../config/appUpdate.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -111,7 +112,10 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
   app.get(`${API_PREFIX}/trips/:tripId/path`, async (request) => {
     const who = await authenticate(request, guard, ["rider", "driver"]);
     const { tripId } = parseBody(z.object({ tripId: ID }), request.params);
-    return tripPath(deps.db, roads, tripId, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId });
+    const path = await tripPath(deps.db, roads, tripId, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId });
+    // Review round 2: an older app build gets the old planned line instead of an empty one (it may index points[0]).
+    if (path.points.length === 0 && wantsLegacyGeometry(request.headers["x-contract-version"])) return { ...path, source: "planned" as const, points: [path.pickup, ...path.stops, path.dropoff] };
+    return path;
   });
 
   // v0.18.7 (contract.json#pickupWaiting.pickupMove): the rider moves the pickup, at most booking.maxPickupMoveMeters.
@@ -257,7 +261,7 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
   app.get(`${API_PREFIX}/rider/trips/active`, async (request, reply) => {
     const who = await authenticate(request, guard, ["rider"]);
     const trip = await activeTrip(deps.db, who.subjectId);
-    return trip === undefined ? reply.status(204).send() : withDriverPosition(deps.db, trip, tripProjection(trip, "rider", { routeLine: true }));
+    return trip === undefined ? reply.status(204).send() : withDriverPosition(deps.db, trip, tripProjection(trip, "rider", { routeLine: true, leg: true }));
   });
 
   app.get(`${API_PREFIX}/rider/trips`, async (request) => {

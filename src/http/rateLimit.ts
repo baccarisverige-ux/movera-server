@@ -46,7 +46,8 @@ export const SIGN_IN_PATHS: readonly string[] = [`${API_PREFIX}/auth/otp/request
  * media type) is counted on the address at 1 x by the error handler (unreadBody), as before Q118.
  */
 const OTP_ROUTES: ReadonlySet<string> = new Set(SIGN_IN_PATHS.map((path) => `POST ${path}`));
-const REFRESH_ROUTES: ReadonlySet<string> = new Set([`POST ${API_PREFIX}/auth/refresh`, `POST ${API_PREFIX}/admin/auth/refresh`]);
+// Fable review 2026-12-02 (S7): the Face ID sign-in is a refresh route too.
+export const REFRESH_ROUTES: ReadonlySet<string> = new Set([`POST ${API_PREFIX}/auth/refresh`, `POST ${API_PREFIX}/admin/auth/refresh`, `POST ${API_PREFIX}/auth/biometric/refresh`]);
 export const SIGN_IN_CEILING_FACTOR = 10;
 
 /**

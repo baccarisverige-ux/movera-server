@@ -29,7 +29,7 @@ export type RoadWorld = Awaited<ReturnType<typeof roadWorld>>;
 export async function roadWorld(options: { hub?: NotificationHub; database?: TestDatabase } = {}) {
   const database: TestDatabase = options.database ?? (await freshDatabase());
   const clock = { now: new Date("2026-11-08T12:00:00Z") };
-  const google = { calls: 0, fail: false as false | "error" | "quota", asked: [] as LatLng[][], during: undefined as undefined | (() => Promise<void>) };
+  const google = { calls: 0, fail: false as false | "error" | "quota", asked: [] as LatLng[][], during: undefined as undefined | (() => Promise<void>), bend: false };
   const traffic: Router = {
     route: async (points) => {
       google.calls += 1;
@@ -37,7 +37,9 @@ export async function roadWorld(options: { hub?: NotificationHub; database?: Tes
       if (google.during) await google.during();
       const meters = Math.round(haversineKm(points[0]!, points[points.length - 1]!) * 1000);
       if (google.fail) return { distanceMeters: meters, durationSeconds: Math.round(meters / 7), source: "estimate" };
-      return { distanceMeters: meters, durationSeconds: Math.round(meters / 5), source: "google", polyline: encodePolyline(points), points };
+      // Fable round 5 (e2e): a real road line has more than 2 points; bend puts a corner between each pair.
+      const line = google.bend ? points.flatMap((p, i) => (i === 0 ? [p] : [{ lat: points[i - 1]!.lat, lng: p.lng }, p])) : points;
+      return { distanceMeters: meters, durationSeconds: Math.round(meters / 5), source: "google", polyline: encodePolyline(line), points: line };
     },
   };
   const app: FastifyInstance = await testWorld(database.db, database.url, clock, { traffic, ...(options.hub ? { hub: options.hub } : {}) });
@@ -77,6 +79,7 @@ export async function roadWorld(options: { hub?: NotificationHub; database?: Tes
     clock.now = new Date(clock.now.getTime() + 3600_000);
     google.fail = false;
     google.during = undefined;
+    google.bend = false;
     await database.db.updateTable("trips").set({ status: "cancelled_by_admin" }).where("status", "not in", ["completed", "cancelled_by_admin", "cancelled_by_rider", "cancelled_by_driver", "no_show", "expired"]).execute();
     await database.db.deleteFrom("timers").execute();
     await database.db.deleteFrom("offers").execute();

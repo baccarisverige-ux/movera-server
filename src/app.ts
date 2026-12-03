@@ -1,4 +1,5 @@
 import { GoogleRoutesRouter, setLiveTrafficConfigured } from "./maps/googleRoutes.js";
+import { noteSilentFallback, setSilentFallbackLog } from "./maps/liveTraffic.js";
 import { configureSessionCache } from "./auth/sessionCache.js";
 import { pricingRoutes } from "./pricing/routes.js";
 import { jobsHeartbeat } from "./jobs/heartbeat.js";
@@ -391,6 +392,9 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
             })
           : undefined;
     setLiveTrafficConfigured(trafficRoads !== undefined);
+    // Review round 2 (silent fallbacks): zones running without Google road lines, and a server without the key, log it.
+    setSilentFallbackLog(app.log);
+    if (trafficRoads === undefined && env.MOVERA_ENV !== "development" && router === undefined) noteSilentFallback("*", "no_google_key");
     // v0.18.7: the ETA timer (trips/eta.ts) routes with the same router as the quotes; main.ts reads it here.
     // v0.18.163: main.ts hands `trafficRouter` to the leave-on-time check and the ETA ticks (trips/etaRoute.ts).
     app.decorate("router", roads);

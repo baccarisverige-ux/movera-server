@@ -21,7 +21,7 @@ _LTD = S["DispatchDocument"]["properties"]["liveTraffic"]["properties"]
 assert "roadLines" not in _LTD, "liveTraffic.roadLines exists before v0.18.171"
 _LTD["roadLines"] = obj({
     "on": b(_V171 + "true: GET /routes/driving may ask Google for the driver's road line; default follows liveTraffic.on."),
-    "maxCallsPerTrip": i(_V171 + _GR["calls"] + " 1 to 4, default 4.", minimum=1, maximum=4),
+    "maxCallsPerTrip": i(_V171 + _GR["calls"] + " The safety ceiling: 10 to 50, default 20 (v0.18.194; was 1 to 4, default 4). The schema accepts 1 to 50 so an old saved 1-4 still publishes and restores; any value below 10 READS as 20.", minimum=1, maximum=50),
 }, desc=_V171 + _GR["setting"], addl=False)
 assert "/admin/maps/google-budget" not in PATHS, "/admin/maps/google-budget exists before v0.18.171"
 S["GoogleRoutesBudget"] = obj(OrderedDict([

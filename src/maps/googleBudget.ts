@@ -2,15 +2,16 @@ import { sql } from "kysely";
 import type { Executor } from "../db/db.js";
 
 /**
- * v0.18.171 (contract.json#googleRoadLines.dailyBudget / dayBoundary; owner 2026-11-27: 2,000 Google Routes calls a day,
- * 1,400 for prices and 600 for road lines): ONE daily budget for all countries together, because Google's quota is per
+ * v0.18.171 (contract.json#googleRoadLines.dailyBudget / dayBoundary; owner 2026-11-27: 2,000 Google Routes calls a day;
+ * v0.18.194 defaults 1,000 for prices and 1,000 for road lines): ONE daily budget for all countries together, because Google's quota is per
  * project. The day is the America/Los_Angeles calendar day (Google's per-day quota resets at midnight Pacific time).
  * The per-country rows of google_route_calls_daily are for reporting only; every limit is checked on the day's SUM.
- *  - Quotes may use the whole daily limit.
+ *  - Quotes (prices and POST /routes previews) stop at quotesPerDay (v0.18.194 round 3); a budget alert is raised then.
  *  - Road lines stop first: re-routes and ETA re-calls at 80% of the road-line share, the drive to the pickup at 100%.
  * The numbers are in the DB (every server copy sees the same); a race between copies can overshoot by a call or two.
  */
-export const GOOGLE_BUDGET_DEFAULTS = { dailyLimit: 2000, quotesPerDay: 1400 } as const;
+/** route-eta-2026-12-01 (owner "More Google calls"): road lines 600 -> 1,000 a day by default (prices 1,400 -> 1,000); the admin sets both (Google budget page). */
+export const GOOGLE_BUDGET_DEFAULTS = { dailyLimit: 2000, quotesPerDay: 1000 } as const;
 export const DAILY_LIMIT_RANGE = [100, 100_000] as const;
 /** Re-routes and ETA re-calls stop at this part of the road-line share (the drive to the pickup goes on to 100%). */
 export const REROUTE_SHARE = 0.8;
@@ -44,7 +45,9 @@ export async function googleUse(ex: Executor, now: Date): Promise<GoogleUse> {
 /** May one more Google call of this kind go out today? (no count) */
 export function budgetAllows(budget: GoogleBudget, use: GoogleUse, ask: GoogleCallBudget): boolean {
   if (use.quotes + use.roadLines >= budget.dailyLimit) return false;
-  if (ask.kind === "quote") return true;
+  // Review round 3 (route-eta-2026-12-01): prices (quotes and the POST /routes previews) stay inside quotesPerDay, so
+  // they can never use the road-line share the first pickup route and the re-routes need.
+  if (ask.kind === "quote") return use.quotes < budget.quotesPerDay;
   const share = Math.max(0, budget.dailyLimit - budget.quotesPerDay);
   const cap = ask.stage === "pickup" ? share : Math.floor(share * REROUTE_SHARE);
   return use.roadLines < cap;

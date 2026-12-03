@@ -516,7 +516,8 @@ paths:
         and a live trip queued after the current one do not count) answers 409 conflict, reason sign_out_on_trip, with message
         texts.finishTripFirst in the driver''s language. The session, the push devices and the trip stay as they are. The
         rider app is not refused. A session already ended is still 204 (signing out twice is fine); an expired access token
-        of an active session is checked like any other.'
+        of an active session is checked like any other. v0.18.195 (job 0.18.189, contract.json#biometricSignIn): also revokes
+        the biometric device whose last session this is.'
       tags:
       - Auth
       x-actor:
@@ -5862,6 +5863,10 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      description: ' v0.18.194 (contract.json#routeEtaEverywhere): GET /admin/trips/{tripId} (the admin trip read only; never
+        the list, events or command answers) carries TripProjection.routePolyline (the booked Google route) and TripProjection.legRoute
+        (the current leg''s stored Google route, re-routes included) when the trip has them; the admin trip map draws them
+        (planned line and driver-to-pickup line) and never a straight join. 0 Google calls.'
   /admin/trips/{tripId}/cancel:
     post:
       operationId: adminCancelTrip
@@ -10886,7 +10891,19 @@ paths:
       summary: Road route between two points (Movera OSRM)
       description: 'No route → 404 not_found (reason no_route); the app then draws a straight line. lat / lng as everywhere
         else. v0.18.41 §66: No road route: the answer is the straight line through every point, [from, ...via, to], never
-        from -> to when there are stops.'
+        from -> to when there are stops. v0.18.194 (contract.json#routeEtaEverywhere): POST /routes (from v0.18.194): with
+        a Google router and the zone''s roadLines on, the road line is asked from Google, counted on the PRICES share of the
+        daily budget (kind quote, inside quotesPerDay, so previews never use the road-line share), at most 20 calls per caller
+        per hour, cached per leg (points rounded to 3 decimals, about 100 m) for 30 minutes in a bounded cache (2,000 legs).
+        Over any of these, or with Google failing: points [] (no geometry), provider estimate, distance and duration still
+        answered; the apps draw no line. Every map in the rider app, the driver app and the admin panel draws a route only
+        when it has MORE than two points (a road line). A line of two points or fewer (the straight estimate, source estimate,
+        or a straight join of the stops) is never drawn: no line until the road line is there, or the last real road line
+        kept and marked approximate. The driven GPS trace (admin) is real and is drawn as it is. A straight JOIN of points
+        (two points, or three or more points joined straight: the stops, the waypoints, the asked points) is never a road
+        line either: the server sends no geometry for it (POST /routes points [], GET /routes/driving coordinates [], GET
+        /trips/{tripId}/path points [] with source estimate) and no client draws one. The only straight piece allowed is the
+        short connector (at most 300 m) from the car to the nearest point of a real road line.'
       tags:
       - Maps
       x-actor:
@@ -10931,33 +10948,46 @@ paths:
       operationId: osrmDrivingRoute
       summary: Turn-by-turn route for driver navigation (OSRM v5 pass-through)
       description: 'Same path syntax and query as OSRM /route/v1/driving. No route → 200 {code: "NoRoute", routes: []}. About
-        30 per minute per driver (429). Auth and rate errors use Error. v0.18.163 (contract.json#liveTraffic): GET /routes/driving
-        (the driver app''s route line on its map) never calls Google: on the driver''s active trip it answers the stored Google
-        route of the current leg (trips.eta_route, else the booked quote route to the drop-off), in the same OSRM-shaped JSON
-        the driver app reads (code Ok, routes[0].distance / duration / geometry.coordinates; legs empty, so no turn-by-turn
-        steps); with no trip or no stored route, the straight line through the asked points. Only the ETA tick asks Google
-        again, under the off-route / late rule (recall), so a trip stays at about 2 calls. v0.18.171 (contract.json#googleRoadLines):
-        GET /routes/driving/{coordinates} (replaces liveTraffic.navigation from v0.18.171; that text is kept as it was, Rule
-        21): on the caller''s own active trip leg (to the pickup, or to the drop-off) the server answers the stored Google
-        route (trips.eta_route, else the booked quote route to the drop-off) cut from the point nearest the car (source stored,
-        no Google call) while the car is within offRouteMeters of it. With no stored route, or the car more than offRouteMeters
-        off it, it asks Google once (car to the leg''s target through the stops still ahead) and stores the answer as trips.eta_route,
-        so the ETA tick follows it and does not ask again (source google). With no active trip, roadLines off, the cap or
-        the daily budget reached, or Google failing: the stored line cut at the car (source stored), else the straight line
-        through the asked points (source estimate). Always code Ok and status 200, never an error for these. A fixed 50 m,
-        the same as the driver app''s own off-route rule; it is not the ETA re-call setting (liveTraffic.offRouteMeters, 200
-        m by default), which stays for the ETA tick. Only the caller''s own active trip leg is routed and written. The origin
-        is the first asked point only when it is within 150 m of the driver''s last stored position (driver_locations, at
-        most 120 s old); otherwise the stored position. No active leg or no stored position: no Google call and nothing written
-        (source estimate). At most maxCallsPerTrip Google Routes calls per trip (default 4), the quote call INCLUDED: the
-        trip''s counter starts at 1 when its quote was answered by Google (quote route source google), else at 0; then 1 for
-        the drive to the pickup (made by GET /routes/driving or by the first ETA tick, whichever comes first; the other follows
-        the stored route) and the rest for re-routes and ETA re-calls (off the route, behind). The rider''s maps add 0 calls.
-        POST /routes is unchanged (estimate). At the cap (or with the road-line budget used): no Google call. The ETA tick
-        keeps following the stored Google route (remaining distance along it, source google), never jumps to the straight-line
-        estimate while a stored route exists; GET /routes/driving answers source stored, else estimate. At most one road-line
-        Google call per trip leg per 60 s, checked against the stored route''s time (trips.eta_route.at) in the database,
-        so it holds across server copies. Any in-memory cache is best effort per copy.'
+        30 per minute per driver (429). Auth and rate errors use Error. v0.18.163 (contract.json#liveTraffic): Replaced by
+        contract.json#googleRoadLines.navigation and, from v0.18.194, contract.json#routeEtaEverywhere (navigationMatch, neverStraight):
+        GET /routes/driving may ask Google for the caller''s active trip leg (pickup, next stop or drop-off); with no road
+        line it answers no geometry (source estimate), never a straight line, except to an app older than 0.18.194 (routeEtaEverywhere.oldApps).
+        The old text is kept as navigationBefore194 (Rule 21). v0.18.171 (contract.json#googleRoadLines): GET /routes/driving/{coordinates}
+        (replaces liveTraffic.navigation from v0.18.171; that text is kept as it was, Rule 21): on the caller''s own active
+        trip leg (to the pickup, or to the drop-off) the server answers the stored Google route (trips.eta_route, else the
+        booked quote route to the drop-off) cut from the point nearest the car (source stored, no Google call) while the car
+        is within offRouteMeters of it. With no stored route, or the car more than offRouteMeters off it, it asks Google once
+        (car to the leg''s target through the stops still ahead) and stores the answer as trips.eta_route, so the ETA tick
+        follows it and does not ask again (source google). With no active trip, roadLines off, the cap or the daily budget
+        reached, or Google failing: the stored line cut at the car (source stored), else no geometry (source estimate; never
+        a straight line, contract.json#routeEtaEverywhere.neverStraight; an app older than 0.18.194 still gets the asked points,
+        routeEtaEverywhere.oldApps). Always code Ok and status 200, never an error for these. A fixed 50 m, the same as the
+        driver app''s own off-route rule; it is not the ETA re-call setting (liveTraffic.offRouteMeters, 200 m by default),
+        which stays for the ETA tick. Only the caller''s own active trip leg is routed and written. The origin is the first
+        asked point only when it is within 150 m of the driver''s last stored position (driver_locations, at most 120 s old);
+        otherwise the stored position. No active leg or no stored position: no Google call and nothing written (source estimate).
+        v0.18.194 (Fable round 6, the rule in force): (1) the FIRST route of each leg (to the pickup, to each stop, to the
+        drop-off; a new driver''s first pickup route included) is ALWAYS allowed and counted; (2) re-routes (off the route,
+        wrong way, behind, the driver''s off-route re-ask) are at most reroutesPerTrip per TRIP (trips.route_reroutes, kept
+        over boarding and driver changes; default 8, 0-20); (3) a SAFETY CEILING of maxCallsPerTrip (default 20, 10-50) on
+        ALL the trip''s Google calls (trips.google_route_calls: the Google quote, every first route, every re-route) stops
+        a runaway trip and never a normal one; (4) the daily budget (road-line share, prices inside quotesPerDay). The rider''s
+        maps add 0 calls; POST /routes is on the prices share. At a limit (the safety ceiling, reroutesPerTrip for a re-route,
+        or the daily budget): no Google call. The ETA tick keeps following the stored Google route (remaining distance along
+        it, source google), never jumps to the straight-line estimate while a stored route exists; GET /routes/driving answers
+        source stored, else estimate (no geometry). The first route of a leg is refused only by the safety ceiling or the
+        daily budget. At most one road-line Google call per trip leg per 60 s, checked against the stored route''s time (trips.eta_route.at)
+        in the database, so it holds across server copies. Any in-memory cache is best effort per copy. v0.18.194 (contract.json#routeEtaEverywhere):
+        GET /routes/driving answers the active trip leg only when the asked destination (last point) is that leg''s target
+        or a stop still ahead (within 150 m; a stop gets the leg''s road line cut at the stop); any other asked route (destination
+        mode, a preview) gets no Google call and no geometry (source estimate). Every map in the rider app, the driver app
+        and the admin panel draws a route only when it has MORE than two points (a road line). A line of two points or fewer
+        (the straight estimate, source estimate, or a straight join of the stops) is never drawn: no line until the road line
+        is there, or the last real road line kept and marked approximate. The driven GPS trace (admin) is real and is drawn
+        as it is. A straight JOIN of points (two points, or three or more points joined straight: the stops, the waypoints,
+        the asked points) is never a road line either: the server sends no geometry for it (POST /routes points [], GET /routes/driving
+        coordinates [], GET /trips/{tripId}/path points [] with source estimate) and no client draws one. The only straight
+        piece allowed is the short connector (at most 300 m) from the car to the nearest point of a real road line.'
       tags:
       - Maps
       x-actor:
@@ -11367,7 +11397,15 @@ paths:
         §12) from boarding to the end: fixes with accuracy ≤ 50 m, a step only once the car moved 25 m, no step faster than
         150 km/h, then evenly thinned to at most maxPoints. At least 2 such points are needed. No usable trace (the trace
         was deleted after liveDrivers.traceKeepDays, or never sent): the server''s road route (§10, OSRM or the straight-line
-        estimate) from the pickup through the stops to the drop-off.'
+        estimate) from the pickup through the stops to the drop-off. v0.18.194 (contract.json#routeEtaEverywhere): Every map
+        in the rider app, the driver app and the admin panel draws a route only when it has MORE than two points (a road line).
+        A line of two points or fewer (the straight estimate, source estimate, or a straight join of the stops) is never drawn:
+        no line until the road line is there, or the last real road line kept and marked approximate. The driven GPS trace
+        (admin) is real and is drawn as it is. A straight JOIN of points (two points, or three or more points joined straight:
+        the stops, the waypoints, the asked points) is never a road line either: the server sends no geometry for it (POST
+        /routes points [], GET /routes/driving coordinates [], GET /trips/{tripId}/path points [] with source estimate) and
+        no client draws one. The only straight piece allowed is the short connector (at most 300 m) from the car to the nearest
+        point of a real road line.'
       tags:
       - Trips
       x-actor:
@@ -21614,12 +21652,13 @@ paths:
       summary: The daily Google Routes budget and today's use
       description: 'v0.18.171 (contract.json#googleRoadLines): GET /admin/maps/google-budget (settings.read) answers GoogleRoutesBudget
         { dailyLimit, quotesPerDay, roadLinesPerDay, today { day, quotes, roadLines } }; with nothing saved it answers the
-        defaults (dailyLimit 2000, quotesPerDay 1400, roadLinesPerDay 600) and today''s counts (0 when no call was made).
+        defaults (dailyLimit 2000, quotesPerDay 1000, roadLinesPerDay 1,000) and today''s counts (0 when no call was made).
         PUT /admin/maps/google-budget (settings.publish, an admin who covers every country) { dailyLimit, quotesPerDay } with
         dailyLimit 100..100000 (owner: "we can add more limit later", so a higher Google quota is an admin change only, never
         a new contract version) and quotesPerDay 0..dailyLimit. Errors: quotesPerDay above dailyLimit = 400 invalid_budget;
         an admin who does not cover every country = 403 not_all_countries. Audited like a config publish. GET is open to any
-        settings.read admin on purpose: the numbers are global counts with no personal data. New admin alert system_health:google_routes_budget:<CC>,
+        settings.read admin on purpose: the numbers are global counts with no personal data. (v0.18.194: default 1,000 prices
+        / 1,000 road lines; POST /routes previews count on the prices share.) New admin alert system_health:google_routes_budget:<CC>,
         raised in every country''s alert book (kind system_health; each country''s system_health on/level applies) with the
         same condition for all countries, because the budget is global: warning when today''s road-line calls (all countries
         together) reach roadLinesPerDay, critical when all calls reach dailyLimit. The existing system_health:live_traffic:<CC>
@@ -21662,17 +21701,20 @@ paths:
       summary: Change the daily Google Routes budget split
       description: 'v0.18.171 (contract.json#googleRoadLines): GET /admin/maps/google-budget (settings.read) answers GoogleRoutesBudget
         { dailyLimit, quotesPerDay, roadLinesPerDay, today { day, quotes, roadLines } }; with nothing saved it answers the
-        defaults (dailyLimit 2000, quotesPerDay 1400, roadLinesPerDay 600) and today''s counts (0 when no call was made).
+        defaults (dailyLimit 2000, quotesPerDay 1000, roadLinesPerDay 1,000) and today''s counts (0 when no call was made).
         PUT /admin/maps/google-budget (settings.publish, an admin who covers every country) { dailyLimit, quotesPerDay } with
         dailyLimit 100..100000 (owner: "we can add more limit later", so a higher Google quota is an admin change only, never
         a new contract version) and quotesPerDay 0..dailyLimit. Errors: quotesPerDay above dailyLimit = 400 invalid_budget;
         an admin who does not cover every country = 403 not_all_countries. Audited like a config publish. GET is open to any
-        settings.read admin on purpose: the numbers are global counts with no personal data. One daily budget for all countries
-        together (Google''s quota is per project): dailyLimit (default 2000, the owner''s Google Cloud quota) split into quotesPerDay
-        (default 1400) for prices and the rest (default 600) for road lines. The limits are checked against the SUM over all
-        countries; per-country counts are for reporting only. Quotes may use the whole limit. Road-line calls stop first:
-        re-routes and ETA re-calls at 80% of the road-line share, the drive to the pickup at 100%. Over it: source stored
-        / estimate as above.'
+        settings.read admin on purpose: the numbers are global counts with no personal data. (v0.18.194: default 1,000 prices
+        / 1,000 road lines; POST /routes previews count on the prices share.) One daily budget for all countries together
+        (Google''s quota is per project): dailyLimit (default 2000, the owner''s Google Cloud quota) split into quotesPerDay
+        (default 1000) for prices and the rest (default 1,000) for road lines. The limits are checked against the SUM over
+        all countries; per-country counts are for reporting only. Quotes stop at quotesPerDay (a budget alert is raised when
+        they reach it). Road-line calls stop first: re-routes and ETA re-calls at 80% of the road-line share, the drive to
+        the pickup at 100%. Over it: source stored / estimate as above. (v0.18.194: default 1,000 prices / 1,000 road lines;
+        quotes and the POST /routes previews count on the prices share and stop at quotesPerDay, so they never use the road-line
+        share.)'
       tags:
       - Admin · Config
       x-actor:
@@ -23092,6 +23134,493 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AdminTracePersonSwitch'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /auth/biometric/refresh:
+    post:
+      operationId: biometricRefresh
+      summary: Sign in again with the phone's biometric token (no SMS)
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): No bearer. Body { deviceId, biometricToken }.
+        200 AuthTokens + biometricToken: a NEW session (the same as an SMS sign-in, including the driver''s one-phone rule)
+        and the next biometric token. The account checks of POST /auth/otp/verify run first: a closed account, a blocked or
+        suspended rider is refused the same way; a suspended driver signs in and sees his Suspended screen, as with SMS. Refused
+        with 401 unauthenticated and a reason: biometric_unknown (no such token), biometric_revoked (revoked, or the session
+        it last opened was ended by a sign-out, an admin, a new phone for a driver, a phone or e-mail change or a reused refresh
+        token; an expired session is fine), biometric_expired (the country''s maxAgeDays since lastSmsAt passed), biometric_disabled
+        (the country has it off), biometric_token_reused (see lostAnswer). On any of these the app deletes its token and asks
+        for SMS. The session it opens is marked as opened by biometrics; the sign-in is audited (biometric.sign_in), as is
+        a reused token (biometric.token_reused). Listed in the refresh routes (no bearer, own rate limit). Every refusal is
+        audited (biometric.sign_in_refused); so are the person''s own switch-off (biometric.turned_off), a sign-out (biometric.signed_out)
+        and a new phone (biometric.new_phone). Fable review 2026-12-02 (S2): the previous token is never accepted again. Its
+        hash is kept after the rotation; presenting it (a lost answer, a copy or a replay) revokes the device, ends EVERY
+        session it opened (auth_sessions records the device that opened each one; Fable round 2 B1) and answers 401 unauthenticated,
+        reason biometric_token_reused (audited). After a lost answer the app asks for SMS once. Superseded hashes are kept
+        historyDays (90) days, then deleted (housekeeping). SMS is asked ONLY when: Face ID is not set up or is turned off;
+        the scan fails or is cancelled and the person taps Annan metod; the phone''s biometrics changed or were removed (the
+        key is invalidated); the person signed out; the server refused the token (any reason above); it is a new phone (and
+        the other phones lose Face ID, deviceHeader); the account is being deleted; or the country''s maxAgeDays is set and
+        passed. With Face ID on there is no periodic SMS check (owner 2026-11-29). Revoke fix 2 (owner 2026-12-02): when a
+        session ends with a 401 reason other than session_expired (signed_out_by_movera, session_ended, session_revoked, refresh_token_reused
+        and any other), the app deletes its kept token and opens the SMS sign-in at once, with no scan. Only session_expired
+        (or an app opened with no session) starts the scan. On POST /auth/biometric/refresh a 401, 403, 404 or 410 deletes
+        the token and asks for SMS; 408, 429, 5xx and no answer keep it (Försök igen / Logga in med SMS). The bottom block
+        in the Movera sign-in design (today''s font, button radius and colours): texts.welcomeBack and the masked phone (+46
+        70 *** ** 67: country code, the first 2 digits, the last 2; kept on the phone at the SMS sign-in, never sent); one
+        black full-width button with the method''s glyph and texts.quickButton (Android: the method name, e.g. biometri);
+        under it one white full-width button with a light grey border (as the Apple / Google buttons), texts.otherMethod.
+        The black button opens the system''s own Face ID / BiometricPrompt at once; success: POST /auth/biometric/refresh,
+        straight in. Cancel or a failed scan: stay on this screen (no fallback screen). otherMethod shows today''s sign-in
+        block exactly as it is (phone number, terms, Continue, or, Apple / Google, Need help?) plus only a small tap at the
+        very bottom: the glyph and texts.quickButton, back to this block. A server refusal or a changed key: the token goes,
+        changedBody / revokedBody and SMS.'
+      tags:
+      - Auth
+      x-actor:
+      - rider
+      - driver
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BiometricRefreshRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BiometricSignInTokens'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      security: []
+  /auth/biometric/enroll:
+    post:
+      operationId: biometricEnroll
+      summary: Turn biometric sign-in on for this phone
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Bearer of the person''s own active session (rider
+        or driver). Body { deviceId, platform ios | android, kind face | fingerprint | iris | unknown }. 201 { deviceId, biometricToken,
+        createdAt }. 403 forbidden reason biometric_disabled when the person''s country has it off. Fable review 2026-12-02
+        (S5): at most devicesMax active devices per person: enrolling one more revokes the least recently used. Audited (biometric.enroll).
+        The device is tied to this session: lastSmsAt is the SMS sign-in that started the chain of sessions on this phone.
+        403 forbidden reason biometric_revoked when Movera revoked one of the person''s phones (adminRevokeHolds) after this
+        session began: an SMS sign-in first. Decision 2026-12-02 (Fable review S5): no time window after a fresh sign-in (it
+        would stop the choice screen for people already signed in, askSignedIn / invitePush); instead every enrol needs the
+        system biometric scan at enrol time: iOS asks Face ID / Touch ID before the call, Android asks the system BiometricPrompt
+        (strong biometrics) before the call too; sealing with the public key then needs no scan. A cancelled or failed scan
+        enrols nothing. Together with devicesMax. Revoke fix 1 (owner 2026-12-02): a phone that Movera revoked (Återkalla
+        / Återkalla alla) may still be signed in. It can never turn Face ID on again with that session: POST /auth/biometric/enroll
+        from any session of the person that began before the latest Movera revoke is 403 biometric_revoked. A new SMS sign-in
+        (a new session) lifts it. The revoked token itself is refused for good (401 biometric_revoked). After a successful
+        SMS sign-in (not after a biometric one), when the phone has biometrics enrolled, the platform is iOS or Android, Face
+        ID is not already on for this person on this phone and the country''s askScreen is on: the choice screen (choice).
+        At most offersMax times in all per phone (counted on the phone); "Använd inte Face ID" ends the offers; "Ställ in
+        senare" / Tillbaka follow askAgain. The settings switch can always turn it on. Owner 2026-12-02: a person ALREADY
+        signed in on this phone who was never asked (no offer shown on this phone, Face ID off, biometrics enrolled, no SMS
+        sign-in in this app run, askScreen on) gets the choice screen ONCE on the next app open, and from the invitePush push.
+        After it, only askAgain (once more after askAgainDays when the answer was "Ställ in senare" or Tillbaka); "Använd
+        inte Face ID" never again. Never over an active trip: it waits until the person is on Home with no trip.'
+      tags:
+      - Auth
+      x-actor:
+      - rider
+      - driver
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BiometricEnrollRequest'
+      responses:
+        '201':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BiometricEnrollment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /auth/biometric/revoke:
+    post:
+      operationId: biometricRevoke
+      summary: Turn biometric sign-in off for this phone
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Bearer (an ended session is fine). Body { deviceId
+        }. 204, also when nothing was active. The app calls it when the person turns the switch off.'
+      tags:
+      - Auth
+      x-actor:
+      - rider
+      - driver
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BiometricRevokeRequest'
+      responses:
+        '204':
+          description: No content
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /auth/biometric/status:
+    put:
+      operationId: biometricStatus
+      summary: Report this phone's biometrics and read the country's Face ID settings
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): PUT /auth/biometric/status (bearer, rider or
+        driver; owner 2026-12-02): body { deviceId, platform ios | android, capable (biometrics enrolled on the phone), declined
+        ("Använd inte Face ID", or "Ställ in senare" / Tillbaka for the second time) }. 200 { enabled, askScreen, askAgainDays,
+        autoScan } (the person''s country setting). The app sends it on every open with a live session and after the choice
+        screen. One row per app, person and deviceId; nothing biometric, no place.'
+      tags:
+      - Auth
+      x-actor:
+      - rider
+      - driver
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BiometricStatusRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BiometricStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/biometric-invite/send:
+    post:
+      operationId: adminSendBiometricInvite
+      summary: Send the one-time Face ID push now (one country)
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Owner 2026-12-02: ONE push to existing accounts
+        that have not turned Face ID on and did not choose "Använd inte Face ID": riders and drivers whose phone reported
+        capable true and declined false (status), with no active biometric device, never sent before. Sent through the normal
+        push path (notification kind biometric_invite, push only, no bell; deep link movera://face-id (rider) / movera-driver://face-id
+        (driver) opens the choice screen), so only phones that allowed notifications get it. Quiet hours: never between 21:00
+        and 08:00 in the country standard''s time zone; those people are skipped and get it when an admin presses Send now
+        again outside quiet hours (nothing is sent by itself). Each person gets it in their own app language (languageOf),
+        else the country''s. Admin: CountryRules.biometricSignIn.invitePush on/off per country (default off) and "Skicka nu"
+        (POST /admin/biometric-invite/send { country }, permission settings.publish and the admin''s country scope (403 forbidden
+        reason zone_out_of_scope for another country), 409 invite_push_off when off; answer { sent, quietHours, already }),
+        audited biometric.invite_push. Recorded per person (invite_sent_at), never repeated.'
+      tags:
+      - Admin · Settings
+      x-actor:
+      - admin
+      x-permission: settings.publish
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBiometricInviteSend'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminBiometricInviteResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/riders/{riderId}/biometric-devices:
+    get:
+      operationId: adminListRiderBiometricDevices
+      summary: A rider's biometric sign-in devices
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Rider and driver pages, Account security: "Biometriska
+        enheter" lists the active devices (platform, kind, created, last used, last SMS) with Återkalla per row and Återkalla
+        alla, each with a required reason (at most 500 characters; audited, never shown to the person). Same permissions and
+        zone scope as adminSessions. A session sign-out by an admin also revokes that phone''s Face ID (revoked_by_movera,
+        audited). Pricing › Tips & limits › Face ID sign-in card (country standard only): Face ID sign-in on/off; Ask for
+        SMS again after some days (maxAgeDays, empty = no limit); Face ID question screen on/off (askScreen); Ask again after
+        (days) (askAgainDays, 7-180, default 30); Start Face ID automatically (autoScan, default on); Face ID push to existing
+        accounts on/off (invitePush) + Send now. Zone-scoped like the other admin people routes: a driver outside every zone
+        of the admin, or a rider who never rode in the admin''s zones, is 403 forbidden, reason zone_out_of_scope (all-zones
+        admins see everyone). Unknown person: 404 rider_not_found / driver_not_found.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.read
+      parameters:
+      - $ref: '#/components/parameters/RiderId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminBiometricDeviceList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/riders/{riderId}/biometric-devices/revoke:
+    post:
+      operationId: adminRevokeRiderBiometricDevices
+      summary: Revoke one or all of a rider's biometric devices (reason, audited)
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): { deviceId, reason } or { all: true, reason };
+        exactly one of deviceId / all (400 device_or_all); reason 1-500 characters after trimming (400 reason_required). 200
+        { revoked, items }. Unknown device: revoked 0. Audited (biometric.revoke). Revoke fix 1 (owner 2026-12-02): a phone
+        that Movera revoked (Återkalla / Återkalla alla) may still be signed in. It can never turn Face ID on again with that
+        session: POST /auth/biometric/enroll from any session of the person that began before the latest Movera revoke is
+        403 biometric_revoked. A new SMS sign-in (a new session) lifts it. The revoked token itself is refused for good (401
+        biometric_revoked). Zone-scoped like the other admin people routes: a driver outside every zone of the admin, or a
+        rider who never rode in the admin''s zones, is 403 forbidden, reason zone_out_of_scope (all-zones admins see everyone).
+        Unknown person: 404 rider_not_found / driver_not_found.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.block
+      parameters:
+      - $ref: '#/components/parameters/RiderId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBiometricRevokeCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminBiometricRevokeResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/drivers/{driverId}/biometric-devices:
+    get:
+      operationId: adminListDriverBiometricDevices
+      summary: A driver's biometric sign-in devices
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Rider and driver pages, Account security: "Biometriska
+        enheter" lists the active devices (platform, kind, created, last used, last SMS) with Återkalla per row and Återkalla
+        alla, each with a required reason (at most 500 characters; audited, never shown to the person). Same permissions and
+        zone scope as adminSessions. A session sign-out by an admin also revokes that phone''s Face ID (revoked_by_movera,
+        audited). Pricing › Tips & limits › Face ID sign-in card (country standard only): Face ID sign-in on/off; Ask for
+        SMS again after some days (maxAgeDays, empty = no limit); Face ID question screen on/off (askScreen); Ask again after
+        (days) (askAgainDays, 7-180, default 30); Start Face ID automatically (autoScan, default on); Face ID push to existing
+        accounts on/off (invitePush) + Send now. Zone-scoped like the other admin people routes: a driver outside every zone
+        of the admin, or a rider who never rode in the admin''s zones, is 403 forbidden, reason zone_out_of_scope (all-zones
+        admins see everyone). Unknown person: 404 rider_not_found / driver_not_found.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: drivers.read
+      parameters:
+      - $ref: '#/components/parameters/DriverId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminBiometricDeviceList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/drivers/{driverId}/biometric-devices/revoke:
+    post:
+      operationId: adminRevokeDriverBiometricDevices
+      summary: Revoke one or all of a driver's biometric devices (reason, audited)
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): { deviceId, reason } or { all: true, reason };
+        exactly one of deviceId / all (400 device_or_all); reason 1-500 characters after trimming (400 reason_required). 200
+        { revoked, items }. Unknown device: revoked 0. Audited (biometric.revoke). Revoke fix 1 (owner 2026-12-02): a phone
+        that Movera revoked (Återkalla / Återkalla alla) may still be signed in. It can never turn Face ID on again with that
+        session: POST /auth/biometric/enroll from any session of the person that began before the latest Movera revoke is
+        403 biometric_revoked. A new SMS sign-in (a new session) lifts it. The revoked token itself is refused for good (401
+        biometric_revoked). Zone-scoped like the other admin people routes: a driver outside every zone of the admin, or a
+        rider who never rode in the admin''s zones, is 403 forbidden, reason zone_out_of_scope (all-zones admins see everyone).
+        Unknown person: 404 rider_not_found / driver_not_found.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: drivers.activate
+      parameters:
+      - $ref: '#/components/parameters/DriverId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBiometricRevokeCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminBiometricRevokeResult'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -25284,7 +25813,11 @@ components:
             or settled, rating pending) opens Ride completed, the same screen a cold restore shows (never treated as the rider''s
             cancel, never kept in History as cancelled); any other terminal status shows its end sheet. A cancel the server
             refuses (409 invalid_transition) on a tripStatus.driverAssigned or completed trip moves the rider on the same
-            way and never starts the search again.'
+            way and never starts the search again. v0.18.194 (contract.json#routeEtaEverywhere): GET /admin/trips/{tripId}
+            (the admin trip read only; never the list, events or command answers) carries TripProjection.routePolyline (the
+            booked Google route) and TripProjection.legRoute (the current leg''s stored Google route, re-routes included)
+            when the trip has them; the admin trip map draws them (planned line and driver-to-pickup line) and never a straight
+            join. 0 Google calls.'
         legRoute:
           type: object
           description: 'v0.18.170 (contract.json#riderLegRouteLine): TripProjection.legRoute {target, polyline}: the stored
@@ -25302,7 +25835,11 @@ components:
             per trip, contract.json#liveTraffic.calls). POST /routes is unchanged. Waiting for driver draws legRoute (target
             pickup) as the driver-to-pickup line; the on-trip map draws legRoute (target dropoff) when sent, else TripProjection.routePolyline,
             else the road-route request (POST /routes) as before. A legRoute whose target is not the screen''s leg is not
-            drawn. Movera colours only (#12201C, #2FBF5B).'
+            drawn. Movera colours only (#12201C, #2FBF5B). v0.18.194 (contract.json#routeEtaEverywhere): GET /admin/trips/{tripId}
+            (the admin trip read only; never the list, events or command answers) carries TripProjection.routePolyline (the
+            booked Google route) and TripProjection.legRoute (the current leg''s stored Google route, re-routes included)
+            when the trip has them; the admin trip map draws them (planned line and driver-to-pickup line) and never a straight
+            join. 0 Google calls.'
           required:
           - target
           - polyline
@@ -25329,6 +25866,14 @@ components:
             a trip booked before v0.18.182 with pinRequired reads ''zone''.'
         upgrade:
           $ref: '#/components/schemas/TripUpgrade'
+        leg:
+          $ref: '#/components/schemas/TripLeg'
+        tripSeconds:
+          type: integer
+          minimum: 1
+          description: 'v0.18.194 (contract.json#routeEtaEverywhere): TripProjection.tripSeconds (same trip reads as leg):
+            the booked trip time pickup to drop-off from the quote route (trips.duration_seconds). Waiting for driver arrive-by
+            = the pickup ETA (at + etaSeconds) + tripSeconds; on trip arrive-by = at + etaSeconds. Never a local estimate.'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
@@ -25561,9 +26106,10 @@ components:
           minimum: 0
           description: 'v0.18.163 (contract.json#liveTraffic): the drive time this price used, in seconds (live traffic when
             routeSource is google). The rider app shows the server''s Quote.tripSeconds as the trip time (Select ride, the
-            search screen); its own straight-line minutes only when the quote has no tripSeconds (an older server). The contract
-            QuoteRequest never sent a duration; the old non-contract quote call no longer sends a placeholder 600 s (durationSeconds
-            is sent only when the app really has one). Absent from an older server.'
+            search screen); with no tripSeconds it shows no trip time and no arrival (v0.18.194: never its own straight-line
+            minutes). The contract QuoteRequest never sent a duration; the old non-contract quote call no longer sends a placeholder
+            600 s (durationSeconds is sent only when the app really has one). The old text is kept as riderBefore194 (Rule
+            21). Absent from an older server.'
         tripMeters:
           type: integer
           minimum: 0
@@ -25590,6 +26136,16 @@ components:
             the decoded Quote.routePolyline as the trip line and hide the "Approximate route" badge. Without it (estimate,
             an older server, an empty or broken line) they keep the straight line through the stops and the badge (fallback).
             The waiting-for-driver and on-trip maps are unchanged.'
+        pickupEtaSeconds:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+          description: 'v0.18.194 (contract.json#routeEtaEverywhere): Quote.pickupEtaSeconds: seconds for the nearest free
+            online driver of the category to reach the pickup (the dispatch road estimate, no Google call per candidate);
+            null with no driver online and on a booked ride. Select ride and Finding show it as "N min" (never a constant);
+            arrive-by = now + pickupEtaSeconds + tripSeconds. Always sent by a v0.18.194 server (null when no driver); optional
+            in the schema only so answers of older servers stay valid (additive rule).'
     RouteQuote:
       type: object
       description: 'Price for a route change after request; apply with PATCH /trips/{tripId}. Priced from the booking (owner
@@ -29693,6 +30249,51 @@ components:
                 order has keys, a company that has keys sends it (an order never leaves a country without codes). When none
                 took it: 503 sms_not_sent as before.'
           additionalProperties: false
+        biometricSignIn:
+          type: object
+          description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): CountryRules.biometricSignIn { enabled, maxAgeDays,
+            askScreen, invitePush, askAgainDays, autoScan } on the country standard only (400 biometric_sign_in_country_only
+            elsewhere). enabled: default true. maxAgeDays: null = no limit (default, owner "no SMS needed again"), else 1-365
+            days since the last SMS sign-in on that phone. askScreen: default true; the Face ID choice screen (apps.choice)
+            after the first SMS sign-in and once on open (apps.askSignedIn); off: never shown (the settings switch still works).
+            invitePush: default false (owner 2026-12-02: off until the job ships); the one-time push (invitePush). askAgainDays:
+            default 30, 7-180 (owner 2026-12-02): days after "Ställ in senare" or Tillbaka before the choice screen is shown
+            ONCE more (apps.askAgain). autoScan: default true (owner 2026-12-02 "Yes, automatic"): the scan starts by itself
+            on the sign-in screen (apps.autoScan); off: only on a tap. The person''s country is his phone number''s country
+            (as SMS sign-in). A switch-off holds at once: enrol, refresh and status read the live setting.'
+          properties:
+            enabled:
+              type: boolean
+              description: Biometric sign-in for this country's numbers.
+              default: true
+            maxAgeDays:
+              oneOf:
+              - type: integer
+                minimum: 1
+                maximum: 365
+              - type: 'null'
+              description: 'null = no limit (default): days since the last SMS sign-in on the phone.'
+              default: null
+            askScreen:
+              type: boolean
+              description: The Face ID choice screen (after the first SMS sign-in and once for people already signed in).
+              default: true
+            invitePush:
+              type: boolean
+              description: 'The one-time Face ID push to existing accounts (owner 2026-12-02: off until the job ships).'
+              default: false
+            askAgainDays:
+              type: integer
+              minimum: 7
+              maximum: 180
+              description: Days after "Ställ in senare" / Tillbaka before the choice screen is shown once more (apps.askAgain).
+              default: 30
+            autoScan:
+              type: boolean
+              description: Start the system Face ID / BiometricPrompt by itself on the sign-in screen (apps.autoScan; owner
+                2026-12-02 "Yes, automatic").
+              default: true
+          additionalProperties: false
       x-server-only: true
     FeeRule:
       type: object
@@ -32833,9 +33434,10 @@ components:
                 is asked again, 1 to 60, default 5.'
             roadLines:
               type: object
-              description: 'v0.18.171 (contract.json#googleRoadLines): DispatchDocument.liveTraffic.roadLines { on, maxCallsPerTrip
-                } per zone or country standard: on (default: follows liveTraffic.on) and maxCallsPerTrip 1..4, default 4.
-                The owner allows only lowering it: 4 is the maximum. Missing or out of range reads its default.'
+              description: 'v0.18.171 (contract.json#googleRoadLines): DispatchDocument.liveTraffic.roadLines { on, maxCallsPerTrip,
+                reroutesPerTrip } per zone or country standard: on (default: follows liveTraffic.on); maxCallsPerTrip = the
+                SAFETY CEILING on all the trip''s Google calls, 10..50, default 20 (v0.18.194; was 1..4, default 4, see settingBefore194);
+                reroutesPerTrip 0..20, default 8. Missing or out of range reads its default (an old stored 1-4 reads 20).'
               properties:
                 'on':
                   type: boolean
@@ -32844,13 +33446,33 @@ components:
                 maxCallsPerTrip:
                   type: integer
                   minimum: 1
-                  maximum: 4
-                  description: 'v0.18.171 (contract.json#googleRoadLines): At most maxCallsPerTrip Google Routes calls per
-                    trip (default 4), the quote call INCLUDED: the trip''s counter starts at 1 when its quote was answered
-                    by Google (quote route source google), else at 0; then 1 for the drive to the pickup (made by GET /routes/driving
-                    or by the first ETA tick, whichever comes first; the other follows the stored route) and the rest for
-                    re-routes and ETA re-calls (off the route, behind). The rider''s maps add 0 calls. POST /routes is unchanged
-                    (estimate). 1 to 4, default 4.'
+                  maximum: 50
+                  description: 'v0.18.171 (contract.json#googleRoadLines): v0.18.194 (Fable round 6, the rule in force): (1)
+                    the FIRST route of each leg (to the pickup, to each stop, to the drop-off; a new driver''s first pickup
+                    route included) is ALWAYS allowed and counted; (2) re-routes (off the route, wrong way, behind, the driver''s
+                    off-route re-ask) are at most reroutesPerTrip per TRIP (trips.route_reroutes, kept over boarding and driver
+                    changes; default 8, 0-20); (3) a SAFETY CEILING of maxCallsPerTrip (default 20, 10-50) on ALL the trip''s
+                    Google calls (trips.google_route_calls: the Google quote, every first route, every re-route) stops a runaway
+                    trip and never a normal one; (4) the daily budget (road-line share, prices inside quotesPerDay). The rider''s
+                    maps add 0 calls; POST /routes is on the prices share. The safety ceiling: 10 to 50, default 20 (v0.18.194;
+                    was 1 to 4, default 4). The schema accepts 1 to 50 so an old saved 1-4 still publishes and restores; any
+                    value below 10 READS as 20.'
+                reroutesPerTrip:
+                  type: integer
+                  minimum: 0
+                  maximum: 20
+                  description: 'v0.18.194 (contract.json#routeEtaEverywhere): DispatchDocument.liveTraffic.roadLines.reroutesPerTrip
+                    (owner 2026-12-01 "More Google calls", 8 re-routes per trip): counts the RE-ROUTES only (off the route,
+                    wrong way, behind, the driver''s off-route re-ask): 0 = no re-route, 8 = 8 re-routes. The first route
+                    of each leg (to the pickup, to each stop, to the drop-off; a new driver''s first pickup route included)
+                    is never a re-route and is ALWAYS allowed. The count (trips.route_reroutes) is kept for the WHOLE trip:
+                    boarding and a driver change do not restart it, and it is claimed with the call in one update. Every call
+                    also stays under the safety ceiling maxCallsPerTrip (default 20, 10-50, all calls of the trip) and the
+                    daily budget. Integer 0 to 20, default 8, per zone or country Standard. The daily budget defaults are
+                    1,000 quotes / 1,000 road lines of 2,000; quotes and previews stay inside quotesPerDay so they never use
+                    the road-line share (the admin sets them on Settings > Google budget; the budget alert is also raised
+                    when quotes reach quotesPerDay).'
+                  default: 8
               additionalProperties: false
           additionalProperties: false
         upgradeOffer:
@@ -33452,15 +34074,24 @@ components:
           enum:
           - driven
           - planned
+          - estimate
           description: 'driven: thinned from the trip''s GPS trace; planned: the server''s road route (trace deleted or never
-            sent).'
+            sent). estimate (v0.18.194): no road line known, points [] (never the stops joined straight).'
         points:
           type: array
           items:
             $ref: '#/components/schemas/LatLng'
-          minItems: 2
+          minItems: 0
           maxItems: 300
-          description: The line, in order.
+          description: 'The line, in order. v0.18.194 (contract.json#routeEtaEverywhere): Every map in the rider app, the
+            driver app and the admin panel draws a route only when it has MORE than two points (a road line). A line of two
+            points or fewer (the straight estimate, source estimate, or a straight join of the stops) is never drawn: no line
+            until the road line is there, or the last real road line kept and marked approximate. The driven GPS trace (admin)
+            is real and is drawn as it is. A straight JOIN of points (two points, or three or more points joined straight:
+            the stops, the waypoints, the asked points) is never a road line either: the server sends no geometry for it (POST
+            /routes points [], GET /routes/driving coordinates [], GET /trips/{tripId}/path points [] with source estimate)
+            and no client draws one. The only straight piece allowed is the short connector (at most 300 m) from the car to
+            the nearest point of a real road line.'
         pickup:
           $ref: '#/components/schemas/LatLng'
         dropoff:
@@ -33630,8 +34261,16 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LatLng'
-          minItems: 2
-          description: The road geometry, in order.
+          minItems: 0
+          description: 'The road geometry, in order. v0.18.194 (contract.json#routeEtaEverywhere): Every map in the rider
+            app, the driver app and the admin panel draws a route only when it has MORE than two points (a road line). A line
+            of two points or fewer (the straight estimate, source estimate, or a straight join of the stops) is never drawn:
+            no line until the road line is there, or the last real road line kept and marked approximate. The driven GPS trace
+            (admin) is real and is drawn as it is. A straight JOIN of points (two points, or three or more points joined straight:
+            the stops, the waypoints, the asked points) is never a road line either: the server sends no geometry for it (POST
+            /routes points [], GET /routes/driving coordinates [], GET /trips/{tripId}/path points [] with source estimate)
+            and no client draws one. The only straight piece allowed is the short connector (at most 300 m) from the car to
+            the nearest point of a real road line.'
         distanceMeters:
           type: integer
           minimum: 0
@@ -33733,8 +34372,16 @@ components:
                   type: number
                 minItems: 2
                 maxItems: 2
-              minItems: 2
-              description: '[lng, lat] pairs'
+              minItems: 0
+              description: '[lng, lat] pairs v0.18.194 (contract.json#routeEtaEverywhere): Every map in the rider app, the
+                driver app and the admin panel draws a route only when it has MORE than two points (a road line). A line of
+                two points or fewer (the straight estimate, source estimate, or a straight join of the stops) is never drawn:
+                no line until the road line is there, or the last real road line kept and marked approximate. The driven GPS
+                trace (admin) is real and is drawn as it is. A straight JOIN of points (two points, or three or more points
+                joined straight: the stops, the waypoints, the asked points) is never a road line either: the server sends
+                no geometry for it (POST /routes points [], GET /routes/driving coordinates [], GET /trips/{tripId}/path points
+                [] with source estimate) and no client draws one. The only straight piece allowed is the short connector (at
+                most 300 m) from the car to the nearest point of a real road line.'
         distance:
           type: number
           minimum: 0
@@ -33783,10 +34430,11 @@ components:
           - stored
           - estimate
           description: 'v0.18.171 (contract.json#googleRoadLines): OsrmRouteResponse.source: google (Google answered now),
-            stored (the stored Google route, cut at the car), estimate (the straight line). Absent from an older server: the
-            apps treat the answer as before. Owner 2026-11-27 (Q1): code stays Ok on every 200 answer, also the straight line,
-            so driver builds from before v0.18.171 (which treat any other code as no route) still draw a line; source estimate
-            marks it.'
+            stored (the stored Google route, cut at the car), estimate (no road line: from v0.18.194 no geometry, never a
+            straight line, routeEtaEverywhere.neverStraight). The old text is kept as sourceBefore194 (Rule 21). Absent from
+            an older server: the apps treat the answer as before. Owner 2026-11-27 (Q1): code stays Ok on every 200 answer,
+            also the straight line, so driver builds from before v0.18.171 (which treat any other code as no route) still
+            draw a line; source estimate marks it.'
     TelemetryLog:
       type: object
       required:
@@ -40123,6 +40771,33 @@ components:
               minLength: 1
               description: Google encoded polyline (precision 5).
           additionalProperties: false
+        legVersion:
+          type: integer
+          minimum: 0
+          description: 'v0.18.194 (contract.json#routeEtaEverywhere): TripEta.legVersion (every location event, every viewer,
+            and the stored trip ETA): the leg.version the ETA follows (0 = no stored route). A client whose leg.version differs
+            re-reads the trip; there is no "sent once" event any more (TripEta.legRoute on the rider copy stays for older
+            apps).'
+        nextStop:
+          type: object
+          description: 'v0.18.194 (contract.json#routeEtaEverywhere): TripEta.nextStop {index, etaSeconds, distanceMeters}
+            (to the drop-off through stops): the next stop not yet visited, measured along the stored route from the car at
+            the route''s average speed; absent with no stored route or when the stop is off it.'
+          required:
+          - index
+          - etaSeconds
+          - distanceMeters
+          properties:
+            index:
+              type: integer
+              minimum: 0
+            etaSeconds:
+              type: integer
+              minimum: 0
+            distanceMeters:
+              type: integer
+              minimum: 0
+          additionalProperties: false
     WaitingRuleOverride:
       type: object
       description: 'v0.18.8: DriverAppConfig.waiting (Admin › Dispatch › Waiting at pickup, per zone): farPickup { on, km,
@@ -45979,10 +46654,12 @@ components:
     GoogleRoutesBudget:
       type: object
       description: 'v0.18.171 (contract.json#googleRoadLines): One daily budget for all countries together (Google''s quota
-        is per project): dailyLimit (default 2000, the owner''s Google Cloud quota) split into quotesPerDay (default 1400)
-        for prices and the rest (default 600) for road lines. The limits are checked against the SUM over all countries; per-country
-        counts are for reporting only. Quotes may use the whole limit. Road-line calls stop first: re-routes and ETA re-calls
-        at 80% of the road-line share, the drive to the pickup at 100%. Over it: source stored / estimate as above.'
+        is per project): dailyLimit (default 2000, the owner''s Google Cloud quota) split into quotesPerDay (default 1000)
+        for prices and the rest (default 1,000) for road lines. The limits are checked against the SUM over all countries;
+        per-country counts are for reporting only. Quotes stop at quotesPerDay (a budget alert is raised when they reach it).
+        Road-line calls stop first: re-routes and ETA re-calls at 80% of the road-line share, the drive to the pickup at 100%.
+        Over it: source stored / estimate as above. (v0.18.194: default 1,000 prices / 1,000 road lines; quotes and the POST
+        /routes previews count on the prices share and stop at quotesPerDay, so they never use the road-line share.)'
       required:
       - dailyLimit
       - quotesPerDay
@@ -45998,12 +46675,14 @@ components:
           type: integer
           minimum: 0
           maximum: 100000
-          description: The part kept for prices (quotes), default 1400.
+          description: 'The part kept for prices (quotes), default 1400. v0.18.194 (contract.json#routeEtaEverywhere): default
+            1000.'
         roadLinesPerDay:
           type: integer
           minimum: 0
           maximum: 100000
-          description: 'dailyLimit - quotesPerDay: the part for road lines, default 600.'
+          description: 'dailyLimit - quotesPerDay: the part for road lines, default 600. v0.18.194 (contract.json#routeEtaEverywhere):
+            default 1000.'
         today:
           type: object
           required:
@@ -46029,12 +46708,13 @@ components:
       type: object
       description: 'v0.18.171 (contract.json#googleRoadLines): GET /admin/maps/google-budget (settings.read) answers GoogleRoutesBudget
         { dailyLimit, quotesPerDay, roadLinesPerDay, today { day, quotes, roadLines } }; with nothing saved it answers the
-        defaults (dailyLimit 2000, quotesPerDay 1400, roadLinesPerDay 600) and today''s counts (0 when no call was made).
+        defaults (dailyLimit 2000, quotesPerDay 1000, roadLinesPerDay 1,000) and today''s counts (0 when no call was made).
         PUT /admin/maps/google-budget (settings.publish, an admin who covers every country) { dailyLimit, quotesPerDay } with
         dailyLimit 100..100000 (owner: "we can add more limit later", so a higher Google quota is an admin change only, never
         a new contract version) and quotesPerDay 0..dailyLimit. Errors: quotesPerDay above dailyLimit = 400 invalid_budget;
         an admin who does not cover every country = 403 not_all_countries. Audited like a config publish. GET is open to any
-        settings.read admin on purpose: the numbers are global counts with no personal data.'
+        settings.read admin on purpose: the numbers are global counts with no personal data. (v0.18.194: default 1,000 prices
+        / 1,000 road lines; POST /routes previews count on the prices share.)'
       required:
       - dailyLimit
       - quotesPerDay
@@ -47227,6 +47907,413 @@ components:
           maximum: 168
           description: Default trace_settings.defaultHours.
       additionalProperties: false
+    TripLeg:
+      type: object
+      description: 'v0.18.194 (contract.json#routeEtaEverywhere): TripProjection.leg (route-eta-2026-12-01, Fable single-source
+        design): {legId, target, polyline, meters, seconds, source, version, computedAt}: the stored Google route of the leg
+        under way (trips.eta_route), the SAME object on the trip reads of the rider (GET /trips/{tripId}, GET /rider/trips/active),
+        the driver (GET /trips/{tripId}) and the admin (GET /admin/trips/{tripId}); never in events, lists or command answers;
+        absent with no stored route (then no line is drawn). version = computedAt in whole seconds; legId = tripId:target:version.'
+      required:
+      - legId
+      - target
+      - polyline
+      - meters
+      - seconds
+      - source
+      - version
+      - computedAt
+      properties:
+        legId:
+          type: string
+          description: tripId:target:version.
+        target:
+          type: string
+          enum:
+          - pickup
+          - dropoff
+          description: pickup or dropoff.
+        polyline:
+          type: string
+          minLength: 1
+          description: Google encoded polyline (precision 5).
+        meters:
+          type: integer
+          minimum: 0
+        seconds:
+          type: integer
+          minimum: 0
+        source:
+          type: string
+          enum:
+          - google
+          description: google.
+        version:
+          type: integer
+          minimum: 1
+          description: computedAt in whole seconds; a new route = a higher version.
+        computedAt:
+          type: string
+          format: date-time
+      additionalProperties: false
+    BiometricEnrollRequest:
+      type: object
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Bearer of the person''s own active session (rider
+        or driver). Body { deviceId, platform ios | android, kind face | fingerprint | iris | unknown }. 201 { deviceId, biometricToken,
+        createdAt }. 403 forbidden reason biometric_disabled when the person''s country has it off. Fable review 2026-12-02
+        (S5): at most devicesMax active devices per person: enrolling one more revokes the least recently used. Audited (biometric.enroll).
+        The device is tied to this session: lastSmsAt is the SMS sign-in that started the chain of sessions on this phone.
+        403 forbidden reason biometric_revoked when Movera revoked one of the person''s phones (adminRevokeHolds) after this
+        session began: an SMS sign-in first. Decision 2026-12-02 (Fable review S5): no time window after a fresh sign-in (it
+        would stop the choice screen for people already signed in, askSignedIn / invitePush); instead every enrol needs the
+        system biometric scan at enrol time: iOS asks Face ID / Touch ID before the call, Android asks the system BiometricPrompt
+        (strong biometrics) before the call too; sealing with the public key then needs no scan. A cancelled or failed scan
+        enrols nothing. Together with devicesMax.'
+      required:
+      - deviceId
+      - platform
+      - kind
+      properties:
+        deviceId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{16,64}$
+          description: A random id the app made once for this install (^[A-Za-z0-9_-]{16,64}$).
+        platform:
+          type: string
+          enum:
+          - ios
+          - android
+        kind:
+          type: string
+          enum:
+          - face
+          - fingerprint
+          - iris
+          - unknown
+      additionalProperties: false
+    BiometricEnrollment:
+      type: object
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Keep biometricToken behind biometrics only. iOS:
+        a Keychain item with access control biometryCurrentSet, this device only, never synced or in backups (a new face or
+        finger invalidates it); -25293 (a failed scan or a lockout) keeps it. Android (Fable review 2026-12-02 A1 / A3): (round
+        2 B2) the app''s own Keystore RSA key pair (2048, OAEP SHA-256); the private key needs strong biometrics for EVERY
+        use (setUserAuthenticationRequired, timeout 0), is invalidated by a new enrolment and sits in StrongBox when the phone
+        has it (else the TEE). Sealing a token uses the public key and needs no scan; opening it decrypts with the private
+        key through a BiometricPrompt with a CryptoObject: exactly one scan per sign-in, nothing cached, and the next token
+        is sealed with no prompt. The sealed token is a file in noBackupFilesDir, replaced atomically; the key pair is made
+        at enrol and the old key and file go only after the new file is in place. A prompt that never answers (a restored
+        activity) gives up after 60 s; deleting it (sign-out, switch off, a refusal) is a Keystore deleteEntry and a file
+        delete with no prompt. A token kept the old way (flutter_secure_storage) is dropped once at the first start of this
+        version: Face ID is off and the next sign-in is by SMS (no live users yet). A changed or invalidated key: the token
+        is deleted and the person signs in by SMS (text changedBody).'
+      required:
+      - deviceId
+      - biometricToken
+      - createdAt
+      properties:
+        deviceId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{16,64}$
+          description: A random id the app made once for this install (^[A-Za-z0-9_-]{16,64}$).
+        biometricToken:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 'Opaque; single use. The biometric token is `bt_` + 32 random bytes (base64url). The server keeps only
+            its SHA-256. One active token per app, person and deviceId: a new enrol on the same deviceId replaces the old
+            one. It is single use: every POST /auth/biometric/refresh answers a new one.'
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    BiometricRefreshRequest:
+      type: object
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): No bearer. Body { deviceId, biometricToken }.
+        200 AuthTokens + biometricToken: a NEW session (the same as an SMS sign-in, including the driver''s one-phone rule)
+        and the next biometric token. The account checks of POST /auth/otp/verify run first: a closed account, a blocked or
+        suspended rider is refused the same way; a suspended driver signs in and sees his Suspended screen, as with SMS. Refused
+        with 401 unauthenticated and a reason: biometric_unknown (no such token), biometric_revoked (revoked, or the session
+        it last opened was ended by a sign-out, an admin, a new phone for a driver, a phone or e-mail change or a reused refresh
+        token; an expired session is fine), biometric_expired (the country''s maxAgeDays since lastSmsAt passed), biometric_disabled
+        (the country has it off), biometric_token_reused (see lostAnswer). On any of these the app deletes its token and asks
+        for SMS. The session it opens is marked as opened by biometrics; the sign-in is audited (biometric.sign_in), as is
+        a reused token (biometric.token_reused). Listed in the refresh routes (no bearer, own rate limit). Every refusal is
+        audited (biometric.sign_in_refused); so are the person''s own switch-off (biometric.turned_off), a sign-out (biometric.signed_out)
+        and a new phone (biometric.new_phone).'
+      required:
+      - deviceId
+      - biometricToken
+      properties:
+        deviceId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{16,64}$
+          description: A random id the app made once for this install (^[A-Za-z0-9_-]{16,64}$).
+        biometricToken:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 'Opaque; single use. The biometric token is `bt_` + 32 random bytes (base64url). The server keeps only
+            its SHA-256. One active token per app, person and deviceId: a new enrol on the same deviceId replaces the old
+            one. It is single use: every POST /auth/biometric/refresh answers a new one.'
+      additionalProperties: false
+    BiometricSignInTokens:
+      type: object
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): A new session, as after an SMS sign-in, and the
+        next biometric token.'
+      required:
+      - accessToken
+      - refreshToken
+      - biometricToken
+      properties:
+        accessToken:
+          type: string
+          minLength: 1
+          description: JWT bearer token.
+        refreshToken:
+          type: string
+          minLength: 1
+          description: Opaque, rotated on every refresh.
+        expiresIn:
+          type: integer
+          minimum: 1
+          description: Access token lifetime, seconds.
+          default: 900
+        actor:
+          type: string
+          enum:
+          - rider
+          - driver
+        isNewRider:
+          type: boolean
+          description: 'First sign-in: the app asks for the name.'
+        isNewDriver:
+          type: boolean
+          description: 'First sign-in: the app starts onboarding.'
+        reactivated:
+          type: boolean
+          description: 'Driver only, true once: this sign-in restored a deleted account within the window (show the welcome-back
+            text). v0.18.188 (contract.json#deletionFollowUp): Owner 2026-11-29 "a driver who deleted his account can REACTIVATE
+            it within the 30 days (by signing in again with SMS); after 30 days the data is erased as today" (answers accountDeletion.open
+            Q4 for drivers). Window = the erase delay: requestedAt until requestedAt + CountryRules.accountDeletion.eraseAfterDays
+            (= eraseDueAt). A DRIVER sign-in in the window (POST /auth/otp/verify with app driver, or Apple / Google with
+            a link to that driver) restores the same account instead of 403 account_closed: deletion_requested_at is cleared
+            (the erase is cancelled), a row in account_deletion_history keeps requestedAt and reactivatedAt (server migration
+            0149), the kept debt record of the closed account is removed (the live debt is unchanged and still owed: debtModel
+            limits apply), the account status and every block or suspension stay as they were, the driver stays offline, and
+            the open account_deletion follow-up ticket gets a note ("Reactivated by the driver by signing in on <date>") and
+            is closed. The answer is the normal AuthTokens with reactivated: true (the app shows the welcome-back text once).
+            At or after eraseDueAt and before the erase: 403 account_closed as before. After the erase the number signs up
+            as a new account (unchanged). A later delete request works again from the start (a new follow-up ticket). Riders:
+            unchanged (no window; rider sign-in during the 30 days stays 403 account_closed).'
+        biometricToken:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 'The next biometric token; the one sent is now used. Fable review 2026-12-02 (S2): the previous token
+            is never accepted again. Its hash is kept after the rotation; presenting it (a lost answer, a copy or a replay)
+            revokes the device, ends EVERY session it opened (auth_sessions records the device that opened each one; Fable
+            round 2 B1) and answers 401 unauthenticated, reason biometric_token_reused (audited). After a lost answer the
+            app asks for SMS once. Superseded hashes are kept historyDays (90) days, then deleted (housekeeping).'
+    BiometricRevokeRequest:
+      type: object
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Bearer (an ended session is fine). Body { deviceId
+        }. 204, also when nothing was active. The app calls it when the person turns the switch off.'
+      required:
+      - deviceId
+      properties:
+        deviceId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{16,64}$
+          description: A random id the app made once for this install (^[A-Za-z0-9_-]{16,64}$).
+      additionalProperties: false
+    BiometricStatusRequest:
+      type: object
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): PUT /auth/biometric/status (bearer, rider or
+        driver; owner 2026-12-02): body { deviceId, platform ios | android, capable (biometrics enrolled on the phone), declined
+        ("Använd inte Face ID", or "Ställ in senare" / Tillbaka for the second time) }. 200 { enabled, askScreen, askAgainDays,
+        autoScan } (the person''s country setting). The app sends it on every open with a live session and after the choice
+        screen. One row per app, person and deviceId; nothing biometric, no place.'
+      required:
+      - deviceId
+      - platform
+      - capable
+      - declined
+      properties:
+        deviceId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{16,64}$
+          description: A random id the app made once for this install (^[A-Za-z0-9_-]{16,64}$).
+        platform:
+          type: string
+          enum:
+          - ios
+          - android
+        capable:
+          type: boolean
+          description: Biometrics enrolled on the phone.
+        declined:
+          type: boolean
+          description: The person chose not to use it.
+      additionalProperties: false
+    BiometricStatus:
+      type: object
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): PUT /auth/biometric/status (bearer, rider or
+        driver; owner 2026-12-02): body { deviceId, platform ios | android, capable (biometrics enrolled on the phone), declined
+        ("Använd inte Face ID", or "Ställ in senare" / Tillbaka for the second time) }. 200 { enabled, askScreen, askAgainDays,
+        autoScan } (the person''s country setting). The app sends it on every open with a live session and after the choice
+        screen. One row per app, person and deviceId; nothing biometric, no place.'
+      required:
+      - enabled
+      - askScreen
+      - askAgainDays
+      - autoScan
+      properties:
+        enabled:
+          type: boolean
+          description: Biometric sign-in on in the person's country.
+        askScreen:
+          type: boolean
+          description: The choice screen may be shown.
+        askAgainDays:
+          type: integer
+          minimum: 7
+          maximum: 180
+        autoScan:
+          type: boolean
+          description: Start the scan by itself on the sign-in screen; the app keeps the last value for when it is signed
+            out.
+    AdminBiometricInviteSend:
+      type: object
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Owner 2026-12-02: ONE push to existing accounts
+        that have not turned Face ID on and did not choose "Använd inte Face ID": riders and drivers whose phone reported
+        capable true and declined false (status), with no active biometric device, never sent before. Sent through the normal
+        push path (notification kind biometric_invite, push only, no bell; deep link movera://face-id (rider) / movera-driver://face-id
+        (driver) opens the choice screen), so only phones that allowed notifications get it. Quiet hours: never between 21:00
+        and 08:00 in the country standard''s time zone; those people are skipped and get it when an admin presses Send now
+        again outside quiet hours (nothing is sent by itself). Each person gets it in their own app language (languageOf),
+        else the country''s. Admin: CountryRules.biometricSignIn.invitePush on/off per country (default off) and "Skicka nu"
+        (POST /admin/biometric-invite/send { country }, permission settings.publish and the admin''s country scope (403 forbidden
+        reason zone_out_of_scope for another country), 409 invite_push_off when off; answer { sent, quietHours, already }),
+        audited biometric.invite_push. Recorded per person (invite_sent_at), never repeated.'
+      required:
+      - country
+      properties:
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+      additionalProperties: false
+    AdminBiometricInviteResult:
+      type: object
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Owner 2026-12-02: ONE push to existing accounts
+        that have not turned Face ID on and did not choose "Använd inte Face ID": riders and drivers whose phone reported
+        capable true and declined false (status), with no active biometric device, never sent before. Sent through the normal
+        push path (notification kind biometric_invite, push only, no bell; deep link movera://face-id (rider) / movera-driver://face-id
+        (driver) opens the choice screen), so only phones that allowed notifications get it. Quiet hours: never between 21:00
+        and 08:00 in the country standard''s time zone; those people are skipped and get it when an admin presses Send now
+        again outside quiet hours (nothing is sent by itself). Each person gets it in their own app language (languageOf),
+        else the country''s. Admin: CountryRules.biometricSignIn.invitePush on/off per country (default off) and "Skicka nu"
+        (POST /admin/biometric-invite/send { country }, permission settings.publish and the admin''s country scope (403 forbidden
+        reason zone_out_of_scope for another country), 409 invite_push_off when off; answer { sent, quietHours, already }),
+        audited biometric.invite_push. Recorded per person (invite_sent_at), never repeated.'
+      required:
+      - sent
+      - quietHours
+      - already
+      properties:
+        sent:
+          type: integer
+          minimum: 0
+        quietHours:
+          type: integer
+          minimum: 0
+        already:
+          type: integer
+          minimum: 0
+    AdminBiometricDevice:
+      type: object
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Active devices only, newest first, at most 20:
+        { deviceId, platform, kind, createdAt, lastUsedAt, lastSmsAt }. Never the token, the IP or any place.'
+      required:
+      - deviceId
+      - platform
+      - kind
+      - createdAt
+      - lastUsedAt
+      - lastSmsAt
+      properties:
+        deviceId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{16,64}$
+          description: A random id the app made once for this install (^[A-Za-z0-9_-]{16,64}$).
+        platform:
+          type: string
+          enum:
+          - ios
+          - android
+        kind:
+          type: string
+          enum:
+          - face
+          - fingerprint
+          - iris
+          - unknown
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        lastUsedAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+        lastSmsAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    AdminBiometricDeviceList:
+      type: object
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Active devices only, newest first, at most 20:
+        { deviceId, platform, kind, createdAt, lastUsedAt, lastSmsAt }. Never the token, the IP or any place.'
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminBiometricDevice'
+          maxItems: 20
+    AdminBiometricRevokeCommand:
+      type: object
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): { deviceId, reason } or { all: true, reason };
+        exactly one of deviceId / all (400 device_or_all); reason 1-500 characters after trimming (400 reason_required). 200
+        { revoked, items }. Unknown device: revoked 0. Audited (biometric.revoke).'
+      required:
+      - reason
+      properties:
+        deviceId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{16,64}$
+          description: A random id the app made once for this install (^[A-Za-z0-9_-]{16,64}$).
+        all:
+          type: boolean
+          const: true
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+      additionalProperties: false
+    AdminBiometricRevokeResult:
+      type: object
+      description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): { deviceId, reason } or { all: true, reason };
+        exactly one of deviceId / all (400 device_or_all); reason 1-500 characters after trimming (400 reason_required). 200
+        { revoked, items }. Unknown device: revoked 0. Audited (biometric.revoke).'
+      required:
+      - revoked
+      - items
+      properties:
+        revoked:
+          type: integer
+          minimum: 0
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminBiometricDevice'
+          maxItems: 20
     SentrySwitch:
       type: object
       description: 'v0.18.196 (contract.json#sentry): An app starts Sentry only when (1) its DSN is non-empty AND (2) the

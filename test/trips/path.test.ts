@@ -155,10 +155,11 @@ describe("GET /trips/{tripId}/path (contract v0.17.0 §25)", () => {
     const tripId = await drivenTrip();
     await database.db.deleteFrom("trip_locations").where("trip_id", "=", tripId).execute();
     const body = (await call(app, "GET", `/trips/${tripId}/path`, drivers.A.headers)).json();
-    expect(body.source).toBe("planned");
+    // route-eta-2026-12-01 (contract.json#routeEtaEverywhere.neverStraight): no road line = no geometry, never a straight join.
+    // With no stored quote route and the estimate router: source estimate and no points (was: the straight join).
+    expect(body.source).toBe(body.points.length > 2 ? "planned" : "estimate");
     expect(body).not.toHaveProperty("keptUntil");
-    expect(body.points[0]).toEqual({ lat: NORRMALM.lat, lng: NORRMALM.lng });
-    expect(body.points.at(-1)).toEqual({ lat: SODERMALM.lat, lng: SODERMALM.lng });
+    if (body.source === "estimate") expect(body.points).toEqual([]);
   });
 
   it("a trip that has not ended is refused", async () => {

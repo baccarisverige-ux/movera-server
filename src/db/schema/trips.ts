@@ -93,6 +93,8 @@ export interface TripsTable {
   eta_route: ColumnType<unknown, string | null | undefined, string | null>;
   /** v0.18.171 (migration 0140, contract.json#googleRoadLines.counter): Google Routes calls of this trip, the quote included. */
   google_route_calls: Generated<number>;
+  /** v0.18.194 round 4 (migration 0151): re-routes used, for the whole trip (never reset by boarding or a driver change). */
+  route_reroutes: Generated<number>;
   /** v0.18.13 (G5-8): the latest heading-to-pickup check. */
   heading_check: ColumnType<unknown, string | null | undefined, string | null>;
   /** v0.18.17 (contract.json#bookLater): the booked ride's plan (reservations/service.ts ReservationState). */

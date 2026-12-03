@@ -172,8 +172,9 @@ describe("GET /routes/driving road lines (v0.18.171)", () => {
     expect(w.google.calls).toBe(1);
     expect((after.eta as { source: string }).source).toBe("google");
     expect((after.eta_route as { polyline: string }).polyline).toBe(winner.polyline);
-    // The tick's own claimed slot was given back: only the winner's write counts.
-    expect(after.google_route_calls).toBe(callsBefore);
+    // Fable round 7 (owner "Yes, OK" to reversing old tests): Google WAS called, so the tick's slot stays counted
+    // under the safety ceiling (was: given back, only the winner's write counted).
+    expect(after.google_route_calls).toBe(callsBefore + 1);
   });
 
   it("no active trip: 0 calls and nothing written", async () => {
@@ -181,7 +182,8 @@ describe("GET /routes/driving road lines (v0.18.171)", () => {
     await w.moveTo(off);
     const body = await w.nav(off);
     expect(body).toMatchObject({ code: "Ok", source: "estimate" });
-    expect(body.routes[0]!.geometry.coordinates).toHaveLength(2);
+    // route-eta-2026-12-01 (contract.json#routeEtaEverywhere.neverStraight): no road line = no geometry, never a straight join.
+    expect(body.routes[0]!.geometry.coordinates).toHaveLength(0);
     expect(w.google.calls).toBe(0);
     const written = await w.database.db.selectFrom("trips").select("trip_id").where("eta_route", "is not", null).where("status", "not like", "cancelled%").execute();
     expect(written).toHaveLength(0);
@@ -201,10 +203,10 @@ describe("GET /routes/driving road lines (v0.18.171)", () => {
     const lost = await w.nav(off);
     expect(lost.source).toBe("google");
     expect(w.google.calls).toBe(1);
-    // The loser wrote and counted nothing.
+    // The loser wrote nothing. Fable round 7 (owner "Yes, OK"): its Google call stays counted (was: counted nothing).
     const after = await w.trip(tripId);
     expect(after.eta_route).toEqual(JSON.parse(elsewhere));
-    expect(after.google_route_calls).toBe(2);
+    expect(after.google_route_calls).toBe(3);
     w.google.during = undefined;
     const again = await w.nav(off);
     expect(w.google.calls).toBe(1);
@@ -240,6 +242,9 @@ describe("GET /routes/driving road lines (v0.18.171)", () => {
     }
     expect(w.google.calls).toBe(2);
     expect((await w.trip(tripId)).google_route_calls).toBe(4);
+    // route-eta-2026-12-01 (owner "More Google calls"): the cap is now 4 + 8 re-routes; the trip is put at 12.
+    // Fable round 5: the cap is the trip's re-route count (8), not google_route_calls.
+    await w.database.db.updateTable("trips").set({ google_route_calls: 12, route_reroutes: 8 }).where("trip_id", "=", tripId).execute();
     w.google.calls = 0;
     const fifth = { lat: MID.lat, lng: MID.lng + eastDeg(400) };
     await w.moveTo(fifth);
@@ -247,7 +252,7 @@ describe("GET /routes/driving road lines (v0.18.171)", () => {
     const body = await w.nav(fifth);
     expect(body).toMatchObject({ code: "Ok", source: "stored" });
     expect(w.google.calls).toBe(0);
-    expect((await w.trip(tripId)).google_route_calls).toBe(4);
+    expect((await w.trip(tripId)).google_route_calls).toBe(12);
   });
 
   it("roadLines off: estimate, no call", async () => {
