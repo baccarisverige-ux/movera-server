@@ -19,7 +19,7 @@ import { geofenceProblem } from "../trips/ride/geofence.js";
 import { checkEmergencyNumbers } from "./emergencyNumbers.js";
 import { checkSosContactsSms } from "../safety/sosContactsSms.js";
 import { checkSmsSignIn, checkSmsSignInOther, otherSettingIn } from "../auth/smsSignIn.js";
-import { checkBiometricSignIn } from "../auth/biometric.js";
+import { biometricSettingOf, checkBiometricSignIn, revokeKeptBiometricOfCountry } from "../auth/biometric.js";
 import { registerApprovalHandler } from "../admin/approvals.js";
 import { audit } from "../admin/audit.js";
 import { contract } from "../contract/contract.js";
@@ -339,6 +339,8 @@ export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: st
   delete document["usesStandard"];
   checkDocument(input.doc, zone, document);
   const json = JSON.stringify(document);
+  // Fable round 1 (v0.18.199, P1): the Face ID keepAfterSignOut switch as it was live before this publish.
+  const keptBefore = input.doc === "country_rules" && zone.kind === "standard" ? biometricSettingOf((await trx.selectFrom("config_live").select("document").where("doc", "=", "country_rules").where("zone_id", "=", input.zoneId).executeTakeFirst())?.document).keepAfterSignOut : false;
   const live = { doc: input.doc, zone_id: input.zoneId, version, document: json, published_at: now, published_by: input.publishedBy };
   await trx.insertInto("config_live").values(live).onConflict((c) => c.columns(["doc", "zone_id"]).doUpdateSet(live)).execute();
   await trx
@@ -370,6 +372,8 @@ export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: st
     const keys = zone.kind === "standard" ? [input.zoneId, ...(await zonesUsingStandard(trx, "country_rules", zone.country))] : [input.zoneId];
     await rewriteAppDocs(trx, keys, (doc, d) => withCountryRules(doc, d, document as unknown as CountryRules), { ...by, note: `tips and limits v${version}: tips, raise steps, driver bonus`, adoptStandard: zone.kind !== "standard" }, now);
   }
+  // Fable round 1 (v0.18.199, P1): on -> off ends the Face ID of the country's phones kept after their own sign-out.
+  if (keptBefore && !biometricSettingOf(document).keepAfterSignOut) await revokeKeptBiometricOfCountry(trx, zone.country, input.publishedBy, now);
   // S5 J8 (contract v0.18.84 debtModel.dbFloor, owner 2026-11-13 15:00 "Any amount"): saving Max rider debt or a cancel /
   // no-show fee moves the wallet floor of the country's currency down when it needs more room, in this same transaction.
   // Must-fix 4: the driver document's waiting rules carry no-show fees too (far pickup, airport / event / scheduled).

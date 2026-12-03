@@ -45,7 +45,7 @@ const refused = (reason: string) => new ApiError("unauthenticated", "Please sign
 
 /* ---------------------------------------------------------------- the country setting */
 
-export type BiometricSetting = { enabled: boolean; maxAgeDays: number | null; askScreen: boolean; invitePush: boolean; askAgainDays: number; autoScan: boolean };
+export type BiometricSetting = { enabled: boolean; maxAgeDays: number | null; askScreen: boolean; invitePush: boolean; askAgainDays: number; autoScan: boolean; keepAfterSignOut: boolean };
 
 const askAgainOk = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= BIO.askAgainDaysRange[0] && value <= BIO.askAgainDaysRange[1];
@@ -55,7 +55,7 @@ const ageOk = (value: unknown): value is number => typeof value === "number" && 
 /** CountryRules.biometricSignIn as stored; anything missing or wrong reads as the default (on, no maximum age). */
 export function biometricSettingOf(rules: unknown): BiometricSetting {
   const raw = (rules as { biometricSignIn?: unknown } | null | undefined)?.biometricSignIn;
-  const value = (raw && typeof raw === "object" ? raw : {}) as { enabled?: unknown; maxAgeDays?: unknown; askScreen?: unknown; invitePush?: unknown; askAgainDays?: unknown; autoScan?: unknown };
+  const value = (raw && typeof raw === "object" ? raw : {}) as { enabled?: unknown; maxAgeDays?: unknown; askScreen?: unknown; invitePush?: unknown; askAgainDays?: unknown; autoScan?: unknown; keepAfterSignOut?: unknown };
   return {
     enabled: typeof value.enabled === "boolean" ? value.enabled : DEFAULTS.enabled,
     maxAgeDays: ageOk(value.maxAgeDays) ? value.maxAgeDays : DEFAULTS.maxAgeDays,
@@ -66,6 +66,8 @@ export function biometricSettingOf(rules: unknown): BiometricSetting {
     askAgainDays: askAgainOk(value.askAgainDays) ? value.askAgainDays : DEFAULTS.askAgainDays,
     // Owner 2026-12-02 "Yes, automatic": the scan starts by itself on the sign-in screen (default on).
     autoScan: typeof value.autoScan === "boolean" ? value.autoScan : DEFAULTS.autoScan,
+    // v0.18.199 (owner 2026-12-03 "Keep Face ID after logout"): a plain sign-out keeps the phone's Face ID (default on).
+    keepAfterSignOut: typeof value.keepAfterSignOut === "boolean" ? value.keepAfterSignOut : DEFAULTS.keepAfterSignOut,
   };
 }
 
@@ -84,9 +86,9 @@ export function checkBiometricSignIn(zoneKind: string, document: unknown): void 
   const bad = (message: string) => new ApiError("invalid_request", message, { reason: "invalid_document" });
   if (!value || typeof value !== "object" || Array.isArray(value)) throw bad("biometricSignIn must be an object.");
   const v = value as Record<string, unknown>;
-  const KEYS = ["enabled", "maxAgeDays", "askScreen", "invitePush", "askAgainDays", "autoScan"];
+  const KEYS = ["enabled", "maxAgeDays", "askScreen", "invitePush", "askAgainDays", "autoScan", "keepAfterSignOut"];
   for (const key of Object.keys(v)) if (!KEYS.includes(key)) throw bad(`biometricSignIn has no ${key.slice(0, 40)}.`);
-  for (const key of ["enabled", "askScreen", "invitePush", "autoScan"]) if (key in v && typeof v[key] !== "boolean") throw bad(`biometricSignIn.${key} must be true or false.`);
+  for (const key of ["enabled", "askScreen", "invitePush", "autoScan", "keepAfterSignOut"]) if (key in v && typeof v[key] !== "boolean") throw bad(`biometricSignIn.${key} must be true or false.`);
   if ("maxAgeDays" in v && v["maxAgeDays"] !== null && !ageOk(v["maxAgeDays"])) {
     throw bad(`biometricSignIn.maxAgeDays must be empty (no limit) or a whole number from ${BIO.maxAgeDaysRange[0]} to ${BIO.maxAgeDaysRange[1]}.`);
   }
@@ -247,7 +249,9 @@ export async function refreshWithBiometric(deps: Pick<AuthDeps, "db" | "jwtSecre
     // driver, a phone or e-mail change, a reused refresh token) ends the device too.
     if (row.session_id !== null) {
       const last = await trx.selectFrom("auth_sessions").select(["revoked_at", "revoked_reason"]).where("session_id", "=", row.session_id).executeTakeFirst();
-      if (last?.revoked_at != null) {
+      // v0.18.199 (owner 2026-12-03 "Keep Face ID after logout"): only the person's own sign-out is exempt, and only
+      // while the country's keepAfterSignOut is on (read live).
+      if (last?.revoked_at != null && !(last.revoked_reason === OWN_SIGN_OUT && (await keepsAfterSignOut(trx, row.actor, row.subject_id)))) {
         await revoke(row.id, `session_${last.revoked_reason ?? "ended"}`);
         return no("biometric_revoked", row);
       }
@@ -312,11 +316,61 @@ export async function revokeOwnBiometric(trx: Trx, who: { actor: App; subjectId:
   if (gone.length > 0) await audit(trx, { adminId: null, action: "biometric.turned_off", targetType: who.actor, targetId: who.subjectId, detail: { deviceId }, at: now });
 }
 
-/** POST /auth/sign-out: the device whose last session this is ends with it. */
+/** auth_sessions.revoked_reason of the person's own POST /auth/sign-out. */
+export const OWN_SIGN_OUT = "signed_out";
+
+async function keepsAfterSignOut(ex: Executor, actor: App, subjectId: string): Promise<boolean> {
+  const phone = await phoneOf(ex, actor, subjectId);
+  return (await biometricSettingFor(ex, phone === null ? null : countryOfPhone(phone))).keepAfterSignOut;
+}
+
+/**
+ * POST /auth/sign-out: the device whose last session this is ends with it, unless the person's country keeps Face ID
+ * after a sign-out (v0.18.199 keepAfterSignOut, default on): then the device stays and the sign-out is audited as kept.
+ */
 export async function revokeBiometricOfSession(trx: Trx, sessionId: string, now: Date): Promise<void> {
-  const gone = await trx.updateTable("biometric_devices").set({ revoked_at: now, revoked_reason: "signed_out" }).where("session_id", "=", sessionId).where("revoked_at", "is", null).returning(["actor", "subject_id", "device_id"]).execute();
-  // Fable round 2 (S6): audited.
-  for (const g of gone) await audit(trx, { adminId: null, action: "biometric.signed_out", targetType: g.actor, targetId: g.subject_id, detail: { deviceId: g.device_id }, at: now });
+  const mine = await trx.selectFrom("biometric_devices").select(["id", "actor", "subject_id", "device_id"]).where("session_id", "=", sessionId).where("revoked_at", "is", null).forUpdate().execute();
+  for (const g of mine) {
+    const kept = await keepsAfterSignOut(trx, g.actor, g.subject_id);
+    if (!kept) await trx.updateTable("biometric_devices").set({ revoked_at: now, revoked_reason: "signed_out" }).where("id", "=", g.id).execute();
+    // Fable round 2 (S6): audited.
+    await audit(trx, { adminId: null, action: "biometric.signed_out", targetType: g.actor, targetId: g.subject_id, detail: { deviceId: g.device_id, kept }, at: now });
+  }
+}
+
+/**
+ * Fable round 1 (v0.18.199, P1): when a country standard's keepAfterSignOut goes from on to off, the phones of that
+ * country kept after their own sign-out lose Face ID now, so turning the switch on again never brings them back.
+ * Phones still signed in keep it (their next sign-out follows the new setting). Audited once per publish.
+ */
+export async function revokeKeptBiometricOfCountry(trx: Trx, country: string, adminId: string | null, now: Date): Promise<number> {
+  const rows = await trx
+    .selectFrom("biometric_devices as bd")
+    .innerJoin("auth_sessions as s", "s.session_id", "bd.session_id")
+    .leftJoin("riders as r", (j) => j.onRef("r.rider_id", "=", "bd.subject_id").on("bd.actor", "=", "rider"))
+    .leftJoin("drivers as d", (j) => j.onRef("d.driver_id", "=", "bd.subject_id").on("bd.actor", "=", "driver"))
+    .select(["bd.id", "bd.device_id", "r.phone as riderPhone", "d.phone as driverPhone"])
+    .where("bd.revoked_at", "is", null)
+    .where("s.revoked_reason", "=", OWN_SIGN_OUT)
+    .execute();
+  const mine = rows.filter((row) => {
+    const phone = row.riderPhone ?? row.driverPhone;
+    return phone !== null && countryOfPhone(phone) === country;
+  });
+  if (mine.length === 0) return 0;
+  await trx.updateTable("biometric_devices").set({ revoked_at: now, revoked_reason: "keep_after_sign_out_off" }).where("id", "in", mine.map((row) => row.id)).where("revoked_at", "is", null).execute();
+  await audit(trx, { adminId, action: "biometric.keep_turned_off", targetType: "country", targetId: country, detail: { country, deviceIds: mine.map((row) => row.device_id) }, at: now });
+  return mine.length;
+}
+
+/**
+ * v0.18.199: a phone or e-mail change ends the Face ID of phones kept after a sign-out (their session is already ended,
+ * so the change cannot end it); the phone making the change keeps its own, as before.
+ */
+export async function revokeKeptBiometricOnChange(trx: Trx, actor: App, subjectId: string, now: Date): Promise<void> {
+  const signedOut = trx.selectFrom("auth_sessions").select("session_id").where("actor", "=", actor).where("subject_id", "=", subjectId).where("revoked_reason", "=", OWN_SIGN_OUT);
+  const gone = await trx.updateTable("biometric_devices").set({ revoked_at: now, revoked_reason: "session_account_changed" }).where("actor", "=", actor).where("subject_id", "=", subjectId).where("revoked_at", "is", null).where("session_id", "in", signedOut).returning("device_id").execute();
+  if (gone.length > 0) await audit(trx, { adminId: null, action: "biometric.account_changed", targetType: actor, targetId: subjectId, detail: { deviceIds: gone.map((g) => g.device_id) }, at: now });
 }
 
 /** Fable round 2: superseded token hashes are kept 90 days (contract.json#biometricSignIn.historyDays). */
@@ -398,7 +452,7 @@ export async function adminRevokeBiometric(trx: Trx, who: Principal, subject: Se
 export type StatusBody = { deviceId: string; platform: "ios" | "android"; capable: boolean; declined: boolean };
 
 /** PUT /auth/biometric/status (contract.json#biometricSignIn.status): the phone's report; answers the country's switches. */
-export async function reportBiometricStatus(trx: Trx, who: { actor: App; subjectId: string }, body: StatusBody, now: Date): Promise<{ enabled: boolean; askScreen: boolean; askAgainDays: number; autoScan: boolean }> {
+export async function reportBiometricStatus(trx: Trx, who: { actor: App; subjectId: string }, body: StatusBody, now: Date): Promise<{ enabled: boolean; askScreen: boolean; askAgainDays: number; autoScan: boolean; keepAfterSignOut: boolean }> {
   // Fable round 4 (item 1): one app install can serve two accounts (a shared or handed-down phone keeps the first
   // account's device rows). Answered like enrol (never refused: the rows are per person); the overlap is logged, and
   // the log row commits with the answer. At most STATUS_ROWS_MAX phones per person (the oldest go).
@@ -415,7 +469,7 @@ export async function reportBiometricStatus(trx: Trx, who: { actor: App; subject
   await trx.deleteFrom("biometric_status").where("actor", "=", who.actor).where("subject_id", "=", who.subjectId).where("device_id", "not in", keep).where("invite_sent_at", "is", null).where("declined", "=", false).execute();
   const phone = await phoneOf(trx, who.actor, who.subjectId);
   const setting = await biometricSettingFor(trx, phone === null ? null : countryOfPhone(phone));
-  return { enabled: setting.enabled, askScreen: setting.enabled && setting.askScreen, askAgainDays: setting.askAgainDays, autoScan: setting.autoScan };
+  return { enabled: setting.enabled, askScreen: setting.enabled && setting.askScreen, askAgainDays: setting.askAgainDays, autoScan: setting.autoScan, keepAfterSignOut: setting.keepAfterSignOut };
 }
 
 type InviteTexts = { pushTitle: Record<string, string>; pushBody: Record<string, string> };
