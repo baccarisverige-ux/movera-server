@@ -32,6 +32,7 @@ export const SHARED_ROWS: Record<string, Row> = {
   "GET /trips/:tripId/events": { scope: "trip", admin: "trips.read" },
   "POST /trips/:tripId/rating": { scope: "trip" },
   "GET /notifications": { scope: "self" },
+  "GET /notifications/unread-counts": { scope: "self" },
   "POST /notifications/:notificationId/read": { scope: "notification" },
   "GET /trips/:tripId/messages": { scope: "trip", admin: "support.reply" },
   "POST /trips/:tripId/messages": { scope: "trip", admin: "support.reply" },

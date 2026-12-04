@@ -53,6 +53,8 @@ type PushRow = {
   bell: boolean;
   push_until: Date | null;
   data: Record<string, unknown> | null;
+  notice_group: string | null;
+  important: boolean;
 };
 
 export class PushDispatcher {
@@ -137,7 +139,7 @@ export class PushDispatcher {
       WHERE notification_id IN (
         SELECT notification_id FROM notifications WHERE pushed_at IS NULL ORDER BY created_at LIMIT ${this.options.batch ?? 50} FOR UPDATE SKIP LOCKED
       )
-      RETURNING notification_id, audience, subject_id, kind, title, body, deep_link, created_at, bell, push_until, data`.execute(this.db);
+      RETURNING notification_id, audience, subject_id, kind, title, body, deep_link, created_at, bell, push_until, data, notice_group, important`.execute(this.db);
     const maxAge = this.options.maxAgeMs ?? 60 * 60 * 1000;
     // v0.18.6 (G4 decision 1): a push with push_until (a new offer) is dropped once the offer has run out.
     const due = (row: PushRow) => now.getTime() - new Date(row.created_at).getTime() <= maxAge && (row.push_until === null || new Date(row.push_until).getTime() > now.getTime());
@@ -171,7 +173,8 @@ export class PushDispatcher {
     // v0.18.6 (contract.json#driverOffers.push.data): a push-only row (the new-offer push) carries its own data too,
     // as strings, and the sound rule; bell notices keep the v0.18.3 data.
     const extra = row.bell === false ? Object.fromEntries(Object.entries(row.data ?? {}).map(([k, v]) => [k, String(v)])) : {};
-    const data = { ...extra, notificationId: row.notification_id, kind: row.kind, deepLink: row.deep_link ?? "" };
+    // v0.18.202 (contract.json#driverNoticeGroups): a grouped (driver) row also carries group and important, as strings.
+    const data = { ...extra, notificationId: row.notification_id, kind: row.kind, deepLink: row.deep_link ?? "", ...(row.notice_group ? { group: row.notice_group, important: String(row.important) } : {}) };
     const sound = extra["sound"] === "offer" || extra["sound"] === "none" ? (extra["sound"] as "offer" | "none") : undefined;
     const ttlSeconds = row.push_until === null ? undefined : Math.max(1, Math.ceil((new Date(row.push_until).getTime() - now.getTime()) / 1000));
     await Promise.all(

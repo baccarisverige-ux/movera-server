@@ -2,6 +2,7 @@ import { sql } from "kysely";
 import type { Executor } from "../db/db.js";
 import { badRequest, notFound } from "../http/errors.js";
 import { newId } from "../ids.js";
+import { DRIVER_HIDDEN_KINDS, noticeGroupOf, NOTICE_GROUPS, type NoticeGroup } from "./groups.js";
 
 /**
  * In-app notifications (contract `Notification`, GET /notifications, POST /notifications/{id}/read): one row per
@@ -23,6 +24,9 @@ type NotificationRow = {
   data: Record<string, unknown>;
   read_at: Date | null;
   created_at: Date;
+  /** v0.18.202 (migration 0154): Notification.group / important (contract.json#driverNoticeGroups). */
+  notice_group?: NoticeGroup | null;
+  important?: boolean;
 };
 
 /**
@@ -46,6 +50,8 @@ export function notificationView(row: NotificationRow, language?: string | null)
     ...(row.trip_id ? { tripId: row.trip_id } : {}),
     ...(row.deep_link ? { deepLink: row.deep_link } : {}),
     ...(Object.keys(row.data).length ? { data: row.data } : {}),
+    // v0.18.202: driver rows only (rider rows carry neither; old clients ignore both).
+    ...(row.notice_group ? { group: row.notice_group, important: row.important === true } : {}),
   };
 }
 
@@ -78,6 +84,7 @@ export async function notify(
   now: Date,
 ): Promise<string> {
   const notificationId = newId("ntf", now.getTime());
+  const grouped = noticeGroupOf(notice.audience, notice.kind);
   await ex
     .insertInto("notifications")
     .values({
@@ -91,6 +98,8 @@ export async function notify(
       trip_id: notice.tripId ?? null,
       data: JSON.stringify(notice.data ?? {}),
       created_at: now,
+      notice_group: grouped.group,
+      important: grouped.important,
       ...(notice.bell === false ? { bell: false } : {}),
       ...(notice.pushUntil ? { push_until: notice.pushUntil } : {}),
     })
@@ -109,9 +118,20 @@ export async function notify(
 /** GET /notifications: the first page's size when the app names none (also GET /driver/home-badges, v0.18.145). */
 export const NOTIFICATION_PAGE = 50;
 
-export async function listNotifications(ex: Executor, who: { audience: Audience; subjectId: string }, input: { cursor?: string | undefined; limit: number; unreadOnly?: boolean | undefined }) {
+/** v0.18.202: the bell rows a person sees (list and counts alike): bell true, minus the kinds the driver app hides. */
+function bellRows(ex: Executor, who: { audience: Audience; subjectId: string }) {
+  let q = ex.selectFrom("notifications").where("audience", "=", who.audience).where("subject_id", "=", who.subjectId).where("bell", "=", true);
+  if (who.audience === "driver") q = q.where("kind", "not in", [...DRIVER_HIDDEN_KINDS]);
+  return q;
+}
+
+export async function listNotifications(ex: Executor, who: { audience: Audience; subjectId: string }, input: { cursor?: string | undefined; limit: number; unreadOnly?: boolean | undefined; group?: NoticeGroup[] | undefined; excludeGroup?: NoticeGroup[] | undefined }) {
   // v0.18.6: push-only rows (bell = false, the new-offer push) are never bell notices.
-  let q = ex.selectFrom("notifications").selectAll().where("audience", "=", who.audience).where("subject_id", "=", who.subjectId).where("bell", "=", true);
+  let q = bellRows(ex, who).selectAll();
+  // v0.18.202: group = only those groups; excludeGroup = all but those (rows without a group always stay).
+  if (input.group?.length && input.excludeGroup?.length) throw badRequest("Send group or excludeGroup, not both.", "group_and_exclude");
+  if (input.group?.length) q = q.where("notice_group", "in", input.group);
+  if (input.excludeGroup?.length) { const ex2 = input.excludeGroup; q = q.where((eb) => eb.or([eb("notice_group", "is", null), eb("notice_group", "not in", ex2)])); }
   if (input.unreadOnly) q = q.where("read_at", "is", null);
   if (input.cursor) {
     const [at, id] = Buffer.from(input.cursor, "base64url").toString("utf8").split("|");
@@ -140,7 +160,29 @@ export async function markNotificationRead(ex: Executor, who: { audience: Audien
 
 /** Unread notices of one kind, for a badge. */
 export async function unreadCount(ex: Executor, who: { audience: Audience; subjectId: string }, kind?: string): Promise<number> {
-  let q = ex.selectFrom("notifications").select((eb) => eb.fn.countAll<string>().as("n")).where("audience", "=", who.audience).where("subject_id", "=", who.subjectId).where("bell", "=", true).where("read_at", "is", null);
+  let q = bellRows(ex, who).select((eb) => eb.fn.countAll<string>().as("n")).where("read_at", "is", null);
   if (kind) q = q.where("kind", "=", kind);
   return Number((await q.executeTakeFirstOrThrow()).n);
+}
+
+/**
+ * v0.18.202 GET /notifications/unread-counts: { total, important, byGroup, ungrouped } of the unread bell rows, the same
+ * rows as the list (bell true, hidden driver kinds left out). One grouped query on the unread index (migration 0155).
+ */
+export async function unreadCounts(ex: Executor, who: { audience: Audience; subjectId: string }) {
+  const rows = await bellRows(ex, who)
+    .where("read_at", "is", null)
+    .select(["notice_group", (eb) => eb.fn.countAll<string>().as("n"), (eb) => eb.fn.sum<string>(sql<number>`CASE WHEN important THEN 1 ELSE 0 END`).as("imp")])
+    .groupBy("notice_group")
+    .execute();
+  const byGroup = Object.fromEntries(NOTICE_GROUPS.map((g) => [g, 0])) as Record<NoticeGroup, number>;
+  let total = 0, important = 0, ungrouped = 0;
+  for (const r of rows) {
+    const n = Number(r.n);
+    total += n;
+    important += Number(r.imp ?? 0);
+    if (r.notice_group) byGroup[r.notice_group] = n;
+    else ungrouped += n;
+  }
+  return { total, important, byGroup, ungrouped };
 }

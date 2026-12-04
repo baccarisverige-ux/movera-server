@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.200",
+  "version": "0.18.202",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -13522,5 +13522,31 @@
     "admin": "Admin: Dispatch › Safety per zone (and the country standard), card 'Busy on Choose your ride' (next to 'Searching sheet cards'; published as the rider document's busyLabel): switch 'Show Busy on Choose your ride' (default on) and the busy text for sv, fr and en (defaults Upptagen / Occupé / Busy).",
     "rider": "Rider app, 'Choose your ride' (live ride only): availability 'busy' and busyLabel.on -> the time line of that row is replaced by a small grey pill with busyLabel.text in the app language (fallback en); everything else of the row unchanged (colour, price, tap, select, book). 'available', 'unknown', absent, a booked ride, or busyLabel.on false -> as before v0.18.200.",
     "driver": "Driver app: not affected (contract copy sync only)."
+  },
+  "driverNoticeGroups": {
+    "since": "0.18.202",
+    "note": "Owner 2026-12-04 (driver notifications screen: tabs Alla / Resor / Pengar / Konto / Meddelanden, Rules plan/screens-2026-12-04-driver-messages/); Fable decisions. Every driver notice carries group (trips | money | account | messages) and important, set by the server from ONE table, fixtures/notice_groups.json; the apps only read them, they never map kinds themselves. Additive: both optional, old rows and older servers send neither (the app shows such a row under All only).",
+    "table": "fixtures/notice_groups.json",
+    "groups": [
+      "trips",
+      "money",
+      "account",
+      "messages"
+    ],
+    "newKinds": [
+      "payout_sent",
+      "earnings_summary",
+      "movera_message"
+    ],
+    "server": "notify() looks the kind up in fixtures/notice_groups.json (see precedence) when the row is written (a kind ending in _* covers every kind with that prefix) and stores group and important on the row; a driver kind not in the table and every rider notice get no group (and important false). New kinds: payout_sent (a payout to the driver was sent; data { payoutId, amount }), earnings_summary (the driver's period summary; data { from, to }) and movera_message (see moveraMessage).",
+    "important": "important true = the app shows the row bold with the red mark and counts it in unreadCounts.important. Always from the table; movera_message is ALWAYS important true (owner; never false, no per-message choice).",
+    "filters": "GET /notifications takes group (one or more groups, repeated) = only rows of those groups, and excludeGroup (one or more) = every row except those groups; a row without a group never matches group and is never excluded by excludeGroup. Both in one request = 400 invalid_request (reason group_and_exclude). The driver's All tab sends excludeGroup=messages; a tab sends group=<its group>. unreadOnly and the cursor work as before.",
+    "unreadCounts": "GET /notifications/unread-counts (rider and driver, own rows, audience from the token, bell rows only, hidden kinds as in the list) answers { total, important, byGroup { trips, money, account, messages }, ungrouped }: total = every unread row, byGroup = unread rows per group (0 when none), ungrouped = unread rows without a group. Replaces counting GET /notifications?unreadOnly=true (capped at 50) for the bell badge and the tab badges.",
+    "moveraMessage": "A message from Movera to a driver is a support ticket opened by Movera: SupportTicket.origin movera (origin person = opened by the rider or driver, the default and every older ticket). One open Movera ticket per driver: a new message from Movera goes into his open Movera ticket (a closed one is reopened, else a new one), so it reuses the ticket messages, the replies, open / closed, the admin Support workspace and the driver's support chat. Each message from Movera writes one notice kind movera_message (group messages, bell true, push), deepLink movera-driver://support/{ticketId}, data { ticketId }, in the driver's language.",
+    "deviceName": "signed_in_elsewhere data adds deviceName (the new session's device, a short readable name from its user agent, at most 60 characters; absent when unknown); the time is the notice's at.",
+    "driver": "Driver app: notifications screen with tabs All (excludeGroup=messages) / Trips / Money / Account / Messages from Notification.group, badges from GET /notifications/unread-counts; Messages lists support_reply and movera_message, a tap opens the ticket's chat (data.ticketId).",
+    "rider": "Rider app: no change needed (it ignores the new fields; it parses Notification by hand and none of its fields change). May use unread-counts.total for its bell later.",
+    "admin": "Admin: Support workspace shows origin movera tickets as 'From Movera'; sending a Movera message to a driver is built with the server step of this job (always important, no switch).",
+    "precedence": "Table lookup: an exact kind overrides a wildcard (kind ending in _*); among wildcards the longest prefix wins; no match = no group, important false. Example: document_rejected -> account, important true (exact) although document_* says false."
   }
 }
