@@ -1,11 +1,11 @@
-# Movera API v0.18.200 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.201 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.200
+  version: 0.18.201
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.200 in this folder; this file must agree with them.
+    v0.18.201 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.200
+  version: 0.18.201
   source: contract.json
 paths:
   /auth/otp/request:
@@ -24010,6 +24010,68 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/sentry/{app}/test:
+    post:
+      operationId: adminRequestSentryTest
+      summary: Ask one app to send one Sentry test event
+      description: 'v0.18.201 (contract.json#sentryTest): Admin › Crashes & errors › Sentry: a "Send test event" button per
+        app (rider, driver, admin), shown and usable for the role super only. POST /admin/sentry/{app}/test (no body; 403
+        forbidden for any other role; 409 conflict reason sentry_switch_off while that app''s switch is off) stores a new
+        one-shot test request for that app { testId: 16 lowercase hex, requestedAt, expiresAt = requestedAt + 10 minutes }
+        (a newer request replaces the older one) and writes the audit row sentry_test.request (admin, app, testId). Answer
+        202 AdminSentryTest. An app whose Sentry is started and that sees a testId it has not sent before in this run sends
+        exactly ONE Sentry message event, message "Movera Sentry test", level info, through the normal beforeSend allowlist
+        (user { id } + tag role as for every event; no admin id, no testId in the event: the admin who asked is in the audit
+        log). It keeps the sent testIds in memory, so the every-minute check never sends the same test twice. The admin panel:
+        the button also sends the panel''s own test at once when the panel''s Sentry is started (app admin; same message;
+        the panel''s next switch check does not send that testId again). After the button the card shows "Waiting for the
+        test event…" and refreshes that app''s issue list every 15 s for at most 10 minutes; it shows "Test event arrived"
+        (with the time) when an issue titled exactly "Movera Sentry test" has lastSeen at or after requestedAt, else after
+        10 minutes "No test event yet. The app must be open with Sentry on and its DSN set." The server relay keeps the title
+        because it is an allow.messages text. Role super only (403 forbidden otherwise).'
+      tags:
+      - Admin · System
+      x-actor:
+      - admin
+      parameters:
+      - name: app
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - rider
+          - driver
+          - admin
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '202':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSentryTest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -48439,6 +48501,24 @@ components:
         'on':
           type: boolean
           description: Start Sentry (only when the app's DSN is also set).
+        netErrors:
+          type: boolean
+          description: 'v0.18.201 (contract.json#sentryTest): GET /telemetry/sentry-switch answers { on, netErrors?, testId?
+            }. netErrors is true only while on AND the app''s "Send network errors" setting is on; testId is there only while
+            on and the app''s newest test request has not expired. Old apps read only on (additive). Only while Sentry is
+            started for that app AND the switch answered netErrors true; the answer off or netErrors false stops it at once.'
+        testId:
+          type: string
+          pattern: ^[0-9a-f]{16}$
+          description: 'v0.18.201 (contract.json#sentryTest): GET /telemetry/sentry-switch answers { on, netErrors?, testId?
+            }. netErrors is true only while on AND the app''s "Send network errors" setting is on; testId is there only while
+            on and the app''s newest test request has not expired. Old apps read only on (additive). An app whose Sentry is
+            started and that sees a testId it has not sent before in this run sends exactly ONE Sentry message event, message
+            "Movera Sentry test", level info, through the normal beforeSend allowlist (user { id } + tag role as for every
+            event; no admin id, no testId in the event: the admin who asked is in the audit log). It keeps the sent testIds
+            in memory, so the every-minute check never sends the same test twice. The admin panel: the button also sends the
+            panel''s own test at once when the panel''s Sentry is started (app admin; same message; the panel''s next switch
+            check does not send that testId again).'
       additionalProperties: false
     AdminSentrySettings:
       type: object
@@ -48477,6 +48557,31 @@ components:
           minimum: 1
           maximum: 365
           description: How long the view log is kept (default 90).
+        netErrors:
+          type: object
+          description: 'v0.18.201 (contract.json#sentryTest): A new admin setting per app "Send network errors" (sentry_settings
+            rider_net_errors, driver_net_errors, admin_net_errors; default false = off). AdminSentrySettings.netErrors { rider,
+            driver, admin } and AdminSentrySettingsCommand.netErrors (settings.publish; audited in the same sentry_settings.update
+            row). Shown to every admin, changed only with settings.publish, like the app switches.'
+          properties:
+            rider:
+              type: boolean
+            driver:
+              type: boolean
+            admin:
+              type: boolean
+          additionalProperties: false
+        tests:
+          type: object
+          description: The newest test request per app (only while it has not expired).
+          properties:
+            rider:
+              $ref: '#/components/schemas/AdminSentryTest'
+            driver:
+              $ref: '#/components/schemas/AdminSentryTest'
+            admin:
+              $ref: '#/components/schemas/AdminSentryTest'
+          additionalProperties: false
       additionalProperties: false
     AdminSentrySettingsCommand:
       type: object
@@ -48501,6 +48606,20 @@ components:
           type: integer
           minimum: 1
           maximum: 365
+        netErrors:
+          type: object
+          description: 'v0.18.201 (contract.json#sentryTest): A new admin setting per app "Send network errors" (sentry_settings
+            rider_net_errors, driver_net_errors, admin_net_errors; default false = off). AdminSentrySettings.netErrors { rider,
+            driver, admin } and AdminSentrySettingsCommand.netErrors (settings.publish; audited in the same sentry_settings.update
+            row). Shown to every admin, changed only with settings.publish, like the app switches.'
+          properties:
+            rider:
+              type: boolean
+            driver:
+              type: boolean
+            admin:
+              type: boolean
+          additionalProperties: false
       additionalProperties: false
     AdminSentryIssue:
       type: object
@@ -48758,4 +48877,35 @@ components:
               minLength: 1
               default: Busy
           additionalProperties: false
+      additionalProperties: false
+    AdminSentryTest:
+      type: object
+      description: 'v0.18.201 (contract.json#sentryTest): Admin › Crashes & errors › Sentry: a "Send test event" button per
+        app (rider, driver, admin), shown and usable for the role super only. POST /admin/sentry/{app}/test (no body; 403
+        forbidden for any other role; 409 conflict reason sentry_switch_off while that app''s switch is off) stores a new
+        one-shot test request for that app { testId: 16 lowercase hex, requestedAt, expiresAt = requestedAt + 10 minutes }
+        (a newer request replaces the older one) and writes the audit row sentry_test.request (admin, app, testId). Answer
+        202 AdminSentryTest. After the button the card shows "Waiting for the test event…" and refreshes that app''s issue
+        list every 15 s for at most 10 minutes; it shows "Test event arrived" (with the time) when an issue titled exactly
+        "Movera Sentry test" has lastSeen at or after requestedAt, else after 10 minutes "No test event yet. The app must
+        be open with Sentry on and its DSN set." The server relay keeps the title because it is an allow.messages text.'
+      required:
+      - app
+      - testId
+      - requestedAt
+      - expiresAt
+      properties:
+        app:
+          type: string
+          enum:
+          - rider
+          - driver
+          - admin
+        testId:
+          type: string
+          pattern: ^[0-9a-f]{16}$
+        requestedAt:
+          $ref: '#/components/schemas/Timestamp'
+        expiresAt:
+          $ref: '#/components/schemas/Timestamp'
       additionalProperties: false
