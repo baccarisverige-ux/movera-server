@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CLEANUP_BIOMETRIC_TOKEN_HISTORY, CLEANUP_SENTRY_VIEWS, ensureHousekeepingTimers, housekeepingHandlers } from "../../src/jobs/housekeeping.js";
-import { TimerWorker, type TimerHandler } from "../../src/jobs/timers.js";
+import { MAX_ATTEMPTS, TimerWorker, UNKNOWN_KIND_GRACE_MS, backoffMs, type TimerHandler } from "../../src/jobs/timers.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 
 /**
@@ -69,5 +69,45 @@ describe("rolling deploy: an older copy never fails a timer kind it does not kno
     const row = await database.db.selectFrom("timers").select(["attempts", "last_error"]).where("kind", "=", "no_such_kind_probe").executeTakeFirstOrThrow();
     expect(row.attempts).toBe(1);
     expect(row.last_error).toContain("No handler for timer kind no_such_kind_probe");
+  });
+
+  // Fable NO-GO on 91aa610: the grace was measured from due_at, which every failure moves forward, so a truly missing
+  // handler parked at ~82 min. The grace is for the FIRST attempt only.
+  it("a missing handler: no attempt before exactly 10 min, then fails and parks after the normal backoff (~12 min)", async () => {
+    const logger = { warn: () => undefined, error: () => undefined };
+    const t0 = NOW.getTime();
+    await database.db.insertInto("timers").values({ kind: "missing_probe", ref_id: "all", due_at: NOW }).execute();
+    const clock = { now: NOW };
+    const worker = new TimerWorker(database.db, { handlers: {}, logger, clock: () => clock.now });
+    const attempts = async () => (await database.db.selectFrom("timers").select("attempts").where("kind", "=", "missing_probe").executeTakeFirstOrThrow()).attempts;
+    clock.now = new Date(t0 + UNKNOWN_KIND_GRACE_MS - 1);
+    await worker.runOne();
+    expect(await attempts()).toBe(0);
+    let parkedAt: number | null = null;
+    const firstAt: number[] = [];
+    for (let s = UNKNOWN_KIND_GRACE_MS / 1000; s <= 90 * 60 && parkedAt === null; s++) {
+      clock.now = new Date(t0 + s * 1000);
+      // a fresh worker each second: no per-copy skip list in the way
+      const w = new TimerWorker(database.db, { handlers: {}, logger, clock: () => clock.now });
+      await w.runOne();
+      const row = await database.db.selectFrom("timers").select(["attempts", "due_at"]).where("kind", "=", "missing_probe").executeTakeFirstOrThrow();
+      if (row.attempts > firstAt.length) firstAt.push(s);
+      if (row.attempts >= MAX_ATTEMPTS && !Number.isFinite(new Date(row.due_at).getTime())) parkedAt = s;
+    }
+    console.log(`park proof: attempt times (s) ${JSON.stringify(firstAt)}; parked at ${parkedAt} s`);
+    expect(firstAt[0]).toBe(UNKNOWN_KIND_GRACE_MS / 1000);
+    let expected = UNKNOWN_KIND_GRACE_MS;
+    for (let a = 1; a < MAX_ATTEMPTS; a++) expected += backoffMs(a);
+    expect(parkedAt).toBe(expected / 1000);
+    expect(parkedAt!).toBeLessThan(13 * 60);
+  });
+
+  it("a second attempt (attempts > 0) is never given the grace again", async () => {
+    const logger = { warn: () => undefined, error: () => undefined };
+    await database.db.insertInto("timers").values({ kind: "missing_probe2", ref_id: "all", due_at: NOW, attempts: 1 }).execute();
+    await new TimerWorker(database.db, { handlers: {}, logger, clock: () => NOW }).runOne();
+    const row = await database.db.selectFrom("timers").select(["attempts", "last_error"]).where("kind", "=", "missing_probe2").executeTakeFirstOrThrow();
+    expect(row.attempts).toBe(2);
+    expect(row.last_error).toContain("No handler");
   });
 });
