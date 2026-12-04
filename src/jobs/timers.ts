@@ -45,7 +45,8 @@ export const MAX_ATTEMPTS = 8;
 /**
  * Owner 2026-12-04 (Rules plan/errors-2026-12-04, group 1): during a rolling deploy the new copy books a NEW kind due
  * now while the old copy (code without its handler) still runs for ~2 min. A copy leaves a kind it has no handler for
- * alone (no failure, no attempt) while the row is due less than this long; past it, a missing handler is real and
+ * alone (no failure, no attempt) while the row, never tried yet (attempts 0), is due less than this long; past it, or
+ * from the second attempt on (each failure moves due_at), a missing handler is real and
  * fails, parks and alerts as before.
  */
 export const UNKNOWN_KIND_GRACE_MS = 10 * 60_000;
@@ -266,7 +267,7 @@ export class TimerWorker {
         const busyTries = this.busy.get(row.timer_id)?.tries ?? 0;
         const timer: Timer = { timerId: row.timer_id, kind: row.kind, refId: row.ref_id, dueAt: row.due_at, payload: row.payload, attempts: row.attempts, firedAt: now, ...(busyTries > 0 ? { busyTries } : {}) };
         const handler = this.options.handlers[row.kind];
-        if (handler === undefined && now.getTime() - row.due_at.getTime() < UNKNOWN_KIND_GRACE_MS) {
+        if (handler === undefined && row.attempts === 0 && now.getTime() - row.due_at.getTime() < UNKNOWN_KIND_GRACE_MS) {
           // A newer copy's kind (rolling deploy): not taken, not failed; this copy skips it for a minute.
           unknown = row.timer_id;
           return true;
