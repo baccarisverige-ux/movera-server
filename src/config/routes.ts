@@ -30,6 +30,7 @@ import { withDriverProfile, zoneDriverProfile } from "../drivers/publicProfile.j
 import { withOneStream } from "./oneStream.js";
 import { withLiveLocation } from "../trips/liveLocation.js";
 import { withSearchingSheet } from "./searchingSheet.js";
+import { withBusyLabel } from "./busyLabel.js";
 import { attachOfferFeed, offerHead } from "../dispatch/offerFeed.js";
 import { COUNTRY_ONLY_DOCS, CONFIG_DOCS, EDIT_PERMISSION, PUBLISH_PERMISSION, getDraft, getZone, liveDocument, publishDraft, putDraft, useStandard, withLivePricing } from "./service.js";
 
@@ -134,6 +135,8 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     if (doc === "rider_app_config") document = withLiveLocation(document);
     // v0.18.192 (contract.json#searchingSheet.server): the searching sheet cards are always served complete.
     if (doc === "rider_app_config") document = withSearchingSheet(document);
+    // v0.18.200 (contract.json#busyCategory.server): the busy pill setting is always served complete.
+    if (doc === "rider_app_config") document = withBusyLabel(document);
     // v0.18.155 (contract.json#driverProfile.setting): both apps get the zone's driverProfile { on, reviews } from its rider document.
     if (doc === "rider_app_config") document = withDriverProfile(document);
     if (doc === "driver_app_config") document = { ...document, driverProfile: await zoneDriverProfile(deps.db, zoneId) };

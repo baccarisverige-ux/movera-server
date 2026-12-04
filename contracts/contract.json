@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.199",
+  "version": "0.18.200",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -4361,6 +4361,14 @@
       "askAgainDays": 30,
       "autoScan": true,
       "keepAfterSignOut": true
+    },
+    "busyLabel": {
+      "on": true,
+      "text": {
+        "sv": "Upptagen",
+        "fr": "Occupé",
+        "en": "Busy"
+      }
     }
   },
   "realtime": {
@@ -13322,7 +13330,7 @@
     "legObject": "TripProjection.leg (route-eta-2026-12-01, Fable single-source design): {legId, target, polyline, meters, seconds, source, version, computedAt}: the stored Google route of the leg under way (trips.eta_route), the SAME object on the trip reads of the rider (GET /trips/{tripId}, GET /rider/trips/active), the driver (GET /trips/{tripId}) and the admin (GET /admin/trips/{tripId}); never in events, lists or command answers; absent with no stored route (then no line is drawn). version = computedAt in whole seconds; legId = tripId:target:version.",
     "legVersion": "TripEta.legVersion (every location event, every viewer, and the stored trip ETA): the leg.version the ETA follows (0 = no stored route). A client whose leg.version differs re-reads the trip; there is no \"sent once\" event any more (TripEta.legRoute on the rider copy stays for older apps).",
     "nextStop": "TripEta.nextStop {index, etaSeconds, distanceMeters} (to the drop-off through stops): the next stop not yet visited, measured along the stored route from the car at the route's average speed; absent with no stored route or when the stop is off it.",
-    "pickupEta": "Quote.pickupEtaSeconds: seconds for the nearest free online driver of the category to reach the pickup (the dispatch road estimate, no Google call per candidate); null with no driver online and on a booked ride. Select ride and Finding show it as \"N min\" (never a constant); arrive-by = now + pickupEtaSeconds + tripSeconds. Always sent by a v0.18.194 server (null when no driver); optional in the schema only so answers of older servers stay valid (additive rule).",
+    "pickupEta": "Quote.pickupEtaSeconds: seconds for the nearest free online driver of the category to reach the pickup (the dispatch road estimate, no Google call per candidate); null with no driver online and on a booked ride. Select ride and Finding show it as \"N min\" (never a constant); arrive-by = now + pickupEtaSeconds + tripSeconds. Always sent by a v0.18.194 server (null when no driver); optional in the schema only so answers of older servers stay valid (additive rule). v0.18.200 (contract.json#busyCategory): a null pickupEtaSeconds alone no longer means 'no driver'; Quote.availability says it (available | busy | unknown); a booked ride is never busy.",
     "arriveBy": "One arrive-by formula on every screen: the server ETA's at + etaSeconds (the rider shows etaSeconds aged by now - at); before booking now + pickupEtaSeconds + tripSeconds; a booked ride's drop-off = pickup time + the quote's tripSeconds.",
     "history": "GET /trips/{tripId}/path: with no driven trace the planned line is the trip's stored quote route (trips.route_polyline) when it has more than two points, never a straight join.",
     "tripSeconds": "TripProjection.tripSeconds (same trip reads as leg): the booked trip time pickup to drop-off from the quote route (trips.duration_seconds). Waiting for driver arrive-by = the pickup ETA (at + etaSeconds) + tripSeconds; on trip arrive-by = at + etaSeconds. Never a local estimate.",
@@ -13498,5 +13506,21 @@
     "admin": "Admin › Dispatch › Offers (per zone), in the 'Set offline without position' card next to 'Set offline after minutes without position': 'Stay online after an app restart (seconds)', integer 0-600, default 120, 0 = always offline after a restart; saved with the Dispatch save / publish (a reason is required, the audit line keeps it).",
     "driver": "At each app start (cold start: the app was closed or killed, D11) before the driver goes online: GET /driver/profile; onlineStatus online and resumeOnline true -> the app resumes online as a Go online does with the server already online (no POST /driver/availability offline): the session goes online, the offer feed reconnects (only events after going online, the replay guard stays), location sending starts again; no 'You were set offline' card. If the resume is refused or blocked on the phone (location off, terms, a saved trip to finish, the server refuses) the app sets him offline as before (POST offline) and the card says why. onlineStatus online and resumeOnline false or missing (an older server) -> offline + the app_restart card, as before. on_trip -> untouched. iOS and Android the same.",
     "rider": "Not affected: the rider app never reads Driver.onlineStatus nor the driver profile."
+  },
+  "busyCategory": {
+    "since": "0.18.200",
+    "note": "Owner 2026-12-03 (Rules decisions/session-2026-12-01.md, mockups plan/screens-2026-12-03-busy/ V1): \"When categories not available write busy\", then \"Busy but still can book\" + \"V1 grey Busy pill\". On the rider 'Choose your ride' sheet a category with no free driver right now shows a small grey pill with the busy text exactly where the time line ('18:22 · 1 min') is. The row is NOT faded or disabled: it stays selectable and bookable, a booking searches as normal (dispatch unchanged); the selection never moves by itself; no popup, toast or snackbar. Rides booked for later never show busy. Fits the 2026-11-03 rule: never hide a category.",
+    "field": "Quote.availability (optional, additive): 'available' = at least one free driver of the category (same rule as pickupEtaSeconds: active, online, not on a trip, fresh location, in the zone); 'busy' = none right now; 'unknown' = the server cannot tell (reserved for a server that cannot look up drivers; the apps treat it like absent). A booked ride (pickupAt set) is always 'available' (never busy). Absent = an older server: the rider app behaves as before v0.18.200 (an empty time line when pickupEtaSeconds is null).",
+    "enum": [
+      "available",
+      "busy",
+      "unknown"
+    ],
+    "configPath": "RiderAppConfig.busyLabel",
+    "setting": "Per zone in the zone's rider document (rider_app_config; its own, else its country standard): busyLabel { on (boolean, default true; off = no pill, the row looks as before v0.18.200), text ({ sv, fr, en }, each 1-24 characters; a missing language = its default) }. Defaults: configDefaults.busyLabel (Upptagen / Occupé / Busy). Saved and published like every rider document field (settings.edit / settings.publish).",
+    "server": "POST /quotes sets availability on every quote from the same query as pickupEtaSeconds (pickupEtaSecondsFor): a driver found = available, none = busy; pickupAt set = available. Booking a busy category is NOT refused. PUT/publish of rider_app_config checks busyLabel (400 invalid_document with the field); GET /rider/config ALWAYS serves busyLabel complete (missing or bad values replaced by the defaults).",
+    "admin": "Admin: Dispatch › Safety per zone (and the country standard), card 'Busy on Choose your ride' (next to 'Searching sheet cards'; published as the rider document's busyLabel): switch 'Show Busy on Choose your ride' (default on) and the busy text for sv, fr and en (defaults Upptagen / Occupé / Busy).",
+    "rider": "Rider app, 'Choose your ride' (live ride only): availability 'busy' and busyLabel.on -> the time line of that row is replaced by a small grey pill with busyLabel.text in the app language (fallback en); everything else of the row unchanged (colour, price, tap, select, book). 'available', 'unknown', absent, a booked ride, or busyLabel.on false -> as before v0.18.200.",
+    "driver": "Driver app: not affected (contract copy sync only)."
   }
 }

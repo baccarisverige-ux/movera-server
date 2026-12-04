@@ -432,5 +432,13 @@
       "amountMinor": 20000,
       "currency": "SEK"
     }
+  },
+  "busyLabel": {
+    "on": true,
+    "text": {
+      "sv": "Upptagen",
+      "fr": "Occupé",
+      "en": "Busy"
+    }
   }
 }

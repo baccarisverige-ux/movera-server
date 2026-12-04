@@ -5,6 +5,7 @@ import { crashReportsProblem } from "./crashReports.js";
 import { oneStreamProblem } from "./oneStream.js";
 import { liveLocationProblem } from "../trips/liveLocation.js";
 import { searchingSheetProblem } from "./searchingSheet.js";
+import { busyLabelProblem } from "./busyLabel.js";
 import { appUpdateProblem } from "./appUpdate.js";
 import { reservationSettings } from "../reservations/plan.js";
 import { rideCheckSettingsOf } from "../trips/onTripSettings.js";
@@ -156,6 +157,11 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "rider_app_config") {
     const sheet = searchingSheetProblem(document);
     if (sheet !== null) throw badRequest(`The rider_app_config document is not valid: ${sheet}.`, "invalid_document");
+  }
+  // v0.18.200 (contract.json#busyCategory.server): busyLabel is checked here (the contract copy may be older).
+  if (doc === "rider_app_config") {
+    const busy = busyLabelProblem(document);
+    if (busy !== null) throw badRequest(`The rider_app_config document is not valid: ${busy}.`, "invalid_document");
   }
   // v0.18.122 L20 stream (contract.json#driverOneStream.server): realtime.oneStream is true or false. v0.18.150
   // (driverOneStreamFallback.server): realtime.oneStreamFallback is an object of whole numbers in range (1-10 / 1-60).

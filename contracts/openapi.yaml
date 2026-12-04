@@ -1,11 +1,11 @@
-# Movera API v0.18.199 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.200 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.199
+  version: 0.18.200
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.199 in this folder; this file must agree with them.
+    v0.18.200 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.199
+  version: 0.18.200
   source: contract.json
 paths:
   /auth/otp/request:
@@ -26170,7 +26170,24 @@ components:
             online driver of the category to reach the pickup (the dispatch road estimate, no Google call per candidate);
             null with no driver online and on a booked ride. Select ride and Finding show it as "N min" (never a constant);
             arrive-by = now + pickupEtaSeconds + tripSeconds. Always sent by a v0.18.194 server (null when no driver); optional
-            in the schema only so answers of older servers stay valid (additive rule).'
+            in the schema only so answers of older servers stay valid (additive rule). v0.18.200 (contract.json#busyCategory):
+            a null pickupEtaSeconds alone no longer means ''no driver''; Quote.availability says it (available | busy | unknown);
+            a booked ride is never busy.'
+        availability:
+          type: string
+          enum:
+          - available
+          - busy
+          - unknown
+          description: 'v0.18.200 (contract.json#busyCategory): Quote.availability (optional, additive): ''available'' = at
+            least one free driver of the category (same rule as pickupEtaSeconds: active, online, not on a trip, fresh location,
+            in the zone); ''busy'' = none right now; ''unknown'' = the server cannot tell (reserved for a server that cannot
+            look up drivers; the apps treat it like absent). A booked ride (pickupAt set) is always ''available'' (never busy).
+            Absent = an older server: the rider app behaves as before v0.18.200 (an empty time line when pickupEtaSeconds
+            is null). Rider app, ''Choose your ride'' (live ride only): availability ''busy'' and busyLabel.on -> the time
+            line of that row is replaced by a small grey pill with busyLabel.text in the app language (fallback en); everything
+            else of the row unchanged (colour, price, tap, select, book). ''available'', ''unknown'', absent, a booked ride,
+            or busyLabel.on false -> as before v0.18.200.'
     RouteQuote:
       type: object
       description: 'Price for a route change after request; apply with PATCH /trips/{tripId}. Priced from the booking (owner
@@ -32199,6 +32216,8 @@ components:
           additionalProperties: false
         searchingSheet:
           $ref: '#/components/schemas/SearchingSheetSettings'
+        busyLabel:
+          $ref: '#/components/schemas/BusyLabelSettings'
     DriverAppConfig:
       type: object
       description: Per-zone driver document built by Admin exporters. Unknown keys are ignored; missing keys fall back to
@@ -48701,4 +48720,42 @@ components:
           oneOf:
           - type: string
           - type: 'null'
+      additionalProperties: false
+    BusyLabelSettings:
+      type: object
+      description: 'v0.18.200 (contract.json#busyCategory): Per zone in the zone''s rider document (rider_app_config; its
+        own, else its country standard): busyLabel { on (boolean, default true; off = no pill, the row looks as before v0.18.200),
+        text ({ sv, fr, en }, each 1-24 characters; a missing language = its default) }. Defaults: configDefaults.busyLabel
+        (Upptagen / Occupé / Busy). Saved and published like every rider document field (settings.edit / settings.publish).
+        POST /quotes sets availability on every quote from the same query as pickupEtaSeconds (pickupEtaSecondsFor): a driver
+        found = available, none = busy; pickupAt set = available. Booking a busy category is NOT refused. PUT/publish of rider_app_config
+        checks busyLabel (400 invalid_document with the field); GET /rider/config ALWAYS serves busyLabel complete (missing
+        or bad values replaced by the defaults). Admin: Dispatch › Safety per zone (and the country standard), card ''Busy
+        on Choose your ride'' (next to ''Searching sheet cards''; published as the rider document''s busyLabel): switch ''Show
+        Busy on Choose your ride'' (default on) and the busy text for sv, fr and en (defaults Upptagen / Occupé / Busy).'
+      properties:
+        'on':
+          type: boolean
+          description: Show Busy on Choose your ride.
+          default: true
+        text:
+          type: object
+          description: The busy text per language.
+          properties:
+            sv:
+              type: string
+              maxLength: 24
+              minLength: 1
+              default: Upptagen
+            fr:
+              type: string
+              maxLength: 24
+              minLength: 1
+              default: Occupé
+            en:
+              type: string
+              maxLength: 24
+              minLength: 1
+              default: Busy
+          additionalProperties: false
       additionalProperties: false
