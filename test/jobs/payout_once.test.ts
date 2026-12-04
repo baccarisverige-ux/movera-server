@@ -183,10 +183,11 @@ describe("J1 the forward undo (docs/undo/0.14a_payout_timers.sql) after a code r
     expect((await allPayouts()).map((p) => p.driver_id)).toEqual([paidStep]);
     const otherKinds = (await database.db.selectFrom("timers").select("kind").where("kind", "not in", ["payout_close", "payout_driver"]).execute()).map((t) => t.kind).sort();
 
-    // Code revert: the older release's worker. Without the undo, the new rows fail there ("No handler").
+    // Code revert: the older release's worker. Without the undo, the new rows stay there unrun (owner 2026-12-04,
+    // errors group 1: a copy leaves a kind it has no handler for alone for UNKNOWN_KIND_GRACE_MS, then it fails).
     const old = new TimerWorker(database.db, { handlers: OLD_HANDLERS, logger, clock: () => clock.now, pollMs: 20 });
     expect(await old.runDue(1, { kinds: ["payout_driver"] })).toBe(1);
-    expect((await database.db.selectFrom("timers").select(["attempts", "last_error"]).where("kind", "=", "payout_driver").orderBy("attempts", "desc").executeTakeFirstOrThrow())).toMatchObject({ attempts: 1, last_error: expect.stringContaining("No handler for timer kind payout_driver") });
+    expect((await database.db.selectFrom("timers").select(["attempts", "last_error"]).where("kind", "=", "payout_driver").orderBy("attempts", "desc").executeTakeFirstOrThrow())).toMatchObject({ attempts: 0, last_error: null });
 
     // The undo step (twice: safe to run again).
     await sql.raw(UNDO_SQL).execute(database.db);
