@@ -1,0 +1,85 @@
+{
+ "note": "v0.18.205 guest booking name cases (contract.json#guestBooking.nameRules). accepted: input -> stored; absent: no guest; rejected: every one is 400 invalid_request reason invalid_guest_name.",
+ "accepted": [
+  {
+   "in": "Ali Omar",
+   "stored": "Ali Omar"
+  },
+  {
+   "in": "Åsa Lindqvist-Berg",
+   "stored": "Åsa Lindqvist-Berg"
+  },
+  {
+   "in": "José O'Neil",
+   "stored": "José O'Neil"
+  },
+  {
+   "in": "José O’Neil",
+   "stored": "José O'Neil"
+  },
+  {
+   "in": "علي عمر",
+   "stored": "علي عمر"
+  },
+  {
+   "in": "Al",
+   "stored": "Al"
+  },
+  {
+   "in": "Abcdefghij Klmnopqrst Uvwxyzabcd Efghijk",
+   "stored": "Abcdefghij Klmnopqrst Uvwxyzabcd Efghijk"
+  },
+  {
+   "in": "José Ali",
+   "stored": "José Ali"
+  },
+  {
+   "in": "  Ali   Omar  ",
+   "stored": "Ali Omar"
+  }
+ ],
+ "absent": [
+  null
+ ],
+ "rejected": [
+  "A",
+  "Abcdefghij Klmnopqrst Uvwxyzabcd Efghijkl",
+  "Ali 2",
+  "Ali 😀",
+  "https://x.se",
+  "ali@x",
+  "   ",
+  "---",
+  "Ali\nOmar",
+  "",
+  42,
+  true,
+  [
+   "Ali"
+  ],
+  {
+   "n": "Ali"
+  },
+  "A-'"
+ ],
+ "driverReservation": [
+  {
+   "case": "scope accepted, the driver who holds the ride",
+   "guestName": "Ali Omar",
+   "riderFirstName": "Maria",
+   "shown": true
+  },
+  {
+   "case": "scope open (untaken list)",
+   "shown": false
+  },
+  {
+   "case": "offered, not taken by this driver",
+   "shown": false
+  },
+  {
+   "case": "driver replaced (reassign / take back)",
+   "shown": false
+  }
+ ]
+}
