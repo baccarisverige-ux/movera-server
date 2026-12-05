@@ -181,7 +181,7 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
     const crashes = crashReportsProblem(document);
     if (crashes !== null) throw badRequest(`The ${doc} document is not valid: ${crashes}.`, "invalid_document");
   }
-  // v0.18.203 (contract.json#livePickupEta.setting): the live pickup ETA setting, ranges and stale > poll.
+  // v0.18.204 (contract.json#livePickupEta.setting): the live pickup ETA setting, ranges and stale > poll.
   if (doc === "dispatch") {
     const eta = livePickupEtaProblem(document);
     if (eta !== null) throw badRequest(`The dispatch document is not valid: ${eta}.`, "invalid_document");

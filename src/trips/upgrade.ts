@@ -122,7 +122,7 @@ async function etaMinutesFor(ex: Executor, trip: Pick<TripRow, "pickup" | "zone_
  * route-eta-2026-12-01 (owner: "N min" before booking from the nearest available driver, never a constant): seconds for
  * the nearest free online driver approved for the category to reach the pickup (the dispatch road estimate: km x road
  * factor at the pickup speed; no Google call per candidate, the daily budget is kept for road lines); null when none.
- * v0.18.203 (contract.json#livePickupEta): the read and the maths are split (freeDriverRows + nearestPickupEta) so
+ * v0.18.204 (contract.json#livePickupEta): the read and the maths are split (freeDriverRows + nearestPickupEta) so
  * GET /rider/pickup-eta uses the very same rule; for the same pickup, category and moment both give the same number.
  */
 export async function pickupEtaSecondsFor(ex: Executor, trip: Pick<TripRow, "pickup" | "zone_id">, categoryId: string, now: Date): Promise<number | null> {

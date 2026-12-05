@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.203",
+  "version": "0.18.204",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -13544,11 +13544,13 @@
     "note": "v0.18.201 (Sentry test event, release DSN check, handled network errors; owner 2026-12-04 chose all three after Rules plan/sentry-check-2026-12-04.md (Sentry got 0 events; the apps send only crashes and freezes); Rule 0; X-Api-Version stays 0.5; additive, optional; server migration 0154; openapi part 2150; follows v0.18.200). Amends contract.json#sentry: allow.messages gains the fixed test text and the five network-error texts (nothing else is added to the allowlist; the scrub fixtures stay as they are).",
     "test": "Admin › Crashes & errors › Sentry: a \"Send test event\" button per app (rider, driver, admin), shown and usable for the role super only. POST /admin/sentry/{app}/test (no body; 403 forbidden for any other role; 409 conflict reason sentry_switch_off while that app's switch is off) stores a new one-shot test request for that app { testId: 16 lowercase hex, requestedAt, expiresAt = requestedAt + 10 minutes } (a newer request replaces the older one) and writes the audit row sentry_test.request (admin, app, testId). Answer 202 AdminSentryTest.",
     "switch": "GET /telemetry/sentry-switch answers { on, netErrors?, testId? }. netErrors is true only while on AND the app's \"Send network errors\" setting is on; testId is there only while on and the app's newest test request has not expired. Old apps read only on (additive).",
+    "testCap": "v0.18.203 (Fable post-merge review of v0.18.201; owner 2026-12-05): one admin press must not become one event per running app, and callers that cannot send (old builds, builds without a DSN, re-polls, anyone on the internet) must not use it up. Per press and app the server hands the testId to at most 10 DISTINCT callers (testCapPerApp), keyed like the switch rate limit (the caller's address; the server keeps only a hash of it per test). The same caller asking again inside the 10 minutes gets the testId again without using another slot (the app sends a test only once per testId). An 11th distinct caller gets the answer without testId. A caller whose app switch is off (on false) never gets it and never uses a slot. The slots are taken in one atomic update on the server (sentry_settings <app>_test_callers, migration 0159), shared by every server copy. A new press (POST /admin/sentry/{app}/test) stores a new testId and empties that app's slots. The admin view, the 202 answer and the audit row sentry_test.request are unchanged. Old apps need no change (testId was already optional).",
+    "testCapPerApp": 10,
     "appSends": "An app whose Sentry is started and that sees a testId it has not sent before in this run sends exactly ONE Sentry message event, message \"Movera Sentry test\", level info, through the normal beforeSend allowlist (user { id } + tag role as for every event; no admin id, no testId in the event: the admin who asked is in the audit log). It keeps the sent testIds in memory, so the every-minute check never sends the same test twice. The admin panel: the button also sends the panel's own test at once when the panel's Sentry is started (app admin; same message; the panel's next switch check does not send that testId again).",
     "testMessage": "Movera Sentry test",
     "adminShows": "After the button the card shows \"Waiting for the test event…\" and refreshes that app's issue list every 15 s for at most 10 minutes; it shows \"Test event arrived\" (with the time) when an issue titled exactly \"Movera Sentry test\" has lastSeen at or after requestedAt, else after 10 minutes \"No test event yet. The app must be open with Sentry on and its DSN set.\" The server relay keeps the title because it is an allow.messages text.",
     "netErrors": {
-      "setting": "A new admin setting per app \"Send network errors\" (sentry_settings rider_net_errors, driver_net_errors, admin_net_errors; default false = off). AdminSentrySettings.netErrors { rider, driver, admin } and AdminSentrySettingsCommand.netErrors (settings.publish; audited in the same sentry_settings.update row). Shown to every admin, changed only with settings.publish, like the app switches.",
+      "setting": "A new admin setting per app \"Send network errors\" (sentry_settings rider_net_errors, driver_net_errors, admin_net_errors; default false = off). AdminSentrySettings.netErrors { rider, driver, admin } and AdminSentrySettingsCommand.netErrors (settings.publish; audited in the same sentry_settings.update row). Shown to every admin; changed only by the role super since v0.18.203 (see permission).",
       "what": "Handled network errors the app already logs as net.error in the bug log (a call that failed without an answer, or an HTTP 5xx answer). Never HTTP 4xx (expected answers such as 401, 404, 409, 422), never a cancelled call. The app's own crash catcher and bug log are unchanged.",
       "kinds": {
         "timeout": "Network error: timeout",
@@ -13560,7 +13562,8 @@
       "kindRule": "timeout = the call timed out; connection = no connection, host lookup failed, refused, reset or closed; tls = handshake or certificate error; server = HTTP 500-599; other = any other failure without an answer.",
       "event": "One Sentry message event, message = the kind's fixed text (allow.messages), level warning, with ONE breadcrumb category http { method, status_code (when there was an answer), url as the route template of the existing allowlist (no host, query or fragment, ids as :x) } sent just before it. Never the full URL, ids, query parameters, headers, request or response bodies, or the error text.",
       "rateLimit": "Client side, per app run: at most 1 event per kind per 5 minutes and at most 10 network-error events per hour; everything over the limit is dropped (not queued).",
-      "sendsOnly": "Only while Sentry is started for that app AND the switch answered netErrors true; the answer off or netErrors false stops it at once."
+      "sendsOnly": "Only while Sentry is started for that app AND the switch answered netErrors true; the answer off or netErrors false stops it at once.",
+      "permission": "v0.18.203 (owner 2026-12-05): changing \"Send network errors\" is super only. PUT /admin/sentry/settings with a netErrors value that differs from the stored one answers 403 forbidden reason super_only for any other role (settings.publish alone is not enough), and nothing in that request is saved (apps and keepDays in the same body neither); a netErrors value equal to the stored one is accepted (no change). The app switches (apps) and keepDays keep settings.publish. The admin panel shows the switch disabled for any role but super and, under it, the texts.adminSentryNetErrorsHelp text."
     },
     "dsnCheck": "Release workflows (rider and driver ios-testflight.yml, every Android or web release workflow that passes SENTRY_DSN, the admin production build with VITE_SENTRY_DSN) trim the secret (spaces, tabs and line breaks) and FAIL the build unless it matches ^https://[0-9a-f]{32}@o[0-9]+\\.ingest\\.(de\\.)?sentry\\.io/[0-9]+$ ; an empty DSN fails a release build. Non-release builds (pull-request and test builds) may leave it empty; a non-empty one must still match. The DSN is never printed.",
     "texts": {
@@ -13593,6 +13596,11 @@
         "sv": "Skicka nätverksfel",
         "fr": "Envoyer les erreurs réseau",
         "en": "Send network errors"
+      },
+      "adminSentryNetErrorsHelp": {
+        "en": "Each open app may send up to 10 events an hour. During an outage this can use a lot of your Sentry quota. Turn it on to investigate a problem, then turn it off.",
+        "sv": "Varje öppen app kan skicka upp till 10 händelser i timmen. Vid ett avbrott kan det använda mycket av er Sentry-kvot. Slå på det för att undersöka ett problem och stäng sedan av det.",
+        "fr": "Chaque application ouverte peut envoyer jusqu'à 10 événements par heure. Pendant une panne, cela peut consommer une grande partie de votre quota Sentry. Activez-le pour examiner un problème, puis désactivez-le."
       }
     }
   },
@@ -13702,8 +13710,8 @@
     "importantFrom": "important comes from the table when the notice is written. Exception (Fable 2026-12-05): support_reply rows written before the v0.18.202 deploy stay important false (the backfill never marks them); only support_reply notices written after it are important."
   },
   "livePickupEta": {
-    "since": "0.18.203",
-    "note": "v0.18.203 (live pickup ETA on Choose your ride; reviewer plan step 1, Rule 0; X-Api-Version stays `0.5`; additive, optional; no migration; openapi part 2170; follows v0.18.202): while the rider looks at Choose your ride the app asks GET /rider/pickup-eta every pollAfterSeconds and the green pill shows a pulsing dot when the number was measured from real cars just now. A light poll, not a stream (streams are capped at 3 per session). One answer carries every category of the zone, seconds only.",
+    "since": "0.18.204",
+    "note": "v0.18.204 (live pickup ETA on Choose your ride; reviewer plan step 1, Rule 0; X-Api-Version stays `0.5`; additive, optional; no migration; openapi part 2180; follows v0.18.203): while the rider looks at Choose your ride the app asks GET /rider/pickup-eta every pollAfterSeconds and the green pill shows a pulsing dot when the number was measured from real cars just now. A light poll, not a stream (streams are capped at 3 per session). One answer carries every category of the zone, seconds only.",
     "path": "GET /rider/pickup-eta",
     "sources": [
       "live",

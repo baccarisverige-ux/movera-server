@@ -1,5 +1,5 @@
 {
-  "note": "v0.18.203 (contract.json#livePickupEta): answers of GET /rider/pickup-eta. 'valid' must pass the PickupEtaAnswer schema; each 'rejected' must fail it for the reason given. 'refusal' is the 429 the endpoint gives over the per-session limit.",
+  "note": "v0.18.204 (contract.json#livePickupEta): answers of GET /rider/pickup-eta. 'valid' must pass the PickupEtaAnswer schema; each 'rejected' must fail it for the reason given. 'refusal' is the 429 the endpoint gives over the per-session limit.",
   "valid": [
     {
       "serverTime": "2026-12-05T10:00:10Z",

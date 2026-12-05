@@ -1,7 +1,7 @@
 import { contract } from "../contract/contract.js";
 
 /**
- * v0.18.203 (contract.json#livePickupEta.setting): DispatchDocument.livePickupEta is checked here on PUT / publish (so the
+ * v0.18.204 (contract.json#livePickupEta.setting): DispatchDocument.livePickupEta is checked here on PUT / publish (so the
  * rule holds whatever contract copy the schema check reads): an object of { on, pollAfterSeconds, staleAfterSeconds,
  * freshFixSeconds }, whole numbers in their ranges, and staleAfterSeconds greater than pollAfterSeconds.
  */

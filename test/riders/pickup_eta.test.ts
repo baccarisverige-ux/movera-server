@@ -16,7 +16,7 @@ import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { call, NORRMALM, SODERMALM, signIn, testWorld, WORLD_JWT_SECRET } from "../support/world.js";
 
 /**
- * v0.18.203 (contract.json#livePickupEta; Fable live ETA step 2): GET /rider/pickup-eta, the live pickup ETA per
+ * v0.18.204 (contract.json#livePickupEta; Fable live ETA step 2): GET /rider/pickup-eta, the live pickup ETA per
  * category for Choose your ride. The same estimator as Quote.pickupEtaSeconds; the zone's free drivers cached 10 s and
  * the ETA worked out from the exact pickup; live only on a fix at most freshFixSeconds old; a per-session limit.
  */
@@ -78,7 +78,7 @@ beforeEach(async () => {
   riderId = JSON.parse(Buffer.from(signed.token.split(".")[1]!, "base64url").toString()).sub;
 });
 
-describe("GET /rider/pickup-eta (v0.18.203)", () => {
+describe("GET /rider/pickup-eta (v0.18.204)", () => {
   it("same as the quote: each category's etaSeconds equals Quote.pickupEtaSeconds for the same pickup and moment", async () => {
     await place(ids[0]!, north(2000));
     await place(ids[2]!, north(3500));
