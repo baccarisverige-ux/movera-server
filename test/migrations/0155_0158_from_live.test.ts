@@ -11,7 +11,9 @@ import { freshDatabase, type TestDatabase } from "../support/db.js";
  * the next start applies exactly 0155-0158 in order, the backfill fills the old rows (old support_reply stays not
  * important), and a further start applies nothing.
  */
-const NEW = ["0155_notification_groups.sql", "0156_notification_groups_backfill.sql", "0157_movera_messages.sql", "0158_session_client.sql"];
+const NEW = ["0155_notification_groups.sql", "0156_notification_groups_backfill.sql", "0157_movera_messages.sql", "0158_session_client.sql",
+  // v0.18.204 (Sentry fix-forward): 0159 also comes after the live 0154.
+  "0159_sentry_test_hits.sql"];
 let database: TestDatabase;
 let live: string;
 afterAll(async () => {
@@ -20,7 +22,7 @@ afterAll(async () => {
 });
 
 describe("0155-0158 on a database already at 0154 (the live server)", () => {
-  it("the migration files after 0154 are exactly these four, unique and in order", () => {
+  it("the migration files after 0154 are exactly these, unique and in order", () => {
     const files = readdirSync(MIGRATIONS_DIR).filter((f) => /^\d{4}_.*\.sql$/.test(f)).sort();
     expect(files.filter((f) => f > "0154_~")).toEqual(NEW);
     expect(files.filter((f) => f.startsWith("0154_"))).toEqual(["0154_sentry_test_net_errors.sql"]);
