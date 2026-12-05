@@ -35,6 +35,13 @@ export const ALLOWED_MESSAGES: readonly string[] = [
   "ResizeObserver loop completed with undelivered notifications.",
   "ResizeObserver loop limit exceeded",
   "Request timed out",
+  // v0.18.201 (contract.json#sentryTest): the admin test event and the five handled network-error kinds.
+  "Movera Sentry test",
+  "Network error: timeout",
+  "Network error: connection",
+  "Network error: tls",
+  "Network error: server",
+  "Network error: other",
 ];
 export const REMOVED = "[message removed]";
 const TYPE = /^[A-Za-z_$][\w$.<>]{0,80}$/;

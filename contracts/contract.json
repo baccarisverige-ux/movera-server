@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.200",
+  "version": "0.18.201",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -13478,7 +13478,13 @@
         "Network request failed",
         "ResizeObserver loop completed with undelivered notifications.",
         "ResizeObserver loop limit exceeded",
-        "Request timed out"
+        "Request timed out",
+        "Movera Sentry test",
+        "Network error: timeout",
+        "Network error: connection",
+        "Network error: tls",
+        "Network error: server",
+        "Network error: other"
       ],
       "exceptionType": "an identifier ([A-Za-z_$][\\w$.<>]{0,80}), else Error",
       "frames": "filename, abs_path, function, module, package (query and fragment cut; else [frame]), lineno, colno, in_app; at most 60 frames; never vars, context_line, pre_context or post_context; file names and line numbers are never redacted",
@@ -13522,5 +13528,62 @@
     "admin": "Admin: Dispatch › Safety per zone (and the country standard), card 'Busy on Choose your ride' (next to 'Searching sheet cards'; published as the rider document's busyLabel): switch 'Show Busy on Choose your ride' (default on) and the busy text for sv, fr and en (defaults Upptagen / Occupé / Busy).",
     "rider": "Rider app, 'Choose your ride' (live ride only): availability 'busy' and busyLabel.on -> the time line of that row is replaced by a small grey pill with busyLabel.text in the app language (fallback en); everything else of the row unchanged (colour, price, tap, select, book). 'available', 'unknown', absent, a booked ride, or busyLabel.on false -> as before v0.18.200.",
     "driver": "Driver app: not affected (contract copy sync only)."
+  },
+  "sentryTest": {
+    "since": "0.18.201",
+    "note": "v0.18.201 (Sentry test event, release DSN check, handled network errors; owner 2026-12-04 chose all three after Rules plan/sentry-check-2026-12-04.md (Sentry got 0 events; the apps send only crashes and freezes); Rule 0; X-Api-Version stays 0.5; additive, optional; server migration 0154; openapi part 2150; follows v0.18.200). Amends contract.json#sentry: allow.messages gains the fixed test text and the five network-error texts (nothing else is added to the allowlist; the scrub fixtures stay as they are).",
+    "test": "Admin › Crashes & errors › Sentry: a \"Send test event\" button per app (rider, driver, admin), shown and usable for the role super only. POST /admin/sentry/{app}/test (no body; 403 forbidden for any other role; 409 conflict reason sentry_switch_off while that app's switch is off) stores a new one-shot test request for that app { testId: 16 lowercase hex, requestedAt, expiresAt = requestedAt + 10 minutes } (a newer request replaces the older one) and writes the audit row sentry_test.request (admin, app, testId). Answer 202 AdminSentryTest.",
+    "switch": "GET /telemetry/sentry-switch answers { on, netErrors?, testId? }. netErrors is true only while on AND the app's \"Send network errors\" setting is on; testId is there only while on and the app's newest test request has not expired. Old apps read only on (additive).",
+    "appSends": "An app whose Sentry is started and that sees a testId it has not sent before in this run sends exactly ONE Sentry message event, message \"Movera Sentry test\", level info, through the normal beforeSend allowlist (user { id } + tag role as for every event; no admin id, no testId in the event: the admin who asked is in the audit log). It keeps the sent testIds in memory, so the every-minute check never sends the same test twice. The admin panel: the button also sends the panel's own test at once when the panel's Sentry is started (app admin; same message; the panel's next switch check does not send that testId again).",
+    "testMessage": "Movera Sentry test",
+    "adminShows": "After the button the card shows \"Waiting for the test event…\" and refreshes that app's issue list every 15 s for at most 10 minutes; it shows \"Test event arrived\" (with the time) when an issue titled exactly \"Movera Sentry test\" has lastSeen at or after requestedAt, else after 10 minutes \"No test event yet. The app must be open with Sentry on and its DSN set.\" The server relay keeps the title because it is an allow.messages text.",
+    "netErrors": {
+      "setting": "A new admin setting per app \"Send network errors\" (sentry_settings rider_net_errors, driver_net_errors, admin_net_errors; default false = off). AdminSentrySettings.netErrors { rider, driver, admin } and AdminSentrySettingsCommand.netErrors (settings.publish; audited in the same sentry_settings.update row). Shown to every admin, changed only with settings.publish, like the app switches.",
+      "what": "Handled network errors the app already logs as net.error in the bug log (a call that failed without an answer, or an HTTP 5xx answer). Never HTTP 4xx (expected answers such as 401, 404, 409, 422), never a cancelled call. The app's own crash catcher and bug log are unchanged.",
+      "kinds": {
+        "timeout": "Network error: timeout",
+        "connection": "Network error: connection",
+        "tls": "Network error: tls",
+        "server": "Network error: server",
+        "other": "Network error: other"
+      },
+      "kindRule": "timeout = the call timed out; connection = no connection, host lookup failed, refused, reset or closed; tls = handshake or certificate error; server = HTTP 500-599; other = any other failure without an answer.",
+      "event": "One Sentry message event, message = the kind's fixed text (allow.messages), level warning, with ONE breadcrumb category http { method, status_code (when there was an answer), url as the route template of the existing allowlist (no host, query or fragment, ids as :x) } sent just before it. Never the full URL, ids, query parameters, headers, request or response bodies, or the error text.",
+      "rateLimit": "Client side, per app run: at most 1 event per kind per 5 minutes and at most 10 network-error events per hour; everything over the limit is dropped (not queued).",
+      "sendsOnly": "Only while Sentry is started for that app AND the switch answered netErrors true; the answer off or netErrors false stops it at once."
+    },
+    "dsnCheck": "Release workflows (rider and driver ios-testflight.yml, every Android or web release workflow that passes SENTRY_DSN, the admin production build with VITE_SENTRY_DSN) trim the secret (spaces, tabs and line breaks) and FAIL the build unless it matches ^https://[0-9a-f]{32}@o[0-9]+\\.ingest\\.(de\\.)?sentry\\.io/[0-9]+$ ; an empty DSN fails a release build. Non-release builds (pull-request and test builds) may leave it empty; a non-empty one must still match. The DSN is never printed.",
+    "texts": {
+      "adminSentryTestButton": {
+        "sv": "Skicka testhändelse",
+        "fr": "Envoyer un événement test",
+        "en": "Send test event"
+      },
+      "adminSentryTestWaiting": {
+        "sv": "Väntar på testhändelsen…",
+        "fr": "En attente de l’événement test…",
+        "en": "Waiting for the test event…"
+      },
+      "adminSentryTestArrived": {
+        "sv": "Testhändelsen kom fram",
+        "fr": "L’événement test est arrivé",
+        "en": "Test event arrived"
+      },
+      "adminSentryTestNotYet": {
+        "sv": "Ingen testhändelse ännu. Appen måste vara öppen med Sentry på och DSN satt.",
+        "fr": "Pas encore d’événement test. L’app doit être ouverte avec Sentry activé et son DSN défini.",
+        "en": "No test event yet. The app must be open with Sentry on and its DSN set."
+      },
+      "adminSentryTestOff": {
+        "sv": "Slå på Sentry för appen först.",
+        "fr": "Activez d’abord Sentry pour l’app.",
+        "en": "Turn Sentry on for the app first."
+      },
+      "adminSentryNetErrors": {
+        "sv": "Skicka nätverksfel",
+        "fr": "Envoyer les erreurs réseau",
+        "en": "Send network errors"
+      }
+    }
   }
 }

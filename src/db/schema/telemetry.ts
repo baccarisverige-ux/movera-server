@@ -88,6 +88,17 @@ export interface SentrySettingsTable {
   admin_on: ColumnType<boolean, boolean | undefined, boolean>;
   keep_days: ColumnType<number, number | undefined, number>;
   updated_at: ColumnType<Date, Date | string | undefined, Date | string>;
+  /** v0.18.201 (contract.json#sentryTest; migration 0154): "Send network errors" per app (default off). */
+  rider_net_errors: ColumnType<boolean, boolean | undefined, boolean>;
+  driver_net_errors: ColumnType<boolean, boolean | undefined, boolean>;
+  admin_net_errors: ColumnType<boolean, boolean | undefined, boolean>;
+  /** v0.18.201: the newest one-shot test request per app (16 hex + when; valid 10 minutes). */
+  rider_test_id: ColumnType<string | null, string | null | undefined, string | null>;
+  rider_test_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  driver_test_id: ColumnType<string | null, string | null | undefined, string | null>;
+  driver_test_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  admin_test_id: ColumnType<string | null, string | null | undefined, string | null>;
+  admin_test_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 /** v0.18.196: one row per admin view of a Sentry issue (owner 2026-12-02 "every view is logged"). */
