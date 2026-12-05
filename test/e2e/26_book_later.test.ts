@@ -1,3 +1,4 @@
+import { seedAreas } from "../../src/areas/seed.js";
 import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "./harness.js";
@@ -21,6 +22,10 @@ beforeAll(async () => {
   sim = await Sim.start({ osrmUrl: osrm.url, now: new Date("2026-11-05T05:00:00Z") });
   rider = await sim.rider(0);
   a = await sim.driver(1, PLACES.nearSergels);
+  // v0.18.202 (owner 2026-12-05): booked-ride notices go only to drivers whose preferred areas hold the pickup;
+  // driver a keeps Stockholm kommun (Sergels torg is in it), so these notice checks still see reservation_new.
+  await seedAreas(sim.db);
+  expect((await a.put("/driver/preferred-areas", { areaIds: ["SE-K-0180"] })).status).toBe(200);
   b = await sim.driver(2, PLACES.odenplan);
   owner = await sim.owner();
 });
