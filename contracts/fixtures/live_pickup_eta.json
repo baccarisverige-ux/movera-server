@@ -1,0 +1,27 @@
+{
+  "note": "v0.18.204 (contract.json#livePickupEta): answers of GET /rider/pickup-eta. 'valid' must pass the PickupEtaAnswer schema; each 'rejected' must fail it for the reason given. 'refusal' is the 429 the endpoint gives over the per-session limit.",
+  "valid": [
+    {
+      "serverTime": "2026-12-05T10:00:10Z",
+      "pollAfterSeconds": 12,
+      "staleAfterSeconds": 30,
+      "categories": [
+        { "categoryId": "standard", "etaSeconds": 240, "source": "live", "measuredAt": "2026-12-05T10:00:04Z" },
+        { "categoryId": "premium", "etaSeconds": 420, "source": "estimate" },
+        { "categoryId": "xl", "etaSeconds": null, "source": "estimate" }
+      ]
+    }
+  ],
+  "rejected": [
+    { "why": "live without measuredAt", "answer": { "serverTime": "2026-12-05T10:00:10Z", "pollAfterSeconds": 12, "staleAfterSeconds": 30, "categories": [ { "categoryId": "standard", "etaSeconds": 240, "source": "live" } ] } },
+    { "why": "negative etaSeconds", "answer": { "serverTime": "2026-12-05T10:00:10Z", "pollAfterSeconds": 12, "staleAfterSeconds": 30, "categories": [ { "categoryId": "standard", "etaSeconds": -5, "source": "estimate" } ] } },
+    { "why": "unknown source", "answer": { "serverTime": "2026-12-05T10:00:10Z", "pollAfterSeconds": 12, "staleAfterSeconds": 30, "categories": [ { "categoryId": "standard", "etaSeconds": 240, "source": "gps", "measuredAt": "2026-12-05T10:00:04Z" } ] } },
+    { "why": "missing serverTime", "answer": { "pollAfterSeconds": 12, "staleAfterSeconds": 30, "categories": [] } },
+    { "why": "missing pollAfterSeconds", "answer": { "serverTime": "2026-12-05T10:00:10Z", "staleAfterSeconds": 30, "categories": [] } },
+    { "why": "missing staleAfterSeconds", "answer": { "serverTime": "2026-12-05T10:00:10Z", "pollAfterSeconds": 12, "categories": [] } },
+    { "why": "pollAfterSeconds below the floor of 5", "answer": { "serverTime": "2026-12-05T10:00:10Z", "pollAfterSeconds": 4, "staleAfterSeconds": 30, "categories": [] } },
+    { "why": "a driver id in an entry", "answer": { "serverTime": "2026-12-05T10:00:10Z", "pollAfterSeconds": 12, "staleAfterSeconds": 30, "categories": [ { "categoryId": "standard", "etaSeconds": 240, "source": "estimate", "driverId": "drv_1" } ] } },
+    { "why": "coordinates in the answer", "answer": { "serverTime": "2026-12-05T10:00:10Z", "pollAfterSeconds": 12, "staleAfterSeconds": 30, "categories": [], "lat": 59.33, "lng": 18.06 } }
+  ],
+  "refusal": { "status": 429, "headers": { "Retry-After": "10" }, "body": { "code": "rate_limited" } }
+}

@@ -12,6 +12,7 @@ import { API_PREFIX } from "../http/prefix.js";
 import { hasStoredAnswer, readIdempotencyKey, runIdempotent } from "../http/idempotency.js";
 import { parseBody } from "../http/validate.js";
 import { NearbyCache, nearbyVehicles } from "../riders/nearby.js";
+import { PickupEtaCache, pickupEta, SessionMinuteLimit } from "../riders/pickupEta.js";
 import { getRiderProfile, updateRiderProfile } from "../riders/service.js";
 import { requestAccountDeletion } from "../accounts/deletion.js";
 import { tripProjection } from "./projection.js";
@@ -285,6 +286,17 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     // v0.18.4 (G3-R4): the open map makes the rider "online" in its zone for the admin's Dashboard.
     await markRiderSeen(deps.db, who.subjectId, point, now());
     return nearbyVehicles(deps.db, point, deps.jwtSecret, now(), nearbyCache);
+  });
+
+  // v0.18.204 (contract.json#livePickupEta): the live pickup ETA per category for Choose your ride; the zone's free drivers
+  // kept 10 s per copy, the ETA from the exact pickup; its own per-session limit (GET, this route only).
+  const pickupEtaCache = new PickupEtaCache();
+  const pickupEtaLimit = new SessionMinuteLimit();
+  app.get(`${API_PREFIX}/rider/pickup-eta`, async (request) => {
+    const who = await authenticate(request, guard, ["rider"]);
+    pickupEtaLimit.take(who.sessionId, now());
+    const point = parseBody(NearbyQuery, request.query);
+    return pickupEta(deps.db, point, now(), pickupEtaCache);
   });
 
   app.patch(`${API_PREFIX}/rider/profile`, async (request) => {

@@ -29,7 +29,7 @@ export const QUOTE_TTL_SECONDS = 300;
 
 const SEED: readonly string[] = (contract as unknown as { categories: { seed: string[] } }).categories.seed;
 /** The contract's category order (categories.seed), then any other category by id; jsonb does not keep key order. */
-function byCatalogOrder(a: string, b: string): number {
+export function byCatalogOrder(a: string, b: string): number {
   const ia = SEED.indexOf(a);
   const ib = SEED.indexOf(b);
   if (ia !== -1 || ib !== -1) return (ia === -1 ? Infinity : ia) - (ib === -1 ? Infinity : ib);

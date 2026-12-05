@@ -6,6 +6,7 @@ import { oneStreamProblem } from "./oneStream.js";
 import { liveLocationProblem } from "../trips/liveLocation.js";
 import { searchingSheetProblem } from "./searchingSheet.js";
 import { busyLabelProblem } from "./busyLabel.js";
+import { livePickupEtaProblem } from "./livePickupEta.js";
 import { appUpdateProblem } from "./appUpdate.js";
 import { reservationSettings } from "../reservations/plan.js";
 import { rideCheckSettingsOf } from "../trips/onTripSettings.js";
@@ -179,6 +180,11 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "rider_app_config" || doc === "driver_app_config") {
     const crashes = crashReportsProblem(document);
     if (crashes !== null) throw badRequest(`The ${doc} document is not valid: ${crashes}.`, "invalid_document");
+  }
+  // v0.18.204 (contract.json#livePickupEta.setting): the live pickup ETA setting, ranges and stale > poll.
+  if (doc === "dispatch") {
+    const eta = livePickupEtaProblem(document);
+    if (eta !== null) throw badRequest(`The dispatch document is not valid: ${eta}.`, "invalid_document");
   }
   const problem = schemaProblem(SCHEMA[doc], document);
   if (problem !== null) throw badRequest(`The ${doc} document is not valid: ${problem}.`, "invalid_document");

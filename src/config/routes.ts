@@ -1,3 +1,4 @@
+import { withLivePickupEtaFeature } from "../riders/pickupEta.js";
 import { dontMatchSettings } from "../blockedPairs/service.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { tipAmountsFor, tipRulesOf, withPaymentOptions } from "../trips/finish.js";
@@ -131,6 +132,8 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     if (doc === "rider_app_config") document = withShareTrip(document);
     // v0.18.175 (contract.json#pinPerZone.riderConfigFeature): features.pin is the zone's pickupPin.required (driver document).
     if (doc === "rider_app_config") document = withPinFeature(document, await zonePinOn(deps.db, zoneId, who.preview === true && draft === "1"));
+    // v0.18.204 (contract.json#livePickupEta.riderConfig): features.livePickupEta is the zone's dispatch switch.
+    if (doc === "rider_app_config") document = await withLivePickupEtaFeature(deps.db, document, zoneId);
     // v0.18.144 (contract.json#liveLocation.setting): liveLocation is always served with its three keys.
     if (doc === "rider_app_config") document = withLiveLocation(document);
     // v0.18.192 (contract.json#searchingSheet.server): the searching sheet cards are always served complete.
