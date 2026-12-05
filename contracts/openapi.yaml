@@ -27959,6 +27959,17 @@ components:
         hideReason:
           type: string
           maxLength: 500
+        guestName:
+          type: string
+          minLength: 2
+          maxLength: 40
+          description: 'v0.18.205 (contract.json#guestBooking): Admin chat list (GET /admin/chats): riderFirstName stays the
+            account holder; AdminChatRow.guestRide true marks a guest ride (the name is not in the list). Admin ratings (GET
+            /admin/ratings): the rating stays with the account holder; AdminRating.guestName is the guest when the rated trip
+            was a guest ride. Normalise to NFC; turn each typographic apostrophe (apostrophes) into a plain ''; trim spaces
+            and collapse repeated spaces to one; then 2-40 characters (code points), only letters of any script (Unicode L*),
+            combining marks (M*), spaces, hyphens and plain apostrophes, at least 2 letters. No digits, other symbols, emoji,
+            ''@'', URLs or line breaks. Cases: fixtures/guest_booking.json.'
     RatingModerationCommand:
       type: object
       description: 'v0.9.0: why the rating is hidden or shown again (written in the audit).'
@@ -44739,6 +44750,12 @@ components:
           - rider
           - driver
           - support
+        guestRide:
+          type: boolean
+          description: 'v0.18.205 (contract.json#guestBooking): Admin chat list (GET /admin/chats): riderFirstName stays the
+            account holder; AdminChatRow.guestRide true marks a guest ride (the name is not in the list). Admin ratings (GET
+            /admin/ratings): the rating stays with the account holder; AdminRating.guestName is the guest when the rated trip
+            was a guest ride.'
     AdminChatPage:
       type: object
       description: 'v0.18.56 §78: GET /admin/chats?zoneId&zoneIds&country&cursor&limit (support.reply) → AdminChatPage { items:

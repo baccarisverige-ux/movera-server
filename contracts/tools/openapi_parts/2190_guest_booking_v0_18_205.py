@@ -28,3 +28,7 @@ _RF["guestBooking"] = b(_V205 + _GB["flag"] + " " + _GB["privacy"])
 # Fable review of #373: admin ride search by name, and which part matched.
 assert "searchMatch" not in S["TripProjection"]["properties"]
 S["TripProjection"]["properties"]["searchMatch"] = s(_V205 + "admin GET /admin/trips with q only. " + _GB["search"], enum=["trip_id", "phone", "holder_name", "guest_name"])
+# Fable admin step: the chat list marks a guest ride; a rating shows the guest beside the holder.
+assert "guestRide" not in S["AdminChatRow"]["properties"] and "guestName" not in S["AdminRating"]["properties"]
+S["AdminChatRow"]["properties"]["guestRide"] = b(_V205 + _GB["adminChatsRatings"])
+S["AdminRating"]["properties"]["guestName"] = _gname(_GB["adminChatsRatings"])

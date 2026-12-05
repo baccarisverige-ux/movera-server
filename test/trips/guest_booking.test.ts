@@ -306,3 +306,30 @@ describe("v0.18.205 guestName: leave-now push and admin ride search (Fable revie
     expect(plain).not.toHaveProperty("searchMatch");
   });
 });
+
+describe("v0.18.205 guestName: admin chat list and ratings (Fable admin step)", () => {
+  it("the chat list keeps the holder and marks a guest ride; an ordinary ride has no marker", async () => {
+    const rowOf = async (tripId: string) => ((await call(app, "GET", "/admin/chats", admin)).json().items as Array<Record<string, unknown>>).find((r) => r["tripId"] === tripId);
+    const guest = await book({ guestName: GUEST });
+    await database.db.updateTable("trips").set({ status: "accepted", driver_id: drivers.A.id, rider_summary: JSON.stringify({ firstName: "Maria" }) }).where("trip_id", "=", guest.tripId).execute();
+    expect((await call(app, "POST", `/trips/${guest.tripId}/messages`, rider, { text: "Hello" })).statusCode).toBeLessThan(300);
+    const g = await rowOf(guest.tripId);
+    expect(g).toMatchObject({ riderFirstName: "Maria", guestRide: true });
+    expect(JSON.stringify(g)).not.toContain("Quellwater");
+    await endAll();
+    const plain = await book({});
+    await database.db.updateTable("trips").set({ status: "accepted", driver_id: drivers.A.id, rider_summary: JSON.stringify({ firstName: "Maria" }) }).where("trip_id", "=", plain.tripId).execute();
+    expect((await call(app, "POST", `/trips/${plain.tripId}/messages`, rider, { text: "Hi" })).statusCode).toBeLessThan(300);
+    const p = await rowOf(plain.tripId);
+    expect(p).toBeDefined();
+    expect(p).not.toHaveProperty("guestRide");
+  });
+
+  it("a rating of a guest ride stays with the holder and carries guestName", async () => {
+    const { tripId } = await accepted();
+    await database.db.updateTable("trips").set({ status: "completed", ended_at: clock.now }).where("trip_id", "=", tripId).execute();
+    await database.db.insertInto("ratings").values({ trip_id: tripId, rater: "driver", stars: 5, tags: [], comment: null, at: clock.now } as never).execute();
+    const row = (await call(app, "GET", "/admin/ratings", admin)).json().items.find((r: { tripId: string }) => r.tripId === tripId);
+    expect(row).toMatchObject({ riderName: "Maria", guestName: GUEST });
+  });
+});

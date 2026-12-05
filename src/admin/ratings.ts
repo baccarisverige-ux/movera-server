@@ -45,6 +45,7 @@ type RatingRow = {
   driver_id: string | null;
   zone_id: string;
   rider_name: string | null;
+  guest_name: string | null;
   driver_first: string | null;
   driver_last: string | null;
 };
@@ -60,6 +61,8 @@ function ratingView(r: RatingRow) {
     at: r.at.toISOString(),
     riderId: r.rider_id,
     ...(r.rider_name ? { riderName: r.rider_name } : {}),
+    // v0.18.205 (contract.json#guestBooking.adminChatsRatings): the rating stays with the holder; the guest beside it.
+    ...(r.guest_name ? { guestName: r.guest_name } : {}),
     ...(r.driver_id ? { driverId: r.driver_id } : {}),
     ...(driverName ? { driverName } : {}),
     zoneId: r.zone_id,
@@ -78,7 +81,7 @@ function base(ex: Executor) {
     .leftJoin("drivers", "drivers.driver_id", "trips.driver_id")
     .select([
       "ratings.trip_id", "ratings.rater", "ratings.stars", "ratings.tags", "ratings.comment", "ratings.at", "ratings.hidden", "ratings.hidden_by", "ratings.hidden_at", "ratings.hide_reason",
-      "trips.rider_id", "trips.driver_id", "trips.zone_id", "riders.first_name as rider_name", "drivers.first_name as driver_first", "drivers.last_name as driver_last",
+      "trips.rider_id", "trips.driver_id", "trips.zone_id", "riders.first_name as rider_name", "trips.guest_name", "drivers.first_name as driver_first", "drivers.last_name as driver_last",
     ]);
 }
 
