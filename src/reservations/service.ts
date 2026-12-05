@@ -372,8 +372,8 @@ export async function planBookedRide(trx: Trx, trip: TripRow, now: Date): Promis
   return current;
 }
 
-/** v0.18.202 step 4a: a driver with no (live) preferred areas gets the booked-ride notice. One named switch. */
-export const NOTICE_WITHOUT_PREFERRED_AREAS = true;
+/** v0.18.202 step 4a (owner 2026-12-05): a driver with no (live) preferred areas gets NO booked-ride notice. One named switch. */
+export const NOTICE_WITHOUT_PREFERRED_AREAS = false;
 
 /** v0.18.202 step 4a (contract.json#driverNoticeGroups.preferredAreaNotice): does this driver get reservation_new / _popup? */
 export function wantsBookedNotice(d: { hasAreas: boolean; inArea: boolean }, withoutAreas: boolean = NOTICE_WITHOUT_PREFERRED_AREAS): boolean {

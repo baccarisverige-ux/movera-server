@@ -203,7 +203,7 @@
     {
       "kind": "support_reply",
       "group": "messages",
-      "important": false
+      "important": true
     },
     {
       "kind": "movera_message",

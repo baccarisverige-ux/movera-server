@@ -57,6 +57,15 @@ describe("single send", () => {
     const n = (await notices(driver.id)).filter((r) => r.kind === "movera_message");
     expect(n.at(-1)!.title).toBe("Meddelande från Movera");
   });
+  it("owner 2026-12-05: bulk and all need drivers.broadcast; support.reply alone gets 403 there but may send one", async () => {
+    const s = await adminSession(app, database.db, "support", { now: clock.now });
+    expect((await call(app, "POST", "/admin/drivers/messages", s.headers, { driverIds: [driver.id], title: "t", body: "b" })).statusCode).toBe(403);
+    expect((await call(app, "POST", "/admin/drivers/messages", s.headers, { all: true, title: "t", body: "b" })).statusCode).toBe(403);
+    expect((await call(app, "POST", "/admin/drivers/messages", s.headers, { all: true, dryRun: true, title: "t", body: "b" })).statusCode).toBe(403);
+    expect((await call(app, "GET", "/admin/drivers/messages/snd_x", s.headers)).statusCode).toBe(403);
+    await database.db.updateTable("support_tickets").set({ status: "resolved" }).where("origin", "=", "movera").execute();
+    expect((await call(app, "POST", `/admin/drivers/${driver.id}/message`, s.headers, { text: "En" })).statusCode).toBe(201);
+  });
   it("only an admin with support.reply may send (finance: 403)", async () => {
     const f = await adminSession(app, database.db, "finance", { now: clock.now });
     expect((await call(app, "POST", `/admin/drivers/${driver.id}/message`, f.headers, { text: "x" })).statusCode).toBe(403);
@@ -74,7 +83,7 @@ describe("replies", () => {
     expect(own.statusCode, own.body).toBe(201);
     expect(own.json().origin).toBe("person");
     expect((await call(app, "POST", `/admin/tickets/${own.json().ticketId}/reply`, admin.headers, { text: "Så här" })).statusCode).toBe(200);
-    expect((await notices(driver.id)).at(-1)).toMatchObject({ kind: "support_reply", notice_group: "messages", important: false });
+    expect((await notices(driver.id)).at(-1)).toMatchObject({ kind: "support_reply", notice_group: "messages", important: true });
   });
   it("a driver reply on an open movera ticket is accepted and unread for the admin; on a closed one 409 ticket_closed", async () => {
     const id = (await send(driver.id, "Svara gärna")).json().ticketId as string;

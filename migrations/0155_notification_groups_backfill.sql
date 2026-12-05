@@ -40,7 +40,7 @@ INSERT INTO notice_group_map_0155 (kind, notice_group, important) VALUES
     ('email_changed', 'account', true),
     ('review_warning', 'account', true),
     ('set_offline', 'account', true),
-    ('support_reply', 'messages', false),
+    ('support_reply', 'messages', true),
     ('movera_message', 'messages', true)
 ON CONFLICT (kind) DO UPDATE SET notice_group = EXCLUDED.notice_group, important = EXCLUDED.important;
 DO $$

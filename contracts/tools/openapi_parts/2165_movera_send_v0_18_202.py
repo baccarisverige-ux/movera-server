@@ -21,9 +21,9 @@ S["AdminDriverBulkMessageStatus"] = obj(OrderedDict([
     ("done", b()), ("sentBy", ref("Id")), ("sentAt", ref("Timestamp")),
 ]), ("sendId", "all", "queued", "sent", "skipped", "done", "sentBy", "sentAt"), _V202S + _MS["all"], addl=False)
 op("post", "/admin/drivers/messages", "adminBulkMessageDrivers", "Send a Movera message to several or all drivers", ["admin"], "Admin · Support",
-   body="AdminDriverBulkMessageCommand", ok=(202, "AdminDriverBulkMessageResult"), mutation=True, permission=_MS["permission"], desc=_V202S + _MS["bulk"] + " " + _MS["all"])
+   body="AdminDriverBulkMessageCommand", ok=(202, "AdminDriverBulkMessageResult"), mutation=True, permission=_MS["bulkPermission"], desc=_V202S + _MS["bulk"] + " " + _MS["all"])
 op("get", "/admin/drivers/messages/{sendId}", "adminBulkMessageStatus", "Progress of a bulk Movera message", ["admin"], "Admin · Support",
-   params=[{"name": "sendId", "in": "path", "required": True, "schema": ref("Id")}], ok=(200, "AdminDriverBulkMessageStatus"), permission=_MS["permission"], desc=_V202S + _MS["all"])
+   params=[{"name": "sendId", "in": "path", "required": True, "schema": ref("Id")}], ok=(200, "AdminDriverBulkMessageStatus"), permission=_MS["bulkPermission"], desc=_V202S + _MS["all"])
 PATHS["/admin/tickets/{ticketId}/reopen"]["post"]["description"] += " " + _V202S + _MS["reopen"]
 PATHS["/admin/tickets/{ticketId}/reply"]["post"]["description"] = (PATHS["/admin/tickets/{ticketId}/reply"]["post"].get("description", "") + " " + _V202S + _MS["reply"]).strip()
 PATHS["/support/tickets/{ticketId}"]["get"]["description"] = (PATHS["/support/tickets/{ticketId}"]["get"].get("description", "") + " " + _V202S + _MS["readOnOpen"] + " " + _MS["driverInbox"]).strip()

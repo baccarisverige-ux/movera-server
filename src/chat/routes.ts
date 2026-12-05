@@ -66,14 +66,14 @@ export async function chatRoutes(app: FastifyInstance, deps: ChatDeps): Promise<
     body: z.string().trim().min(1).max(2000),
   }).strict().refine((b) => (b.driverIds === undefined) !== (b.all === undefined), { message: "driverIds or all" });
   app.post(`${API_PREFIX}/admin/drivers/messages`, async (request, reply) => {
-    const who = await authenticateAdmin(request, guard, "support.reply");
+    const who = await authenticateAdmin(request, guard, "drivers.broadcast");
     const body = parseBody(BulkBody, request.body);
     const idem = { actor: "admin" as const, subjectId: who.subjectId, key: keyOf(request), method: request.method, route: request.url.split("?")[0]!, body: request.body ?? null };
     const result = await runIdempotent(deps.db, idem, async (trx) => ({ status: body.dryRun ? 200 : 202, body: await createBulkSend(trx, who, body, now()) }));
     return reply.status(result.status).send(result.body);
   });
   app.get(`${API_PREFIX}/admin/drivers/messages/:sendId`, async (request) => {
-    const who = await authenticateAdmin(request, guard, "support.reply");
+    const who = await authenticateAdmin(request, guard, "drivers.broadcast");
     const { sendId } = parseBody(z.object({ sendId: ID }), request.params);
     return bulkSendStatus(deps.db, who, sendId);
   });

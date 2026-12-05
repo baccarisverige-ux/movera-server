@@ -1249,7 +1249,7 @@
     "note": "v0.8.0 (owner 2026-10-27, \"the server's version number counts\"): the SERVER stamps version and publishedAt on every publish; whatever the admin sends in those two fields is ignored. version is strictly increasing per zone and document as the apps see it: a zone that served its country's standard (configDocs.standard) and then gets its own document continues above the standard's version. config_published carries the same version. Apps keep the last good document and ignore an older or equal version."
   },
   "adminPermissions": {
-    "note": "v0.5.1 (CONTRACT.md §9): the admin panel's 34 permission ids (platform/team.ts). Every admin operation names one in x-permission; where v0.5.1 changed a v0.5.0 value, openapi.yaml keeps the old one under x-permission-v050. Roles: AdminRole; super has all of them.",
+    "note": "v0.5.1 (CONTRACT.md §9): the admin panel's 34 permission ids (platform/team.ts). Every admin operation names one in x-permission; where v0.5.1 changed a v0.5.0 value, openapi.yaml keeps the old one under x-permission-v050. Roles: AdminRole; super has all of them. v0.18.202 (owner 2026-12-05): + drivers.broadcast (35): send a Movera message to several or all drivers (POST /admin/drivers/messages); a single message stays on support.reply. Super has it; other roles only when granted.",
     "groups": {
       "look": [
         "overview.read",
@@ -1276,6 +1276,7 @@
         "riders.promotions",
         "drivers.activate",
         "drivers.bonuses",
+        "drivers.broadcast",
         "documents.approve",
         "vehicles.edit",
         "alerts.manage",
@@ -1328,7 +1329,8 @@
       "settings.edit",
       "settings.publish",
       "approval.decide",
-      "team.edit"
+      "team.edit",
+      "drivers.broadcast"
     ],
     "v050": {
       "note": "v0.5.0 x-permission values and what replaces them (per operation in openapi.yaml x-permission-v050)",
@@ -13553,7 +13555,7 @@
       "note": "Job 4 step 3 (Fable 2026-12-05): Movera messages to drivers, built on support tickets (moveraMessage).",
       "permission": "support.reply",
       "single": "POST /admin/drivers/{driverId}/message { text, title? } now opens the ticket with origin movera (openedBy admin, visible to the driver). If the driver already has an open or pending movera ticket the message is added to it instead (one open Movera ticket per driver); a solved or closed one stays closed and a new ticket is opened. Each message writes one notice kind movera_message (group messages, important true, bell true, push after commit), title = title or the default 'Message from Movera' text in his language, body = the text, deepLink movera-driver://support/{ticketId}, data { ticketId }. POST /admin/riders/{riderId}/message is unchanged (origin person rules do not apply to riders; rider tickets keep support_reply).",
-      "bulk": "POST /admin/drivers/messages { driverIds (1-500) | all: true, title (1-80), body (1-2000) } with the required Idempotency-Key -> 202 { sendId, queued, sentBy, sentAt }: one send record (who, when, how many queued) and the same as a single send for each driver, in the background. The same Idempotency-Key with the same body replays the first answer and sends nothing again. Drivers outside the admin's zones are 403 zone_out_of_scope (driverIds) or left out (all). Audited driver.message_bulk { sendId, queued } (never the text).",
+      "bulk": "POST /admin/drivers/messages { driverIds (1-500) | all: true, title (1-80), body (1-2000) } with the required Idempotency-Key (permission drivers.broadcast, owner 2026-12-05; support.reply alone -> 403) -> 202 { sendId, queued, sentBy, sentAt }: one send record (who, when, how many queued) and the same as a single send for each driver, in the background. The same Idempotency-Key with the same body replays the first answer and sends nothing again. Drivers outside the admin's zones are 403 zone_out_of_scope (driverIds) or left out (all). Audited driver.message_bulk { sendId, queued } (never the text).",
       "bulkMaxIds": 500,
       "batchSize": 200,
       "all": "all: true = every driver in the admin's zones (Super admin: every driver), except blocked, deleted or deletion-pending drivers, counted when the send is accepted (queued). The send is a snapshot: only drivers created at or before sentAt are sent to, so sent is never more than queued. The server sends in batches of 200 drivers in driver-id order, each batch in its own transaction that also moves the send's cursor (last driver id done), so a send stopped halfway (restart, deploy) goes on from the cursor at the next start and never sends twice to a driver. GET /admin/drivers/messages/{sendId} -> { sendId, all, queued, sent, skipped, done, sentBy, sentAt }.",
@@ -13568,16 +13570,17 @@
         "en": "Message from Movera"
       },
       "dryRun": "POST /admin/drivers/messages with dryRun: true (title and body still required) sends nothing and answers 200 { queued }: the same query as a real send, so the admin's confirm step shows (and for All types) the server's own number.",
-      "close": "POST /admin/tickets/{ticketId}/close {} closes an origin movera ticket without a message: status closed, no notice and no push, audited ticket.close. An origin person ticket -> 409 invalid_transition, reason not_movera_ticket (it is closed by an answer with status closed, as before); already closed -> 200, nothing changes."
+      "close": "POST /admin/tickets/{ticketId}/close {} closes an origin movera ticket without a message: status closed, no notice and no push, audited ticket.close. An origin person ticket -> 409 invalid_transition, reason not_movera_ticket (it is closed by an answer with status closed, as before); already closed -> 200, nothing changes.",
+      "bulkPermission": "drivers.broadcast"
     },
     "preferredAreaNotice": {
       "kinds": [
         "reservation_new",
         "reservation_popup"
       ],
-      "rule": "The booked-ride notice (reservation_new, reservation_popup: bell and push) goes only to drivers whose preferred areas (Driver.preferredAreaIds, active areas) contain the pickup. A pickup outside all of his areas = no notice. Only the notice changes: the ride still shows in his Scheduled rides list (listTo) and he can accept it; the order by preferred area is unchanged; every other reservation_* kind is sent as before.",
-      "withoutAreas": true,
-      "withoutAreasNote": "withoutAreas true = a driver with no preferred areas (or only deleted / switched-off ones) gets the notice as before.",
+      "rule": "The booked-ride notice (reservation_new, reservation_popup: bell and push) goes only to drivers whose preferred areas (Driver.preferredAreaIds, active areas) contain the pickup. A pickup outside all of his areas = no notice; no preferred areas = no notice (withoutAreas). Only the notice changes: the ride still shows in his Scheduled rides list (listTo) and he can accept it; the order by preferred area is unchanged; every other reservation_* kind is sent as before.",
+      "withoutAreas": false,
+      "withoutAreasNote": "withoutAreas false (owner 2026-12-05): a driver with no preferred areas (or only deleted / switched-off ones) gets no notice; the rides still show in his Scheduled rides list.",
       "homeArea": "Driver.homeArea (a point, listTo homeNear) does not count as a preferred area for the notice."
     },
     "signedInElsewhere": {

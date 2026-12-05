@@ -87,6 +87,8 @@ describe("the contract table covers every kind the server sends to a driver", ()
     expect(noticeGroupOf("driver", "reservation_lost")).toEqual({ group: "trips", important: true });
     expect(noticeGroupOf("driver", "reservation_new")).toEqual({ group: "trips", important: false });
     expect(noticeGroupOf("driver", "movera_message")).toEqual({ group: "messages", important: true });
+    // Owner 2026-12-05: a support answer is important (bell + sound).
+    expect(noticeGroupOf("driver", "support_reply")).toEqual({ group: "messages", important: true });
     expect(noticeGroupOf("driver", "surge_started")).toEqual({ group: null, important: false });
   });
   it("source scan: every literal kind given to notify() in src is a known driver, rider or push-only kind", () => {
@@ -123,14 +125,14 @@ describe("notify() stores group and important", () => {
     expect(rows).toEqual([
       { audience: "driver", kind: "driver_trip_update", notice_group: "trips", important: true },
       { audience: "driver", kind: "fleet_invitation", notice_group: "account", important: false },
-      { audience: "driver", kind: "support_reply", notice_group: "messages", important: false },
+      { audience: "driver", kind: "support_reply", notice_group: "messages", important: true },
       { audience: "rider", kind: "support_reply", notice_group: null, important: false },
     ]);
   });
   it("the list shows group and important; the rider's fields stay as they were", async () => {
     const items = (await list("")).json().items;
     expect(items.map((n: { kind: string; group?: string; important?: boolean }) => [n.kind, n.group, n.important])).toEqual([
-      ["support_reply", "messages", false], ["fleet_invitation", "account", false], ["driver_trip_update", "trips", true],
+      ["support_reply", "messages", true], ["fleet_invitation", "account", false], ["driver_trip_update", "trips", true],
     ]);
     const r = (await list("", rider.headers)).json().items[0];
     expect(Object.keys(r).sort()).toEqual(["at", "audience", "body", "kind", "notificationId", "read", "title"]);
@@ -194,7 +196,7 @@ describe("GET /notifications/unread-counts", () => {
     await send("trip_message"); // hidden on the driver: nowhere
   });
   it("total, important, each group and ungrouped for a seeded driver", async () => {
-    expect(await counts()).toEqual({ total: 7, important: 2, byGroup: { trips: 2, money: 1, account: 1, messages: 2 }, ungrouped: 1 });
+    expect(await counts()).toEqual({ total: 7, important: 4, byGroup: { trips: 2, money: 1, account: 1, messages: 2 }, ungrouped: 1 });
   });
   it("the badge and the list agree: hidden kinds and push-only rows are in neither", async () => {
     const items = (await list("?unreadOnly=true")).json().items;
@@ -205,7 +207,7 @@ describe("GET /notifications/unread-counts", () => {
   it("marking one read lowers exactly the right numbers", async () => {
     const row = await database.db.selectFrom("notifications").select("notification_id").where("kind", "=", "driver_trip_update").executeTakeFirstOrThrow();
     expect((await call(app, "POST", `/notifications/${row.notification_id}/read`, driver.headers)).statusCode).toBe(200);
-    expect(await counts()).toEqual({ total: 6, important: 1, byGroup: { trips: 1, money: 1, account: 1, messages: 2 }, ungrouped: 1 });
+    expect(await counts()).toEqual({ total: 6, important: 3, byGroup: { trips: 1, money: 1, account: 1, messages: 2 }, ungrouped: 1 });
   });
   it("a rider gets a valid answer (no groups, everything ungrouped)", async () => {
     await send("refund", { audience: "rider" });

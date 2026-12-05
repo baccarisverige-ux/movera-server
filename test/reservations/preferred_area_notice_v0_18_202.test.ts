@@ -5,7 +5,7 @@ import { fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider }
 
 /**
  * v0.18.202 step 4a (contract.json#driverNoticeGroups.preferredAreaNotice; Fable 2026-12-05): reservation_new /
- * reservation_popup only to drivers whose preferred areas contain the pickup; none = as before; only the notice changes.
+ * reservation_popup only to drivers whose preferred areas contain the pickup; none = no notice (owner 2026-12-05); only the notice changes.
  */
 let sim: Sim;
 let osrm: Awaited<ReturnType<typeof fakeOsrm>>;
@@ -49,11 +49,13 @@ async function book(): Promise<string> {
 const kinds = async (d: Driver) => (await sim.db.selectFrom("notifications").select("kind").where("subject_id", "=", d.id).execute()).map((r) => r.kind);
 
 describe("booked-ride notice only for preferred areas", () => {
-  it("inside his areas: notice (and push row); outside: neither; no areas: as before", async () => {
+  it("inside his areas: notice (and push row); outside: neither; no areas: none either (owner 2026-12-05)", async () => {
     await book();
     expect(await kinds(inside)).toContain("reservation_new");
     expect(await kinds(outside)).not.toContain("reservation_new");
-    expect(await kinds(none)).toContain("reservation_new");
+    expect(await kinds(none)).not.toContain("reservation_new");
+    // He still sees the ride in his list.
+    expect(((await none.get("/driver/reservations?scope=open")).body["items"] as Json[]).length).toBeGreaterThan(0);
   });
   it("the filtered-out driver still sees the ride in his list and can accept it", async () => {
     const id = await book();
@@ -73,19 +75,21 @@ describe("booked-ride notice only for preferred areas", () => {
     const items = (await inside.get("/driver/reservations?scope=open")).body["items"] as Json[];
     expect(items.find((i) => i["tripId"] === id)!["inPreferredArea"]).toBe(true);
   });
-  it("a deleted preferred area does not crash; only deleted areas = no areas (gets it)", async () => {
+  it("a deleted preferred area does not crash; only deleted areas = no areas (no notice)", async () => {
     await sim.db.updateTable("drivers").set({ preferred_area_ids: ["SE-GONE-0001"] }).where("driver_id", "=", outside.id).execute();
     await book();
-    expect(await kinds(outside)).toContain("reservation_new");
+    expect(await kinds(outside)).not.toContain("reservation_new");
+    expect(await kinds(inside)).toContain("reservation_new");
   });
 });
 
 describe("the rule as one function", () => {
   it("in area: yes; outside every area: no; no areas: the named constant (both values)", () => {
-    expect(NOTICE_WITHOUT_PREFERRED_AREAS).toBe(true);
+    expect(NOTICE_WITHOUT_PREFERRED_AREAS).toBe(false);
     expect(wantsBookedNotice({ hasAreas: true, inArea: true })).toBe(true);
     expect(wantsBookedNotice({ hasAreas: true, inArea: false })).toBe(false);
-    expect(wantsBookedNotice({ hasAreas: false, inArea: false })).toBe(true);
+    expect(wantsBookedNotice({ hasAreas: false, inArea: false })).toBe(false);
+    expect(wantsBookedNotice({ hasAreas: false, inArea: false }, true)).toBe(true);
     expect(wantsBookedNotice({ hasAreas: false, inArea: false }, false)).toBe(false);
     expect(wantsBookedNotice({ hasAreas: true, inArea: true }, false)).toBe(true);
   });

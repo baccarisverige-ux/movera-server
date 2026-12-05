@@ -24121,21 +24121,22 @@ paths:
       operationId: adminBulkMessageDrivers
       summary: Send a Movera message to several or all drivers
       description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): POST /admin/drivers/messages { driverIds (1-500)
-        | all: true, title (1-80), body (1-2000) } with the required Idempotency-Key -> 202 { sendId, queued, sentBy, sentAt
-        }: one send record (who, when, how many queued) and the same as a single send for each driver, in the background.
-        The same Idempotency-Key with the same body replays the first answer and sends nothing again. Drivers outside the
-        admin''s zones are 403 zone_out_of_scope (driverIds) or left out (all). Audited driver.message_bulk { sendId, queued
-        } (never the text). all: true = every driver in the admin''s zones (Super admin: every driver), except blocked, deleted
-        or deletion-pending drivers, counted when the send is accepted (queued). The send is a snapshot: only drivers created
-        at or before sentAt are sent to, so sent is never more than queued. The server sends in batches of 200 drivers in
-        driver-id order, each batch in its own transaction that also moves the send''s cursor (last driver id done), so a
-        send stopped halfway (restart, deploy) goes on from the cursor at the next start and never sends twice to a driver.
-        GET /admin/drivers/messages/{sendId} -> { sendId, all, queued, sent, skipped, done, sentBy, sentAt }.'
+        | all: true, title (1-80), body (1-2000) } with the required Idempotency-Key (permission drivers.broadcast, owner
+        2026-12-05; support.reply alone -> 403) -> 202 { sendId, queued, sentBy, sentAt }: one send record (who, when, how
+        many queued) and the same as a single send for each driver, in the background. The same Idempotency-Key with the same
+        body replays the first answer and sends nothing again. Drivers outside the admin''s zones are 403 zone_out_of_scope
+        (driverIds) or left out (all). Audited driver.message_bulk { sendId, queued } (never the text). all: true = every
+        driver in the admin''s zones (Super admin: every driver), except blocked, deleted or deletion-pending drivers, counted
+        when the send is accepted (queued). The send is a snapshot: only drivers created at or before sentAt are sent to,
+        so sent is never more than queued. The server sends in batches of 200 drivers in driver-id order, each batch in its
+        own transaction that also moves the send''s cursor (last driver id done), so a send stopped halfway (restart, deploy)
+        goes on from the cursor at the next start and never sends twice to a driver. GET /admin/drivers/messages/{sendId}
+        -> { sendId, all, queued, sent, skipped, done, sentBy, sentAt }.'
       tags:
       - Admin · Support
       x-actor:
       - admin
-      x-permission: support.reply
+      x-permission: drivers.broadcast
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       - $ref: '#/components/parameters/RequestId'
@@ -24198,7 +24199,7 @@ paths:
       - Admin · Support
       x-actor:
       - admin
-      x-permission: support.reply
+      x-permission: drivers.broadcast
       parameters:
       - name: sendId
         in: path
@@ -34116,6 +34117,7 @@ components:
       - settings.publish
       - approval.decide
       - team.edit
+      - drivers.broadcast
       x-groups:
         look:
         - overview.read
@@ -34140,6 +34142,7 @@ components:
         - riders.promotions
         - drivers.activate
         - drivers.bonuses
+        - drivers.broadcast
         - documents.approve
         - vehicles.edit
         - alerts.manage
@@ -34172,7 +34175,9 @@ components:
         approval.read: approval.decide
       description: 'v0.5.1 (CONTRACT.md §9): the admin panel''s 34 permission ids (platform/team.ts). Every admin operation
         names one in x-permission; where v0.5.1 changed a v0.5.0 value, openapi.yaml keeps the old one under x-permission-v050.
-        Roles: AdminRole; super has all of them.'
+        Roles: AdminRole; super has all of them. v0.18.202 (owner 2026-12-05): + drivers.broadcast (35): send a Movera message
+        to several or all drivers (POST /admin/drivers/messages); a single message stays on support.reply. Super has it; other
+        roles only when granted.'
     AdminScope:
       type: object
       required:
@@ -49159,11 +49164,12 @@ components:
     AdminDriverBulkMessageCommand:
       type: object
       description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): POST /admin/drivers/messages { driverIds (1-500)
-        | all: true, title (1-80), body (1-2000) } with the required Idempotency-Key -> 202 { sendId, queued, sentBy, sentAt
-        }: one send record (who, when, how many queued) and the same as a single send for each driver, in the background.
-        The same Idempotency-Key with the same body replays the first answer and sends nothing again. Drivers outside the
-        admin''s zones are 403 zone_out_of_scope (driverIds) or left out (all). Audited driver.message_bulk { sendId, queued
-        } (never the text). Exactly one of driverIds or all.'
+        | all: true, title (1-80), body (1-2000) } with the required Idempotency-Key (permission drivers.broadcast, owner
+        2026-12-05; support.reply alone -> 403) -> 202 { sendId, queued, sentBy, sentAt }: one send record (who, when, how
+        many queued) and the same as a single send for each driver, in the background. The same Idempotency-Key with the same
+        body replays the first answer and sends nothing again. Drivers outside the admin''s zones are 403 zone_out_of_scope
+        (driverIds) or left out (all). Audited driver.message_bulk { sendId, queued } (never the text). Exactly one of driverIds
+        or all.'
       required:
       - title
       - body
@@ -49200,11 +49206,11 @@ components:
     AdminDriverBulkMessageResult:
       type: object
       description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): POST /admin/drivers/messages { driverIds (1-500)
-        | all: true, title (1-80), body (1-2000) } with the required Idempotency-Key -> 202 { sendId, queued, sentBy, sentAt
-        }: one send record (who, when, how many queued) and the same as a single send for each driver, in the background.
-        The same Idempotency-Key with the same body replays the first answer and sends nothing again. Drivers outside the
-        admin''s zones are 403 zone_out_of_scope (driverIds) or left out (all). Audited driver.message_bulk { sendId, queued
-        } (never the text).'
+        | all: true, title (1-80), body (1-2000) } with the required Idempotency-Key (permission drivers.broadcast, owner
+        2026-12-05; support.reply alone -> 403) -> 202 { sendId, queued, sentBy, sentAt }: one send record (who, when, how
+        many queued) and the same as a single send for each driver, in the background. The same Idempotency-Key with the same
+        body replays the first answer and sends nothing again. Drivers outside the admin''s zones are 403 zone_out_of_scope
+        (driverIds) or left out (all). Audited driver.message_bulk { sendId, queued } (never the text).'
       required:
       - sendId
       - queued
