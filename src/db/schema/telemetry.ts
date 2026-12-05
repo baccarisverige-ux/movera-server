@@ -99,6 +99,10 @@ export interface SentrySettingsTable {
   driver_test_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   admin_test_id: ColumnType<string | null, string | null | undefined, string | null>;
   admin_test_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** v0.18.204 (contract.json#sentryTest.testCap; migration 0159): switch answers that already carried the current test id. */
+  rider_test_hits: ColumnType<number, number | undefined, number>;
+  driver_test_hits: ColumnType<number, number | undefined, number>;
+  admin_test_hits: ColumnType<number, number | undefined, number>;
 }
 
 /** v0.18.196: one row per admin view of a Sentry issue (owner 2026-12-02 "every view is logged"). */

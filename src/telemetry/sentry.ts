@@ -71,6 +71,21 @@ export async function readSentryTests(ex: Executor, now: Date): Promise<Partial<
   return out;
 }
 
+/**
+ * v0.18.204 (contract.json#sentryTest.testCap; Fable post-merge review of v0.18.201): one press must not become one event
+ * per running app. A test id is handed to at most SENTRY_TEST_CAP_PER_APP switch answers per app; the count is taken in
+ * one atomic UPDATE (shared by every server copy) and only while that test id is still the stored one. True = include it.
+ */
+export const SENTRY_TEST_CAP_PER_APP = 3;
+export async function takeSentryTestHit(ex: Executor, app: SentryApp, testId: string): Promise<boolean> {
+  const hits = `${app}_test_hits` as const;
+  const row = await ex.updateTable("sentry_settings")
+    .set((eb) => ({ [hits]: eb(hits, "+", 1) }) as never)
+    .where("id", "=", 1).where(`${app}_test_id`, "=", testId).where(hits, "<", SENTRY_TEST_CAP_PER_APP)
+    .returning("id").executeTakeFirst();
+  return row !== undefined;
+}
+
 /** Housekeeping cleanup_sentry_views: view-log rows older than keep_days. */
 export async function purgeOldSentryViews(ex: Executor, now: Date, limit: number): Promise<number> {
   const { keepDays } = await readSentrySettings(ex);
@@ -228,7 +243,9 @@ export async function sentryRoutes(app: FastifyInstance, deps: SentryDeps): Prom
     if (!apps[which]) return { on: false };
     // v0.18.201 (contract.json#sentryTest): netErrors only while on; the newest unexpired test request for this app.
     const test = (await readSentryTests(deps.db, now()))[which];
-    return { on: true, netErrors: netErrors[which], ...(test ? { testId: test.testId } : {}) };
+    // v0.18.204 (contract.json#sentryTest.testCap): at most 3 answers per app carry the test id.
+    const give = test !== undefined && (await takeSentryTestHit(deps.db, which, test.testId));
+    return { on: true, netErrors: netErrors[which], ...(give ? { testId: test.testId } : {}) };
   });
 
   app.get(`${API_PREFIX}/admin/sentry/settings`, async (request) => {
@@ -241,6 +258,11 @@ export async function sentryRoutes(app: FastifyInstance, deps: SentryDeps): Prom
     const body = parseBody(SettingsBody, request.body ?? {});
     return deps.db.transaction().execute(async (trx) => {
       const before = await readSentrySettings(trx);
+      // v0.18.204 (owner 2026-12-05; contract.json#sentryTest.netErrors.permission): changing "Send network errors" is super
+      // only (it can use a lot of the Sentry quota). An unchanged value is accepted, so a full save by config still works;
+      // the app switches and keepDays keep settings.publish.
+      const netChanges = Object.entries(body.netErrors ?? {}).some(([a, v]) => v !== undefined && v !== before.netErrors[a as SentryApp]);
+      if (netChanges && who.role !== "super") throw new ApiError("forbidden", "Only the owner can change Send network errors.", { reason: "super_only" });
       const next = { apps: { ...before.apps, ...(body.apps ?? {}) }, keepDays: body.keepDays ?? before.keepDays, netErrors: { ...before.netErrors, ...(body.netErrors ?? {}) } };
       const values = {
         rider_on: next.apps.rider, driver_on: next.apps.driver, admin_on: next.apps.admin, keep_days: next.keepDays,
@@ -263,7 +285,7 @@ export async function sentryRoutes(app: FastifyInstance, deps: SentryDeps): Prom
     const out = await deps.db.transaction().execute(async (trx) => {
       const { apps } = await readSentrySettings(trx);
       if (!apps[p.app]) throw new ApiError("conflict", "Turn Sentry on for the app first.", { reason: "sentry_switch_off" });
-      const values = p.app === "rider" ? { rider_test_id: testId, rider_test_at: at } : p.app === "driver" ? { driver_test_id: testId, driver_test_at: at } : { admin_test_id: testId, admin_test_at: at };
+      const values = p.app === "rider" ? { rider_test_id: testId, rider_test_at: at, rider_test_hits: 0 } : p.app === "driver" ? { driver_test_id: testId, driver_test_at: at, driver_test_hits: 0 } : { admin_test_id: testId, admin_test_at: at, admin_test_hits: 0 };
       await trx.updateTable("sentry_settings").set(values).where("id", "=", 1).execute();
       await audit(trx, { adminId: who.subjectId, action: "sentry_test.request", targetType: "sentry_settings", targetId: p.app, detail: { app: p.app, testId }, at });
       return { app: p.app, testId, requestedAt: at.toISOString(), expiresAt: new Date(at.getTime() + SENTRY_TEST_TTL_MS).toISOString() };
