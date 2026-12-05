@@ -458,7 +458,7 @@ export async function driverReservations(ex: Executor, driverId: string, scope: 
     const items = [];
     // v0.18.32 (bookedRideSeen.leaveNowName): his own accepted rides carry the rider's first name for the leave-now popup.
     // v0.18.172: his own rides keep their time order; they carry inPreferredArea for the label only.
-    for (const row of rows) items.push({ ...(await itemOf(ex, row, await settingsFor(ex, row.zone_id))), riderFirstName: riderFirstNameOf(row), inPreferredArea: inPreferred(row.pickup as { lat: number; lng: number }) });
+    for (const row of rows) items.push({ ...(await itemOf(ex, row, await settingsFor(ex, row.zone_id))), riderFirstName: riderFirstNameOf(row), ...(row.guest_name ? { guestName: row.guest_name } : {}), inPreferredArea: inPreferred(row.pickup as { lat: number; lng: number }) });
     return { items, nextCursor: null };
   }
   const zones = driver.zone_ids;

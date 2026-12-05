@@ -208,6 +208,8 @@ export async function receiptOf(ex: Executor, trip: TripRow, viewer: ReceiptView
     ...(end.endedBy ? { endedBy: end.endedBy } : {}),
     ...(end.reasonCode ? { endedEarlyReason: end.reasonCode } : {}),
     ...(trip.distance_meters !== null ? { distanceMeters: trip.distance_meters } : {}),
+    // v0.18.205 (contract.json#guestBooking.receipt): the guest booked for, beside the account holder.
+    ...(trip.guest_name ? { guestName: trip.guest_name } : {}),
   };
 }
 

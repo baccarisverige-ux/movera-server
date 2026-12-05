@@ -380,6 +380,9 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
     ...(riderSeesAssignedOnly && row.driver_id ? { driverAssigned: true } : {}),
     // v0.18.7 (Q1): the rider as the driver sees him; never in the rider's own view.
     ...(row.rider_summary && viewer !== "rider" ? { rider: row.rider_summary } : {}),
+    // v0.18.205 (contract.json#guestBooking): the guest booked for; the driver sees it only where he sees the account
+    // holder's first name (from accept, set and cleared with rider_summary). No key on an ordinary trip.
+    ...(row.guest_name && (viewer !== "driver" || row.rider_summary) ? { guestName: row.guest_name } : {}),
     // v0.18.7: the rules this trip is charged by, and the server's road-route ETA (TripEta) while it has one.
     ...(terms ? { terms } : {}),
     ...(eta ? { eta, etaSeconds: eta.etaSeconds } : {}),

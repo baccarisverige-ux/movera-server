@@ -83,6 +83,8 @@ export interface TripsTable {
   /** The admin alert for a driver silent on board (owner decision 2026-10-26); see trips/ride.ts. */
   driver_silent_alert: ColumnType<unknown, string | null | undefined, string | null>;
   driver_summary: ColumnType<unknown, string | null | undefined, string | null>;
+  /** v0.18.205 (contract.json#guestBooking; migration 0160): the guest the rider booked for (normalised), set once at booking. */
+  guest_name: ColumnType<string | null, string | null | undefined, string | null>;
   /** v0.18.7 (Q1): RiderSummary for the driver and admin, set at accept. */
   rider_summary: ColumnType<unknown, string | null | undefined, string | null>;
   /** v0.18.7 (Q4): TripEta, the server's road-route ETA, refreshed by the eta timer (trips/eta.ts). */
