@@ -28,7 +28,7 @@ type TicketRow = {
   opened_by: "rider" | "driver" | "admin";
   /** v0.18.9 owner rule 16: an admin-opened case the person sees (absent on old rows = false). */
   visible_to_person?: boolean;
-  /** v0.18.202 (migration 0156): movera = a Movera message to a driver (contract.json#driverNoticeGroups.moveraSend). */
+  /** v0.18.202 (migration 0157): movera = a Movera message to a driver (contract.json#driverNoticeGroups.moveraSend). */
   origin?: "person" | "movera";
   rider_id: string | null;
   driver_id: string | null;

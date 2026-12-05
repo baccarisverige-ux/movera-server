@@ -7,7 +7,7 @@ export interface SupportTicketsTable {
   opened_by: "rider" | "driver" | "admin";
   /** v0.18.9 owner rule 16: a case opened by an admin that the person sees in their own list. */
   visible_to_person: ColumnType<boolean, boolean | undefined, boolean>;
-  /** v0.18.202 (migration 0156, contract.json#driverNoticeGroups.moveraSend): movera = a Movera message to a driver. */
+  /** v0.18.202 (migration 0157, contract.json#driverNoticeGroups.moveraSend): movera = a Movera message to a driver. */
   origin: ColumnType<"person" | "movera", "person" | "movera" | undefined, "person" | "movera">;
   rider_id: string | null;
   driver_id: string | null;
@@ -156,7 +156,7 @@ export interface IncidentEventsTable {
   occurred_at: Timestamp;
 }
 
-/** v0.18.202 (migration 0156): one bulk Movera message (POST /admin/drivers/messages), sent in batches from `cursor`. */
+/** v0.18.202 (migration 0157): one bulk Movera message (POST /admin/drivers/messages), sent in batches from `cursor`. */
 export interface MoveraSendsTable {
   send_id: string;
   admin_id: string;

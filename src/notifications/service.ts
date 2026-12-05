@@ -24,7 +24,7 @@ type NotificationRow = {
   data: Record<string, unknown>;
   read_at: Date | null;
   created_at: Date;
-  /** v0.18.202 (migration 0154): Notification.group / important (contract.json#driverNoticeGroups). */
+  /** v0.18.202 (migration 0155): Notification.group / important (contract.json#driverNoticeGroups). */
   notice_group?: NoticeGroup | null;
   important?: boolean;
 };
@@ -167,7 +167,7 @@ export async function unreadCount(ex: Executor, who: { audience: Audience; subje
 
 /**
  * v0.18.202 GET /notifications/unread-counts: { total, important, byGroup, ungrouped } of the unread bell rows, the same
- * rows as the list (bell true, hidden driver kinds left out). One grouped query on the unread index (migration 0155).
+ * rows as the list (bell true, hidden driver kinds left out). One grouped query on the unread index (migration 0156).
  */
 export async function unreadCounts(ex: Executor, who: { audience: Audience; subjectId: string }) {
   const rows = await bellRows(ex, who)

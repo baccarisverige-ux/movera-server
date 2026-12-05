@@ -372,16 +372,13 @@ export async function planBookedRide(trx: Trx, trip: TripRow, now: Date): Promis
   return current;
 }
 
-/** v0.18.202 step 4a (owner 2026-12-05): a driver with no (live) preferred areas gets NO booked-ride notice. One named switch. */
-export const NOTICE_WITHOUT_PREFERRED_AREAS = false;
-
 /** v0.18.202 step 4a (contract.json#driverNoticeGroups.preferredAreaNotice): does this driver get reservation_new / _popup? */
-export function wantsBookedNotice(d: { hasAreas: boolean; inArea: boolean }, withoutAreas: boolean = NOTICE_WITHOUT_PREFERRED_AREAS): boolean {
+export function wantsBookedNotice(d: { hasAreas: boolean; inArea: boolean }, withoutAreas: boolean): boolean {
   return d.hasAreas ? d.inArea : withoutAreas;
 }
 
 /** The listed drivers who get the notice. Areas that no longer exist or are switched off do not count (no crash). */
-async function preferredNoticeFilter(ex: Executor, driverIds: string[], pickup: { lat: number; lng: number } | null): Promise<Set<string>> {
+async function preferredNoticeFilter(ex: Executor, driverIds: string[], pickup: { lat: number; lng: number } | null, withoutAreas: boolean): Promise<Set<string>> {
   if (driverIds.length === 0) return new Set();
   const rows = await ex.selectFrom("drivers").select(["driver_id", "preferred_area_ids"]).where("driver_id", "in", driverIds).execute();
   const all = [...new Set(rows.flatMap((r) => r.preferred_area_ids ?? []))];
@@ -390,7 +387,7 @@ async function preferredNoticeFilter(ex: Executor, driverIds: string[], pickup: 
   for (const r of rows) {
     const ids = (r.preferred_area_ids ?? []).filter((id) => live.has(id));
     const inArea = ids.length > 0 && (await preferredMatcher(ex, ids))(pickup);
-    if (wantsBookedNotice({ hasAreas: ids.length > 0, inArea })) out.add(r.driver_id);
+    if (wantsBookedNotice({ hasAreas: ids.length > 0, inArea }, withoutAreas)) out.add(r.driver_id);
   }
   return out;
 }
@@ -400,7 +397,7 @@ async function sendNotice(trx: Trx, trip: TripRow, s: ReservationSettings, kind:
   const listed = await listedDrivers(trx, trip, s, now);
   // v0.18.202 step 4a (contract.json#driverNoticeGroups.preferredAreaNotice): only drivers whose preferred areas hold
   // the pickup (none = as before); the ride stays in everyone's list, only the notice is left out.
-  const wanted = await preferredNoticeFilter(trx, listed.map((d) => d.driverId), trip.pickup as { lat: number; lng: number });
+  const wanted = await preferredNoticeFilter(trx, listed.map((d) => d.driverId), trip.pickup as { lat: number; lng: number }, s.noticeWithoutPreferredAreas);
   const targets = (options.onlyNew ? listed.filter((d) => !state.notified.includes(d.driverId)) : listed).filter((d) => wanted.has(d.driverId)).slice(0, s.noticeMaxDrivers);
   for (const d of targets) await push(trx, trip, { audience: "driver", id: d.driverId }, kind, now);
   const notified = [...new Set([...state.notified, ...targets.map((d) => d.driverId)])];

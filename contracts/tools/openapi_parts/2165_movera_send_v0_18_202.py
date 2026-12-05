@@ -44,3 +44,6 @@ PARAMS["MoveraClient"] = {"name": "X-Movera-Client", "in": "header", "required":
 for _p in ("/auth/otp/verify", "/auth/provider", "/auth/refresh"):
     _ps = PATHS[_p]["post"]["parameters"]
     _ps.insert(len(_ps) - 2, pref("MoveraClient"))
+# Fable 2026-12-05: the no-areas rule as a zone setting (default = notify, the old behaviour).
+_PAN = C["driverNoticeGroups"]["preferredAreaNotice"]
+S["DriverReservations"]["properties"]["noticeWithoutPreferredAreas"] = dflt(b(_V202S + _PAN["rule"] + " " + _PAN["settingNote"]), C["configDefaults"]["reservations"]["noticeWithoutPreferredAreas"])

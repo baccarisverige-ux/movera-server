@@ -24075,6 +24075,68 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /admin/sentry/{app}/test:
+    post:
+      operationId: adminRequestSentryTest
+      summary: Ask one app to send one Sentry test event
+      description: 'v0.18.201 (contract.json#sentryTest): Admin › Crashes & errors › Sentry: a "Send test event" button per
+        app (rider, driver, admin), shown and usable for the role super only. POST /admin/sentry/{app}/test (no body; 403
+        forbidden for any other role; 409 conflict reason sentry_switch_off while that app''s switch is off) stores a new
+        one-shot test request for that app { testId: 16 lowercase hex, requestedAt, expiresAt = requestedAt + 10 minutes }
+        (a newer request replaces the older one) and writes the audit row sentry_test.request (admin, app, testId). Answer
+        202 AdminSentryTest. An app whose Sentry is started and that sees a testId it has not sent before in this run sends
+        exactly ONE Sentry message event, message "Movera Sentry test", level info, through the normal beforeSend allowlist
+        (user { id } + tag role as for every event; no admin id, no testId in the event: the admin who asked is in the audit
+        log). It keeps the sent testIds in memory, so the every-minute check never sends the same test twice. The admin panel:
+        the button also sends the panel''s own test at once when the panel''s Sentry is started (app admin; same message;
+        the panel''s next switch check does not send that testId again). After the button the card shows "Waiting for the
+        test event…" and refreshes that app''s issue list every 15 s for at most 10 minutes; it shows "Test event arrived"
+        (with the time) when an issue titled exactly "Movera Sentry test" has lastSeen at or after requestedAt, else after
+        10 minutes "No test event yet. The app must be open with Sentry on and its DSN set." The server relay keeps the title
+        because it is an allow.messages text. Role super only (403 forbidden otherwise).'
+      tags:
+      - Admin · System
+      x-actor:
+      - admin
+      parameters:
+      - name: app
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - rider
+          - driver
+          - admin
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '202':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSentryTest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /notifications/unread-counts:
     get:
       operationId: getNotificationUnreadCounts
@@ -31564,6 +31626,18 @@ components:
             per zone, 1-30, default 10; plan name preferredAreas.maxPerDriver). PUT /driver/preferred-areas with more ids
             answers 400 invalid_request reason too_many_areas.'
           default: 10
+        noticeWithoutPreferredAreas:
+          type: boolean
+          description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): The booked-ride notice (reservation_new,
+            reservation_popup: bell and push) goes only to drivers whose preferred areas (Driver.preferredAreaIds, active
+            areas) contain the pickup. A pickup outside all of his areas = no notice. A driver with no preferred areas (or
+            only deleted / switched-off ones) follows the zone setting. Only the notice changes: the ride still shows in his
+            Scheduled rides list (listTo) and he can accept it; the order by preferred area is unchanged; every other reservation_*
+            kind is sent as before. Per zone, Admin › Dispatch › Reservations ''Notify drivers with no preferred areas''.
+            default true = drivers with no preferred areas get the notice (the behaviour before v0.18.202, so the deploy changes
+            nothing); false = they get no notice (owner 2026-12-05 answer, switched on by the owner when ready). The rides
+            still show in their Scheduled rides list either way.'
+          default: true
     PickupRange:
       type: object
       description: 'One pickup-distance range (contract.json#pickupPay.ranges): the first starts at 0, each next one where
@@ -48793,6 +48867,24 @@ components:
         'on':
           type: boolean
           description: Start Sentry (only when the app's DSN is also set).
+        netErrors:
+          type: boolean
+          description: 'v0.18.201 (contract.json#sentryTest): GET /telemetry/sentry-switch answers { on, netErrors?, testId?
+            }. netErrors is true only while on AND the app''s "Send network errors" setting is on; testId is there only while
+            on and the app''s newest test request has not expired. Old apps read only on (additive). Only while Sentry is
+            started for that app AND the switch answered netErrors true; the answer off or netErrors false stops it at once.'
+        testId:
+          type: string
+          pattern: ^[0-9a-f]{16}$
+          description: 'v0.18.201 (contract.json#sentryTest): GET /telemetry/sentry-switch answers { on, netErrors?, testId?
+            }. netErrors is true only while on AND the app''s "Send network errors" setting is on; testId is there only while
+            on and the app''s newest test request has not expired. Old apps read only on (additive). An app whose Sentry is
+            started and that sees a testId it has not sent before in this run sends exactly ONE Sentry message event, message
+            "Movera Sentry test", level info, through the normal beforeSend allowlist (user { id } + tag role as for every
+            event; no admin id, no testId in the event: the admin who asked is in the audit log). It keeps the sent testIds
+            in memory, so the every-minute check never sends the same test twice. The admin panel: the button also sends the
+            panel''s own test at once when the panel''s Sentry is started (app admin; same message; the panel''s next switch
+            check does not send that testId again).'
       additionalProperties: false
     AdminSentrySettings:
       type: object
@@ -48831,6 +48923,31 @@ components:
           minimum: 1
           maximum: 365
           description: How long the view log is kept (default 90).
+        netErrors:
+          type: object
+          description: 'v0.18.201 (contract.json#sentryTest): A new admin setting per app "Send network errors" (sentry_settings
+            rider_net_errors, driver_net_errors, admin_net_errors; default false = off). AdminSentrySettings.netErrors { rider,
+            driver, admin } and AdminSentrySettingsCommand.netErrors (settings.publish; audited in the same sentry_settings.update
+            row). Shown to every admin, changed only with settings.publish, like the app switches.'
+          properties:
+            rider:
+              type: boolean
+            driver:
+              type: boolean
+            admin:
+              type: boolean
+          additionalProperties: false
+        tests:
+          type: object
+          description: The newest test request per app (only while it has not expired).
+          properties:
+            rider:
+              $ref: '#/components/schemas/AdminSentryTest'
+            driver:
+              $ref: '#/components/schemas/AdminSentryTest'
+            admin:
+              $ref: '#/components/schemas/AdminSentryTest'
+          additionalProperties: false
       additionalProperties: false
     AdminSentrySettingsCommand:
       type: object
@@ -48855,6 +48972,20 @@ components:
           type: integer
           minimum: 1
           maximum: 365
+        netErrors:
+          type: object
+          description: 'v0.18.201 (contract.json#sentryTest): A new admin setting per app "Send network errors" (sentry_settings
+            rider_net_errors, driver_net_errors, admin_net_errors; default false = off). AdminSentrySettings.netErrors { rider,
+            driver, admin } and AdminSentrySettingsCommand.netErrors (settings.publish; audited in the same sentry_settings.update
+            row). Shown to every admin, changed only with settings.publish, like the app switches.'
+          properties:
+            rider:
+              type: boolean
+            driver:
+              type: boolean
+            admin:
+              type: boolean
+          additionalProperties: false
       additionalProperties: false
     AdminSentryIssue:
       type: object
@@ -49112,6 +49243,37 @@ components:
               minLength: 1
               default: Busy
           additionalProperties: false
+      additionalProperties: false
+    AdminSentryTest:
+      type: object
+      description: 'v0.18.201 (contract.json#sentryTest): Admin › Crashes & errors › Sentry: a "Send test event" button per
+        app (rider, driver, admin), shown and usable for the role super only. POST /admin/sentry/{app}/test (no body; 403
+        forbidden for any other role; 409 conflict reason sentry_switch_off while that app''s switch is off) stores a new
+        one-shot test request for that app { testId: 16 lowercase hex, requestedAt, expiresAt = requestedAt + 10 minutes }
+        (a newer request replaces the older one) and writes the audit row sentry_test.request (admin, app, testId). Answer
+        202 AdminSentryTest. After the button the card shows "Waiting for the test event…" and refreshes that app''s issue
+        list every 15 s for at most 10 minutes; it shows "Test event arrived" (with the time) when an issue titled exactly
+        "Movera Sentry test" has lastSeen at or after requestedAt, else after 10 minutes "No test event yet. The app must
+        be open with Sentry on and its DSN set." The server relay keeps the title because it is an allow.messages text.'
+      required:
+      - app
+      - testId
+      - requestedAt
+      - expiresAt
+      properties:
+        app:
+          type: string
+          enum:
+          - rider
+          - driver
+          - admin
+        testId:
+          type: string
+          pattern: ^[0-9a-f]{16}$
+        requestedAt:
+          $ref: '#/components/schemas/Timestamp'
+        expiresAt:
+          $ref: '#/components/schemas/Timestamp'
       additionalProperties: false
     NotificationUnreadCounts:
       type: object

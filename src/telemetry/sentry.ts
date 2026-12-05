@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { audit } from "../admin/audit.js";
 import { adminCoversZone, authenticate, authenticateAdmin, type Principal } from "../auth/guard.js";
@@ -41,15 +42,33 @@ export const SENTRY_PROJECTS: Record<SentryApp, string> = { rider: "movera-rider
 export const SENTRY_REVEAL_ROLES: ReadonlySet<string> = new Set(["super", "support"]);
 export type SentrySettings = { rider: boolean; driver: boolean; admin: boolean };
 /** Default off per app until the owner turns it on; the view log is kept 90 days. */
-export const SENTRY_DEFAULTS = { apps: { rider: false, driver: false, admin: false }, keepDays: 90 } as const;
+export const SENTRY_DEFAULTS = { apps: { rider: false, driver: false, admin: false }, keepDays: 90, netErrors: { rider: false, driver: false, admin: false } } as const;
 /** GET /telemetry/sentry-switch calls per address and minute (contract.json#sentry.setting). */
 export const SENTRY_SWITCH_PER_MINUTE = 30;
 
-export async function readSentrySettings(ex: Executor): Promise<{ apps: SentrySettings; keepDays: number }> {
+export async function readSentrySettings(ex: Executor): Promise<{ apps: SentrySettings; keepDays: number; netErrors: SentrySettings }> {
   const row = await ex.selectFrom("sentry_settings").selectAll().where("id", "=", 1).executeTakeFirst();
   return row === undefined
-    ? { apps: { ...SENTRY_DEFAULTS.apps }, keepDays: SENTRY_DEFAULTS.keepDays }
-    : { apps: { rider: row.rider_on, driver: row.driver_on, admin: row.admin_on }, keepDays: row.keep_days };
+    ? { apps: { ...SENTRY_DEFAULTS.apps }, keepDays: SENTRY_DEFAULTS.keepDays, netErrors: { ...SENTRY_DEFAULTS.netErrors } }
+    : { apps: { rider: row.rider_on, driver: row.driver_on, admin: row.admin_on }, keepDays: row.keep_days, netErrors: { rider: row.rider_net_errors, driver: row.driver_net_errors, admin: row.admin_net_errors } };
+}
+
+/** v0.18.201 (contract.json#sentryTest): a test request is valid 10 minutes; a newer one replaces it. */
+export const SENTRY_TEST_TTL_MS = 10 * 60 * 1000;
+export type SentryTest = { app: SentryApp; testId: string; requestedAt: string; expiresAt: string };
+export async function readSentryTests(ex: Executor, now: Date): Promise<Partial<Record<SentryApp, SentryTest>>> {
+  const row = await ex.selectFrom("sentry_settings").selectAll().where("id", "=", 1).executeTakeFirst();
+  const out: Partial<Record<SentryApp, SentryTest>> = {};
+  if (row === undefined) return out;
+  for (const a of ["rider", "driver", "admin"] as const) {
+    const id = row[`${a}_test_id`];
+    const at = row[`${a}_test_at`];
+    if (!id || !at) continue;
+    const t = new Date(at).getTime();
+    if (now.getTime() - t >= SENTRY_TEST_TTL_MS) continue;
+    out[a] = { app: a, testId: id, requestedAt: new Date(t).toISOString(), expiresAt: new Date(t + SENTRY_TEST_TTL_MS).toISOString() };
+  }
+  return out;
 }
 
 /** Housekeeping cleanup_sentry_views: view-log rows older than keep_days. */
@@ -70,7 +89,8 @@ const AppQuery = z.object({ app: z.enum(["rider", "driver", "admin"]).optional()
 const AppParam = z.object({ app: z.enum(["rider", "driver", "admin"]) });
 const IssueParam = z.object({ app: z.enum(["rider", "driver", "admin"]), issueId: z.string().regex(/^[0-9]{1,20}$/) });
 const ListQuery = z.object({ cursor: z.string().regex(/^[0-9:-]{1,200}$/).optional(), view: z.enum(["open"]).optional() });
-const SettingsBody = z.object({ apps: z.object({ rider: z.boolean().optional(), driver: z.boolean().optional(), admin: z.boolean().optional() }).strict().optional(), keepDays: z.number().int().min(1).max(365).optional() }).strict();
+const AppBools = z.object({ rider: z.boolean().optional(), driver: z.boolean().optional(), admin: z.boolean().optional() }).strict();
+const SettingsBody = z.object({ apps: AppBools.optional(), keepDays: z.number().int().min(1).max(365).optional(), netErrors: AppBools.optional() }).strict();
 const ViewsQuery = z.object({ cursor: z.string().max(200).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -204,13 +224,16 @@ export async function sentryRoutes(app: FastifyInstance, deps: SentryDeps): Prom
     // ?app= (before sign-in); without it the signed-in caller's own app; neither = off (no app named).
     if (q.app === undefined && request.headers.authorization === undefined) return { on: false };
     const which = q.app ?? ((await authenticate(request, guard, ["rider", "driver", "admin"])).actor as SentryApp);
-    const { apps } = await readSentrySettings(deps.db);
-    return { on: apps[which] };
+    const { apps, netErrors } = await readSentrySettings(deps.db);
+    if (!apps[which]) return { on: false };
+    // v0.18.201 (contract.json#sentryTest): netErrors only while on; the newest unexpired test request for this app.
+    const test = (await readSentryTests(deps.db, now()))[which];
+    return { on: true, netErrors: netErrors[which], ...(test ? { testId: test.testId } : {}) };
   });
 
   app.get(`${API_PREFIX}/admin/sentry/settings`, async (request) => {
     await authenticateAdmin(request, guard);
-    return { configured, ...(await readSentrySettings(deps.db)) };
+    return { configured, ...(await readSentrySettings(deps.db)), tests: await readSentryTests(deps.db, now()) };
   });
 
   app.put(`${API_PREFIX}/admin/sentry/settings`, async (request) => {
@@ -218,12 +241,34 @@ export async function sentryRoutes(app: FastifyInstance, deps: SentryDeps): Prom
     const body = parseBody(SettingsBody, request.body ?? {});
     return deps.db.transaction().execute(async (trx) => {
       const before = await readSentrySettings(trx);
-      const next = { apps: { ...before.apps, ...(body.apps ?? {}) }, keepDays: body.keepDays ?? before.keepDays };
-      const values = { rider_on: next.apps.rider, driver_on: next.apps.driver, admin_on: next.apps.admin, keep_days: next.keepDays, updated_at: now() };
+      const next = { apps: { ...before.apps, ...(body.apps ?? {}) }, keepDays: body.keepDays ?? before.keepDays, netErrors: { ...before.netErrors, ...(body.netErrors ?? {}) } };
+      const values = {
+        rider_on: next.apps.rider, driver_on: next.apps.driver, admin_on: next.apps.admin, keep_days: next.keepDays,
+        rider_net_errors: next.netErrors.rider, driver_net_errors: next.netErrors.driver, admin_net_errors: next.netErrors.admin, updated_at: now(),
+      };
       await trx.insertInto("sentry_settings").values({ id: 1, ...values }).onConflict((oc) => oc.column("id").doUpdateSet(values)).execute();
       await audit(trx, { adminId: who.subjectId, action: "sentry_settings.update", targetType: "sentry_settings", targetId: "1", detail: { before, after: next }, at: now() });
-      return { configured, ...next };
+      return { configured, ...next, tests: await readSentryTests(trx, now()) };
     });
+  });
+
+  // v0.18.201 (contract.json#sentryTest; owner 2026-12-04): a one-shot test request; the app sends ONE "Movera Sentry test"
+  // event when its switch check sees the new testId. Role super only; the app's switch must be on; audited.
+  app.post(`${API_PREFIX}/admin/sentry/:app/test`, async (request, reply) => {
+    const who = await authenticateAdmin(request, guard);
+    if (who.role !== "super") throw new ApiError("forbidden", "Only the owner can send a Sentry test event.", { reason: "super_only" });
+    const p = parseBody(AppParam, request.params);
+    const at = now();
+    const testId = randomBytes(8).toString("hex");
+    const out = await deps.db.transaction().execute(async (trx) => {
+      const { apps } = await readSentrySettings(trx);
+      if (!apps[p.app]) throw new ApiError("conflict", "Turn Sentry on for the app first.", { reason: "sentry_switch_off" });
+      const values = p.app === "rider" ? { rider_test_id: testId, rider_test_at: at } : p.app === "driver" ? { driver_test_id: testId, driver_test_at: at } : { admin_test_id: testId, admin_test_at: at };
+      await trx.updateTable("sentry_settings").set(values).where("id", "=", 1).execute();
+      await audit(trx, { adminId: who.subjectId, action: "sentry_test.request", targetType: "sentry_settings", targetId: p.app, detail: { app: p.app, testId }, at });
+      return { app: p.app, testId, requestedAt: at.toISOString(), expiresAt: new Date(at.getTime() + SENTRY_TEST_TTL_MS).toISOString() };
+    });
+    return reply.code(202).send(out);
   });
 
   app.get(`${API_PREFIX}/admin/sentry/:app/issues`, async (request) => {

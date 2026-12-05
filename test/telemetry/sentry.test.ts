@@ -76,9 +76,9 @@ describe("GET /telemetry/sentry-switch (off means no send)", () => {
     const sup = await adminSession(app, database.db, "super", { now: clock.now });
     const res = await app.inject({ method: "PUT", url: "/api/v1/admin/sentry/settings", headers: { ...sup.headers, "content-type": "application/json" }, payload: { apps: { rider: true }, keepDays: 30 } });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ configured: true, apps: { rider: true, driver: false, admin: false }, keepDays: 30 });
+    expect(res.json()).toEqual({ configured: true, apps: { rider: true, driver: false, admin: false }, keepDays: 30, netErrors: { rider: false, driver: false, admin: false }, tests: {} });
     expect((await app.inject({ method: "GET", url: "/api/v1/telemetry/sentry-switch?app=driver" })).json()).toEqual({ on: false });
-    expect((await app.inject({ method: "GET", url: "/api/v1/telemetry/sentry-switch?app=rider" })).json()).toEqual({ on: true });
+    expect((await app.inject({ method: "GET", url: "/api/v1/telemetry/sentry-switch?app=rider" })).json()).toEqual({ on: true, netErrors: false });
     const row = await database.db.selectFrom("admin_audit").selectAll().where("action", "=", "sentry_settings.update").executeTakeFirst();
     expect(row).toBeDefined();
     await app.inject({ method: "PUT", url: "/api/v1/admin/sentry/settings", headers: { ...sup.headers, "content-type": "application/json" }, payload: { keepDays: 90 } });

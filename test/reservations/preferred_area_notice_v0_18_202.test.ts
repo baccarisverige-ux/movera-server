@@ -1,11 +1,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { seedAreas } from "../../src/areas/seed.js";
-import { NOTICE_WITHOUT_PREFERRED_AREAS, wantsBookedNotice } from "../../src/reservations/service.js";
+import { wantsBookedNotice } from "../../src/reservations/service.js";
+import { reservationSettings } from "../../src/reservations/plan.js";
 import { fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 
 /**
  * v0.18.202 step 4a (contract.json#driverNoticeGroups.preferredAreaNotice; Fable 2026-12-05): reservation_new /
- * reservation_popup only to drivers whose preferred areas contain the pickup; none = no notice (owner 2026-12-05); only the notice changes.
+ * reservation_popup only to drivers whose preferred areas contain the pickup; no areas = the zone setting
+ * DriverAppConfig.reservations.noticeWithoutPreferredAreas (default true = notified, as before; Fable 2026-12-05).
  */
 let sim: Sim;
 let osrm: Awaited<ReturnType<typeof fakeOsrm>>;
@@ -49,11 +51,18 @@ async function book(): Promise<string> {
 const kinds = async (d: Driver) => (await sim.db.selectFrom("notifications").select("kind").where("subject_id", "=", d.id).execute()).map((r) => r.kind);
 
 describe("booked-ride notice only for preferred areas", () => {
-  it("inside his areas: notice (and push row); outside: neither; no areas: none either (owner 2026-12-05)", async () => {
+  it("default setting (true): inside his areas: notice; outside: neither; no areas: notified as before", async () => {
     await book();
     expect(await kinds(inside)).toContain("reservation_new");
     expect(await kinds(outside)).not.toContain("reservation_new");
+    expect(await kinds(none)).toContain("reservation_new");
+  });
+  it("setting false (owner's answer): a driver with no areas gets no notice but still sees the ride", async () => {
+    await sim.publish(owner, "driver_app_config", "Z001", (doc) => ({ ...doc, reservations: { ...((doc.reservations as Json | undefined) ?? {}), noticeWithoutPreferredAreas: false } }));
+    await book();
+    expect(await kinds(inside)).toContain("reservation_new");
     expect(await kinds(none)).not.toContain("reservation_new");
+    await sim.publish(owner, "driver_app_config", "Z001", (doc) => ({ ...doc, reservations: { ...((doc.reservations as Json | undefined) ?? {}), noticeWithoutPreferredAreas: true } }));
     // He still sees the ride in his list.
     expect(((await none.get("/driver/reservations?scope=open")).body["items"] as Json[]).length).toBeGreaterThan(0);
   });
@@ -75,22 +84,24 @@ describe("booked-ride notice only for preferred areas", () => {
     const items = (await inside.get("/driver/reservations?scope=open")).body["items"] as Json[];
     expect(items.find((i) => i["tripId"] === id)!["inPreferredArea"]).toBe(true);
   });
-  it("a deleted preferred area does not crash; only deleted areas = no areas (no notice)", async () => {
+  it("a deleted preferred area does not crash; only deleted areas = no areas (the setting: default notified)", async () => {
     await sim.db.updateTable("drivers").set({ preferred_area_ids: ["SE-GONE-0001"] }).where("driver_id", "=", outside.id).execute();
     await book();
-    expect(await kinds(outside)).not.toContain("reservation_new");
+    expect(await kinds(outside)).toContain("reservation_new");
     expect(await kinds(inside)).toContain("reservation_new");
   });
 });
 
 describe("the rule as one function", () => {
-  it("in area: yes; outside every area: no; no areas: the named constant (both values)", () => {
-    expect(NOTICE_WITHOUT_PREFERRED_AREAS).toBe(false);
-    expect(wantsBookedNotice({ hasAreas: true, inArea: true })).toBe(true);
-    expect(wantsBookedNotice({ hasAreas: true, inArea: false })).toBe(false);
-    expect(wantsBookedNotice({ hasAreas: false, inArea: false })).toBe(false);
-    expect(wantsBookedNotice({ hasAreas: false, inArea: false }, true)).toBe(true);
-    expect(wantsBookedNotice({ hasAreas: false, inArea: false }, false)).toBe(false);
-    expect(wantsBookedNotice({ hasAreas: true, inArea: true }, false)).toBe(true);
+  it("in area: yes; outside every area: no; no areas: the zone setting (both values); default true", () => {
+    expect(reservationSettings({}).noticeWithoutPreferredAreas).toBe(true);
+    expect(reservationSettings({ noticeWithoutPreferredAreas: false }).noticeWithoutPreferredAreas).toBe(false);
+    expect(reservationSettings({ noticeWithoutPreferredAreas: "no" }).noticeWithoutPreferredAreas).toBe(true);
+    for (const w of [true, false]) {
+      expect(wantsBookedNotice({ hasAreas: true, inArea: true }, w)).toBe(true);
+      expect(wantsBookedNotice({ hasAreas: true, inArea: false }, w)).toBe(false);
+      expect(wantsBookedNotice({ hasAreas: false, inArea: false }, w)).toBe(w);
+    }
   });
+
 });

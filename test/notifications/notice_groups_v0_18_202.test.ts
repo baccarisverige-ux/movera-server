@@ -215,14 +215,15 @@ describe("GET /notifications/unread-counts", () => {
   });
 });
 
-describe("backfill (migration 0155)", () => {
-  const backfillSql = () => readFileSync(new URL("../../migrations/0155_notification_groups_backfill.sql", import.meta.url), "utf8");
+describe("backfill (migration 0156)", () => {
+  const backfillSql = () => readFileSync(new URL("../../migrations/0156_notification_groups_backfill.sql", import.meta.url), "utf8");
   const run = async () => {
     for (const s of splitSql(backfillSql())) await sql.raw(s).execute(database.db);
   };
   it("the SQL mapping is the contract table, entry for entry", () => {
     const rows = [...backfillSql().matchAll(/\('([a-z_*]+)', '([a-z]+)', (true|false)\)/g)].map((m) => ({ kind: m[1], group: m[2], important: m[3] === "true" }));
-    expect(rows).toEqual(TABLE.kinds);
+    // Fable 2026-12-05: old support_reply rows stay important false; only new ones (notify) are important.
+    expect(rows).toEqual(TABLE.kinds.map((k) => (k.kind === "support_reply" ? { ...k, important: false } : k)));
   });
   it("old rows get the table's group and important; ungrouped 0; running it again changes nothing", async () => {
     await resetRows();
@@ -234,9 +235,12 @@ describe("backfill (migration 0155)", () => {
     const rows = await database.db.selectFrom("notifications").select(["audience", "kind", "notice_group", "important"]).execute();
     for (const r of rows) {
       const want = noticeGroupOf(r.audience, r.kind);
-      expect([r.kind, r.notice_group, r.important]).toEqual([r.kind, want.group, want.important]);
+      const important = r.kind === "support_reply" ? false : want.important;
+      expect([r.kind, r.notice_group, r.important]).toEqual([r.kind, want.group, important]);
     }
     expect((await counts()).ungrouped).toBe(0);
+    // An old support answer stays not important; a new one is.
+    expect((await database.db.selectFrom("notifications").select("important").where("kind", "=", "support_reply").where("audience", "=", "driver").executeTakeFirstOrThrow()).important).toBe(false);
     const before = JSON.stringify(rows);
     await run();
     expect(JSON.stringify(await database.db.selectFrom("notifications").select(["audience", "kind", "notice_group", "important"]).execute())).toBe(before);
