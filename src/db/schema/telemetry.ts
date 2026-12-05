@@ -99,6 +99,10 @@ export interface SentrySettingsTable {
   driver_test_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   admin_test_id: ColumnType<string | null, string | null | undefined, string | null>;
   admin_test_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** v0.18.203 (contract.json#sentryTest.testCap; migration 0159): hashed keys of the distinct callers that got the current test id (at most 10). */
+  rider_test_callers: ColumnType<string[], string[] | undefined, string[]>;
+  driver_test_callers: ColumnType<string[], string[] | undefined, string[]>;
+  admin_test_callers: ColumnType<string[], string[] | undefined, string[]>;
 }
 
 /** v0.18.196: one row per admin view of a Sentry issue (owner 2026-12-02 "every view is logged"). */
