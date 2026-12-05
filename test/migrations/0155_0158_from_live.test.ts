@@ -13,7 +13,9 @@ import { freshDatabase, type TestDatabase } from "../support/db.js";
  */
 const NEW = ["0155_notification_groups.sql", "0156_notification_groups_backfill.sql", "0157_movera_messages.sql", "0158_session_client.sql",
   // v0.18.204 (Sentry fix-forward): 0159 also comes after the live 0154.
-  "0159_sentry_test_hits.sql"];
+  "0159_sentry_test_hits.sql",
+  // v0.18.205 (guest booking): 0160 also comes after the live 0154.
+  "0160_trip_guest_name.sql"];
 let database: TestDatabase;
 let live: string;
 afterAll(async () => {
