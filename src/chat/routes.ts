@@ -1,3 +1,4 @@
+import { bulkSendStatus, createBulkSend, MOVERA_BULK_MAX_IDS } from "../support/moveraMessage.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { authenticate, authenticateAdmin } from "../auth/guard.js";
@@ -55,4 +56,25 @@ export async function chatRoutes(app: FastifyInstance, deps: ChatDeps): Promise<
       return reply.status(result.status).send(result.body);
     });
   }
+
+  // v0.18.202 (contract.json#driverNoticeGroups.moveraSend.bulk): a Movera message to several or all drivers.
+  const BulkBody = z.object({
+    driverIds: z.array(ID).min(1).max(MOVERA_BULK_MAX_IDS).optional(),
+    all: z.literal(true).optional(),
+    dryRun: z.boolean().optional(),
+    title: z.string().trim().min(1).max(80),
+    body: z.string().trim().min(1).max(2000),
+  }).strict().refine((b) => (b.driverIds === undefined) !== (b.all === undefined), { message: "driverIds or all" });
+  app.post(`${API_PREFIX}/admin/drivers/messages`, async (request, reply) => {
+    const who = await authenticateAdmin(request, guard, "drivers.broadcast");
+    const body = parseBody(BulkBody, request.body);
+    const idem = { actor: "admin" as const, subjectId: who.subjectId, key: keyOf(request), method: request.method, route: request.url.split("?")[0]!, body: request.body ?? null };
+    const result = await runIdempotent(deps.db, idem, async (trx) => ({ status: body.dryRun ? 200 : 202, body: await createBulkSend(trx, who, body, now()) }));
+    return reply.status(result.status).send(result.body);
+  });
+  app.get(`${API_PREFIX}/admin/drivers/messages/:sendId`, async (request) => {
+    const who = await authenticateAdmin(request, guard, "drivers.broadcast");
+    const { sendId } = parseBody(z.object({ sendId: ID }), request.params);
+    return bulkSendStatus(deps.db, who, sendId);
+  });
 }

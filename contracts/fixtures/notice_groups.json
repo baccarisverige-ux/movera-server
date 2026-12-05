@@ -1,0 +1,239 @@
+{
+  "note": "v0.18.202 (owner 2026-12-04 driver Meddelanden tab; Fable decisions): THE one table the server uses to set Notification.group and Notification.important on every driver notice. The apps only read the two fields. A kind ending in _* is every kind with that prefix. Lookup: an exact kind wins over a wildcard; among wildcards the longest prefix wins. A driver kind not matched gets no group (shown under All only). Rider notices get no group. important: true = shown bold with the red mark and counted in unreadCounts.important. movera_message is ALWAYS important (owner).",
+  "since": "0.18.202",
+  "groups": [
+    "trips",
+    "money",
+    "account",
+    "messages"
+  ],
+  "labels": {
+    "trips": {
+      "sv": "Resor",
+      "fr": "Courses",
+      "en": "Trips"
+    },
+    "money": {
+      "sv": "Pengar",
+      "fr": "Argent",
+      "en": "Money"
+    },
+    "account": {
+      "sv": "Konto",
+      "fr": "Compte",
+      "en": "Account"
+    },
+    "messages": {
+      "sv": "Meddelanden",
+      "fr": "Messages",
+      "en": "Messages"
+    }
+  },
+  "kinds": [
+    {
+      "kind": "reservation_*",
+      "group": "trips",
+      "important": false
+    },
+    {
+      "kind": "reservation_reminder",
+      "group": "trips",
+      "important": true
+    },
+    {
+      "kind": "reservation_go_online",
+      "group": "trips",
+      "important": true
+    },
+    {
+      "kind": "reservation_leave_now",
+      "group": "trips",
+      "important": true
+    },
+    {
+      "kind": "reservation_late_risk",
+      "group": "trips",
+      "important": true
+    },
+    {
+      "kind": "reservation_changed",
+      "group": "trips",
+      "important": true
+    },
+    {
+      "kind": "reservation_change_ask",
+      "group": "trips",
+      "important": true
+    },
+    {
+      "kind": "reservation_lost",
+      "group": "trips",
+      "important": true
+    },
+    {
+      "kind": "reservation_unassigned",
+      "group": "trips",
+      "important": true
+    },
+    {
+      "kind": "reservation_taken_back",
+      "group": "trips",
+      "important": true
+    },
+    {
+      "kind": "heading_not_to_rider",
+      "group": "trips",
+      "important": true
+    },
+    {
+      "kind": "trip_taken_back",
+      "group": "trips",
+      "important": true
+    },
+    {
+      "kind": "next_trip_cancelled",
+      "group": "trips",
+      "important": true
+    },
+    {
+      "kind": "driver_trip_update",
+      "group": "trips",
+      "important": true
+    },
+    {
+      "kind": "route_change",
+      "group": "trips",
+      "important": false
+    },
+    {
+      "kind": "ride_check",
+      "group": "trips",
+      "important": true
+    },
+    {
+      "kind": "driver_pay_changed",
+      "group": "trips",
+      "important": false
+    },
+    {
+      "kind": "payout_sent",
+      "group": "money",
+      "important": false
+    },
+    {
+      "kind": "earnings_summary",
+      "group": "money",
+      "important": false
+    },
+    {
+      "kind": "fleet_*",
+      "group": "account",
+      "important": false
+    },
+    {
+      "kind": "document_*",
+      "group": "account",
+      "important": false
+    },
+    {
+      "kind": "document_rejected",
+      "group": "account",
+      "important": true
+    },
+    {
+      "kind": "document_expired",
+      "group": "account",
+      "important": true
+    },
+    {
+      "kind": "vehicle_*",
+      "group": "account",
+      "important": false
+    },
+    {
+      "kind": "vehicle_rejected",
+      "group": "account",
+      "important": true
+    },
+    {
+      "kind": "vehicle_blocked",
+      "group": "account",
+      "important": true
+    },
+    {
+      "kind": "finish_sign_up",
+      "group": "account",
+      "important": false
+    },
+    {
+      "kind": "driver_pay_movera",
+      "group": "account",
+      "important": true
+    },
+    {
+      "kind": "driver_refund_taken",
+      "group": "account",
+      "important": false
+    },
+    {
+      "kind": "signed_in_elsewhere",
+      "group": "account",
+      "important": true
+    },
+    {
+      "kind": "phone_changed",
+      "group": "account",
+      "important": true
+    },
+    {
+      "kind": "email_changed",
+      "group": "account",
+      "important": true
+    },
+    {
+      "kind": "review_warning",
+      "group": "account",
+      "important": true
+    },
+    {
+      "kind": "set_offline",
+      "group": "account",
+      "important": true
+    },
+    {
+      "kind": "support_reply",
+      "group": "messages",
+      "important": true
+    },
+    {
+      "kind": "movera_message",
+      "group": "messages",
+      "important": true
+    }
+  ],
+  "precedence": "exact kind first, then the longest matching wildcard (kind ending in _*), else no group",
+  "reservationKinds": {
+    "note": "The 17 driver/rider reservation kinds the server sends (movera-server src/reservations/service.ts PushKind). important true only where a booked ride is cancelled, changed or about to start (exact entries above); the rest fall to reservation_* (false).",
+    "important": [
+      "reservation_reminder",
+      "reservation_go_online",
+      "reservation_leave_now",
+      "reservation_late_risk",
+      "reservation_changed",
+      "reservation_change_ask",
+      "reservation_lost",
+      "reservation_unassigned",
+      "reservation_taken_back"
+    ],
+    "notImportant": [
+      "reservation_new",
+      "reservation_popup",
+      "reservation_driver_found",
+      "reservation_no_driver",
+      "reservation_not_started",
+      "reservation_assigned",
+      "reservation_offered",
+      "reservation_no_driver_found"
+    ]
+  }
+}

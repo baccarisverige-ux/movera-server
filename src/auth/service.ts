@@ -1,3 +1,4 @@
+import { clientNameOf, deviceNameOf } from "./deviceName.js";
 import { sessionsRevoked } from "./sessionCache.js";
 import { revokeBiometricOfSession } from "./biometric.js";
 import type { EmailSender } from "../email/resend.js";
@@ -148,7 +149,7 @@ export const LINK_TOKEN_TTL_MS = 15 * 60_000;
  * Fable review 2026-12-02 (S1, S6): biometricDeviceId = the app's install id (header x-movera-device) or, for a biometric
  * sign-in, the device's; openedBy marks the session (sms, provider, biometric).
  */
-export type ClientInfo = { ip?: string | undefined; userAgent?: string | undefined; biometricDeviceId?: string | undefined; biometricDeviceRowId?: string | undefined; openedBy?: "sms" | "provider" | "biometric" | undefined };
+export type ClientInfo = { ip?: string | undefined; userAgent?: string | undefined; /** v0.18.202: a valid X-Movera-Client. */ client?: string | undefined; biometricDeviceId?: string | undefined; biometricDeviceRowId?: string | undefined; openedBy?: "sms" | "provider" | "biometric" | undefined };
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const codeHash = (sessionId: string, code: string) => sha256(`${sessionId}:${code}`);
@@ -664,7 +665,7 @@ export async function startSession(
   // Fable round 2: the header counts only when that install id is one of THIS account's devices; another account's
   // id is ignored and logged (audit biometric.device_header_mismatch).
   const keep = subject.actor === "admin" ? undefined : await ownDeviceHeader(trx, subject.actor, subject.subjectId, client.biometricDeviceId, now);
-  if (subject.actor === "driver") await signOutOtherPhones(trx, subject.subjectId, now, keep);
+  if (subject.actor === "driver") await signOutOtherPhones(trx, subject.subjectId, now, keep, client.userAgent, client.client);
   if (subject.actor === "driver" || (subject.actor === "rider" && (client.openedBy === "sms" || client.openedBy === "provider"))) {
     await revokeOtherBiometricDevices(trx, subject.actor, subject.subjectId, keep, now);
   }
@@ -677,6 +678,7 @@ export async function startSession(
       subject_id: subject.subjectId,
       expires_at: expiresAt,
       user_agent: client.userAgent?.slice(0, 300) ?? null,
+      client: client.client ?? null,
       ip: client.ip ?? null,
       created_at: now,
       revoked_at: null,
@@ -869,6 +871,7 @@ export async function sessionIsActive(ex: Executor, sessionId: string, now: Date
   return row !== undefined && row.revoked_at === null && row.expires_at.getTime() > now.getTime();
 }
 
+const ELSEWHERE_DEVICE = (contract as unknown as { driverNoticeGroups: { signedInElsewhere: { withDevice: { title: Record<"sv" | "fr" | "en", string>; body: Record<"sv" | "fr" | "en", string> } } } }).driverNoticeGroups.signedInElsewhere.withDevice;
 const ELSEWHERE = { sv: { title: "Inloggad på en annan telefon", body: "Ditt konto loggades in på en annan telefon. Den här telefonen loggades ut." }, fr: { title: "Connecté sur un autre téléphone", body: "Votre compte s’est connecté sur un autre téléphone. Ce téléphone a été déconnecté." }, en: { title: "Signed in on another phone", body: "Your account signed in on another phone. This phone was signed out." } } as const;
 
 /** Ends the biometric devices of a person's other phones (all of them when the phone is not known); audited. */
@@ -888,7 +891,7 @@ async function ownDeviceHeader(trx: Trx, actor: "rider" | "driver", subjectId: s
   return undefined;
 }
 
-async function signOutOtherPhones(trx: Trx, driverId: string, now: Date, samePhone?: string): Promise<void> {
+async function signOutOtherPhones(trx: Trx, driverId: string, now: Date, samePhone?: string, newUserAgent?: string, newClient?: string): Promise<void> {
   const ended = await trx.updateTable("auth_sessions").set({ revoked_at: now, revoked_reason: "signed_in_elsewhere" }).where("actor", "=", "driver").where("subject_id", "=", driverId).where("revoked_at", "is", null).where("expires_at", ">", now).returning(["session_id", "biometric_device_row_id"]).execute();
   if (ended.length === 0) return;
   // S4c fix 3: the old phone is refused at once on every copy (session check cache).
@@ -908,7 +911,13 @@ async function signOutOtherPhones(trx: Trx, driverId: string, now: Date, samePho
   }
   // v0.18.66 §87: the one notice-language rule (his language, else his zone's country, TN fr, else en).
   const lang = await noticeLanguage(trx, { actor: "driver", id: driverId, language: driver?.language ?? null });
-  await notify(trx, { audience: "driver", subjectId: driverId, kind: "signed_in_elsewhere", title: ELSEWHERE[lang].title, body: ELSEWHERE[lang].body, data: { texts: { title: { sv: ELSEWHERE.sv.title, fr: ELSEWHERE.fr.title, en: ELSEWHERE.en.title }, body: { sv: ELSEWHERE.sv.body, fr: ELSEWHERE.fr.body, en: ELSEWHERE.en.body } } } }, now);
+  // v0.18.202 step 4b (contract.json#driverNoticeGroups.signedInElsewhere): the new phone's short name when known.
+  // v0.18.202 step 4d: the app's own X-Movera-Client first, else the User-Agent table.
+  const deviceName = clientNameOf(newClient) ?? deviceNameOf(newUserAgent);
+  const texts = deviceName
+    ? { title: { ...ELSEWHERE_DEVICE.title }, body: Object.fromEntries(Object.entries(ELSEWHERE_DEVICE.body).map(([l, b]) => [l, b.replace("{device}", deviceName)])) as Record<"sv" | "fr" | "en", string> }
+    : { title: { sv: ELSEWHERE.sv.title, fr: ELSEWHERE.fr.title, en: ELSEWHERE.en.title }, body: { sv: ELSEWHERE.sv.body, fr: ELSEWHERE.fr.body, en: ELSEWHERE.en.body } };
+  await notify(trx, { audience: "driver", subjectId: driverId, kind: "signed_in_elsewhere", title: texts.title[lang], body: texts.body[lang], data: { texts, ...(deviceName ? { deviceName } : {}) } }, now);
 }
 
 /** POST /admin/auth/sign-in-locks/unlock { phone }: lifts every wrong-code lock of the number (all addresses), audited. */

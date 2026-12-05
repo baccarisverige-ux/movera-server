@@ -57,6 +57,9 @@ export type ReservationSettings = {
   maxOpenPerRider: number;
   /** v0.18.172 (contract.json#preferredAreas.maxPerDriver): the most preferred areas one driver may keep (1-30, default 10). */
   preferredAreasMax: number;
+  /** v0.18.202 (contract.json#driverNoticeGroups.preferredAreaNotice.setting; Fable 2026-12-05): a driver with no
+   * preferred areas gets the booked-ride notice (default true, the old behaviour; false = the owner's answer). */
+  noticeWithoutPreferredAreas: boolean;
   rideTypes: Record<RideTypeKey, RideTypeTimes>;
 };
 
@@ -119,6 +122,7 @@ export function reservationSettings(raw: unknown): ReservationSettings {
     noDriverStopAfterMin: num(r["noDriverStopAfterMin"], 1, 240, d.noDriverStopAfterMin),
     maxOpenPerRider: num(r["maxOpenPerRider"], 1, 50, d.maxOpenPerRider),
     preferredAreasMax: num(r["preferredAreasMax"], 1, 30, d.preferredAreasMax),
+    noticeWithoutPreferredAreas: bool(r["noticeWithoutPreferredAreas"], d.noticeWithoutPreferredAreas ?? true),
     rideTypes,
   };
 }

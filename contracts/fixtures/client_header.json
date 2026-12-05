@@ -1,0 +1,17 @@
+{
+  "note": "v0.18.202 step 4d (contract.json#headers.X-Movera-Client, driverNoticeGroups.clientHeader): values the server accepts (and the device name it gives the signed-in-elsewhere notice) and values it ignores (not stored, never echoed).",
+  "valid": [
+    {"value": "MoveraDriver/1.4.0 (iOS 26.1)", "deviceName": "iPhone"},
+    {"value": "MoveraRider/2.0.13 (Android 14)", "deviceName": "Android phone"},
+    {"value": "MoveraRider/1.0.0 (Android)", "deviceName": "Android phone"},
+    {"value": "MoveraDriver/dev (iOS 18.1.1)", "deviceName": "iPhone"}
+  ],
+  "invalid": [
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)",
+    "MoveraDriver/1.4 (iOS 26.1)",
+    "MoveraDriver/1.4.0 (Windows 11)",
+    "MoveraDriver/1.4.0 (iOS 26.1) Pär's iPhone",
+    "MoveraTaxi/1.4.0 (iOS 26.1)",
+    ""
+  ]
+}

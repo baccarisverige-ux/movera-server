@@ -1,3 +1,4 @@
+import { sendMoveraMessage } from "../support/moveraMessage.js";
 import { sql } from "kysely";
 import { adminCoversZone, type Principal } from "../auth/guard.js";
 import { audit } from "../admin/audit.js";
@@ -70,11 +71,24 @@ export async function adminMessagePerson(trx: Trx, who: Principal, actor: "rider
   const text = (body as { text?: unknown } | null)?.text;
   if (typeof text !== "string" || text.trim() === "" || text.length > 2000) throw badRequest("text (1–2000 characters) is needed.", "invalid_body");
   const zoneId = zoneIds[0] ?? null;
+  // v0.18.202 (contract.json#driverNoticeGroups.moveraSend.single): to a driver it is a Movera message (origin movera,
+  // his one open movera ticket, a movera_message notice).
+  if (actor === "driver") {
+    const rawTitle = (body as { title?: unknown } | null)?.title;
+    if (rawTitle !== undefined && (typeof rawTitle !== "string" || rawTitle.trim() === "" || rawTitle.length > 80)) throw badRequest("title (1–80 characters).", "invalid_body");
+    const id = await sendMoveraMessage(trx, who.subjectId, personId, { text, title: rawTitle as string | undefined }, zoneId, now);
+    await audit(trx, { adminId: who.subjectId, action: "driver.message", targetType: "driver", targetId: personId, zoneId, detail: { ticketId: id }, at: now });
+    const row = await trx.selectFrom("support_tickets").selectAll().where("ticket_id", "=", id).executeTakeFirstOrThrow();
+    const msgs = await trx.selectFrom("ticket_messages").leftJoin("admins", "admins.admin_id", "ticket_messages.admin_id")
+      .select(["ticket_messages.message_id", "ticket_messages.sender", "ticket_messages.text", "ticket_messages.at", "admins.first_name as admin_first", "admins.name as admin_name"])
+      .where("ticket_messages.ticket_id", "=", id).orderBy("ticket_messages.n").execute();
+    return ticketView(row as never, msgs);
+  }
   const ticketId = newId("tkt", now.getTime());
   const country = (await desk.countryOfZone(trx, zoneId)) ?? (await desk.personCountry(trx, { actor, subjectId: personId }));
   const row = await trx.insertInto("support_tickets").values({
     ticket_id: ticketId, opened_by: "admin", visible_to_person: true,
-    rider_id: actor === "rider" ? personId : null, driver_id: actor === "driver" ? personId : null,
+    rider_id: actor === "rider" ? personId : null, driver_id: null,
     trip_id: null, zone_id: zoneId, country, category: "help", subject: "Message from Movera Support",
     priority: "normal", assigned_admin_id: who.subjectId, first_reply_at: now,
     created_at: now, updated_at: now, last_message_at: now,
