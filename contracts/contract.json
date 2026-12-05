@@ -13796,8 +13796,9 @@
     "history": "Trip history and detail show guestName: rider GET /rider/trips, /rider/trips/active, GET /trips/{tripId}; driver GET /driver/trips (DriverTripHistoryItem) and the driver view of the trip; admin GET /admin/trips and /admin/trips/{tripId}.",
     "receipt": "Receipt.guestName (GET /trips/{tripId}/receipt, the driver and admin receipt reads, and the receipt e-mail) shows the guest name beside the account holder.",
     "privacy": "The guest name is third-party personal data. It appears only on the trip and its receipt. Never in analytics, logs, crash reports, or notification text beyond where the rider name already appears (pushes keep the account holder's wording).",
-    "deletion": "It follows the account holder's name in account deletion and anonymisation: cleared or anonymised together with the account holder's trips.",
+    "deletion": "Account erasure clears guest_name (sets it to null) on every trip of the erased rider. The account holder's own first name kept on past trips (TripProjection.rider, from rider_summary) is not cleared by erasure today and stays as before; only the riders row is emptied.",
     "admin": "Admin: the per-zone switch DispatchDocument.guestBooking.on (default true) in the dispatch settings; trip list and detail show guestName.",
+    "search": "GET /admin/trips?q= matches the trip id, the rider's phone (as before), and now also the account holder's first name and guestName: partial, case-insensitive and accent-insensitive (NFD, combining marks removed). With q, each row carries searchMatch: trip_id | phone | holder_name | guest_name (the first that matched, in that order); without q, no searchMatch key. No ride export includes rider names, so none includes guestName.",
     "rider": "Rider app: a Guest pill on Plan your ride while features.guestBooking is true; the name field validates with nameRules before sending; trip cards, history and receipt show it.",
     "server": "Server: validate and normalise (nameRules), store on the trip, return it in every read listed, keep it through every change, clear it with the account."
   }

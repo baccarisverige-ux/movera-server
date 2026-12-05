@@ -25,3 +25,6 @@ S["DispatchDocument"]["properties"]["guestBooking"] = obj(OrderedDict([
 _RF = S["RiderAppConfig"]["properties"]["features"]["properties"]
 assert "guestBooking" not in _RF
 _RF["guestBooking"] = b(_V205 + _GB["flag"] + " " + _GB["privacy"])
+# Fable review of #373: admin ride search by name, and which part matched.
+assert "searchMatch" not in S["TripProjection"]["properties"]
+S["TripProjection"]["properties"]["searchMatch"] = s(_V205 + "admin GET /admin/trips with q only. " + _GB["search"], enum=["trip_id", "phone", "holder_name", "guest_name"])

@@ -272,3 +272,37 @@ describe("v0.18.205 guestName: privacy", () => {
     expect(await stored(tripId)).toBeNull();
   });
 });
+
+describe("v0.18.205 guestName: leave-now push and admin ride search (Fable review of #373)", () => {
+  it("the driver's leave-now push of a guest ride carries the holder's first name only, never the guest's", async () => {
+    const at = new Date(clock.now.getTime() + 2 * 3600_000).toISOString();
+    const quote = await quoteOf({ kind: "scheduled", scheduledAt: at });
+    const res = await call(app, "POST", "/trips", rider, bodyOf(quote, { kind: "scheduled", scheduledAt: at, guestName: GUEST }));
+    expect(res.statusCode, res.body).toBe(201);
+    const taken = await call(app, "POST", `/driver/reservations/${res.json().tripId}/accept`, drivers.A.headers, { expectedVersion: res.json().version });
+    expect(taken.statusCode, taken.body).toBe(200);
+    for (let i = 0; i < 24; i++) {
+      clock.now = new Date(clock.now.getTime() + 5 * 60_000);
+      await worker.runDue();
+    }
+    const pushes = await database.db.selectFrom("notifications").selectAll().where("kind", "=", "reservation_leave_now").where("trip_id", "=", res.json().tripId).execute();
+    expect(pushes.length).toBeGreaterThan(0);
+    const text = JSON.stringify(pushes);
+    expect(text).toContain("Maria");
+    expect(text).not.toContain("Quellwater");
+  });
+
+  it("q finds a ride by the guest's name and by the holder's name (partial, any case, any accents) and says which matched", async () => {
+    const { tripId } = await accepted({ guestName: "Zoë Quellwater" });
+    const find = async (q: string) => (await call(app, "GET", `/admin/trips?q=${encodeURIComponent(q)}`, admin)).json().items.find((t: { tripId: string }) => t.tripId === tripId);
+    expect((await find("quellw"))?.searchMatch).toBe("guest_name");
+    expect((await find("ZOE"))?.searchMatch).toBe("guest_name");
+    expect((await find("zoë quell"))?.searchMatch).toBe("guest_name");
+    expect((await find("mari"))?.searchMatch).toBe("holder_name");
+    expect((await find(tripId))?.searchMatch).toBe("trip_id");
+    expect(await find("Nobody Here")).toBeUndefined();
+    // Without q, no searchMatch key.
+    const plain = (await call(app, "GET", "/admin/trips?status=accepted", admin)).json().items.find((t: { tripId: string }) => t.tripId === tripId);
+    expect(plain).not.toHaveProperty("searchMatch");
+  });
+});

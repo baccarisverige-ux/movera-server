@@ -26356,6 +26356,18 @@ components:
             and collapse repeated spaces to one; then 2-40 characters (code points), only letters of any script (Unicode L*),
             combining marks (M*), spaces, hyphens and plain apostrophes, at least 2 letters. No digits, other symbols, emoji,
             ''@'', URLs or line breaks. Cases: fixtures/guest_booking.json.'
+        searchMatch:
+          type: string
+          enum:
+          - trip_id
+          - phone
+          - holder_name
+          - guest_name
+          description: 'v0.18.205 (contract.json#guestBooking): admin GET /admin/trips with q only. GET /admin/trips?q= matches
+            the trip id, the rider''s phone (as before), and now also the account holder''s first name and guestName: partial,
+            case-insensitive and accent-insensitive (NFD, combining marks removed). With q, each row carries searchMatch:
+            trip_id | phone | holder_name | guest_name (the first that matched, in that order); without q, no searchMatch
+            key. No ride export includes rider names, so none includes guestName.'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
