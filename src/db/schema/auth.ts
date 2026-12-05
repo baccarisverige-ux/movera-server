@@ -94,6 +94,8 @@ export interface AuthSessionsTable {
   revoked_at: Timestamp | null;
   revoked_reason: string | null;
   user_agent: string | null;
+  /** v0.18.202 (migration 0157): the app's X-Movera-Client (valid values only). */
+  client: ColumnType<string | null, string | null | undefined, string | null>;
   ip: string | null;
   created_at: Timestamp;
   last_refresh_at: Timestamp | null;

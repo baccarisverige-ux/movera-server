@@ -4559,7 +4559,8 @@
     "X-Api-Version": "0.5",
     "Date": "v0.18.50 §72 (L9): every answer carries Date (the server clock); it is listed in Access-Control-Expose-Headers with X-Request-Id, X-Api-Version and Retry-After, so the web apps can read it (the rider's server-clock correction).",
     "X-App-Version": "v0.18.154 (P16c minimum app version; owner 2026-11-21 20:30 \"Yes, build it now (Recommended)\", Rules plan/NUMBERS.md P16c; Rule 0; X-Api-Version stays 0.5; additive; no migration; follows v0.18.153): optional; the Android / iOS app build version x.y.z (contract.json#appUpdate.headers).",
-    "X-App-Platform": "v0.18.154 (P16c minimum app version; owner 2026-11-21 20:30 \"Yes, build it now (Recommended)\", Rules plan/NUMBERS.md P16c; Rule 0; X-Api-Version stays 0.5; additive; no migration; follows v0.18.153): optional; android | ios (contract.json#appUpdate.headers)."
+    "X-App-Platform": "v0.18.154 (P16c minimum app version; owner 2026-11-21 20:30 \"Yes, build it now (Recommended)\", Rules plan/NUMBERS.md P16c; Rule 0; X-Api-Version stays 0.5; additive; no migration; follows v0.18.153): optional; android | ios (contract.json#appUpdate.headers).",
+    "X-Movera-Client": "v0.18.202 step 4d (contract.json#driverNoticeGroups.clientHeader): optional, the iOS / Android app on sign-in (POST /auth/otp/verify, /auth/provider) and token refresh (POST /auth/refresh); e.g. MoveraDriver/1.4.0 (iOS 26.1). Never sent by the web builds."
   },
   "cancelFees": {
     "note": "v0.8.0 (owner 2026-10-27): DriverAppConfig.cancelFees.driverSharePct, set in Admin › Dispatch per zone: the driver's share of a rider's cancel fee, 0–100, default 100. Movera keeps the rest.",
@@ -13615,6 +13616,15 @@
           "en": "{amount} has been paid out to you."
         }
       }
+    },
+    "clientHeader": {
+      "note": "X-Movera-Client names the app and the phone's system, nothing personal: 'MoveraRider|MoveraDriver/<app version x.y.z or dev> (iOS|Android[ <system version>])', built from the platform and the app version only (never the user's own device name, never an advertising id). The server stores a valid value on the session (auth_sessions) and the signed-in-elsewhere notice names the phone from it: iOS -> iPhone, Android -> Android phone. Without it the server uses the User-Agent as before.",
+      "pattern": "^Movera(Rider|Driver)/(\\d+\\.\\d+\\.\\d+|dev) \\((iOS|Android)( \\d+(\\.\\d+){0,2})?\\)$",
+      "maxLength": 120,
+      "optional": true,
+      "invalid": "A value that does not match the pattern or is longer than 120 characters is ignored: not stored, never echoed, no error.",
+      "web": "The web builds never send it (the browser's User-Agent already names the device); it is not in the CORS allowed headers, like X-Movera-Device.",
+      "fixture": "fixtures/client_header.json"
     }
   }
 }

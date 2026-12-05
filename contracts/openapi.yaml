@@ -235,6 +235,7 @@ paths:
       - rider
       - driver
       parameters:
+      - $ref: '#/components/parameters/MoveraClient'
       - $ref: '#/components/parameters/RequestId'
       - $ref: '#/components/parameters/ApiVersion'
       requestBody:
@@ -289,6 +290,7 @@ paths:
       - rider
       - driver
       parameters:
+      - $ref: '#/components/parameters/MoveraClient'
       - $ref: '#/components/parameters/RequestId'
       - $ref: '#/components/parameters/ApiVersion'
       requestBody:
@@ -382,6 +384,7 @@ paths:
       - rider
       - driver
       parameters:
+      - $ref: '#/components/parameters/MoveraClient'
       - $ref: '#/components/parameters/RequestId'
       - $ref: '#/components/parameters/ApiVersion'
       requestBody:
@@ -24664,6 +24667,21 @@ components:
         enum:
         - android
         - ios
+    MoveraClient:
+      name: X-Movera-Client
+      in: header
+      required: false
+      description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): X-Movera-Client names the app and the phone''s
+        system, nothing personal: ''MoveraRider|MoveraDriver/<app version x.y.z or dev> (iOS|Android[ <system version>])'',
+        built from the platform and the app version only (never the user''s own device name, never an advertising id). The
+        server stores a valid value on the session (auth_sessions) and the signed-in-elsewhere notice names the phone from
+        it: iOS -> iPhone, Android -> Android phone. Without it the server uses the User-Agent as before. A value that does
+        not match the pattern or is longer than 120 characters is ignored: not stored, never echoed, no error. The web builds
+        never send it (the browser''s User-Agent already names the device); it is not in the CORS allowed headers, like X-Movera-Device.'
+      schema:
+        type: string
+        maxLength: 120
+        pattern: ^Movera(Rider|Driver)/(\d+\.\d+\.\d+|dev) \((iOS|Android)( \d+(\.\d+){0,2})?\)$
   responses:
     BadRequest:
       description: 'invalid_request: malformed body, unknown enum, wrong reasonCode group, bad PIN.'
