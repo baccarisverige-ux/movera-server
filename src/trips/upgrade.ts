@@ -122,29 +122,52 @@ async function etaMinutesFor(ex: Executor, trip: Pick<TripRow, "pickup" | "zone_
  * route-eta-2026-12-01 (owner: "N min" before booking from the nearest available driver, never a constant): seconds for
  * the nearest free online driver approved for the category to reach the pickup (the dispatch road estimate: km x road
  * factor at the pickup speed; no Google call per candidate, the daily budget is kept for road lines); null when none.
+ * v0.18.203 (contract.json#livePickupEta): the read and the maths are split (freeDriverRows + nearestPickupEta) so
+ * GET /rider/pickup-eta uses the very same rule; for the same pickup, category and moment both give the same number.
  */
 export async function pickupEtaSecondsFor(ex: Executor, trip: Pick<TripRow, "pickup" | "zone_id">, categoryId: string, now: Date): Promise<number | null> {
-  const pickup = trip.pickup as { lat: number; lng: number };
-  const rows = await ex
+  const rows = await freeDriverRows(ex, trip.zone_id, now, categoryId);
+  return nearestPickupEta(rows, trip.pickup as { lat: number; lng: number }, categoryId)?.seconds ?? null;
+}
+
+/** One free online driver of the zone as the pickup ETA needs him (never sent to an app). */
+export type FreeDriverRow = { lat: number; lng: number; measured_at: Date; categories: string[]; car: string[] | null; car_status: string | null };
+
+/**
+ * The zone's free online drivers (active, online, in the zone, a fix measured in the last DISPATCH_FIX_MAX_AGE_SECONDS,
+ * no assigned trip); with `categoryId` only those approved for it (the quote's read), without it all categories in one read.
+ */
+export async function freeDriverRows(ex: Executor, zoneId: string, now: Date, categoryId?: string): Promise<FreeDriverRow[]> {
+  let query = ex
     .selectFrom("drivers")
     .innerJoin("driver_locations", "driver_locations.driver_id", "drivers.driver_id")
     .leftJoin("vehicles", "vehicles.vehicle_id", "drivers.vehicle_id")
-    .select(["driver_locations.lat", "driver_locations.lng", "vehicles.category_ids as car", "vehicles.status as car_status"])
+    .select(["driver_locations.lat", "driver_locations.lng", "driver_locations.measured_at", "drivers.category_ids as categories", "vehicles.category_ids as car", "vehicles.status as car_status"])
     .where("drivers.account_status", "=", "active")
-    .where("drivers.online_status", "=", "online")
-    .where(sql<boolean>`${categoryId} = ANY(drivers.category_ids)`)
-    .where(sql<boolean>`${trip.zone_id} = ANY(drivers.zone_ids)`)
+    .where("drivers.online_status", "=", "online");
+  if (categoryId !== undefined) query = query.where(sql<boolean>`${categoryId} = ANY(drivers.category_ids)`);
+  return (await query
+    .where(sql<boolean>`${zoneId} = ANY(drivers.zone_ids)`)
     .where("driver_locations.measured_at", ">", new Date(now.getTime() - DISPATCH_FIX_MAX_AGE_SECONDS * 1000))
     .where(({ not, exists, selectFrom }) => not(exists(selectFrom("trips").select(sql`1`.as("one")).whereRef("trips.driver_id", "=", "drivers.driver_id").where("trips.status", "in", [...DRIVER_ASSIGNED]).where(NOT_HELD))))
-    .execute();
+    .execute()) as unknown as FreeDriverRow[];
+}
+
+/** The nearest row free for the category, by the dispatch eta formula: its seconds and its fix time; null when none. */
+export function nearestPickupEta(rows: readonly FreeDriverRow[], pickup: { lat: number; lng: number }, categoryId: string): { seconds: number; fixAt: Date } | null {
   let best: number | null = null;
+  let fixAt: Date | null = null;
   for (const r of rows) {
+    if (!((r.categories as string[] | null) ?? []).includes(categoryId)) continue;
     const car = (r.car as string[] | null) ?? [];
     if (r.car_status !== null && (r.car_status !== "approved" || (car.length > 0 && !car.includes(categoryId)))) continue;
     const km = dispatchKm({ lat: r.lat, lng: r.lng }, pickup);
-    if (best === null || km < best) best = km;
+    if (best === null || km < best) {
+      best = km;
+      fixAt = new Date(r.measured_at);
+    }
   }
-  return best === null ? null : Math.max(60, Math.round((best / SCORE.pickupKmh) * 3600));
+  return best === null ? null : { seconds: Math.max(60, Math.round((best / SCORE.pickupKmh) * 3600)), fixAt: fixAt! };
 }
 
 /** The target of the ladder for this trip: a category id with its price, "raise", or null (no offer). */
