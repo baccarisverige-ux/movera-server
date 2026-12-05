@@ -13,7 +13,7 @@ import type { NotificationHub } from "../realtime/hub.js";
 import { openEventStream, wantsEventStream } from "../realtime/sse.js";
 import { SettledCursor } from "../realtime/settled.js";
 import { DISPATCH_EVENTS_CHANNEL, dispatchEventOf, dispatchEventsAfter, mayHearDispatch } from "../dispatch/feed.js";
-import { adminDeskCommand, adminReply, adminTicket, adminTickets, openTicket, ownTicket, ownTickets, writeOwnTicket, giveFeedback, type DeskCommand } from "../support/tickets.js";
+import { adminDeskCommand, closeMoveraTicket, adminReply, adminTicket, adminTickets, openTicket, ownTicket, ownTickets, writeOwnTicket, giveFeedback, type DeskCommand } from "../support/tickets.js";
 import { reviewDone, reviewQueue, reviewRulesOf, saveReviewRules } from "./reviewRules.js";
 import { incidentSettings, recordReport, saveIncidentSettings } from "../safety/incidentDesk.js";
 import { alertBook, alertCommand, alertHistory, saveDoc, setMute, setQuiet, type AlertCommand } from "./alerts.js";
@@ -249,6 +249,14 @@ export async function realDataRoutes(app: FastifyInstance, deps: RealDataDeps): 
     return result.body;
   });
 
+  // v0.18.202 (moveraSend.close): a Movera ticket closes without a message.
+  app.post(`${API_PREFIX}/admin/tickets/:ticketId/close`, async (request) => {
+    const who = await authenticateAdmin(request, guard, "support.reply");
+    const ticketId = param(request, "ticketId");
+    parseBody(z.object({}).strict(), request.body ?? {});
+    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await closeMoveraTicket(trx, who, ticketId, now()) }));
+    return result.body;
+  });
   /* ---- support desk (v0.18.15, contract.json#supportDesk) */
   app.post(`${API_PREFIX}/support/tickets/:ticketId/messages`, async (request, reply) => {
     const who = await authenticate(request, guard, ["rider", "driver"]);

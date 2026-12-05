@@ -24123,9 +24123,10 @@ paths:
         The same Idempotency-Key with the same body replays the first answer and sends nothing again. Drivers outside the
         admin''s zones are 403 zone_out_of_scope (driverIds) or left out (all). Audited driver.message_bulk { sendId, queued
         } (never the text). all: true = every driver in the admin''s zones (Super admin: every driver), except blocked, deleted
-        or deletion-pending drivers, counted when the send is accepted (queued). The server sends in batches of 200 drivers
-        in driver-id order, each batch in its own transaction that also moves the send''s cursor (last driver id done), so
-        a send stopped halfway (restart, deploy) goes on from the cursor at the next start and never sends twice to a driver.
+        or deletion-pending drivers, counted when the send is accepted (queued). The send is a snapshot: only drivers created
+        at or before sentAt are sent to, so sent is never more than queued. The server sends in batches of 200 drivers in
+        driver-id order, each batch in its own transaction that also moves the send''s cursor (last driver id done), so a
+        send stopped halfway (restart, deploy) goes on from the cursor at the next start and never sends twice to a driver.
         GET /admin/drivers/messages/{sendId} -> { sendId, all, queued, sent, skipped, done, sentBy, sentAt }.'
       tags:
       - Admin · Support
@@ -24168,13 +24169,25 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+        '200':
+          description: 'dryRun: the count only'
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminDriverBulkMessageCount'
   /admin/drivers/messages/{sendId}:
     get:
       operationId: adminBulkMessageStatus
       summary: Progress of a bulk Movera message
       description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): all: true = every driver in the admin''s zones
         (Super admin: every driver), except blocked, deleted or deletion-pending drivers, counted when the send is accepted
-        (queued). The server sends in batches of 200 drivers in driver-id order, each batch in its own transaction that also
+        (queued). The send is a snapshot: only drivers created at or before sentAt are sent to, so sent is never more than
+        queued. The server sends in batches of 200 drivers in driver-id order, each batch in its own transaction that also
         moves the send''s cursor (last driver id done), so a send stopped halfway (restart, deploy) goes on from the cursor
         at the next start and never sends twice to a driver. GET /admin/drivers/messages/{sendId} -> { sendId, all, queued,
         sent, skipped, done, sentBy, sentAt }.'
@@ -24211,6 +24224,56 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/tickets/{ticketId}/close:
+    post:
+      operationId: adminTicketClose
+      summary: Close a Movera ticket without a message
+      description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): POST /admin/tickets/{ticketId}/close {} closes
+        an origin movera ticket without a message: status closed, no notice and no push, audited ticket.close. An origin person
+        ticket -> 409 invalid_transition, reason not_movera_ticket (it is closed by an answer with status closed, as before);
+        already closed -> 200, nothing changes.'
+      tags:
+      - Admin · Support
+      x-actor:
+      - admin
+      x-permission: support.reply
+      parameters:
+      - $ref: '#/components/parameters/TicketId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportTicket'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -49105,6 +49168,11 @@ components:
           type: string
           minLength: 1
           maxLength: 2000
+        dryRun:
+          type: boolean
+          description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): POST /admin/drivers/messages with dryRun:
+            true (title and body still required) sends nothing and answers 200 { queued }: the same query as a real send,
+            so the admin''s confirm step shows (and for All types) the server''s own number.'
       additionalProperties: false
       oneOf:
       - required:
@@ -49140,7 +49208,8 @@ components:
       type: object
       description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): all: true = every driver in the admin''s zones
         (Super admin: every driver), except blocked, deleted or deletion-pending drivers, counted when the send is accepted
-        (queued). The server sends in batches of 200 drivers in driver-id order, each batch in its own transaction that also
+        (queued). The send is a snapshot: only drivers created at or before sentAt are sent to, so sent is never more than
+        queued. The server sends in batches of 200 drivers in driver-id order, each batch in its own transaction that also
         moves the send''s cursor (last driver id done), so a send stopped halfway (restart, deploy) goes on from the cursor
         at the next start and never sends twice to a driver. GET /admin/drivers/messages/{sendId} -> { sendId, all, queued,
         sent, skipped, done, sentBy, sentAt }.'
@@ -49174,4 +49243,17 @@ components:
           $ref: '#/components/schemas/Id'
         sentAt:
           $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    AdminDriverBulkMessageCount:
+      type: object
+      description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): POST /admin/drivers/messages with dryRun: true
+        (title and body still required) sends nothing and answers 200 { queued }: the same query as a real send, so the admin''s
+        confirm step shows (and for All types) the server''s own number.'
+      required:
+      - queued
+      properties:
+        queued:
+          type: integer
+          minimum: 0
+          description: Drivers a real send would reach now.
       additionalProperties: false

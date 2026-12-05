@@ -30,3 +30,10 @@ PATHS["/support/tickets/{ticketId}"]["get"]["description"] = (PATHS["/support/ti
 _tl = PATHS["/admin/tickets"]["get"]["parameters"]
 _tl.insert(next(k for k, p in enumerate(_tl) if p.get("name") == "assignedTo") + 1, q("origin", s(enum=["person", "movera"]), _V202S + "only tickets of this origin."))
 S["SupportTicket"]["properties"]["unreadForAdmin"] = b(_V202S + _MS["unreadForAdmin"])
+# Step 3 fixes (Fable 2026-12-05): dry-run count, close without text on movera tickets.
+S["AdminDriverBulkMessageCommand"]["properties"]["dryRun"] = b(_V202S + _MS["dryRun"])
+S["AdminDriverBulkMessageCount"] = obj(OrderedDict([("queued", i("Drivers a real send would reach now.", minimum=0))]), ("queued",), _V202S + _MS["dryRun"], addl=False)
+_bk = PATHS["/admin/drivers/messages"]["post"]
+_bk["responses"]["200"] = {"description": "dryRun: the count only", "headers": HDR_REQ, "content": {"application/json": {"schema": ref("AdminDriverBulkMessageCount")}}}
+op("post", "/admin/tickets/{ticketId}/close", "adminTicketClose", "Close a Movera ticket without a message", ["admin"], "Admin · Support",
+   params=[pref("TicketId")], body="EmptyCommand", ok=(200, "SupportTicket"), mutation=True, permission=_MS["permission"], desc=_V202S + _MS["close"])

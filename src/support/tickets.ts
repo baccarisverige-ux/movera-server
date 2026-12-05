@@ -341,3 +341,15 @@ export async function adminReply(trx: Trx, who: Principal, ticketId: string, bod
   else await pushSupportAnswer(trx, row, now);
   return adminTicket(trx, who, ticketId, now);
 }
+
+/** v0.18.202 step 3 fix 3 (moveraSend.close): close a Movera ticket without a message; no notice, no push. */
+export async function closeMoveraTicket(trx: Trx, who: Principal, ticketId: string, now: Date) {
+  const row = await ticketForAdmin(trx, who, ticketId, true);
+  if (row.origin !== "movera") throw new ApiError("invalid_transition", "Only a Movera ticket closes without an answer.", { reason: "not_movera_ticket" });
+  if (row.status !== "closed") {
+    await trx.updateTable("support_tickets").set({ status: "closed", updated_at: now, assigned_admin_id: null }).where("ticket_id", "=", ticketId).execute();
+    await desk.refreshWaiting(trx, ticketId);
+    await audit(trx, { adminId: who.subjectId, action: "ticket.close", targetType: "ticket", targetId: ticketId, zoneId: row.zone_id, detail: { before: row.status }, at: now });
+  }
+  return adminTicket(trx, who, ticketId, now);
+}

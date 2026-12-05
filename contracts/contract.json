@@ -13555,7 +13555,7 @@
       "bulk": "POST /admin/drivers/messages { driverIds (1-500) | all: true, title (1-80), body (1-2000) } with the required Idempotency-Key -> 202 { sendId, queued, sentBy, sentAt }: one send record (who, when, how many queued) and the same as a single send for each driver, in the background. The same Idempotency-Key with the same body replays the first answer and sends nothing again. Drivers outside the admin's zones are 403 zone_out_of_scope (driverIds) or left out (all). Audited driver.message_bulk { sendId, queued } (never the text).",
       "bulkMaxIds": 500,
       "batchSize": 200,
-      "all": "all: true = every driver in the admin's zones (Super admin: every driver), except blocked, deleted or deletion-pending drivers, counted when the send is accepted (queued). The server sends in batches of 200 drivers in driver-id order, each batch in its own transaction that also moves the send's cursor (last driver id done), so a send stopped halfway (restart, deploy) goes on from the cursor at the next start and never sends twice to a driver. GET /admin/drivers/messages/{sendId} -> { sendId, all, queued, sent, skipped, done, sentBy, sentAt }.",
+      "all": "all: true = every driver in the admin's zones (Super admin: every driver), except blocked, deleted or deletion-pending drivers, counted when the send is accepted (queued). The send is a snapshot: only drivers created at or before sentAt are sent to, so sent is never more than queued. The server sends in batches of 200 drivers in driver-id order, each batch in its own transaction that also moves the send's cursor (last driver id done), so a send stopped halfway (restart, deploy) goes on from the cursor at the next start and never sends twice to a driver. GET /admin/drivers/messages/{sendId} -> { sendId, all, queued, sent, skipped, done, sentBy, sentAt }.",
       "reply": "POST /admin/tickets/{ticketId}/reply on an origin movera ticket writes a movera_message notice (as above); on an origin person ticket it stays support_reply.",
       "reopen": "POST /admin/tickets/{ticketId}/reopen on an origin movera ticket that is already open or pending is a no-op (200, the ticket unchanged, nothing audited); origin person tickets keep 409 ticket_not_solved. After a reopen the driver can write on the ticket again.",
       "readOnOpen": "GET /support/tickets/{ticketId} by its driver marks read every unread notice of his with data.ticketId = that ticket (support_reply and movera_message), so the bell and Messages counts drop at once.",
@@ -13565,6 +13565,55 @@
         "sv": "Meddelande från Movera",
         "fr": "Message de Movera",
         "en": "Message from Movera"
+      },
+      "dryRun": "POST /admin/drivers/messages with dryRun: true (title and body still required) sends nothing and answers 200 { queued }: the same query as a real send, so the admin's confirm step shows (and for All types) the server's own number.",
+      "close": "POST /admin/tickets/{ticketId}/close {} closes an origin movera ticket without a message: status closed, no notice and no push, audited ticket.close. An origin person ticket -> 409 invalid_transition, reason not_movera_ticket (it is closed by an answer with status closed, as before); already closed -> 200, nothing changes."
+    },
+    "preferredAreaNotice": {
+      "kinds": [
+        "reservation_new",
+        "reservation_popup"
+      ],
+      "rule": "The booked-ride notice (reservation_new, reservation_popup: bell and push) goes only to drivers whose preferred areas (Driver.preferredAreaIds, active areas) contain the pickup. A pickup outside all of his areas = no notice. Only the notice changes: the ride still shows in his Scheduled rides list (listTo) and he can accept it; the order by preferred area is unchanged; every other reservation_* kind is sent as before.",
+      "withoutAreas": true,
+      "withoutAreasNote": "withoutAreas true = a driver with no preferred areas (or only deleted / switched-off ones) gets the notice as before.",
+      "homeArea": "Driver.homeArea (a point, listTo homeNear) does not count as a preferred area for the notice."
+    },
+    "signedInElsewhere": {
+      "note": "signed_in_elsewhere names the new phone when known: data.deviceName is a short name (at most maxLength characters) made from the new session's User-Agent (e.g. iPhone, Samsung SM-G991B, Android phone); the raw user agent is never in the notice. Unknown or a generic client (e.g. Dart/3.x (dart:io), okhttp) = no deviceName and the old text.",
+      "maxLength": 60,
+      "withDevice": {
+        "title": {
+          "sv": "Inloggad på en annan telefon",
+          "fr": "Connecté sur un autre téléphone",
+          "en": "Signed in on another phone"
+        },
+        "body": {
+          "sv": "Ditt konto loggades in på {device}. Den här telefonen loggades ut.",
+          "fr": "Votre compte s’est connecté sur {device}. Ce téléphone a été déconnecté.",
+          "en": "Your account signed in on {device}. This phone was signed out."
+        }
+      }
+    },
+    "payoutSent": {
+      "kind": "payout_sent",
+      "when": "Written when an admin marks a payout to the driver paid (POST /admin/payouts/{payoutId}/paid), in the same transaction as the status change; the push goes after commit. One per payout; marking it again writes nothing (409 already_paid). Never for a payout of 0 or less (the driver owes Movera; 'Driver paid Movera' settles those) nor one not paid.",
+      "deepLink": "movera-driver://payouts/{payoutId}",
+      "data": [
+        "payoutId",
+        "amount"
+      ],
+      "texts": {
+        "title": {
+          "sv": "Utbetalning skickad",
+          "fr": "Versement envoyé",
+          "en": "Payout sent"
+        },
+        "body": {
+          "sv": "{amount} har betalats ut till dig.",
+          "fr": "{amount} vous a été versé.",
+          "en": "{amount} has been paid out to you."
+        }
       }
     }
   }

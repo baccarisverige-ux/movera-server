@@ -67,10 +67,10 @@ function scope(who: Principal): string[] | null {
 }
 
 /** POST /admin/drivers/messages: the send record and its first batch timer; the batches run in the background. */
-export async function createBulkSend(trx: Trx, who: Principal, body: { driverIds?: string[] | undefined; all?: true | undefined; title: string; body: string }, now: Date) {
+export async function createBulkSend(trx: Trx, who: Principal, body: { driverIds?: string[] | undefined; all?: true | undefined; dryRun?: boolean | undefined; title: string; body: string }, now: Date): Promise<{ queued: number } | { sendId: string; queued: number; sentBy: string; sentAt: string }> {
   if ((body.driverIds === undefined) === (body.all === undefined)) throw badRequest("Send driverIds or all, not both.", "invalid_body");
   const zones = scope(who);
-  let base = trx.selectFrom("drivers").where("account_status", "!=", "suspended").where("deletion_requested_at", "is", null).where("erased_at", "is", null);
+  let base = trx.selectFrom("drivers").where("account_status", "!=", "suspended").where("deletion_requested_at", "is", null).where("erased_at", "is", null).where("created_at", "<=", now);
   let driverIds: string[] | null = null;
   if (body.driverIds) {
     driverIds = [...new Set(body.driverIds)].sort();
@@ -82,6 +82,8 @@ export async function createBulkSend(trx: Trx, who: Principal, body: { driverIds
     base = base.where(sql<boolean>`zone_ids && ${sql.val(zones)}::text[]`);
   }
   const queued = Number((await base.select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirstOrThrow()).n);
+  // Fix 2: the confirm step's count, from this same query; nothing is sent or stored.
+  if (body.dryRun) return { queued };
   const sendId = newId("snd", now.getTime());
   await trx.insertInto("movera_sends").values({ send_id: sendId, admin_id: who.subjectId, all_drivers: body.all === true, driver_ids: driverIds, zone_ids: zones, title: body.title, body: body.body, queued, created_at: now }).execute();
   await scheduleTimer(trx, { kind: MOVERA_SEND, refId: sendId, dueAt: now }, { wake: true });
@@ -98,6 +100,8 @@ export const moveraSendHandler: TimerHandler = async (trx, timer) => {
   if (send.driver_ids) q = q.where("driver_id", "in", send.driver_ids.length ? send.driver_ids : ["-"]);
   else if (send.zone_ids) q = q.where(sql<boolean>`zone_ids && ${sql.val(send.zone_ids)}::text[]`);
   if (send.cursor) q = q.where("driver_id", ">", send.cursor);
+  // Fix 1: a snapshot: only drivers who existed when the send was accepted, so sent never exceeds queued.
+  q = q.where("created_at", "<=", send.created_at);
   const batch = await q.orderBy("driver_id").limit(MOVERA_BATCH).execute();
   let sent = 0, skipped = 0;
   for (const d of batch) {

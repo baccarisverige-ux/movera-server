@@ -123,6 +123,7 @@ describe("reading the ticket marks its notices read", () => {
 describe("bulk send", () => {
   it("3 drivers: 3 tickets and 3 notices; the same Idempotency-Key again sends nothing", async () => {
     const ids = [await insertDriver(database.db), await insertDriver(database.db), await insertDriver(database.db)];
+    await database.db.updateTable("drivers").set({ created_at: new Date("2026-01-01T00:00:00Z") }).execute();
     const key = "bulk-key-000000000001";
     const body = { driverIds: ids, title: "Info", body: "Hej alla" };
     const res = await call(app, "POST", "/admin/drivers/messages", admin.headers, body, key);
@@ -152,6 +153,8 @@ describe("bulk send", () => {
     await database.db.updateTable("drivers").set({ account_status: "suspended" }).where("driver_id", "=", extra[0]!).execute();
     await database.db.updateTable("drivers").set({ deletion_requested_at: clock.now }).where("driver_id", "=", extra[1]!).execute();
     const expected = Number(total.n) + 450 - 2;
+    // Fix 1 (snapshot): every driver here existed before the send.
+    await database.db.updateTable("drivers").set({ created_at: new Date("2026-01-01T00:00:00Z") }).execute();
     const res = await call(app, "POST", "/admin/drivers/messages", admin.headers, { all: true, title: "Alla", body: "Till alla" });
     expect(res.statusCode, res.body).toBe(202);
     expect(res.json().queued).toBe(expected);
@@ -172,5 +175,48 @@ describe("bulk send", () => {
     expect(rows.map((r) => r.subject_id)).not.toContain(extra[1]);
     const audit = await database.db.selectFrom("admin_audit").selectAll().where("action", "=", "driver.message_bulk").execute();
     expect(audit.length).toBeGreaterThan(0);
+  });
+});
+
+describe("step 3 fixes (Fable 2026-12-05)", () => {
+  it("fix 1: All is a snapshot: a driver created after sentAt is never sent to; sent never exceeds queued", async () => {
+    await database.db.deleteFrom("timers").execute();
+    await database.db.updateTable("drivers").set({ created_at: new Date("2026-01-01T00:00:00Z") }).execute();
+    const res = await call(app, "POST", "/admin/drivers/messages", admin.headers, { all: true, title: "Snap", body: "Bara de som fanns" });
+    const sendId = res.json().sendId as string;
+    const late = await insertDriver(database.db);
+    await database.db.updateTable("drivers").set({ created_at: new Date(clock.now.getTime() + 1000) }).where("driver_id", "=", late).execute();
+    await worker().runDue();
+    const st = (await call(app, "GET", `/admin/drivers/messages/${sendId}`, admin.headers)).json();
+    expect(st.done).toBe(true);
+    expect(st.sent).toBeLessThanOrEqual(st.queued);
+    expect(st.sent).toBe(res.json().queued);
+    expect((await notices(late)).filter((n) => n.kind === "movera_message")).toHaveLength(0);
+  });
+  it("fix 2: dryRun answers the server's count with the same query and sends nothing", async () => {
+    const before = await database.db.selectFrom("movera_sends").select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirstOrThrow();
+    await database.db.updateTable("drivers").set({ created_at: new Date("2026-01-01T00:00:00Z") }).execute();
+    const dry = await call(app, "POST", "/admin/drivers/messages", admin.headers, { all: true, dryRun: true, title: "t", body: "b" });
+    expect(dry.statusCode, dry.body).toBe(200);
+    const real = await call(app, "POST", "/admin/drivers/messages", admin.headers, { all: true, title: "t", body: "b" });
+    expect(dry.json()).toEqual({ queued: real.json().queued });
+    const after = await database.db.selectFrom("movera_sends").select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirstOrThrow();
+    expect(Number(after.n)).toBe(Number(before.n) + 1);
+    await database.db.deleteFrom("timers").execute();
+  });
+  it("fix 3: close without text on a movera ticket (no notice, no push); a person ticket is 409 not_movera_ticket", async () => {
+    await database.db.updateTable("support_tickets").set({ status: "resolved" }).where("origin", "=", "movera").execute();
+    const id = (await send(driver.id, "Stäng mig")).json().ticketId as string;
+    await database.db.updateTable("support_tickets").set({ assigned_admin_id: null }).execute();
+    const count = (await notices(driver.id)).length;
+    const res = await call(app, "POST", `/admin/tickets/${id}/close`, admin.headers, {});
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().status).toBe("closed");
+    expect((await notices(driver.id)).length).toBe(count);
+    expect((await call(app, "POST", `/admin/tickets/${id}/close`, admin.headers, {})).statusCode).toBe(200);
+    const own = (await call(app, "POST", "/support/tickets", driver.headers, { category: "help", subject: "Min", text: "Fråga" })).json().ticketId as string;
+    const refused = await call(app, "POST", `/admin/tickets/${own}/close`, admin.headers, {});
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().reason).toBe("not_movera_ticket");
   });
 });
