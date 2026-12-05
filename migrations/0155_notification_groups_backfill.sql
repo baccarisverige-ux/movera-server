@@ -28,6 +28,7 @@ INSERT INTO notice_group_map_0155 (kind, notice_group, important) VALUES
     ('fleet_*', 'account', false),
     ('document_*', 'account', false),
     ('document_rejected', 'account', true),
+    ('document_expired', 'account', true),
     ('vehicle_*', 'account', false),
     ('vehicle_rejected', 'account', true),
     ('vehicle_blocked', 'account', true),

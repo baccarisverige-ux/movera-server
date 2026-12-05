@@ -141,6 +141,11 @@
       "important": true
     },
     {
+      "kind": "document_expired",
+      "group": "account",
+      "important": true
+    },
+    {
       "kind": "vehicle_*",
       "group": "account",
       "important": false

@@ -13547,6 +13547,25 @@
     "driver": "Driver app: notifications screen with tabs All (excludeGroup=messages) / Trips / Money / Account / Messages from Notification.group, badges from GET /notifications/unread-counts; Messages lists support_reply and movera_message, a tap opens the ticket's chat (data.ticketId).",
     "rider": "Rider app: no change needed (it ignores the new fields; it parses Notification by hand and none of its fields change). May use unread-counts.total for its bell later.",
     "admin": "Admin: Support workspace shows origin movera tickets as 'From Movera'; sending a Movera message to a driver is built with the server step of this job (always important, no switch).",
-    "precedence": "Table lookup: an exact kind overrides a wildcard (kind ending in _*); among wildcards the longest prefix wins; no match = no group, important false. Example: document_rejected -> account, important true (exact) although document_* says false."
+    "precedence": "Table lookup: an exact kind overrides a wildcard (kind ending in _*); among wildcards the longest prefix wins; no match = no group, important false. Example: document_rejected -> account, important true (exact) although document_* says false.",
+    "moveraSend": {
+      "note": "Job 4 step 3 (Fable 2026-12-05): Movera messages to drivers, built on support tickets (moveraMessage).",
+      "permission": "support.reply",
+      "single": "POST /admin/drivers/{driverId}/message { text, title? } now opens the ticket with origin movera (openedBy admin, visible to the driver). If the driver already has an open or pending movera ticket the message is added to it instead (one open Movera ticket per driver); a solved or closed one stays closed and a new ticket is opened. Each message writes one notice kind movera_message (group messages, important true, bell true, push after commit), title = title or the default 'Message from Movera' text in his language, body = the text, deepLink movera-driver://support/{ticketId}, data { ticketId }. POST /admin/riders/{riderId}/message is unchanged (origin person rules do not apply to riders; rider tickets keep support_reply).",
+      "bulk": "POST /admin/drivers/messages { driverIds (1-500) | all: true, title (1-80), body (1-2000) } with the required Idempotency-Key -> 202 { sendId, queued, sentBy, sentAt }: one send record (who, when, how many queued) and the same as a single send for each driver, in the background. The same Idempotency-Key with the same body replays the first answer and sends nothing again. Drivers outside the admin's zones are 403 zone_out_of_scope (driverIds) or left out (all). Audited driver.message_bulk { sendId, queued } (never the text).",
+      "bulkMaxIds": 500,
+      "batchSize": 200,
+      "all": "all: true = every driver in the admin's zones (Super admin: every driver), except blocked, deleted or deletion-pending drivers, counted when the send is accepted (queued). The server sends in batches of 200 drivers in driver-id order, each batch in its own transaction that also moves the send's cursor (last driver id done), so a send stopped halfway (restart, deploy) goes on from the cursor at the next start and never sends twice to a driver. GET /admin/drivers/messages/{sendId} -> { sendId, all, queued, sent, skipped, done, sentBy, sentAt }.",
+      "reply": "POST /admin/tickets/{ticketId}/reply on an origin movera ticket writes a movera_message notice (as above); on an origin person ticket it stays support_reply.",
+      "reopen": "POST /admin/tickets/{ticketId}/reopen on an origin movera ticket that is already open or pending is a no-op (200, the ticket unchanged, nothing audited); origin person tickets keep 409 ticket_not_solved. After a reopen the driver can write on the ticket again.",
+      "readOnOpen": "GET /support/tickets/{ticketId} by its driver marks read every unread notice of his with data.ticketId = that ticket (support_reply and movera_message), so the bell and Messages counts drop at once.",
+      "unreadForAdmin": "SupportTicket.unreadForAdmin (admin views only): true when the ticket's latest message is from the rider or driver (no support message after it).",
+      "driverInbox": "Movera tickets ARE listed in the driver's Support inbox (GET /support/tickets) like any ticket he can see, so he can answer there; the driver app's Messages tab is the main place and may hide origin movera tickets from the Support inbox list (app choice, no server filter).",
+      "defaultTitle": {
+        "sv": "Meddelande från Movera",
+        "fr": "Message de Movera",
+        "en": "Message from Movera"
+      }
+    }
   }
 }

@@ -54,7 +54,7 @@ const MoneyBody = z.object({ amountMinor: z.number().int(), currency: z.string()
 const PaidMoveraBody = z.object({ expectedOwed: MoneyBody, amount: MoneyBody, reason: z.string().max(2000) });
 const RefundsQuery = { ...Page, ...TotalQuery, ...When, status: many(z.enum(["pending_approval", "done", "rejected"])), paymentId: z.string().max(80).optional(), tripId: ID.optional(), ...ZoneFilterQuery };
 const TicketStatus = z.enum(["open", "pending", "resolved", "closed"]);
-const TicketsQuery = { ...Page, ...TotalQuery, status: many(TicketStatus), priority: z.enum(["low", "normal", "high", "urgent"]).optional(), tripId: ID.optional(), riderId: ID.optional(), driverId: ID.optional(), q: z.string().max(200).optional(), assignedTo: z.union([z.literal("me"), z.literal("none"), ID]).optional(), ...ZoneFilterQuery };
+const TicketsQuery = { ...Page, ...TotalQuery, status: many(TicketStatus), priority: z.enum(["low", "normal", "high", "urgent"]).optional(), tripId: ID.optional(), riderId: ID.optional(), driverId: ID.optional(), q: z.string().max(200).optional(), assignedTo: z.union([z.literal("me"), z.literal("none"), ID]).optional(), origin: z.enum(["person", "movera"]).optional(), ...ZoneFilterQuery };
 const OwnTicketsQuery = z.object({ ...Page, status: TicketStatus.optional() });
 const TicketBody = z.object({ tripId: ID.optional(), category: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/), subject: z.string().min(1).max(200), text: z.string().min(1).max(5000) });
 /** v0.18.30 (contract.json#smallFixes.ticketReasons): a bad category or subject / text gets its own reason. */
@@ -230,7 +230,7 @@ export async function realDataRoutes(app: FastifyInstance, deps: RealDataDeps): 
   });
   app.get(`${API_PREFIX}/support/tickets/:ticketId`, async (request) => {
     const who = await authenticate(request, guard, ["rider", "driver"]);
-    return ownTicket(deps.db, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId }, param(request, "ticketId"));
+    return ownTicket(deps.db, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId }, param(request, "ticketId"), now());
   });
   app.get(`${API_PREFIX}/admin/tickets`, async (request) => {
     const who = await authenticateAdmin(request, guard, "support.reply");

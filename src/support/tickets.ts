@@ -11,6 +11,7 @@ import { permissionsOf, isAdminRole } from "../admin/permissions.js";
 import * as desk from "./desk.js";
 import { pokeAlerts } from "../alerts/detector.js";
 import { pushSupportAnswer } from "./answerPush.js";
+import { moveraNotice } from "./moveraMessage.js";
 
 /**
  * Support tickets (contract v0.9.0 §16, contract.json#support; owner, 2026-10-27): the rider and driver apps open
@@ -27,6 +28,8 @@ type TicketRow = {
   opened_by: "rider" | "driver" | "admin";
   /** v0.18.9 owner rule 16: an admin-opened case the person sees (absent on old rows = false). */
   visible_to_person?: boolean;
+  /** v0.18.202 (migration 0156): movera = a Movera message to a driver (contract.json#driverNoticeGroups.moveraSend). */
+  origin?: "person" | "movera";
   rider_id: string | null;
   driver_id: string | null;
   trip_id: string | null;
@@ -73,6 +76,9 @@ export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opt
     ...(row.zone_id ? { zoneId: row.zone_id } : {}),
     lastMessageAt: row.last_message_at.toISOString(),
     ...(row.opened_by === "admin" ? { visibleToPerson: row.visible_to_person === true } : {}),
+    origin: row.origin ?? "person",
+    // v0.18.202: admin views only: the person wrote last and no support message came after (desk.refreshWaiting).
+    ...(opts.person ? {} : { unreadForAdmin: row.waiting_since != null }),
     ...(messages
       ? {
           messages: messages.map((m) => {
@@ -162,9 +168,11 @@ export async function ownTickets(ex: Executor, who: Who, input: { cursor?: strin
 }
 
 /** GET /support/tickets/{ticketId}: one own ticket with the messages (the admins' answers included). */
-export async function ownTicket(ex: Executor, who: Who, ticketId: string) {
+export async function ownTicket(ex: Executor, who: Who, ticketId: string, now: Date = new Date()) {
   const row = await ex.selectFrom("support_tickets").selectAll().where("ticket_id", "=", ticketId).where(ownColumn(who), "=", who.subjectId).where((eb) => eb.or([eb("opened_by", "!=", "admin"), eb("visible_to_person", "=", true)])).executeTakeFirst();
   if (row === undefined) throw notFound("No such ticket.", "ticket_not_found");
+  // v0.18.202 (contract.json#driverNoticeGroups.moveraSend.readOnOpen): opening the ticket reads its notices.
+  await ex.updateTable("notifications").set({ read_at: now }).where("audience", "=", who.actor).where("subject_id", "=", who.subjectId).where("read_at", "is", null).where(sql<boolean>`data->>'ticketId' = ${ticketId}`).execute();
   return ticketView(row as TicketRow, await messagesOf(ex, ticketId), { person: true });
 }
 
@@ -198,8 +206,9 @@ async function inScope(ex: Executor, who: Principal, zoneId: string | null, coun
   return desk.coversTicket(ex, who.zones, zoneId, country);
 }
 
-export async function adminTickets(ex: Executor, who: Principal, input: { cursor?: string; limit: number; status?: string[]; priority?: string; tripId?: string; riderId?: string; driverId?: string; q?: string; assignedTo?: string; total?: boolean }, now: Date = new Date()) {
+export async function adminTickets(ex: Executor, who: Principal, input: { cursor?: string; limit: number; status?: string[]; priority?: string; tripId?: string; riderId?: string; driverId?: string; q?: string; assignedTo?: string; total?: boolean; origin?: "person" | "movera" }, now: Date = new Date()) {
   let q = ex.selectFrom("support_tickets").selectAll();
+  if (input.origin) q = q.where("origin", "=", input.origin);
   // v0.18.15: me | none | an admin id (a claim never runs out by itself, owner "Never").
   if (input.assignedTo === "none") q = q.where("assigned_admin_id", "is", null);
   else if (input.assignedTo) q = q.where("assigned_admin_id", "=", input.assignedTo === "me" ? who.subjectId : input.assignedTo);
@@ -309,7 +318,8 @@ export async function adminDeskCommand(trx: Trx, who: Principal, ticketId: strin
     case "topic": await desk.setTopic(trx, who, r, command.category, now); break;
     case "waiting": await desk.setWaiting(trx, who, r, command.waiting, now); break;
     case "solve": await desk.solve(trx, who, r, command.note, now); break;
-    case "reopen": await desk.reopen(trx, who, r, command.reason, now); break;
+    // v0.18.202 (moveraSend.reopen): an open or pending movera ticket: nothing to do.
+    case "reopen": if (!(row.origin === "movera" && (row.status === "open" || row.status === "pending"))) await desk.reopen(trx, who, r, command.reason, now); break;
     case "case": await desk.openCase(trx, who, r, command.reason, now); break;
   }
   return adminTicket(trx, who, ticketId, now);
@@ -326,6 +336,8 @@ export async function adminReply(trx: Trx, who: Principal, ticketId: string, bod
   await desk.refreshWaiting(trx, ticketId);
   await audit(trx, { adminId: who.subjectId, action: "ticket.reply", targetType: "ticket", targetId: ticketId, zoneId: row.zone_id, detail: { status }, at: now });
   // v0.18.53 §75 (owner Q39): the answer pushes the ticket's owner at once (never for a case the person cannot see).
-  await pushSupportAnswer(trx, row, now);
+  // v0.18.202 (moveraSend.reply): on a movera ticket the answer is a movera_message.
+  if (row.origin === "movera") await moveraNotice(trx, row, body.text, undefined, now);
+  else await pushSupportAnswer(trx, row, now);
   return adminTicket(trx, who, ticketId, now);
 }

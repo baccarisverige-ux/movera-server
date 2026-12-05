@@ -24,7 +24,7 @@ const DRIVER_BELL_KINDS = [
   "reservation_leave_now", "reservation_late_risk", "reservation_taken_back", "reservation_driver_found", "reservation_no_driver",
   "reservation_no_driver_found", "heading_not_to_rider", "trip_taken_back", "next_trip_cancelled", "driver_pay_changed",
   "driver_refund_taken", "driver_trip_update", "route_change", "set_offline", "finish_sign_up", "driver_pay_movera", "support_reply",
-  "signed_in_elsewhere", "phone_changed", "email_changed", "review_warning", "ride_check",
+  "signed_in_elsewhere", "phone_changed", "email_changed", "review_warning", "ride_check", "movera_message",
 ];
 /** Push only (bell false): never in the list or the counts, so they need no group. */
 const PUSH_ONLY = ["new_offer", "call_ringing", "biometric_invite"];

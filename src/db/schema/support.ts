@@ -7,6 +7,8 @@ export interface SupportTicketsTable {
   opened_by: "rider" | "driver" | "admin";
   /** v0.18.9 owner rule 16: a case opened by an admin that the person sees in their own list. */
   visible_to_person: ColumnType<boolean, boolean | undefined, boolean>;
+  /** v0.18.202 (migration 0156, contract.json#driverNoticeGroups.moveraSend): movera = a Movera message to a driver. */
+  origin: ColumnType<"person" | "movera", "person" | "movera" | undefined, "person" | "movera">;
   rider_id: string | null;
   driver_id: string | null;
   trip_id: string | null;
@@ -152,4 +154,21 @@ export interface IncidentEventsTable {
   zone_id: string | null;
   incident: ColumnType<unknown, string, string>;
   occurred_at: Timestamp;
+}
+
+/** v0.18.202 (migration 0156): one bulk Movera message (POST /admin/drivers/messages), sent in batches from `cursor`. */
+export interface MoveraSendsTable {
+  send_id: string;
+  admin_id: string;
+  all_drivers: boolean;
+  driver_ids: string[] | null;
+  zone_ids: string[] | null;
+  title: string;
+  body: string;
+  queued: number;
+  sent: ColumnType<number, number | undefined, number>;
+  skipped: ColumnType<number, number | undefined, number>;
+  cursor: ColumnType<string | null, string | null | undefined, string | null>;
+  done: ColumnType<boolean, boolean | undefined, boolean>;
+  created_at: Timestamp;
 }

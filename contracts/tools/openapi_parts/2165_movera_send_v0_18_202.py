@@ -1,0 +1,32 @@
+# Runs inside tools/gen_openapi.py in name order with its globals (rule 25 split). v0.18.202 job 4 step 3 (Fable
+# 2026-12-05): Movera messages to drivers: single send origin movera, bulk send, reopen no-op, reply kind, read on open
+# (contract.json#driverNoticeGroups.moveraSend).
+_MS = C["driverNoticeGroups"]["moveraSend"]
+_V202S = "v0.18.202 (contract.json#driverNoticeGroups.moveraSend): "
+S["AdminPersonMessageCommand"]["properties"]["title"] = s(_V202S + "drivers only: the notice title (default: 'Message from Movera' in his language).", minLength=1, maxLength=80)
+_dm = PATHS["/admin/drivers/{driverId}/message"]["post"]
+_dm["description"] += " " + _V202S + _MS["single"]
+S["AdminDriverBulkMessageCommand"] = obj(OrderedDict([
+    ("driverIds", arr(ref("Id"), minItems=1, maxItems=_MS["bulkMaxIds"], uniqueItems=True)),
+    ("all", {"type": "boolean", "const": True}),
+    ("title", s(minLength=1, maxLength=80)),
+    ("body", s(minLength=1, maxLength=2000)),
+]), ("title", "body"), _V202S + _MS["bulk"] + " Exactly one of driverIds or all.", addl=False,
+    oneOf=[{"required": ["driverIds"]}, {"required": ["all"]}])
+S["AdminDriverBulkMessageResult"] = obj(OrderedDict([
+    ("sendId", ref("Id")), ("queued", i("Drivers the send will reach.", minimum=0)), ("sentBy", ref("Id")), ("sentAt", ref("Timestamp")),
+]), ("sendId", "queued", "sentBy", "sentAt"), _V202S + _MS["bulk"], addl=False)
+S["AdminDriverBulkMessageStatus"] = obj(OrderedDict([
+    ("sendId", ref("Id")), ("all", b()), ("queued", i(minimum=0)), ("sent", i(minimum=0)), ("skipped", i("Blocked or deleted by the time his batch ran.", minimum=0)),
+    ("done", b()), ("sentBy", ref("Id")), ("sentAt", ref("Timestamp")),
+]), ("sendId", "all", "queued", "sent", "skipped", "done", "sentBy", "sentAt"), _V202S + _MS["all"], addl=False)
+op("post", "/admin/drivers/messages", "adminBulkMessageDrivers", "Send a Movera message to several or all drivers", ["admin"], "Admin · Support",
+   body="AdminDriverBulkMessageCommand", ok=(202, "AdminDriverBulkMessageResult"), mutation=True, permission=_MS["permission"], desc=_V202S + _MS["bulk"] + " " + _MS["all"])
+op("get", "/admin/drivers/messages/{sendId}", "adminBulkMessageStatus", "Progress of a bulk Movera message", ["admin"], "Admin · Support",
+   params=[{"name": "sendId", "in": "path", "required": True, "schema": ref("Id")}], ok=(200, "AdminDriverBulkMessageStatus"), permission=_MS["permission"], desc=_V202S + _MS["all"])
+PATHS["/admin/tickets/{ticketId}/reopen"]["post"]["description"] += " " + _V202S + _MS["reopen"]
+PATHS["/admin/tickets/{ticketId}/reply"]["post"]["description"] = (PATHS["/admin/tickets/{ticketId}/reply"]["post"].get("description", "") + " " + _V202S + _MS["reply"]).strip()
+PATHS["/support/tickets/{ticketId}"]["get"]["description"] = (PATHS["/support/tickets/{ticketId}"]["get"].get("description", "") + " " + _V202S + _MS["readOnOpen"] + " " + _MS["driverInbox"]).strip()
+_tl = PATHS["/admin/tickets"]["get"]["parameters"]
+_tl.insert(next(k for k, p in enumerate(_tl) if p.get("name") == "assignedTo") + 1, q("origin", s(enum=["person", "movera"]), _V202S + "only tickets of this origin."))
+S["SupportTicket"]["properties"]["unreadForAdmin"] = b(_V202S + _MS["unreadForAdmin"])
