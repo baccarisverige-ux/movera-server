@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
+import { sql } from "kysely";
 import { audit } from "../admin/audit.js";
 import { adminCoversZone, authenticate, authenticateAdmin, type Principal } from "../auth/guard.js";
 import { riderInZones, zonesOf } from "../admin/lists.js";
@@ -69,6 +70,23 @@ export async function readSentryTests(ex: Executor, now: Date): Promise<Partial<
     out[a] = { app: a, testId: id, requestedAt: new Date(t).toISOString(), expiresAt: new Date(t + SENTRY_TEST_TTL_MS).toISOString() };
   }
   return out;
+}
+
+/**
+ * v0.18.203 (contract.json#sentryTest.testCap; Fable post-merge review of v0.18.201): one press must not become one event per
+ * running app, and callers that cannot send must not use it up. A test id goes to the first SENTRY_TEST_CAP_PER_APP DISTINCT
+ * callers per app, keyed like the switch rate limit (the address), stored only as a hash salted with the test id. The same
+ * caller gets it again without a new slot. One atomic UPDATE (shared by every server copy), only while that test id is
+ * still the stored one. True = include it.
+ */
+export const SENTRY_TEST_CAP_PER_APP = 10;
+export async function takeSentryTestSlot(ex: Executor, app: SentryApp, testId: string, callerKey: string): Promise<boolean> {
+  const col = `${app}_test_callers` as const;
+  const key = createHash("sha256").update(`${testId}:${callerKey}`).digest("hex").slice(0, 32);
+  const r = await sql<{ id: number }>`UPDATE sentry_settings SET ${sql.ref(col)} = CASE WHEN ${key} = ANY(${sql.ref(col)}) THEN ${sql.ref(col)} ELSE array_append(${sql.ref(col)}, ${key}::text) END
+    WHERE id = 1 AND ${sql.ref(`${app}_test_id`)} = ${testId} AND (${key} = ANY(${sql.ref(col)}) OR cardinality(${sql.ref(col)}) < ${SENTRY_TEST_CAP_PER_APP})
+    RETURNING id`.execute(ex);
+  return r.rows.length > 0;
 }
 
 /** Housekeeping cleanup_sentry_views: view-log rows older than keep_days. */
@@ -228,7 +246,9 @@ export async function sentryRoutes(app: FastifyInstance, deps: SentryDeps): Prom
     if (!apps[which]) return { on: false };
     // v0.18.201 (contract.json#sentryTest): netErrors only while on; the newest unexpired test request for this app.
     const test = (await readSentryTests(deps.db, now()))[which];
-    return { on: true, netErrors: netErrors[which], ...(test ? { testId: test.testId } : {}) };
+    // v0.18.203 (contract.json#sentryTest.testCap): the first 10 distinct callers (rate-limit key) per app get the test id.
+    const give = test !== undefined && (await takeSentryTestSlot(deps.db, which, test.testId, request.ip));
+    return { on: true, netErrors: netErrors[which], ...(give ? { testId: test.testId } : {}) };
   });
 
   app.get(`${API_PREFIX}/admin/sentry/settings`, async (request) => {
@@ -241,6 +261,11 @@ export async function sentryRoutes(app: FastifyInstance, deps: SentryDeps): Prom
     const body = parseBody(SettingsBody, request.body ?? {});
     return deps.db.transaction().execute(async (trx) => {
       const before = await readSentrySettings(trx);
+      // v0.18.203 (owner 2026-12-05; contract.json#sentryTest.netErrors.permission): changing "Send network errors" is super
+      // only (it can use a lot of the Sentry quota); nothing in that request is saved. An unchanged value is accepted, so a full save by config still works;
+      // the app switches and keepDays keep settings.publish.
+      const netChanges = Object.entries(body.netErrors ?? {}).some(([a, v]) => v !== undefined && v !== before.netErrors[a as SentryApp]);
+      if (netChanges && who.role !== "super") throw new ApiError("forbidden", "Only the owner can change Send network errors.", { reason: "super_only" });
       const next = { apps: { ...before.apps, ...(body.apps ?? {}) }, keepDays: body.keepDays ?? before.keepDays, netErrors: { ...before.netErrors, ...(body.netErrors ?? {}) } };
       const values = {
         rider_on: next.apps.rider, driver_on: next.apps.driver, admin_on: next.apps.admin, keep_days: next.keepDays,
@@ -263,7 +288,7 @@ export async function sentryRoutes(app: FastifyInstance, deps: SentryDeps): Prom
     const out = await deps.db.transaction().execute(async (trx) => {
       const { apps } = await readSentrySettings(trx);
       if (!apps[p.app]) throw new ApiError("conflict", "Turn Sentry on for the app first.", { reason: "sentry_switch_off" });
-      const values = p.app === "rider" ? { rider_test_id: testId, rider_test_at: at } : p.app === "driver" ? { driver_test_id: testId, driver_test_at: at } : { admin_test_id: testId, admin_test_at: at };
+      const values = p.app === "rider" ? { rider_test_id: testId, rider_test_at: at, rider_test_callers: [] } : p.app === "driver" ? { driver_test_id: testId, driver_test_at: at, driver_test_callers: [] } : { admin_test_id: testId, admin_test_at: at, admin_test_callers: [] };
       await trx.updateTable("sentry_settings").set(values).where("id", "=", 1).execute();
       await audit(trx, { adminId: who.subjectId, action: "sentry_test.request", targetType: "sentry_settings", targetId: p.app, detail: { app: p.app, testId }, at });
       return { app: p.app, testId, requestedAt: at.toISOString(), expiresAt: new Date(at.getTime() + SENTRY_TEST_TTL_MS).toISOString() };
