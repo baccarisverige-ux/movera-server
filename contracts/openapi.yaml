@@ -1,11 +1,11 @@
-# Movera API v0.18.201 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.202 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.201
+  version: 0.18.202
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.201 in this folder; this file must agree with them.
+    v0.18.202 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.201
+  version: 0.18.202
   source: contract.json
 paths:
   /auth/otp/request:
@@ -235,6 +235,7 @@ paths:
       - rider
       - driver
       parameters:
+      - $ref: '#/components/parameters/MoveraClient'
       - $ref: '#/components/parameters/RequestId'
       - $ref: '#/components/parameters/ApiVersion'
       requestBody:
@@ -289,6 +290,7 @@ paths:
       - rider
       - driver
       parameters:
+      - $ref: '#/components/parameters/MoveraClient'
       - $ref: '#/components/parameters/RequestId'
       - $ref: '#/components/parameters/ApiVersion'
       requestBody:
@@ -382,6 +384,7 @@ paths:
       - rider
       - driver
       parameters:
+      - $ref: '#/components/parameters/MoveraClient'
       - $ref: '#/components/parameters/RequestId'
       - $ref: '#/components/parameters/ApiVersion'
       requestBody:
@@ -2392,6 +2395,40 @@ paths:
         required: false
         schema:
           type: boolean
+      - name: group
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - trips
+            - money
+            - account
+            - messages
+        style: form
+        explode: true
+        description: 'v0.18.202 (contract.json#driverNoticeGroups): GET /notifications takes group (one or more groups, repeated)
+          = only rows of those groups, and excludeGroup (one or more) = every row except those groups; a row without a group
+          never matches group and is never excluded by excludeGroup. Both in one request = 400 invalid_request (reason group_and_exclude).
+          The driver''s All tab sends excludeGroup=messages; a tab sends group=<its group>. unreadOnly and the cursor work
+          as before.'
+      - name: excludeGroup
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - trips
+            - money
+            - account
+            - messages
+        style: form
+        explode: true
+        description: 'v0.18.202 (contract.json#driverNoticeGroups): every row except these groups (see group).'
       - $ref: '#/components/parameters/RequestId'
       - $ref: '#/components/parameters/ApiVersion'
       responses:
@@ -5481,6 +5518,15 @@ paths:
         schema:
           type: string
           description: 'v0.18.15: me, none or an admin id.'
+      - name: origin
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - person
+          - movera
+        description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): only tickets of this origin.'
       - $ref: '#/components/parameters/RequestId'
       - $ref: '#/components/parameters/ApiVersion'
       - name: total
@@ -6555,7 +6601,11 @@ paths:
     get:
       operationId: getOwnTicket
       summary: One own support ticket with its messages
-      description: v0.9.0.
+      description: 'v0.9.0. v0.18.202 (contract.json#driverNoticeGroups.moveraSend): GET /support/tickets/{ticketId} by its
+        driver marks read every unread notice of his with data.ticketId = that ticket (support_reply and movera_message),
+        so the bell and Messages counts drop at once. Movera tickets ARE listed in the driver''s Support inbox (GET /support/tickets)
+        like any ticket he can see, so he can answer there; the driver app''s Messages tab is the main place and may hide
+        origin movera tickets from the Support inbox list (app choice, no server filter).'
       tags:
       - Support
       x-actor:
@@ -6634,7 +6684,9 @@ paths:
       summary: Answer a support ticket
       description: 'v0.9.0. The person sees the answer in the app (GET /support/tickets/{ticketId}). v0.13.0: the admin''s
         zones only (else 403 zone_out_of_scope); audited. v0.18.53 (§75): the ticket''s owner gets a push at once (kind support_reply,
-        contract.json#support.answerPush), whatever the rider''s Ride updates switch.'
+        contract.json#support.answerPush), whatever the rider''s Ride updates switch. v0.18.202 (contract.json#driverNoticeGroups.moveraSend):
+        POST /admin/tickets/{ticketId}/reply on an origin movera ticket writes a movera_message notice (as above); on an origin
+        person ticket it stays support_reply.'
       tags:
       - Admin · Support
       x-actor:
@@ -7116,7 +7168,10 @@ paths:
       summary: Reopen a ticket
       description: 'v0.18.15. POST /admin/tickets/{ticketId}/reopen { reason } -> SupportTicket: resolved or closed -> open;
         solvedBy / solvedAt cleared. Already open or pending -> 409 invalid_transition, reason ticket_not_solved. Audited
-        ticket.reopen. The admin''s zones only (else 403 zone_out_of_scope).'
+        ticket.reopen. The admin''s zones only (else 403 zone_out_of_scope). v0.18.202 (contract.json#driverNoticeGroups.moveraSend):
+        POST /admin/tickets/{ticketId}/reopen on an origin movera ticket that is already open or pending is a no-op (200,
+        the ticket unchanged, nothing audited); origin person tickets keep 409 ticket_not_solved. After a reopen the driver
+        can write on the ticket again.'
       tags:
       - Admin · Support
       x-actor:
@@ -18845,7 +18900,13 @@ paths:
         the text as its first message from support, zoneId = the person''s first zone), which the person sees in the app''s
         Support inbox (GET /support/tickets) and answers there. Audited driver.message / rider.message { ticketId } (never
         the text). No push in this version: the push half is IN-OTHER.1, the first job of G13. The person sees the message
-        on the next open of Support.'
+        on the next open of Support. v0.18.202 (contract.json#driverNoticeGroups.moveraSend): POST /admin/drivers/{driverId}/message
+        { text, title? } now opens the ticket with origin movera (openedBy admin, visible to the driver). If the driver already
+        has an open or pending movera ticket the message is added to it instead (one open Movera ticket per driver); a solved
+        or closed one stays closed and a new ticket is opened. Each message writes one notice kind movera_message (group messages,
+        important true, bell true, push after commit), title = title or the default ''Message from Movera'' text in his language,
+        body = the text, deepLink movera-driver://support/{ticketId}, data { ticketId }. POST /admin/riders/{riderId}/message
+        is unchanged (origin person rules do not apply to riders; rider tickets keep support_reply).'
       tags:
       - Admin · Support
       x-actor:
@@ -24076,6 +24137,213 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /notifications/unread-counts:
+    get:
+      operationId: getNotificationUnreadCounts
+      summary: 'Unread notices: total, important, per group'
+      description: 'v0.18.202 (contract.json#driverNoticeGroups): GET /notifications/unread-counts (rider and driver, own
+        rows, audience from the token, bell rows only, hidden kinds as in the list) answers { total, important, byGroup {
+        trips, money, account, messages }, ungrouped }: total = every unread row, byGroup = unread rows per group (0 when
+        none), ungrouped = unread rows without a group. Replaces counting GET /notifications?unreadOnly=true (capped at 50)
+        for the bell badge and the tab badges.'
+      tags:
+      - Notifications & messages
+      x-actor:
+      - rider
+      - driver
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationUnreadCounts'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/drivers/messages:
+    post:
+      operationId: adminBulkMessageDrivers
+      summary: Send a Movera message to several or all drivers
+      description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): POST /admin/drivers/messages { driverIds (1-500)
+        | all: true, title (1-80), body (1-2000) } with the required Idempotency-Key (permission drivers.broadcast, owner
+        2026-12-05; support.reply alone -> 403) -> 202 { sendId, queued, sentBy, sentAt }: one send record (who, when, how
+        many queued) and the same as a single send for each driver, in the background. The same Idempotency-Key with the same
+        body replays the first answer and sends nothing again. Drivers outside the admin''s zones are 403 zone_out_of_scope
+        (driverIds) or left out (all). Audited driver.message_bulk { sendId, queued } (never the text). all: true = every
+        driver in the admin''s zones (Super admin: every driver), except blocked, deleted or deletion-pending drivers, counted
+        when the send is accepted (queued). The send is a snapshot: only drivers created at or before sentAt are sent to,
+        so sent is never more than queued. The server sends in batches of 200 drivers in driver-id order, each batch in its
+        own transaction that also moves the send''s cursor (last driver id done), so a send stopped halfway (restart, deploy)
+        goes on from the cursor at the next start and never sends twice to a driver. GET /admin/drivers/messages/{sendId}
+        -> { sendId, all, queued, sent, skipped, done, sentBy, sentAt }.'
+      tags:
+      - Admin · Support
+      x-actor:
+      - admin
+      x-permission: drivers.broadcast
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminDriverBulkMessageCommand'
+      responses:
+        '202':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminDriverBulkMessageResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '200':
+          description: 'dryRun: the count only'
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminDriverBulkMessageCount'
+  /admin/drivers/messages/{sendId}:
+    get:
+      operationId: adminBulkMessageStatus
+      summary: Progress of a bulk Movera message
+      description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): all: true = every driver in the admin''s zones
+        (Super admin: every driver), except blocked, deleted or deletion-pending drivers, counted when the send is accepted
+        (queued). The send is a snapshot: only drivers created at or before sentAt are sent to, so sent is never more than
+        queued. The server sends in batches of 200 drivers in driver-id order, each batch in its own transaction that also
+        moves the send''s cursor (last driver id done), so a send stopped halfway (restart, deploy) goes on from the cursor
+        at the next start and never sends twice to a driver. GET /admin/drivers/messages/{sendId} -> { sendId, all, queued,
+        sent, skipped, done, sentBy, sentAt }.'
+      tags:
+      - Admin · Support
+      x-actor:
+      - admin
+      x-permission: drivers.broadcast
+      parameters:
+      - name: sendId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminDriverBulkMessageStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/tickets/{ticketId}/close:
+    post:
+      operationId: adminTicketClose
+      summary: Close a Movera ticket without a message
+      description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): POST /admin/tickets/{ticketId}/close {} closes
+        an origin movera ticket without a message: status closed, no notice and no push, audited ticket.close. An origin person
+        ticket -> 409 invalid_transition, reason not_movera_ticket (it is closed by an answer with status closed, as before);
+        already closed -> 200, nothing changes.'
+      tags:
+      - Admin · Support
+      x-actor:
+      - admin
+      x-permission: support.reply
+      parameters:
+      - $ref: '#/components/parameters/TicketId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmptyCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportTicket'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -24462,6 +24730,21 @@ components:
         enum:
         - android
         - ios
+    MoveraClient:
+      name: X-Movera-Client
+      in: header
+      required: false
+      description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): X-Movera-Client names the app and the phone''s
+        system, nothing personal: ''MoveraRider|MoveraDriver/<app version x.y.z or dev> (iOS|Android[ <system version>])'',
+        built from the platform and the app version only (never the user''s own device name, never an advertising id). The
+        server stores a valid value on the session (auth_sessions) and the signed-in-elsewhere notice names the phone from
+        it: iOS -> iPhone, Android -> Android phone. Without it the server uses the User-Agent as before. A value that does
+        not match the pattern or is longer than 120 characters is ignored: not stored, never echoed, no error. The web builds
+        never send it (the browser''s User-Agent already names the device); it is not in the CORS allowed headers, like X-Movera-Device.'
+      schema:
+        type: string
+        maxLength: 120
+        pattern: ^Movera(Rider|Driver)/(\d+\.\d+\.\d+|dev) \((iOS|Android)( \d+(\.\d+){0,2})?\)$
   responses:
     BadRequest:
       description: 'invalid_request: malformed body, unknown enum, wrong reasonCode group, bad PIN.'
@@ -27595,6 +27878,38 @@ components:
           $ref: '#/components/schemas/Id'
         deepLink:
           type: string
+        group:
+          type: string
+          enum:
+          - trips
+          - money
+          - account
+          - messages
+          description: 'v0.18.202 (contract.json#driverNoticeGroups): set by the server from the one table fixtures/notice_groups.json;
+            absent = no group (rider notices, kinds not in the table, older rows). Owner 2026-12-04 (driver notifications
+            screen: tabs Alla / Resor / Pengar / Konto / Meddelanden, Rules plan/screens-2026-12-04-driver-messages/); Fable
+            decisions. Every driver notice carries group (trips | money | account | messages) and important, set by the server
+            from ONE table, fixtures/notice_groups.json; the apps only read them, they never map kinds themselves. Additive:
+            both optional, old rows and older servers send neither (the app shows such a row under All only).'
+        important:
+          type: boolean
+          description: 'v0.18.202 (contract.json#driverNoticeGroups): important true = the app shows the row bold with the
+            red mark and counts it in unreadCounts.important. Always from the table; movera_message is ALWAYS important true
+            (owner; never false, no per-message choice).'
+        data:
+          type: object
+          description: 'v0.18.202 (contract.json#driverNoticeGroups): the notice''s extra data (open; data.texts is never
+            sent). Known keys listed.'
+          properties:
+            ticketId:
+              $ref: '#/components/schemas/Id'
+              description: 'support_reply / movera_message: the ticket to open.'
+            deviceName:
+              type: string
+              maxLength: 60
+              description: 'v0.18.202 (contract.json#driverNoticeGroups): signed_in_elsewhere data adds deviceName (the new
+                session''s device, a short readable name from its user agent, at most 60 characters; absent when unknown);
+                the time is the notice''s at.'
       description: 'v0.18.3 review notices: v0.18.3 (owner decisions of 2026-10-30, driver group 2 re-check R6 "Update + notice
         (Recommended)"): every admin decision on a document (POST /admin/documents/{documentId}/review, POST /admin/drivers/{driverId}/documents/{type}/check,
         POST /admin/drivers/{driverId}/bank/review) and on a car (POST /admin/vehicles/{vehicleId}/review) writes one in-app
@@ -27607,6 +27922,18 @@ components:
         Kind fleet_membership, in the person''s language. SE and FR. data { fleetId, driverId, change: removed | left }. v0.18.5
         (G9): The server writes no stored notification (GET /notifications) for a chat message, so no bell line carries a
         message. Notices kind trip_message already stored are deleted (server migration).'
+      if:
+        properties:
+          kind:
+            const: movera_message
+        required:
+        - kind
+      then:
+        required:
+        - important
+        properties:
+          important:
+            const: true
     Message:
       type: object
       description: 'A trip chat message. v0.13.0 (CONTRACT.md §23): kept 90 days (longer when the trip has a safety case);
@@ -27921,6 +28248,23 @@ components:
             views carry followUpDueAt and late.followUp, and the server alert deletion_follow_up (group riders like ticket_open,
             level important) is raised once per ticket; solved when the ticket is solved or closed. Follow-up only: the alert
             never blocks or undoes the deletion.'
+        origin:
+          type: string
+          enum:
+          - person
+          - movera
+          default: person
+          description: 'v0.18.202 (contract.json#driverNoticeGroups): A message from Movera to a driver is a support ticket
+            opened by Movera: SupportTicket.origin movera (origin person = opened by the rider or driver, the default and
+            every older ticket). One open Movera ticket per driver: a new message from Movera goes into his open Movera ticket
+            (a closed one is reopened, else a new one), so it reuses the ticket messages, the replies, open / closed, the
+            admin Support workspace and the driver''s support chat. Each message from Movera writes one notice kind movera_message
+            (group messages, bell true, push), deepLink movera-driver://support/{ticketId}, data { ticketId }, in the driver''s
+            language.'
+        unreadForAdmin:
+          type: boolean
+          description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): SupportTicket.unreadForAdmin (admin views
+            only): true when the ticket''s latest message is from the rider or driver (no support message after it).'
     TicketMessage:
       type: object
       description: 'v0.9.0: one message on a support ticket.'
@@ -31282,6 +31626,18 @@ components:
             per zone, 1-30, default 10; plan name preferredAreas.maxPerDriver). PUT /driver/preferred-areas with more ids
             answers 400 invalid_request reason too_many_areas.'
           default: 10
+        noticeWithoutPreferredAreas:
+          type: boolean
+          description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): The booked-ride notice (reservation_new,
+            reservation_popup: bell and push) goes only to drivers whose preferred areas (Driver.preferredAreaIds, active
+            areas) contain the pickup. A pickup outside all of his areas = no notice. A driver with no preferred areas (or
+            only deleted / switched-off ones) follows the zone setting. Only the notice changes: the ride still shows in his
+            Scheduled rides list (listTo) and he can accept it; the order by preferred area is unchanged; every other reservation_*
+            kind is sent as before. Per zone, Admin › Dispatch › Reservations ''Notify drivers with no preferred areas''.
+            default true = drivers with no preferred areas get the notice (the behaviour before v0.18.202, so the deploy changes
+            nothing); false = they get no notice (owner 2026-12-05 answer, switched on by the owner when ready). The rides
+            still show in their Scheduled rides list either way.'
+          default: true
     PickupRange:
       type: object
       description: 'One pickup-distance range (contract.json#pickupPay.ranges): the first starts at 0, each next one where
@@ -33835,6 +34191,7 @@ components:
       - settings.publish
       - approval.decide
       - team.edit
+      - drivers.broadcast
       x-groups:
         look:
         - overview.read
@@ -33859,6 +34216,7 @@ components:
         - riders.promotions
         - drivers.activate
         - drivers.bonuses
+        - drivers.broadcast
         - documents.approve
         - vehicles.edit
         - alerts.manage
@@ -33891,7 +34249,9 @@ components:
         approval.read: approval.decide
       description: 'v0.5.1 (CONTRACT.md §9): the admin panel''s 34 permission ids (platform/team.ts). Every admin operation
         names one in x-permission; where v0.5.1 changed a v0.5.0 value, openapi.yaml keeps the old one under x-permission-v050.
-        Roles: AdminRole; super has all of them.'
+        Roles: AdminRole; super has all of them. v0.18.202 (owner 2026-12-05): + drivers.broadcast (35): send a Movera message
+        to several or all drivers (POST /admin/drivers/messages); a single message stays on support.reply. Super has it; other
+        roles only when granted.'
     AdminScope:
       type: object
       required:
@@ -44170,6 +44530,12 @@ components:
           type: string
           minLength: 1
           maxLength: 2000
+        title:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): drivers only: the notice title (default:
+            ''Message from Movera'' in his language).'
     EmergencyNumber:
       type: object
       description: 'v0.18.57 §79: EmergencyNumber { kind police | ambulance | fire | general, number (digits only, optional
@@ -48908,4 +49274,172 @@ components:
           $ref: '#/components/schemas/Timestamp'
         expiresAt:
           $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    NotificationUnreadCounts:
+      type: object
+      description: 'v0.18.202 (contract.json#driverNoticeGroups): GET /notifications/unread-counts (rider and driver, own
+        rows, audience from the token, bell rows only, hidden kinds as in the list) answers { total, important, byGroup {
+        trips, money, account, messages }, ungrouped }: total = every unread row, byGroup = unread rows per group (0 when
+        none), ungrouped = unread rows without a group. Replaces counting GET /notifications?unreadOnly=true (capped at 50)
+        for the bell badge and the tab badges.'
+      required:
+      - total
+      - important
+      - byGroup
+      - ungrouped
+      properties:
+        total:
+          type: integer
+          minimum: 0
+          description: Every unread bell row.
+        important:
+          type: integer
+          minimum: 0
+          description: Unread rows with important true.
+        byGroup:
+          type: object
+          description: Unread rows per group (0 when none).
+          required:
+          - trips
+          - money
+          - account
+          - messages
+          properties:
+            trips:
+              type: integer
+              minimum: 0
+            money:
+              type: integer
+              minimum: 0
+            account:
+              type: integer
+              minimum: 0
+            messages:
+              type: integer
+              minimum: 0
+          additionalProperties: false
+        ungrouped:
+          type: integer
+          minimum: 0
+          description: Unread rows without a group.
+      additionalProperties: false
+    AdminDriverBulkMessageCommand:
+      type: object
+      description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): POST /admin/drivers/messages { driverIds (1-500)
+        | all: true, title (1-80), body (1-2000) } with the required Idempotency-Key (permission drivers.broadcast, owner
+        2026-12-05; support.reply alone -> 403) -> 202 { sendId, queued, sentBy, sentAt }: one send record (who, when, how
+        many queued) and the same as a single send for each driver, in the background. The same Idempotency-Key with the same
+        body replays the first answer and sends nothing again. Drivers outside the admin''s zones are 403 zone_out_of_scope
+        (driverIds) or left out (all). Audited driver.message_bulk { sendId, queued } (never the text). Exactly one of driverIds
+        or all.'
+      required:
+      - title
+      - body
+      properties:
+        driverIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          minItems: 1
+          maxItems: 500
+          uniqueItems: true
+        all:
+          type: boolean
+          const: true
+        title:
+          type: string
+          minLength: 1
+          maxLength: 80
+        body:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        dryRun:
+          type: boolean
+          description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): POST /admin/drivers/messages with dryRun:
+            true (title and body still required) sends nothing and answers 200 { queued }: the same query as a real send,
+            so the admin''s confirm step shows (and for All types) the server''s own number.'
+      additionalProperties: false
+      oneOf:
+      - required:
+        - driverIds
+      - required:
+        - all
+    AdminDriverBulkMessageResult:
+      type: object
+      description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): POST /admin/drivers/messages { driverIds (1-500)
+        | all: true, title (1-80), body (1-2000) } with the required Idempotency-Key (permission drivers.broadcast, owner
+        2026-12-05; support.reply alone -> 403) -> 202 { sendId, queued, sentBy, sentAt }: one send record (who, when, how
+        many queued) and the same as a single send for each driver, in the background. The same Idempotency-Key with the same
+        body replays the first answer and sends nothing again. Drivers outside the admin''s zones are 403 zone_out_of_scope
+        (driverIds) or left out (all). Audited driver.message_bulk { sendId, queued } (never the text).'
+      required:
+      - sendId
+      - queued
+      - sentBy
+      - sentAt
+      properties:
+        sendId:
+          $ref: '#/components/schemas/Id'
+        queued:
+          type: integer
+          minimum: 0
+          description: Drivers the send will reach.
+        sentBy:
+          $ref: '#/components/schemas/Id'
+        sentAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    AdminDriverBulkMessageStatus:
+      type: object
+      description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): all: true = every driver in the admin''s zones
+        (Super admin: every driver), except blocked, deleted or deletion-pending drivers, counted when the send is accepted
+        (queued). The send is a snapshot: only drivers created at or before sentAt are sent to, so sent is never more than
+        queued. The server sends in batches of 200 drivers in driver-id order, each batch in its own transaction that also
+        moves the send''s cursor (last driver id done), so a send stopped halfway (restart, deploy) goes on from the cursor
+        at the next start and never sends twice to a driver. GET /admin/drivers/messages/{sendId} -> { sendId, all, queued,
+        sent, skipped, done, sentBy, sentAt }.'
+      required:
+      - sendId
+      - all
+      - queued
+      - sent
+      - skipped
+      - done
+      - sentBy
+      - sentAt
+      properties:
+        sendId:
+          $ref: '#/components/schemas/Id'
+        all:
+          type: boolean
+        queued:
+          type: integer
+          minimum: 0
+        sent:
+          type: integer
+          minimum: 0
+        skipped:
+          type: integer
+          minimum: 0
+          description: Blocked or deleted by the time his batch ran.
+        done:
+          type: boolean
+        sentBy:
+          $ref: '#/components/schemas/Id'
+        sentAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    AdminDriverBulkMessageCount:
+      type: object
+      description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): POST /admin/drivers/messages with dryRun: true
+        (title and body still required) sends nothing and answers 200 { queued }: the same query as a real send, so the admin''s
+        confirm step shows (and for All types) the server''s own number.'
+      required:
+      - queued
+      properties:
+        queued:
+          type: integer
+          minimum: 0
+          description: Drivers a real send would reach now.
       additionalProperties: false

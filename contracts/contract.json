@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.201",
+  "version": "0.18.202",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -1249,7 +1249,7 @@
     "note": "v0.8.0 (owner 2026-10-27, \"the server's version number counts\"): the SERVER stamps version and publishedAt on every publish; whatever the admin sends in those two fields is ignored. version is strictly increasing per zone and document as the apps see it: a zone that served its country's standard (configDocs.standard) and then gets its own document continues above the standard's version. config_published carries the same version. Apps keep the last good document and ignore an older or equal version."
   },
   "adminPermissions": {
-    "note": "v0.5.1 (CONTRACT.md §9): the admin panel's 34 permission ids (platform/team.ts). Every admin operation names one in x-permission; where v0.5.1 changed a v0.5.0 value, openapi.yaml keeps the old one under x-permission-v050. Roles: AdminRole; super has all of them.",
+    "note": "v0.5.1 (CONTRACT.md §9): the admin panel's 34 permission ids (platform/team.ts). Every admin operation names one in x-permission; where v0.5.1 changed a v0.5.0 value, openapi.yaml keeps the old one under x-permission-v050. Roles: AdminRole; super has all of them. v0.18.202 (owner 2026-12-05): + drivers.broadcast (35): send a Movera message to several or all drivers (POST /admin/drivers/messages); a single message stays on support.reply. Super has it; other roles only when granted.",
     "groups": {
       "look": [
         "overview.read",
@@ -1276,6 +1276,7 @@
         "riders.promotions",
         "drivers.activate",
         "drivers.bonuses",
+        "drivers.broadcast",
         "documents.approve",
         "vehicles.edit",
         "alerts.manage",
@@ -1328,7 +1329,8 @@
       "settings.edit",
       "settings.publish",
       "approval.decide",
-      "team.edit"
+      "team.edit",
+      "drivers.broadcast"
     ],
     "v050": {
       "note": "v0.5.0 x-permission values and what replaces them (per operation in openapi.yaml x-permission-v050)",
@@ -3465,7 +3467,8 @@
       "takeBackUntilMinBeforePickup": 15,
       "noDriverStopAfterMin": 15,
       "maxOpenPerRider": 3,
-      "preferredAreasMax": 10
+      "preferredAreasMax": 10,
+      "noticeWithoutPreferredAreas": true
     },
     "countries": {
       "SE": {
@@ -4559,7 +4562,8 @@
     "X-Api-Version": "0.5",
     "Date": "v0.18.50 §72 (L9): every answer carries Date (the server clock); it is listed in Access-Control-Expose-Headers with X-Request-Id, X-Api-Version and Retry-After, so the web apps can read it (the rider's server-clock correction).",
     "X-App-Version": "v0.18.154 (P16c minimum app version; owner 2026-11-21 20:30 \"Yes, build it now (Recommended)\", Rules plan/NUMBERS.md P16c; Rule 0; X-Api-Version stays 0.5; additive; no migration; follows v0.18.153): optional; the Android / iOS app build version x.y.z (contract.json#appUpdate.headers).",
-    "X-App-Platform": "v0.18.154 (P16c minimum app version; owner 2026-11-21 20:30 \"Yes, build it now (Recommended)\", Rules plan/NUMBERS.md P16c; Rule 0; X-Api-Version stays 0.5; additive; no migration; follows v0.18.153): optional; android | ios (contract.json#appUpdate.headers)."
+    "X-App-Platform": "v0.18.154 (P16c minimum app version; owner 2026-11-21 20:30 \"Yes, build it now (Recommended)\", Rules plan/NUMBERS.md P16c; Rule 0; X-Api-Version stays 0.5; additive; no migration; follows v0.18.153): optional; android | ios (contract.json#appUpdate.headers).",
+    "X-Movera-Client": "v0.18.202 step 4d (contract.json#driverNoticeGroups.clientHeader): optional, the iOS / Android app on sign-in (POST /auth/otp/verify, /auth/provider) and token refresh (POST /auth/refresh); e.g. MoveraDriver/1.4.0 (iOS 26.1). Never sent by the web builds."
   },
   "cancelFees": {
     "note": "v0.8.0 (owner 2026-10-27): DriverAppConfig.cancelFees.driverSharePct, set in Admin › Dispatch per zone: the driver's share of a rider's cancel fee, 0–100, default 100. Movera keeps the rest.",
@@ -13585,5 +13589,110 @@
         "en": "Send network errors"
       }
     }
+  },
+  "driverNoticeGroups": {
+    "since": "0.18.202",
+    "note": "Owner 2026-12-04 (driver notifications screen: tabs Alla / Resor / Pengar / Konto / Meddelanden, Rules plan/screens-2026-12-04-driver-messages/); Fable decisions. Every driver notice carries group (trips | money | account | messages) and important, set by the server from ONE table, fixtures/notice_groups.json; the apps only read them, they never map kinds themselves. Additive: both optional, old rows and older servers send neither (the app shows such a row under All only).",
+    "table": "fixtures/notice_groups.json",
+    "groups": [
+      "trips",
+      "money",
+      "account",
+      "messages"
+    ],
+    "newKinds": [
+      "payout_sent",
+      "earnings_summary",
+      "movera_message"
+    ],
+    "server": "notify() looks the kind up in fixtures/notice_groups.json (see precedence) when the row is written (a kind ending in _* covers every kind with that prefix) and stores group and important on the row; a driver kind not in the table and every rider notice get no group (and important false). New kinds: payout_sent (a payout to the driver was sent; data { payoutId, amount }), earnings_summary (the driver's period summary; data { from, to }) and movera_message (see moveraMessage).",
+    "important": "important true = the app shows the row bold with the red mark and counts it in unreadCounts.important. Always from the table; movera_message is ALWAYS important true (owner; never false, no per-message choice).",
+    "filters": "GET /notifications takes group (one or more groups, repeated) = only rows of those groups, and excludeGroup (one or more) = every row except those groups; a row without a group never matches group and is never excluded by excludeGroup. Both in one request = 400 invalid_request (reason group_and_exclude). The driver's All tab sends excludeGroup=messages; a tab sends group=<its group>. unreadOnly and the cursor work as before.",
+    "unreadCounts": "GET /notifications/unread-counts (rider and driver, own rows, audience from the token, bell rows only, hidden kinds as in the list) answers { total, important, byGroup { trips, money, account, messages }, ungrouped }: total = every unread row, byGroup = unread rows per group (0 when none), ungrouped = unread rows without a group. Replaces counting GET /notifications?unreadOnly=true (capped at 50) for the bell badge and the tab badges.",
+    "moveraMessage": "A message from Movera to a driver is a support ticket opened by Movera: SupportTicket.origin movera (origin person = opened by the rider or driver, the default and every older ticket). One open Movera ticket per driver: a new message from Movera goes into his open Movera ticket (a closed one is reopened, else a new one), so it reuses the ticket messages, the replies, open / closed, the admin Support workspace and the driver's support chat. Each message from Movera writes one notice kind movera_message (group messages, bell true, push), deepLink movera-driver://support/{ticketId}, data { ticketId }, in the driver's language.",
+    "deviceName": "signed_in_elsewhere data adds deviceName (the new session's device, a short readable name from its user agent, at most 60 characters; absent when unknown); the time is the notice's at.",
+    "driver": "Driver app: notifications screen with tabs All (excludeGroup=messages) / Trips / Money / Account / Messages from Notification.group, badges from GET /notifications/unread-counts; Messages lists support_reply and movera_message, a tap opens the ticket's chat (data.ticketId).",
+    "rider": "Rider app: no change needed (it ignores the new fields; it parses Notification by hand and none of its fields change). May use unread-counts.total for its bell later.",
+    "admin": "Admin: Support workspace shows origin movera tickets as 'From Movera'; sending a Movera message to a driver is built with the server step of this job (always important, no switch).",
+    "precedence": "Table lookup: an exact kind overrides a wildcard (kind ending in _*); among wildcards the longest prefix wins; no match = no group, important false. Example: document_rejected -> account, important true (exact) although document_* says false.",
+    "moveraSend": {
+      "note": "Job 4 step 3 (Fable 2026-12-05): Movera messages to drivers, built on support tickets (moveraMessage).",
+      "permission": "support.reply",
+      "single": "POST /admin/drivers/{driverId}/message { text, title? } now opens the ticket with origin movera (openedBy admin, visible to the driver). If the driver already has an open or pending movera ticket the message is added to it instead (one open Movera ticket per driver); a solved or closed one stays closed and a new ticket is opened. Each message writes one notice kind movera_message (group messages, important true, bell true, push after commit), title = title or the default 'Message from Movera' text in his language, body = the text, deepLink movera-driver://support/{ticketId}, data { ticketId }. POST /admin/riders/{riderId}/message is unchanged (origin person rules do not apply to riders; rider tickets keep support_reply).",
+      "bulk": "POST /admin/drivers/messages { driverIds (1-500) | all: true, title (1-80), body (1-2000) } with the required Idempotency-Key (permission drivers.broadcast, owner 2026-12-05; support.reply alone -> 403) -> 202 { sendId, queued, sentBy, sentAt }: one send record (who, when, how many queued) and the same as a single send for each driver, in the background. The same Idempotency-Key with the same body replays the first answer and sends nothing again. Drivers outside the admin's zones are 403 zone_out_of_scope (driverIds) or left out (all). Audited driver.message_bulk { sendId, queued } (never the text).",
+      "bulkMaxIds": 500,
+      "batchSize": 200,
+      "all": "all: true = every driver in the admin's zones (Super admin: every driver), except blocked, deleted or deletion-pending drivers, counted when the send is accepted (queued). The send is a snapshot: only drivers created at or before sentAt are sent to, so sent is never more than queued. The server sends in batches of 200 drivers in driver-id order, each batch in its own transaction that also moves the send's cursor (last driver id done), so a send stopped halfway (restart, deploy) goes on from the cursor at the next start and never sends twice to a driver. GET /admin/drivers/messages/{sendId} -> { sendId, all, queued, sent, skipped, done, sentBy, sentAt }.",
+      "reply": "POST /admin/tickets/{ticketId}/reply on an origin movera ticket writes a movera_message notice (as above); on an origin person ticket it stays support_reply.",
+      "reopen": "POST /admin/tickets/{ticketId}/reopen on an origin movera ticket that is already open or pending is a no-op (200, the ticket unchanged, nothing audited); origin person tickets keep 409 ticket_not_solved. After a reopen the driver can write on the ticket again.",
+      "readOnOpen": "GET /support/tickets/{ticketId} by its driver marks read every unread notice of his with data.ticketId = that ticket (support_reply and movera_message), so the bell and Messages counts drop at once.",
+      "unreadForAdmin": "SupportTicket.unreadForAdmin (admin views only): true when the ticket's latest message is from the rider or driver (no support message after it).",
+      "driverInbox": "Movera tickets ARE listed in the driver's Support inbox (GET /support/tickets) like any ticket he can see, so he can answer there; the driver app's Messages tab is the main place and may hide origin movera tickets from the Support inbox list (app choice, no server filter).",
+      "defaultTitle": {
+        "sv": "Meddelande från Movera",
+        "fr": "Message de Movera",
+        "en": "Message from Movera"
+      },
+      "dryRun": "POST /admin/drivers/messages with dryRun: true (title and body still required) sends nothing and answers 200 { queued }: the same query as a real send, so the admin's confirm step shows (and for All types) the server's own number.",
+      "close": "POST /admin/tickets/{ticketId}/close {} closes an origin movera ticket without a message: status closed, no notice and no push, audited ticket.close. An origin person ticket -> 409 invalid_transition, reason not_movera_ticket (it is closed by an answer with status closed, as before); already closed -> 200, nothing changes.",
+      "bulkPermission": "drivers.broadcast"
+    },
+    "preferredAreaNotice": {
+      "kinds": [
+        "reservation_new",
+        "reservation_popup"
+      ],
+      "rule": "The booked-ride notice (reservation_new, reservation_popup: bell and push) goes only to drivers whose preferred areas (Driver.preferredAreaIds, active areas) contain the pickup. A pickup outside all of his areas = no notice. A driver with no preferred areas (or only deleted / switched-off ones) follows the zone setting. Only the notice changes: the ride still shows in his Scheduled rides list (listTo) and he can accept it; the order by preferred area is unchanged; every other reservation_* kind is sent as before.",
+      "homeArea": "Driver.homeArea (a point, listTo homeNear) does not count as a preferred area for the notice.",
+      "setting": "DriverAppConfig.reservations.noticeWithoutPreferredAreas",
+      "settingNote": "Per zone, Admin › Dispatch › Reservations 'Notify drivers with no preferred areas'. default true = drivers with no preferred areas get the notice (the behaviour before v0.18.202, so the deploy changes nothing); false = they get no notice (owner 2026-12-05 answer, switched on by the owner when ready). The rides still show in their Scheduled rides list either way."
+    },
+    "signedInElsewhere": {
+      "note": "signed_in_elsewhere names the new phone when known: data.deviceName is a short name (at most maxLength characters) made from the new session's User-Agent (e.g. iPhone, Samsung SM-G991B, Android phone); the raw user agent is never in the notice. Unknown or a generic client (e.g. Dart/3.x (dart:io), okhttp) = no deviceName and the old text.",
+      "maxLength": 60,
+      "withDevice": {
+        "title": {
+          "sv": "Inloggad på en annan telefon",
+          "fr": "Connecté sur un autre téléphone",
+          "en": "Signed in on another phone"
+        },
+        "body": {
+          "sv": "Ditt konto loggades in på {device}. Den här telefonen loggades ut.",
+          "fr": "Votre compte s’est connecté sur {device}. Ce téléphone a été déconnecté.",
+          "en": "Your account signed in on {device}. This phone was signed out."
+        }
+      }
+    },
+    "payoutSent": {
+      "kind": "payout_sent",
+      "when": "Written when an admin marks a payout to the driver paid (POST /admin/payouts/{payoutId}/paid), in the same transaction as the status change; the push goes after commit. One per payout; marking it again writes nothing (409 already_paid). Never for a payout of 0 or less (the driver owes Movera; 'Driver paid Movera' settles those) nor one not paid.",
+      "deepLink": "movera-driver://payouts/{payoutId}",
+      "data": [
+        "payoutId",
+        "amount"
+      ],
+      "texts": {
+        "title": {
+          "sv": "Utbetalning skickad",
+          "fr": "Versement envoyé",
+          "en": "Payout sent"
+        },
+        "body": {
+          "sv": "{amount} har betalats ut till dig.",
+          "fr": "{amount} vous a été versé.",
+          "en": "{amount} has been paid out to you."
+        }
+      }
+    },
+    "clientHeader": {
+      "note": "X-Movera-Client names the app and the phone's system, nothing personal: 'MoveraRider|MoveraDriver/<app version x.y.z or dev> (iOS|Android[ <system version>])', built from the platform and the app version only (never the user's own device name, never an advertising id). The server stores a valid value on the session (auth_sessions) and the signed-in-elsewhere notice names the phone from it: iOS -> iPhone, Android -> Android phone. Without it the server uses the User-Agent as before.",
+      "pattern": "^Movera(Rider|Driver)/(\\d+\\.\\d+\\.\\d+|dev) \\((iOS|Android)( \\d+(\\.\\d+){0,2})?\\)$",
+      "maxLength": 120,
+      "optional": true,
+      "invalid": "A value that does not match the pattern or is longer than 120 characters is ignored: not stored, never echoed, no error.",
+      "web": "The web builds never send it (the browser's User-Agent already names the device); it is not in the CORS allowed headers, like X-Movera-Device.",
+      "fixture": "fixtures/client_header.json"
+    },
+    "importantFrom": "important comes from the table when the notice is written. Exception (Fable 2026-12-05): support_reply rows written before the v0.18.202 deploy stay important false (the backfill never marks them); only support_reply notices written after it are important."
   }
 }

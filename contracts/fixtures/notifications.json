@@ -1,0 +1,125 @@
+{
+  "note": "v0.18.202 (contract.json#driverNoticeGroups): Notification payloads checked against openapi.yaml#/components/schemas/Notification by scripts/verify_v0_18_202.py. valid must pass, invalid must be refused.",
+  "valid": [
+    {
+      "id": "movera_message_important",
+      "payload": {
+        "notificationId": "ntf_1",
+        "audience": "driver",
+        "kind": "movera_message",
+        "title": "Meddelande från Movera",
+        "body": "Nya regler vid Arlanda från måndag.",
+        "at": "2026-12-04T09:00:00Z",
+        "read": false,
+        "deepLink": "movera-driver://support/tkt_9",
+        "group": "messages",
+        "important": true,
+        "data": {
+          "ticketId": "tkt_9"
+        }
+      }
+    },
+    {
+      "id": "old_payload_no_group",
+      "payload": {
+        "notificationId": "ntf_2",
+        "audience": "driver",
+        "kind": "route_change",
+        "title": "Rutten ändrades",
+        "body": "Resenären ändrade resmålet.",
+        "at": "2026-12-04T09:01:00Z",
+        "read": true,
+        "tripId": "trp_1"
+      }
+    },
+    {
+      "id": "signed_in_elsewhere_device",
+      "payload": {
+        "notificationId": "ntf_3",
+        "audience": "driver",
+        "kind": "signed_in_elsewhere",
+        "title": "Inloggning från en annan enhet",
+        "body": "Ditt konto loggades in på en annan enhet.",
+        "at": "2026-12-04T09:02:00Z",
+        "read": false,
+        "group": "account",
+        "important": true,
+        "data": {
+          "deviceName": "iPhone 15 Pro"
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "id": "unknown_group",
+      "payload": {
+        "notificationId": "ntf_4",
+        "audience": "driver",
+        "kind": "payout_sent",
+        "title": "Utbetalning skickad",
+        "body": "x",
+        "at": "2026-12-04T09:03:00Z",
+        "read": false,
+        "group": "bonus"
+      }
+    },
+    {
+      "id": "important_not_boolean",
+      "payload": {
+        "notificationId": "ntf_5",
+        "audience": "driver",
+        "kind": "payout_sent",
+        "title": "x",
+        "body": "x",
+        "at": "2026-12-04T09:03:00Z",
+        "read": false,
+        "group": "money",
+        "important": "yes"
+      }
+    },
+    {
+      "id": "device_name_not_string",
+      "payload": {
+        "notificationId": "ntf_6",
+        "audience": "driver",
+        "kind": "signed_in_elsewhere",
+        "title": "x",
+        "body": "x",
+        "at": "2026-12-04T09:03:00Z",
+        "read": false,
+        "group": "account",
+        "data": {
+          "deviceName": 5
+        }
+      }
+    },
+    {
+      "id": "movera_message_not_important",
+      "payload": {
+        "notificationId": "ntf_7",
+        "audience": "driver",
+        "kind": "movera_message",
+        "title": "x",
+        "body": "x",
+        "at": "2026-12-04T09:04:00Z",
+        "read": false,
+        "group": "messages",
+        "important": false
+      }
+    },
+    {
+      "id": "movera_message_no_important",
+      "payload": {
+        "notificationId": "ntf_8",
+        "audience": "driver",
+        "kind": "movera_message",
+        "title": "x",
+        "body": "x",
+        "at": "2026-12-04T09:04:00Z",
+        "read": false,
+        "group": "messages"
+      }
+    }
+  ]
+}

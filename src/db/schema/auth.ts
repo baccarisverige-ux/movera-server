@@ -94,6 +94,8 @@ export interface AuthSessionsTable {
   revoked_at: Timestamp | null;
   revoked_reason: string | null;
   user_agent: string | null;
+  /** v0.18.202 (migration 0158): the app's X-Movera-Client (valid values only). */
+  client: ColumnType<string | null, string | null | undefined, string | null>;
   ip: string | null;
   created_at: Timestamp;
   last_refresh_at: Timestamp | null;
@@ -144,6 +146,10 @@ export interface NotificationsTable {
   bell: ColumnType<boolean, boolean | undefined, boolean>;
   /** v0.18.6: not sent after this time (the offer's expiresAt); NULL = the dispatcher's usual age limit. */
   push_until: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** v0.18.202 (migration 0155): Notification.group from contracts/fixtures/notice_groups.json; NULL = no group. */
+  notice_group: ColumnType<"trips" | "money" | "account" | "messages" | null, "trips" | "money" | "account" | "messages" | null | undefined, "trips" | "money" | "account" | "messages" | null>;
+  /** v0.18.202: Notification.important. */
+  important: ColumnType<boolean, boolean | undefined, boolean>;
 }
 
 // Every SMS asked for; skipped while no provider is connected.

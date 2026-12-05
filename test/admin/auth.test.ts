@@ -43,8 +43,8 @@ async function newAdmin(role: "super" | "viewer" | "ops" = "super", email = `adm
 }
 
 describe("roles", () => {
-  it("super has all 34 contract permissions; viewer only reads", () => {
-    expect(ADMIN_PERMISSIONS).toHaveLength(34);
+  it("super has all 35 contract permissions (v0.18.202: + drivers.broadcast); viewer only reads", () => {
+    expect(ADMIN_PERMISSIONS).toHaveLength(35);
     expect(permissionsOf("super")).toEqual([...ADMIN_PERMISSIONS]);
     expect(permissionsOf("viewer")).toEqual(["overview.read", "trips.read", "riders.read", "drivers.read", "zones.read"]);
   });

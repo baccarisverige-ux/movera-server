@@ -1,10 +1,11 @@
+import { moveraClientOf } from "./deviceName.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { API_PREFIX } from "../http/prefix.js";
 import { runIdempotent } from "../http/idempotency.js";
 import { parseBody } from "../http/validate.js";
 import { authenticate, authenticateAdmin } from "./guard.js";
-import { unlockSignIn, refreshTokens, requestOtp, signInWithProvider, signOut, verifyOtp, type AuthDeps } from "./service.js";
+import { unlockSignIn, refreshSessionOf, refreshTokens, requestOtp, signInWithProvider, signOut, verifyOtp, type AuthDeps } from "./service.js";
 import { startEmailChange, startPhoneChange, verifyEmailChange, verifyPhoneChange } from "./accountChange.js";
 import { joinWaitlist, listTestAccounts, listWaitlist } from "./waitlist.js";
 import { DEVICE_ID, enrollBiometric, refreshWithBiometric, reportBiometricStatus, revokeOwnBiometric } from "./biometric.js";
@@ -47,6 +48,8 @@ export async function authRoutes(app: FastifyInstance, deps: AuthDeps): Promise<
   const client = (request: { ip: string; headers: Record<string, unknown> }) => ({
     ip: request.ip,
     userAgent: typeof request.headers["user-agent"] === "string" ? (request.headers["user-agent"] as string) : undefined,
+    // v0.18.202 step 4d: the app's X-Movera-Client when valid; anything else is ignored (never stored or echoed).
+    client: moveraClientOf(request.headers["x-movera-client"]),
     // Fable review 2026-12-02 (S1): the app's install id, so a sign-in keeps this phone's Face ID and ends the others'.
     biometricDeviceId: typeof request.headers["x-movera-device"] === "string" && DEVICE_ID.test(request.headers["x-movera-device"] as string) ? (request.headers["x-movera-device"] as string) : undefined,
   });
@@ -90,7 +93,14 @@ export async function authRoutes(app: FastifyInstance, deps: AuthDeps): Promise<
 
   app.post(`${API_PREFIX}/auth/refresh`, async (request) => {
     const body = parseBody(RefreshBody, request.body);
-    return refreshTokens(deps, body.refreshToken);
+    const tokens = await refreshTokens(deps, body.refreshToken);
+    // v0.18.202 step 4d: a valid X-Movera-Client on refresh is kept on the session (an app update shows at once).
+    const appClient = moveraClientOf(request.headers["x-movera-client"]);
+    if (appClient) {
+      const sessionId = await refreshSessionOf(deps.db, tokens.refreshToken);
+      if (sessionId) await deps.db.updateTable("auth_sessions").set({ client: appClient }).where("session_id", "=", sessionId).execute();
+    }
+    return tokens;
   });
 
   // v0.18.189 (contract.json#biometricSignIn; owner 2026-11-29 "SMS only the first time to sign in"): Face ID / Touch ID /

@@ -10,6 +10,9 @@ import { cursorOf, readCursor, zonesOf } from "./lists.js";
 import { firstPageTotal, totalAfterPage, withTotal } from "./listTotal.js";
 import { standardKey } from "../config/service.js";
 import { freezePayoutSummary, payoutSummaries, type PayoutSummary } from "./payoutSummary.js";
+import { notify } from "../notifications/service.js";
+import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications/noticeLanguage.js";
+import { moneyShown } from "../rules/money.js";
 
 /**
  * Payouts (contract v0.9.0 §16, contract.json#payouts, fixtures/payouts.json; owner decisions of 2026-10-27).
@@ -510,6 +513,8 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   // v0.18.95 BQ-M26 (payoutSummary.frozenWhenPaid): the numbers at this moment are the payout's numbers from now on.
   await freezePayoutSummary(trx, row);
   await audit(trx, { adminId: who.subjectId, action: "payout.paid", targetType: "payout", targetId: payoutId, zoneId: row.zone_id, detail: body.note ? { note: body.note } : {}, at: now });
+  // v0.18.202 step 4c (contract.json#driverNoticeGroups.payoutSent): the driver is told, in this transaction (push after commit).
+  await payoutSentNotice(trx, row, now);
   return (await payoutViews(trx, [await payoutForAdmin(trx, who, payoutId)], "admin"))[0]!;
 }
 
@@ -574,4 +579,23 @@ export async function approvePayoutRun(trx: Trx, who: Principal, body: { country
   await trx.updateTable("payouts").set({ status: "pending", approved_at: now, approved_by: who.subjectId }).where("payout_id", "in", mine.map((r) => r.payout_id)).execute();
   await audit(trx, { adminId: who.subjectId, action: "payout.run_approve", targetType: "payout_run", targetId: `${body.country}:${periodEnd.toISOString()}`, detail: { approved: mine.length, total, reason: body.reason.trim(), expectedCount: body.expectedCount, expectedTotal: body.expectedTotal }, at: now });
   return { country: body.country, periodEnd: periodEnd.toISOString(), approved: mine.length, total };
+}
+
+type Lang = "sv" | "fr" | "en";
+const PAYOUT_SENT = (contract as unknown as { driverNoticeGroups: { payoutSent: { kind: string; deepLink: string; texts: { title: Record<Lang, string>; body: Record<Lang, string> } } } }).driverNoticeGroups.payoutSent;
+
+/** v0.18.202 step 4c: one payout_sent notice for a payout to the driver (never one of 0 or less: he owes Movera). */
+async function payoutSentNotice(trx: Trx, row: { payout_id: string; driver_id: string; amount_minor: number | string; currency: string }, now: Date): Promise<void> {
+  const amount = { amountMinor: Number(row.amount_minor), currency: row.currency };
+  if (!(amount.amountMinor > 0)) return;
+  const driver = await trx.selectFrom("drivers").select("language").where("driver_id", "=", row.driver_id).executeTakeFirst();
+  if (!driver) return;
+  const lang: Lang = ownLanguage(driver.language) ?? pickNoticeLanguage(null, await personCountry(trx, "driver", row.driver_id));
+  const shown = moneyShown(amount);
+  const body = Object.fromEntries(Object.entries(PAYOUT_SENT.texts.body).map(([l, b]) => [l, b.replace("{amount}", shown)])) as Record<Lang, string>;
+  await notify(trx, {
+    audience: "driver", subjectId: row.driver_id, kind: PAYOUT_SENT.kind, title: PAYOUT_SENT.texts.title[lang], body: body[lang],
+    deepLink: PAYOUT_SENT.deepLink.replace("{payoutId}", row.payout_id),
+    data: { payoutId: row.payout_id, amount, texts: { title: PAYOUT_SENT.texts.title, body } },
+  }, now);
 }

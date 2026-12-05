@@ -189,6 +189,18 @@ describe("push dispatcher (database)", () => {
     expect(sender.sent).toHaveLength(2);
   });
 
+  it("v0.18.202: a driver push carries group and important (strings); a rider push carries neither", async () => {
+    await device("drv-g", "driver", "drv_g");
+    await device("rdr-g", "rider", "rdr_g");
+    await notify(database.db, { audience: "driver", subjectId: "drv_g", kind: "driver_trip_update", title: "t", body: "b" }, clock.now);
+    await notify(database.db, { audience: "rider", subjectId: "rdr_g", kind: "support_reply", title: "t", body: "b" }, clock.now);
+    await pusher.sweep();
+    const byToken = Object.fromEntries(sender.sent.map((m) => [m.token, m.data]));
+    expect(byToken["drv-g"]).toMatchObject({ kind: "driver_trip_update", group: "trips", important: "true" });
+    expect(byToken["rdr-g"]).not.toHaveProperty("group");
+    expect(byToken["rdr-g"]).not.toHaveProperty("important");
+  });
+
   it("never sends inside the command's transaction, and never a rolled-back notice", async () => {
     await device("tx-web", "driver", "drv_tx");
     let duringTransaction = -1;
