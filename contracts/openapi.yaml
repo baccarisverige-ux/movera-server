@@ -1,11 +1,11 @@
-# Movera API v0.18.204 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.205 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.204
+  version: 0.18.205
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.204 in this folder; this file must agree with them.
+    v0.18.205 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.204
+  version: 0.18.205
   source: contract.json
 paths:
   /auth/otp/request:
@@ -26342,6 +26342,32 @@ components:
           description: 'v0.18.194 (contract.json#routeEtaEverywhere): TripProjection.tripSeconds (same trip reads as leg):
             the booked trip time pickup to drop-off from the quote route (trips.duration_seconds). Waiting for driver arrive-by
             = the pickup ETA (at + etaSeconds) + tripSeconds; on trip arrive-by = at + etaSeconds. Never a local estimate.'
+        guestName:
+          type: string
+          minLength: 2
+          maxLength: 40
+          description: 'v0.18.205 (contract.json#guestBooking): the guest the account holder booked for; absent = a ride for
+            the account holder. Rider, driver (from accept) and admin views. Set at booking and never changed: kept through
+            route changes, upgrades, re-dispatch, admin reassign and a booked ride turning into a trip. No endpoint edits
+            it. Driver: the existing rider-name fields (TripProjection.rider.firstName, DriverReservation.riderFirstName)
+            are unchanged and stay the account holder''s first name: the person calls and chat reach; the chat header shows
+            it. When guestName is set, the driver''s trip cards show guestName big with a grey "Guest of <account holder first
+            name>" under it. Normalise to NFC; turn each typographic apostrophe (apostrophes) into a plain ''; trim spaces
+            and collapse repeated spaces to one; then 2-40 characters (code points), only letters of any script (Unicode L*),
+            combining marks (M*), spaces, hyphens and plain apostrophes, at least 2 letters. No digits, other symbols, emoji,
+            ''@'', URLs or line breaks. Cases: fixtures/guest_booking.json.'
+        searchMatch:
+          type: string
+          enum:
+          - trip_id
+          - phone
+          - holder_name
+          - guest_name
+          description: 'v0.18.205 (contract.json#guestBooking): admin GET /admin/trips with q only. GET /admin/trips?q= matches
+            the trip id, the rider''s phone (as before), and now also the account holder''s first name and guestName: partial,
+            case-insensitive and accent-insensitive (NFD, combining marks removed). With q, each row carries searchMatch:
+            trip_id | phone | holder_name | guest_name (the first that matched, in that order); without q, no searchMatch
+            key. No ride export includes rider names, so none includes guestName.'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
@@ -27933,6 +27959,17 @@ components:
         hideReason:
           type: string
           maxLength: 500
+        guestName:
+          type: string
+          minLength: 2
+          maxLength: 40
+          description: 'v0.18.205 (contract.json#guestBooking): Admin chat list (GET /admin/chats): riderFirstName stays the
+            account holder; AdminChatRow.guestRide true marks a guest ride (the name is not in the list). Admin ratings (GET
+            /admin/ratings): the rating stays with the account holder; AdminRating.guestName is the guest when the rated trip
+            was a guest ride. Normalise to NFC; turn each typographic apostrophe (apostrophes) into a plain ''; trim spaces
+            and collapse repeated spaces to one; then 2-40 characters (code points), only letters of any script (Unicode L*),
+            combining marks (M*), spaces, hyphens and plain apostrophes, at least 2 letters. No digits, other symbols, emoji,
+            ''@'', URLs or line breaks. Cases: fixtures/guest_booking.json.'
     RatingModerationCommand:
       type: object
       description: 'v0.9.0: why the rating is hidden or shown again (written in the audit).'
@@ -32468,6 +32505,14 @@ components:
                 own dispatch document, else its country standard''s, else false), as features.pin is served from the driver
                 document. The rider document''s own value is ignored on read. The app calls GET /rider/pickup-eta only while
                 it is true; a dispatch publish reaches the app at its next config read.'
+            guestBooking:
+              type: boolean
+              description: 'v0.18.205 (contract.json#guestBooking): RiderAppConfig.features.guestBooking = the zone''s DispatchDocument.guestBooking.on
+                (else configDefaults.guestBooking.on = true, owner 2026-12-05). The flag only decides whether the rider app
+                shows the Guest pill on Plan your ride. The server accepts a valid guestName whether the flag is on or off
+                and must never refuse one because of the flag. The guest name is third-party personal data. It appears only
+                on the trip and its receipt. Never in analytics, logs, crash reports, or notification text beyond where the
+                rider name already appears (pushes keep the account holder''s wording).'
           additionalProperties:
             type: boolean
         paymentMethods:
@@ -34133,6 +34178,22 @@ components:
                 gives source live, 15 to 120, default 45.'
               default: 45
           additionalProperties: false
+        guestBooking:
+          type: object
+          description: 'v0.18.205 (contract.json#guestBooking): Admin: the per-zone switch DispatchDocument.guestBooking.on
+            (default true) in the dispatch settings; trip list and detail show guestName. RiderAppConfig.features.guestBooking
+            = the zone''s DispatchDocument.guestBooking.on (else configDefaults.guestBooking.on = true, owner 2026-12-05).
+            The flag only decides whether the rider app shows the Guest pill on Plan your ride. The server accepts a valid
+            guestName whether the flag is on or off and must never refuse one because of the flag.'
+          required:
+          - 'on'
+          properties:
+            'on':
+              type: boolean
+              description: 'v0.18.205 (contract.json#guestBooking): true: the rider app shows the Guest pill on Plan your
+                ride.'
+              default: true
+          additionalProperties: false
       x-server-only: true
       x-ranges:
         radar.drivers:
@@ -35775,7 +35836,8 @@ components:
             v0.18.93 reasons: driver_away_from_pickup (409, the driver''s no-show while the waiting clock is stopped), invalid_auto_arrive_distance
             (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the
             driver''s stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back).
-            v0.18.109 reason: fleet_other_country (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
+            v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.109 reason: fleet_other_country
+            (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
             v0.18.174 (contract.json#priceChangeAsk): price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule
             with agreedQuoteId): 409 conflict: the fresh price is higher than the agreed one and the rider has not accepted
             it; ask with the fresh quote''s price, then send again with priceAccepted true.'
@@ -36550,6 +36612,26 @@ components:
             fresh quote (quoteId) with the agreed quote on minor units: fresh < agreed or equal → booked at the fresh total;
             fresh > agreed and priceAccepted is not true → 409 conflict reason price_changed_ask, nothing booked, the fresh
             quote stays unused; fresh > agreed with priceAccepted true → booked at the fresh total.'
+        guestName:
+          description: 'v0.18.205 (contract.json#guestBooking): Optional guestName on CreateTripRequest, the one body of POST
+            /trips for a ride now (kind now) and a booked ride (kind scheduled + scheduledAt). Absent or null = a ride for
+            the account holder. Normalise to NFC; turn each typographic apostrophe (apostrophes) into a plain ''; trim spaces
+            and collapse repeated spaces to one; then 2-40 characters (code points), only letters of any script (Unicode L*),
+            combining marks (M*), spaces, hyphens and plain apostrophes, at least 2 letters. No digits, other symbols, emoji,
+            ''@'', URLs or line breaks. Cases: fixtures/guest_booking.json. The server stores the validated, normalised value.
+            An invalid name is 400 invalid_request reason invalid_guest_name and is never silently changed into something
+            else; an empty string is invalid (send null or leave it out). guestName is not part of the price: QuoteRequest
+            and Quote do not take it and it does not affect a quote''s validity or quote_mismatch. Idempotency-Key: the same
+            key with the same name (after normalisation) is the same booking; the same key with a different name (or one with
+            and one without) is a changed body: 409 conflict, the existing rule. RiderAppConfig.features.guestBooking = the
+            zone''s DispatchDocument.guestBooking.on (else configDefaults.guestBooking.on = true, owner 2026-12-05). The flag
+            only decides whether the rider app shows the Guest pill on Plan your ride. The server accepts a valid guestName
+            whether the flag is on or off and must never refuse one because of the flag.'
+          oneOf:
+          - type: string
+            minLength: 2
+            maxLength: 40
+          - type: 'null'
       not:
         anyOf:
         - required:
@@ -41250,6 +41332,8 @@ components:
         firstName:
           type: string
           minLength: 1
+          description: 'v0.18.205 (contract.json#guestBooking): always the account holder: the person calls and chat reach,
+            also on a guest trip.'
         rating:
           type: number
           minimum: 0
@@ -42427,6 +42511,16 @@ components:
         distanceMeters:
           type: integer
           minimum: 0
+        guestName:
+          type: string
+          minLength: 2
+          maxLength: 40
+          description: 'v0.18.205 (contract.json#guestBooking): Receipt.guestName (GET /trips/{tripId}/receipt, the driver
+            and admin receipt reads, and the receipt e-mail) shows the guest name beside the account holder. Normalise to
+            NFC; turn each typographic apostrophe (apostrophes) into a plain ''; trim spaces and collapse repeated spaces
+            to one; then 2-40 characters (code points), only letters of any script (Unicode L*), combining marks (M*), spaces,
+            hyphens and plain apostrophes, at least 2 letters. No digits, other symbols, emoji, ''@'', URLs or line breaks.
+            Cases: fixtures/guest_booking.json.'
     ReceiptResendCommand:
       type: object
       required:
@@ -43181,7 +43275,8 @@ components:
         riderFirstName:
           type: string
           description: 'v0.18.32 (contract.json#bookedRideSeen.leaveNowName): scope=accepted only, the rider''s first name
-            for the leave-now popup.'
+            for the leave-now popup. v0.18.205 (contract.json#guestBooking): always the account holder: the person calls and
+            chat reach, also on a guest trip.'
         reservation:
           allOf:
           - $ref: '#/components/schemas/ReservationInfo'
@@ -43225,6 +43320,20 @@ components:
             the field: the pickup and drop-off pins only, never a line (no straight line, no drawn curve). Pickup and drop-off
             marks are black and white, the same on the map and beside the addresses (pickup: white disc, ink ring, ink dot;
             drop-off: ink rounded square, white inner square).'
+        guestName:
+          type: string
+          minLength: 2
+          maxLength: 40
+          description: 'v0.18.205 (contract.json#guestBooking): scope accepted only, beside riderFirstName. The Offer carries
+            no name before acceptance today (only riderRating / riderTrips), so the Offer gets no guestName either: no name
+            before acceptance. guestName appears from accept on, exactly where the rider''s first name does (TripProjection
+            in the driver view, DriverReservation scope accepted). DriverReservation.guestName follows riderFirstName exactly:
+            present only in GET /driver/reservations?scope=accepted (and only to the driver who holds the ride), never in
+            scope=open or any untaken list, never to a driver who was offered the ride and did not get it, and no longer to
+            a driver who was replaced. Cases: fixtures/guest_booking.json#driverReservation. Normalise to NFC; turn each typographic
+            apostrophe (apostrophes) into a plain ''; trim spaces and collapse repeated spaces to one; then 2-40 characters
+            (code points), only letters of any script (Unicode L*), combining marks (M*), spaces, hyphens and plain apostrophes,
+            at least 2 letters. No digits, other symbols, emoji, ''@'', URLs or line breaks. Cases: fixtures/guest_booking.json.'
     DriverReservationPage:
       type: object
       description: v0.18.17.
@@ -44641,6 +44750,12 @@ components:
           - rider
           - driver
           - support
+        guestRide:
+          type: boolean
+          description: 'v0.18.205 (contract.json#guestBooking): Admin chat list (GET /admin/chats): riderFirstName stays the
+            account holder; AdminChatRow.guestRide true marks a guest ride (the name is not in the list). Admin ratings (GET
+            /admin/ratings): the rating stays with the account holder; AdminRating.guestName is the guest when the rated trip
+            was a guest ride.'
     AdminChatPage:
       type: object
       description: 'v0.18.56 §78: GET /admin/chats?zoneId&zoneIds&country&cursor&limit (support.reply) → AdminChatPage { items:

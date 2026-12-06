@@ -35,6 +35,7 @@ import type { CallSettings } from "../calls/settings.js";
 import { assertAdminTripScope, type MessageWho } from "./messages.js";
 import { refuseOldApp, type AppClient } from "../config/appUpdate.js";
 import { checkPriceChange } from "../quotes/priceChangeAsk.js";
+import { normaliseGuestName } from "./guestName.js";
 
 /** Trip requests, reads and the rider's cancel (contract §3, §7). */
 
@@ -79,6 +80,12 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   // reason, not a schema error.
   const asked = (request as { paymentMethod?: unknown } | null)?.paymentMethod;
   if (typeof asked === "string" && !PAYMENT_METHODS.includes(asked)) throw badRequest("This payment method cannot be used. Choose another one.", "payment_method_not_available");
+  // v0.18.205 (contract.json#guestBooking): the guest name is checked and normalised first (its own reason; the message
+  // never repeats it), whatever the zone's guestBooking switch says; the schema then sees the normalised value.
+  const guestAsked = request !== null && typeof request === "object" && "guestName" in (request as Record<string, unknown>);
+  const guest = normaliseGuestName(guestAsked ? (request as Record<string, unknown>)["guestName"] : undefined);
+  if (!guest.ok) throw badRequest("The guest's name is not valid. Use 2-40 letters; spaces, hyphens and apostrophes are allowed.", "invalid_guest_name");
+  if (guestAsked) request = { ...(request as Record<string, unknown>), guestName: guest.value };
   const problem = schemaProblem("CreateTripRequest", request);
   if (problem !== null) throw badRequest(`The trip request is not valid: ${problem}.`, "invalid_body");
   const body = request as CreateTrip;
@@ -200,6 +207,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
         pin_required: bookingRules.pin.required,
         pickup_pin: bookingRules.pin.required ? newPin() : null,
         notes: body.notes ?? null,
+        guest_name: guest.value,
         created_at: now,
         updated_at: now,
       })

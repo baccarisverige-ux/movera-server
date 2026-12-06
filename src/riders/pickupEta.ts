@@ -119,3 +119,16 @@ export async function withLivePickupEtaFeature(ex: Executor, document: Record<st
   const features = typeof document["features"] === "object" && document["features"] !== null && !Array.isArray(document["features"]) ? (document["features"] as Record<string, unknown>) : {};
   return { ...document, features: { ...features, livePickupEta: on } };
 }
+
+/**
+ * v0.18.205 (contract.json#guestBooking.flag): features.guestBooking is the zone's DispatchDocument.guestBooking.on, else
+ * configDefaults.guestBooking.on (true, owner). It only shows the Guest pill; POST /trips takes a valid name either way.
+ */
+export async function withGuestBookingFeature(ex: Executor, document: Record<string, unknown>, zoneId: string): Promise<Record<string, unknown>> {
+  const fallback = (contract as unknown as { configDefaults: { guestBooking: { on: boolean } } }).configDefaults.guestBooking.on;
+  const live = await liveDocument<{ guestBooking?: { on?: unknown } }>(ex, "dispatch", zoneId);
+  const own = live?.document.guestBooking;
+  const on = typeof own?.on === "boolean" ? own.on : fallback;
+  const features = typeof document["features"] === "object" && document["features"] !== null && !Array.isArray(document["features"]) ? (document["features"] as Record<string, unknown>) : {};
+  return { ...document, features: { ...features, guestBooking: on } };
+}

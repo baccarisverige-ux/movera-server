@@ -19,7 +19,7 @@ export async function adminChats(ex: Executor, who: Principal, input: ZoneFilter
     .select(["m.trip_id", sql<number>`count(*)::int`.as("message_count"), sql<Date>`max(m.created_at)`.as("last_at"), sql<string>`max(m.sequence)`.as("last_seq")])
     .groupBy("m.trip_id").as("c");
   let q = ex.selectFrom("trips as t").innerJoin(last, "c.trip_id", "t.trip_id")
-    .select(["t.trip_id", "t.zone_id", "t.status", "t.rider_summary", "t.driver_summary", "c.message_count", "c.last_at", "c.last_seq"])
+    .select(["t.trip_id", "t.zone_id", "t.status", "t.rider_summary", "t.driver_summary", "t.guest_name", "c.message_count", "c.last_at", "c.last_seq"])
     .where("t.status", "in", [...DRIVER_ASSIGNED])
     .where("t.zone_id", "is not", null);
   if (!all) q = q.where("t.zone_id", "in", narrowed.zones);
@@ -42,6 +42,8 @@ export async function adminChats(ex: Executor, who: Principal, input: ZoneFilter
   return {
     items: page.map((r) => ({
       tripId: r.trip_id, zoneId: r.zone_id!, status: r.status, riderFirstName: first(r.rider_summary), driverFirstName: first(r.driver_summary),
+      // v0.18.205 (contract.json#guestBooking.adminChatsRatings): a guest ride is marked; the name is not in the list.
+      ...(r.guest_name ? { guestRide: true } : {}),
       messageCount: Number(r.message_count), lastMessageAt: new Date(r.last_at).toISOString(), lastFrom: fromOf.get(r.trip_id) ?? "support",
     })),
     nextCursor: rows.length > input.limit && end ? Buffer.from(`${new Date(end.last_at).toISOString()}|${end.trip_id}`).toString("base64url") : null,

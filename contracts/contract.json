@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.204",
+  "version": "0.18.205",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -4378,6 +4378,9 @@
       "pollAfterSeconds": 12,
       "staleAfterSeconds": 30,
       "freshFixSeconds": 45
+    },
+    "guestBooking": {
+      "on": true
     }
   },
   "realtime": {
@@ -4559,7 +4562,7 @@
       "internal",
       "upgrade_required"
     ],
-    "reason": "optional machine-readable detail under a code (snake_case), e.g. invalid_request + invalid_phone, invalid_otp_code, invalid_otp_session; never shown to users as is. v0.15.0: the sign-in reasons are listed in auth.signInErrors. v0.18.5 reasons: invalid_file_content, categories_required, note_required, expiry_too_far, driver_photo_unavailable, legal_country_unknown. v0.18.7 reasons: pickup_move_too_far, pickup_fixed_after_arrival, route_change_not_available. v0.18.8 reasons: pin_required, pin_wrong, pin_locked, pin_not_required, pin_not_now, pin_blocked, pin_trip_over, not_a_no_show. v0.18.24 reason: too_many_requests (429 rate_limited, contract.json#rateLimit). v0.18.30 reasons: invalid_ticket_category, invalid_ticket_body (contract.json#smallFixes.ticketReasons). v0.18.44 reason: dropoff_too_close (400 invalid_request, contract.json#sameAddress). v0.18.49 reason: sign_out_on_trip (409 conflict, contract.json#auth.signOutOnTrip). v0.18.56 reasons: message_too_long, unknown_quick_reply, translate_target_not_allowed (400 invalid_request), translation_off (403 forbidden), coming_soon (503 unavailable) (contract.json#chat, §78). v0.18.64 reason: auto_translate_off (403 forbidden, contract.json#chat.autoTranslate, §85). v0.18.76 reasons: email_needs_code (400 invalid_request), email_not_verified (409 invalid_transition) (contract.json#emailVerified). v0.18.82 reason: fare_is_driver_pay (400 invalid_request, admin adjust / complete sent the old fare field; contract.json#moneyBase.adminFare). v0.18.84 reasons (contract.json#debtModel): rider_debt_above_max (409 conflict, POST /trips pay in car), driver_owes_movera (409 conflict, admin assign of a cash trip to a driver at or over the owes-limit), owed_changed (409 conflict, paid-movera), paid_above_owed and owes_limit_needs_amount (400 invalid_request). v0.18.86 reason: commission_steps_invalid (400 invalid_request, PUT /admin/config/pricing and its publish; details [\"step:<index>\", \"problem:<code>\"], contract.json#commissionSteps.validation). v0.18.93 reasons: driver_away_from_pickup (409, the driver's no-show while the waiting clock is stopped), invalid_auto_arrive_distance (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the driver's stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back).",
+    "reason": "optional machine-readable detail under a code (snake_case), e.g. invalid_request + invalid_phone, invalid_otp_code, invalid_otp_session; never shown to users as is. v0.15.0: the sign-in reasons are listed in auth.signInErrors. v0.18.5 reasons: invalid_file_content, categories_required, note_required, expiry_too_far, driver_photo_unavailable, legal_country_unknown. v0.18.7 reasons: pickup_move_too_far, pickup_fixed_after_arrival, route_change_not_available. v0.18.8 reasons: pin_required, pin_wrong, pin_locked, pin_not_required, pin_not_now, pin_blocked, pin_trip_over, not_a_no_show. v0.18.24 reason: too_many_requests (429 rate_limited, contract.json#rateLimit). v0.18.30 reasons: invalid_ticket_category, invalid_ticket_body (contract.json#smallFixes.ticketReasons). v0.18.44 reason: dropoff_too_close (400 invalid_request, contract.json#sameAddress). v0.18.49 reason: sign_out_on_trip (409 conflict, contract.json#auth.signOutOnTrip). v0.18.56 reasons: message_too_long, unknown_quick_reply, translate_target_not_allowed (400 invalid_request), translation_off (403 forbidden), coming_soon (503 unavailable) (contract.json#chat, §78). v0.18.64 reason: auto_translate_off (403 forbidden, contract.json#chat.autoTranslate, §85). v0.18.76 reasons: email_needs_code (400 invalid_request), email_not_verified (409 invalid_transition) (contract.json#emailVerified). v0.18.82 reason: fare_is_driver_pay (400 invalid_request, admin adjust / complete sent the old fare field; contract.json#moneyBase.adminFare). v0.18.84 reasons (contract.json#debtModel): rider_debt_above_max (409 conflict, POST /trips pay in car), driver_owes_movera (409 conflict, admin assign of a cash trip to a driver at or over the owes-limit), owed_changed (409 conflict, paid-movera), paid_above_owed and owes_limit_needs_amount (400 invalid_request). v0.18.86 reason: commission_steps_invalid (400 invalid_request, PUT /admin/config/pricing and its publish; details [\"step:<index>\", \"problem:<code>\"], contract.json#commissionSteps.validation). v0.18.93 reasons: driver_away_from_pickup (409, the driver's no-show while the waiting clock is stopped), invalid_auto_arrive_distance (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the driver's stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back). v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking).",
     "upgradeRequired": "v0.18.154 (P16c minimum app version; owner 2026-11-21 20:30 \"Yes, build it now (Recommended)\", Rules plan/NUMBERS.md P16c; Rule 0; X-Api-Version stays 0.5; additive; no migration; follows v0.18.153): upgrade_required is HTTP 426, never retryable; reason app_update_required (contract.json#appUpdate.server)."
   },
   "headers": {
@@ -13757,5 +13760,47 @@
     "freshFix": "Step 1 review point 2 (Fable 2026-12-05): a reading built on a minutes-old position is not live. With freshFixSeconds 45, cacheSeconds 10 and pollAfterSeconds 12 a live reading is at most about 25 s old when shown (measuredAt is the computation time), inside the 30 s staleAfterSeconds default.",
     "riderConfig": "Step 1 review point 1 (Fable 2026-12-05): GET /rider/config always serves RiderAppConfig.features.livePickupEta = the zone's live DispatchDocument.livePickupEta.on (its own dispatch document, else its country standard's, else false), as features.pin is served from the driver document. The rider document's own value is ignored on read. The app calls GET /rider/pickup-eta only while it is true; a dispatch publish reaches the app at its next config read.",
     "outsideZone": "A pickup in no open zone: 403 forbidden, reason service_not_available (the same answer as POST /quotes). lat or lng missing or out of range: 400. Signed out: 401. A zone with no published pricing: 503 unavailable, reason pricing_not_published (as POST /quotes). The categories are the zone pricing document's enabled ones, in catalogue order (as POST /quotes)."
+  },
+  "guestBooking": {
+    "since": "0.18.205",
+    "note": "v0.18.205 (guest booking, \"book for someone else\"; Track B step 1; Rule 0; X-Api-Version stays `0.5`; additive, optional; server migration needed (trips.guest_name); openapi part 2190; follows v0.18.204): the rider types a guest's name inline on Plan your ride for that one booking; the rider app never remembers it. The booking, payment, rating and receipt stay with the account holder; the guest name is shown beside them.",
+    "field": "guestName",
+    "requests": "Optional guestName on CreateTripRequest, the one body of POST /trips for a ride now (kind now) and a booked ride (kind scheduled + scheduledAt). Absent or null = a ride for the account holder.",
+    "nameRules": {
+      "minLength": 2,
+      "maxLength": 40,
+      "minLetters": 2,
+      "form": "NFC",
+      "apostrophes": [
+        "’",
+        "‘",
+        "ʼ"
+      ],
+      "rule": "Normalise to NFC; turn each typographic apostrophe (apostrophes) into a plain '; trim spaces and collapse repeated spaces to one; then 2-40 characters (code points), only letters of any script (Unicode L*), combining marks (M*), spaces, hyphens and plain apostrophes, at least 2 letters. No digits, other symbols, emoji, '@', URLs or line breaks. Cases: fixtures/guest_booking.json."
+    },
+    "error": {
+      "status": 400,
+      "code": "invalid_request",
+      "reason": "invalid_guest_name"
+    },
+    "stored": "The server stores the validated, normalised value. An invalid name is 400 invalid_request reason invalid_guest_name and is never silently changed into something else; an empty string is invalid (send null or leave it out).",
+    "price": "guestName is not part of the price: QuoteRequest and Quote do not take it and it does not affect a quote's validity or quote_mismatch.",
+    "immutable": "Set at booking and never changed: kept through route changes, upgrades, re-dispatch, admin reassign and a booked ride turning into a trip. No endpoint edits it.",
+    "idempotency": "Idempotency-Key: the same key with the same name (after normalisation) is the same booking; the same key with a different name (or one with and one without) is a changed body: 409 conflict, the existing rule.",
+    "flag": "RiderAppConfig.features.guestBooking = the zone's DispatchDocument.guestBooking.on (else configDefaults.guestBooking.on = true, owner 2026-12-05). The flag only decides whether the rider app shows the Guest pill on Plan your ride. The server accepts a valid guestName whether the flag is on or off and must never refuse one because of the flag.",
+    "driver": "Driver: the existing rider-name fields (TripProjection.rider.firstName, DriverReservation.riderFirstName) are unchanged and stay the account holder's first name: the person calls and chat reach; the chat header shows it. When guestName is set, the driver's trip cards show guestName big with a grey \"Guest of <account holder first name>\" under it.",
+    "offer": "The Offer carries no name before acceptance today (only riderRating / riderTrips), so the Offer gets no guestName either: no name before acceptance. guestName appears from accept on, exactly where the rider's first name does (TripProjection in the driver view, DriverReservation scope accepted).",
+    "reservationGate": "DriverReservation.guestName follows riderFirstName exactly: present only in GET /driver/reservations?scope=accepted (and only to the driver who holds the ride), never in scope=open or any untaken list, never to a driver who was offered the ride and did not get it, and no longer to a driver who was replaced. Cases: fixtures/guest_booking.json#driverReservation.",
+    "calls": "Calls and chat go to the account holder as today; no call label, no extra line.",
+    "pin": "The pickup PIN is unchanged (no guest-specific handling).",
+    "history": "Trip history and detail show guestName: rider GET /rider/trips, /rider/trips/active, GET /trips/{tripId}; driver GET /driver/trips (DriverTripHistoryItem) and the driver view of the trip; admin GET /admin/trips and /admin/trips/{tripId}.",
+    "receipt": "Receipt.guestName (GET /trips/{tripId}/receipt, the driver and admin receipt reads, and the receipt e-mail) shows the guest name beside the account holder.",
+    "privacy": "The guest name is third-party personal data. It appears only on the trip and its receipt. Never in analytics, logs, crash reports, or notification text beyond where the rider name already appears (pushes keep the account holder's wording).",
+    "deletion": "Account erasure clears guest_name (sets it to null) on every trip of the erased rider. The account holder's own first name kept on past trips (TripProjection.rider, from rider_summary) is not cleared by erasure today and stays as before; only the riders row is emptied.",
+    "admin": "Admin: the per-zone switch DispatchDocument.guestBooking.on (default true) in the dispatch settings; trip list and detail show guestName.",
+    "search": "GET /admin/trips?q= matches the trip id, the rider's phone (as before), and now also the account holder's first name and guestName: partial, case-insensitive and accent-insensitive (NFD, combining marks removed). With q, each row carries searchMatch: trip_id | phone | holder_name | guest_name (the first that matched, in that order); without q, no searchMatch key. No ride export includes rider names, so none includes guestName.",
+    "adminChatsRatings": "Admin chat list (GET /admin/chats): riderFirstName stays the account holder; AdminChatRow.guestRide true marks a guest ride (the name is not in the list). Admin ratings (GET /admin/ratings): the rating stays with the account holder; AdminRating.guestName is the guest when the rated trip was a guest ride.",
+    "rider": "Rider app: a Guest pill on Plan your ride while features.guestBooking is true; the name field validates with nameRules before sending; trip cards, history and receipt show it.",
+    "server": "Server: validate and normalise (nameRules), store on the trip, return it in every read listed, keep it through every change, clear it with the account."
   }
 }

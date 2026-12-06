@@ -1,6 +1,6 @@
 import { debtsOfRiders } from "../riders/debt.js";
 import { isTestDriver } from "../drivers/readiness.js";
-import { sql } from "kysely";
+import { sql, type RawBuilder } from "kysely";
 import { adminCoversZone, type Principal } from "../auth/guard.js";
 import type { Executor, Trx } from "../db/db.js";
 import { driverView, driverViews, fixView, loadDriver } from "../drivers/service.js";
@@ -57,9 +57,16 @@ export async function listTrips(ex: Executor, who: Principal, input: TripQuery, 
     q = q.where((eb) => eb.or([eb("kind", "<>", "scheduled"), eb("scheduled_at", "<=", before)]));
   }
   if (input.q) {
-    // A trip id, or the rider's phone number.
+    // A trip id, or the rider's phone number; v0.18.205 (contract.json#guestBooking.search): also the account holder's
+    // first name and the guest's name, partial, any case, any accents.
     const text = input.q.trim();
-    q = q.where((eb) => eb.or([eb("trip_id", "=", text), eb("rider_id", "in", eb.selectFrom("riders").select("rider_id").where("phone", "like", `%${text.replace(/[%_\\]/g, "")}%`))]));
+    const like = `%${foldName(text).replace(/[%_\\]/g, "")}%`;
+    q = q.where((eb) => eb.or([
+      eb("trip_id", "=", text),
+      eb("rider_id", "in", eb.selectFrom("riders").select("rider_id").where("phone", "like", `%${text.replace(/[%_\\]/g, "")}%`)),
+      eb("rider_id", "in", eb.selectFrom("riders").select("rider_id").where(sql<boolean>`${foldSql(sql.ref("first_name"))} LIKE ${like}`)),
+      eb(sql<boolean>`${foldSql(sql.ref("guest_name"))} LIKE ${like}`, "=", true),
+    ]));
   }
   // L78-S (v0.18.78 adminListFilters.total): the first page counts the same query, next to the page read.
   const filtered = q;
@@ -78,10 +85,12 @@ export async function listTrips(ex: Executor, who: Principal, input: TripQuery, 
   const liveDrivers = [...new Set(page.filter((r) => r.driver_id && !TERMINAL.has(r.status as TripStatus)).map((r) => r.driver_id!))];
   const fixes = liveDrivers.length ? await ex.selectFrom("driver_locations").selectAll().where("driver_id", "in", liveDrivers).execute() : [];
   const fixOf = new Map(fixes.map((f) => [f.driver_id, f]));
+  const matchOf = input.q ? await searchMatcher(ex, input.q, page) : null;
   const items = page.map((r) => {
     const fix = r.driver_id && !TERMINAL.has(r.status as TripStatus) ? fixOf.get(r.driver_id) : undefined;
     const projection = withEta(r, fix, now, "admin");
-    return fix ? { ...projection, driverLocation: fixView(fix) } : projection;
+    const row = fix ? { ...projection, driverLocation: fixView(fix) } : projection;
+    return matchOf ? { ...row, searchMatch: matchOf(r) } : row;
   });
   return withTotal({ items, nextCursor: rows.length > input.limit && last ? cursorOf(last.created_at, last.trip_id) : null }, await totalAfterPage(counting));
 }
@@ -323,4 +332,26 @@ export async function moderateRider(trx: Trx, who: Principal, riderId: string, b
     detail: { from: row.moderation_level, to: body.level, reason: body.reason, ...(body.pauseDays !== undefined ? { pauseDays: body.pauseDays } : {}), until: columns.moderation_until?.toISOString() ?? null }, at: now,
   });
   return adminRiderView((await trx.selectFrom("riders").selectAll().where("rider_id", "=", riderId).executeTakeFirstOrThrow()), currency, undefined, (await riderWallets(trx, [riderId])).get(riderId), who);
+}
+
+/** v0.18.205 (contract.json#guestBooking.search): lower case, accents removed (NFD, combining marks dropped). */
+export const foldName = (text: string): string => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const MARKS = "[\u0300-\u036f]";
+const foldSql = (column: RawBuilder<unknown>) => sql<string>`lower(regexp_replace(normalize(coalesce(${column}, ''), NFD), ${MARKS}, '', 'g'))`;
+
+/** Which part of a row matched q, in the contract's order: trip_id, phone, holder_name, guest_name. */
+async function searchMatcher(ex: Executor, q: string, rows: Array<{ trip_id: string; rider_id: string; guest_name: string | null }>) {
+  const text = q.trim();
+  const folded = foldName(text);
+  const digits = text.replace(/[%_\\]/g, "");
+  const ids = [...new Set(rows.map((r) => r.rider_id))];
+  const riders = ids.length ? await ex.selectFrom("riders").select(["rider_id", "phone", "first_name"]).where("rider_id", "in", ids).execute() : [];
+  const byId = new Map(riders.map((r) => [r.rider_id, r]));
+  return (r: { trip_id: string; rider_id: string; guest_name: string | null }): "trip_id" | "phone" | "holder_name" | "guest_name" => {
+    if (r.trip_id === text) return "trip_id";
+    const who = byId.get(r.rider_id);
+    if (who && digits && who.phone.includes(digits)) return "phone";
+    if (who && foldName(who.first_name ?? "").includes(folded)) return "holder_name";
+    return "guest_name";
+  };
 }
