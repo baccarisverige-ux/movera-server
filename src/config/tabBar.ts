@@ -16,6 +16,7 @@ export function tabBarProblem(document: unknown): string | null {
   if (!isObject(document) || !("tabBar" in document)) return null;
   const value = document["tabBar"];
   if (!isObject(value)) return "tabBar must be an object { nativeIos }";
+  for (const key of Object.keys(value)) if (key !== "nativeIos") return `tabBar.${key} is not a field`;
   if ("nativeIos" in value && typeof value["nativeIos"] !== "boolean") return "tabBar.nativeIos must be true or false";
   return null;
 }

@@ -55,10 +55,12 @@ describe("native iOS tab bar switch (v0.18.207)", () => {
 
   it("PUT: a tabBar that is not { nativeIos: boolean } is 400 invalid_document", async () => {
     const admin = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
-    for (const tabBar of [true, "off", [], { nativeIos: "no" }, { nativeIos: 0 }, { nativeIos: null }]) {
+    for (const tabBar of [true, "off", [], { nativeIos: "no" }, { nativeIos: 0 }, { nativeIos: null }, { nativeIos: true, extra: 1 }, { native: false }]) {
       const res = await call(app, "PUT", "/admin/config/rider_app_config", admin, { expectedVersion: 3, zoneId: "Z001", document: { ...sample("rider_app_config"), zoneId: "Z001", tabBar } });
       expect(res.statusCode, JSON.stringify(tabBar)).toBe(400);
       expect(res.json()).toMatchObject({ code: "invalid_request", reason: "invalid_document" });
     }
+    const unknown = await call(app, "PUT", "/admin/config/rider_app_config", admin, { expectedVersion: 3, zoneId: "Z001", document: { ...sample("rider_app_config"), zoneId: "Z001", tabBar: { nativeIos: true, extra: 1 } } });
+    expect(unknown.json().message).toContain("tabBar.extra is not a field");
   });
 });
