@@ -35,7 +35,8 @@ async function saveRows(country: string, rows: CategoryRule[]) {
 async function publishRows(country: string, rows: CategoryRule[]) {
   const put = await saveRows(country, rows);
   if (put.statusCode !== 200) return put;
-  return call(app, "POST", "/admin/config/onboarding/publish", sup.headers, { expectedVersion: put.json().version, country });
+  const res = await call(app, "POST", "/admin/config/onboarding/publish", sup.headers, { expectedVersion: put.json().version, country });
+  return res;
 }
 /** A published document stored as is (an old one, written before v0.18.206), with no validation. */
 async function storeLive(country: string, rows: CategoryRule[]) {
@@ -45,6 +46,7 @@ async function storeLive(country: string, rows: CategoryRule[]) {
   await database.db.deleteFrom("config_drafts").where("doc", "=", "onboarding").where("zone_id", "=", `standard-${country}`).execute();
 }
 async function clearLive(country: string) {
+  await database.db.deleteFrom("config_history").where("doc", "=", "onboarding").where("zone_id", "=", `standard-${country}`).execute();
   await database.db.deleteFrom("config_live").where("doc", "=", "onboarding").where("zone_id", "=", `standard-${country}`).execute();
   await database.db.deleteFrom("config_drafts").where("doc", "=", "onboarding").where("zone_id", "=", `standard-${country}`).execute();
 }
@@ -68,10 +70,12 @@ const driverVersion = async (id: string) => (await database.db.selectFrom("drive
 const review = async (id: string, categoryIds: string[]) => call(app, "POST", `/admin/vehicles/${id}/review`, sup.headers, { expectedVersion: (await vehicle(id)).version, decision: "approved", categoryIds });
 const patch = async (id: string, body: Record<string, unknown>) => call(app, "PATCH", `/admin/vehicles/${id}`, sup.headers, { expectedVersion: (await vehicle(id)).version, ...body });
 const putDriver = async (id: string, categoryIds: string[]) => call(app, "PUT", `/admin/drivers/${id}/categories`, sup.headers, { expectedVersion: await driverVersion(id), categoryIds });
+/** The admin's Vehicle view (a PATCH that changes nothing answers it). */
+const viewOf = async (id: string) => (await patch(id, { color: "Grey" })).json() as { fitCategories: string[]; ruleProblems?: string[] };
 const rowsOf = (body: { document: { vehicles: { categories: CategoryRule[] } } }) => body.document.vehicles.categories;
 
-async function tripIn(zoneId: string, categoryId: string, status: string) {
-  const t = await insertTrip(database.db, await insertRider(database.db), { status });
+async function tripIn(zoneId: string, categoryId: string, status: string, kind: "live" | "scheduled" = "live") {
+  const t = await insertTrip(database.db, await insertRider(database.db), { status, kind });
   await database.db.updateTable("trips").set({ zone_id: zoneId, category_id: categoryId }).where("trip_id", "=", t).execute();
   return t;
 }
@@ -110,15 +114,14 @@ describe("the three paths: unknown_category vs category_off", () => {
     expect(ok.json()).toMatchObject({ status: "approved", categoryIds: ["economy", "airport_van"] });
     // fitCategories lists the custom category that fits, and not on the petrol car.
     expect(ok.json().fitCategories).toContain("airport_van");
-    const petrolView = (await call(app, "GET", `/admin/vehicles/${petrol.vehicleId}`, sup.headers)).json();
-    expect((petrolView.vehicle ?? petrolView).fitCategories).not.toContain("airport_van");
+    expect((await viewOf(petrol.vehicleId)).fitCategories).not.toContain("airport_van");
   });
 
   it("fitCategories never lists a custom category with no row (Off)", async () => {
     const { vehicleId } = await carWorld({ fuel: "electric", categoryIds: ["economy"], status: "approved" });
-    const view = (await call(app, "GET", `/admin/vehicles/${vehicleId}`, sup.headers)).json();
-    expect((view.vehicle ?? view).fitCategories).not.toContain("airport_van");
-    expect((view.vehicle ?? view).fitCategories).toContain("economy");
+    const view = await viewOf(vehicleId);
+    expect(view.fitCategories).not.toContain("airport_van");
+    expect(view.fitCategories).toContain("economy");
   });
 
   it("PATCH without categoryIds keeps a stored foo (200, still in ruleProblems); PATCH with ids holding foo is refused (400)", async () => {
@@ -213,7 +216,7 @@ describe("publish guards", () => {
   });
 
   it("category_in_use applies to built-in categories too (a reservation counts)", async () => {
-    await tripIn("Z001", "pet", "scheduled");
+    await tripIn("Z001", "pet", "accepted", "scheduled");
     const off = await publishRows("SE", SE_ROWS.map((r) => (r.category === "pet" ? { ...r, on: false } : r)));
     expect(off.statusCode).toBe(409);
     expect(off.json()).toMatchObject({ reason: "category_in_use", details: ["pet:1"] });
@@ -272,6 +275,7 @@ describe("read-only admin reads (settings.read)", () => {
     await storeLive("SE", SE_ROWS.filter((r) => r.category !== "pet"));
     await carWorld({ categoryIds: ["economy", "zzz_unknown"], status: "approved" });
     const pricing = await database.db.selectFrom("config_live").select(["zone_id", "document"]).where("doc", "=", "pricing").where("zone_id", "=", "Z001").executeTakeFirst();
+    expect(pricing).toBeDefined();
     if (pricing) {
       const doc = pricing.document as { categories: Record<string, Record<string, unknown>> };
       doc.categories["airport_van"] = { ...doc.categories["economy"], enabled: true, base: 0, perKm: 0, perMin: 0, minimum: 0 };
@@ -283,7 +287,7 @@ describe("read-only admin reads (settings.read)", () => {
     const se = res.json().countries.find((c: { country: string }) => c.country === "SE");
     expect(se.missingSeedRows).toEqual(["pet"]);
     expect(se.unknownIds).toContainEqual({ categoryId: "zzz_unknown", cars: 1, drivers: 1 });
-    if (pricing) expect(se.zonesOnWithoutPrice).toContainEqual({ zoneId: "Z001", categoryId: "airport_van" });
+    expect(se.zonesOnWithoutPrice).toContainEqual({ zoneId: "Z001", categoryId: "airport_van" });
     expect(typeof res.json().generatedAt).toBe("string");
     const after = await database.db.selectFrom("config_live").select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirstOrThrow();
     expect(after.n).toBe(before.n);

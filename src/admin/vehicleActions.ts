@@ -7,6 +7,7 @@ import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { parseBody } from "../http/validate.js";
 import { reviewDocument } from "../documents/service.js";
 import { carRuleProblems, categoryProblem, onboardingSettings, type Fuel } from "../drivers/onboardingSettings.js";
+import { givableIds, loadCatalog } from "../drivers/categoryRules.js";
 import { vehicleCountry, vehicleDocumentBlockers } from "../drivers/readiness.js";
 import { driverView, loadDriver, vehicleFullView, type DriverRow, type VehicleRow } from "../drivers/service.js";
 import { audit } from "./audit.js";
@@ -84,13 +85,24 @@ async function wholeCarProblems(ex: Executor, car: { fleet_id: string | null; dr
   return carRuleProblems({ year: car.year, seats: car.seats, fuel: car.fuel }, await onboardingSettings(ex, country), categoryIds);
 }
 
+/**
+ * v0.18.206 (categoryRulesAny.unknownCategory.paths.patch): with categoryIds sent, an id that is not a catalog category
+ * (or is archived) is "<id>:unknown_category"; without them, stored unknown ids are skipped in the check and kept.
+ */
+async function patchProblems(ex: Executor, car: { fleet_id: string | null; driver_id: string | null; year: number; seats: number; fuel: Fuel | null }, categoryIds: string[], sent: boolean): Promise<string[]> {
+  const known = givableIds(await loadCatalog(ex));
+  const unknown = categoryIds.filter((c) => !known.has(c));
+  const whole = (await wholeCarProblems(ex, car, categoryIds)).filter((p) => !unknown.some((c) => p === `${c}:unknown_category`));
+  return sent ? [...unknown.map((c) => `${c}:unknown_category`), ...whole] : whole;
+}
+
 /** PATCH /admin/vehicles/{vehicleId} (vehicles.edit). */
 export async function adminUpdateVehicle(trx: Trx, who: Principal, vehicleId: string, rawBody: unknown, now: Date) {
   const { car, zone } = await carInScope(trx, who, vehicleId, true);
   const body = parseBody(UpdateBody, rawBody);
   if (car.version !== body.expectedVersion) throw new ApiError("version_mismatch", "The car changed since you last saw it.", { projection: await vehicleFullView(trx, car) });
   const next = { year: body.year ?? car.year, seats: body.seats ?? car.seats, fuel: body.fuel ?? car.fuel, category_ids: body.categoryIds ?? car.category_ids };
-  const problems = await wholeCarProblems(trx, { ...car, ...next }, next.category_ids);
+  const problems = await patchProblems(trx, { ...car, ...next }, next.category_ids, body.categoryIds !== undefined);
   if (problems.length > 0) throw new ApiError("invalid_request", "The car does not fit every category.", { reason: "category_not_allowed", details: problems });
   const changes = {
     ...(body.make !== undefined ? { make: body.make.trim() } : {}),
@@ -182,7 +194,11 @@ export async function adminSetDriverCategories(trx: Trx, who: Principal, driverI
   const car = (await trx.selectFrom("vehicles").selectAll().where("vehicle_id", "=", row.vehicle_id).executeTakeFirstOrThrow()) as unknown as Car;
   const ids = [...new Set(body.categoryIds)];
   const notOnCar = ids.filter((c) => !car.category_ids.includes(c)).map((c) => `${c}:not_on_car`);
-  const problems = [...notOnCar, ...(await carProblems(trx, car, ids.filter((c) => car.category_ids.includes(c))))];
+  // v0.18.206 (categoryRulesAny.unknownCategory.paths.put): an id that is not a catalog category (or is archived).
+  const known = givableIds(await loadCatalog(trx));
+  const onCar = ids.filter((c) => car.category_ids.includes(c));
+  const unknown = onCar.filter((c) => !known.has(c)).map((c) => `${c}:unknown_category`);
+  const problems = [...notOnCar, ...unknown, ...(await carProblems(trx, car, onCar.filter((c) => known.has(c))))];
   if (problems.length > 0) throw new ApiError("invalid_request", "The driver's car does not fit every category.", { reason: "category_not_allowed", details: problems });
   await trx.updateTable("drivers").set({ category_ids: ids, version: row.version + 1, updated_at: now }).where("driver_id", "=", driverId).execute();
   await audit(trx, { adminId: who.subjectId, action: "driver.categories", targetType: "driver", targetId: driverId, zoneId: row.zone_ids[0] ?? null, detail: { from: row.category_ids, to: ids }, at: now });

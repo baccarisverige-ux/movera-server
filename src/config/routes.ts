@@ -22,6 +22,7 @@ import { API_PREFIX } from "../http/prefix.js";
 import { runIdempotent } from "../http/idempotency.js";
 import { parseBody } from "../http/validate.js";
 import { draftForPreview, previewRoutes } from "./preview.js";
+import { withAdminRules } from "./onboardingCategoryGuards.js";
 import { scopeKey } from "./scope.js";
 import { decideApproval, listApprovals } from "../admin/approvals.js";
 import { withShareTrip } from "./shareTrip.js";
@@ -215,7 +216,9 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     const who = await authenticateAdmin(request, guard, "settings.read");
     const { doc } = parseBody(DocParam, request.params);
     const zoneId = await scopeKey(deps.db, who, parseBody(ScopeQuery, request.query), doc);
-    return getDraft(deps.db, doc, zoneId);
+    const view = await getDraft(deps.db, doc, zoneId);
+    // v0.18.206 (categoryRulesAny.computeOnRead): one car rule row per catalog category, computed on read.
+    return doc === "onboarding" ? { ...view, document: await withAdminRules(deps.db, view.document) } : view;
   });
 
   app.put(`${API_PREFIX}/admin/config/:doc`, async (request) => {

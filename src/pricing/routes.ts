@@ -9,6 +9,7 @@ import { runIdempotent } from "../http/idempotency.js";
 import { parseBody } from "../http/validate.js";
 import { registerApprovalHandler, runOrRequest, type PendingApproval } from "../admin/approvals.js";
 import { audit } from "../admin/audit.js";
+import { checkRulesOff } from "../admin/categoryAudit.js";
 import { newId } from "../ids.js";
 import { contract } from "../contract/contract.js";
 import { CONFIG_DOCS, PUBLISH_ACTION, PUBLISH_PERMISSION, configHistory, getScope, getZone, liveDocument, rewriteLive, type Publication } from "../config/service.js";
@@ -342,6 +343,8 @@ export async function pricingRoutes(app: FastifyInstance, deps: PricingDeps): Pr
       if (row.archived_at) throw new ApiError("invalid_transition", "This car type is already deleted.", { reason: "category_archived" });
       const booked = await trx.selectFrom("trips").select((eb) => eb.fn.countAll<string>().as("n")).where("category_id", "=", categoryId).where("status", "not in", TERMINAL as string[]).executeTakeFirstOrThrow();
       if (Number(booked.n) > 0) throw new ApiError("invalid_transition", `${row.label} has ${booked.n} booked trip(s); delete it when they are done.`, { reason: "category_in_use" });
+      // v0.18.206 (categoryRulesAny.archive): only when its car rule is Off in every country.
+      await checkRulesOff(trx, categoryId, row.label);
       await trx.updateTable("categories").set({ archived_at: now(), archived_by: who.subjectId, archive_reason: body.reason, updated_at: now() }).where("category_id", "=", categoryId).execute();
       const zones = await switchOffEverywhere(trx, categoryId, who.subjectId, now());
       await audit(trx, { adminId: who.subjectId, action: "category.archive", targetType: "category", targetId: categoryId, detail: { reason: body.reason, switchedOffIn: zones }, at: now() });

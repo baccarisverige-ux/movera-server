@@ -1,3 +1,4 @@
+import { givableIds, loadCatalog } from "../drivers/categoryRules.js";
 import { driverPerformance } from "../drivers/performance.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -9,7 +10,7 @@ import { API_PREFIX } from "../http/prefix.js";
 import { runIdempotent } from "../http/idempotency.js";
 import { parseBody } from "../http/validate.js";
 import { adminDocumentFile, assertReason, checkDocument, driverInScope, reviewDocument } from "../documents/service.js";
-import { EXTRA_CATEGORIES, onboardingSettings } from "../drivers/onboardingSettings.js";
+import { EXTRA_CATEGORIES } from "../drivers/onboardingSettings.js";
 import { markSetOffline } from "../drivers/offlineReason.js";
 import type { DocumentKey } from "../documents/files.js";
 import { adminGetFleet, adminRemoveFleetDriver, listFleets, renewFleetCode, reviewFleet } from "../drivers/onboarding.js";
@@ -224,8 +225,10 @@ async function reviewVehicle(trx: Db extends never ? never : import("../db/db.js
   if (body.decision === "approved") {
     if (!categoryIds.some((c) => !EXTRA_CATEGORIES.includes(c))) throw new ApiError("invalid_request", "Give the car at least one ride category.", { reason: "categories_required" });
     const country = await vehicleCountry(trx, row);
-    // Checker finding 4: an id that is no category of the car's country (nor an extra) is refused, never stored.
-    const known = new Set([...(await onboardingSettings(trx, country)).vehicles.categories.map((r) => r.category), ...EXTRA_CATEGORIES]);
+    // Checker finding 4: an id that is no category (nor an extra) is refused, never stored. v0.18.206
+    // (categoryRulesAny.unknownCategory): known = the catalog ids that are not archived, and the extras; a known id whose
+    // rule is Off is category_off (rulesBrokenBy).
+    const known = givableIds(await loadCatalog(trx));
     const unknown = categoryIds.filter((c) => !known.has(c)).map((c) => `${c}:unknown_category`);
     const problems = [...unknown, ...(await rulesBrokenBy(trx, { ...row, category_ids: categoryIds.filter((c) => known.has(c)) }, country))];
     if (problems.length > 0) throw new ApiError("invalid_transition", "The car breaks the car rules of its country.", { reason: "vehicle_rules_not_met", details: problems });

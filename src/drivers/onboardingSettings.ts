@@ -1,6 +1,7 @@
 import type { Executor } from "../db/db.js";
 import { contract } from "../contract/contract.js";
 import { ONBOARDING, type DocumentScope } from "./onboardingRules.js";
+import { loadCatalog, withComputedRules } from "./categoryRules.js";
 
 /**
  * Contract v0.18.0 §27 (contract.json#driverOnboarding.settings, owner decisions of 2026-10-29, items 10 and 11 and
@@ -75,7 +76,6 @@ type SettingsContract = {
 
 export const SETTINGS = (contract as unknown as { driverOnboarding: { settings: SettingsContract } }).driverOnboarding.settings;
 export const PHOTO_TYPES: readonly string[] = SETTINGS.photoTypes;
-const CATEGORY_SEED: readonly string[] = (contract as unknown as { categories: { seed: string[] } }).categories.seed;
 
 const EMPTY = { driver: [], fleet: [], vehicle: [] };
 
@@ -85,11 +85,14 @@ export function defaultSettings(country: string): OnboardingSettings {
   return { version: 0, country, ...structuredClone(base) };
 }
 
-/** The live settings of a country: the published onboarding document, else the defaults. */
+/**
+ * The live settings of a country: the published onboarding document, else the defaults. v0.18.206
+ * (categoryRulesAny.computeOnRead): the car rules are one row per catalog category that is not archived.
+ */
 export async function onboardingSettings(ex: Executor, country: string | null | undefined): Promise<OnboardingSettings> {
   if (!country) return settingsFrom(country, undefined);
   const row = await ex.selectFrom("config_live").select("document").where("doc", "=", "onboarding").where("zone_id", "=", `standard-${country}`).executeTakeFirst();
-  return settingsFrom(country, row?.document as OnboardingSettings | undefined);
+  return withComputedRules(settingsFrom(country, row?.document as OnboardingSettings | undefined), await loadCatalog(ex));
 }
 
 /** onboardingSettings from the country's published document already read (undefined: none published). */
@@ -117,7 +120,8 @@ export async function onboardingSettingsOf(ex: Executor, countries: Array<string
   const rows = named.length ? await ex.selectFrom("config_live").select(["zone_id", "document"]).where("doc", "=", "onboarding").where("zone_id", "in", named.map((c) => `standard-${c}`)).execute() : [];
   const live = new Map(rows.map((r) => [r.zone_id, r.document as OnboardingSettings]));
   const out = new Map<string, OnboardingSettings>();
-  for (const c of wanted) out.set(c, settingsFrom(c, live.get(`standard-${c}`)));
+  const catalog = await loadCatalog(ex);
+  for (const c of wanted) out.set(c, c === "" ? settingsFrom(c, undefined) : withComputedRules(settingsFrom(c, live.get(`standard-${c}`)), catalog));
   return out;
 }
 
@@ -242,8 +246,9 @@ export function settingsProblems(document: unknown): string[] {
   if (warn.some((day, i) => i > 0 && day >= warn[i - 1]!)) problems.push("expiry.warnDays: largest first, each fewer days than the one before");
   const cats = d.vehicles.categories.map((r) => r.category);
   if (new Set(cats).size !== cats.length) problems.push("vehicles.categories: a category is listed twice");
+  // v0.18.206 (categoryRulesAny.ruleIds): the ids are checked against the catalog when saved and published
+  // (catalogRuleProblems, src/drivers/categoryRules.ts), no longer against the seed list.
   for (const rule of d.vehicles.categories) {
-    if (!CATEGORY_SEED.includes(rule.category)) problems.push(`vehicles.categories: unknown category ${rule.category}`);
     if (!within(rule.minYear, SETTINGS.limits.minYear)) problems.push(`vehicles.${rule.category}: the year must be 1990 to 2030`);
     if (!within(rule.minSeats, SETTINGS.limits.minSeats)) problems.push(`vehicles.${rule.category}: seats must be 1 to 9`);
     if (rule.on && rule.fuels.length === 0) problems.push(`vehicles.${rule.category}: allow at least one fuel`);
@@ -324,12 +329,14 @@ export function baseYear(settings: OnboardingSettings): number | null {
 }
 
 /**
- * Why a car does not fit a category (contract.json#driverOnboarding.vehicleRules.problems), or null. v0.18.3 (R2): a
- * category with no rule (child_seat) is still held to the country's base year.
+ * Why a car does not fit a category (contract.json#driverOnboarding.vehicleRules.problems), or null. v0.18.3 (R2): an
+ * extra with no rule (child_seat) is still held to the country's base year. v0.18.206 (categoryRulesAny.unknownCategory):
+ * with computed settings every catalog category that is not archived has a row, so any other id is unknown_category.
  */
 export function categoryProblem(car: CarFacts, settings: OnboardingSettings, category: string, now: Date = new Date()): string | null {
   const rule = settings.vehicles.categories.find((r) => r.category === category);
   if (rule === undefined) {
+    if (!EXTRA_CATEGORIES.includes(category)) return "unknown_category";
     const base = baseYear(settings);
     return (base !== null && car.year < base) || tooOldForAge(car, settings, now) ? "year_too_old" : null;
   }
