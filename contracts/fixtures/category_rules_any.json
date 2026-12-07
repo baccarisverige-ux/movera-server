@@ -678,17 +678,42 @@
   ],
   "zero": {
    "enabled": true,
-   "base": 0,
-   "perKm": 0,
-   "perMin": 0,
-   "minimum": 0
+   "base": {
+    "amountMinor": 0,
+    "currency": "SEK"
+   },
+   "perKm": {
+    "amountMinor": 0,
+    "currency": "SEK"
+   },
+   "perMin": {
+    "amountMinor": 0,
+    "currency": "SEK"
+   },
+   "minimum": {
+    "amountMinor": 0,
+    "currency": "SEK"
+   }
   },
   "notZero": {
    "enabled": true,
-   "base": 0,
-   "perKm": 0,
-   "perMin": 0,
-   "minimum": 5000
-  }
+   "base": {
+    "amountMinor": 0,
+    "currency": "SEK"
+   },
+   "perKm": {
+    "amountMinor": 0,
+    "currency": "SEK"
+   },
+   "perMin": {
+    "amountMinor": 0,
+    "currency": "SEK"
+   },
+   "minimum": {
+    "amountMinor": 5000,
+    "currency": "SEK"
+   }
+  },
+  "note": "CategoryPricing money fields are Money objects (fixtures/config/pricing_document.json); zero = amountMinor 0 in all four."
  }
 }

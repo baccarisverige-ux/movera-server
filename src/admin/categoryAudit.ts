@@ -6,7 +6,7 @@ import { ApiError } from "../http/errors.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
 import { CATEGORY_SEED, givableIds, loadCatalog, withComputedRules } from "../drivers/categoryRules.js";
-import { EXTRA_CATEGORIES, categoryProblem, onboardingSettings, publishedOnboarding, type CategoryRule, type Fuel, type OnboardingSettings } from "../drivers/onboardingSettings.js";
+import { EXTRA_CATEGORIES, categoryProblem, onboardingSettings, publishedOnboarding, type Fuel, type OnboardingSettings } from "../drivers/onboardingSettings.js";
 import { switchedOff, tripsInUse } from "../config/onboardingCategoryGuards.js";
 
 /**
@@ -22,7 +22,15 @@ export type CategoryAuditDeps = { db: Db; jwtSecret: string; clock?: () => Date 
 /** categoryRulesAny.audit: a category enabled in a zone's pricing with base, perKm, perMin and minimum all 0. */
 export function zeroPrice(c: Record<string, unknown> | undefined): boolean {
   if (!c || c["enabled"] !== true) return false;
-  return ["base", "perKm", "perMin", "minimum"].every((k) => Number(c[k] ?? 0) === 0);
+  return ["base", "perKm", "perMin", "minimum"].every((k) => amountMinor(c[k]) === 0);
+}
+
+/** A CategoryPricing money field (Money { amountMinor, currency }); a missing field or a plain 0 counts as 0. */
+function amountMinor(v: unknown): number {
+  if (v === undefined || v === null) return 0;
+  if (typeof v === "number") return v;
+  const minor = (v as { amountMinor?: unknown }).amountMinor;
+  return typeof minor === "number" ? minor : Number.NaN;
 }
 
 /** Approved cars of a country (the fleet's country, else the driver's) with the drivers who have them picked. */
@@ -104,12 +112,18 @@ export async function categoryAudit(ex: Executor, now: Date) {
 }
 
 /**
- * categoryRulesAny.archive: archive only when the category's rule is Off in every country. The stored rows of the
- * published documents count; a missing row (or no published document) counts as Off. 409 category_rules_on.
+ * categoryRulesAny.archive: archive only when the category's rule is Off in every country. The COMPUTED rows count
+ * (onboardingSettings): a built-in category of a country on the defaults is On; a custom category with no row is Off.
+ * Countries = those with zones or a published onboarding document. 409 category_rules_on, details "country:<CC>".
  */
 export async function checkRulesOff(ex: Executor, categoryId: string, label: string): Promise<void> {
   const published = await publishedOnboarding(ex);
-  const on = [...published.entries()].filter(([, doc]) => (doc?.vehicles?.categories ?? []).some((r: CategoryRule) => r.category === categoryId && r.on)).map(([country]) => country).sort();
+  const zones = await ex.selectFrom("zones").select("country").distinct().execute();
+  const countries = [...new Set([...zones.map((z) => z.country), ...published.keys()])].filter(Boolean).sort();
+  const on: string[] = [];
+  for (const country of countries) {
+    if ((await onboardingSettings(ex, country)).vehicles.categories.some((r) => r.category === categoryId && r.on)) on.push(country);
+  }
   if (on.length > 0) throw new ApiError("invalid_transition", `${label} is still On for cars in ${on.join(", ")}. Switch it Off in Onboarding settings first.`, { reason: "category_rules_on", details: on.map((c) => `country:${c}`) });
 }
 

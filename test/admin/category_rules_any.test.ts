@@ -215,6 +215,14 @@ describe("publish guards", () => {
     expect(off.json()).toMatchObject({ code: "invalid_transition", reason: "category_in_use", details: ["airport_van:2"] });
   });
 
+  it("category_in_use: a published document that simply omits a custom row that was On counts it as switched Off", async () => {
+    expect((await publishRows("SE", [...SE_ROWS, VAN_ON])).statusCode).toBe(200);
+    await tripIn("Z001", "airport_van", "accepted");
+    const omitted = await publishRows("SE", SE_ROWS);
+    expect(omitted.statusCode).toBe(409);
+    expect(omitted.json()).toMatchObject({ reason: "category_in_use", details: ["airport_van:1"] });
+  });
+
   it("category_in_use applies to built-in categories too (a reservation counts)", async () => {
     await tripIn("Z001", "pet", "accepted", "scheduled");
     const off = await publishRows("SE", SE_ROWS.map((r) => (r.category === "pet" ? { ...r, on: false } : r)));
@@ -238,6 +246,16 @@ describe("archive guard (category_rules_on)", () => {
     await addCategory("no_rule_cat", 4);
     const res = await call(app, "POST", "/admin/categories/no_rule_cat/archive", sup.headers, { reason: "test" });
     expect(res.statusCode, res.body).toBe(200);
+  });
+
+  it("archiving a built-in category while a country uses the defaults (On there) is refused", async () => {
+    await clearLive("SE");
+    await database.db.updateTable("trips").set({ status: "completed" }).where("category_id", "=", "pet").execute();
+    const res = await call(app, "POST", "/admin/categories/pet/archive", sup.headers, { reason: "test" });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: "invalid_transition", reason: "category_rules_on" });
+    expect(res.json().details).toContain("country:SE");
+    expect((await database.db.selectFrom("categories").select("archived_at").where("category_id", "=", "pet").executeTakeFirstOrThrow()).archived_at).toBeNull();
   });
 
   it("archive is refused while the rule is On in a country", async () => {
@@ -278,7 +296,10 @@ describe("read-only admin reads (settings.read)", () => {
     expect(pricing).toBeDefined();
     if (pricing) {
       const doc = pricing.document as { categories: Record<string, Record<string, unknown>> };
-      doc.categories["airport_van"] = { ...doc.categories["economy"], enabled: true, base: 0, perKm: 0, perMin: 0, minimum: 0 };
+      const economy = doc.categories["economy"] as Record<string, { amountMinor: number; currency: string }>;
+      const zero = (k: string) => ({ ...economy[k]!, amountMinor: 0 });
+      // Real CategoryPricing money fields are Money objects (fixtures/config/pricing_document.json).
+      doc.categories["airport_van"] = { ...economy, enabled: true, base: zero("base"), perKm: zero("perKm"), perMin: zero("perMin"), minimum: zero("minimum") };
       await database.db.updateTable("config_live").set({ document: JSON.stringify(doc) }).where("doc", "=", "pricing").where("zone_id", "=", "Z001").execute();
     }
     const before = await database.db.selectFrom("config_live").select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirstOrThrow();
@@ -288,6 +309,8 @@ describe("read-only admin reads (settings.read)", () => {
     expect(se.missingSeedRows).toEqual(["pet"]);
     expect(se.unknownIds).toContainEqual({ categoryId: "zzz_unknown", cars: 1, drivers: 1 });
     expect(se.zonesOnWithoutPrice).toContainEqual({ zoneId: "Z001", categoryId: "airport_van" });
+    // economy keeps its real (non-zero) Money prices: not reported.
+    expect(se.zonesOnWithoutPrice).not.toContainEqual({ zoneId: "Z001", categoryId: "economy" });
     expect(typeof res.json().generatedAt).toBe("string");
     const after = await database.db.selectFrom("config_live").select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirstOrThrow();
     expect(after.n).toBe(before.n);

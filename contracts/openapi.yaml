@@ -24549,8 +24549,9 @@ paths:
         the country''s published onboarding document; empty when the country uses defaults), unknownIds: [{ categoryId, cars,
         drivers }] (ids on cars or drivers of the country that are not in the catalog or are archived), zonesOnWithoutPrice:
         [{ zoneId, categoryId }] (zones whose live pricing has the category enabled with a zero price: CategoryPricing base,
-        perKm, perMin and minimum all 0) }] }. The owner opens it once after the server deploy and the numbers are recorded;
-        if it shows anything, the reviewer looks before any category is created.'
+        perKm, perMin and minimum all Money with amountMinor 0; a missing field or a plain 0 counts as 0) }] }. The owner
+        opens it once after the server deploy and the numbers are recorded; if it shows anything, the reviewer looks before
+        any category is created.'
       tags:
       - Admin · Config
       x-actor:
@@ -50083,8 +50084,9 @@ components:
         the country''s published onboarding document; empty when the country uses defaults), unknownIds: [{ categoryId, cars,
         drivers }] (ids on cars or drivers of the country that are not in the catalog or are archived), zonesOnWithoutPrice:
         [{ zoneId, categoryId }] (zones whose live pricing has the category enabled with a zero price: CategoryPricing base,
-        perKm, perMin and minimum all 0) }] }. The owner opens it once after the server deploy and the numbers are recorded;
-        if it shows anything, the reviewer looks before any category is created.'
+        perKm, perMin and minimum all Money with amountMinor 0; a missing field or a plain 0 counts as 0) }] }. The owner
+        opens it once after the server deploy and the numbers are recorded; if it shows anything, the reviewer looks before
+        any category is created.'
       required:
       - generatedAt
       - countries

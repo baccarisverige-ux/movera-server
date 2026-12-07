@@ -92,5 +92,16 @@ describe("categoryRulesAny.audit zero price (fixture)", () => {
     expect(zeroPrice(z.zero)).toBe(true);
     expect(zeroPrice(z.notZero)).toBe(false);
     expect(zeroPrice({ ...z.zero, enabled: false })).toBe(false);
+    // A missing field or a plain 0 counts as 0.
+    expect(zeroPrice({ enabled: true, base: 0, perKm: { amountMinor: 0, currency: "SEK" } })).toBe(true);
+  });
+
+  it("the real fixture pricing document: no category is a zero price; with every amountMinor 0 it is", async () => {
+    const { zeroPrice } = await import("../../src/admin/categoryAudit.js");
+    const doc = JSON.parse(readFileSync(`${CONTRACTS_DIR}/fixtures/config/pricing_document.json`, "utf8")) as { categories: Record<string, Record<string, unknown>> };
+    for (const c of Object.values(doc.categories)) expect(zeroPrice(c)).toBe(false);
+    const economy = doc.categories["economy"]!;
+    const zeroed = Object.fromEntries(Object.entries(economy).map(([k, v]) => [k, ["base", "perKm", "perMin", "minimum"].includes(k) ? { ...(v as object), amountMinor: 0 } : v]));
+    expect(zeroPrice({ ...zeroed, enabled: true })).toBe(true);
   });
 });

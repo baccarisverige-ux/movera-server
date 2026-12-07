@@ -47,6 +47,9 @@ export async function checkCategoryInUse(trx: Trx, country: string, document: un
   const row = await trx.selectFrom("config_live").select("document").where("doc", "=", "onboarding").where("zone_id", "=", `standard-${country}`).executeTakeFirst();
   const live = settingsFrom(country, row?.document as OnboardingSettings | undefined);
   const next = document as OnboardingSettings;
+  // keepArchived true on both sides: a stored row of an archived category that was On and is now Off (or left out)
+  // still counts as switched Off, so booked rides of a category archived meanwhile are not missed. A custom row the
+  // new document simply omits reads as Off (computed), so it counts as switched Off too.
   const off = switchedOff(computedRules(country, live.vehicles.categories, catalog, true), computedRules(country, next.vehicles?.categories ?? [], catalog, true));
   const counts = await tripsInUse(trx, country, off);
   const details = off.filter((c) => (counts.get(c) ?? 0) > 0).map((c) => `${c}:${counts.get(c)}`);
