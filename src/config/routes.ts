@@ -27,6 +27,7 @@ import { decideApproval, listApprovals } from "../admin/approvals.js";
 import { withShareTrip } from "./shareTrip.js";
 import { withPinFeature, zonePinOn } from "./pinFeature.js";
 import { withCrashReports } from "./crashReports.js";
+import { withTabBar } from "./tabBar.js";
 import { withDriverProfile, zoneDriverProfile } from "../drivers/publicProfile.js";
 import { withOneStream } from "./oneStream.js";
 import { withLiveLocation } from "../trips/liveLocation.js";
@@ -142,6 +143,8 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     if (doc === "rider_app_config") document = withSearchingSheet(document);
     // v0.18.200 (contract.json#busyCategory.server): the busy pill setting is always served complete.
     if (doc === "rider_app_config") document = withBusyLabel(document);
+    // v0.18.207 (contract.json#tabBarSwitch.server): the native iOS tab bar switch is always served (missing = on).
+    if (doc === "rider_app_config") document = withTabBar(document);
     // v0.18.155 (contract.json#driverProfile.setting): both apps get the zone's driverProfile { on, reviews } from its rider document.
     if (doc === "rider_app_config") document = withDriverProfile(document);
     if (doc === "driver_app_config") document = { ...document, driverProfile: await zoneDriverProfile(deps.db, zoneId) };

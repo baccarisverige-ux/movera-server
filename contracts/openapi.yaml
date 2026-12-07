@@ -1,11 +1,11 @@
-# Movera API v0.18.205 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.207 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.205
+  version: 0.18.207
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.205 in this folder; this file must agree with them.
+    v0.18.207 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.205
+  version: 0.18.207
   source: contract.json
 paths:
   /auth/otp/request:
@@ -32786,6 +32786,27 @@ components:
           $ref: '#/components/schemas/SearchingSheetSettings'
         busyLabel:
           $ref: '#/components/schemas/BusyLabelSettings'
+        tabBar:
+          type: object
+          description: 'v0.18.207 (contract.json#tabBarSwitch): Per zone in the zone''s rider document (rider_app_config;
+            the zone''s own document, else its country standard), saved and published like the other switches (settings.edit
+            / settings.publish): tabBar { nativeIos (boolean) }. Default configDefaults.tabBarNativeIosOn (true). A missing
+            tabBar or a missing nativeIos = true. A tabBar that is not an object, or a nativeIos that is not true / false,
+            is 400 invalid_request, reason invalid_document. PUT / publish of rider_app_config checks tabBar (400 invalid_request
+            reason invalid_document with the field). GET /rider/config ALWAYS serves tabBar { nativeIos } (the zone''s value,
+            else the country standard''s, else configDefaults.tabBarNativeIosOn). No migration (the rider document is stored
+            as one JSON document). Rider app (later step, not in v0.18.207''s server/admin build): one function decides at
+            each cold start: the native bar only if the phone runs iOS 26 or later AND the last known tabBar.nativeIos is
+            not false AND the native view was created in time; anything else = the app''s own Flutter bar. The app keeps the
+            last value it read from GET /rider/config on the phone and applies it at the NEXT cold start; it never swaps the
+            bar mid-session. A first install (never read) = the default (on). iOS before 26, Android and web always use the
+            Flutter bar.'
+          properties:
+            nativeIos:
+              type: boolean
+              description: Native iOS tab bar (iOS 26 and later). Off = the app's own bar at the next cold start.
+              default: true
+          additionalProperties: false
     DriverAppConfig:
       type: object
       description: Per-zone driver document built by Admin exporters. Unknown keys are ignored; missing keys fall back to
