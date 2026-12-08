@@ -63,4 +63,25 @@ describe("native iOS tab bar switch (v0.18.207)", () => {
     const unknown = await call(app, "PUT", "/admin/config/rider_app_config", admin, { expectedVersion: 3, zoneId: "Z001", document: { ...sample("rider_app_config"), zoneId: "Z001", tabBar: { nativeIos: true, extra: 1 } } });
     expect(unknown.json().message).toContain("tabBar.extra is not a field");
   });
+
+  it("the newest published country standard rider document is read with history?country= (all-zones unpublished check)", async () => {
+    const admin = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
+    const base = { ...sample("rider_app_config"), zoneId: "standard-SE" };
+    const draft = await call(app, "GET", "/admin/config/rider_app_config?country=SE", admin);
+    const expectedVersion = draft.statusCode === 200 ? draft.json().version : 1;
+    const put = await call(app, "PUT", "/admin/config/rider_app_config", admin, { expectedVersion, country: "SE", document: { ...base, tabBar: { nativeIos: false } } });
+    expect(put.statusCode, put.body).toBe(200);
+    const pub = await call(app, "POST", "/admin/config/rider_app_config/publish", admin, { country: "SE", expectedVersion: put.json().version, note: "All zones: off" });
+    expect(pub.statusCode, pub.body).toBe(200);
+    const history = await call(app, "GET", "/admin/config/rider_app_config/history?country=SE&limit=1", admin);
+    expect(history.statusCode, history.body).toBe(200);
+    const item = history.json().items[0];
+    expect(item.document.tabBar).toEqual({ nativeIos: false });
+    expect(item.note).toBe("All zones: off");
+    // A later unpublished draft is not in history: the admin compares the draft with this to find other changes.
+    const later = await call(app, "PUT", "/admin/config/rider_app_config", admin, { expectedVersion: put.json().version + 1, country: "SE", document: { ...base, tabBar: { nativeIos: false }, busyLabel: { on: false } } });
+    expect(later.statusCode, later.body).toBe(200);
+    const again = (await call(app, "GET", "/admin/config/rider_app_config/history?country=SE&limit=1", admin)).json().items[0];
+    expect(again.document.busyLabel?.on).not.toBe(false);
+  });
 });
