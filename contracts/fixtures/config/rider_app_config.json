@@ -440,5 +440,8 @@
       "fr": "Occupé",
       "en": "Busy"
     }
+  },
+  "tabBar": {
+    "nativeIos": true
   }
 }

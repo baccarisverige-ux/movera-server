@@ -2,6 +2,7 @@ import { followFloor } from "../riders/debtFloor.js";
 import { checkCountryCashOffers } from "../drivers/owes.js";
 import { pickupSpotsProblem } from "./pickupSpots.js";
 import { crashReportsProblem } from "./crashReports.js";
+import { tabBarProblem } from "./tabBar.js";
 import { oneStreamProblem } from "./oneStream.js";
 import { liveLocationProblem } from "../trips/liveLocation.js";
 import { searchingSheetProblem } from "./searchingSheet.js";
@@ -180,6 +181,11 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "rider_app_config" || doc === "driver_app_config") {
     const crashes = crashReportsProblem(document);
     if (crashes !== null) throw badRequest(`The ${doc} document is not valid: ${crashes}.`, "invalid_document");
+  }
+  // v0.18.207 (contract.json#tabBarSwitch.setting): tabBar.nativeIos is true or false in the rider document.
+  if (doc === "rider_app_config") {
+    const tabBar = tabBarProblem(document);
+    if (tabBar !== null) throw badRequest(`The ${doc} document is not valid: ${tabBar}.`, "invalid_document");
   }
   // v0.18.204 (contract.json#livePickupEta.setting): the live pickup ETA setting, ranges and stale > poll.
   if (doc === "dispatch") {

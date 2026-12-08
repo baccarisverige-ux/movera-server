@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.205",
+  "version": "0.18.207",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -4381,7 +4381,8 @@
     },
     "guestBooking": {
       "on": true
-    }
+    },
+    "tabBarNativeIosOn": true
   },
   "realtime": {
     "envelope": [
@@ -13802,5 +13803,16 @@
     "adminChatsRatings": "Admin chat list (GET /admin/chats): riderFirstName stays the account holder; AdminChatRow.guestRide true marks a guest ride (the name is not in the list). Admin ratings (GET /admin/ratings): the rating stays with the account holder; AdminRating.guestName is the guest when the rated trip was a guest ride.",
     "rider": "Rider app: a Guest pill on Plan your ride while features.guestBooking is true; the name field validates with nameRules before sending; trip cards, history and receipt show it.",
     "server": "Server: validate and normalise (nameRules), store on the trip, return it in every read listed, keep it through every change, clear it with the account."
+  },
+  "tabBarSwitch": {
+    "since": "0.18.207",
+    "note": "APPLEBAR off-switch (owner 2026-12-07 \"Add switch\" after the #768 Apple glass bar mockup; Rules plan/APPLEBAR-FABLE-START-2026-12-07.md, plan/RULE0-LEDGER.md APPLEBAR-OFF-SWITCH; Rule 0; X-Api-Version stays 0.5; additive, optional; no migration; no new endpoint; follows v0.18.205; 0.18.206 stays reserved for CATEGORY-RULES-ANY (contracts PR #241, unmerged)). A remote off-switch for the rider app's native iOS tab bar (Apple's UITabBar with the iOS 26 glass look): off = every rider gets the app's own (classic Flutter) bar at the next cold start, so the old bar comes back in minutes without a new build. Same pattern as crashReports (v0.18.158).",
+    "configPath": "RiderAppConfig.tabBar",
+    "setting": "Per zone in the zone's rider document (rider_app_config; the zone's own document, else its country standard), saved and published like the other switches (settings.edit / settings.publish): tabBar { nativeIos (boolean) }. Default configDefaults.tabBarNativeIosOn (true). A missing tabBar or a missing nativeIos = true. A tabBar that is not an object, or a nativeIos that is not true / false, is 400 invalid_request, reason invalid_document.",
+    "server": "PUT / publish of rider_app_config checks tabBar (400 invalid_request reason invalid_document with the field). GET /rider/config ALWAYS serves tabBar { nativeIos } (the zone's value, else the country standard's, else configDefaults.tabBarNativeIosOn). No migration (the rider document is stored as one JSON document).",
+    "admin": "Admin: Dispatch › Safety per zone (and the country standard), next to the 'Crash reports' switch: one on/off switch 'Native iOS tab bar (iOS 26)' (default on), help text 'Off = all riders get the classic bar at their next app start.' Saved with the rider document save / publish (a reason is required, the audit line keeps it). It is edited in the Dispatch page's scope like every Dispatch › Safety switch: a zone, or the country standard; a zone with its own rider document follows its own value, not the country standard's (the whole document falls back, as for crashReports).",
+    "rider": "Rider app (later step, not in v0.18.207's server/admin build): one function decides at each cold start: the native bar only if the phone runs iOS 26 or later AND the last known tabBar.nativeIos is not false AND the native view was created in time; anything else = the app's own Flutter bar. The app keeps the last value it read from GET /rider/config on the phone and applies it at the NEXT cold start; it never swaps the bar mid-session. A first install (never read) = the default (on). iOS before 26, Android and web always use the Flutter bar.",
+    "driver": "Driver app: not affected (contract copy sync only).",
+    "allZones": "Owner 2026-12-07 \"On all zone\": admin 'Turn off in all zones' / 'Turn on in all zones' (confirm, required reason = the publish note of each version). One save + publish of rider_app_config per country standard and per zone with its own rider document; a zone following its standard gets the value through it. A scope whose draft has other unpublished changes than tabBar is skipped and named; a scope with nothing published yet (history empty) is skipped and named too: never published, publish it first. The newest PUBLISHED rider document of a scope is read with GET /admin/config/rider_app_config/history?limit=1 and zoneId=<zone> for a zone or country=<CC> for a country standard (read-only, settings.read; no new endpoint). After the action the Dispatch page offers a Reload button (it does not reload by itself, so the result list stays readable); a later normal publish writes only the changed keys, so it never sends an older tabBar."
   }
 }
