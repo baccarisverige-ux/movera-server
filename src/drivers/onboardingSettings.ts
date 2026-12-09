@@ -1,6 +1,7 @@
 import type { Executor } from "../db/db.js";
 import { contract } from "../contract/contract.js";
 import { ONBOARDING, type DocumentScope } from "./onboardingRules.js";
+import { loadCatalog, withComputedRules } from "./categoryRules.js";
 
 /**
  * Contract v0.18.0 §27 (contract.json#driverOnboarding.settings, owner decisions of 2026-10-29, items 10 and 11 and
@@ -10,7 +11,11 @@ import { ONBOARDING, type DocumentScope } from "./onboardingRules.js";
  */
 
 export type Fuel = "petrol" | "diesel" | "hybrid" | "electric";
-export type CategoryRule = { category: string; on: boolean; minYear: number; minSeats: number; fuels: Fuel[] };
+export type CategoryRule = {
+  category: string; on: boolean; minYear: number; minSeats: number; fuels: Fuel[];
+  /** v0.18.206 (categoryRulesAny.moreRules): optional; missing = no limit; used only while vehicles.moreRulesOn is true. */
+  maxAgeYears?: number; minDoors?: number; bodyTypes?: string[]; requiredFeatures?: string[];
+};
 export type LocalText = { sv: string; fr: string; en: string };
 /** v0.18.0 (owner item 14): a document type the admin made for one country. */
 export type CustomType = { id?: string; draftKey?: string; owner: "driver" | "fleet" | "vehicle"; kind: "file" | "admin_check"; expires: boolean; name: LocalText; help: LocalText };
@@ -29,6 +34,8 @@ export type OnboardingSettings = {
     maxAgeYears?: number;
     /** v0.18.164: hybrid and electric cars are exempt from maxAgeYears; missing = false. */
     hybridElectricExempt?: boolean;
+    /** v0.18.206 (categoryRulesAny.moreRules.switch): the four extra row fields are checked only while true; missing = false (ships OFF). */
+    moreRulesOn?: boolean;
   };
   customTypes?: CustomType[];
   texts?: Record<string, { name?: LocalText; help?: LocalText }>;
@@ -70,12 +77,11 @@ type SettingsContract = {
   stepIds: string[];
   fuels: Fuel[];
   photoTypes: string[];
-  limits: Record<"stepDays" | "remindEveryDays" | "stuckAfterDays" | "warnDays" | "vehicleWarnDays" | "minYear" | "minSeats" | "validMonths" | "maxAgeYears", [number, number]>;
+  limits: Record<"stepDays" | "remindEveryDays" | "stuckAfterDays" | "warnDays" | "vehicleWarnDays" | "minYear" | "minSeats" | "validMonths" | "maxAgeYears" | "minDoors", [number, number]>;
 };
 
 export const SETTINGS = (contract as unknown as { driverOnboarding: { settings: SettingsContract } }).driverOnboarding.settings;
 export const PHOTO_TYPES: readonly string[] = SETTINGS.photoTypes;
-const CATEGORY_SEED: readonly string[] = (contract as unknown as { categories: { seed: string[] } }).categories.seed;
 
 const EMPTY = { driver: [], fleet: [], vehicle: [] };
 
@@ -85,11 +91,14 @@ export function defaultSettings(country: string): OnboardingSettings {
   return { version: 0, country, ...structuredClone(base) };
 }
 
-/** The live settings of a country: the published onboarding document, else the defaults. */
+/**
+ * The live settings of a country: the published onboarding document, else the defaults. v0.18.206
+ * (categoryRulesAny.computeOnRead): the car rules are one row per catalog category that is not archived.
+ */
 export async function onboardingSettings(ex: Executor, country: string | null | undefined): Promise<OnboardingSettings> {
   if (!country) return settingsFrom(country, undefined);
   const row = await ex.selectFrom("config_live").select("document").where("doc", "=", "onboarding").where("zone_id", "=", `standard-${country}`).executeTakeFirst();
-  return settingsFrom(country, row?.document as OnboardingSettings | undefined);
+  return withComputedRules(settingsFrom(country, row?.document as OnboardingSettings | undefined), await loadCatalog(ex));
 }
 
 /** onboardingSettings from the country's published document already read (undefined: none published). */
@@ -117,7 +126,8 @@ export async function onboardingSettingsOf(ex: Executor, countries: Array<string
   const rows = named.length ? await ex.selectFrom("config_live").select(["zone_id", "document"]).where("doc", "=", "onboarding").where("zone_id", "in", named.map((c) => `standard-${c}`)).execute() : [];
   const live = new Map(rows.map((r) => [r.zone_id, r.document as OnboardingSettings]));
   const out = new Map<string, OnboardingSettings>();
-  for (const c of wanted) out.set(c, settingsFrom(c, live.get(`standard-${c}`)));
+  const catalog = await loadCatalog(ex);
+  for (const c of wanted) out.set(c, c === "" ? settingsFrom(c, undefined) : withComputedRules(settingsFrom(c, live.get(`standard-${c}`)), catalog));
   return out;
 }
 
@@ -242,12 +252,15 @@ export function settingsProblems(document: unknown): string[] {
   if (warn.some((day, i) => i > 0 && day >= warn[i - 1]!)) problems.push("expiry.warnDays: largest first, each fewer days than the one before");
   const cats = d.vehicles.categories.map((r) => r.category);
   if (new Set(cats).size !== cats.length) problems.push("vehicles.categories: a category is listed twice");
+  // v0.18.206 (categoryRulesAny.ruleIds): the ids are checked against the catalog when saved and published
+  // (catalogRuleProblems, src/drivers/categoryRules.ts), no longer against the seed list.
   for (const rule of d.vehicles.categories) {
-    if (!CATEGORY_SEED.includes(rule.category)) problems.push(`vehicles.categories: unknown category ${rule.category}`);
     if (!within(rule.minYear, SETTINGS.limits.minYear)) problems.push(`vehicles.${rule.category}: the year must be 1990 to 2030`);
     if (!within(rule.minSeats, SETTINGS.limits.minSeats)) problems.push(`vehicles.${rule.category}: seats must be 1 to 9`);
     if (rule.on && rule.fuels.length === 0) problems.push(`vehicles.${rule.category}: allow at least one fuel`);
+    problems.push(...moreRuleProblems(rule));
   }
+  if (d.vehicles.moreRulesOn !== undefined && typeof d.vehicles.moreRulesOn !== "boolean") problems.push("vehicles.moreRulesOn: true or false");
   if (!within(d.vehicles.warnDays, SETTINGS.limits.vehicleWarnDays)) problems.push("vehicles.warnDays: 1 to 120");
   if (d.vehicles.maxAgeYears !== undefined && !within(d.vehicles.maxAgeYears, SETTINGS.limits.maxAgeYears)) problems.push("vehicles.maxAgeYears: 1 to 30 years");
   if (d.vehicles.hybridElectricExempt !== undefined && typeof d.vehicles.hybridElectricExempt !== "boolean") problems.push("vehicles.hybridElectricExempt: true or false");
@@ -283,7 +296,54 @@ export function settingsProblems(document: unknown): string[] {
 
 /* ---------------------------------------------------------------- car rules (item 11) */
 
-export type CarFacts = { year: number; seats: number; fuel: Fuel | null };
+export type CarFacts = {
+  year: number; seats: number; fuel: Fuel | null;
+  /** v0.18.206 (categoryRulesAny.moreRules.vehicle): optional; null / missing = not given. petsOptIn = the car's driver. */
+  doors?: number | null; bodyType?: string | null; features?: readonly string[] | null; petsOptIn?: boolean;
+};
+
+/* ---------------------------------------------------------------- v0.18.206 more rules (categoryRulesAny.moreRules) */
+
+type MoreRulesContract = { bodyTypes: string[]; features: string[] };
+export const MORE_RULES = (contract as unknown as { categoryRulesAny: { moreRules: MoreRulesContract } }).categoryRulesAny.moreRules;
+/** The car features (pets_opt_in is the driver's preference, not a car feature). */
+export const CAR_FEATURES: readonly string[] = MORE_RULES.features.filter((f) => f !== "pets_opt_in");
+
+const listOf = (v: unknown, allowed: readonly string[]): boolean => Array.isArray(v) && v.every((x) => typeof x === "string" && allowed.includes(x)) && new Set(v).size === v.length;
+
+/** Problems of the four optional row fields in a document the admin saves or publishes. */
+function moreRuleProblems(rule: CategoryRule): string[] {
+  const out: string[] = [];
+  const c = rule.category;
+  if (rule.maxAgeYears !== undefined && !within(rule.maxAgeYears, SETTINGS.limits.maxAgeYears)) out.push(`vehicles.${c}: max age must be 1 to 30 years`);
+  if (rule.minDoors !== undefined && !within(rule.minDoors, SETTINGS.limits.minDoors)) out.push(`vehicles.${c}: doors must be 2 to 5`);
+  if (rule.bodyTypes !== undefined && !listOf(rule.bodyTypes, MORE_RULES.bodyTypes)) out.push(`vehicles.${c}: unknown or repeated body type`);
+  if (rule.requiredFeatures !== undefined && !listOf(rule.requiredFeatures, MORE_RULES.features)) out.push(`vehicles.${c}: unknown or repeated feature`);
+  return out;
+}
+
+/**
+ * v0.18.206 (categoryRulesAny.moreRules.fields / checks): every problem of the four extra fields of a row, in the
+ * contract order (year_too_old by the row's max age, doors, body type, features). Empty while the country's
+ * moreRulesOn is not true: the fields are stored and served but not checked (ships OFF).
+ */
+export function moreProblems(car: CarFacts, settings: OnboardingSettings, rule: CategoryRule, now: Date = new Date()): string[] {
+  if (settings.vehicles.moreRulesOn !== true) return [];
+  const out: string[] = [];
+  const exempt = settings.vehicles.hybridElectricExempt === true && (car.fuel === "hybrid" || car.fuel === "electric");
+  if (rule.maxAgeYears !== undefined && !exempt && car.year < now.getUTCFullYear() - rule.maxAgeYears) out.push("year_too_old");
+  if (rule.minDoors !== undefined) {
+    if (car.doors === undefined || car.doors === null) out.push("doors_required");
+    else if (car.doors < rule.minDoors) out.push("too_few_doors");
+  }
+  if (rule.bodyTypes !== undefined && rule.bodyTypes.length > 0) {
+    if (car.bodyType === undefined || car.bodyType === null) out.push("body_type_required");
+    else if (!rule.bodyTypes.includes(car.bodyType)) out.push("body_type_not_allowed");
+  }
+  const have = new Set([...(car.features ?? []), ...(car.petsOptIn === true ? ["pets_opt_in"] : [])]);
+  for (const f of rule.requiredFeatures ?? []) if (!have.has(f)) out.push(`feature_missing:${f}`);
+  return out;
+}
 
 /**
  * v0.18.164 (contract.json#driverOnboarding.vehicleRules.maxAge): the oldest model year the country takes for this car
@@ -302,7 +362,10 @@ export function ageYear(settings: OnboardingSettings, car: Pick<CarFacts, "fuel"
  * at least the country's age year, so the driver app's base year ("the car must be from {year} or later") follows the
  * rolling age with no app change. The stored document, the admin read and the server's own checks are unchanged.
  */
-export function driverReadSettings(settings: OnboardingSettings, now: Date): OnboardingSettings {
+export function driverReadSettings(input: OnboardingSettings, now: Date): OnboardingSettings {
+  // v0.18.206 (categoryRulesAny.moreRules.switch): while moreRulesOn is not true the driver read leaves the four extra fields out.
+  const hasMore = input.vehicles.categories.some((r) => r.maxAgeYears !== undefined || r.minDoors !== undefined || r.bodyTypes !== undefined || r.requiredFeatures !== undefined);
+  const settings = input.vehicles.moreRulesOn === true || !hasMore ? input : { ...input, vehicles: { ...input.vehicles, categories: input.vehicles.categories.map(({ maxAgeYears: _a, minDoors: _d, bodyTypes: _b, requiredFeatures: _f, ...r }) => r) } };
   const years = settings.vehicles.maxAgeYears;
   if (years === undefined || years === null) return settings;
   const age = now.getUTCFullYear() - years;
@@ -324,12 +387,14 @@ export function baseYear(settings: OnboardingSettings): number | null {
 }
 
 /**
- * Why a car does not fit a category (contract.json#driverOnboarding.vehicleRules.problems), or null. v0.18.3 (R2): a
- * category with no rule (child_seat) is still held to the country's base year.
+ * Why a car does not fit a category (contract.json#driverOnboarding.vehicleRules.problems), or null. v0.18.3 (R2): an
+ * extra with no rule (child_seat) is still held to the country's base year. v0.18.206 (categoryRulesAny.unknownCategory):
+ * with computed settings every catalog category that is not archived has a row, so any other id is unknown_category.
  */
 export function categoryProblem(car: CarFacts, settings: OnboardingSettings, category: string, now: Date = new Date()): string | null {
   const rule = settings.vehicles.categories.find((r) => r.category === category);
   if (rule === undefined) {
+    if (!EXTRA_CATEGORIES.includes(category)) return "unknown_category";
     const base = baseYear(settings);
     return (base !== null && car.year < base) || tooOldForAge(car, settings, now) ? "year_too_old" : null;
   }
@@ -338,7 +403,7 @@ export function categoryProblem(car: CarFacts, settings: OnboardingSettings, cat
   if (car.seats < rule.minSeats) return "too_few_seats";
   if (car.fuel === null) return SETTINGS.fuels.every((f) => rule.fuels.includes(f)) ? null : "fuel_required";
   if (!rule.fuels.includes(car.fuel)) return "fuel_not_allowed";
-  return null;
+  return moreProblems(car, settings, rule, now)[0] ?? null;
 }
 
 /**
@@ -349,7 +414,11 @@ export function categoryProblem(car: CarFacts, settings: OnboardingSettings, cat
 export function carRuleProblems(car: CarFacts, settings: OnboardingSettings, categoryIds: readonly string[], now: Date = new Date()): string[] {
   const problems = categoryIds.flatMap((c) => {
     const problem = categoryProblem(car, settings, c, now);
-    return problem === null ? [] : [`${c}:${problem}`];
+    if (problem === null) return [];
+    // v0.18.206 (categoryRulesAny.moreRules): a row that only breaks the extra fields lists each of them.
+    const rule = settings.vehicles.categories.find((r) => r.category === c);
+    const more = rule !== undefined && rule.on ? moreProblems(car, settings, rule, now) : [];
+    return more.length > 0 && more[0] === problem ? more.map((p) => `${c}:${p}`) : [`${c}:${problem}`];
   });
   const base = baseYear(settings);
   if (categoryIds.length === 0 && ((base !== null && car.year < base) || tooOldForAge(car, settings, now))) problems.push("car:year_too_old");

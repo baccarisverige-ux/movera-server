@@ -155,11 +155,19 @@ const ensureRow = (trx: Trx, driverId: string) =>
   trx.insertInto("driver_phone_data").values({ driver_id: driverId }).onConflict((c) => c.column("driver_id").doNothing()).execute();
 
 export async function driverPreferences(ex: Executor, driverId: string) {
-  const row = await ex.selectFrom("driver_phone_data").select(["categories_off", "preferences_at"]).where("driver_id", "=", driverId).executeTakeFirst();
-  return { categoriesOff: row?.categories_off ?? [], updatedAt: row?.preferences_at?.toISOString() ?? null };
+  const row = await ex.selectFrom("driver_phone_data").select(["categories_off", "preferences_at", "pets_opt_in"]).where("driver_id", "=", driverId).executeTakeFirst();
+  // v0.18.206 (categoryRulesAny.moreRules): petsOptIn, missing = false.
+  return { categoriesOff: row?.categories_off ?? [], petsOptIn: row?.pets_opt_in === true, updatedAt: row?.preferences_at?.toISOString() ?? null };
 }
 
-export async function saveDriverPreferences(trx: Trx, driverId: string, categoriesOff: string[], now: Date) {
+/** v0.18.206 (categoryRulesAny.moreRules.featureNotes.pets_opt_in): the drivers of these ids who accept pets. */
+export async function petsOptInOf(ex: Executor, driverIds: readonly string[]): Promise<Set<string>> {
+  if (driverIds.length === 0) return new Set();
+  const rows = await ex.selectFrom("driver_phone_data").select("driver_id").where("driver_id", "in", [...driverIds]).where("pets_opt_in", "=", true).execute();
+  return new Set(rows.map((r) => r.driver_id));
+}
+
+export async function saveDriverPreferences(trx: Trx, driverId: string, categoriesOff: string[], now: Date, petsOptIn?: boolean) {
   const off = [...new Set(categoriesOff)];
   if (off.length) {
     const known = await trx.selectFrom("categories").select("category_id").where("category_id", "in", off).execute();
@@ -167,7 +175,7 @@ export async function saveDriverPreferences(trx: Trx, driverId: string, categori
     if (unknown.length) throw new ApiError("invalid_request", "Unknown ride category.", { reason: "unknown_category", details: unknown });
   }
   await ensureRow(trx, driverId);
-  await trx.updateTable("driver_phone_data").set({ categories_off: off, preferences_at: now }).where("driver_id", "=", driverId).execute();
+  await trx.updateTable("driver_phone_data").set({ categories_off: off, preferences_at: now, ...(petsOptIn !== undefined ? { pets_opt_in: petsOptIn } : {}) }).where("driver_id", "=", driverId).execute();
   return driverPreferences(trx, driverId);
 }
 

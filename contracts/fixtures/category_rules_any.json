@@ -1,0 +1,913 @@
+{
+ "note": "v0.18.206 CATEGORY-RULES-ANY job 1 cases (contract.json#categoryRulesAny). airport_van is a custom (non-seed) catalog category used only in these cases; old_custom is an archived one. Country SE, defaults from contract.json driverOnboarding.settings.defaults.SE.",
+ "country": "SE",
+ "catalog": [
+  {
+   "id": "economy",
+   "builtIn": true,
+   "seats": 4
+  },
+  {
+   "id": "comfort",
+   "builtIn": true,
+   "seats": 4
+  },
+  {
+   "id": "premium",
+   "builtIn": true,
+   "seats": 4
+  },
+  {
+   "id": "priority",
+   "builtIn": true,
+   "seats": 4
+  },
+  {
+   "id": "xl",
+   "builtIn": true,
+   "seats": 6
+  },
+  {
+   "id": "electric",
+   "builtIn": true,
+   "seats": 4
+  },
+  {
+   "id": "pet",
+   "builtIn": true,
+   "seats": 4
+  },
+  {
+   "id": "child_seat",
+   "builtIn": true,
+   "seats": 4
+  },
+  {
+   "id": "airport_van",
+   "builtIn": false,
+   "seats": 8
+  },
+  {
+   "id": "old_custom",
+   "builtIn": false,
+   "archivedAt": "2026-12-01T10:00:00Z",
+   "seats": 4
+  }
+ ],
+ "computeOnRead": [
+  {
+   "name": "stored 6-rule document without pet, no custom row",
+   "stored": [
+    {
+     "category": "economy",
+     "on": true,
+     "minYear": 2015,
+     "minSeats": 4,
+     "fuels": [
+      "petrol",
+      "diesel",
+      "hybrid",
+      "electric"
+     ]
+    },
+    {
+     "category": "comfort",
+     "on": true,
+     "minYear": 2019,
+     "minSeats": 4,
+     "fuels": [
+      "petrol",
+      "diesel",
+      "hybrid",
+      "electric"
+     ]
+    },
+    {
+     "category": "premium",
+     "on": true,
+     "minYear": 2021,
+     "minSeats": 4,
+     "fuels": [
+      "hybrid",
+      "electric",
+      "petrol",
+      "diesel"
+     ]
+    },
+    {
+     "category": "priority",
+     "on": true,
+     "minYear": 2015,
+     "minSeats": 4,
+     "fuels": [
+      "petrol",
+      "diesel",
+      "hybrid",
+      "electric"
+     ]
+    },
+    {
+     "category": "xl",
+     "on": true,
+     "minYear": 2015,
+     "minSeats": 6,
+     "fuels": [
+      "petrol",
+      "diesel",
+      "hybrid",
+      "electric"
+     ]
+    },
+    {
+     "category": "electric",
+     "on": true,
+     "minYear": 2017,
+     "minSeats": 4,
+     "fuels": [
+      "electric"
+     ]
+    }
+   ],
+   "expectPet": {
+    "category": "pet",
+    "on": true,
+    "minYear": 2015,
+    "minSeats": 4,
+    "fuels": [
+     "petrol",
+     "diesel",
+     "hybrid",
+     "electric"
+    ]
+   },
+   "expectCustom": {
+    "category": "airport_van",
+    "on": false,
+    "minYear": 2015,
+    "minSeats": 8,
+    "fuels": [
+     "petrol",
+     "diesel",
+     "hybrid",
+     "electric"
+    ]
+   }
+  },
+  {
+   "name": "stored 7-rule document loads unchanged",
+   "stored": [
+    {
+     "category": "economy",
+     "on": true,
+     "minYear": 2015,
+     "minSeats": 4,
+     "fuels": [
+      "petrol",
+      "diesel",
+      "hybrid",
+      "electric"
+     ]
+    },
+    {
+     "category": "comfort",
+     "on": true,
+     "minYear": 2019,
+     "minSeats": 4,
+     "fuels": [
+      "petrol",
+      "diesel",
+      "hybrid",
+      "electric"
+     ]
+    },
+    {
+     "category": "premium",
+     "on": true,
+     "minYear": 2021,
+     "minSeats": 4,
+     "fuels": [
+      "hybrid",
+      "electric",
+      "petrol",
+      "diesel"
+     ]
+    },
+    {
+     "category": "priority",
+     "on": true,
+     "minYear": 2015,
+     "minSeats": 4,
+     "fuels": [
+      "petrol",
+      "diesel",
+      "hybrid",
+      "electric"
+     ]
+    },
+    {
+     "category": "xl",
+     "on": true,
+     "minYear": 2015,
+     "minSeats": 6,
+     "fuels": [
+      "petrol",
+      "diesel",
+      "hybrid",
+      "electric"
+     ]
+    },
+    {
+     "category": "electric",
+     "on": true,
+     "minYear": 2017,
+     "minSeats": 4,
+     "fuels": [
+      "electric"
+     ]
+    },
+    {
+     "category": "pet",
+     "on": true,
+     "minYear": 2015,
+     "minSeats": 4,
+     "fuels": [
+      "petrol",
+      "diesel",
+      "hybrid",
+      "electric"
+     ]
+    }
+   ],
+   "expectSame": true,
+   "expectCustom": {
+    "category": "airport_van",
+    "on": false,
+    "minYear": 2015,
+    "minSeats": 8,
+    "fuels": [
+     "petrol",
+     "diesel",
+     "hybrid",
+     "electric"
+    ]
+   }
+  },
+  {
+   "name": "stored custom row is kept",
+   "stored": [
+    {
+     "category": "economy",
+     "on": true,
+     "minYear": 2015,
+     "minSeats": 4,
+     "fuels": [
+      "petrol",
+      "diesel",
+      "hybrid",
+      "electric"
+     ]
+    },
+    {
+     "category": "comfort",
+     "on": true,
+     "minYear": 2019,
+     "minSeats": 4,
+     "fuels": [
+      "petrol",
+      "diesel",
+      "hybrid",
+      "electric"
+     ]
+    },
+    {
+     "category": "premium",
+     "on": true,
+     "minYear": 2021,
+     "minSeats": 4,
+     "fuels": [
+      "hybrid",
+      "electric",
+      "petrol",
+      "diesel"
+     ]
+    },
+    {
+     "category": "priority",
+     "on": true,
+     "minYear": 2015,
+     "minSeats": 4,
+     "fuels": [
+      "petrol",
+      "diesel",
+      "hybrid",
+      "electric"
+     ]
+    },
+    {
+     "category": "xl",
+     "on": true,
+     "minYear": 2015,
+     "minSeats": 6,
+     "fuels": [
+      "petrol",
+      "diesel",
+      "hybrid",
+      "electric"
+     ]
+    },
+    {
+     "category": "electric",
+     "on": true,
+     "minYear": 2017,
+     "minSeats": 4,
+     "fuels": [
+      "electric"
+     ]
+    },
+    {
+     "category": "pet",
+     "on": true,
+     "minYear": 2015,
+     "minSeats": 4,
+     "fuels": [
+      "petrol",
+      "diesel",
+      "hybrid",
+      "electric"
+     ]
+    },
+    {
+     "category": "airport_van",
+     "on": true,
+     "minYear": 2018,
+     "minSeats": 2,
+     "fuels": [
+      "electric"
+     ]
+    }
+   ],
+   "expectCustom": {
+    "category": "airport_van",
+    "on": true,
+    "minYear": 2018,
+    "minSeats": 2,
+    "fuels": [
+     "electric"
+    ]
+   }
+  }
+ ],
+ "validate": [
+  {
+   "category": "airport_van",
+   "ok": true
+  },
+  {
+   "category": "old_custom",
+   "ok": true,
+   "why": "archived ids may keep a row"
+  },
+  {
+   "category": "child_seat",
+   "ok": true,
+   "why": "an extra"
+  },
+  {
+   "category": "foo",
+   "ok": false,
+   "problem": "vehicles.categories: unknown category foo"
+  }
+ ],
+ "publishBaseYear": [
+  {
+   "rule": {
+    "category": "airport_van",
+    "on": true,
+    "minYear": 2010,
+    "minSeats": 4,
+    "fuels": [
+     "petrol",
+     "diesel",
+     "hybrid",
+     "electric"
+    ]
+   },
+   "problem": "vehicles.airport_van: the year cannot be older than 2015"
+  },
+  {
+   "rule": {
+    "category": "airport_van",
+    "on": true,
+    "minYear": 2015,
+    "minSeats": 4,
+    "fuels": [
+     "petrol",
+     "diesel",
+     "hybrid",
+     "electric"
+    ]
+   },
+   "problem": null
+  },
+  {
+   "rule": {
+    "category": "airport_van",
+    "on": false,
+    "minYear": 2010,
+    "minSeats": 4,
+    "fuels": [
+     "petrol",
+     "diesel",
+     "hybrid",
+     "electric"
+    ]
+   },
+   "problem": null,
+   "why": "Off rows are not checked against the base year"
+  }
+ ],
+ "assign": [
+  {
+   "car": {
+    "year": 2020,
+    "seats": 4,
+    "fuel": "petrol"
+   },
+   "categoryIds": [
+    "economy",
+    "airport_van"
+   ],
+   "rows": "no airport_van row",
+   "details": [
+    "airport_van:category_off"
+   ]
+  },
+  {
+   "car": {
+    "year": 2020,
+    "seats": 4,
+    "fuel": "petrol"
+   },
+   "categoryIds": [
+    "foo"
+   ],
+   "details": [
+    "foo:unknown_category"
+   ]
+  },
+  {
+   "car": {
+    "year": 2020,
+    "seats": 4,
+    "fuel": "petrol"
+   },
+   "categoryIds": [
+    "old_custom"
+   ],
+   "details": [
+    "old_custom:unknown_category"
+   ]
+  },
+  {
+   "car": {
+    "year": 2020,
+    "seats": 4,
+    "fuel": "petrol"
+   },
+   "categoryIds": [
+    "airport_van"
+   ],
+   "rows": "airport_van On 2018 2 seats electric only",
+   "details": [
+    "airport_van:fuel_not_allowed"
+   ]
+  },
+  {
+   "car": {
+    "year": 2020,
+    "seats": 4,
+    "fuel": "electric"
+   },
+   "categoryIds": [
+    "airport_van"
+   ],
+   "rows": "airport_van On 2018 2 seats electric only",
+   "details": []
+  }
+ ],
+ "paths": {
+  "review": {
+   "status": 409,
+   "code": "invalid_transition",
+   "reason": "vehicle_rules_not_met"
+  },
+  "patch": {
+   "status": 400,
+   "code": "invalid_request",
+   "reason": "category_not_allowed"
+  },
+  "put": {
+   "status": 400,
+   "code": "invalid_request",
+   "reason": "category_not_allowed"
+  }
+ },
+ "storedUnknown": {
+  "vehicle": {
+   "categoryIds": [
+    "economy",
+    "foo"
+   ]
+  },
+  "ruleProblems": [
+   "foo:unknown_category"
+  ],
+  "fitCategoriesHasFoo": false
+ },
+ "archive": [
+  {
+   "category": "airport_van",
+   "rules": {},
+   "allowed": true,
+   "why": "no rule row anywhere = Off"
+  },
+  {
+   "category": "airport_van",
+   "rules": {
+    "SE": true,
+    "FR": false
+   },
+   "allowed": false,
+   "error": {
+    "status": 409,
+    "code": "invalid_transition",
+    "reason": "category_rules_on",
+    "details": [
+     "country:SE"
+    ]
+   }
+  }
+ ],
+ "categoryInUse": {
+  "publishSwitchesOff": "airport_van",
+  "country": "SE",
+  "trips": [
+   {
+    "status": "in_trip",
+    "country": "SE"
+   },
+   {
+    "status": "accepted",
+    "country": "SE"
+   },
+   {
+    "status": "in_trip",
+    "country": "FR"
+   },
+   {
+    "status": "completed",
+    "country": "SE"
+   }
+  ],
+  "error": {
+   "status": 409,
+   "code": "invalid_transition",
+   "reason": "category_in_use",
+   "details": [
+    "airport_van:2"
+   ]
+  }
+ },
+ "rulesImpact": {
+  "country": "SE",
+  "categories": [
+   {
+    "categoryId": "airport_van",
+    "carsNoLongerFit": 3,
+    "driversNoLongerFit": 2,
+    "tripsInUse": 0
+   }
+  ]
+ },
+ "audit": {
+  "generatedAt": "2026-12-07T09:00:00Z",
+  "countries": [
+   {
+    "country": "SE",
+    "missingSeedRows": [
+     "pet"
+    ],
+    "unknownIds": [
+     {
+      "categoryId": "foo",
+      "cars": 1,
+      "drivers": 0
+     }
+    ],
+    "zonesOnWithoutPrice": []
+   }
+  ]
+ },
+ "patchNoIds": {
+  "name": "PATCH colour on a car holding foo -> 200, foo kept",
+  "vehicle": {
+   "categoryIds": [
+    "economy",
+    "foo"
+   ],
+   "year": 2020,
+   "seats": 4,
+   "fuel": "petrol"
+  },
+  "patch": {
+   "color": "blue"
+  },
+  "status": 200,
+  "categoryIdsAfter": [
+   "economy",
+   "foo"
+  ],
+  "ruleProblems": [
+   "foo:unknown_category"
+  ]
+ },
+ "patchWithIds": {
+  "vehicle": {
+   "categoryIds": [
+    "economy"
+   ],
+   "year": 2020,
+   "seats": 4,
+   "fuel": "petrol"
+  },
+  "patch": {
+   "categoryIds": [
+    "economy",
+    "foo"
+   ]
+  },
+  "status": 400,
+  "details": [
+   "foo:unknown_category"
+  ]
+ },
+ "driverRead": {
+  "stored": [
+   {
+    "category": "old_custom",
+    "on": false,
+    "minYear": 2015,
+    "minSeats": 4,
+    "fuels": [
+     "petrol",
+     "diesel",
+     "hybrid",
+     "electric"
+    ]
+   }
+  ],
+  "adminHasOldCustom": true,
+  "driverHasOldCustom": false
+ },
+ "zeroPrice": {
+  "fields": [
+   "base",
+   "perKm",
+   "perMin",
+   "minimum"
+  ],
+  "zero": {
+   "enabled": true,
+   "base": {
+    "amountMinor": 0,
+    "currency": "SEK"
+   },
+   "perKm": {
+    "amountMinor": 0,
+    "currency": "SEK"
+   },
+   "perMin": {
+    "amountMinor": 0,
+    "currency": "SEK"
+   },
+   "minimum": {
+    "amountMinor": 0,
+    "currency": "SEK"
+   }
+  },
+  "notZero": {
+   "enabled": true,
+   "base": {
+    "amountMinor": 0,
+    "currency": "SEK"
+   },
+   "perKm": {
+    "amountMinor": 0,
+    "currency": "SEK"
+   },
+   "perMin": {
+    "amountMinor": 0,
+    "currency": "SEK"
+   },
+   "minimum": {
+    "amountMinor": 5000,
+    "currency": "SEK"
+   }
+  },
+  "note": "CategoryPricing money fields are Money objects (fixtures/config/pricing_document.json); zero = amountMinor 0 in all four."
+ },
+ "moreRules": {
+  "note": "v0.18.206 moreRules: reference check of maxAgeYears, minDoors, bodyTypes and requiredFeatures (contract.json#categoryRulesAny.moreRules). nowYear fixes the calendar year.",
+  "nowYear": 2026,
+  "rows": {
+   "comfort": {
+    "category": "comfort",
+    "on": true,
+    "minYear": 2015,
+    "minSeats": 4,
+    "fuels": [
+     "petrol",
+     "diesel",
+     "hybrid",
+     "electric"
+    ],
+    "maxAgeYears": 6,
+    "minDoors": 4,
+    "bodyTypes": [
+     "sedan",
+     "suv"
+    ]
+   },
+   "pet": {
+    "category": "pet",
+    "on": true,
+    "minYear": 2015,
+    "minSeats": 4,
+    "fuels": [
+     "petrol",
+     "diesel",
+     "hybrid",
+     "electric"
+    ],
+    "requiredFeatures": [
+     "pets_opt_in"
+    ]
+   },
+   "wheelchair": {
+    "category": "wheelchair",
+    "on": true,
+    "minYear": 2015,
+    "minSeats": 2,
+    "fuels": [
+     "petrol",
+     "diesel",
+     "hybrid",
+     "electric"
+    ],
+    "bodyTypes": [
+     "mpv",
+     "van"
+    ],
+    "requiredFeatures": [
+     "ramp_or_lift",
+     "wheelchair_restraints"
+    ]
+   }
+  },
+  "cases": [
+   {
+    "name": "switch off: extra fields ignored",
+    "moreRulesOn": false,
+    "category": "comfort",
+    "car": {
+     "year": 2016,
+     "seats": 4,
+     "fuel": "petrol"
+    },
+    "petsOptIn": false,
+    "problems": []
+   },
+   {
+    "name": "comfort fits",
+    "moreRulesOn": true,
+    "category": "comfort",
+    "car": {
+     "year": 2021,
+     "seats": 4,
+     "fuel": "petrol",
+     "doors": 4,
+     "bodyType": "sedan"
+    },
+    "petsOptIn": false,
+    "problems": []
+   },
+   {
+    "name": "comfort too old by max age",
+    "moreRulesOn": true,
+    "category": "comfort",
+    "car": {
+     "year": 2019,
+     "seats": 4,
+     "fuel": "petrol",
+     "doors": 4,
+     "bodyType": "suv"
+    },
+    "petsOptIn": false,
+    "problems": [
+     "comfort:year_too_old"
+    ]
+   },
+   {
+    "name": "comfort hybrid exempt from max age",
+    "moreRulesOn": true,
+    "hybridElectricExempt": true,
+    "category": "comfort",
+    "car": {
+     "year": 2019,
+     "seats": 4,
+     "fuel": "hybrid",
+     "doors": 4,
+     "bodyType": "suv"
+    },
+    "petsOptIn": false,
+    "problems": []
+   },
+   {
+    "name": "comfort no doors no body",
+    "moreRulesOn": true,
+    "category": "comfort",
+    "car": {
+     "year": 2022,
+     "seats": 4,
+     "fuel": "petrol"
+    },
+    "petsOptIn": false,
+    "problems": [
+     "comfort:doors_required",
+     "comfort:body_type_required"
+    ]
+   },
+   {
+    "name": "comfort hatchback with 2 doors",
+    "moreRulesOn": true,
+    "category": "comfort",
+    "car": {
+     "year": 2022,
+     "seats": 4,
+     "fuel": "petrol",
+     "doors": 2,
+     "bodyType": "hatchback"
+    },
+    "petsOptIn": false,
+    "problems": [
+     "comfort:too_few_doors",
+     "comfort:body_type_not_allowed"
+    ]
+   },
+   {
+    "name": "pet needs driver opt-in",
+    "moreRulesOn": true,
+    "category": "pet",
+    "car": {
+     "year": 2020,
+     "seats": 4,
+     "fuel": "petrol"
+    },
+    "petsOptIn": false,
+    "problems": [
+     "pet:feature_missing:pets_opt_in"
+    ]
+   },
+   {
+    "name": "pet with opt-in",
+    "moreRulesOn": true,
+    "category": "pet",
+    "car": {
+     "year": 2020,
+     "seats": 4,
+     "fuel": "petrol"
+    },
+    "petsOptIn": true,
+    "problems": []
+   },
+   {
+    "name": "wheelchair missing restraints",
+    "moreRulesOn": true,
+    "category": "wheelchair",
+    "car": {
+     "year": 2020,
+     "seats": 5,
+     "fuel": "diesel",
+     "bodyType": "van",
+     "features": [
+      "ramp_or_lift"
+     ]
+    },
+    "petsOptIn": false,
+    "problems": [
+     "wheelchair:feature_missing:wheelchair_restraints"
+    ]
+   }
+  ]
+ }
+}

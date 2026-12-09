@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.205",
+  "version": "0.18.206",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -2361,7 +2361,8 @@
             ],
             "warnDays": 30,
             "autoHold": true,
-            "photosNeeded": true
+            "photosNeeded": true,
+            "moreRulesOn": false
           },
           "customTypes": [],
           "texts": {},
@@ -2531,7 +2532,8 @@
             "autoHold": true,
             "photosNeeded": true,
             "maxAgeYears": 6,
-            "hybridElectricExempt": true
+            "hybridElectricExempt": true,
+            "moreRulesOn": false
           },
           "customTypes": [],
           "texts": {},
@@ -2687,7 +2689,8 @@
             ],
             "warnDays": 30,
             "autoHold": true,
-            "photosNeeded": true
+            "photosNeeded": true,
+            "moreRulesOn": false
           },
           "customTypes": [],
           "texts": {},
@@ -2752,6 +2755,10 @@
         "maxAgeYears": [
           1,
           30
+        ],
+        "minDoors": [
+          2,
+          5
         ]
       },
       "rules": [
@@ -2765,7 +2772,9 @@
         "customTypes: ids unique and of idPattern; the scope list a custom type is in matches its owner (driver → documents.driver, fleet → documents.fleet, vehicle → documents.vehicle); names and help in sv, fr and en.",
         "v0.18.3: guides and validMonths keys are types of the country (contract types or its customTypes); guide lines within guideLimits; validMonths within limits.validMonths.",
         "v0.18.76: emailVerifiedForApproval is a boolean; missing = false (contract.json#emailVerified.approvalSetting).",
-        "v0.18.164: vehicles.maxAgeYears (optional) within limits.maxAgeYears; vehicles.hybridElectricExempt (optional, missing = false)."
+        "v0.18.164: vehicles.maxAgeYears (optional) within limits.maxAgeYears; vehicles.hybridElectricExempt (optional, missing = false).",
+        "v0.18.206: vehicles.categories[].category is any catalog id (archived included) or an extra, not only a seed id; an On non-seed category has minYear at or above the base year of the built-in categories (contract.json#categoryRulesAny.ruleIds, publishRules).",
+        "v0.18.206: vehicles.moreRulesOn (optional boolean, missing = false); each vehicles.categories[] row may carry maxAgeYears (limits.maxAgeYears), minDoors (limits.minDoors), bodyTypes (VehicleBodyType, unique) and requiredFeatures (VehicleFeature, unique); used only while moreRulesOn is true (contract.json#categoryRulesAny.moreRules)."
       ],
       "driverRead": "GET /driver/onboarding/settings → OnboardingSettings of the driver's country (published, else defaults; version 0 = defaults), so the app offers only the car categories a car fits, asks the photos and shows the warnings the server uses. A driver with no country yet names it: ?country=SE. v0.18.0 (item 14): the answer also has documentTypes: { [type]: { owner, kind, expires, name, help? } } for every type in the country's lists, contract types with the admin's texts and the custom types, so the app renders a type it does not know from this data. v0.18.3: DocumentTypeInfo.name is the country's name (documents.namesByCountry); DocumentTypeInfo.guide (R8) and validMonths (R9) when the country has them.",
       "admin": "The draft and publish calls take country only; a zoneId is 400 invalid_request (reason scope_country_only).",
@@ -4562,7 +4571,7 @@
       "internal",
       "upgrade_required"
     ],
-    "reason": "optional machine-readable detail under a code (snake_case), e.g. invalid_request + invalid_phone, invalid_otp_code, invalid_otp_session; never shown to users as is. v0.15.0: the sign-in reasons are listed in auth.signInErrors. v0.18.5 reasons: invalid_file_content, categories_required, note_required, expiry_too_far, driver_photo_unavailable, legal_country_unknown. v0.18.7 reasons: pickup_move_too_far, pickup_fixed_after_arrival, route_change_not_available. v0.18.8 reasons: pin_required, pin_wrong, pin_locked, pin_not_required, pin_not_now, pin_blocked, pin_trip_over, not_a_no_show. v0.18.24 reason: too_many_requests (429 rate_limited, contract.json#rateLimit). v0.18.30 reasons: invalid_ticket_category, invalid_ticket_body (contract.json#smallFixes.ticketReasons). v0.18.44 reason: dropoff_too_close (400 invalid_request, contract.json#sameAddress). v0.18.49 reason: sign_out_on_trip (409 conflict, contract.json#auth.signOutOnTrip). v0.18.56 reasons: message_too_long, unknown_quick_reply, translate_target_not_allowed (400 invalid_request), translation_off (403 forbidden), coming_soon (503 unavailable) (contract.json#chat, §78). v0.18.64 reason: auto_translate_off (403 forbidden, contract.json#chat.autoTranslate, §85). v0.18.76 reasons: email_needs_code (400 invalid_request), email_not_verified (409 invalid_transition) (contract.json#emailVerified). v0.18.82 reason: fare_is_driver_pay (400 invalid_request, admin adjust / complete sent the old fare field; contract.json#moneyBase.adminFare). v0.18.84 reasons (contract.json#debtModel): rider_debt_above_max (409 conflict, POST /trips pay in car), driver_owes_movera (409 conflict, admin assign of a cash trip to a driver at or over the owes-limit), owed_changed (409 conflict, paid-movera), paid_above_owed and owes_limit_needs_amount (400 invalid_request). v0.18.86 reason: commission_steps_invalid (400 invalid_request, PUT /admin/config/pricing and its publish; details [\"step:<index>\", \"problem:<code>\"], contract.json#commissionSteps.validation). v0.18.93 reasons: driver_away_from_pickup (409, the driver's no-show while the waiting clock is stopped), invalid_auto_arrive_distance (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the driver's stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back). v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking).",
+    "reason": "optional machine-readable detail under a code (snake_case), e.g. invalid_request + invalid_phone, invalid_otp_code, invalid_otp_session; never shown to users as is. v0.15.0: the sign-in reasons are listed in auth.signInErrors. v0.18.5 reasons: invalid_file_content, categories_required, note_required, expiry_too_far, driver_photo_unavailable, legal_country_unknown. v0.18.7 reasons: pickup_move_too_far, pickup_fixed_after_arrival, route_change_not_available. v0.18.8 reasons: pin_required, pin_wrong, pin_locked, pin_not_required, pin_not_now, pin_blocked, pin_trip_over, not_a_no_show. v0.18.24 reason: too_many_requests (429 rate_limited, contract.json#rateLimit). v0.18.30 reasons: invalid_ticket_category, invalid_ticket_body (contract.json#smallFixes.ticketReasons). v0.18.44 reason: dropoff_too_close (400 invalid_request, contract.json#sameAddress). v0.18.49 reason: sign_out_on_trip (409 conflict, contract.json#auth.signOutOnTrip). v0.18.56 reasons: message_too_long, unknown_quick_reply, translate_target_not_allowed (400 invalid_request), translation_off (403 forbidden), coming_soon (503 unavailable) (contract.json#chat, §78). v0.18.64 reason: auto_translate_off (403 forbidden, contract.json#chat.autoTranslate, §85). v0.18.76 reasons: email_needs_code (400 invalid_request), email_not_verified (409 invalid_transition) (contract.json#emailVerified). v0.18.82 reason: fare_is_driver_pay (400 invalid_request, admin adjust / complete sent the old fare field; contract.json#moneyBase.adminFare). v0.18.84 reasons (contract.json#debtModel): rider_debt_above_max (409 conflict, POST /trips pay in car), driver_owes_movera (409 conflict, admin assign of a cash trip to a driver at or over the owes-limit), owed_changed (409 conflict, paid-movera), paid_above_owed and owes_limit_needs_amount (400 invalid_request). v0.18.86 reason: commission_steps_invalid (400 invalid_request, PUT /admin/config/pricing and its publish; details [\"step:<index>\", \"problem:<code>\"], contract.json#commissionSteps.validation). v0.18.93 reasons: driver_away_from_pickup (409, the driver's no-show while the waiting clock is stopped), invalid_auto_arrive_distance (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the driver's stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back). v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.206 reason: category_rules_on (409 invalid_transition, POST /admin/categories/{categoryId}/archive while the rule is On in a country; contract.json#categoryRulesAny.archive).",
     "upgradeRequired": "v0.18.154 (P16c minimum app version; owner 2026-11-21 20:30 \"Yes, build it now (Recommended)\", Rules plan/NUMBERS.md P16c; Rule 0; X-Api-Version stays 0.5; additive; no migration; follows v0.18.153): upgrade_required is HTTP 426, never retryable; reason app_update_required (contract.json#appUpdate.server)."
   },
   "headers": {
@@ -4823,7 +4832,7 @@
     "note": "v0.7.1 (owner 2026-10-27): one catalog of car types for every country and zone (admin Pricing › Manage categories); each zone switches a category on or off in its pricing document.",
     "entity": "CategoryDef { id, label, line: { sv, fr, en } (the sub-line under the name, e.g. 'Up to 6 seats'), seats, builtIn, sort, archivedAt?, archivedBy?, archiveReason?, restoreUntil? }",
     "routes": "GET /admin/categories (settings.read); POST /admin/categories, PUT /admin/categories/{categoryId}, POST /admin/categories/{categoryId}/archive { reason }, POST /admin/categories/{categoryId}/restore (settings.publish)",
-    "archive": "Delete = archive for restoreDays days, then gone. Refused while trips of the category are booked and not finished: 409 invalid_transition (category_in_use). Archiving switches the category off (enabled: false) in every zone's live pricing document (a new version each) and removes it from the catalog the apps get.",
+    "archive": "Delete = archive for restoreDays days, then gone. Refused while trips of the category are booked and not finished: 409 invalid_transition (category_in_use). Archiving switches the category off (enabled: false) in every zone's live pricing document (a new version each) and removes it from the catalog the apps get. v0.18.206: also refused while the category's car rule is On in any country: 409 invalid_transition (category_rules_on) (contract.json#categoryRulesAny.archive).",
     "restore": "within restoreDays: back in the catalog with its old prices, switched off in every zone; later: 409 invalid_transition (restore_expired)",
     "restoreDays": 30,
     "apps": "RiderAppConfig / DriverAppConfig catalog.categories[] gain line?: { sv, fr, en }; the server fills label, line and seats from the catalog and leaves out archived categories when it serves the documents. The rider app shows line under the name.",
@@ -13802,5 +13811,485 @@
     "adminChatsRatings": "Admin chat list (GET /admin/chats): riderFirstName stays the account holder; AdminChatRow.guestRide true marks a guest ride (the name is not in the list). Admin ratings (GET /admin/ratings): the rating stays with the account holder; AdminRating.guestName is the guest when the rated trip was a guest ride.",
     "rider": "Rider app: a Guest pill on Plan your ride while features.guestBooking is true; the name field validates with nameRules before sending; trip cards, history and receipt show it.",
     "server": "Server: validate and normalise (nameRules), store on the trip, return it in every read listed, keep it through every change, clear it with the account."
+  },
+  "categoryRulesAny": {
+    "since": "0.18.206",
+    "note": "v0.18.206 (CATEGORY-RULES-ANY job 1; Rules plan/CATEGORY-RULES-ANY-PLAN.md v2, reviewer PLAN OK for job 1; decisions/category-rules-any.md; Rule 0; X-Api-Version stays `0.5`; additive; no migration (computed on read); openapi part 2200; follows v0.18.205): any category of the admin catalog (categoryCatalog, GET /admin/categories) can have a car rule (on, minYear, minSeats, fuels) in the per-country onboarding document (driverOnboarding.settings, vehicles.categories[]). The catalog says a category exists; its car rule stays in the onboarding document of each country. v0.18.206 also adds the optional per-category rule fields of moreRules (max age, doors, body type, required features), off by default per country; women-only rules stay out (no gender data).",
+    "ruleIds": "vehicles.categories[].category may be any id of the catalog (archived ids included, so a stored row of an archived category still saves) or an extra (vehicleRules.extraCategories); each id at most once. Any other id is refused on save and publish with the problem \"vehicles.categories: unknown category <id>\" (400 invalid_request, as the other onboarding problems). The seed-only check is gone; nothing else in the row changes (VehicleCategoryRule).",
+    "computeOnRead": {
+      "rule": "GET /admin/config/onboarding?country and GET /driver/onboarding/settings answer vehicles.categories with one row per ride category of the catalog that is not archived (catalog order). Stored rows of ARCHIVED categories are kept and served by the admin read only; GET /driver/onboarding/settings leaves them out. A row missing from the stored document is filled on read; nothing is written into drafts or published documents. Publish stores the rows it is sent.",
+      "missingSeed": "A missing SEED ride category (categories.seed, not an extra) gets that country's CONTRACT DEFAULT rule (driverOnboarding.settings.defaults[country].vehicles.categories, as the defaults are used today). Example: a stored SE document without \"pet\" reads the SE default pet rule (on, 2015, 4 seats, every fuel).",
+      "missingCustom": "A missing NON-seed catalog category reads as Off: { category, on: false, minYear: the country's base year of the built-in categories (baseYearBuiltIn; the year limit when none is on), minSeats: the catalog's CategoryDef.seats clamped to 1-9 (limits.minSeats), fuels: every fuel }. Off means not offered: it is never in Vehicle.fitCategories and approve, PATCH and PUT refuse it with \"<id>:category_off\" (as a seed category that is Off).",
+      "extras": "Extras (child_seat) get no computed row; a car with an extra keeps the v0.18.3 base-year rule. A custom category cannot be an extra in this job: extraCategories stays fixed.",
+      "oldDocuments": "A stored 7-rule document (every document published before v0.18.206) still loads and reads unchanged for its 7 rows.",
+      "oldApps": "Because the driver read always carries the computed rows, an older driver app never sees a catalog category without a row; a category it does not know shows the catalog label (else the id) and a neutral picture."
+    },
+    "offRowDefaults": {
+      "on": false,
+      "minSeats": "CategoryDef.seats (1-9)",
+      "fuels": [
+        "petrol",
+        "diesel",
+        "hybrid",
+        "electric"
+      ],
+      "minYear": "baseYearBuiltIn"
+    },
+    "baseYearBuiltIn": "The smallest minYear of the country's seed ride categories (categories.seed minus extraCategories) that are on. vehicleRules.baseYear (every car) is unchanged and still counts every ride category that is on; with publishRules.baseYear a custom On category can never lower it.",
+    "publishRules": {
+      "baseYear": "Publish (and save) refuses an On non-seed category whose minYear is below baseYearBuiltIn, so a new category never loosens the base year; approved cars never go back to pending (no migration like 0035).",
+      "baseYearProblem": "vehicles.<category>: the year cannot be older than <baseYear>",
+      "inUse": "Publish refuses switching a category Off (on true in the live document, false in the one being published) while trips of that category are booked and not finished in the country: 409 invalid_transition, reason category_in_use, details \"<category>:<count>\". Counted: trips with category_id = the category and status not terminal (live trips and reservations), whose zone is in the document's country. Trips of another country do not count. The admin waits or cancels them. This applies to every category, built-in ones included (new for built-in categories in v0.18.206).",
+      "noAutoChange": "A rule change never changes cars or drivers by itself: cars that no longer fit get the red Vehicle.ruleProblems as today and dispatch still offers meanwhile."
+    },
+    "rulesImpact": {
+      "route": "GET /admin/config/onboarding/rules-impact?country (settings.read, read only): what publishing the country's current draft would do. Answer RulesImpact { country, categories: [{ categoryId, carsNoLongerFit, driversNoLongerFit, tripsInUse }] }, one entry per category whose rule differs from the live document; carsNoLongerFit = approved cars of the country that fit now and would not fit; driversNoLongerFit = drivers holding the category on such a car; tripsInUse = the count publishRules.inUse refuses on (0 unless the category is switched Off). No draft: categories [].",
+      "admin": "Before publish the panel shows \"N cars no longer fit\" (and drivers) per category (texts.rulesImpact)."
+    },
+    "unknownCategory": {
+      "rule": "Two refusals, kept apart. \"<id>:unknown_category\" = the id is not in the catalog, or is archived. \"<id>:category_off\" = a catalog id whose rule row is Off (stored or computed, seed or not). An On row the car does not fit gives the vehicleRules problem (year_too_old, too_few_seats, fuel_not_allowed, fuel_required); extras follow the v0.18.3 rules. Each detail rides on that path's existing refusal.",
+      "paths": {
+        "review": "POST /admin/vehicles/{vehicleId}/review { decision: approved, categoryIds }: 409 invalid_transition, reason vehicle_rules_not_met, details \"<id>:unknown_category\" or \"<id>:category_off\". Approve stays strict: every category the car will hold is checked, stored ones included.",
+        "patch": "PATCH /admin/vehicles/{vehicleId}: 400 invalid_request, reason category_not_allowed. When categoryIds is sent, a list with an unknown id is refused (\"<id>:unknown_category\"; new: before v0.18.206 any id was stored). When categoryIds is NOT sent (e.g. only the colour changes), stored unknown ids are skipped in the check and kept; they still show in Vehicle.ruleProblems.",
+        "put": "PUT /admin/drivers/{driverId}/categories: 400 invalid_request, reason category_not_allowed, details \"<id>:unknown_category\" when the list contains one (new: before v0.18.206 only \"on the car\" and the rule were checked)."
+      },
+      "detail": "unknown_category",
+      "stored": "An unknown id already stored on a car or driver (PATCH and PUT never checked before) causes no error on read, is never removed by the system (Rule 21), gets no trips (dispatch matches ids only, and fitCategories never lists it) and shows as \"<id>:unknown_category\" in Vehicle.ruleProblems. A PATCH without categoryIds keeps it; only an admin who sends categoryIds without it removes it."
+    },
+    "archive": {
+      "rule": "POST /admin/categories/{categoryId}/archive is allowed only when the category's rule is Off in every country (a missing row counts as Off). Else 409 invalid_transition, reason category_rules_on, details \"country:<CC>\" for each country where it is On. The category_in_use check (trips booked) stays as it was.",
+      "reason": "category_rules_on",
+      "keeps": "Nothing is deleted: the rule rows, car and driver categoryIds, driver preferences categoriesOff, saved-place preferred category, cancel fees, pickup pay, waiting byCategory, surge and fixed routes all stay; an archived id is not offered and cannot be given (unknownCategory).",
+      "restore": "POST /admin/categories/{categoryId}/restore brings it back Off (its stored rule rows unchanged; a country with no row reads it as Off)."
+    },
+    "audit": {
+      "route": "GET /admin/category-audit (settings.read, read only, no writes): CategoryAudit { generatedAt, countries: [{ country, missingSeedRows: CategoryId[] (seed ride categories missing from the country's published onboarding document; empty when the country uses defaults), unknownIds: [{ categoryId, cars, drivers }] (ids on cars or drivers of the country that are not in the catalog or are archived), zonesOnWithoutPrice: [{ zoneId, categoryId }] (zones whose live pricing has the category enabled with a zero price: CategoryPricing base, perKm, perMin and minimum all Money with amountMinor 0; a missing field or a plain 0 counts as 0) }] }.",
+      "use": "The owner opens it once after the server deploy and the numbers are recorded; if it shows anything, the reviewer looks before any category is created."
+    },
+    "pricing": "No price change: a new category is Off in every zone's pricing (as since v0.7.1); this job does not touch pricing documents. The rider never sees a category while its pricing is Off.",
+    "texts": {
+      "categoryRulesOn": {
+        "en": "<label> is still On for cars in <countries>. Switch it Off in Onboarding settings first.",
+        "sv": "<label> är fortfarande På för bilar i <countries>. Stäng av den i Introduktion först.",
+        "fr": "<label> est encore activée pour les voitures en <countries>. Désactivez-la d'abord dans les réglages d'intégration."
+      },
+      "baseYear": {
+        "en": "Year cannot be older than <baseYear>",
+        "sv": "Året får inte vara äldre än <baseYear>",
+        "fr": "L'année ne peut pas être antérieure à <baseYear>"
+      },
+      "unknownCategory": {
+        "en": "Unknown category",
+        "sv": "Okänd kategori",
+        "fr": "Catégorie inconnue"
+      },
+      "rulesImpact": {
+        "en": "<cars> cars and <drivers> drivers no longer fit <label>",
+        "sv": "<cars> bilar och <drivers> förare passar inte längre <label>",
+        "fr": "<cars> voitures et <drivers> chauffeurs ne correspondent plus à <label>"
+      },
+      "categoryInUse": {
+        "en": "<label> has <count> booked rides in this country. Wait until they end or cancel them first.",
+        "sv": "<label> har <count> bokade resor i landet. Vänta tills de är klara eller avboka dem först.",
+        "fr": "<label> a <count> courses programmées dans ce pays. Attendez qu'elles se terminent ou annulez-les d'abord."
+      }
+    },
+    "fixture": "fixtures/category_rules_any.json",
+    "moreRules": {
+      "since": "0.18.206",
+      "note": "v0.18.206 (owner 2026-12-09 \"Yes must have rules of course\"; Rules plan/CATEGORY-RULES-RESEARCH-2026-12-09.md recommended defaults; Fable condition 1: body type and features only, NO gender data): every category row of the per-country onboarding document (VehicleCategoryRule) may also carry maxAgeYears, minDoors, bodyTypes and requiredFeatures, edited per country in admin (Drivers › Onboarding, the country selector at the top) next to minYear, minSeats and fuels. All four are optional; a missing field = no limit, so every stored document reads and checks as before. Additive; no migration; X-Api-Version stays 0.5.",
+      "fields": {
+        "maxAgeYears": "integer 1-30 (limits.maxAgeYears), optional. The category's age year = current calendar year (UTC) minus N; a car built before it breaks the rule with year_too_old. minYear, the base year and the country maxAgeYears still apply (the stricter one wins). The country's hybridElectricExempt applies to this age year too (not to minYear).",
+        "minDoors": "integer 2-5 (limits.minDoors), optional. A car with fewer doors, or no doors given, breaks it: too_few_doors / doors_required.",
+        "bodyTypes": "array of VehicleBodyType, unique, optional; missing or empty = any body type. A car whose bodyType is not listed, or has none, breaks it: body_type_not_allowed / body_type_required.",
+        "requiredFeatures": "array of VehicleFeature, unique, optional; missing or empty = none. The car (ramp_or_lift, wheelchair_restraints, child_seat) or its driver (pets_opt_in) must have each one: \"feature_missing:<feature>\"."
+      },
+      "bodyTypes": [
+        "sedan",
+        "hatchback",
+        "estate",
+        "suv",
+        "mpv",
+        "van"
+      ],
+      "features": [
+        "ramp_or_lift",
+        "wheelchair_restraints",
+        "child_seat",
+        "pets_opt_in"
+      ],
+      "featureNotes": {
+        "ramp_or_lift": "an approved wheelchair ramp or lift (car feature, admin checks it with the car's documents)",
+        "wheelchair_restraints": "wheelchair securing straps (car feature)",
+        "child_seat": "a booster or child seat in the car (car feature; SE: never in the front seat)",
+        "pets_opt_in": "the DRIVER accepts pets (DriverPreferences.petsOptIn, missing = false); not a car feature"
+      },
+      "noGender": "No rule, field, filter or text reads or stores a driver's or rider's gender. Women for women stays out of this contract until the lawyer and the owner decide (Rules plan/ALL-JOBS-FABLE-CHECK-2026-12-09.md D).",
+      "vehicle": "Vehicle, VehicleRequest (POST /driver/vehicles) and AdminVehicleUpdate (PATCH /admin/vehicles/{vehicleId}) gain optional doors (integer 2-5), bodyType (VehicleBodyType) and features (VehicleFeature[] of the car features, pets_opt_in excluded; unique). The driver declares them; the admin confirms them at review. A car stored before v0.18.206 has none: it breaks only rows that set the matching field, and only where the country's switch is on.",
+      "switch": {
+        "field": "settings.vehicles.moreRulesOn",
+        "rule": "OnboardingSettings.vehicles.moreRulesOn: boolean per country, missing = false (ships OFF in every country; defaults SE, FR, TN false). While false the server stores and serves the four fields and the admin edits them, but no check uses them (approval, PATCH, PUT, fitCategories, ruleProblems, dispatch) and the driver read leaves them out. An admin switches it on per country after setting the rows and reading rules-impact.",
+        "default": false
+      },
+      "checks": {
+        "approval": "With moreRulesOn true: POST /admin/vehicles/{vehicleId}/review { decision: approved, categoryIds } checks each category's four fields as it checks minYear, minSeats and fuels: 409 invalid_transition, reason vehicle_rules_not_met, details \"<category>:<problem>\". PATCH /admin/vehicles/{vehicleId} and PUT /admin/drivers/{driverId}/categories refuse the same way (400 category_not_allowed). Vehicle.fitCategories leaves out a category the car breaks; Vehicle.ruleProblems lists it.",
+        "dispatch": "With moreRulesOn true in the trip's country: a driver is offered a trip of a category only while the car in use fits the category's row now (fitCategories, which also follows the age year on 1 January and pets_opt_in). Off: dispatch is unchanged.",
+        "noAutoChange": "Switching on, or tightening a row, never changes cars or drivers by itself: approved cars stay approved; cars that no longer fit show ruleProblems in red and, with the switch on, are not offered that category's trips. rulesImpact counts them before publish.",
+        "problems": [
+          "year_too_old",
+          "too_few_doors",
+          "doors_required",
+          "body_type_not_allowed",
+          "body_type_required",
+          "feature_missing"
+        ]
+      },
+      "admin": "Drivers › Onboarding: the country selector at the top picks the country; each category row shows oldest model year, max age, seats, doors, fuel, body type and required features, plus the country's \"Use these extra rules\" switch (moreRulesOn). A \"Fill recommended\" button copies recommendedDefaults for that country into the draft (nothing is published by it). The UI never labels a value as law: every value is a Movera setting (texts.recommended).",
+      "recommendedNotLaw": "recommendedDefaults are Movera's recommended starting values from the 2026-12-09 research (company standards and the research's reading of SE/FR rules). They are NOT legal advice and are never shown as law; the owner confirms each value against the official text before switching a country on. Tunisia: none (keep every value admin-editable).",
+      "recommendedDefaults": {
+        "economy": {
+          "SE": {
+            "minSeats": 4,
+            "minDoors": 4,
+            "bodyTypes": [
+              "sedan",
+              "hatchback",
+              "estate",
+              "suv",
+              "mpv"
+            ],
+            "requiredFeatures": []
+          },
+          "FR": {
+            "minSeats": 4,
+            "minDoors": 4,
+            "bodyTypes": [
+              "sedan",
+              "hatchback",
+              "estate",
+              "suv",
+              "mpv"
+            ],
+            "requiredFeatures": [],
+            "maxAgeYears": 7
+          }
+        },
+        "comfort": {
+          "SE": {
+            "minSeats": 4,
+            "minDoors": 4,
+            "bodyTypes": [
+              "sedan",
+              "suv"
+            ],
+            "requiredFeatures": [],
+            "maxAgeYears": 6
+          },
+          "FR": {
+            "minSeats": 4,
+            "minDoors": 4,
+            "bodyTypes": [
+              "sedan",
+              "suv"
+            ],
+            "requiredFeatures": [],
+            "maxAgeYears": 5
+          }
+        },
+        "premium": {
+          "SE": {
+            "minSeats": 4,
+            "minDoors": 4,
+            "bodyTypes": [
+              "sedan"
+            ],
+            "requiredFeatures": [],
+            "maxAgeYears": 5
+          },
+          "FR": {
+            "minSeats": 4,
+            "minDoors": 4,
+            "bodyTypes": [
+              "sedan"
+            ],
+            "requiredFeatures": [],
+            "maxAgeYears": 5
+          }
+        },
+        "priority": {
+          "SE": {
+            "minSeats": 4,
+            "minDoors": 4,
+            "bodyTypes": [
+              "sedan",
+              "hatchback",
+              "estate",
+              "suv",
+              "mpv"
+            ],
+            "requiredFeatures": []
+          },
+          "FR": {
+            "minSeats": 4,
+            "minDoors": 4,
+            "bodyTypes": [
+              "sedan",
+              "hatchback",
+              "estate",
+              "suv",
+              "mpv"
+            ],
+            "requiredFeatures": [],
+            "maxAgeYears": 7
+          }
+        },
+        "xl": {
+          "SE": {
+            "minSeats": 6,
+            "minDoors": 4,
+            "bodyTypes": [
+              "mpv",
+              "van"
+            ],
+            "requiredFeatures": [],
+            "maxAgeYears": 8
+          },
+          "FR": {
+            "minSeats": 6,
+            "minDoors": 4,
+            "bodyTypes": [
+              "mpv",
+              "van"
+            ],
+            "requiredFeatures": [],
+            "maxAgeYears": 7
+          }
+        },
+        "electric": {
+          "SE": {
+            "minSeats": 4,
+            "minDoors": 4,
+            "bodyTypes": [
+              "sedan",
+              "hatchback",
+              "estate",
+              "suv",
+              "mpv"
+            ],
+            "requiredFeatures": [],
+            "fuels": [
+              "electric"
+            ]
+          },
+          "FR": {
+            "minSeats": 4,
+            "minDoors": 4,
+            "bodyTypes": [
+              "sedan",
+              "hatchback",
+              "estate",
+              "suv",
+              "mpv"
+            ],
+            "requiredFeatures": [],
+            "maxAgeYears": 7,
+            "fuels": [
+              "electric"
+            ]
+          }
+        },
+        "pet": {
+          "SE": {
+            "minSeats": 4,
+            "minDoors": 4,
+            "bodyTypes": [
+              "sedan",
+              "hatchback",
+              "estate",
+              "suv",
+              "mpv"
+            ],
+            "requiredFeatures": [
+              "pets_opt_in"
+            ]
+          },
+          "FR": {
+            "minSeats": 4,
+            "minDoors": 4,
+            "bodyTypes": [
+              "sedan",
+              "hatchback",
+              "estate",
+              "suv",
+              "mpv"
+            ],
+            "requiredFeatures": [
+              "pets_opt_in"
+            ],
+            "maxAgeYears": 7
+          }
+        },
+        "child_seat": {
+          "SE": {
+            "minSeats": 4,
+            "minDoors": 4,
+            "bodyTypes": [
+              "sedan",
+              "hatchback",
+              "estate",
+              "suv",
+              "mpv"
+            ],
+            "requiredFeatures": [
+              "child_seat"
+            ]
+          },
+          "FR": {
+            "minSeats": 4,
+            "minDoors": 4,
+            "bodyTypes": [
+              "sedan",
+              "hatchback",
+              "estate",
+              "suv",
+              "mpv"
+            ],
+            "requiredFeatures": [
+              "child_seat"
+            ],
+            "maxAgeYears": 7
+          }
+        },
+        "wheelchair": {
+          "SE": {
+            "minSeats": 2,
+            "minDoors": 4,
+            "bodyTypes": [
+              "mpv",
+              "van"
+            ],
+            "requiredFeatures": [
+              "ramp_or_lift",
+              "wheelchair_restraints"
+            ]
+          },
+          "FR": {
+            "minSeats": 2,
+            "minDoors": 4,
+            "bodyTypes": [
+              "mpv",
+              "van"
+            ],
+            "requiredFeatures": [
+              "ramp_or_lift",
+              "wheelchair_restraints"
+            ],
+            "maxAgeYears": 7
+          }
+        }
+      },
+      "recommendedUse": "Keys are category ids; a key with no category in the catalog (wheelchair until job 3 creates it) is ignored by Fill recommended. Fill recommended writes only the fields listed and leaves on, minYear and every other field as they are. FR: the country hybridElectricExempt (default true) also exempts hybrid and electric cars from maxAgeYears.",
+      "texts": {
+        "maxAge": {
+          "en": "Max age (years)",
+          "sv": "Max ålder (år)",
+          "fr": "Âge maximal (ans)"
+        },
+        "doors": {
+          "en": "Doors (at least)",
+          "sv": "Dörrar (minst)",
+          "fr": "Portes (minimum)"
+        },
+        "bodyType": {
+          "en": "Body type",
+          "sv": "Karosstyp",
+          "fr": "Carrosserie"
+        },
+        "features": {
+          "en": "Required equipment",
+          "sv": "Krävd utrustning",
+          "fr": "Équipement requis"
+        },
+        "switch": {
+          "en": "Use these extra rules",
+          "sv": "Använd de extra reglerna",
+          "fr": "Appliquer ces règles supplémentaires"
+        },
+        "recommended": {
+          "en": "Fill recommended (Movera settings, not legal advice)",
+          "sv": "Fyll i rekommenderat (Moveras inställningar, inte juridisk rådgivning)",
+          "fr": "Remplir les valeurs recommandées (réglages Movera, pas un avis juridique)"
+        },
+        "tooFewDoors": {
+          "en": "Too few doors",
+          "sv": "För få dörrar",
+          "fr": "Pas assez de portes"
+        },
+        "bodyTypeNotAllowed": {
+          "en": "Body type not allowed",
+          "sv": "Karosstypen är inte tillåten",
+          "fr": "Carrosserie non autorisée"
+        },
+        "featureMissing": {
+          "en": "Missing equipment: <feature>",
+          "sv": "Utrustning saknas: <feature>",
+          "fr": "Équipement manquant : <feature>"
+        },
+        "bodyTypeNames": {
+          "sedan": {
+            "en": "Sedan",
+            "sv": "Sedan",
+            "fr": "Berline"
+          },
+          "hatchback": {
+            "en": "Hatchback",
+            "sv": "Halvkombi",
+            "fr": "Compacte"
+          },
+          "estate": {
+            "en": "Estate",
+            "sv": "Kombi",
+            "fr": "Break"
+          },
+          "suv": {
+            "en": "SUV",
+            "sv": "SUV",
+            "fr": "SUV"
+          },
+          "mpv": {
+            "en": "MPV",
+            "sv": "Familjebuss (MPV)",
+            "fr": "Monospace"
+          },
+          "van": {
+            "en": "Van",
+            "sv": "Minibuss",
+            "fr": "Van"
+          }
+        },
+        "featureNames": {
+          "ramp_or_lift": {
+            "en": "Wheelchair ramp or lift",
+            "sv": "Rullstolsramp eller lift",
+            "fr": "Rampe ou élévateur pour fauteuil"
+          },
+          "wheelchair_restraints": {
+            "en": "Wheelchair restraints",
+            "sv": "Rullstolsfästen",
+            "fr": "Fixations pour fauteuil"
+          },
+          "child_seat": {
+            "en": "Child seat",
+            "sv": "Barnstol",
+            "fr": "Siège enfant"
+          },
+          "pets_opt_in": {
+            "en": "Driver accepts pets",
+            "sv": "Föraren tar med djur",
+            "fr": "Le chauffeur accepte les animaux"
+          }
+        }
+      }
+    }
   }
 }

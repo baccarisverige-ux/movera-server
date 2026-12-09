@@ -1,3 +1,4 @@
+import { categoryAuditRoutes } from "./admin/categoryAudit.js";
 import { GoogleRoutesRouter, setLiveTrafficConfigured } from "./maps/googleRoutes.js";
 import { noteSilentFallback, setSilentFallbackLog } from "./maps/liveTraffic.js";
 import { configureSessionCache } from "./auth/sessionCache.js";
@@ -359,6 +360,7 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     const invites = { sms: { provider: sms, warn: (data: Record<string, unknown>, message: string) => app.log.warn(data, message) }, appLink: env.DRIVER_APP_LINK };
     await adminAuthRoutes(app, { db, jwtSecret, panelUrl: env.ADMIN_PANEL_URL, ...(clock ? { clock } : {}) });
     await pricingRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
+    await categoryAuditRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     await contentRoutes(app, { db, jwtSecret, defaultZoneId: env.DEFAULT_ZONE_ID, ...(clock ? { clock } : {}) });
     // v0.18.5 (G1-B2): terms and privacy per country.
     await legalRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });

@@ -22,7 +22,8 @@ const PlaceBody = z.object({
 }).strict();
 const ImportBody = z.object({ items: z.array(PlaceBody).max(MAX_PLACES_CAP) }).strict();
 const CATEGORY = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
-const PreferencesBody = z.object({ categoriesOff: z.array(CATEGORY).max(50) }).strict();
+// v0.18.206 (categoryRulesAny.moreRules): petsOptIn optional (missing = unchanged).
+const PreferencesBody = z.object({ categoriesOff: z.array(CATEGORY).max(50), petsOptIn: z.boolean().optional() }).strict();
 const Contact = z.object({ name: z.string().min(1).max(80), phone: z.string().regex(/^\+?[0-9]{3,15}$/), relation: z.string().max(40).optional(), shareTrips: z.boolean().optional() }).strict();
 // The count is checked by the service (400 too_many_contacts), so a long list gets that reason, not a schema error.
 const ContactsBody = z.object({ items: z.array(Contact).max(MAX_CONTACTS_CAP * 2) }).strict();
@@ -76,7 +77,7 @@ export async function phoneDataRoutes(app: FastifyInstance, deps: PhoneDataDeps)
   app.put(`${API_PREFIX}/driver/preferences`, async (request) => {
     const who = await authenticate(request, guard, ["driver"]);
     const body = parseBody(PreferencesBody, request.body);
-    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await saveDriverPreferences(trx, who.subjectId, body.categoriesOff, now()) }))).body;
+    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await saveDriverPreferences(trx, who.subjectId, body.categoriesOff, now(), body.petsOptIn) }))).body;
   });
   app.get(`${API_PREFIX}/driver/emergency-contacts`, async (request) => {
     const who = await authenticate(request, guard, ["driver"]);

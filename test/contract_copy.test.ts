@@ -34,8 +34,8 @@ describe("contracts/", () => {
     }
   });
 
-  it("is contract v0.18.205, API 0.5", () => {
-    expect(CONTRACT_VERSION).toBe("0.18.205");
+  it("is contract v0.18.206, API 0.5", () => {
+    expect(CONTRACT_VERSION).toBe("0.18.206");
     expect(API_VERSION).toBe("0.5");
   });
 });

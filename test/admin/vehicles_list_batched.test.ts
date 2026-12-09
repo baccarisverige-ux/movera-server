@@ -79,7 +79,7 @@ describe("admin cars list, batched (SUP3 P7)", () => {
     const oneByOne = queries;
     expect(manyCars).toBe(fewCars);
     // fleets, drivers, documents, renewals, onboarding settings.
-    expect(manyCars).toBe(5);
+    expect(manyCars).toBe(6); // v0.18.206: + one read of the category catalog (computed car rules)
     expect(oneByOne).toBeGreaterThan(100);
   });
 
@@ -88,7 +88,7 @@ describe("admin cars list, batched (SUP3 P7)", () => {
     expect(rows.length).toBe(12);
     queries = 0;
     const views = await adminFleetViews(traced as never, rows);
-    expect(queries).toBe(4);
+    expect(queries).toBe(5); // v0.18.206: + the category catalog
     for (let i = 0; i < rows.length; i++) expect(views[i]).toEqual(await fleetView(traced as never, rows[i]!, "admin"));
     expect(views.some((v) => v.vehicleCount === 1)).toBe(true);
   });

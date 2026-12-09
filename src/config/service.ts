@@ -31,6 +31,7 @@ import { checkRiderFeeStripeSetting } from "./riderFeeStripeSetting.js";
 import { perMinWithAppFee } from "../rules/fare.js";
 import { pricingStepsProblem } from "../rules/commissionSteps.js";
 import { randomBytes } from "node:crypto";
+import { checkCategoryInUse, checkOnboardingCatalog } from "./onboardingCategoryGuards.js";
 import { defaultSettings, prepareSettings, settingsProblems, type OnboardingSettings } from "../drivers/onboardingSettings.js";
 import { DEFAULT_RAISE_MAX_FACTOR, raiseMaxFactor, validFactor, withRaiseLimit } from "./raiseLimit.js";
 
@@ -266,6 +267,8 @@ export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string
     }
   }
   checkDocument(input.doc, zone, input.document);
+  // v0.18.206 (categoryRulesAny.ruleIds, publishRules.baseYear): car rule ids against the catalog, the base year guard.
+  if (input.doc === "onboarding") await checkOnboardingCatalog(trx, input.document);
   const current = await lockDraftVersion(trx, input.doc, input.zoneId);
   if (current.version !== input.expectedVersion) {
     const projection = await getDraft(trx, input.doc, input.zoneId).catch(() => undefined);
@@ -344,6 +347,11 @@ export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: st
   const document: Doc = { ...(current.document as Doc), version, publishedAt };
   delete document["usesStandard"];
   checkDocument(input.doc, zone, document);
+  // v0.18.206 (categoryRulesAny.publishRules): catalog ids, base year, and no switch Off while rides are booked.
+  if (input.doc === "onboarding") {
+    await checkOnboardingCatalog(trx, document);
+    if (zone.kind === "standard") await checkCategoryInUse(trx, zone.country, document);
+  }
   const json = JSON.stringify(document);
   // Fable round 1 (v0.18.199, P1): the Face ID keepAfterSignOut switch as it was live before this publish.
   const keptBefore = input.doc === "country_rules" && zone.kind === "standard" ? biometricSettingOf((await trx.selectFrom("config_live").select("document").where("doc", "=", "country_rules").where("zone_id", "=", input.zoneId).executeTakeFirst())?.document).keepAfterSignOut : false;

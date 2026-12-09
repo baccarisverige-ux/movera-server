@@ -220,6 +220,18 @@ describe("car type catalog (contract.json#categoryCatalog)", () => {
     expect(refused.body.reason).toBe("category_in_use");
     await riders[2]!.command(tripId, "cancel", { reasonCode: "plans_changed" });
 
+    // v0.18.206 (categoryRulesAny.archive): pet is On for cars in every country on the defaults; switched Off first.
+    const rulesOn = await owner.post("/admin/categories/pet/archive", { reason: "Not sold this winter" });
+    expect(rulesOn.status).toBe(409);
+    expect(rulesOn.body.reason).toBe("category_rules_on");
+    for (const detail of rulesOn.body.details as string[]) {
+      const country = detail.slice("country:".length);
+      const draft = (await owner.get(`/admin/config/onboarding?country=${country}`)).body;
+      const categories = (draft.document.vehicles.categories as Json[]).map((r) => (r.category === "pet" ? { ...r, on: false } : r));
+      const put = await owner.put("/admin/config/onboarding", { expectedVersion: draft.version, country, document: { ...draft.document, vehicles: { ...draft.document.vehicles, categories } } });
+      expect(put.status, JSON.stringify(put.body)).toBe(200);
+      expect((await owner.post("/admin/config/onboarding/publish", { expectedVersion: put.body.version, country })).status).toBe(200);
+    }
     const archived = await owner.post("/admin/categories/pet/archive", { reason: "Not sold this winter" });
     expect(archived.status, JSON.stringify(archived.body)).toBe(200);
     expect(archived.body).toMatchObject({ id: "pet", archiveReason: "Not sold this winter" });

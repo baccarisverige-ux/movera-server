@@ -15,7 +15,9 @@ const NEW = ["0155_notification_groups.sql", "0156_notification_groups_backfill.
   // v0.18.204 (Sentry fix-forward): 0159 also comes after the live 0154.
   "0159_sentry_test_hits.sql",
   // v0.18.205 (guest booking): 0160 also comes after the live 0154.
-  "0160_trip_guest_name.sql"];
+  "0160_trip_guest_name.sql",
+  // v0.18.206 (category more rules): 0168 also comes after the live 0154.
+  "0168_category_more_rules.sql"];
 let database: TestDatabase;
 let live: string;
 afterAll(async () => {

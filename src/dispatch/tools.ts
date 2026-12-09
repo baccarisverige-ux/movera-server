@@ -1,4 +1,5 @@
 import { NOT_HELD } from "../reservations/view.js";
+import { driversFailingMoreRules } from "./moreRulesFilter.js";
 import { sql } from "kysely";
 import type { Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
@@ -194,7 +195,7 @@ export async function freeDriversFor(ex: Executor, trip: Pick<TripRow, "trip_id"
   const near = polygon !== undefined ? await driversNear(ex, { box: boundsOf(polygon) }, opts.now, (p) => inPolygon(p.lat, p.lng, polygon)) : undefined;
   if (near === null) return [];
   let q = (near ?? ex.selectFrom("drivers").innerJoin("driver_locations", "driver_locations.driver_id", "drivers.driver_id"))
-    .select(["drivers.driver_id", "driver_locations.lat", "driver_locations.lng"])
+    .select(["drivers.driver_id", "driver_locations.lat", "driver_locations.lng", "drivers.country", "drivers.vehicle_id"])
     .where("drivers.account_status", "=", "active")
     .where("drivers.online_status", "=", "online")
     .where("driver_locations.received_at", ">", new Date(opts.now.getTime() - STALE_AFTER_SECONDS * 1000))
@@ -206,7 +207,11 @@ export async function freeDriversFor(ex: Executor, trip: Pick<TripRow, "trip_id"
     .where((eb) => eb.not(eb.exists(eb.selectFrom("offers").select("offers.offer_id").whereRef("offers.driver_id", "=", "drivers.driver_id").where("offers.trip_id", "=", trip.trip_id).where("offers.status", "=", "open"))));
   if (opts.only !== undefined) q = q.where("drivers.driver_id", "in", opts.only);
   const pickup = trip.pickup as Place;
-  return (await q.execute())
+  const found = await q.execute();
+  // v0.18.206 (categoryRulesAny.moreRules.checks.dispatch): the car in use must fit the category's extra rules while the country's switch is on.
+  const misfit = await driversFailingMoreRules(ex, found, trip.category_id, opts.now);
+  return found
+    .filter((r) => !misfit.has(r.driver_id))
     .filter((r) => opts.polygon === undefined || inPolygon(r.lat, r.lng, opts.polygon))
     .map((r) => ({ id: r.driver_id, km: dispatchKm({ lat: r.lat, lng: r.lng }, pickup) }))
     .sort((a, b) => a.km - b.km || (a.id < b.id ? -1 : 1))

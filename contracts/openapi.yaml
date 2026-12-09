@@ -1,11 +1,11 @@
-# Movera API v0.18.205 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.206 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.205
+  version: 0.18.206
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.205 in this folder; this file must agree with them.
+    v0.18.206 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.205
+  version: 0.18.206
   source: contract.json
 paths:
   /auth/otp/request:
@@ -9251,7 +9251,7 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
-      description: ' v0.18.5: v0.18.5 (owner G2-D5.3: "The owner never decide !! Admin who gave him the allowed cathegories
+      description: 'v0.18.5: v0.18.5 (owner G2-D5.3: "The owner never decide !! Admin who gave him the allowed cathegories
         after approve !"): the fleet owner does not pick ride types when adding a car. POST /driver/vehicles ignores VehicleRequest.categoryIds
         (accepted for older apps, never stored); the car is still checked against the country''s base year (400 category_not_allowed,
         car:year_too_old). The admin gives the categories when approving: POST /admin/vehicles/{vehicleId}/review { decision:
@@ -9263,7 +9263,16 @@ paths:
         stored. v0.18.5 (owner G2-D5.7 "Reason always (Recommended)"): every rejection needs a reason: POST /admin/documents/{documentId}/review,
         /admin/drivers/{driverId}/documents/{type}/check and /admin/drivers/{driverId}/bank/review with decision rejected,
         and /admin/vehicles/{vehicleId}/review with rejected or blocked, without a non-empty note are 400 invalid_request,
-        reason note_required. The driver always sees why.'
+        reason note_required. The driver always sees why. v0.18.206 (contract.json#categoryRulesAny): Two refusals, kept apart.
+        "<id>:unknown_category" = the id is not in the catalog, or is archived. "<id>:category_off" = a catalog id whose rule
+        row is Off (stored or computed, seed or not). An On row the car does not fit gives the vehicleRules problem (year_too_old,
+        too_few_seats, fuel_not_allowed, fuel_required); extras follow the v0.18.3 rules. Each detail rides on that path''s
+        existing refusal. POST /admin/vehicles/{vehicleId}/review { decision: approved, categoryIds }: 409 invalid_transition,
+        reason vehicle_rules_not_met, details "<id>:unknown_category" or "<id>:category_off". Approve stays strict: every
+        category the car will hold is checked, stored ones included. An unknown id already stored on a car or driver (PATCH
+        and PUT never checked before) causes no error on read, is never removed by the system (Rule 21), gets no trips (dispatch
+        matches ids only, and fitCategories never lists it) and shows as "<id>:unknown_category" in Vehicle.ruleProblems.
+        A PATCH without categoryIds keeps it; only an admin who sends categoryIds without it removes it.'
   /admin/documents/{documentId}/review:
     post:
       operationId: adminReviewDocument
@@ -9860,7 +9869,15 @@ paths:
         are published with the same version rule but never reach the apps. v0.18.86 (J5b, contract.json#commissionSteps.validation):
         pricing with invalid CategoryPricing.commissionSteps → invalid_request, reason commission_steps_invalid, details ["step:<index>",
         "problem:<code>"] (not_a_list, too_many_steps, pct_or_amount, up_to_missing, pct_out_of_range, amount_out_of_range,
-        above_not_last, last_not_above, up_to_out_of_range, up_to_not_increasing); nothing is saved.'
+        above_not_last, last_not_above, up_to_out_of_range, up_to_not_increasing); nothing is saved. v0.18.206 (contract.json#categoryRulesAny):
+        onboarding: Publish (and save) refuses an On non-seed category whose minYear is below baseYearBuiltIn, so a new category
+        never loosens the base year; approved cars never go back to pending (no migration like 0035). Problem: vehicles.<category>:
+        the year cannot be older than <baseYear>. Publish refuses switching a category Off (on true in the live document,
+        false in the one being published) while trips of that category are booked and not finished in the country: 409 invalid_transition,
+        reason category_in_use, details "<category>:<count>". Counted: trips with category_id = the category and status not
+        terminal (live trips and reservations), whose zone is in the document''s country. Trips of another country do not
+        count. The admin waits or cancels them. This applies to every category, built-in ones included (new for built-in categories
+        in v0.18.206).'
       tags:
       - Admin · Config
       x-actor:
@@ -12202,7 +12219,17 @@ paths:
         conflict, reason plate_taken. A driver who has the car picked keeps only the categories the car still has. v0.18.183
         (contract.json#carCatalogue): PATCH /admin/vehicles/{vehicleId} also takes makeId / modelId (nullable). Changing make
         by hand without sending makeId in the same call clears make_id AND model_id (the text is no longer the catalogue''s);
-        changing only model clears model_id.'
+        changing only model clears model_id. v0.18.206 (contract.json#categoryRulesAny): Two refusals, kept apart. "<id>:unknown_category"
+        = the id is not in the catalog, or is archived. "<id>:category_off" = a catalog id whose rule row is Off (stored or
+        computed, seed or not). An On row the car does not fit gives the vehicleRules problem (year_too_old, too_few_seats,
+        fuel_not_allowed, fuel_required); extras follow the v0.18.3 rules. Each detail rides on that path''s existing refusal.
+        PATCH /admin/vehicles/{vehicleId}: 400 invalid_request, reason category_not_allowed. When categoryIds is sent, a list
+        with an unknown id is refused ("<id>:unknown_category"; new: before v0.18.206 any id was stored). When categoryIds
+        is NOT sent (e.g. only the colour changes), stored unknown ids are skipped in the check and kept; they still show
+        in Vehicle.ruleProblems. An unknown id already stored on a car or driver (PATCH and PUT never checked before) causes
+        no error on read, is never removed by the system (Rule 21), gets no trips (dispatch matches ids only, and fitCategories
+        never lists it) and shows as "<id>:unknown_category" in Vehicle.ruleProblems. A PATCH without categoryIds keeps it;
+        only an admin who sends categoryIds without it removes it.'
       tags:
       - Admin · People
       x-actor:
@@ -12313,7 +12340,16 @@ paths:
         has no endpoint. PUT /admin/drivers/{driverId}/categories { expectedVersion, categoryIds: CategoryId[] } (vehicles.edit)
         → Driver. Only categories of the driver''s picked car that the car fits (400 invalid_request, reason category_not_allowed,
         details "<category>:<problem>", problem not_on_car or a vehicleRules problem); no car picked: 409 invalid_transition,
-        reason no_vehicle; at least one category.'
+        reason no_vehicle; at least one category. v0.18.206 (contract.json#categoryRulesAny): Two refusals, kept apart. "<id>:unknown_category"
+        = the id is not in the catalog, or is archived. "<id>:category_off" = a catalog id whose rule row is Off (stored or
+        computed, seed or not). An On row the car does not fit gives the vehicleRules problem (year_too_old, too_few_seats,
+        fuel_not_allowed, fuel_required); extras follow the v0.18.3 rules. Each detail rides on that path''s existing refusal.
+        PUT /admin/drivers/{driverId}/categories: 400 invalid_request, reason category_not_allowed, details "<id>:unknown_category"
+        when the list contains one (new: before v0.18.206 only "on the car" and the rule were checked). An unknown id already
+        stored on a car or driver (PATCH and PUT never checked before) causes no error on read, is never removed by the system
+        (Rule 21), gets no trips (dispatch matches ids only, and fitCategories never lists it) and shows as "<id>:unknown_category"
+        in Vehicle.ruleProblems. A PATCH without categoryIds keeps it; only an admin who sends categoryIds without it removes
+        it.'
       tags:
       - Admin · People
       x-actor:
@@ -12774,7 +12810,14 @@ paths:
       summary: Delete a car type (archived, restorable)
       description: 'v0.7.1. Delete = archive for restoreDays days, then gone. Refused while trips of the category are booked
         and not finished: 409 invalid_transition (category_in_use). Archiving switches the category off (enabled: false) in
-        every zone''s live pricing document (a new version each) and removes it from the catalog the apps get.'
+        every zone''s live pricing document (a new version each) and removes it from the catalog the apps get. v0.18.206:
+        also refused while the category''s car rule is On in any country: 409 invalid_transition (category_rules_on) (contract.json#categoryRulesAny.archive).
+        v0.18.206 (contract.json#categoryRulesAny): POST /admin/categories/{categoryId}/archive is allowed only when the category''s
+        rule is Off in every country (a missing row counts as Off). Else 409 invalid_transition, reason category_rules_on,
+        details "country:<CC>" for each country where it is On. The category_in_use check (trips booked) stays as it was.
+        Nothing is deleted: the rule rows, car and driver categoryIds, driver preferences categoriesOff, saved-place preferred
+        category, cancel fees, pickup pay, waiting byCategory, surge and fixed routes all stay; an archived id is not offered
+        and cannot be given (unknownCategory).'
       tags:
       - Admin · Config
       x-actor:
@@ -12822,7 +12865,8 @@ paths:
       operationId: adminRestoreCategory
       summary: Restore an archived car type (old prices, off)
       description: 'v0.7.1. within restoreDays: back in the catalog with its old prices, switched off in every zone; later:
-        409 invalid_transition (restore_expired)'
+        409 invalid_transition (restore_expired) v0.18.206 (contract.json#categoryRulesAny): POST /admin/categories/{categoryId}/restore
+        brings it back Off (its stored rule rows unchanged; a country with no row reads it as Off).'
       tags:
       - Admin · Config
       x-actor:
@@ -24442,6 +24486,105 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /admin/config/onboarding/rules-impact:
+    get:
+      operationId: adminOnboardingRulesImpact
+      summary: What publishing the onboarding draft does to cars and drivers
+      description: 'v0.18.206 (contract.json#categoryRulesAny): GET /admin/config/onboarding/rules-impact?country (settings.read,
+        read only): what publishing the country''s current draft would do. Answer RulesImpact { country, categories: [{ categoryId,
+        carsNoLongerFit, driversNoLongerFit, tripsInUse }] }, one entry per category whose rule differs from the live document;
+        carsNoLongerFit = approved cars of the country that fit now and would not fit; driversNoLongerFit = drivers holding
+        the category on such a car; tripsInUse = the count publishRules.inUse refuses on (0 unless the category is switched
+        Off). No draft: categories []. Publish refuses switching a category Off (on true in the live document, false in the
+        one being published) while trips of that category are booked and not finished in the country: 409 invalid_transition,
+        reason category_in_use, details "<category>:<count>". Counted: trips with category_id = the category and status not
+        terminal (live trips and reservations), whose zone is in the document''s country. Trips of another country do not
+        count. The admin waits or cancels them. This applies to every category, built-in ones included (new for built-in categories
+        in v0.18.206). A rule change never changes cars or drivers by itself: cars that no longer fit get the red Vehicle.ruleProblems
+        as today and dispatch still offers meanwhile.'
+      tags:
+      - Admin · Config
+      x-actor:
+      - admin
+      x-permission: settings.read
+      x-read-only: true
+      parameters:
+      - name: country
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/CountryCode'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RulesImpact'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/category-audit:
+    get:
+      operationId: adminCategoryAudit
+      summary: Read-only category audit per country
+      description: 'v0.18.206 (contract.json#categoryRulesAny): GET /admin/category-audit (settings.read, read only, no writes):
+        CategoryAudit { generatedAt, countries: [{ country, missingSeedRows: CategoryId[] (seed ride categories missing from
+        the country''s published onboarding document; empty when the country uses defaults), unknownIds: [{ categoryId, cars,
+        drivers }] (ids on cars or drivers of the country that are not in the catalog or are archived), zonesOnWithoutPrice:
+        [{ zoneId, categoryId }] (zones whose live pricing has the category enabled with a zero price: CategoryPricing base,
+        perKm, perMin and minimum all Money with amountMinor 0; a missing field or a plain 0 counts as 0) }] }. The owner
+        opens it once after the server deploy and the numbers are recorded; if it shows anything, the reviewer looks before
+        any category is created.'
+      tags:
+      - Admin · Config
+      x-actor:
+      - admin
+      x-permission: settings.read
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryAudit'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -27301,7 +27444,11 @@ components:
             are on and are not extraCategories (defaults: SE 2015, FR 2016, TN 2012). An older car is 400 invalid_request,
             reason category_not_allowed, with details "<category>:year_too_old" for each of its categories ("car:year_too_old"
             when it has none), on POST /driver/vehicles and PATCH /admin/vehicles/{vehicleId}. v0.18.164: a country with settings.vehicles.maxAgeYears
-            also has the rolling age year of vehicleRules.maxAge (FR: 6 years, hybrid and electric exempt).'
+            also has the rolling age year of vehicleRules.maxAge (FR: 6 years, hybrid and electric exempt). v0.18.206 (contract.json#categoryRulesAny):
+            An unknown id already stored on a car or driver (PATCH and PUT never checked before) causes no error on read,
+            is never removed by the system (Rule 21), gets no trips (dispatch matches ids only, and fitCategories never lists
+            it) and shows as "<id>:unknown_category" in Vehicle.ruleProblems. A PATCH without categoryIds keeps it; only an
+            admin who sends categoryIds without it removes it.'
         pickable:
           type: boolean
           description: 'v0.18.0: the asking driver can pick this car now. v0.18.0 (owner decision 19: "Driver dont see documents
@@ -27364,6 +27511,30 @@ components:
             pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
           - type: 'null'
           description: 'v0.18.183 (contract.json#carCatalogue): null or missing = typed by hand (Annat).'
+        doors:
+          type: integer
+          minimum: 2
+          maximum: 5
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): number of doors (optional). Vehicle, VehicleRequest
+            (POST /driver/vehicles) and AdminVehicleUpdate (PATCH /admin/vehicles/{vehicleId}) gain optional doors (integer
+            2-5), bodyType (VehicleBodyType) and features (VehicleFeature[] of the car features, pets_opt_in excluded; unique).
+            The driver declares them; the admin confirms them at review. A car stored before v0.18.206 has none: it breaks
+            only rows that set the matching field, and only where the country''s switch is on.'
+        bodyType:
+          allOf:
+          - $ref: '#/components/schemas/VehicleBodyType'
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): body type (optional).'
+        features:
+          type: array
+          items:
+            type: string
+            enum:
+            - ramp_or_lift
+            - wheelchair_restraints
+            - child_seat
+          uniqueItems: true
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): car equipment (optional; pets_opt_in is a driver
+            preference, not listed here).'
     DriverAccountType:
       type: string
       enum:
@@ -35836,8 +36007,9 @@ components:
             v0.18.93 reasons: driver_away_from_pickup (409, the driver''s no-show while the waiting clock is stopped), invalid_auto_arrive_distance
             (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the
             driver''s stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back).
-            v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.109 reason: fleet_other_country
-            (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
+            v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.206 reason: category_rules_on
+            (409 invalid_transition, POST /admin/categories/{categoryId}/archive while the rule is On in a country; contract.json#categoryRulesAny.archive).
+            v0.18.109 reason: fleet_other_country (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
             v0.18.174 (contract.json#priceChangeAsk): price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule
             with agreedQuoteId): 409 conflict: the fresh price is higher than the agreed one and the rider has not accepted
             it; ask with the fresh quote''s price, then send again with priceAccepted true.'
@@ -37082,6 +37254,30 @@ components:
             pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
           - type: 'null'
           description: 'v0.18.183 (contract.json#carCatalogue): null or missing = typed by hand (Annat).'
+        doors:
+          type: integer
+          minimum: 2
+          maximum: 5
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): number of doors (optional). Vehicle, VehicleRequest
+            (POST /driver/vehicles) and AdminVehicleUpdate (PATCH /admin/vehicles/{vehicleId}) gain optional doors (integer
+            2-5), bodyType (VehicleBodyType) and features (VehicleFeature[] of the car features, pets_opt_in excluded; unique).
+            The driver declares them; the admin confirms them at review. A car stored before v0.18.206 has none: it breaks
+            only rows that set the matching field, and only where the country''s switch is on.'
+        bodyType:
+          allOf:
+          - $ref: '#/components/schemas/VehicleBodyType'
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): body type (optional).'
+        features:
+          type: array
+          items:
+            type: string
+            enum:
+            - ramp_or_lift
+            - wheelchair_restraints
+            - child_seat
+          uniqueItems: true
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): car equipment (optional; pets_opt_in is a driver
+            preference, not listed here).'
       description: 'v0.18.0: v0.18.0 (owner item 11: "Make them real (Recommended)"): POST /driver/vehicles is checked against
         settings.vehicles of the fleet''s country. Each categoryId must fit: the category on, year ≥ minYear, seats ≥ minSeats,
         fuel in fuels; else 400 invalid_request, reason category_not_allowed, details "<category>:<problem>" with problem
@@ -38239,6 +38435,56 @@ components:
             - hybrid
             - electric
           uniqueItems: true
+        maxAgeYears:
+          type: integer
+          minimum: 1
+          maximum: 30
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): integer 1-30 (limits.maxAgeYears), optional.
+            The category''s age year = current calendar year (UTC) minus N; a car built before it breaks the rule with year_too_old.
+            minYear, the base year and the country maxAgeYears still apply (the stricter one wins). The country''s hybridElectricExempt
+            applies to this age year too (not to minYear).'
+        minDoors:
+          type: integer
+          minimum: 2
+          maximum: 5
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): integer 2-5 (limits.minDoors), optional. A car
+            with fewer doors, or no doors given, breaks it: too_few_doors / doors_required.'
+        bodyTypes:
+          type: array
+          items:
+            $ref: '#/components/schemas/VehicleBodyType'
+          uniqueItems: true
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): array of VehicleBodyType, unique, optional;
+            missing or empty = any body type. A car whose bodyType is not listed, or has none, breaks it: body_type_not_allowed
+            / body_type_required.'
+        requiredFeatures:
+          type: array
+          items:
+            $ref: '#/components/schemas/VehicleFeature'
+          uniqueItems: true
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): array of VehicleFeature, unique, optional; missing
+            or empty = none. The car (ramp_or_lift, wheelchair_restraints, child_seat) or its driver (pets_opt_in) must have
+            each one: "feature_missing:<feature>".'
+      description: 'v0.18.206 (contract.json#categoryRulesAny): vehicles.categories[].category may be any id of the catalog
+        (archived ids included, so a stored row of an archived category still saves) or an extra (vehicleRules.extraCategories);
+        each id at most once. Any other id is refused on save and publish with the problem "vehicles.categories: unknown category
+        <id>" (400 invalid_request, as the other onboarding problems). The seed-only check is gone; nothing else in the row
+        changes (VehicleCategoryRule). GET /admin/config/onboarding?country and GET /driver/onboarding/settings answer vehicles.categories
+        with one row per ride category of the catalog that is not archived (catalog order). Stored rows of ARCHIVED categories
+        are kept and served by the admin read only; GET /driver/onboarding/settings leaves them out. A row missing from the
+        stored document is filled on read; nothing is written into drafts or published documents. Publish stores the rows
+        it is sent. A missing SEED ride category (categories.seed, not an extra) gets that country''s CONTRACT DEFAULT rule
+        (driverOnboarding.settings.defaults[country].vehicles.categories, as the defaults are used today). Example: a stored
+        SE document without "pet" reads the SE default pet rule (on, 2015, 4 seats, every fuel). A missing NON-seed catalog
+        category reads as Off: { category, on: false, minYear: the country''s base year of the built-in categories (baseYearBuiltIn;
+        the year limit when none is on), minSeats: the catalog''s CategoryDef.seats clamped to 1-9 (limits.minSeats), fuels:
+        every fuel }. Off means not offered: it is never in Vehicle.fitCategories and approve, PATCH and PUT refuse it with
+        "<id>:category_off" (as a seed category that is Off). Extras (child_seat) get no computed row; a car with an extra
+        keeps the v0.18.3 base-year rule. A custom category cannot be an extra in this job: extraCategories stays fixed. A
+        stored 7-rule document (every document published before v0.18.206) still loads and reads unchanged for its 7 rows.
+        Publish (and save) refuses an On non-seed category whose minYear is below baseYearBuiltIn, so a new category never
+        loosens the base year; approved cars never go back to pending (no migration like 0035). Problem: vehicles.<category>:
+        the year cannot be older than <baseYear>.'
     LocalText:
       type: object
       required:
@@ -38393,7 +38639,11 @@ components:
         keys are types of the country (contract types or its customTypes); guide lines within guideLimits; validMonths within
         limits.validMonths. v0.18.76: emailVerifiedForApproval is a boolean; missing = false (contract.json#emailVerified.approvalSetting).
         v0.18.164: vehicles.maxAgeYears (optional) within limits.maxAgeYears; vehicles.hybridElectricExempt (optional, missing
-        = false).'
+        = false). v0.18.206: vehicles.categories[].category is any catalog id (archived included) or an extra, not only a
+        seed id; an On non-seed category has minYear at or above the base year of the built-in categories (contract.json#categoryRulesAny.ruleIds,
+        publishRules). v0.18.206: vehicles.moreRulesOn (optional boolean, missing = false); each vehicles.categories[] row
+        may carry maxAgeYears (limits.maxAgeYears), minDoors (limits.minDoors), bodyTypes (VehicleBodyType, unique) and requiredFeatures
+        (VehicleFeature, unique); used only while moreRulesOn is true (contract.json#categoryRulesAny.moreRules).'
       required:
       - version
       - country
@@ -38574,6 +38824,23 @@ components:
               type: boolean
               description: 'v0.18.164: hybrid and electric cars are exempt from maxAgeYears (not from minYear). Missing =
                 false.'
+              default: false
+            moreRulesOn:
+              type: boolean
+              description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): OnboardingSettings.vehicles.moreRulesOn:
+                boolean per country, missing = false (ships OFF in every country; defaults SE, FR, TN false). While false
+                the server stores and serves the four fields and the admin edits them, but no check uses them (approval, PATCH,
+                PUT, fitCategories, ruleProblems, dispatch) and the driver read leaves them out. An admin switches it on per
+                country after setting the rows and reading rules-impact. With moreRulesOn true: POST /admin/vehicles/{vehicleId}/review
+                { decision: approved, categoryIds } checks each category''s four fields as it checks minYear, minSeats and
+                fuels: 409 invalid_transition, reason vehicle_rules_not_met, details "<category>:<problem>". PATCH /admin/vehicles/{vehicleId}
+                and PUT /admin/drivers/{driverId}/categories refuse the same way (400 category_not_allowed). Vehicle.fitCategories
+                leaves out a category the car breaks; Vehicle.ruleProblems lists it. With moreRulesOn true in the trip''s
+                country: a driver is offered a trip of a category only while the car in use fits the category''s row now (fitCategories,
+                which also follows the age year on 1 January and pets_opt_in). Off: dispatch is unchanged. Switching on, or
+                tightening a row, never changes cars or drivers by itself: approved cars stay approved; cars that no longer
+                fit show ruleProblems in red and, with the switch on, are not offered that category''s trips. rulesImpact
+                counts them before publish.'
               default: false
         guides:
           type: object
@@ -38815,6 +39082,7 @@ components:
             warnDays: 30
             autoHold: true
             photosNeeded: true
+            moreRulesOn: false
           customTypes: []
           texts: {}
           validMonths: {}
@@ -38942,6 +39210,7 @@ components:
             photosNeeded: true
             maxAgeYears: 6
             hybridElectricExempt: true
+            moreRulesOn: false
           customTypes: []
           texts: {}
           validMonths:
@@ -39056,6 +39325,7 @@ components:
             warnDays: 30
             autoHold: true
             photosNeeded: true
+            moreRulesOn: false
           customTypes: []
           texts: {}
           validMonths: {}
@@ -39468,6 +39738,30 @@ components:
             pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
           - type: 'null'
           description: 'v0.18.183 (contract.json#carCatalogue): null or missing = typed by hand (Annat).'
+        doors:
+          type: integer
+          minimum: 2
+          maximum: 5
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): number of doors (optional). Vehicle, VehicleRequest
+            (POST /driver/vehicles) and AdminVehicleUpdate (PATCH /admin/vehicles/{vehicleId}) gain optional doors (integer
+            2-5), bodyType (VehicleBodyType) and features (VehicleFeature[] of the car features, pets_opt_in excluded; unique).
+            The driver declares them; the admin confirms them at review. A car stored before v0.18.206 has none: it breaks
+            only rows that set the matching field, and only where the country''s switch is on.'
+        bodyType:
+          allOf:
+          - $ref: '#/components/schemas/VehicleBodyType'
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): body type (optional).'
+        features:
+          type: array
+          items:
+            type: string
+            enum:
+            - ramp_or_lift
+            - wheelchair_restraints
+            - child_seat
+          uniqueItems: true
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): car equipment (optional; pets_opt_in is a driver
+            preference, not listed here).'
     AdminVehicleDriverCommand:
       type: object
       description: 'POST /admin/vehicles/{vehicleId}/driver { expectedVersion, driverId: Id | null } (vehicles.edit) → Vehicle.
@@ -43888,6 +44182,11 @@ components:
           - type: 'null'
           description: null until the driver saves once on the server; the app then uploads the choice it kept on the phone
             once (one-time upload) and afterwards follows the server.
+        petsOptIn:
+          type: boolean
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): the DRIVER accepts pets (DriverPreferences.petsOptIn,
+            missing = false); not a car feature. Optional in an update (missing = unchanged); read missing = false.'
+          default: false
     DriverPreferencesUpdate:
       type: object
       required:
@@ -43901,6 +44200,11 @@ components:
           maxItems: 50
           description: The ride categories the driver switched off in Ride preferences (CategoryId[]; an unknown id is 400
             invalid_request, reason unknown_category). Empty = every category his account and car allow.
+        petsOptIn:
+          type: boolean
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): the DRIVER accepts pets (DriverPreferences.petsOptIn,
+            missing = false); not a car feature. Optional in an update (missing = unchanged); read missing = false.'
+          default: false
     EmergencyContact:
       type: object
       description: 'v0.18.26: EmergencyContact { name 1-80, phone (digits, optional leading +, 3-15 digits), relation? 0-40
@@ -49812,3 +50116,140 @@ components:
             - $ref: '#/components/schemas/PickupEtaEstimate'
           description: One entry per category of the zone.
       additionalProperties: false
+    RulesImpactEntry:
+      type: object
+      description: 'v0.18.206 (contract.json#categoryRulesAny): one category whose rule differs from the live document.'
+      required:
+      - categoryId
+      - carsNoLongerFit
+      - driversNoLongerFit
+      - tripsInUse
+      properties:
+        categoryId:
+          $ref: '#/components/schemas/CategoryId'
+        carsNoLongerFit:
+          type: integer
+          minimum: 0
+        driversNoLongerFit:
+          type: integer
+          minimum: 0
+        tripsInUse:
+          type: integer
+          minimum: 0
+      additionalProperties: false
+    RulesImpact:
+      type: object
+      description: 'v0.18.206 (contract.json#categoryRulesAny): GET /admin/config/onboarding/rules-impact?country (settings.read,
+        read only): what publishing the country''s current draft would do. Answer RulesImpact { country, categories: [{ categoryId,
+        carsNoLongerFit, driversNoLongerFit, tripsInUse }] }, one entry per category whose rule differs from the live document;
+        carsNoLongerFit = approved cars of the country that fit now and would not fit; driversNoLongerFit = drivers holding
+        the category on such a car; tripsInUse = the count publishRules.inUse refuses on (0 unless the category is switched
+        Off). No draft: categories []. Before publish the panel shows "N cars no longer fit" (and drivers) per category (texts.rulesImpact).'
+      required:
+      - country
+      - categories
+      properties:
+        country:
+          $ref: '#/components/schemas/CountryCode'
+        categories:
+          type: array
+          items:
+            $ref: '#/components/schemas/RulesImpactEntry'
+      additionalProperties: false
+    CategoryAuditUnknownId:
+      type: object
+      description: 'v0.18.206 (contract.json#categoryRulesAny): an id held by cars or drivers that is not in the catalog or
+        is archived (any text, as stored).'
+      required:
+      - categoryId
+      - cars
+      - drivers
+      properties:
+        categoryId:
+          type: string
+          minLength: 1
+        cars:
+          type: integer
+          minimum: 0
+        drivers:
+          type: integer
+          minimum: 0
+      additionalProperties: false
+    CategoryAuditZone:
+      type: object
+      description: 'v0.18.206 (contract.json#categoryRulesAny): a zone whose live pricing has the category enabled with a
+        zero price.'
+      required:
+      - zoneId
+      - categoryId
+      properties:
+        zoneId:
+          $ref: '#/components/schemas/Id'
+        categoryId:
+          $ref: '#/components/schemas/CategoryId'
+      additionalProperties: false
+    CategoryAuditCountry:
+      type: object
+      required:
+      - country
+      - missingSeedRows
+      - unknownIds
+      - zonesOnWithoutPrice
+      properties:
+        country:
+          $ref: '#/components/schemas/CountryCode'
+        missingSeedRows:
+          type: array
+          items:
+            $ref: '#/components/schemas/CategoryId'
+        unknownIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/CategoryAuditUnknownId'
+        zonesOnWithoutPrice:
+          type: array
+          items:
+            $ref: '#/components/schemas/CategoryAuditZone'
+      additionalProperties: false
+    CategoryAudit:
+      type: object
+      description: 'v0.18.206 (contract.json#categoryRulesAny): GET /admin/category-audit (settings.read, read only, no writes):
+        CategoryAudit { generatedAt, countries: [{ country, missingSeedRows: CategoryId[] (seed ride categories missing from
+        the country''s published onboarding document; empty when the country uses defaults), unknownIds: [{ categoryId, cars,
+        drivers }] (ids on cars or drivers of the country that are not in the catalog or are archived), zonesOnWithoutPrice:
+        [{ zoneId, categoryId }] (zones whose live pricing has the category enabled with a zero price: CategoryPricing base,
+        perKm, perMin and minimum all Money with amountMinor 0; a missing field or a plain 0 counts as 0) }] }. The owner
+        opens it once after the server deploy and the numbers are recorded; if it shows anything, the reviewer looks before
+        any category is created.'
+      required:
+      - generatedAt
+      - countries
+      properties:
+        generatedAt:
+          $ref: '#/components/schemas/Timestamp'
+        countries:
+          type: array
+          items:
+            $ref: '#/components/schemas/CategoryAuditCountry'
+      additionalProperties: false
+    VehicleBodyType:
+      type: string
+      enum:
+      - sedan
+      - hatchback
+      - estate
+      - suv
+      - mpv
+      - van
+      description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): body type of a car.'
+    VehicleFeature:
+      type: string
+      enum:
+      - ramp_or_lift
+      - wheelchair_restraints
+      - child_seat
+      - pets_opt_in
+      description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): equipment a category may require. ramp_or_lift:
+        an approved wheelchair ramp or lift (car feature, admin checks it with the car''s documents). wheelchair_restraints:
+        wheelchair securing straps (car feature). child_seat: a booster or child seat in the car (car feature; SE: never in
+        the front seat). pets_opt_in: the DRIVER accepts pets (DriverPreferences.petsOptIn, missing = false); not a car feature.'
