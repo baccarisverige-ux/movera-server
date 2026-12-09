@@ -2,7 +2,8 @@ import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { insertRider } from "../support/seed.js";
-import { createVoucher, listVouchers, redeemVoucher, type VoucherInput } from "../../src/promotions/vouchers.js";
+import { createVoucher, redeemVoucher, type VoucherInput } from "../../src/promotions/vouchers.js";
+import { listVouchers } from "../../src/promotions/voucherList.js";
 import { NOW } from "./fixtures/world.js";
 
 /**

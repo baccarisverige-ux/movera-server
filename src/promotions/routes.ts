@@ -9,6 +9,7 @@ import { commandPromotion, createPromotion, setBudget, type PromotionInput } fro
 import type { GroupMembership } from "./ports.js";
 import { costReport, mine, results } from "./report.js";
 import { createVoucher, redeemVoucher, type VoucherInput } from "./vouchers.js";
+import { listVouchers } from "./voucherList.js";
 
 /**
  * v0.18.213 draft (contract.json#promotions.endpoints, openapi part 2270). NOT mounted in app.ts (b2). Admin: riders.read
@@ -58,6 +59,12 @@ const VoucherSchema = z.object({
   budgetMinor: Minor.nullable().optional(),
   startsLocal: z.string(),
   endsLocal: z.string(),
+}).strict();
+const VoucherListQuery = z.object({
+  country: z.string().regex(/^[A-Z]{2}$/).optional(),
+  status: z.enum(["running", "paused", "ended"]).optional(),
+  cursor: z.string().max(512).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
 }).strict();
 const RedeemSchema = z.object({ code: z.string().max(40) }).strict();
 const Params = z.object({ promotionId: ID });
@@ -110,6 +117,11 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
     await authenticateAdmin(request, guard, "finance.read");
     const q = parseBody(CostQuery, request.query);
     return { rows: await costReport(deps.db, new Date(q.from), new Date(q.to)) };
+  });
+
+  app.get(`${API_PREFIX}/admin/vouchers`, async (request) => {
+    await authenticateAdmin(request, guard, "riders.read");
+    return listVouchers(deps.db, parseBody(VoucherListQuery, request.query), now());
   });
 
   app.post(`${API_PREFIX}/admin/vouchers`, async (request, reply) => {
