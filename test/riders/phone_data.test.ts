@@ -157,9 +157,13 @@ async function riderId(headers: Record<string, string>): Promise<string> {
 describe("driver ride preferences and emergency contacts", () => {
   it("starts empty with updatedAt null, saves, and only the driver sees his own", async () => {
     const empty = (await call(app, "GET", "/driver/preferences", driverB.headers)).json();
-    expect(empty).toEqual({ categoriesOff: [], updatedAt: null });
+    expect(empty).toEqual({ categoriesOff: [], petsOptIn: false, updatedAt: null });
     const saved = await call(app, "PUT", "/driver/preferences", driverB.headers, { categoriesOff: ["premium", "premium"] });
-    expect(saved.json()).toEqual({ categoriesOff: ["premium"], updatedAt: clock.now.toISOString() });
+    expect(saved.json()).toEqual({ categoriesOff: ["premium"], petsOptIn: false, updatedAt: clock.now.toISOString() });
+    // v0.18.206 (categoryRulesAny.moreRules): petsOptIn is optional in the update; missing keeps it.
+    const pets = await call(app, "PUT", "/driver/preferences", driverB.headers, { categoriesOff: ["premium"], petsOptIn: true });
+    expect(pets.json()).toMatchObject({ petsOptIn: true });
+    expect((await call(app, "PUT", "/driver/preferences", driverB.headers, { categoriesOff: ["premium"] })).json()).toMatchObject({ petsOptIn: true });
     expect((await call(app, "GET", "/driver/preferences", driverA.headers)).json().categoriesOff).toEqual([]);
     const unknown = await call(app, "PUT", "/driver/preferences", driverB.headers, { categoriesOff: ["no_such_type"] });
     expect(unknown.statusCode).toBe(400);

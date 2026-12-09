@@ -27511,6 +27511,30 @@ components:
             pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
           - type: 'null'
           description: 'v0.18.183 (contract.json#carCatalogue): null or missing = typed by hand (Annat).'
+        doors:
+          type: integer
+          minimum: 2
+          maximum: 5
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): number of doors (optional). Vehicle, VehicleRequest
+            (POST /driver/vehicles) and AdminVehicleUpdate (PATCH /admin/vehicles/{vehicleId}) gain optional doors (integer
+            2-5), bodyType (VehicleBodyType) and features (VehicleFeature[] of the car features, pets_opt_in excluded; unique).
+            The driver declares them; the admin confirms them at review. A car stored before v0.18.206 has none: it breaks
+            only rows that set the matching field, and only where the country''s switch is on.'
+        bodyType:
+          allOf:
+          - $ref: '#/components/schemas/VehicleBodyType'
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): body type (optional).'
+        features:
+          type: array
+          items:
+            type: string
+            enum:
+            - ramp_or_lift
+            - wheelchair_restraints
+            - child_seat
+          uniqueItems: true
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): car equipment (optional; pets_opt_in is a driver
+            preference, not listed here).'
     DriverAccountType:
       type: string
       enum:
@@ -37230,6 +37254,30 @@ components:
             pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
           - type: 'null'
           description: 'v0.18.183 (contract.json#carCatalogue): null or missing = typed by hand (Annat).'
+        doors:
+          type: integer
+          minimum: 2
+          maximum: 5
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): number of doors (optional). Vehicle, VehicleRequest
+            (POST /driver/vehicles) and AdminVehicleUpdate (PATCH /admin/vehicles/{vehicleId}) gain optional doors (integer
+            2-5), bodyType (VehicleBodyType) and features (VehicleFeature[] of the car features, pets_opt_in excluded; unique).
+            The driver declares them; the admin confirms them at review. A car stored before v0.18.206 has none: it breaks
+            only rows that set the matching field, and only where the country''s switch is on.'
+        bodyType:
+          allOf:
+          - $ref: '#/components/schemas/VehicleBodyType'
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): body type (optional).'
+        features:
+          type: array
+          items:
+            type: string
+            enum:
+            - ramp_or_lift
+            - wheelchair_restraints
+            - child_seat
+          uniqueItems: true
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): car equipment (optional; pets_opt_in is a driver
+            preference, not listed here).'
       description: 'v0.18.0: v0.18.0 (owner item 11: "Make them real (Recommended)"): POST /driver/vehicles is checked against
         settings.vehicles of the fleet''s country. Each categoryId must fit: the category on, year ≥ minYear, seats ≥ minSeats,
         fuel in fuels; else 400 invalid_request, reason category_not_allowed, details "<category>:<problem>" with problem
@@ -38387,6 +38435,36 @@ components:
             - hybrid
             - electric
           uniqueItems: true
+        maxAgeYears:
+          type: integer
+          minimum: 1
+          maximum: 30
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): integer 1-30 (limits.maxAgeYears), optional.
+            The category''s age year = current calendar year (UTC) minus N; a car built before it breaks the rule with year_too_old.
+            minYear, the base year and the country maxAgeYears still apply (the stricter one wins). The country''s hybridElectricExempt
+            applies to this age year too (not to minYear).'
+        minDoors:
+          type: integer
+          minimum: 2
+          maximum: 5
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): integer 2-5 (limits.minDoors), optional. A car
+            with fewer doors, or no doors given, breaks it: too_few_doors / doors_required.'
+        bodyTypes:
+          type: array
+          items:
+            $ref: '#/components/schemas/VehicleBodyType'
+          uniqueItems: true
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): array of VehicleBodyType, unique, optional;
+            missing or empty = any body type. A car whose bodyType is not listed, or has none, breaks it: body_type_not_allowed
+            / body_type_required.'
+        requiredFeatures:
+          type: array
+          items:
+            $ref: '#/components/schemas/VehicleFeature'
+          uniqueItems: true
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): array of VehicleFeature, unique, optional; missing
+            or empty = none. The car (ramp_or_lift, wheelchair_restraints, child_seat) or its driver (pets_opt_in) must have
+            each one: "feature_missing:<feature>".'
       description: 'v0.18.206 (contract.json#categoryRulesAny): vehicles.categories[].category may be any id of the catalog
         (archived ids included, so a stored row of an archived category still saves) or an extra (vehicleRules.extraCategories);
         each id at most once. Any other id is refused on save and publish with the problem "vehicles.categories: unknown category
@@ -38563,7 +38641,9 @@ components:
         v0.18.164: vehicles.maxAgeYears (optional) within limits.maxAgeYears; vehicles.hybridElectricExempt (optional, missing
         = false). v0.18.206: vehicles.categories[].category is any catalog id (archived included) or an extra, not only a
         seed id; an On non-seed category has minYear at or above the base year of the built-in categories (contract.json#categoryRulesAny.ruleIds,
-        publishRules).'
+        publishRules). v0.18.206: vehicles.moreRulesOn (optional boolean, missing = false); each vehicles.categories[] row
+        may carry maxAgeYears (limits.maxAgeYears), minDoors (limits.minDoors), bodyTypes (VehicleBodyType, unique) and requiredFeatures
+        (VehicleFeature, unique); used only while moreRulesOn is true (contract.json#categoryRulesAny.moreRules).'
       required:
       - version
       - country
@@ -38744,6 +38824,23 @@ components:
               type: boolean
               description: 'v0.18.164: hybrid and electric cars are exempt from maxAgeYears (not from minYear). Missing =
                 false.'
+              default: false
+            moreRulesOn:
+              type: boolean
+              description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): OnboardingSettings.vehicles.moreRulesOn:
+                boolean per country, missing = false (ships OFF in every country; defaults SE, FR, TN false). While false
+                the server stores and serves the four fields and the admin edits them, but no check uses them (approval, PATCH,
+                PUT, fitCategories, ruleProblems, dispatch) and the driver read leaves them out. An admin switches it on per
+                country after setting the rows and reading rules-impact. With moreRulesOn true: POST /admin/vehicles/{vehicleId}/review
+                { decision: approved, categoryIds } checks each category''s four fields as it checks minYear, minSeats and
+                fuels: 409 invalid_transition, reason vehicle_rules_not_met, details "<category>:<problem>". PATCH /admin/vehicles/{vehicleId}
+                and PUT /admin/drivers/{driverId}/categories refuse the same way (400 category_not_allowed). Vehicle.fitCategories
+                leaves out a category the car breaks; Vehicle.ruleProblems lists it. With moreRulesOn true in the trip''s
+                country: a driver is offered a trip of a category only while the car in use fits the category''s row now (fitCategories,
+                which also follows the age year on 1 January and pets_opt_in). Off: dispatch is unchanged. Switching on, or
+                tightening a row, never changes cars or drivers by itself: approved cars stay approved; cars that no longer
+                fit show ruleProblems in red and, with the switch on, are not offered that category''s trips. rulesImpact
+                counts them before publish.'
               default: false
         guides:
           type: object
@@ -38985,6 +39082,7 @@ components:
             warnDays: 30
             autoHold: true
             photosNeeded: true
+            moreRulesOn: false
           customTypes: []
           texts: {}
           validMonths: {}
@@ -39112,6 +39210,7 @@ components:
             photosNeeded: true
             maxAgeYears: 6
             hybridElectricExempt: true
+            moreRulesOn: false
           customTypes: []
           texts: {}
           validMonths:
@@ -39226,6 +39325,7 @@ components:
             warnDays: 30
             autoHold: true
             photosNeeded: true
+            moreRulesOn: false
           customTypes: []
           texts: {}
           validMonths: {}
@@ -39638,6 +39738,30 @@ components:
             pattern: ^[a-z0-9][a-z0-9.-]{0,79}$
           - type: 'null'
           description: 'v0.18.183 (contract.json#carCatalogue): null or missing = typed by hand (Annat).'
+        doors:
+          type: integer
+          minimum: 2
+          maximum: 5
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): number of doors (optional). Vehicle, VehicleRequest
+            (POST /driver/vehicles) and AdminVehicleUpdate (PATCH /admin/vehicles/{vehicleId}) gain optional doors (integer
+            2-5), bodyType (VehicleBodyType) and features (VehicleFeature[] of the car features, pets_opt_in excluded; unique).
+            The driver declares them; the admin confirms them at review. A car stored before v0.18.206 has none: it breaks
+            only rows that set the matching field, and only where the country''s switch is on.'
+        bodyType:
+          allOf:
+          - $ref: '#/components/schemas/VehicleBodyType'
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): body type (optional).'
+        features:
+          type: array
+          items:
+            type: string
+            enum:
+            - ramp_or_lift
+            - wheelchair_restraints
+            - child_seat
+          uniqueItems: true
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): car equipment (optional; pets_opt_in is a driver
+            preference, not listed here).'
     AdminVehicleDriverCommand:
       type: object
       description: 'POST /admin/vehicles/{vehicleId}/driver { expectedVersion, driverId: Id | null } (vehicles.edit) → Vehicle.
@@ -44058,6 +44182,11 @@ components:
           - type: 'null'
           description: null until the driver saves once on the server; the app then uploads the choice it kept on the phone
             once (one-time upload) and afterwards follows the server.
+        petsOptIn:
+          type: boolean
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): the DRIVER accepts pets (DriverPreferences.petsOptIn,
+            missing = false); not a car feature. Optional in an update (missing = unchanged); read missing = false.'
+          default: false
     DriverPreferencesUpdate:
       type: object
       required:
@@ -44071,6 +44200,11 @@ components:
           maxItems: 50
           description: The ride categories the driver switched off in Ride preferences (CategoryId[]; an unknown id is 400
             invalid_request, reason unknown_category). Empty = every category his account and car allow.
+        petsOptIn:
+          type: boolean
+          description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): the DRIVER accepts pets (DriverPreferences.petsOptIn,
+            missing = false); not a car feature. Optional in an update (missing = unchanged); read missing = false.'
+          default: false
     EmergencyContact:
       type: object
       description: 'v0.18.26: EmergencyContact { name 1-80, phone (digits, optional leading +, 3-15 digits), relation? 0-40
@@ -50098,3 +50232,24 @@ components:
           items:
             $ref: '#/components/schemas/CategoryAuditCountry'
       additionalProperties: false
+    VehicleBodyType:
+      type: string
+      enum:
+      - sedan
+      - hatchback
+      - estate
+      - suv
+      - mpv
+      - van
+      description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): body type of a car.'
+    VehicleFeature:
+      type: string
+      enum:
+      - ramp_or_lift
+      - wheelchair_restraints
+      - child_seat
+      - pets_opt_in
+      description: 'v0.18.206 (contract.json#categoryRulesAny.moreRules): equipment a category may require. ramp_or_lift:
+        an approved wheelchair ramp or lift (car feature, admin checks it with the car''s documents). wheelchair_restraints:
+        wheelchair securing straps (car feature). child_seat: a booster or child seat in the car (car feature; SE: never in
+        the front seat). pets_opt_in: the DRIVER accepts pets (DriverPreferences.petsOptIn, missing = false); not a car feature.'

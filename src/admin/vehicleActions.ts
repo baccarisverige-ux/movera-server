@@ -6,10 +6,10 @@ import type { Principal } from "../auth/guard.js";
 import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { parseBody } from "../http/validate.js";
 import { reviewDocument } from "../documents/service.js";
-import { carRuleProblems, categoryProblem, onboardingSettings, type Fuel } from "../drivers/onboardingSettings.js";
+import { CAR_FEATURES, MORE_RULES, SETTINGS, carRuleProblems, categoryProblem, onboardingSettings, type Fuel } from "../drivers/onboardingSettings.js";
 import { givableIds, loadCatalog } from "../drivers/categoryRules.js";
 import { vehicleCountry, vehicleDocumentBlockers } from "../drivers/readiness.js";
-import { driverView, loadDriver, vehicleFullView, type DriverRow, type VehicleRow } from "../drivers/service.js";
+import { carFactsFor, driverView, loadDriver, vehicleFullView, type DriverRow, type VehicleRow } from "../drivers/service.js";
 import { audit } from "./audit.js";
 import { maskDriverView } from "./masking.js";
 import { addressOf, adminMoveDriverCountry } from "../drivers/onboarding.js";
@@ -22,6 +22,7 @@ import { addressOf, adminMoveDriverCountry } from "../drivers/onboarding.js";
 
 const ID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const FUELS = ["petrol", "diesel", "hybrid", "electric"] as const;
+const MORE_LIMITS = SETTINGS.limits;
 const UpdateBody = z.object({
   expectedVersion: z.number().int().min(1),
   make: z.string().min(1).max(80).optional(),
@@ -35,12 +36,18 @@ const UpdateBody = z.object({
   seats: z.number().int().min(1).max(20).optional(),
   fuel: z.enum(FUELS).optional(),
   categoryIds: z.array(z.string().min(1).max(40)).max(20).optional(),
+  // v0.18.206 (categoryRulesAny.moreRules.vehicle): the admin confirms doors, body type and equipment.
+  doors: z.number().int().min(MORE_LIMITS.minDoors[0]).max(MORE_LIMITS.minDoors[1]).optional(),
+  bodyType: z.enum(MORE_RULES.bodyTypes as [string, ...string[]]).optional(),
+  features: z.array(z.enum(CAR_FEATURES as unknown as [string, ...string[]])).max(10).refine((f) => new Set(f).size === f.length, "repeated feature").optional(),
 });
 const LinkBody = z.object({ expectedVersion: z.number().int().min(1), driverId: ID.nullable() });
 const CategoriesBody = z.object({ expectedVersion: z.number().int().min(1), categoryIds: z.array(z.string().min(1).max(40)).min(1).max(20) });
 const BankBody = z.object({ decision: z.enum(["approved", "rejected"]), note: z.string().max(1000).optional() });
 
 type Car = VehicleRow & { fuel: Fuel | null };
+/** v0.18.206 (categoryRulesAny.moreRules.vehicle): the car facts the rules read. */
+type CarIn = { fleet_id: string | null; driver_id: string | null; year: number; seats: number; fuel: Fuel | null; doors?: number | null; body_type?: string | null; features?: string[] | null };
 const covers = (who: Principal, zone: string | null | undefined) => who.zones.includes("*") || (zone !== null && zone !== undefined && who.zones.includes(zone));
 
 async function zoneOfCar(ex: Executor, v: { fleet_id: string | null; driver_id: string | null }): Promise<string | null> {
@@ -68,28 +75,30 @@ export async function driverOfAdmin(ex: Executor, who: Principal, driverId: stri
 }
 
 /** "<category>:<problem>" for each category the car does not fit in its country (none when it has no country). */
-async function carProblems(ex: Executor, car: { fleet_id: string | null; driver_id: string | null; year: number; seats: number; fuel: Fuel | null }, categoryIds: string[]): Promise<string[]> {
+async function carProblems(ex: Executor, car: CarIn, categoryIds: string[]): Promise<string[]> {
   const country = await vehicleCountry(ex, car);
   if (!country) return [];
   const settings = await onboardingSettings(ex, country);
+  const facts = await carFactsFor(ex, car, settings);
   return categoryIds.flatMap((c) => {
-    const problem = categoryProblem({ year: car.year, seats: car.seats, fuel: car.fuel }, settings, c);
+    const problem = categoryProblem(facts, settings, c);
     return problem === null ? [] : [`${c}:${problem}`];
   });
 }
 
 /** v0.18.3 (R2): the whole car against the rules (base year, every category, an extra alone). */
-async function wholeCarProblems(ex: Executor, car: { fleet_id: string | null; driver_id: string | null; year: number; seats: number; fuel: Fuel | null }, categoryIds: string[]): Promise<string[]> {
+async function wholeCarProblems(ex: Executor, car: CarIn, categoryIds: string[]): Promise<string[]> {
   const country = await vehicleCountry(ex, car);
   if (!country) return [];
-  return carRuleProblems({ year: car.year, seats: car.seats, fuel: car.fuel }, await onboardingSettings(ex, country), categoryIds);
+  const settings = await onboardingSettings(ex, country);
+  return carRuleProblems(await carFactsFor(ex, car, settings), settings, categoryIds);
 }
 
 /**
  * v0.18.206 (categoryRulesAny.unknownCategory.paths.patch): with categoryIds sent, an id that is not a catalog category
  * (or is archived) is "<id>:unknown_category"; without them, stored unknown ids are skipped in the check and kept.
  */
-async function patchProblems(ex: Executor, car: { fleet_id: string | null; driver_id: string | null; year: number; seats: number; fuel: Fuel | null }, categoryIds: string[], sent: boolean): Promise<string[]> {
+async function patchProblems(ex: Executor, car: CarIn, categoryIds: string[], sent: boolean): Promise<string[]> {
   const known = givableIds(await loadCatalog(ex));
   const unknown = categoryIds.filter((c) => !known.has(c));
   const whole = (await wholeCarProblems(ex, car, categoryIds)).filter((p) => !unknown.some((c) => p === `${c}:unknown_category`));
@@ -101,7 +110,7 @@ export async function adminUpdateVehicle(trx: Trx, who: Principal, vehicleId: st
   const { car, zone } = await carInScope(trx, who, vehicleId, true);
   const body = parseBody(UpdateBody, rawBody);
   if (car.version !== body.expectedVersion) throw new ApiError("version_mismatch", "The car changed since you last saw it.", { projection: await vehicleFullView(trx, car) });
-  const next = { year: body.year ?? car.year, seats: body.seats ?? car.seats, fuel: body.fuel ?? car.fuel, category_ids: body.categoryIds ?? car.category_ids };
+  const next = { year: body.year ?? car.year, seats: body.seats ?? car.seats, fuel: body.fuel ?? car.fuel, category_ids: body.categoryIds ?? car.category_ids, doors: body.doors ?? car.doors ?? null, body_type: body.bodyType ?? car.body_type ?? null, features: body.features ?? car.features ?? null };
   const problems = await patchProblems(trx, { ...car, ...next }, next.category_ids, body.categoryIds !== undefined);
   if (problems.length > 0) throw new ApiError("invalid_request", "The car does not fit every category.", { reason: "category_not_allowed", details: problems });
   const changes = {
@@ -114,6 +123,9 @@ export async function adminUpdateVehicle(trx: Trx, who: Principal, vehicleId: st
     ...(body.seats !== undefined ? { seats: body.seats } : {}),
     ...(body.fuel !== undefined ? { fuel: body.fuel } : {}),
     ...(body.categoryIds !== undefined ? { category_ids: body.categoryIds } : {}),
+    ...(body.doors !== undefined ? { doors: body.doors } : {}),
+    ...(body.bodyType !== undefined ? { body_type: body.bodyType } : {}),
+    ...(body.features !== undefined ? { features: body.features } : {}),
   };
   try {
     await trx.updateTable("vehicles").set({ ...changes, version: car.version + 1, updated_at: now }).where("vehicle_id", "=", vehicleId).execute();

@@ -715,5 +715,199 @@
    }
   },
   "note": "CategoryPricing money fields are Money objects (fixtures/config/pricing_document.json); zero = amountMinor 0 in all four."
+ },
+ "moreRules": {
+  "note": "v0.18.206 moreRules: reference check of maxAgeYears, minDoors, bodyTypes and requiredFeatures (contract.json#categoryRulesAny.moreRules). nowYear fixes the calendar year.",
+  "nowYear": 2026,
+  "rows": {
+   "comfort": {
+    "category": "comfort",
+    "on": true,
+    "minYear": 2015,
+    "minSeats": 4,
+    "fuels": [
+     "petrol",
+     "diesel",
+     "hybrid",
+     "electric"
+    ],
+    "maxAgeYears": 6,
+    "minDoors": 4,
+    "bodyTypes": [
+     "sedan",
+     "suv"
+    ]
+   },
+   "pet": {
+    "category": "pet",
+    "on": true,
+    "minYear": 2015,
+    "minSeats": 4,
+    "fuels": [
+     "petrol",
+     "diesel",
+     "hybrid",
+     "electric"
+    ],
+    "requiredFeatures": [
+     "pets_opt_in"
+    ]
+   },
+   "wheelchair": {
+    "category": "wheelchair",
+    "on": true,
+    "minYear": 2015,
+    "minSeats": 2,
+    "fuels": [
+     "petrol",
+     "diesel",
+     "hybrid",
+     "electric"
+    ],
+    "bodyTypes": [
+     "mpv",
+     "van"
+    ],
+    "requiredFeatures": [
+     "ramp_or_lift",
+     "wheelchair_restraints"
+    ]
+   }
+  },
+  "cases": [
+   {
+    "name": "switch off: extra fields ignored",
+    "moreRulesOn": false,
+    "category": "comfort",
+    "car": {
+     "year": 2016,
+     "seats": 4,
+     "fuel": "petrol"
+    },
+    "petsOptIn": false,
+    "problems": []
+   },
+   {
+    "name": "comfort fits",
+    "moreRulesOn": true,
+    "category": "comfort",
+    "car": {
+     "year": 2021,
+     "seats": 4,
+     "fuel": "petrol",
+     "doors": 4,
+     "bodyType": "sedan"
+    },
+    "petsOptIn": false,
+    "problems": []
+   },
+   {
+    "name": "comfort too old by max age",
+    "moreRulesOn": true,
+    "category": "comfort",
+    "car": {
+     "year": 2019,
+     "seats": 4,
+     "fuel": "petrol",
+     "doors": 4,
+     "bodyType": "suv"
+    },
+    "petsOptIn": false,
+    "problems": [
+     "comfort:year_too_old"
+    ]
+   },
+   {
+    "name": "comfort hybrid exempt from max age",
+    "moreRulesOn": true,
+    "hybridElectricExempt": true,
+    "category": "comfort",
+    "car": {
+     "year": 2019,
+     "seats": 4,
+     "fuel": "hybrid",
+     "doors": 4,
+     "bodyType": "suv"
+    },
+    "petsOptIn": false,
+    "problems": []
+   },
+   {
+    "name": "comfort no doors no body",
+    "moreRulesOn": true,
+    "category": "comfort",
+    "car": {
+     "year": 2022,
+     "seats": 4,
+     "fuel": "petrol"
+    },
+    "petsOptIn": false,
+    "problems": [
+     "comfort:doors_required",
+     "comfort:body_type_required"
+    ]
+   },
+   {
+    "name": "comfort hatchback with 2 doors",
+    "moreRulesOn": true,
+    "category": "comfort",
+    "car": {
+     "year": 2022,
+     "seats": 4,
+     "fuel": "petrol",
+     "doors": 2,
+     "bodyType": "hatchback"
+    },
+    "petsOptIn": false,
+    "problems": [
+     "comfort:too_few_doors",
+     "comfort:body_type_not_allowed"
+    ]
+   },
+   {
+    "name": "pet needs driver opt-in",
+    "moreRulesOn": true,
+    "category": "pet",
+    "car": {
+     "year": 2020,
+     "seats": 4,
+     "fuel": "petrol"
+    },
+    "petsOptIn": false,
+    "problems": [
+     "pet:feature_missing:pets_opt_in"
+    ]
+   },
+   {
+    "name": "pet with opt-in",
+    "moreRulesOn": true,
+    "category": "pet",
+    "car": {
+     "year": 2020,
+     "seats": 4,
+     "fuel": "petrol"
+    },
+    "petsOptIn": true,
+    "problems": []
+   },
+   {
+    "name": "wheelchair missing restraints",
+    "moreRulesOn": true,
+    "category": "wheelchair",
+    "car": {
+     "year": 2020,
+     "seats": 5,
+     "fuel": "diesel",
+     "bodyType": "van",
+     "features": [
+      "ramp_or_lift"
+     ]
+    },
+    "petsOptIn": false,
+    "problems": [
+     "wheelchair:feature_missing:wheelchair_restraints"
+    ]
+   }
+  ]
  }
 }

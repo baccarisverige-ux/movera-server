@@ -6,8 +6,10 @@ import { ApiError } from "../http/errors.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
 import { CATEGORY_SEED, givableIds, loadCatalog, withComputedRules } from "../drivers/categoryRules.js";
-import { EXTRA_CATEGORIES, categoryProblem, onboardingSettings, publishedOnboarding, type Fuel, type OnboardingSettings } from "../drivers/onboardingSettings.js";
+import { EXTRA_CATEGORIES, categoryProblem, onboardingSettings, publishedOnboarding, type CategoryRule, type Fuel, type OnboardingSettings } from "../drivers/onboardingSettings.js";
 import { switchedOff, tripsInUse } from "../config/onboardingCategoryGuards.js";
+import { carFactsOf } from "../drivers/service.js";
+import { petsOptInOf } from "../accounts/phoneData.js";
 
 /**
  * Contract v0.18.206 (contract.json#categoryRulesAny): the read-only admin reads (settings.read, no writes) and the
@@ -39,7 +41,7 @@ async function approvedCars(ex: Executor, country: string) {
     .selectFrom("vehicles")
     .leftJoin("fleets", "fleets.fleet_id", "vehicles.fleet_id")
     .leftJoin("drivers as owner", "owner.driver_id", "vehicles.driver_id")
-    .select(["vehicles.vehicle_id", "vehicles.year", "vehicles.seats", "vehicles.fuel"])
+    .select(["vehicles.vehicle_id", "vehicles.year", "vehicles.seats", "vehicles.fuel", "vehicles.doors", "vehicles.body_type", "vehicles.features", "vehicles.driver_id"])
     .where("vehicles.status", "=", "approved")
     .where((eb) => eb.or([eb("fleets.country", "=", country), eb.and([eb("vehicles.fleet_id", "is", null), eb("owner.country", "=", country)])]))
     .execute();
@@ -57,14 +59,19 @@ export async function rulesImpact(ex: Executor, country: string) {
   const next = withComputedRules({ ...(draft.document as OnboardingSettings), country }, catalog);
   const before = new Map(live.vehicles.categories.map((r) => [r.category, r]));
   const after = new Map(next.vehicles.categories.map((r) => [r.category, r]));
-  const changed = [...new Set([...before.keys(), ...after.keys()])].filter((c) => JSON.stringify(before.get(c) ?? null) !== JSON.stringify(after.get(c) ?? null));
+  // v0.18.206 (categoryRulesAny.moreRules.switch): switching moreRulesOn changes every row that sets one of the four extra fields.
+  const switchMoved = (live.vehicles.moreRulesOn === true) !== (next.vehicles.moreRulesOn === true);
+  const hasMore = (r: CategoryRule | undefined) => r !== undefined && (r.maxAgeYears !== undefined || r.minDoors !== undefined || (r.bodyTypes?.length ?? 0) > 0 || (r.requiredFeatures?.length ?? 0) > 0);
+  const changed = [...new Set([...before.keys(), ...after.keys()])].filter((c) => JSON.stringify(before.get(c) ?? null) !== JSON.stringify(after.get(c) ?? null) || (switchMoved && (hasMore(before.get(c)) || hasMore(after.get(c)))));
   if (changed.length === 0) return { country, categories: [] };
   const { cars, drivers } = await approvedCars(ex, country);
   const off = switchedOff(live.vehicles.categories, next.vehicles.categories);
   const trips = await tripsInUse(ex, country, off);
+  // v0.18.206 (categoryRulesAny.moreRules): the pets opt-in of the cars' drivers, read only when the live or draft switch is on.
+  const pets = live.vehicles.moreRulesOn === true || next.vehicles.moreRulesOn === true ? await petsOptInOf(ex, cars.map((v) => v.driver_id).filter((d): d is string => d !== null)) : new Set<string>();
   const categories = changed.map((categoryId) => {
     const lost = cars.filter((v) => {
-      const car = { year: v.year, seats: v.seats, fuel: (v.fuel ?? null) as Fuel | null };
+      const car = carFactsOf({ ...v, fuel: (v.fuel ?? null) as Fuel | null }, v.driver_id !== null && pets.has(v.driver_id));
       return categoryProblem(car, live, categoryId) === null && categoryProblem(car, next, categoryId) !== null;
     });
     const lostIds = new Set(lost.map((v) => v.vehicle_id));

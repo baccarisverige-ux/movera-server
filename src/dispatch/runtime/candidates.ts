@@ -1,4 +1,5 @@
 import { overOwesLimit } from "../../drivers/owes.js";
+import { driversFailingMoreRules } from "../moreRulesFilter.js";
 import { driversWithClashingBooking, driversWithCurrentTrip } from "../../reservations/service.js";
 import { driversAtDrivingLimit } from "../../drivers/drivingTime.js";
 import { PERFORMANCE, performanceFromCounts, scoreInputs } from "../../drivers/performance.js";
@@ -255,8 +256,11 @@ export async function candidatesFrom(trx: Trx, trip: TripRow, now: Date, base: P
   // to a driver at or over his country's owes-limit (only while it is on) — dispatch rounds, Radar, Exclusive, on-trip /
   // next-trip and the airport queue all pick from this pool. One grouped query for the whole round (Rule 33).
   const owing = await overOwesLimit(trx, trip, rows.map((r) => r.driver_id));
+  // v0.18.206 (categoryRulesAny.moreRules.checks.dispatch): the car in use must fit the category's extra rules while the
+  // country's switch is on (one small query while it is off everywhere).
+  const misfit = await driversFailingMoreRules(trx, rows, trip.category_id, now);
   for (const d of rows) {
-    if (blocked.has(d.driver_id) || owing.has(d.driver_id)) continue;
+    if (blocked.has(d.driver_id) || owing.has(d.driver_id) || misfit.has(d.driver_id)) continue;
     const next = d.online_status === "on_trip" ? reach.get(d.driver_id) : undefined;
     if (d.online_status === "on_trip" && next === undefined) continue;
     if (switchedOff.has(d.driver_id)) continue;

@@ -17,7 +17,8 @@ import { scheduleTimer } from "../jobs/timers.js";
 import { CLEAR_OFFLINE_REASON } from "./offlineReason.js";
 import { availabilityOnTrip, noteFixAfterOutage, offlineAfterTripView } from "./presence.js";
 import { documentSummaries, documentSummariesOf } from "../documents/service.js";
-import { EXTRA_CATEGORIES, carRuleProblems, categoryProblem, liveRequiredDocuments, onboardingSettings, onboardingSettingsOf, requiredOf, type Fuel, type OnboardingSettings } from "./onboardingSettings.js";
+import { EXTRA_CATEGORIES, carRuleProblems, categoryProblem, liveRequiredDocuments, onboardingSettings, onboardingSettingsOf, requiredOf, type CarFacts, type Fuel, type OnboardingSettings } from "./onboardingSettings.js";
+import { petsOptInOf } from "../accounts/phoneData.js";
 import { expiredBlockers, pickableCars, vehicleCountry, vehicleDocumentBlockers } from "./readiness.js";
 import { signUpOf } from "./reminders.js";
 import { DRIVER_HOME, areaView, hasFreshPosition, resumeOnline } from "./presence.js";
@@ -600,7 +601,18 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
 
 /* ---------------------------------------------------------------- vehicles */
 
-export type VehicleRow = { vehicle_id: string; driver_id: string | null; fleet_id: string | null; make: string; model: string; year: number; color: string; plate: string; seats: number; category_ids: string[]; status: string; version: number; fuel?: Fuel | null; make_id?: string | null; model_id?: string | null };
+export type VehicleRow = { vehicle_id: string; driver_id: string | null; fleet_id: string | null; make: string; model: string; year: number; color: string; plate: string; seats: number; category_ids: string[]; status: string; version: number; fuel?: Fuel | null; make_id?: string | null; model_id?: string | null; doors?: number | null; body_type?: string | null; features?: string[] | null };
+
+/**
+ * v0.18.206 (categoryRulesAny.moreRules): the facts the car rules read. The driver's pets opt-in is read only while the
+ * country's moreRulesOn is true (no extra query while it ships OFF).
+ */
+export async function carFactsFor(ex: Executor, v: Pick<VehicleRow, "year" | "seats"> & { fuel?: Fuel | null; doors?: number | null; body_type?: string | null; features?: string[] | null; driver_id?: string | null }, settings: OnboardingSettings | undefined): Promise<CarFacts> {
+  const pets = settings?.vehicles.moreRulesOn === true && v.driver_id ? (await petsOptInOf(ex, [v.driver_id])).has(v.driver_id) : false;
+  return carFactsOf(v, pets);
+}
+export const carFactsOf = (v: Pick<VehicleRow, "year" | "seats"> & { fuel?: Fuel | null; doors?: number | null; body_type?: string | null; features?: string[] | null }, petsOptIn = false): CarFacts =>
+  ({ year: v.year, seats: v.seats, fuel: v.fuel ?? null, doors: v.doors ?? null, bodyType: v.body_type ?? null, features: v.features ?? null, petsOptIn });
 export const vehicleView = (v: VehicleRow) => ({
   vehicleId: v.vehicle_id,
   make: v.make,
@@ -616,6 +628,10 @@ export const vehicleView = (v: VehicleRow) => ({
   // v0.18.178 (contract.json#carCatalogue): null = typed by hand (Annat). Not in any rider payload.
   makeId: v.make_id ?? null,
   modelId: v.model_id ?? null,
+  // v0.18.206 (categoryRulesAny.moreRules.vehicle): optional, only when given.
+  ...(v.doors !== undefined && v.doors !== null ? { doors: v.doors } : {}),
+  ...(v.body_type ? { bodyType: v.body_type } : {}),
+  ...(v.features && v.features.length > 0 ? { features: v.features } : {}),
   ...(v.fleet_id ? { fleetId: v.fleet_id } : {}),
   ...(v.fleet_id && v.driver_id ? { driverId: v.driver_id } : {}),
 });
@@ -679,12 +695,14 @@ export async function vehicleFullViews(ex: Executor, rows: VehicleRow[]): Promis
   const countryOf = (v: VehicleRow): string | null => (v.fleet_id ? fleetOf.get(v.fleet_id)?.country ?? null : v.driver_id ? personOf.get(v.driver_id)?.country ?? null : null);
   const zoneOf = (v: VehicleRow): string | null => (v.fleet_id ? fleetOf.get(v.fleet_id)?.zone_id ?? null : v.driver_id ? personOf.get(v.driver_id)?.zone_ids[0] ?? null : null);
   const settings = await onboardingSettingsOf(ex, rows.map(countryOf).filter((c): c is string => Boolean(c)));
+  // v0.18.206 (categoryRulesAny.moreRules): pets opt-in read only when a country of the page has moreRulesOn (no query while OFF).
+  const pets = [...settings.values()].some((s) => s.vehicles.moreRulesOn === true) ? await petsOptInOf(ex, driverIds) : new Set<string>();
   return rows.map((v) => {
     const country = countryOf(v);
     const picker = v.fleet_id && v.driver_id ? personOf.get(v.driver_id) : undefined;
     const inUse = picker !== undefined && picker.vehicle_id === v.vehicle_id && picker.online_status !== "offline";
     const rules = country ? settings.get(country) : undefined;
-    const car = { year: v.year, seats: v.seats, fuel: v.fuel ?? null };
+    const car = carFactsOf(v, v.driver_id !== null && pets.has(v.driver_id));
     const ruleProblems = rules ? carRuleProblems(car, rules, v.category_ids) : [];
     const fit = rules ? [...new Set([...rules.vehicles.categories.filter((r) => r.on).map((r) => r.category), ...EXTRA_CATEGORIES])].filter((c) => categoryProblem(car, rules, c) === null) : undefined;
     return {
@@ -701,18 +719,19 @@ export async function vehicleFullViews(ex: Executor, rows: VehicleRow[]): Promis
 }
 
 /** v0.18.5 (G2-D5.3): the country's ride categories that are on, and the extras, that the car fits now. */
-export async function fitCategories(ex: Executor, v: Pick<VehicleRow, "year" | "seats"> & { fuel?: Fuel | null }, country: string | null): Promise<string[] | undefined> {
+export async function fitCategories(ex: Executor, v: Pick<VehicleRow, "year" | "seats"> & { fuel?: Fuel | null; doors?: number | null; body_type?: string | null; features?: string[] | null; driver_id?: string | null }, country: string | null): Promise<string[] | undefined> {
   if (!country) return undefined;
   const settings = await onboardingSettings(ex, country);
-  const car = { year: v.year, seats: v.seats, fuel: v.fuel ?? null };
+  const car = await carFactsFor(ex, v, settings);
   const all = [...new Set([...settings.vehicles.categories.filter((r) => r.on).map((r) => r.category), ...EXTRA_CATEGORIES])];
   return all.filter((c) => categoryProblem(car, settings, c) === null);
 }
 
 /** v0.18.3 (R2, vehicleRules.approval): "<category>:<problem>" for every car rule of its country the car breaks. */
-export async function rulesBrokenBy(ex: Executor, v: Pick<VehicleRow, "year" | "seats" | "category_ids"> & { fuel?: Fuel | null }, country: string | null): Promise<string[]> {
+export async function rulesBrokenBy(ex: Executor, v: Pick<VehicleRow, "year" | "seats" | "category_ids"> & { fuel?: Fuel | null; doors?: number | null; body_type?: string | null; features?: string[] | null; driver_id?: string | null }, country: string | null): Promise<string[]> {
   if (!country) return [];
-  return carRuleProblems({ year: v.year, seats: v.seats, fuel: v.fuel ?? null }, await onboardingSettings(ex, country), v.category_ids);
+  const settings = await onboardingSettings(ex, country);
+  return carRuleProblems(await carFactsFor(ex, v, settings), settings, v.category_ids);
 }
 
 /** Whether `driverId` can pick the car now, and why not (contract.json#driverOnboarding.carDocuments). */
@@ -754,7 +773,7 @@ export async function listVehicles(ex: Executor, driverId: string) {
 export async function addVehicle(trx: Trx, driverId: string, body: unknown, now: Date) {
   const problem = schemaProblem("VehicleRequest", body);
   if (problem !== null) throw badRequest(`The vehicle is not valid: ${problem}.`, "invalid_body");
-  const v = body as { make: string; model: string; makeId?: string | null; modelId?: string | null; year: number; color: string; plate: string; seats?: number; categoryIds?: string[]; fuel?: Fuel };
+  const v = body as { make: string; model: string; makeId?: string | null; modelId?: string | null; year: number; color: string; plate: string; seats?: number; categoryIds?: string[]; fuel?: Fuel; doors?: number; bodyType?: string; features?: string[] };
   // v0.18.178 (contract.json#carCatalogue.vehicleIds): a picked make/model stores the catalogue name; none = typed as is.
   const names = await resolveCarNames(trx, v);
   const me = await loadDriver(trx, driverId);
@@ -779,7 +798,7 @@ export async function addVehicle(trx: Trx, driverId: string, body: unknown, now:
   try {
     await trx
       .insertInto("vehicles")
-      .values({ vehicle_id: vehicleId, driver_id: fleetId ? null : driverId, fleet_id: fleetId, make: names.make, model: names.model, make_id: names.make_id, model_id: names.model_id, year: v.year, color: v.color, plate: v.plate.toUpperCase(), seats: v.seats ?? 4, category_ids: [], fuel: v.fuel ?? null, created_at: now, updated_at: now })
+      .values({ vehicle_id: vehicleId, driver_id: fleetId ? null : driverId, fleet_id: fleetId, make: names.make, model: names.model, make_id: names.make_id, model_id: names.model_id, year: v.year, color: v.color, plate: v.plate.toUpperCase(), seats: v.seats ?? 4, category_ids: [], fuel: v.fuel ?? null, doors: v.doors ?? null, body_type: v.bodyType ?? null, features: v.features ?? null, created_at: now, updated_at: now })
       .execute();
   } catch (error) {
     if ((error as { constraint?: string }).constraint === "vehicles_plate") throw new ApiError("conflict", "A car with this plate is already registered.", { reason: "plate_taken" });
