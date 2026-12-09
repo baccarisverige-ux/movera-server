@@ -1,11 +1,11 @@
-# Movera API v0.18.206 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.208 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.206
+  version: 0.18.208
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.206 in this folder; this file must agree with them.
+    v0.18.208 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.206
+  version: 0.18.208
   source: contract.json
 paths:
   /auth/otp/request:
@@ -24585,6 +24585,60 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /admin/categories/{categoryId}/badge:
+    put:
+      operationId: adminUpdateCategoryBadge
+      summary: Set a car type's badge (word, colour, on/off)
+      description: 'v0.18.208 (contract.json#categoryBadge): 400 invalid_request reason invalid_colour (colour not #RRGGBB)
+        or invalid_badge_text (text missing a language, empty or over 24 characters, unknown preset, on / always missing);
+        404 unknown category. A separate route so the old category PUT (CategoryDefInput, admin Manage categories) can never
+        wipe the badge: PUT /admin/categories/{categoryId} keeps the stored badge as it is. Audit category.badge.edit: One
+        audit row per save with the badge before and after, freeText true when any text was typed (not filled from a preset),
+        the admin id and the time. With preset set and no text, the server fills text from readyList[preset] (all three languages).
+        With preset and text both sent, text is stored as sent (the admin edited a ready word) and the audit row has freeText
+        true. A preset that is not a readyList key is invalid_badge_text.'
+      tags:
+      - Admin · Config
+      x-actor:
+      - admin
+      x-permission: settings.publish
+      parameters:
+      - $ref: '#/components/parameters/CategoryIdPath'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryBadgeInput'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryDef'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -26946,6 +27000,16 @@ components:
             a payment (StripeFeePayment.publishableKey).'
         safety:
           $ref: '#/components/schemas/RiderSafety'
+        rideProfile:
+          type: string
+          enum:
+          - personal
+          - business
+          description: 'v0.18.208 (contract.json#rideProfile): GET /rider/profile always carries Rider.rideProfile (personal
+            when never set). The admin rider views carry it read-only; a reader treats an absent value as personal. No business
+            fields (company, receipts to, expense note) are part of this version; the driver never sees it; pay in car is
+            the same for both.'
+          default: personal
     DocumentStatus:
       type: string
       enum:
@@ -31203,6 +31267,8 @@ components:
                 - $ref: '#/components/schemas/LocalizedLine'
                 description: 'v0.7.1: the sub-line under the name (admin Manage categories), e.g. Movera XL — up to 6 people;
                   the rider app shows it.'
+              badge:
+                $ref: '#/components/schemas/CategoryBadge'
     AppUpdate:
       type: object
       description: 'Below minimumVersion = forced update; below latestVersion = soft update. v0.18.154 (contract.json#appUpdate):
@@ -33793,6 +33859,21 @@ components:
             (the admin may have raised it since the quote). The older samePointWarnMeters warning (v0.18.30) still applies
             above the limit. Off by default (owner Q9).'
           default: 0
+        categoryBadge:
+          type: object
+          description: 'v0.18.208 (contract.json#categoryBadge): PricingDocument.categoryBadge.serve (the zone pricing document,
+            saved and published like the other pricing settings; absent = configDefaults.categoryBadge.serve = false).'
+          required:
+          - serve
+          properties:
+            serve:
+              type: boolean
+              description: 'v0.18.208 (contract.json#categoryBadge): admin setting pricing.category.badge.serve. GET /rider/config
+                carries catalog.categories[].badge ONLY while the zone''s switch is on; when on, every category with a stored
+                badge carries it (on false included, never left out). The server ships with the switch off; it is turned on
+                in prod only with the owner''s OK after the seeded badges are reviewed.'
+              default: false
+          additionalProperties: false
       x-server-only: true
     DispatchModeRules:
       type: object
@@ -36009,6 +36090,8 @@ components:
             driver''s stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back).
             v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.206 reason: category_rules_on
             (409 invalid_transition, POST /admin/categories/{categoryId}/archive while the rule is On in a country; contract.json#categoryRulesAny.archive).
+            v0.18.208 reasons: invalid_colour and invalid_badge_text (400 invalid_request, PUT /admin/categories/{categoryId}/badge,
+            contract.json#categoryBadge), invalid_ride_profile (400 invalid_request, PATCH /rider/profile, contract.json#rideProfile).
             v0.18.109 reason: fleet_other_country (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
             v0.18.174 (contract.json#priceChangeAsk): price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule
             with agreedQuoteId): 409 conflict: the fresh price is higher than the agreed one and the rider has not accepted
@@ -37111,6 +37194,14 @@ components:
               type: boolean
         safety:
           $ref: '#/components/schemas/RiderSafetyUpdate'
+        rideProfile:
+          type: string
+          enum:
+          - personal
+          - business
+          description: 'v0.18.208 (contract.json#rideProfile): PATCH /rider/profile takes optional rideProfile with the same
+            expectedVersion rule (stale = 409 version_mismatch); a body without it keeps the stored value; saved values bump
+            the version and are audit-logged like other profile edits. Another value: 400 invalid_request, reason invalid_ride_profile.'
       description: 'v0.18.76 (G30): no email here. PATCH /rider/profile no longer takes email: a body with email → 400 invalid_request,
         reason email_needs_code; nothing saved, version unchanged. Change it with POST /account/email/change + verify.'
     DriverProfileUpdate:
@@ -40022,6 +40113,12 @@ components:
           type: string
         restoreUntil:
           $ref: '#/components/schemas/Timestamp'
+        badge:
+          allOf:
+          - $ref: '#/components/schemas/CategoryBadge'
+          description: 'v0.18.208 (contract.json#categoryBadge): absent = no badge set. Not part of CategoryDefInput: A separate
+            route so the old category PUT (CategoryDefInput, admin Manage categories) can never wipe the badge: PUT /admin/categories/{categoryId}
+            keeps the stored badge as it is.'
     CategoryDefList:
       type: object
       description: Active first, then the archived ones still restorable.
@@ -50253,3 +50350,131 @@ components:
         an approved wheelchair ramp or lift (car feature, admin checks it with the car''s documents). wheelchair_restraints:
         wheelchair securing straps (car feature). child_seat: a booster or child seat in the car (car feature; SE: never in
         the front seat). pets_opt_in: the DRIVER accepts pets (DriverPreferences.petsOptIn, missing = false); not a car feature.'
+    HexColour:
+      type: string
+      pattern: ^#[0-9A-Fa-f]{6}$
+      description: 'v0.18.208 (contract.json#categoryBadge): ANY colour #RRGGBB (owner 2026-12-09 "have all colors"); the
+        server stores it upper-case. #FFF, names (pink) and hex without # are invalid_colour.'
+    CategoryBadgeText:
+      type: object
+      description: 'v0.18.208 (contract.json#categoryBadge): Each of sv, en, fr is required; trimmed, then 1-24 characters
+        (code points). Shown UPPERCASE (the stored value keeps its case). Free text: the admin is warned "the claim must be
+        true" before saving.'
+      required:
+      - sv
+      - en
+      - fr
+      properties:
+        sv:
+          type: string
+          minLength: 1
+          maxLength: 24
+        en:
+          type: string
+          minLength: 1
+          maxLength: 24
+        fr:
+          type: string
+          minLength: 1
+          maxLength: 24
+      additionalProperties: false
+    CategoryBadge:
+      type: object
+      description: 'v0.18.208 (contract.json#categoryBadge): CategoryBadge { on, always, preset?, text: { sv, en, fr }, colour
+        }. on false = no badge drawn (text and colour are kept for later). always true = the edge style, shown for as long
+        as the ride is selected; always false = a pill before the description that shows 1.6 s and closes to the left. preset
+        = a key of readyList; text = the word in each app language, shown UPPERCASE by the apps. Only on the selected ride.
+        Reduce motion: no animation; the spoken label carries the badge word from the first frame. Inside one ride tile, Busy
+        > price (shimmer / crossed) > ETA > badge: the badge is dropped first. When the Busy pill is on the selected ride,
+        the badge is not drawn. The tile height never changes. No badge object on a category (switch off, or a server before
+        v0.18.208) = the rider app shows its built-in RECOMMENDED / FASTER exactly as today. A badge object with on false
+        = no badge at all (never the built-in one). Invalid or absent colour in the app = default.'
+      required:
+      - 'on'
+      - always
+      - text
+      - colour
+      properties:
+        'on':
+          type: boolean
+          description: 'v0.18.208 (contract.json#categoryBadge): false = no badge drawn; text and colour are kept.'
+        always:
+          type: boolean
+          description: 'v0.18.208 (contract.json#categoryBadge): true = the edge style while the ride is selected; false =
+            the 1.6 s pill before the description.'
+        preset:
+          type: string
+          enum:
+          - recommended
+          - faster
+          - popular
+          - new
+          - eco
+          - quiet
+          - spacious
+          description: 'v0.18.208 (contract.json#categoryBadge): With preset set and no text, the server fills text from readyList[preset]
+            (all three languages). With preset and text both sent, text is stored as sent (the admin edited a ready word)
+            and the audit row has freeText true. A preset that is not a readyList key is invalid_badge_text.'
+        text:
+          allOf:
+          - $ref: '#/components/schemas/CategoryBadgeText'
+          description: 'v0.18.208 (contract.json#categoryBadge): the word in each app language (filled from readyList when
+            a preset was saved without text).'
+        colour:
+          allOf:
+          - $ref: '#/components/schemas/HexColour'
+          description: 'v0.18.208 (contract.json#categoryBadge): the badge colour; the text colour is automatic. The badge
+            text colour is chosen automatically: light (#FFFFFF) or dark (#000000, pure black, Fable r3 fix 1), whichever
+            gives the higher contrast against the badge colour (a tie picks light). With pure black and white this is always
+            >= 4.5:1 for every #RRGGBB. One shared pure function in the admin and the rider app; the admin never lets the
+            ink be chosen by hand. When the badge colour against the tile background it sits on is below 3:1 (e.g. #FFFFFF
+            or light grey #F1F2F4 on a white tile), the badge gets a 1 pt outline in its ink colour so its edge stays visible
+            (Fable r3 fix 2).'
+      additionalProperties: false
+    CategoryBadgeInput:
+      type: object
+      description: 'v0.18.208 (contract.json#categoryBadge): body of PUT /admin/categories/{categoryId}/badge. 400 invalid_request
+        reason invalid_colour (colour not #RRGGBB) or invalid_badge_text (text missing a language, empty or over 24 characters,
+        unknown preset, on / always missing); 404 unknown category.'
+      required:
+      - 'on'
+      - always
+      - colour
+      properties:
+        'on':
+          type: boolean
+          description: 'v0.18.208 (contract.json#categoryBadge): false = no badge drawn; text and colour are kept.'
+        always:
+          type: boolean
+          description: 'v0.18.208 (contract.json#categoryBadge): true = the edge style while the ride is selected; false =
+            the 1.6 s pill before the description.'
+        preset:
+          type: string
+          enum:
+          - recommended
+          - faster
+          - popular
+          - new
+          - eco
+          - quiet
+          - spacious
+          description: 'v0.18.208 (contract.json#categoryBadge): With preset set and no text, the server fills text from readyList[preset]
+            (all three languages). With preset and text both sent, text is stored as sent (the admin edited a ready word)
+            and the audit row has freeText true. A preset that is not a readyList key is invalid_badge_text.'
+        text:
+          allOf:
+          - $ref: '#/components/schemas/CategoryBadgeText'
+          description: 'v0.18.208 (contract.json#categoryBadge): required unless preset is set; Each of sv, en, fr is required;
+            trimmed, then 1-24 characters (code points). Shown UPPERCASE (the stored value keeps its case). Free text: the
+            admin is warned "the claim must be true" before saving.'
+        colour:
+          allOf:
+          - $ref: '#/components/schemas/HexColour'
+          description: 'v0.18.208 (contract.json#categoryBadge): the badge colour; the text colour is automatic. The badge
+            text colour is chosen automatically: light (#FFFFFF) or dark (#000000, pure black, Fable r3 fix 1), whichever
+            gives the higher contrast against the badge colour (a tie picks light). With pure black and white this is always
+            >= 4.5:1 for every #RRGGBB. One shared pure function in the admin and the rider app; the admin never lets the
+            ink be chosen by hand. When the badge colour against the tile background it sits on is below 3:1 (e.g. #FFFFFF
+            or light grey #F1F2F4 on a white tile), the badge gets a 1 pt outline in its ink colour so its edge stays visible
+            (Fable r3 fix 2).'
+      additionalProperties: false
