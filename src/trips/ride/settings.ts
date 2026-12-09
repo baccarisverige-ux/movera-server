@@ -72,6 +72,11 @@ export type BookingRules = {
   earlyEnd?: EarlyEndSettings;
   /** v0.18.33 (contract.json#afterTestRules.walletFirst): the wallet pays first on this trip (absent before v0.18.33 = true). */
   walletFirst?: boolean;
+  /**
+   * Wallet pay-in-car (Rules WALLET-STEPS-S2 b1; finance/walletPayInCar.ts): CountryRules.wallet.enabled at booking time —
+   * the wallet part of this pay-in-car trip is credited to the driver as Movera credit (absent = false, today's trip).
+   */
+  walletCredit?: boolean;
   /** v0.18.85 (contract.json#waitingPriceShown): the category's app fee % at booking time, for the waiting prices shown (absent before v0.18.85). */
   appFeePct?: number;
   /** v0.18.93 (contract.json#autoArrive): the zone's waiting.autoArriveMeters / leaveMeters at booking time (absent before v0.18.93). */

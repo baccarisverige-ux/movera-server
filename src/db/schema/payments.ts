@@ -31,6 +31,8 @@ export interface EarningsEntriesTable {
   payout_id: ColumnType<string | null, string | null | undefined, string | null>;
   /** v0.18.110 BQ-V44 (migration 0110): the bonus campaign this entry pays (kind bonus, trip_id NULL); unique per driver. */
   bonus_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** Wallet pay-in-car (migration 0167): what a movera_credit entry pays for — NULL / discount (0162), wallet. */
+  credit_source: ColumnType<"discount" | "wallet" | null, "discount" | "wallet" | null | undefined, "discount" | "wallet" | null>;
 }
 
 /** contract v0.9.0 §16 (migration 0022). */

@@ -1,3 +1,4 @@
+import { walletCreditOn } from "../finance/walletPayInCar.js";
 import { maxRiderDebtOf, riderDebt } from "../riders/debt.js";
 import { writeAutoMessage } from "./messages.js";
 import { checkOpenBookedCap, checkWindow, planBookedRide } from "../reservations/service.js";
@@ -55,6 +56,8 @@ type CreateTrip = {
   notes?: string;
   /** v0.18.33 (owner Q6): the per-ride wallet switch; missing = on. */
   walletFirst?: boolean;
+  /** Wallet pay-in-car (owner 2026-12-09 "Use Movera balance on this ride"): the same per-ride switch; it wins over walletFirst. */
+  useWalletBalance?: boolean;
   /** v0.18.174 (contract.json#priceChangeAsk): the quote the rider saw, and whether he accepted a higher fresh price. */
   agreedQuoteId?: string;
   priceAccepted?: boolean;
@@ -90,6 +93,9 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   if (problem !== null) throw badRequest(`The trip request is not valid: ${problem}.`, "invalid_body");
   const body = request as CreateTrip;
   const now = options.now;
+  // Wallet pay-in-car (owner 2026-12-09): useWalletBalance is the per-ride switch "Use Movera balance on this ride"
+  // (default ON); when sent it is the answer, else walletFirst (v0.18.33). A negative balance still forces it ON below.
+  const walletAsked = typeof body.useWalletBalance === "boolean" ? body.useWalletBalance : body.walletFirst;
 
   const quote = await trx.selectFrom("quotes").selectAll().where("quote_id", "=", body.quoteId).forUpdate().executeTakeFirst();
   if (quote === undefined || quote.rider_id !== riderId) throw new ApiError("not_found", "No such quote.", { reason: "quote_not_found" });
@@ -151,10 +157,11 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   const tripId = newId("trp", now.getTime());
   const driverEarnings = Number(quote.driver_earnings_minor);
   // v0.8.0 (contract.json#bookingSnapshot): the trip keeps every rule of booking time; v0.18.8 also the zone's PIN switch.
-  const zoneRules = await bookingRulesFor(trx, quote.zone_id, body.kind, body.categoryId, await quotedPricing(trx, quote), debt > 0 ? true : body.walletFirst);
+  const zoneRules = await bookingRulesFor(trx, quote.zone_id, body.kind, body.categoryId, await quotedPricing(trx, quote), debt > 0 ? true : walletAsked);
   // v0.18.175 (contract.json#pinPerZone.bookingRule): the zone's PIN switch OR the rider's own "PIN on all my rides",
   // read now (the rider row above, same transaction); a later change of either never changes this trip.
-  const bookingRules = withRiderPin(zoneRules, rider.pin_always === true);
+  // Wallet pay-in-car (Rules WALLET-STEPS-S2 b1): money.wallet.enabled of the trip's country, kept with the booking rules.
+  const bookingRules = { ...withRiderPin(zoneRules, rider.pin_always === true), walletCredit: await walletCreditOn(trx, quote.zone_id) };
   // S5 J8 (debtModel.walletSwitch, owner Q-M1): while the rider owes in the trip's currency, walletFirst false is ignored.
   // v0.18.33 (fix job 5 R29, contract.json#afterTestRules.walletFirst): the wallet pays first from booking on — the part
   // of the fare the balance in the trip's currency covers is reserved now (worked out again at boarding).

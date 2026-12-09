@@ -21,6 +21,7 @@ import { releaseDriver, credit, walletPart, spendWallet, priceWithDebt, settleDe
 import { walletBalance } from "../../riders/wallet.js";
 import { countTrip } from "../../bonuses/counting.js";
 import { creditAtEnd, writeMoveraCredit } from "../../finance/moveraCredit.js";
+import { walletCreditOf } from "../../finance/walletPayInCar.js";
 
 /* ---------------------------------------------------------------- the rider ends early */
 
@@ -74,8 +75,12 @@ export async function creditTrip(trx: Trx, trip: TripRow, now: Date) {
   // the cash of the full price (the cash taken + Movera's credit) and the credit is its own entry (+credit): the payout,
   // what he owes and the DAC7 report each count the credit once. 0 on a trip without one: today's entry exactly.
   const moveraCredit = trip.payment_method === "cash" ? Math.max(0, Number(trip.movera_credit_minor ?? 0)) : 0;
-  await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "trip", currency: trip.currency, amount: earnings, gross, commission: commissionOf(fare, trip.fare_lines, earnings, pickupPay, bonus), cash: cashPart(trip, Number(trip.cash_collected_minor ?? 0) + moveraCredit) }, now);
+  // Wallet pay-in-car (Rules WALLET-STEPS-S2 b1): with money.wallet.enabled at booking, the wallet part is Movera money
+  // owed to the driver: the same rule, its own movera_credit entry (source wallet). 0 = today's entry exactly.
+  const walletCredit = walletCreditOf(trip);
+  await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "trip", currency: trip.currency, amount: earnings, gross, commission: commissionOf(fare, trip.fare_lines, earnings, pickupPay, bonus), cash: cashPart(trip, Number(trip.cash_collected_minor ?? 0) + moveraCredit + walletCredit) }, now);
   await writeMoveraCredit(trx, trip, moveraCredit, now);
+  await writeMoveraCredit(trx, trip, walletCredit, now, "wallet");
   await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "pickup_pay", currency: trip.currency, amount: pickupPay }, now);
   // A Movera bonus on the trip is paid when the trip ends with this driver.
   await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "bonus", currency: trip.currency, amount: bonus }, now);
