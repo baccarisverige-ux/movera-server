@@ -18,7 +18,10 @@ import { contractOps as contractOpsOf, serverRoutes, type Op } from "./routeMatr
  * Routes the server serves that the contract does not (yet) list, with who may call them. v0.18.13 (audit M4): the four
  * refund routes are in openapi.yaml now, so nothing is left here.
  */
-const EXTRA: Record<string, Op> = {};
+const EXTRA: Record<string, Op> = {
+  // Wallet pay-in-car (Rules WALLET-STEPS-S2; supervisor 2026-12-09): the admin's rider wallet ledger, until contract step a1 lists it.
+  "GET /admin/riders/:riderId/wallet/entries": { actors: ["admin"], permission: "riders.read" },
+};
 const contractOps = () => contractOpsOf(EXTRA);
 
 let sim: Sim;

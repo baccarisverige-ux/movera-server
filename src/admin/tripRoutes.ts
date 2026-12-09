@@ -18,7 +18,8 @@ import { chooseRefundDestination, getWallet, payoutsToMake, riderRefunds, wallet
 import { riderLegRoute, tripProjection } from "../trips/projection.js";
 import { withDriverPosition } from "../trips/service.js";
 import { activeSendOf } from "../dispatch/radarSends.js";
-import { listAudit, listDrivers, listPayments, listRiders, listTrips, setDriverStatus, setRiderStatus, moderateRider } from "./lists.js";
+import { listAudit, listDrivers, listPayments, listRiders, listTrips, setDriverStatus, setRiderStatus, moderateRider, riderInZones, zonesOf } from "./lists.js";
+import { ApiError } from "../http/errors.js";
 import { audit } from "./audit.js";
 import { adminAdjust, adminAssign, adminCancel, adminComplete, adminDriverBonus, adminNoShow, adminReverseNoShow, adminPinUnlock, adminRadarGroup, adminReassign, adminStopRadarZone, adminRefund, adminTrip, markRefundPaid, nearbyDrivers, tripOffers } from "./trips.js";
 
@@ -238,6 +239,22 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     const { riderId } = parseBody(z.object({ riderId: ID }), request.params);
     const body = parseBody(WalletCreditBody, request.body);
     return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await creditRiderWallet(trx, who, riderId, body, now()) }))).body;
+  });
+
+  // Wallet pay-in-car (Rules WALLET-STEPS-S2; supervisor 2026-12-09): the rider's wallet ledger for the admin, per
+  // currency (?currency), newest first, cursor paging — the same entries GET /wallet/entries shows the rider.
+  app.get(`${API_PREFIX}/admin/riders/:riderId/wallet/entries`, async (request) => {
+    const who = await authenticateAdmin(request, guard, "riders.read");
+    const { riderId } = parseBody(z.object({ riderId: ID }), request.params);
+    const query = clean(parseBody(z.object({ ...Page, ...When, currency: z.string().regex(/^[A-Z]{3}$/).optional() }), request.query));
+    const rider = await deps.db.selectFrom("riders").select("rider_id").where("rider_id", "=", riderId).executeTakeFirst();
+    if (!rider) throw new ApiError("not_found", "No such rider.", { reason: "rider_not_found" });
+    const zones = zonesOf(who);
+    if (zones) {
+      const seen = await deps.db.selectFrom("riders").select("rider_id").where("rider_id", "=", riderId).where(riderInZones(zones)).executeTakeFirst();
+      if (!seen) throw new ApiError("forbidden", "This rider has not ridden in your zones.", { reason: "zone_out_of_scope" });
+    }
+    return walletEntries(deps.db, riderId, query);
   });
 
   // v0.18.39 fix job 0 (owner A2-2): Mark as paid on an owed fee, with a reason (no "Ask rider to pay").

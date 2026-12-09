@@ -72,8 +72,10 @@ export async function getWallet(ex: Executor, riderId: string, fallbackCurrency:
   return { ownerId: riderId, balance: { amountMinor, currency }, balances, updatedAt: updatedAt.toISOString() };
 }
 
-export async function walletEntries(ex: Executor, riderId: string, input: { cursor?: string; limit: number; from?: string; to?: string }) {
+export async function walletEntries(ex: Executor, riderId: string, input: { cursor?: string; limit: number; from?: string; to?: string; currency?: string }) {
   let q = ex.selectFrom("wallet_entries").selectAll().where("rider_id", "=", riderId);
+  // Wallet pay-in-car (admin ledger view): one currency's entries only, when asked (balances are never converted).
+  if (input.currency) q = q.where("currency", "=", input.currency);
   if (input.from) q = q.where("at", ">=", new Date(input.from));
   if (input.to) q = q.where("at", "<", new Date(input.to));
   if (input.cursor) q = q.where("entry_id", "<", input.cursor);

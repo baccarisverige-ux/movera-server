@@ -97,7 +97,7 @@ export async function countDay(ex: Executor, zone: Zone, day: string): Promise<F
                    coalesce(sum(amount_minor) FILTER (WHERE kind = 'bonus'), 0) AS bonus,
                    coalesce(sum(amount_minor) FILTER (WHERE kind = 'adjustment'), 0) AS adjustments,
                    coalesce(sum(amount_minor) FILTER (WHERE kind = 'tip'), 0) AS tips,
-                   coalesce(sum(amount_minor) FILTER (WHERE kind = 'movera_credit'), 0) AS credit
+                   coalesce(sum(amount_minor) FILTER (WHERE kind = 'movera_credit' AND credit_source IS DISTINCT FROM 'wallet'), 0) AS credit
               FROM earnings_entries WHERE trip_id IN (SELECT trip_id FROM day_trips)) e`.execute(ex);
   // v0.18.87 BQ-M19 (contract.json#moneyBase.bonusOutsideCommission): the bonus entries outside the trip's commission
   // (the lost-driver payment, a bonus after the paid end) are Movera's pay changes, taken off once. Inside is what the

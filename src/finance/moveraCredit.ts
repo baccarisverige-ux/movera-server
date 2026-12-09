@@ -77,34 +77,44 @@ export async function creditAtEnd(ex: Executor, trip: TripRow, fareMinor: number
 
 /**
  * contract.json#moveraCredit.write: the movera_credit entry of a paid end, in the caller's transaction. At most one
- * positive entry per trip (earnings_movera_credit_once): a retried completion writes nothing more.
+ * positive entry per trip and source (earnings_movera_credit_once, widened by 0167): a retried completion writes nothing
+ * more. Source discount (NULL, Lane B) or wallet (the rider's Movera balance paid that part, Rules WALLET-STEPS-S2 b1).
  */
-export async function writeMoveraCredit(trx: Trx, trip: Pick<TripRow, "trip_id" | "driver_id" | "currency">, creditMinor: number, now: Date): Promise<void> {
+export async function writeMoveraCredit(trx: Trx, trip: Pick<TripRow, "trip_id" | "driver_id" | "currency">, creditMinor: number, now: Date, source: CreditSource = "discount"): Promise<void> {
   if (trip.driver_id === null || creditMinor <= 0) return;
   await sql`
-    INSERT INTO earnings_entries (entry_id, driver_id, trip_id, kind, currency, amount_minor, at)
-    VALUES (${newId("ern", now.getTime())}, ${trip.driver_id}, ${trip.trip_id}, 'movera_credit', ${trip.currency}, ${creditMinor}, ${now})
-    ON CONFLICT (trip_id) WHERE kind = 'movera_credit' AND amount_minor > 0 DO NOTHING`.execute(trx);
+    INSERT INTO earnings_entries (entry_id, driver_id, trip_id, kind, currency, amount_minor, at, credit_source)
+    VALUES (${newId("ern", now.getTime())}, ${trip.driver_id}, ${trip.trip_id}, 'movera_credit', ${trip.currency}, ${creditMinor}, ${now}, ${source === "wallet" ? "wallet" : null})
+    ON CONFLICT (trip_id, (coalesce(credit_source, 'discount'))) WHERE kind = 'movera_credit' AND amount_minor > 0 DO NOTHING`.execute(trx);
 }
+
+export type CreditSource = "discount" | "wallet";
 
 export type ReversalReason = "refund" | "dispute" | "fraud";
 
 /**
- * contract.json#moveraCredit.reversal: one opposite entry (−credit), never an edit or a delete; at most one per trip
- * (earnings_movera_credit_reversal_once). Linked to no payout, so the next payout takes it off (it may go below 0).
- * A trip without a credit gets nothing. Returns the amount reversed (0 when nothing was done).
+ * contract.json#moveraCredit.reversal: one opposite entry (−credit) per credit (discount and wallet each), never an
+ * edit or a delete; at most one per trip and source (earnings_movera_credit_reversal_once). Linked to no payout, so the
+ * next payout takes it off (it may go below 0). A trip without a credit gets nothing. Returns the amount reversed (0 when
+ * nothing was done).
  */
 export async function reverseMoveraCredit(trx: Trx, tripId: string, reason: ReversalReason, now: Date): Promise<number> {
-  const credit = await trx.selectFrom("earnings_entries").select(["driver_id", "currency", "amount_minor"]).where("trip_id", "=", tripId).where("kind", "=", "movera_credit").where("amount_minor", ">", "0").executeTakeFirst();
-  if (!credit) return 0;
-  const amount = Number(credit.amount_minor);
-  const wrote = await sql<{ entry_id: string }>`
-    INSERT INTO earnings_entries (entry_id, driver_id, trip_id, kind, currency, amount_minor, at)
-    VALUES (${newId("ern", now.getTime())}, ${credit.driver_id}, ${tripId}, 'movera_credit', ${credit.currency}, ${-amount}, ${now})
-    ON CONFLICT (trip_id) WHERE kind = 'movera_credit' AND amount_minor < 0 DO NOTHING
-    RETURNING entry_id`.execute(trx);
-  if (wrote.rows.length === 0) return 0;
-  await trx.updateTable("trips").set({ movera_credit_reversed_at: now }).where("trip_id", "=", tripId).where("movera_credit_reversed_at", "is", null).execute();
-  console.info(JSON.stringify({ msg: "movera credit reversed", tripId, reason, amountMinor: amount }));
-  return amount;
+  const credits = await trx.selectFrom("earnings_entries").select(["driver_id", "currency", "amount_minor", "credit_source"]).where("trip_id", "=", tripId).where("kind", "=", "movera_credit").where("amount_minor", ">", "0").orderBy("entry_id").execute();
+  let reversed = 0;
+  let discountReversed = false;
+  for (const credit of credits) {
+    const amount = Number(credit.amount_minor);
+    const wrote = await sql<{ entry_id: string }>`
+      INSERT INTO earnings_entries (entry_id, driver_id, trip_id, kind, currency, amount_minor, at, credit_source)
+      VALUES (${newId("ern", now.getTime())}, ${credit.driver_id}, ${tripId}, 'movera_credit', ${credit.currency}, ${-amount}, ${now}, ${credit.credit_source})
+      ON CONFLICT (trip_id, (coalesce(credit_source, 'discount'))) WHERE kind = 'movera_credit' AND amount_minor < 0 DO NOTHING
+      RETURNING entry_id`.execute(trx);
+    if (wrote.rows.length === 0) continue;
+    reversed += amount;
+    if (credit.credit_source !== "wallet") discountReversed = true;
+    console.info(JSON.stringify({ msg: "movera credit reversed", tripId, reason, source: credit.credit_source ?? "discount", amountMinor: amount }));
+  }
+  // trips.movera_credit_reversed_at speaks of the discount credit (TripProjection.moveraCreditReversed).
+  if (discountReversed) await trx.updateTable("trips").set({ movera_credit_reversed_at: now }).where("trip_id", "=", tripId).where("movera_credit_reversed_at", "is", null).execute();
+  return reversed;
 }
