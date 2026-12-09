@@ -1,0 +1,377 @@
+{
+  "note": "v0.18.211 (contract.json#homeCards): save cases (reason null = accepted) and the ink rule. hasImage marks a card that has a stored picture.",
+  "saveCases": [
+    {
+      "name": "valid default card",
+      "card": {
+        "kind": "default",
+        "on": true,
+        "title": {
+          "sv": "Res tryggt",
+          "en": "Ride safely",
+          "fr": "Roulez serein"
+        },
+        "body": {
+          "sv": "Dela din resa med en vän.",
+          "en": "Share your trip with a friend.",
+          "fr": "Partagez votre trajet avec un proche."
+        },
+        "button": {
+          "sv": "Läs mer",
+          "en": "Read more",
+          "fr": "En savoir plus"
+        },
+        "action": "open_safety",
+        "colour": "#30506E"
+      },
+      "reason": null
+    },
+    {
+      "name": "plan_ahead without texts",
+      "card": {
+        "kind": "plan_ahead",
+        "on": true,
+        "action": "open_schedule",
+        "colour": "#30506E"
+      },
+      "reason": null
+    },
+    {
+      "name": "french title missing",
+      "card": {
+        "kind": "default",
+        "on": true,
+        "title": {
+          "sv": "Res tryggt",
+          "en": "Ride safely",
+          "fr": ""
+        },
+        "body": {
+          "sv": "Dela din resa med en vän.",
+          "en": "Share your trip with a friend.",
+          "fr": "Partagez votre trajet avec un proche."
+        },
+        "button": {
+          "sv": "Läs mer",
+          "en": "Read more",
+          "fr": "En savoir plus"
+        },
+        "action": "open_safety",
+        "colour": "#30506E"
+      },
+      "reason": "texts_required"
+    },
+    {
+      "name": "body missing",
+      "card": {
+        "kind": "default",
+        "on": true,
+        "title": {
+          "sv": "Res tryggt",
+          "en": "Ride safely",
+          "fr": "Roulez serein"
+        },
+        "button": {
+          "sv": "Läs mer",
+          "en": "Read more",
+          "fr": "En savoir plus"
+        },
+        "action": "open_safety",
+        "colour": "#30506E"
+      },
+      "reason": "texts_required"
+    },
+    {
+      "name": "title 41 characters",
+      "card": {
+        "kind": "default",
+        "on": true,
+        "title": {
+          "sv": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "en": "Ride",
+          "fr": "Roulez"
+        },
+        "body": {
+          "sv": "Dela din resa med en vän.",
+          "en": "Share your trip with a friend.",
+          "fr": "Partagez votre trajet avec un proche."
+        },
+        "button": {
+          "sv": "Läs mer",
+          "en": "Read more",
+          "fr": "En savoir plus"
+        },
+        "action": "open_safety",
+        "colour": "#30506E"
+      },
+      "reason": "texts_required"
+    },
+    {
+      "name": "button 21 characters",
+      "card": {
+        "kind": "default",
+        "on": true,
+        "title": {
+          "sv": "Res tryggt",
+          "en": "Ride safely",
+          "fr": "Roulez serein"
+        },
+        "body": {
+          "sv": "Dela din resa med en vän.",
+          "en": "Share your trip with a friend.",
+          "fr": "Partagez votre trajet avec un proche."
+        },
+        "button": {
+          "sv": "Läs",
+          "en": "RRRRRRRRRRRRRRRRRRRRR",
+          "fr": "Lire"
+        },
+        "action": "open_safety",
+        "colour": "#30506E"
+      },
+      "reason": "texts_required"
+    },
+    {
+      "name": "only two languages",
+      "card": {
+        "kind": "default",
+        "on": true,
+        "title": {
+          "sv": "A",
+          "en": "B"
+        },
+        "body": {
+          "sv": "Dela din resa med en vän.",
+          "en": "Share your trip with a friend.",
+          "fr": "Partagez votre trajet avec un proche."
+        },
+        "button": {
+          "sv": "Läs mer",
+          "en": "Read more",
+          "fr": "En savoir plus"
+        },
+        "action": "open_safety",
+        "colour": "#30506E"
+      },
+      "reason": "texts_required"
+    },
+    {
+      "name": "free url action",
+      "card": {
+        "kind": "default",
+        "on": true,
+        "title": {
+          "sv": "Res tryggt",
+          "en": "Ride safely",
+          "fr": "Roulez serein"
+        },
+        "body": {
+          "sv": "Dela din resa med en vän.",
+          "en": "Share your trip with a friend.",
+          "fr": "Partagez votre trajet avec un proche."
+        },
+        "button": {
+          "sv": "Läs mer",
+          "en": "Read more",
+          "fr": "En savoir plus"
+        },
+        "action": "open_url",
+        "colour": "#30506E"
+      },
+      "reason": "unknown_action"
+    },
+    {
+      "name": "url field",
+      "card": {
+        "kind": "default",
+        "on": true,
+        "title": {
+          "sv": "Res tryggt",
+          "en": "Ride safely",
+          "fr": "Roulez serein"
+        },
+        "body": {
+          "sv": "Dela din resa med en vän.",
+          "en": "Share your trip with a friend.",
+          "fr": "Partagez votre trajet avec un proche."
+        },
+        "button": {
+          "sv": "Läs mer",
+          "en": "Read more",
+          "fr": "En savoir plus"
+        },
+        "action": "open_safety",
+        "colour": "#30506E",
+        "url": "https://example.com"
+      },
+      "reason": "unknown_action"
+    },
+    {
+      "name": "lower case colour",
+      "card": {
+        "kind": "default",
+        "on": true,
+        "title": {
+          "sv": "Res tryggt",
+          "en": "Ride safely",
+          "fr": "Roulez serein"
+        },
+        "body": {
+          "sv": "Dela din resa med en vän.",
+          "en": "Share your trip with a friend.",
+          "fr": "Partagez votre trajet avec un proche."
+        },
+        "button": {
+          "sv": "Läs mer",
+          "en": "Read more",
+          "fr": "En savoir plus"
+        },
+        "action": "open_safety",
+        "colour": "#30506e"
+      },
+      "reason": "bad_colour"
+    },
+    {
+      "name": "short colour",
+      "card": {
+        "kind": "default",
+        "on": true,
+        "title": {
+          "sv": "Res tryggt",
+          "en": "Ride safely",
+          "fr": "Roulez serein"
+        },
+        "body": {
+          "sv": "Dela din resa med en vän.",
+          "en": "Share your trip with a friend.",
+          "fr": "Partagez votre trajet avec un proche."
+        },
+        "button": {
+          "sv": "Läs mer",
+          "en": "Read more",
+          "fr": "En savoir plus"
+        },
+        "action": "open_safety",
+        "colour": "#FFF"
+      },
+      "reason": "bad_colour"
+    },
+    {
+      "name": "picture without alt",
+      "card": {
+        "kind": "default",
+        "on": true,
+        "title": {
+          "sv": "Res tryggt",
+          "en": "Ride safely",
+          "fr": "Roulez serein"
+        },
+        "body": {
+          "sv": "Dela din resa med en vän.",
+          "en": "Share your trip with a friend.",
+          "fr": "Partagez votre trajet avec un proche."
+        },
+        "button": {
+          "sv": "Läs mer",
+          "en": "Read more",
+          "fr": "En savoir plus"
+        },
+        "action": "open_safety",
+        "colour": "#30506E",
+        "hasImage": true
+      },
+      "reason": "alt_required"
+    },
+    {
+      "name": "picture with alt in two languages",
+      "card": {
+        "kind": "default",
+        "on": true,
+        "title": {
+          "sv": "Res tryggt",
+          "en": "Ride safely",
+          "fr": "Roulez serein"
+        },
+        "body": {
+          "sv": "Dela din resa med en vän.",
+          "en": "Share your trip with a friend.",
+          "fr": "Partagez votre trajet avec un proche."
+        },
+        "button": {
+          "sv": "Läs mer",
+          "en": "Read more",
+          "fr": "En savoir plus"
+        },
+        "action": "open_safety",
+        "colour": "#30506E",
+        "hasImage": true,
+        "alt": {
+          "sv": "En bil",
+          "en": "A car"
+        }
+      },
+      "reason": "alt_required"
+    },
+    {
+      "name": "picture with alt",
+      "card": {
+        "kind": "default",
+        "on": true,
+        "title": {
+          "sv": "Res tryggt",
+          "en": "Ride safely",
+          "fr": "Roulez serein"
+        },
+        "body": {
+          "sv": "Dela din resa med en vän.",
+          "en": "Share your trip with a friend.",
+          "fr": "Partagez votre trajet avec un proche."
+        },
+        "button": {
+          "sv": "Läs mer",
+          "en": "Read more",
+          "fr": "En savoir plus"
+        },
+        "action": "open_safety",
+        "colour": "#30506E",
+        "hasImage": true,
+        "alt": {
+          "sv": "En bil i staden",
+          "en": "A car in the city",
+          "fr": "Une voiture en ville"
+        }
+      },
+      "reason": null
+    }
+  ],
+  "ink": [
+    {
+      "colour": "#30506E",
+      "ink": "#FFFFFF"
+    },
+    {
+      "colour": "#FFFFFF",
+      "ink": "#000000"
+    },
+    {
+      "colour": "#000000",
+      "ink": "#FFFFFF"
+    },
+    {
+      "colour": "#FFD400",
+      "ink": "#000000"
+    },
+    {
+      "colour": "#777777",
+      "ink": "#000000"
+    },
+    {
+      "colour": "#1A7F37",
+      "ink": "#FFFFFF"
+    },
+    {
+      "colour": "#E5F2FF",
+      "ink": "#000000"
+    }
+  ]
+}
