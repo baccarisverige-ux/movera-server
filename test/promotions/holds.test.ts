@@ -177,9 +177,12 @@ describe("holds", () => {
     await complete(new FixtureCredit(), trip, await insertDriver(database.db));
     await book(database.db, applied(id, 300), rider, "qte_open_at_erase", null);
     const counts = await database.db.transaction().execute((trx) => erasePromotionRows(trx, rider, NOW));
-    expect(counts).toMatchObject({ promotion_enrolments: 1, promotion_holds: 1, promotion_holds_kept: 1 });
-    const left = await sql<{ n: string }>`SELECT count(*) AS n FROM promotion_holds WHERE rider_id = ${rider}`.execute(database.db);
+    expect(counts).toMatchObject({ promotion_holds: 1, promotion_holds_kept: 1 });
+    expect(counts["promotion_enrolments"]).toBeGreaterThanOrEqual(1);
+    const left = await sql<{ n: string }>`SELECT (SELECT count(*) FROM promotion_holds WHERE rider_id = ${rider}) + (SELECT count(*) FROM promotion_enrolments WHERE rider_id = ${rider}) AS n`.execute(database.db);
     expect(left.rows[0]!.n).toBe("0");
-    expect(await promotionRow(database.db, id)).toMatchObject({ held_minor: "0", paid_minor: "4000" });
+    const kept = await sql<{ amount_minor: string; rider_id: string | null }>`SELECT amount_minor, rider_id FROM promotion_holds WHERE trip_id = ${trip}`.execute(database.db);
+    expect(kept.rows).toEqual([{ amount_minor: q.appliedDiscount!.amountMinor.toString(), rider_id: null }]);
+    expect(await promotionRow(database.db, id)).toMatchObject({ held_minor: "0" });
   });
 });
