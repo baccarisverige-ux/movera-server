@@ -16,6 +16,8 @@ const NEW = ["0155_notification_groups.sql", "0156_notification_groups_backfill.
   "0159_sentry_test_hits.sql",
   // v0.18.205 (guest booking): 0160 also comes after the live 0154.
   "0160_trip_guest_name.sql",
+  // v0.18.208 (category badge): 0161 also comes after the live 0154.
+  "0161_category_badge.sql",
   // v0.18.206 (category more rules): 0168 also comes after the live 0154.
   "0168_category_more_rules.sql"];
 let database: TestDatabase;
