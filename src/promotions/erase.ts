@@ -3,9 +3,9 @@ import type { Trx } from "../db/db.js";
 import { releaseHold } from "./holds.js";
 
 /**
- * v0.18.213 draft (contract.json#promotions.deletion; Fable fix "smaller"): a rider's enrolments, typed codes and holds
- * go with the account. An open hold is released first (its amount goes back to the budget). A counted discount is a
- * money record (the driver was credited it), so that row stays with its amount and the rider id cleared (anonymised).
+ * v0.18.213 draft (contract.json#promotions.deletion; Fable fix "smaller"): a rider's enrolments and holds go with the
+ * account. An open hold is released first (its amount goes back to the budget). A counted discount and a voucher
+ * redemption (a wallet credit) are money records: they stay with their amount and the rider id cleared (anonymised).
  * Called from src/accounts/deletion.ts eraseOne at b2, inside its transaction.
  */
 export async function erasePromotionRows(trx: Trx, riderId: string, now: Date): Promise<Record<string, number>> {
@@ -14,7 +14,7 @@ export async function erasePromotionRows(trx: Trx, riderId: string, now: Date): 
   const n = async (q: ReturnType<typeof sql>) => Number((await q.execute(trx)).numAffectedRows ?? 0n);
   return {
     promotion_enrolments: await n(sql`DELETE FROM promotion_enrolments WHERE rider_id = ${riderId}`),
-    voucher_redemptions: await n(sql`DELETE FROM voucher_redemptions WHERE rider_id = ${riderId}`),
+    voucher_redemptions_kept: await n(sql`UPDATE voucher_redemptions SET rider_id = NULL WHERE rider_id = ${riderId}`),
     promotion_holds: await n(sql`DELETE FROM promotion_holds WHERE rider_id = ${riderId} AND state <> 'counted'`),
     promotion_holds_kept: await n(sql`UPDATE promotion_holds SET rider_id = NULL WHERE rider_id = ${riderId} AND state = 'counted'`),
   };

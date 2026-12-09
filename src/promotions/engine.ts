@@ -1,15 +1,17 @@
-import type { DiscountFareLine, DiscountSource } from "./ports.js";
+import { discountFareLine, type DiscountFareLine } from "./ports.js";
 
 /**
  * v0.18.213 draft (contract.json#promotions.engine; Rules plan/PROMOTIONS-STEPS-S2.md P1-P3, P6): the pure part of the
- * promotions engine. ONE discount per ride (never stacked). A voucher the rider typed always wins when it applies, even
- * when it saves less (then betterOfferHint is true: "Remove the code to use a better offer"). Without a voucher the best
- * saving wins, then the one ending soonest, then the oldest. Percent only (v1), capped per ride, only from the min fare,
+ * promotions engine. ONE automatic discount per ride (never stacked): the best saving wins, then the one ending soonest,
+ * then the oldest. Vouchers are NOT ride discounts (owner 2026-12-09: a voucher is a wallet credit, vouchers.ts).
+ * Percent only (v1), capped per ride, only from the min fare,
  * only on the listed ride types, and never on tips or fees: the percent is taken of the ride part of the fare only.
  */
 
 /** The ride part of the fare (contract.json#fareLines.rider). Fees, extras, tips (rider_raise) and debts are left out. */
 export const DISCOUNTABLE_LINES: readonly string[] = ["base", "distance", "time", "stops", "waiting", "stop_waiting", "surge", "minimum_adjust", "maximum_adjust", "fixed_route"];
+
+export type DiscountSource = "promotion" | "invite";
 
 export type Offer = {
   source: DiscountSource;
@@ -31,7 +33,6 @@ export type Refusal = "ride_type" | "min_fare" | "min_distance" | "nothing_to_di
 
 export type AppliedDiscount = { source: DiscountSource; id: string; amountMinor: number; percentOff: number; capMinor: number; paidBy: "movera" };
 
-export type Pick = { applied: AppliedDiscount | null; betterOfferHint: boolean; voucherRefusal?: Refusal };
 
 /** Sum of the ride-part lines, in minor units. */
 export function discountableMinor(lines: PriceInput["fareLines"]): number {
@@ -81,25 +82,19 @@ export function bestOf(offers: readonly Offer[], price: PriceInput): { offer: Of
   return fitting[0] ?? null;
 }
 
-/** P1 + P2 + P3: the ONE discount of a quote. */
-export function pickDiscount(price: PriceInput, candidates: { voucher: Offer | null; offers: readonly Offer[] }): Pick {
-  const best = bestOf(candidates.offers.filter((o) => o.source !== "voucher"), price);
-  if (candidates.voucher !== null) {
-    const v = amountFor(candidates.voucher, price);
-    if ("amountMinor" in v) return { applied: applied(candidates.voucher, v.amountMinor), betterOfferHint: best !== null && best.amountMinor > v.amountMinor };
-    return { applied: best === null ? null : applied(best.offer, best.amountMinor), betterOfferHint: false, voucherRefusal: v.refused };
-  }
-  return { applied: best === null ? null : applied(best.offer, best.amountMinor), betterOfferHint: false };
+/** P1: the ONE discount of a quote (or null). */
+export function pickDiscount(price: PriceInput, offers: readonly Offer[]): AppliedDiscount | null {
+  const best = bestOf(offers, price);
+  return best === null ? null : applied(best.offer, best.amountMinor);
 }
 
-/** The fare line the discount becomes (ports.ts DiscountFareLine, Lane B job 1 credits it to the driver). */
-export function discountLine(a: Pick["applied"]): DiscountFareLine | null {
-  if (a === null || a.amountMinor <= 0) return null;
-  return { kind: "discount", paidBy: "movera", amountMinor: a.amountMinor, source: { type: a.source, id: a.id } };
+/** The fare line the discount becomes (ports.ts, Lane B job 1 shape: negative memo line, paidBy movera). */
+export function discountLine(a: AppliedDiscount | null, currency: string): DiscountFareLine | null {
+  return a === null ? null : discountFareLine(a.amountMinor, currency, { type: a.source, id: a.id });
 }
 
 /** Rider receipt (Fable fix 6): full price, the discount line and what was paid always agree. */
 export function receiptLines(fullPriceMinor: number, line: DiscountFareLine | null): { fullPriceMinor: number; discountMinor: number; paidMinor: number } {
-  const discountMinor = Math.min(line?.amountMinor ?? 0, Math.max(0, fullPriceMinor));
+  const discountMinor = Math.min(-(line?.amount.amountMinor ?? 0), Math.max(0, fullPriceMinor));
   return { fullPriceMinor, discountMinor, paidMinor: fullPriceMinor - discountMinor };
 }

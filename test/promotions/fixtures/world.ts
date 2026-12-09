@@ -25,10 +25,10 @@ export const promoInput = (o: Partial<PromotionInput> = {}): PromotionInput => (
   audience: "everyone", percentOff: 20, capMinor: 5000, ridesPerRider: 3, budgetMinor: 100000, startsLocal: "2026-12-01T00:00", endsLocal: "2026-12-31T00:00", ...o,
 });
 
-export async function startedPromotion(db: Db, o: Partial<PromotionInput> = {}): Promise<string> {
+export async function startedPromotion(db: Db, o: Partial<PromotionInput> = {}, g: FixtureGroups = new FixtureGroups()): Promise<string> {
   return db.transaction().execute(async (trx) => {
     const p = await createPromotion(trx, SUPER, promoInput(o), NOW);
-    await commandPromotion(trx, SUPER, p.promotion_id, "start", p.version, NOW);
+    await commandPromotion(trx, SUPER, g, p.promotion_id, "start", p.version, NOW);
     return p.promotion_id;
   });
 }
@@ -38,13 +38,13 @@ export const groups = () => new FixtureGroups();
 let quotes = 0;
 export const quoteInput = (riderId: string, o: Partial<QuoteDiscountInput> = {}): QuoteDiscountInput => ({
   riderId, country: "SE", zoneId: "sthlm", currency: "SEK", categoryId: "standard", distanceMeters: 5000,
-  fareLines: [{ code: "base", amountMinor: 20000 }], pickupAt: null, quoteId: `qte_t${++quotes}`, voucherCode: null, now: NOW, ...o,
+  fareLines: [{ code: "base", amountMinor: 20000 }], pickupAt: null, now: NOW, ...o,
 });
 
 export async function quote(db: Db, g: FixtureGroups, riderId: string, o: Partial<QuoteDiscountInput> = {}) {
   const input = quoteInput(riderId, o);
   const answer = await db.transaction().execute((trx) => applyPromotion(trx, { groups: g }, input));
-  return { ...answer, quoteId: input.quoteId! };
+  return { ...answer, quoteId: `qte_t${++quotes}` };
 }
 
 /** Booking: hold the quote's discount (trip id given = the booking became a trip). */

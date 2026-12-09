@@ -2,6 +2,7 @@ import { sql } from "kysely";
 import type { Trx } from "../db/db.js";
 import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { auditPromotion, promoId } from "./audit.js";
+import type { GroupMembership } from "./ports.js";
 import { requireMay } from "./roles.js";
 import { promotionById, type Names, type PromotionRow } from "./store.js";
 import { windowOf } from "./time.js";
@@ -117,8 +118,12 @@ async function lockedFor(trx: Trx, promotionId: string, expectedVersion: number)
 
 export type Command = "start" | "pause" | "end";
 
-/** start (draft or paused → running), pause (running → paused by an admin), end (→ ended, for good). */
-export async function commandPromotion(trx: Trx, who: Who, promotionId: string, command: Command, expectedVersion: number, now: Date): Promise<PromotionRow> {
+/**
+ * start (draft or paused → running), pause (running → paused by an admin), end (→ ended, for good). A group promotion
+ * marks its group in use while it is not ended (Lane C answers 409 group_in_use to rule edits / archiving) and asks
+ * the group for a recount when it starts.
+ */
+export async function commandPromotion(trx: Trx, who: Who, groups: GroupMembership, promotionId: string, command: Command, expectedVersion: number, now: Date): Promise<PromotionRow> {
   requireMay(who, command);
   const p = await lockedFor(trx, promotionId, expectedVersion);
   if (p.status === "ended") throw new ApiError("conflict", "The promotion has ended.", { reason: "promotion_ended" });
@@ -132,6 +137,10 @@ export async function commandPromotion(trx: Trx, who: Who, promotionId: string, 
   const reason = command === "pause" ? "admin" : null;
   await sql`UPDATE promotions SET status = ${status}, paused_reason = ${reason}, version = version + 1, updated_at = ${now} WHERE promotion_id = ${promotionId}`.execute(trx);
   await auditPromotion(trx, who.subjectId, `promotion.${command}`, "promotion", promotionId, { from: p.status, to: status });
+  if (p.audience === "group" && p.group_id !== null) {
+    await groups.markUse(p.group_id, promotionId, p.names.en || p.names.sv || p.names.fr, command !== "end");
+    if (command === "start") await groups.requestRecount(p.group_id);
+  }
   return (await promotionById(trx, promotionId))!;
 }
 

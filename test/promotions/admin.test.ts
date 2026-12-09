@@ -3,8 +3,7 @@ import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { commandPromotion, createPromotion, setBudget } from "../../src/promotions/admin.js";
-import { createVoucher } from "../../src/promotions/vouchers.js";
-import { NOW, SUPER, promoInput } from "./fixtures/world.js";
+import { NOW, SUPER, groups, promoInput } from "./fixtures/world.js";
 
 /** v0.18.213 draft: admin saves (roles, audit, vouchers, designs) and migration 0166. */
 let database: TestDatabase;
@@ -23,11 +22,11 @@ describe("promotions admin", () => {
     const p = await database.db.transaction().execute((trx) => createPromotion(trx, MARKETING, promoInput({ audience: "picked", pickedRiderIds: ["rdr_1"] }), NOW));
     expect(p.status).toBe("draft");
     expect([p.band_colour, p.tag_colour]).toEqual(["#000000", "#2563EB"]);
-    await expect(database.db.transaction().execute((trx) => commandPromotion(trx, MARKETING, p.promotion_id, "start", p.version, NOW))).rejects.toMatchObject({ code: "forbidden", options: { reason: "promotion_role" } });
+    await expect(database.db.transaction().execute((trx) => commandPromotion(trx, MARKETING, groups(), p.promotion_id, "start", p.version, NOW))).rejects.toMatchObject({ code: "forbidden", options: { reason: "promotion_role" } });
     await expect(database.db.transaction().execute((trx) => createPromotion(trx, MARKETING, promoInput({ audience: "everyone" }), NOW))).rejects.toMatchObject({ code: "forbidden" });
     await expect(database.db.transaction().execute((trx) => createPromotion(trx, MARKETING, promoInput({ audience: "picked", pickedRiderIds: ["rdr_1"], tagColour: "#FF0000" }), NOW))).rejects.toMatchObject({ code: "forbidden" });
-    const started = await database.db.transaction().execute((trx) => commandPromotion(trx, SENIOR, p.promotion_id, "start", p.version, NOW));
-    const paused = await database.db.transaction().execute((trx) => commandPromotion(trx, SENIOR, p.promotion_id, "pause", started.version, NOW));
+    const started = await database.db.transaction().execute((trx) => commandPromotion(trx, SENIOR, groups(), p.promotion_id, "start", p.version, NOW));
+    const paused = await database.db.transaction().execute((trx) => commandPromotion(trx, SENIOR, groups(), p.promotion_id, "pause", started.version, NOW));
     expect([started.status, paused.status, paused.paused_reason]).toEqual(["running", "paused", "admin"]);
     await database.db.transaction().execute((trx) => setBudget(trx, SENIOR, p.promotion_id, 250000, paused.version, NOW));
     await expect(database.db.transaction().execute((trx) => setBudget(trx, SENIOR, p.promotion_id, 1, paused.version, NOW))).rejects.toMatchObject({ code: "version_mismatch" });
@@ -42,23 +41,12 @@ describe("promotions admin", () => {
 
   it("three_languages_before_start", async () => {
     const p = await database.db.transaction().execute((trx) => createPromotion(trx, SUPER, promoInput({ texts: { sv: "Rabatt" } }), NOW));
-    await expect(database.db.transaction().execute((trx) => commandPromotion(trx, SUPER, p.promotion_id, "start", p.version, NOW))).rejects.toMatchObject({ options: { reason: "three_languages_required" } });
+    await expect(database.db.transaction().execute((trx) => commandPromotion(trx, SUPER, groups(), p.promotion_id, "start", p.version, NOW))).rejects.toMatchObject({ options: { reason: "three_languages_required" } });
   });
 
   it("save_refused_without_fraud_limits / everyone_without_budget_blocked (API reasons)", async () => {
     await expect(database.db.transaction().execute((trx) => createPromotion(trx, SUPER, promoInput({ ridesPerRider: null }), NOW))).rejects.toMatchObject({ options: { reason: "fraud_limits_required" } });
     await expect(database.db.transaction().execute((trx) => createPromotion(trx, SUPER, promoInput({ budgetMinor: null }), NOW))).rejects.toMatchObject({ options: { reason: "everyone_needs_budget" } });
-  });
-
-  it("voucher_create_unique_code (case-insensitive)", async () => {
-    const make = (code: string) => database.db.transaction().execute((trx) => createVoucher(trx, SUPER, {
-      code, country: "SE", currency: "SEK", timeZone: "Europe/Stockholm", percentOff: 10, capMinor: 1000, maxUsesTotal: 10, maxUsesPerRider: 1, budgetMinor: 10000,
-      startsLocal: "2026-12-01T00:00", endsLocal: "2026-12-31T00:00",
-    }, NOW));
-    const v = await make("Winter-26");
-    expect(v.code).toBe("WINTER-26");
-    await expect(make("winter-26")).rejects.toMatchObject({ code: "conflict", options: { reason: "voucher_code_taken" } });
-    await expect(make("a b")).rejects.toMatchObject({ options: { reason: "voucher_code_invalid" } });
   });
 
   it("design_references_homecards_media_id_only", async () => {

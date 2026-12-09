@@ -8,12 +8,13 @@ import { parseBody } from "../http/validate.js";
 import { commandPromotion, createPromotion, setBudget, type PromotionInput } from "./admin.js";
 import type { GroupMembership } from "./ports.js";
 import { costReport, mine, results } from "./report.js";
-import { createVoucher, type VoucherInput } from "./vouchers.js";
+import { createVoucher, redeemVoucher, type VoucherInput } from "./vouchers.js";
 
 /**
  * v0.18.213 draft (contract.json#promotions.endpoints, openapi part 2270). NOT mounted in app.ts (b2). Admin: riders.read
  * to read; riders.promotions for drafts and vouchers; the senior and look permissions are checked per action (roles.ts).
- * Rider: GET /promotions/mine (enrolled only).
+ * Rider: GET /promotions/mine (enrolled only), POST /rider/vouchers/redeem { code } (wallet credit, idempotent per
+ * rider + code; also replayed by the Idempotency-Key like every write).
  */
 
 export type PromotionDeps = { db: Db; jwtSecret: string; groups: GroupMembership; clock?: () => Date };
@@ -52,18 +53,13 @@ const VoucherSchema = z.object({
   country: z.string().regex(/^[A-Z]{2}$/),
   currency: z.string().regex(/^[A-Z]{3}$/),
   timeZone: z.string().min(1).max(64),
-  promotionId: ID.nullable().optional(),
-  percentOff: z.number().int(),
-  capMinor: Minor.nullable().optional(),
-  minFareMinor: Minor.optional(),
-  categoryIds: z.array(ID).max(50).optional(),
+  amountMinor: Minor.nullable().optional(),
   maxUsesTotal: z.number().int().nullable().optional(),
-  maxUsesPerRider: z.number().int().nullable().optional(),
   budgetMinor: Minor.nullable().optional(),
-  minDistanceMeters: z.number().int().optional(),
   startsLocal: z.string(),
   endsLocal: z.string(),
 }).strict();
+const RedeemSchema = z.object({ code: z.string().max(40) }).strict();
 const Params = z.object({ promotionId: ID });
 const Version = z.object({ expectedVersion: z.number().int().min(1) }).strict();
 const Budget = z.object({ expectedVersion: z.number().int().min(1), budgetMinor: Minor }).strict();
@@ -93,7 +89,7 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
       const who = await authenticateAdmin(request, guard);
       const { promotionId } = parseBody(Params, request.params);
       const { expectedVersion } = parseBody(Version, request.body);
-      return (await write(request, who, 200, (trx) => commandPromotion(trx, who, promotionId, command, expectedVersion, now()))).body;
+      return (await write(request, who, 200, (trx) => commandPromotion(trx, who, deps.groups, promotionId, command, expectedVersion, now()))).body;
     });
   }
 
@@ -126,5 +122,11 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
   app.get(`${API_PREFIX}/promotions/mine`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
     return mine(deps.db, who.subjectId, now());
+  });
+
+  app.post(`${API_PREFIX}/rider/vouchers/redeem`, async (request) => {
+    const who = await authenticate(request, guard, ["rider"]);
+    const { code } = parseBody(RedeemSchema, request.body);
+    return (await write(request, who, 200, (trx) => redeemVoucher(trx, who.subjectId, code, now()))).body;
   });
 }

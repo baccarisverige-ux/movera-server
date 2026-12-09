@@ -7,16 +7,16 @@ import { promotionById, ridesTaken, type PromotionRow } from "./store.js";
  * v0.18.213 draft (contract.json#promotions.enrolment; P10, Fable §2): a rider is enrolled when first qualifying while
  * the promotion runs, and stays enrolled until it ends or the rides are used, even after leaving the group. Only
  * enrolled riders get the discount and the Home cards. With max riders full, a qualifying rider waits; waiting riders
- * enter in the order they first matched (the group's member-since time, else the first qualifying time). Groups are
- * read through the GroupMembership port (Lane C job 1); a fixture stands in until b3.
+ * enter in the order they first matched (the group's first_matched_at, else the first qualifying time). Groups are read
+ * through the GroupMembership port (Lane C job 1: membership NOW only, no history); a fixture stands in until b3.
  */
 
 export type EnrolState = "enrolled" | "waiting" | "not_qualified";
 
-export async function qualifies(groups: GroupMembership, p: PromotionRow, riderId: string, at: Date): Promise<boolean> {
+export async function qualifies(groups: GroupMembership, p: PromotionRow, riderId: string): Promise<boolean> {
   if (p.audience === "everyone") return true;
   if (p.audience === "picked") return p.picked_rider_ids.includes(riderId);
-  return p.group_id !== null && (await groups.isMember(riderId, p.group_id, at));
+  return p.group_id !== null && (await groups.isMember(riderId, p.group_id));
 }
 
 async function enrolmentOf(ex: Executor, promotionId: string, riderId: string): Promise<{ state: "enrolled" | "waiting" } | null> {
@@ -36,11 +36,11 @@ async function enrolledCount(ex: Executor, promotionId: string): Promise<number>
 export async function ensureEnrolment(ex: Executor, groups: GroupMembership, p: PromotionRow, riderId: string, at: Date): Promise<EnrolState> {
   const known = await enrolmentOf(ex, p.promotion_id, riderId);
   if (known?.state === "enrolled") return "enrolled";
-  if (!(await qualifies(groups, p, riderId, at))) return known === null ? "not_qualified" : "waiting";
+  if (!(await qualifies(groups, p, riderId))) return known === null ? "not_qualified" : "waiting";
   if (known?.state === "waiting") return "waiting";
   const locked = await promotionById(ex, p.promotion_id, true);
   if (locked === null) return "not_qualified";
-  const since = p.audience === "group" && p.group_id !== null ? await groups.memberSince(riderId, p.group_id) : null;
+  const since = p.audience === "group" && p.group_id !== null ? await groups.firstMatchedAt(riderId, p.group_id) : null;
   const full = locked.max_riders !== null && (await enrolledCount(ex, p.promotion_id)) >= locked.max_riders;
   const state = full ? "waiting" : "enrolled";
   await sql`
@@ -63,7 +63,7 @@ export async function recount(ex: Executor, groups: GroupMembership, promotionId
   const entered: string[] = [];
   for (const { rider_id } of waiting.rows) {
     if (room <= 0) break;
-    if (!(await qualifies(groups, p, rider_id, at))) continue;
+    if (!(await qualifies(groups, p, rider_id))) continue;
     await sql`UPDATE promotion_enrolments SET state = 'enrolled', enrolled_at = ${at} WHERE promotion_id = ${promotionId} AND rider_id = ${rider_id}`.execute(ex);
     entered.push(rider_id);
     room -= 1;
@@ -74,5 +74,5 @@ export async function recount(ex: Executor, groups: GroupMembership, promotionId
 /** Enrolled and with rides left: the promotion can discount this rider's next ride. */
 export async function canUse(ex: Executor, groups: GroupMembership, p: PromotionRow, riderId: string, at: Date): Promise<boolean> {
   if ((await ensureEnrolment(ex, groups, p, riderId, at)) !== "enrolled") return false;
-  return (await ridesTaken(ex, "promotion", p.promotion_id, riderId)) < p.rides_per_rider;
+  return (await ridesTaken(ex, p.promotion_id, riderId)) < p.rides_per_rider;
 }

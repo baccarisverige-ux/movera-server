@@ -2,12 +2,11 @@ import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { insertRider } from "../support/seed.js";
-import { createVoucher } from "../../src/promotions/vouchers.js";
 import { mine } from "../../src/promotions/report.js";
 import { recount } from "../../src/promotions/enrol.js";
-import { NOW, SUPER, groups, quote, setSwitch, startedPromotion } from "./fixtures/world.js";
+import { NOW, groups, quote, setSwitch, startedPromotion } from "./fixtures/world.js";
 
-/** v0.18.213 draft (Rules plan/PROMOTIONS-STEPS-S2.md a1): the quote hook, per-country switch, vouchers and enrolment. */
+/** v0.18.213 draft (Rules plan/PROMOTIONS-STEPS-S2.md a1): the quote hook, per-country switch and enrolment. */
 let database: TestDatabase;
 beforeAll(async () => {
   database = await freshDatabase();
@@ -16,20 +15,12 @@ afterAll(async () => {
   await database.drop();
 });
 
-const voucher = (code: string, o: Record<string, unknown> = {}) =>
-  database.db.transaction().execute((trx) => createVoucher(trx, SUPER, {
-    code, country: "SE", currency: "SEK", timeZone: "Europe/Stockholm", percentOff: 5, capMinor: 3000, maxUsesTotal: 100, maxUsesPerRider: 2,
-    budgetMinor: 50000, startsLocal: "2026-12-01T00:00", endsLocal: "2026-12-31T00:00", ...o,
-  }, NOW));
-
 describe("promotions at quote time", () => {
   it("switch_off_quote_unchanged: the setting OFF (default, no document) gives nothing, enrols nobody", async () => {
     const id = await startedPromotion(database.db, { country: "DK", currency: "DKK", timeZone: "Europe/Copenhagen" });
     const rider = await insertRider(database.db);
-    const q = await quote(database.db, groups(), rider, { country: "DK", currency: "DKK", voucherCode: "ANY-CODE" });
+    const q = await quote(database.db, groups(), rider, { country: "DK", currency: "DKK" });
     expect(q.appliedDiscount).toBeNull();
-    expect(q.betterOfferHint).toBe(false);
-    expect(q).not.toHaveProperty("voucherStatus");
     const enrolled = await sql<{ n: string }>`SELECT count(*) AS n FROM promotion_enrolments WHERE promotion_id = ${id}`.execute(database.db);
     expect(enrolled.rows[0]!.n).toBe("0");
   });
@@ -45,28 +36,6 @@ describe("promotions at quote time", () => {
     expect(fr.appliedDiscount?.amountMinor).toBe(4000);
     expect(fr.appliedDiscount?.paidBy).toBe("movera");
     await setSwitch(database.db, "SE", true);
-  });
-
-  it("voucher_redeem_wins + voucher_typed_after_price_requotes + voucher_removed_requotes_best_promo", async () => {
-    const rider = await insertRider(database.db);
-    await voucher("SMALL-5");
-    const before = await quote(database.db, groups(), rider);
-    const typed = await quote(database.db, groups(), rider, { voucherCode: "small-5" });
-    const removed = await quote(database.db, groups(), rider, { voucherCode: null });
-    expect(before.appliedDiscount?.source).toBe("promotion");
-    expect([typed.appliedDiscount?.source, typed.appliedDiscount?.amountMinor, typed.betterOfferHint, typed.voucherStatus]).toEqual(["voucher", 1000, true, "applied"]);
-    expect(typed.quoteId).not.toBe(before.quoteId);
-    expect(removed.appliedDiscount?.source).toBe("promotion");
-    const redeemed = await sql<{ quote_id: string; amount_minor: string }>`SELECT quote_id, amount_minor FROM voucher_redemptions WHERE rider_id = ${rider}`.execute(database.db);
-    expect(redeemed.rows).toEqual([{ quote_id: typed.quoteId, amount_minor: "1000" }]);
-  });
-
-  it("voucher_expired_refused (and unknown): the best promotion applies, the status says why", async () => {
-    await voucher("OLD-CODE", { startsLocal: "2026-11-01T00:00", endsLocal: "2026-12-01T00:00" });
-    const rider = await insertRider(database.db);
-    const old = await quote(database.db, groups(), rider, { voucherCode: "OLD-CODE" });
-    expect([old.voucherStatus, old.appliedDiscount?.source]).toEqual(["expired", "promotion"]);
-    expect((await quote(database.db, groups(), rider, { voucherCode: "NOPE-1234" })).voucherStatus).toBe("unknown");
   });
 
   it("start_end_zone_local_time + scheduled_ride_across_midnight_end_date", async () => {
@@ -94,14 +63,17 @@ describe("enrolment", () => {
   it("enrol_stays_after_leaving_group + only_enrolled_get_cards", async () => {
     await setSwitch(database.db, "FI", true);
     const g = groups();
-    const id = await startedPromotion(database.db, { country: "FI", currency: "EUR", timeZone: "Europe/Helsinki", audience: "group", groupId: "grp_loyal", showOnHome: true, designs: [{ mediaId: "med_home_1", descriptions: { sv: "a", en: "b", fr: "c" } }, { mediaId: "med_off", enabled: false }] });
+    const id = await startedPromotion(database.db, { country: "FI", currency: "EUR", timeZone: "Europe/Helsinki", audience: "group", groupId: "grp_loyal", showOnHome: true, designs: [{ mediaId: "med_home_1", descriptions: { sv: "a", en: "b", fr: "c" } }, { mediaId: "med_off", enabled: false }] }, g);
+    // Start marks the group in use (Lane C 409 group_in_use) and asks for a recount.
+    expect(g.uses.get(`grp_loyal/${id}`)).toEqual({ promotionName: "Christmas", active: true });
+    expect(g.recounts).toEqual(["grp_loyal"]);
     const member = await insertRider(database.db);
     const outsider = await insertRider(database.db);
     g.join(member, "grp_loyal", new Date("2026-11-01T00:00:00Z"));
     const fi = { country: "FI", currency: "EUR", zoneId: "hki" } as const;
     expect((await quote(database.db, g, outsider, fi)).appliedDiscount).toBeNull();
     expect((await quote(database.db, g, member, fi)).appliedDiscount?.id).toBe(id);
-    g.leave(member, "grp_loyal", new Date("2026-12-15T00:00:00Z"));
+    g.leave(member, "grp_loyal");
     expect((await quote(database.db, g, member, fi)).appliedDiscount?.id).toBe(id);
     const cards = await mine(database.db, member, NOW);
     expect(cards.promotions.map((p) => p.promotionId)).toContain(id);

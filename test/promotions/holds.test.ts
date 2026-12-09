@@ -2,13 +2,11 @@ import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { insertDriver, insertRider } from "../support/seed.js";
-import { attachTrip, countHold, releaseHold, sweepHolds } from "../../src/promotions/holds.js";
+import { attachTrip, checkAtBoard, countHold, releaseHold, sweepHolds } from "../../src/promotions/holds.js";
 import { costReport, results } from "../../src/promotions/report.js";
 import { erasePromotionRows } from "../../src/promotions/erase.js";
-import { createVoucher } from "../../src/promotions/vouchers.js";
 import type { AppliedDiscount } from "../../src/promotions/engine.js";
-import { FixtureCredit } from "./fixtures/credit.js";
-import { NOW, SUPER, book, groups, promotionRow, quote, setSwitch, startedPromotion } from "./fixtures/world.js";
+import { NOW, book, groups, promotionRow, quote, setSwitch, startedPromotion } from "./fixtures/world.js";
 
 /** v0.18.213 draft (Rules plan/PROMOTIONS-STEPS-S2.md a1 + Fable fix 5): hold at booking, count at completion, row locks. */
 let database: TestDatabase;
@@ -23,8 +21,9 @@ afterAll(async () => {
 const applied = (id: string, amountMinor: number, o: Partial<AppliedDiscount> = {}): AppliedDiscount => ({ source: "promotion", id, amountMinor, percentOff: 20, capMinor: 5000, paidBy: "movera", ...o });
 let trips = 0;
 const tripId = () => `trp_hold_${++trips}`;
-const complete = (credit: FixtureCredit, trip: string, driverId: string, changedBaseMinor: number | null = null) =>
-  database.db.transaction().execute((trx) => countHold(trx, credit, { tripId: trip, driverId, changedBaseMinor, now: NOW }));
+const complete = (trip: string, changedBaseMinor: number | null = null) =>
+  database.db.transaction().execute((trx) => countHold(trx, { tripId: trip, changedBaseMinor, now: NOW }));
+const board = (trip: string, driverId: string) => database.db.transaction().execute((trx) => checkAtBoard(trx, { tripId: trip, driverId, now: NOW }));
 
 describe("holds", () => {
   it("hold_at_booking_count_at_completion + price_lock_after_accept + results_numbers_match_ledger", async () => {
@@ -37,24 +36,23 @@ describe("holds", () => {
     expect(await promotionRow(database.db, id)).toMatchObject({ held_minor: "4000", paid_minor: "0" });
     // The admin changes the promotion after the booking: the booked ride keeps its locked discount.
     await sql`UPDATE promotions SET percent_off = 5, cap_minor = 100 WHERE promotion_id = ${id}`.execute(database.db);
-    const credit = new FixtureCredit();
-    const done = await complete(credit, trip, driver);
-    expect(done.line).toEqual({ kind: "discount", paidBy: "movera", amountMinor: 4000, source: { type: "promotion", id } });
+    expect(await board(trip, driver)).toEqual({ ok: true });
+    const line = await complete(trip);
+    expect(line).toEqual({ code: "discount", amount: { amountMinor: -4000, currency: "SEK" }, paidBy: "movera", source: { type: "promotion", id } });
     expect(await promotionRow(database.db, id)).toMatchObject({ held_minor: "0", paid_minor: "4000" });
-    expect(credit.entries.get(trip)).toMatchObject({ driverId: driver, currency: "SEK" });
-    expect((await complete(credit, trip, driver)).line).toBeNull();
+    expect(await complete(trip)).toBeNull();
     const r = await results(database.db, id);
-    expect([r.rides, r.discountPaid.amountMinor, r.budgetLeft.amountMinor, r.ridersReached]).toEqual([1, credit.total(), 46000, 1]);
+    expect([r.rides, r.discountPaid.amountMinor, r.budgetLeft.amountMinor, r.ridersReached]).toEqual([1, -line!.amount.amountMinor, 46000, 1]);
   });
 
   it("fare_change_reapplies_pct_and_cap at completion", async () => {
     const id = await startedPromotion(database.db, { percentOff: 20, capMinor: 3000 });
-    const [rider, driver] = [await insertRider(database.db), await insertDriver(database.db)];
+    const rider = await insertRider(database.db);
     const q = await quote(database.db, groups(), rider, { fareLines: [{ code: "base", amountMinor: 10000 }] });
     expect(q.appliedDiscount).toMatchObject({ id, amountMinor: 2000 });
     const trip = tripId();
     await book(database.db, q.appliedDiscount!, rider, q.quoteId, trip);
-    expect((await complete(new FixtureCredit(), trip, driver, 25000)).line?.amountMinor).toBe(3000);
+    expect((await complete(trip, 25000))?.amount.amountMinor).toBe(-3000);
     expect(await promotionRow(database.db, id)).toMatchObject({ held_minor: "0", paid_minor: "3000" });
   });
 
@@ -65,7 +63,7 @@ describe("holds", () => {
     await book(database.db, applied(id, 2500), rider, "qte_cancel", trip);
     expect(await database.db.transaction().execute((trx) => releaseHold(trx, { tripId: trip }, "cancelled_by_rider", NOW))).toBe(true);
     expect(await promotionRow(database.db, id)).toMatchObject({ held_minor: "0", paid_minor: "0" });
-    expect((await complete(new FixtureCredit(), trip, await insertDriver(database.db))).line).toBeNull();
+    expect(await complete(trip)).toBeNull();
   });
 
   it("rides_per_rider_limit", async () => {
@@ -130,42 +128,26 @@ describe("holds", () => {
     const bio = (actor: string, subject: string) => sql`INSERT INTO biometric_devices (id, actor, subject_id, device_id, platform, kind, token_sha256, last_sms_at) VALUES (${`bio_${actor}_${subject}`}, ${actor}, ${subject}, 'dev-shared', 'ios', 'face', ${`h_${subject}`}, now())`.execute(database.db);
     await bio("rider", rider);
     await bio("driver", device);
-    const credit = new FixtureCredit();
     for (const [driver, reason] of [[samePhone, "shared_phone"], [linked, "shared_account"], [device, "shared_device"]] as const) {
       const trip = tripId();
       await book(database.db, applied(id, 100), rider, `qte_${trip}`, trip);
-      expect(await complete(credit, trip, driver)).toEqual({ line: null, refused: reason });
-      await sql`UPDATE promotion_holds SET state = 'released' WHERE trip_id = ${trip}`.execute(database.db);
+      expect(await board(trip, driver)).toEqual({ ok: false, refused: reason });
+      expect(await complete(trip)).toBeNull();
     }
-    expect(credit.entries.size).toBe(0);
+    const other = tripId();
+    await book(database.db, applied(id, 100), rider, `qte_${other}`, other);
+    expect(await board(other, await insertDriver(database.db))).toEqual({ ok: true });
+    await database.db.transaction().execute((trx) => releaseHold(trx, { tripId: other }, "cancelled_by_rider", NOW));
     expect(await promotionRow(database.db, id)).toMatchObject({ held_minor: "0", paid_minor: "0" });
-  });
-
-  it("voucher_max_uses_total_and_per_rider + voucher_booked_ride_keeps_lock", async () => {
-    const v = await database.db.transaction().execute((trx) => createVoucher(trx, SUPER, {
-      code: "TWO-USES", country: "SE", currency: "SEK", timeZone: "Europe/Stockholm", percentOff: 10, capMinor: 2000, maxUsesTotal: 2, maxUsesPerRider: 1,
-      budgetMinor: 100000, startsLocal: "2026-12-01T00:00", endsLocal: "2026-12-31T00:00",
-    }, NOW));
-    const [a, b, c] = [await insertRider(database.db), await insertRider(database.db), await insertRider(database.db)];
-    const qa = await quote(database.db, groups(), a, { voucherCode: "TWO-USES" });
-    expect(qa.appliedDiscount).toMatchObject({ source: "voucher", id: v.voucher_id, amountMinor: 2000 });
-    const tripA = tripId();
-    expect(await book(database.db, qa.appliedDiscount!, a, qa.quoteId, tripA)).toMatchObject({ ok: true });
-    expect((await quote(database.db, groups(), a, { voucherCode: "TWO-USES" })).voucherStatus).toBe("used_up");
-    const qb = await quote(database.db, groups(), b, { voucherCode: "TWO-USES" });
-    expect(await book(database.db, qb.appliedDiscount!, b, qb.quoteId, tripId())).toMatchObject({ ok: true });
-    expect((await quote(database.db, groups(), c, { voucherCode: "TWO-USES" })).voucherStatus).toBe("used_up");
-    // The booked ride keeps its voucher discount even after the voucher is changed / ended.
-    await sql`UPDATE vouchers SET percent_off = 1, status = 'ended' WHERE voucher_id = ${v.voucher_id}`.execute(database.db);
-    expect((await complete(new FixtureCredit(), tripA, await insertDriver(database.db))).line).toMatchObject({ amountMinor: 2000, source: { type: "voucher" } });
   });
 
   it("cost_report_per_promotion", async () => {
     const rows = await costReport(database.db, new Date("2026-12-01T00:00:00Z"), new Date("2027-01-01T00:00:00Z"));
-    expect(rows.length).toBeGreaterThanOrEqual(3);
+    expect(rows.length).toBeGreaterThanOrEqual(2);
     const total = await sql<{ s: string }>`SELECT sum(amount_minor) AS s FROM promotion_holds WHERE state = 'counted'`.execute(database.db);
-    expect(rows.reduce((s, r) => s + r.discount.amountMinor, 0)).toBe(Number(total.rows[0]!.s));
-    expect(rows.every((r) => r.rides > 0 && r.currency === "SEK")).toBe(true);
+    expect(rows.every((r) => r.sourceType === "promotion")).toBe(true);
+    expect(rows.reduce((s, r) => s + r.cost.amountMinor, 0)).toBe(Number(total.rows[0]!.s));
+    expect(rows.every((r) => r.count > 0 && r.currency === "SEK")).toBe(true);
   });
 
   it("account_delete_removes_enrolments (counted money rows kept, anonymised)", async () => {
@@ -174,7 +156,7 @@ describe("holds", () => {
     const q = await quote(database.db, groups(), rider);
     const trip = tripId();
     await book(database.db, q.appliedDiscount!, rider, q.quoteId, trip);
-    await complete(new FixtureCredit(), trip, await insertDriver(database.db));
+    await complete(trip);
     await book(database.db, applied(id, 300), rider, "qte_open_at_erase", null);
     const counts = await database.db.transaction().execute((trx) => erasePromotionRows(trx, rider, NOW));
     expect(counts).toMatchObject({ promotion_holds: 1, promotion_holds_kept: 1 });

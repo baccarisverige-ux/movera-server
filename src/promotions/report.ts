@@ -8,7 +8,7 @@ import { promotionById, type PromotionRow } from "./store.js";
  * v0.18.213 draft (contract.json#promotions.results, Fable fix 6): the Results tab (riders reached, rides, discount paid,
  * budget left, card views / taps per design), the rider's own promotions (GET /promotions/mine: enrolled only, the
  * winning promotion's enabled designs for the Home card) and Movera's "Promotion cost" report per promotion / voucher.
- * The numbers come from the hold ledger, so they always match what was credited to drivers.
+ * The numbers come from the hold ledger and the voucher redemptions (the money records).
  */
 
 export type Results = {
@@ -91,13 +91,19 @@ export async function mine(ex: Executor, riderId: string, at: Date): Promise<{ p
   return { promotions, home: designs.rows.length === 0 ? null : { promotionId: best.promotion_id, designs: designs.rows.map((d) => ({ designId: d.design_id, mediaId: d.media_id, descriptions: d.descriptions })) } };
 }
 
-export type CostRow = { sourceType: "promotion" | "voucher"; sourceId: string; currency: string; rides: number; discount: { amountMinor: number; currency: string } };
+export type CostRow = { sourceType: "promotion" | "voucher"; sourceId: string; currency: string; count: number; cost: { amountMinor: number; currency: string } };
 
-/** Movera's "Promotion cost": counted discounts settled in [from, to), per promotion / voucher and currency. */
+/**
+ * Movera's "Promotion cost" in [from, to): per promotion the counted ride discounts (count = rides), per voucher the
+ * wallet credits it gave (count = riders who redeemed). Both are Movera-funded.
+ */
 export async function costReport(ex: Executor, from: Date, to: Date): Promise<CostRow[]> {
-  const r = await sql<{ source_type: "promotion" | "voucher"; source_id: string; currency: string; rides: string; amount: string }>`
-    SELECT source_type, source_id, currency, count(*) AS rides, sum(amount_minor) AS amount FROM promotion_holds
-    WHERE state = 'counted' AND settled_at >= ${from} AND settled_at < ${to}
-    GROUP BY source_type, source_id, currency ORDER BY source_type, source_id, currency`.execute(ex);
-  return r.rows.map((x) => ({ sourceType: x.source_type, sourceId: x.source_id, currency: x.currency, rides: Number(x.rides), discount: { amountMinor: Number(x.amount), currency: x.currency } }));
+  const r = await sql<{ source_type: "promotion" | "voucher"; source_id: string; currency: string; n: string; amount: string }>`
+    SELECT 'promotion' AS source_type, source_id, currency, count(*) AS n, sum(amount_minor) AS amount FROM promotion_holds
+    WHERE state = 'counted' AND settled_at >= ${from} AND settled_at < ${to} GROUP BY source_id, currency
+    UNION ALL
+    SELECT 'voucher' AS source_type, voucher_id AS source_id, currency, count(*) AS n, sum(amount_minor) AS amount FROM voucher_redemptions
+    WHERE created_at >= ${from} AND created_at < ${to} GROUP BY voucher_id, currency
+    ORDER BY source_type, source_id, currency`.execute(ex);
+  return r.rows.map((x) => ({ sourceType: x.source_type, sourceId: x.source_id, currency: x.currency, count: Number(x.n), cost: { amountMinor: Number(x.amount), currency: x.currency } }));
 }

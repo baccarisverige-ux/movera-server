@@ -1,22 +1,23 @@
 import type { GroupMembership } from "../../../src/promotions/ports.js";
 
 /**
- * Fixture of the GroupMembership port (src/promotions/ports.ts), Lane C job 1 stands in here until b3. Memberships are
- * [joinedAt, leftAt | null] spans; waiting lists in line order.
+ * Fixture of the GroupMembership port (src/promotions/ports.ts) as agreed with Lane C job 1: membership NOW only (the
+ * current state of rider_group_members), first_matched_at kept, waiting list in line order, uses and recount asks
+ * recorded. Stands in until b3.
  */
 export class FixtureGroups implements GroupMembership {
-  private readonly spans = new Map<string, Array<{ joined: Date; left: Date | null }>>();
+  private readonly members = new Map<string, Date>();
   private readonly waiting = new Map<string, string[]>();
+  readonly uses = new Map<string, { promotionName: string; active: boolean }>();
+  readonly recounts: string[] = [];
 
-  join(riderId: string, groupId: string, at: Date): this {
-    const k = `${groupId}/${riderId}`;
-    this.spans.set(k, [...(this.spans.get(k) ?? []), { joined: at, left: null }]);
+  join(riderId: string, groupId: string, firstMatchedAt: Date): this {
+    this.members.set(`${groupId}/${riderId}`, firstMatchedAt);
     return this;
   }
 
-  leave(riderId: string, groupId: string, at: Date): this {
-    const open = (this.spans.get(`${groupId}/${riderId}`) ?? []).find((s) => s.left === null);
-    if (open) open.left = at;
+  leave(riderId: string, groupId: string): this {
+    this.members.delete(`${groupId}/${riderId}`);
     return this;
   }
 
@@ -25,16 +26,23 @@ export class FixtureGroups implements GroupMembership {
     return this;
   }
 
-  async isMember(riderId: string, groupId: string, at: Date): Promise<boolean> {
-    return (this.spans.get(`${groupId}/${riderId}`) ?? []).some((s) => s.joined.getTime() <= at.getTime() && (s.left === null || at.getTime() < s.left.getTime()));
+  async isMember(riderId: string, groupId: string): Promise<boolean> {
+    return this.members.has(`${groupId}/${riderId}`);
   }
 
-  async memberSince(riderId: string, groupId: string): Promise<Date | null> {
-    const spans = this.spans.get(`${groupId}/${riderId}`) ?? [];
-    return spans.length === 0 ? null : spans[spans.length - 1]!.joined;
+  async firstMatchedAt(riderId: string, groupId: string): Promise<Date | null> {
+    return this.members.get(`${groupId}/${riderId}`) ?? null;
   }
 
   async waitingOrder(groupId: string): Promise<string[]> {
     return [...(this.waiting.get(groupId) ?? [])];
+  }
+
+  async markUse(groupId: string, promotionId: string, promotionName: string, active: boolean): Promise<void> {
+    this.uses.set(`${groupId}/${promotionId}`, { promotionName, active });
+  }
+
+  async requestRecount(groupId: string): Promise<void> {
+    this.recounts.push(groupId);
   }
 }

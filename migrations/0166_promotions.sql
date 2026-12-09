@@ -1,6 +1,6 @@
--- v0.18.213 draft (contract.json#promotions; Rules plan/PROMOTIONS-STEPS-S2.md a1, Lane B job 2): rider promotions and
--- vouchers, built OFF. NEW tables only (Rule 21, Rule 46): nothing existing is changed, rewritten or locked. The on/off
--- switch is CountryRules.promotions.enabled in each country's settings document (no table here, default off).
+-- v0.18.213 draft (contract.json#promotions; Rules plan/PROMOTIONS-STEPS-S2.md a1, Lane B job 2): rider promotions
+-- (automatic discounts) and wallet vouchers, built OFF. NEW tables only (Rule 21, Rule 46): nothing existing is changed,
+-- rewritten or locked. The on/off switch is CountryRules.promotions.enabled in each country's settings document (no table here, default off).
 -- One discount per ride; Movera pays (the driver earns the full fare and is credited the discount, Lane B job 1).
 
 -- A promotion (admin form steps 1-8). Fraud limits are required: cap per ride, rides per rider, total budget.
@@ -73,46 +73,44 @@ CREATE TABLE IF NOT EXISTS promotion_enrolments (
 );
 CREATE INDEX IF NOT EXISTS promotion_enrolments_rider ON promotion_enrolments (rider_id);
 
--- A voucher (step 7 Code). code is stored upper case and unique. Same fraud limits; max uses total and per rider.
+-- A voucher (owner 2026-12-09): a code the rider redeems on the Wallet screen; its amount is CREDITED to the rider's
+-- wallet (a Movera-funded credit), never a ride discount. code is stored upper case and unique. Once per rider (the
+-- redemption is idempotent per rider + code), at most max_uses_total riders, at most budget_minor in total.
 CREATE TABLE IF NOT EXISTS vouchers (
-  voucher_id          text PRIMARY KEY,
-  code                text NOT NULL CHECK (code = upper(code) AND code ~ '^[A-Z0-9-]{4,24}$'),
-  country             text NOT NULL,
-  promotion_id        text REFERENCES promotions (promotion_id),
-  percent_off         integer NOT NULL CHECK (percent_off BETWEEN 1 AND 100),
-  cap_minor           bigint NOT NULL CHECK (cap_minor > 0),
-  min_fare_minor      bigint NOT NULL DEFAULT 0 CHECK (min_fare_minor >= 0),
-  category_ids        text[] NOT NULL DEFAULT '{}',
-  max_uses_total      integer NOT NULL CHECK (max_uses_total > 0),
-  max_uses_per_rider  integer NOT NULL CHECK (max_uses_per_rider > 0),
-  budget_minor        bigint NOT NULL CHECK (budget_minor > 0),
-  min_distance_meters integer NOT NULL DEFAULT 0 CHECK (min_distance_meters >= 0),
-  currency            text NOT NULL,
-  time_zone           text NOT NULL,
-  starts_local        text NOT NULL,
-  ends_local          text NOT NULL,
-  starts_at           timestamptz NOT NULL,
-  ends_at             timestamptz NOT NULL,
-  status              text NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'paused', 'ended')),
-  paused_reason       text CHECK (paused_reason IS NULL OR paused_reason IN ('admin', 'budget')),
-  paid_minor          bigint NOT NULL DEFAULT 0 CHECK (paid_minor >= 0),
-  held_minor          bigint NOT NULL DEFAULT 0 CHECK (held_minor >= 0),
-  version             integer NOT NULL DEFAULT 1,
-  created_by          text NOT NULL,
-  created_at          timestamptz NOT NULL DEFAULT now(),
-  updated_at          timestamptz NOT NULL DEFAULT now(),
+  voucher_id     text PRIMARY KEY,
+  code           text NOT NULL CHECK (code = upper(code) AND code ~ '^[A-Z0-9-]{4,24}$'),
+  country        text NOT NULL,
+  currency       text NOT NULL,
+  amount_minor   bigint NOT NULL CHECK (amount_minor > 0),
+  max_uses_total integer NOT NULL CHECK (max_uses_total > 0),
+  budget_minor   bigint NOT NULL CHECK (budget_minor >= amount_minor),
+  time_zone      text NOT NULL,
+  starts_local   text NOT NULL,
+  ends_local     text NOT NULL,
+  starts_at      timestamptz NOT NULL,
+  ends_at        timestamptz NOT NULL,
+  status         text NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'paused', 'ended')),
+  uses           integer NOT NULL DEFAULT 0 CHECK (uses >= 0 AND uses <= max_uses_total),
+  paid_minor     bigint NOT NULL DEFAULT 0 CHECK (paid_minor >= 0 AND paid_minor <= budget_minor),
+  version        integer NOT NULL DEFAULT 1,
+  created_by     text NOT NULL,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  updated_at     timestamptz NOT NULL DEFAULT now(),
   CHECK (ends_at > starts_at)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS vouchers_code ON vouchers (code);
 
--- A code typed by a rider, bound to the quote it priced ("redeem at quote"). Deleted with the rider's account.
+-- One row per rider and voucher: the wallet credit it gave (entry_id = the wallet_entries row, kind adjustment). A money
+-- record: when the account is erased the row stays with its amount and the rider id cleared.
 CREATE TABLE IF NOT EXISTS voucher_redemptions (
   redemption_id text PRIMARY KEY,
   voucher_id    text NOT NULL REFERENCES vouchers (voucher_id),
-  rider_id      text NOT NULL,
-  quote_id      text NOT NULL UNIQUE,
-  amount_minor  bigint NOT NULL CHECK (amount_minor >= 0),
-  created_at    timestamptz NOT NULL DEFAULT now()
+  rider_id      text,
+  entry_id      text NOT NULL,
+  currency      text NOT NULL,
+  amount_minor  bigint NOT NULL CHECK (amount_minor > 0),
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (voucher_id, rider_id)
 );
 CREATE INDEX IF NOT EXISTS voucher_redemptions_rider ON voucher_redemptions (rider_id);
 
@@ -121,7 +119,7 @@ CREATE INDEX IF NOT EXISTS voucher_redemptions_rider ON voucher_redemptions (rid
 -- when the account is erased, the rest of the rider's rows are deleted.
 CREATE TABLE IF NOT EXISTS promotion_holds (
   hold_id        text PRIMARY KEY,
-  source_type    text NOT NULL CHECK (source_type IN ('promotion', 'voucher')),
+  source_type    text NOT NULL CHECK (source_type IN ('promotion')),
   source_id      text NOT NULL,
   rider_id       text,
   quote_id       text NOT NULL UNIQUE,

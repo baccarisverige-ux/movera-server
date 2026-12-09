@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { amountFor, discountLine, discountableMinor, percentOf, pickDiscount, receiptLines, type Offer, type PriceInput } from "../../src/promotions/engine.js";
 import { lockedAmount, runningAt, judgedAt } from "../../src/promotions/lock.js";
-import { cashDue } from "../../src/promotions/ports.js";
 import { may } from "../../src/promotions/roles.js";
 import { LOOK_DEFAULTS, languagesMissing, promotionProblem, type PromotionInput } from "../../src/promotions/admin.js";
 import { voucherProblem } from "../../src/promotions/vouchers.js";
@@ -18,24 +17,15 @@ const price = (rideMinor: number, extra: Array<{ code: string; amountMinor: numb
 
 describe("promotions engine", () => {
   it("one_discount_no_stacking: two promotions and an invite credit give ONE applied discount", () => {
-    const pick = pickDiscount(price(20000), { voucher: null, offers: [offer({ id: "a", percentOff: 10 }), offer({ id: "b", percentOff: 15 }), offer({ id: "inv", source: "invite", percentOff: 5 })] });
-    expect(pick.applied).toEqual({ source: "promotion", id: "b", amountMinor: 3000, percentOff: 15, capMinor: 5000, paidBy: "movera" });
+    const pick = pickDiscount(price(20000), [offer({ id: "a", percentOff: 10 }), offer({ id: "b", percentOff: 15 }), offer({ id: "inv", source: "invite", percentOff: 5 })]);
+    expect(pick).toEqual({ source: "promotion", id: "b", amountMinor: 3000, percentOff: 15, capMinor: 5000, paidBy: "movera" });
+    expect(pickDiscount(price(20000), [])).toBeNull();
   });
 
-  it("voucher_wins_even_if_smaller + better_offer_hint_when_voucher_smaller", () => {
-    const pick = pickDiscount(price(20000), { voucher: offer({ id: "v", source: "voucher", percentOff: 5 }), offers: [offer({ id: "p", percentOff: 30 })] });
-    expect(pick.applied?.source).toBe("voucher");
-    expect(pick.applied?.amountMinor).toBe(1000);
-    expect(pick.betterOfferHint).toBe(true);
-    const bigger = pickDiscount(price(20000), { voucher: offer({ id: "v", source: "voucher", percentOff: 40 }), offers: [offer({ id: "p", percentOff: 30 })] });
-    expect([bigger.applied?.id, bigger.betterOfferHint]).toEqual(["v", false]);
-  });
-
-  it("voucher_removed_best_promo_applies (and a voucher that does not fit falls back with its reason)", () => {
-    const offers = [offer({ id: "p1", percentOff: 10 }), offer({ id: "p2", percentOff: 25 })];
-    expect(pickDiscount(price(20000), { voucher: null, offers }).applied?.id).toBe("p2");
-    const misfit = pickDiscount(price(20000), { voucher: offer({ id: "v", source: "voucher", categoryIds: ["xl"] }), offers });
-    expect([misfit.applied?.id, misfit.voucherRefusal, misfit.betterOfferHint]).toEqual(["p2", "ride_type", false]);
+  it("best automatic offer wins (no voucher logic in rides)", () => {
+    const offers = [offer({ id: "p1", percentOff: 10 }), offer({ id: "p2", percentOff: 25 }), offer({ id: "p3", percentOff: 50, capMinor: 9000, categoryIds: ["xl"] })];
+    expect(pickDiscount(price(20000), offers)?.id).toBe("p2");
+    expect(pickDiscount(price(20000, [], "xl"), offers)?.id).toBe("p3");
   });
 
   it("tie_break_soonest_then_oldest", () => {
@@ -44,8 +34,8 @@ describe("promotions engine", () => {
       offer({ id: "soon-new", endsAt: T("2026-12-20T00:00:00Z"), createdAt: T("2026-11-10T00:00:00Z") }),
       offer({ id: "soon-old", endsAt: T("2026-12-20T00:00:00Z"), createdAt: T("2026-11-02T00:00:00Z") }),
     ];
-    expect(pickDiscount(price(10000), { voucher: null, offers: sameSaving }).applied?.id).toBe("soon-old");
-    expect(pickDiscount(price(10000), { voucher: null, offers: [...sameSaving].reverse() }).applied?.id).toBe("soon-old");
+    expect(pickDiscount(price(10000), sameSaving)?.id).toBe("soon-old");
+    expect(pickDiscount(price(10000), [...sameSaving].reverse())?.id).toBe("soon-old");
   });
 
   it("percent_cap_min_fare_ride_types", () => {
@@ -97,15 +87,14 @@ describe("promotions engine", () => {
     expect(runningAt(w, judgedAt(T("2026-12-11T08:00:00Z"), now))).toBe(false);
   });
 
-  it("receipt_full_discount_paid_agree + DriverCredit cashDue", () => {
-    const line = discountLine({ source: "promotion", id: "p", amountMinor: 2500, percentOff: 25, capMinor: 5000, paidBy: "movera" });
-    expect(line).toEqual({ kind: "discount", paidBy: "movera", amountMinor: 2500, source: { type: "promotion", id: "p" } });
+  it("receipt_full_discount_paid_agree + the Lane B fare line shape (negative memo line, paidBy movera)", () => {
+    const line = discountLine({ source: "promotion", id: "p", amountMinor: 2500, percentOff: 25, capMinor: 5000, paidBy: "movera" }, "SEK");
+    expect(line).toEqual({ code: "discount", amount: { amountMinor: -2500, currency: "SEK" }, paidBy: "movera", source: { type: "promotion", id: "p" } });
     const r = receiptLines(10000, line);
     expect(r).toEqual({ fullPriceMinor: 10000, discountMinor: 2500, paidMinor: 7500 });
     expect(r.fullPriceMinor - r.discountMinor).toBe(r.paidMinor);
-    expect(cashDue(10000, line)).toBe(r.paidMinor);
-    expect(cashDue(1000, line)).toBe(0);
-    expect(discountLine(null)).toBeNull();
+    expect(receiptLines(1000, line)).toEqual({ fullPriceMinor: 1000, discountMinor: 1000, paidMinor: 0 });
+    expect(discountLine(null, "SEK")).toBeNull();
   });
 });
 
@@ -121,7 +110,11 @@ describe("promotions admin rules", () => {
       expect(promotionProblem({ ...base, [k]: null })).toBe("fraud_limits_required");
       expect(promotionProblem({ ...base, [k]: 0 })).toBe("fraud_limits_required");
     }
-    expect(voucherProblem({ code: "JUL-2026", country: "SE", currency: "SEK", timeZone: "Europe/Stockholm", percentOff: 10, capMinor: 1000, maxUsesTotal: null, maxUsesPerRider: 1, budgetMinor: 1000, startsLocal: "x", endsLocal: "y" })).toBe("fraud_limits_required");
+    const v = { code: "JUL-2026", country: "SE", currency: "SEK", timeZone: "Europe/Stockholm", amountMinor: 5000, maxUsesTotal: 10, budgetMinor: 50000, startsLocal: "x", endsLocal: "y" };
+    expect(voucherProblem(v)).toBeNull();
+    expect(voucherProblem({ ...v, maxUsesTotal: null })).toBe("fraud_limits_required");
+    expect(voucherProblem({ ...v, budgetMinor: null })).toBe("fraud_limits_required");
+    expect(voucherProblem({ ...v, budgetMinor: 4999 })).toBe("limits_invalid");
   });
 
   it("everyone_without_budget_blocked", () => {
