@@ -20,7 +20,7 @@ export interface EarningsEntriesTable {
   entry_id: string;
   driver_id: string;
   trip_id: string | null;
-  kind: "trip" | "pickup_pay" | "fee_share" | "adjustment" | "tip" | "bonus" | "paid_to_movera";
+  kind: "trip" | "pickup_pay" | "fee_share" | "adjustment" | "tip" | "bonus" | "paid_to_movera" | "movera_credit";
   currency: string;
   amount_minor: ColumnType<string, number | string, number | string>;
   gross_minor: ColumnType<string | null, number | string | null | undefined, number | string | null>;

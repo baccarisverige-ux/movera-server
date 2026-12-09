@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { countDay } from "../../src/admin/kpis.js";
 import { makePayouts } from "../../src/admin/payouts.js";
 import { CONTRACTS_DIR } from "../../src/contract/contract.js";
+import { standardKey } from "../../src/config/service.js";
 import type { TripRow } from "../../src/db/tripLog.js";
 import { netByDriver } from "../../src/drivers/owes.js";
 import { incomeRows } from "../../src/finance/driverIncome.js";
@@ -40,7 +41,7 @@ const EARNINGS = 12_000;
 const fixture = JSON.parse(readFileSync(`${CONTRACTS_DIR}/fixtures/movera_credit.json`, "utf8")) as { trips: Array<{ name: string; expect: { cashDue: number; moveraCredit: number } }>; rounding: { discountMajor: string; creditMinor: number } };
 
 async function setSwitch(country: string, enabled: boolean) {
-  const key = `standard:${country}`;
+  const key = standardKey(country);
   const live = await database.db.selectFrom("config_live").select(["document", "version"]).where("doc", "=", "country_rules").where("zone_id", "=", key).executeTakeFirst();
   const document = { ...((live?.document as Record<string, unknown>) ?? {}), moveraCredit: { enabled } };
   if (live) await database.db.updateTable("config_live").set({ document: JSON.stringify(document), version: Number(live.version) + 1 }).where("doc", "=", "country_rules").where("zone_id", "=", key).execute();
@@ -91,6 +92,9 @@ async function payWeek(driverId: string, from = FROM, to = TO) {
 
 beforeAll(async () => {
   database = await freshDatabase();
+  // The rider's early end prices what was driven: the Swedish pricing sample.
+  const pricing = JSON.parse(readFileSync(`${CONTRACTS_DIR}/fixtures/config/pricing_document.json`, "utf8"));
+  await database.db.insertInto("config_live").values({ doc: "pricing", zone_id: "Z001", version: 1, document: JSON.stringify(pricing), published_at: NOW, published_by: null }).execute();
 });
 afterAll(async () => {
   await database.drop();
@@ -223,9 +227,8 @@ describe("v0.18.209 movera credit: switch ON", () => {
   it("dac7_counts_credit: netEarnings includes the credit; moveraCredit total", async () => {
     const { trip, driverId } = await onBoard(SE);
     await complete(trip);
-    const rows = await incomeRows(database.db, { year: 2026, detail: "quarter", zones: null, driverId } as never, [{ payeeId: driverId, driverId } as never]);
-    const row = rows.find((r) => r["currency"] === "SEK") as Record<string, { amountMinor: number }>;
-    const totals = (row["totals"] ?? row) as Record<string, { amountMinor: number }>;
+    const rows = await incomeRows(database.db, { year: 2026, detail: "quarter", zones: null }, [{ payeeId: driverId, currency: "SEK" }]);
+    const totals = rows[0] as Record<string, { amountMinor: number }>;
     expect(totals["netEarnings"]!.amountMinor).toBe(EARNINGS + DISCOUNT);
     expect(totals["moveraCredit"]).toEqual({ amountMinor: DISCOUNT, currency: "SEK" });
   });
@@ -303,7 +306,7 @@ describe("v0.18.209 movera credit: reversal = one opposite entry", () => {
     await database.db.transaction().execute((trx) => reverseMoveraCredit(trx, done.trip_id, "refund", NOW));
     await database.db.transaction().execute((trx) => reverseMoveraCredit(trx, done.trip_id, "refund", NOW));
     const credits = (await entries(trip.trip_id)).filter((x) => x.kind === "movera_credit").map((x) => x.amount);
-    expect(credits).toEqual([DISCOUNT, -DISCOUNT]);
+    expect(credits.sort((x, y) => y - x)).toEqual([DISCOUNT, -DISCOUNT]);
     const payout = await payWeek(driverId);
     expect((payout.lines as Array<{ code: string }>).find((l) => l.code === "movera_credit")).toBeUndefined();
     const after = (await database.db.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow()) as unknown as TripRow;
@@ -366,5 +369,23 @@ describe("migration_0162_additive", () => {
       await database.db.insertInto("earnings_entries").values({ entry_id: `ern_m162_${kind}`, driver_id: driverId, trip_id: null, kind, currency: "SEK", amount_minor: 1, gross_minor: null, commission_minor: null, cash_minor: null, at: NOW }).execute();
     }
     await expect(database.db.insertInto("earnings_entries").values({ entry_id: "ern_m162_bad", driver_id: driverId, trip_id: null, kind: "nope" as never, currency: "SEK", amount_minor: 1, gross_minor: null, commission_minor: null, cash_minor: null, at: NOW }).execute()).rejects.toThrow();
+  });
+});
+
+describe("v0.18.209 movera credit: an admin's full refund reverses the credit", () => {
+  it("full refund → one opposite entry; a partial refund does not reverse", async () => {
+    const { adminRefund } = await import("../../src/admin/trips.js");
+    const SUPER = { actor: "admin", subjectId: "adm_mc", sessionId: "s_mc", zones: ["*"], role: "super", perms: [] } as never;
+    await setSwitch("SE", true);
+    const { trip } = await onBoard(SE);
+    const done = await complete(trip);
+    // The refund room is what the rider really paid (cash + wallet = fare − credit), never Movera's credit.
+    const left = Number(done.cash_collected_minor) + Number(done.wallet_applied_minor);
+    expect(left).toBe(FARE - DISCOUNT);
+    await database.db.transaction().execute((trx) => adminRefund(trx, SUPER, done.trip_id, { expectedVersion: done.version, amount: { amountMinor: 100, currency: "SEK" }, reason: "other", destination: "wallet" } as never, NOW));
+    expect((await entries(trip.trip_id)).filter((x) => x.kind === "movera_credit").map((x) => x.amount)).toEqual([DISCOUNT]);
+    const again = await database.db.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
+    await database.db.transaction().execute((trx) => adminRefund(trx, SUPER, done.trip_id, { expectedVersion: again.version, amount: { amountMinor: left - 100, currency: "SEK" }, reason: "other", destination: "wallet" } as never, NOW));
+    expect((await entries(trip.trip_id)).filter((x) => x.kind === "movera_credit").map((x) => x.amount).sort((x, y) => y - x)).toEqual([DISCOUNT, -DISCOUNT]);
   });
 });

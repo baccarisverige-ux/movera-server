@@ -427,12 +427,19 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
   }
   const debt = debtOf(lines);
   if (viewer !== "rider" && debt > 0) projection["debtCollected"] = { amountMinor: debt, currency };
+  // v0.18.209 (contract.json#moveraCredit.views): the credit fixed for this pay-in-car trip, the same number on the
+  // rider, driver and admin views as the movera_credit entry and the receipt's discount line; absent = none.
+  const moveraCredit = row.payment_method === "cash" ? Math.max(0, Number(row.movera_credit_minor ?? 0)) : 0;
+  if (moveraCredit > 0) projection["moveraCredit"] = { amountMinor: moveraCredit, currency };
+  if (moveraCredit > 0 && row.movera_credit_reversed_at) projection["moveraCreditReversed"] = true;
   if (viewer !== "rider") {
     const refunded = Number(row.refunded_minor ?? 0);
     const tip = tipMinor(row);
     // Checker (1): the parts always add up to what the rider paid. Movera is the rest after the driver's one number (which
     // holds the tip, pay changes and refunds taken from him) and the old fee; a refund Movera pays lowers Movera's part.
-    const riderPaid = Number(row.fare_minor) + tip - refunded;
+    // v0.18.209 (contract.json#moveraCredit.rule): on a paid end Movera paid its credit, not the rider (until reversed).
+    const creditPaid = row.ended_at !== null && !row.movera_credit_reversed_at ? moveraCredit : 0;
+    const riderPaid = Number(row.fare_minor) - creditPaid + tip - refunded;
     const driverPart = row.driver_id ? driverTotalOf(row) : 0;
     // v0.18.90 BQ-M21 (contract.json#moneyBase.lostDriverPaid, owner 2026-11-13 "Movera commission is how much movera
     // keep"): what Movera paid on this trip to the driver(s) who lost it is taken off what Movera keeps — on the admin

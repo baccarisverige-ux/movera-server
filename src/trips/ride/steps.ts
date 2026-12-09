@@ -24,6 +24,7 @@ import { pickupInRunningEvent, WAITING_PAID, WAITING_NO_SHOW } from "./timers.js
 import { etaNowLocked } from "../etaNow.js";
 import { writeAutoMessage } from "../messages.js";
 import { backAt, chargedSecondsAt, rebookWaitingAlerts, tripGeofence } from "./geofence.js";
+import { fixMoveraCredit } from "../../finance/moveraCredit.js";
 
 /* ---------------------------------------------------------------- the driver's steps */
 
@@ -70,6 +71,9 @@ export async function driverStep(trx: Trx, driverId: string, tripId: string, com
     // The wallet pays first: the driver sees the cash to collect from boarding on.
     // v0.18.33 (owner Q6): not when the rider switched the wallet off for this ride (or the zone did).
     set.wallet_applied_minor = walletFirstOf(trip) ? await walletCovers(trx, trip.rider_id, trip.currency, Number(set.fare_minor ?? trip.fare_minor)) : 0;
+    // v0.18.209 (contract.json#moveraCredit.fixedAtStart): Movera's credit is fixed when the trip starts, with the switch
+    // as it is now; a later promotion or switch change does not move it (0 = none, the switch OFF: today's trip).
+    set.movera_credit_minor = await fixMoveraCredit(trx, { ...trip, fare_lines: set.fare_lines ?? trip.fare_lines } as TripRow);
     const boarded = await applyCommand(trx, trip, { command, actor: "driver", now, set });
     await etaNowLocked(trx, tripId, now);
     // From now on the server watches for the driver going silent (owner decision 2026-10-26).
@@ -81,6 +85,8 @@ export async function driverStep(trx: Trx, driverId: string, tripId: string, com
     // so a trip boarded by an older build shows the same total the driver asks for).
     const waiting = trip.waiting as Waiting | null;
     const set: Updateable<TripsTable> = { started_at: now, ...noPickupEta(trip) };
+    // v0.18.209 (contract.json#moveraCredit.fixedAtStart): a trip boarded by an older build is fixed at Start trip.
+    if (trip.movera_credit_minor === null || trip.movera_credit_minor === undefined) set.movera_credit_minor = await fixMoveraCredit(trx, trip);
     if (waiting && waiting.chargedSeconds > 0 && !((trip.fare_lines as FareLine[]) ?? []).some((l) => l.code === "waiting")) {
       Object.assign(set, fareColumns(trip, await fareWithWaiting(trx, trip, waiting.chargedSeconds)));
     }
