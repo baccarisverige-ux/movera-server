@@ -2,7 +2,7 @@ import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { insertDriver, insertRider } from "../support/seed.js";
-import { attachTrip, checkAtBoard, countHold, releaseHold, sweepHolds } from "../../src/promotions/holds.js";
+import { attachTrip, checkAtBoard, countHold, releaseHold, repriceHold, sweepHolds } from "../../src/promotions/holds.js";
 import { costReport, results } from "../../src/promotions/report.js";
 import { erasePromotionRows } from "../../src/promotions/erase.js";
 import type { AppliedDiscount } from "../../src/promotions/engine.js";
@@ -21,8 +21,8 @@ afterAll(async () => {
 const applied = (id: string, amountMinor: number, o: Partial<AppliedDiscount> = {}): AppliedDiscount => ({ source: "promotion", id, amountMinor, percentOff: 20, capMinor: 5000, paidBy: "movera", ...o });
 let trips = 0;
 const tripId = () => `trp_hold_${++trips}`;
-const complete = (trip: string, changedBaseMinor: number | null = null) =>
-  database.db.transaction().execute((trx) => countHold(trx, { tripId: trip, changedBaseMinor, now: NOW }));
+const complete = (trip: string, creditedMinor: number | null = null) =>
+  database.db.transaction().execute((trx) => countHold(trx, { tripId: trip, creditedMinor, now: NOW }));
 const board = (trip: string, driverId: string) => database.db.transaction().execute((trx) => checkAtBoard(trx, { tripId: trip, driverId, now: NOW }));
 
 describe("holds", () => {
@@ -45,15 +45,19 @@ describe("holds", () => {
     expect([r.rides, r.discountPaid.amountMinor, r.budgetLeft.amountMinor, r.ridersReached]).toEqual([1, -line!.amount.amountMinor, 46000, 1]);
   });
 
-  it("fare_change_reapplies_pct_and_cap at completion", async () => {
+  it("fare_change_reapplies_pct_and_cap at the re-price; completion counts what Lane B credited (board value, never more)", async () => {
     const id = await startedPromotion(database.db, { percentOff: 20, capMinor: 3000 });
     const rider = await insertRider(database.db);
     const q = await quote(database.db, groups(), rider, { fareLines: [{ code: "base", amountMinor: 10000 }] });
     expect(q.appliedDiscount).toMatchObject({ id, amountMinor: 2000 });
     const trip = tripId();
     await book(database.db, q.appliedDiscount!, rider, q.quoteId, trip);
-    expect((await complete(trip, 25000))?.amount.amountMinor).toBe(-3000);
-    expect(await promotionRow(database.db, id)).toMatchObject({ held_minor: "0", paid_minor: "3000" });
+    const repriced = await database.db.transaction().execute((trx) => repriceHold(trx, { tripId: trip, newBaseMinor: 25000, now: NOW }));
+    expect(repriced?.amount.amountMinor).toBe(-3000);
+    expect(await promotionRow(database.db, id)).toMatchObject({ held_minor: "3000", paid_minor: "0" });
+    // Lane B credited less (fare - wallet was 2500): the budget counts 2500; a higher credit would be cut to the hold.
+    expect((await complete(trip, 2500))?.amount.amountMinor).toBe(-2500);
+    expect(await promotionRow(database.db, id)).toMatchObject({ held_minor: "0", paid_minor: "2500" });
   });
 
   it("cancel_releases_hold", async () => {

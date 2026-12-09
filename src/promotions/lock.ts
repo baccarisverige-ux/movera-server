@@ -9,7 +9,7 @@ import { amountWith } from "./engine.js";
 
 export type Lock = { percentOff: number; capMinor: number; amountMinor: number };
 
-/** The discount at completion: the booked amount when the fare did not change (null), else the same % and cap again. */
+/** The discount after a re-price: the booked amount when the fare did not change (null), else the same % and cap again. */
 export function lockedAmount(lock: Lock, changedBaseMinor: number | null): number {
   if (changedBaseMinor === null) return lock.amountMinor;
   return amountWith(lock, changedBaseMinor);

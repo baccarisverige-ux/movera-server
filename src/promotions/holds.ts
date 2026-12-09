@@ -8,7 +8,8 @@ import { promoId } from "./audit.js";
 
 /**
  * v0.18.213 draft (contract.json#promotions.counting; P8, Fable fix 5): a discount is HELD at booking, checked at board
- * (fraud), COUNTED at completion and RELEASED on cancel or when the quote / booking is abandoned. The budget counts
+ * (fraud; hook point: src/trips/ride/steps.ts driverStep "board", before fixMoveraCredit, Lane B wires it), re-priced on a
+ * route change, COUNTED at the paid end and RELEASED on cancel or when the quote / booking is abandoned. The budget counts
  * what was really paid; a promotion pauses itself when paid + held reaches its budget (and runs again when a release
  * frees room). Every change of paid / held happens under a row lock on the promotion row, in the caller's transaction,
  * so two parallel bookings can never both take the last budget nor a rider's last ride.
@@ -104,16 +105,36 @@ export async function checkAtBoard(trx: Trx, input: { tripId: string; driverId: 
 }
 
 /**
- * At completion, inside the completing transaction: count the held discount (the same % and cap again when the ride
- * part changed on the way: `changedBaseMinor`) and return the final discount fare line for the trip's fare_lines.
+ * Route change on the way (P9): a new fare version re-applies the SAME % and cap (locked at booking) to the new ride part.
+ * Called at the re-price, beside Lane B's rewrite of trips.movera_credit_minor (contract.json#moveraCredit.fixedAtStart),
+ * never at completion. The budget check stays: a higher amount that would pass the budget is cut to what is left.
+ * Returns the new discount fare line (null: no open hold).
  */
-export async function countHold(trx: Trx, input: { tripId: string; changedBaseMinor: number | null; now: Date }): Promise<DiscountFareLine | null> {
+export async function repriceHold(trx: Trx, input: { tripId: string; newBaseMinor: number; now: Date }): Promise<DiscountFareLine | null> {
+  const hold = await lockHold(trx, { tripId: input.tripId });
+  if (hold === null || hold.state !== "held") return null;
+  const p = await lockPromotion(trx, hold.source_id);
+  const old = Number(hold.amount_minor);
+  const room = p === null ? 0 : Number(p.budget_minor) - Number(p.paid_minor) - Number(p.held_minor) + old;
+  const amountMinor = Math.max(0, Math.min(room, lockedAmount({ percentOff: hold.percent_off, capMinor: Number(hold.cap_minor), amountMinor: old }, input.newBaseMinor)));
+  await sql`UPDATE promotion_holds SET amount_minor = ${amountMinor} WHERE hold_id = ${hold.hold_id}`.execute(trx);
+  await moveMoney(trx, hold.source_id, amountMinor - old, 0, input.now);
+  return discountFareLine(amountMinor, hold.currency, { type: "promotion", id: hold.source_id });
+}
+
+/**
+ * At the paid end, inside the completing transaction: count what Lane B really credited (creditTrip: the board value
+ * trips.movera_credit_minor, capped to fare - wallet), never more than the hold. `creditedMinor` null = the hold as is.
+ * Returns the final discount fare line (the receipt shows it).
+ */
+export async function countHold(trx: Trx, input: { tripId: string; creditedMinor: number | null; now: Date }): Promise<DiscountFareLine | null> {
   const hold = await lockHold(trx, { tripId: input.tripId });
   if (hold === null || hold.state !== "held") return null;
   await lockPromotion(trx, hold.source_id);
-  const amountMinor = lockedAmount({ percentOff: hold.percent_off, capMinor: Number(hold.cap_minor), amountMinor: Number(hold.amount_minor) }, input.changedBaseMinor);
+  const held = Number(hold.amount_minor);
+  const amountMinor = Math.max(0, Math.min(held, input.creditedMinor ?? held));
   await sql`UPDATE promotion_holds SET state = 'counted', amount_minor = ${amountMinor}, settled_at = ${input.now} WHERE hold_id = ${hold.hold_id}`.execute(trx);
-  await moveMoney(trx, hold.source_id, -Number(hold.amount_minor), amountMinor, input.now);
+  await moveMoney(trx, hold.source_id, -held, amountMinor, input.now);
   return discountFareLine(amountMinor, hold.currency, { type: "promotion", id: hold.source_id });
 }
 
