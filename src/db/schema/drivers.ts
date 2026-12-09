@@ -110,6 +110,8 @@ export interface VehiclesTable {
   doors: ColumnType<number | null, number | null | undefined, number | null>;
   body_type: ColumnType<string | null, string | null | undefined, string | null>;
   features: ColumnType<string[] | null, string[] | null | undefined, string[] | null>;
+  /** NEW CATEGORIES migration 0165: NULL = none declared; pending (driver) / approved / rejected (admin). Only approved count. */
+  features_status: ColumnType<"pending" | "approved" | "rejected" | null, "pending" | "approved" | "rejected" | null | undefined, "pending" | "approved" | "rejected" | null>;
 }
 
 export interface DriverCancelsTable {

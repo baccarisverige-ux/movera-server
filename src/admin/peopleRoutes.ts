@@ -233,7 +233,10 @@ async function reviewVehicle(trx: Db extends never ? never : import("../db/db.js
     const problems = [...unknown, ...(await rulesBrokenBy(trx, { ...row, category_ids: categoryIds.filter((c) => known.has(c)) }, country))];
     if (problems.length > 0) throw new ApiError("invalid_transition", "The car breaks the car rules of its country.", { reason: "vehicle_rules_not_met", details: problems });
   }
-  await trx.updateTable("vehicles").set({ status: body.decision, category_ids: categoryIds, version: row.version + 1, updated_at: now }).where("vehicle_id", "=", vehicleId).execute();
+  // NEW CATEGORIES (Fable I.3): the car's declared features are approved with the car, rejected with it (a block keeps them).
+  const declared = (row.features ?? []).length > 0;
+  const featuresStatus = !declared ? {} : body.decision === "approved" ? { features_status: "approved" as const } : body.decision === "rejected" ? { features_status: "rejected" as const } : {};
+  await trx.updateTable("vehicles").set({ status: body.decision, category_ids: categoryIds, ...featuresStatus, version: row.version + 1, updated_at: now }).where("vehicle_id", "=", vehicleId).execute();
   // Deep fix 2026-11-02 (g1-g3 M5): a ride type the car no longer has leaves the chosen types of every driver who has
   // this car as his car (extras stay as they are).
   if (body.decision === "approved") {

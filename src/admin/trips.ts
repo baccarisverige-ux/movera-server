@@ -222,6 +222,10 @@ export async function adminAssign(trx: Trx, who: Principal, tripId: string, body
   if (sent.offers.length === 0 && sent.skipped.some((s) => s.reason === "category_switched_off")) {
     throw new ApiError("invalid_transition", "This driver switched this ride type off in his ride preferences.", { reason: "category_switched_off" });
   }
+  // NEW CATEGORIES (I.2): the driver's car lacks the approved features this category needs (Wheelchair).
+  if (sent.offers.length === 0 && sent.skipped.some((s) => s.reason === "vehicle_feature_missing")) {
+    throw new ApiError("invalid_transition", "This driver's car does not have the approved equipment this ride type needs.", { reason: "vehicle_feature_missing" });
+  }
   return sent.trip;
 }
 

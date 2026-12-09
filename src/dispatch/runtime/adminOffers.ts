@@ -1,3 +1,4 @@
+import { driversLackingHardFeatures } from "../moreRulesFilter.js";
 import { driversWithCategoryOff } from "../../accounts/phoneData.js";
 import { overOwesLimit, owesDetails, owesLimitOf } from "../../drivers/owes.js";
 import { aheadOf, notifyOffered, currentTripOf } from "../../reservations/service.js";
@@ -68,6 +69,9 @@ export async function sendAdminOffers(trx: Trx, trip: TripRow, driverIds: string
   // v0.18.26 (owner 2026-11-04 "Yes, respect it"): a driver who switched the trip's category off in Ride preferences
   // is skipped here too; the admin sees the reason category_switched_off.
   const switchedOff = await driversWithCategoryOff(trx, sorted, trip.category_id);
+  // NEW CATEGORIES (Rules plan/NEWCAT-STEPS-S1.md I.2): a Wheelchair trip never goes to a car without the approved
+  // wheelchair features, not even by an admin hand-send; the admin sees the reason vehicle_feature_missing.
+  const lacking = await driversLackingHardFeatures(trx, rows, trip.category_id);
   for (const driverId of driverIds) {
     const d = rows.find((r) => r.driver_id === driverId);
     if (!d) throw new ApiError("not_found", "No such driver.", { reason: "driver_not_found" });
@@ -78,6 +82,10 @@ export async function sendAdminOffers(trx: Trx, trip: TripRow, driverIds: string
     }
     if (switchedOff.has(driverId)) {
       skipped.push({ driverId, name: d.first_name || driverId, reason: "category_switched_off" });
+      continue;
+    }
+    if (lacking.has(driverId)) {
+      skipped.push({ driverId, name: d.first_name || driverId, reason: "vehicle_feature_missing" });
       continue;
     }
     const busy = await currentTripOf(trx, driverId);

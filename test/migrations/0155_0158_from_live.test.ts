@@ -17,7 +17,9 @@ const NEW = ["0155_notification_groups.sql", "0156_notification_groups_backfill.
   // v0.18.205 (guest booking): 0160 also comes after the live 0154.
   "0160_trip_guest_name.sql",
   // v0.18.206 (category more rules): 0161 also comes after the live 0154.
-  "0161_category_more_rules.sql"];
+  "0161_category_more_rules.sql",
+  // NEW CATEGORIES (contract 0.18.212 reserved): 0165 also comes after the live 0154.
+  "0165_new_categories.sql"];
 let database: TestDatabase;
 let live: string;
 afterAll(async () => {

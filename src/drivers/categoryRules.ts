@@ -1,5 +1,6 @@
 import type { Executor } from "../db/db.js";
 import { contract } from "../contract/contract.js";
+import { NEW_ROW_DEFAULTS } from "../categories/newCategories.js";
 import { EXTRA_CATEGORIES, defaultSettings, type CategoryRule, type Fuel, type OnboardingSettings } from "./onboardingSettings.js";
 
 /**
@@ -40,6 +41,23 @@ export function baseYearBuiltIn(rows: readonly CategoryRule[]): number | null {
 const defaultRows = (country: string): CategoryRule[] => defaultSettings(country).vehicles.categories;
 
 /**
+ * The Off row of a non-seed catalog category with no stored row. NEW CATEGORIES (migration 0165, NEW_ROW_DEFAULTS):
+ * Premium Electric starts at Premium's oldest year with electric only; Wheelchair lists the wheelchair features.
+ */
+function offRow(c: CatalogEntry, base: number, rowOf: (id: string) => CategoryRule | undefined): CategoryRule {
+  const extra = NEW_ROW_DEFAULTS[c.id];
+  const from = extra?.minYearFrom !== undefined ? rowOf(extra.minYearFrom) : undefined;
+  return {
+    category: c.id,
+    on: false,
+    minYear: Math.max(base, from?.minYear ?? base),
+    minSeats: Math.min(SEATS_MAX, Math.max(SEATS_MIN, c.seats)),
+    fuels: extra?.fuels !== undefined ? (extra.fuels as Fuel[]) : [...ALL_FUELS],
+    ...(extra?.requiredFeatures !== undefined ? { requiredFeatures: [...extra.requiredFeatures] } : {}),
+  };
+}
+
+/**
  * The rows of a country's document, one per ride category of the catalog that is not archived (catalog order), then
  * (keepArchived only, the admin read) the stored rows of archived or unknown ids. Stored extra rows are kept as stored.
  */
@@ -52,7 +70,7 @@ export function computedRules(country: string, stored: readonly CategoryRule[], 
   const out: CategoryRule[] = [];
   for (const c of live) {
     const row = byId.get(c.id) ?? (isSeedRide(c.id) ? defaults.get(c.id) : undefined);
-    out.push(row ? structuredClone(row) : { category: c.id, on: false, minYear: base, minSeats: Math.min(SEATS_MAX, Math.max(SEATS_MIN, c.seats)), fuels: [...ALL_FUELS] });
+    out.push(row ? structuredClone(row) : offRow(c, base, (id) => byId.get(id) ?? defaults.get(id)));
   }
   const shown = new Set(out.map((r) => r.category));
   for (const r of stored) {

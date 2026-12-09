@@ -798,7 +798,7 @@ export async function addVehicle(trx: Trx, driverId: string, body: unknown, now:
   try {
     await trx
       .insertInto("vehicles")
-      .values({ vehicle_id: vehicleId, driver_id: fleetId ? null : driverId, fleet_id: fleetId, make: names.make, model: names.model, make_id: names.make_id, model_id: names.model_id, year: v.year, color: v.color, plate: v.plate.toUpperCase(), seats: v.seats ?? 4, category_ids: [], fuel: v.fuel ?? null, doors: v.doors ?? null, body_type: v.bodyType ?? null, features: v.features ?? null, created_at: now, updated_at: now })
+      .values({ vehicle_id: vehicleId, driver_id: fleetId ? null : driverId, fleet_id: fleetId, make: names.make, model: names.model, make_id: names.make_id, model_id: names.model_id, year: v.year, color: v.color, plate: v.plate.toUpperCase(), seats: v.seats ?? 4, category_ids: [], fuel: v.fuel ?? null, doors: v.doors ?? null, body_type: v.bodyType ?? null, features: v.features ?? null, features_status: v.features && v.features.length > 0 ? "pending" : null, created_at: now, updated_at: now })
       .execute();
   } catch (error) {
     if ((error as { constraint?: string }).constraint === "vehicles_plate") throw new ApiError("conflict", "A car with this plate is already registered.", { reason: "plate_taken" });

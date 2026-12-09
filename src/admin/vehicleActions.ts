@@ -125,7 +125,8 @@ export async function adminUpdateVehicle(trx: Trx, who: Principal, vehicleId: st
     ...(body.categoryIds !== undefined ? { category_ids: body.categoryIds } : {}),
     ...(body.doors !== undefined ? { doors: body.doors } : {}),
     ...(body.bodyType !== undefined ? { body_type: body.bodyType } : {}),
-    ...(body.features !== undefined ? { features: body.features } : {}),
+    // NEW CATEGORIES (Fable I.3): features the admin sets himself are approved.
+    ...(body.features !== undefined ? { features: body.features, features_status: body.features.length > 0 ? ("approved" as const) : null } : {}),
   };
   try {
     await trx.updateTable("vehicles").set({ ...changes, version: car.version + 1, updated_at: now }).where("vehicle_id", "=", vehicleId).execute();
