@@ -10,8 +10,10 @@ UPDATE categories SET badge = '{"on": true, "always": true, "preset": "recommend
 UPDATE categories SET badge = '{"on": true, "always": false, "preset": "faster", "text": {"sv": "Snabbare", "en": "Faster", "fr": "Plus rapide"}, "colour": "#2563EB"}'::jsonb
   WHERE category_id = 'priority' AND badge IS NULL;
 -- v0.18.208 (contract.json#rideProfile, JOB1-STEPS-S1 J.2): the rider's Personal | Business ride profile. A constant
--- default: no table rewrite.
-ALTER TABLE riders ADD COLUMN IF NOT EXISTS ride_profile text NOT NULL DEFAULT 'personal' CHECK (ride_profile IN ('personal', 'business'));
+-- default: no table rewrite. The check is added NOT VALID, then validated in its own statement (Rule 46: no long lock).
+ALTER TABLE riders ADD COLUMN IF NOT EXISTS ride_profile text NOT NULL DEFAULT 'personal';
+ALTER TABLE riders ADD CONSTRAINT riders_ride_profile_check CHECK (ride_profile IN ('personal', 'business')) NOT VALID;
+ALTER TABLE riders VALIDATE CONSTRAINT riders_ride_profile_check;
 -- undo:
 -- ALTER TABLE riders DROP COLUMN IF EXISTS ride_profile;
 -- ALTER TABLE categories DROP COLUMN IF EXISTS badge;
