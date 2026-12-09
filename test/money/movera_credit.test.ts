@@ -389,3 +389,34 @@ describe("v0.18.209 movera credit: an admin's full refund reverses the credit", 
     expect((await entries(trip.trip_id)).filter((x) => x.kind === "movera_credit").map((x) => x.amount).sort((x, y) => y - x)).toEqual([DISCOUNT, -DISCOUNT]);
   });
 });
+
+describe("v0.18.209 movera credit: cashToCollect is net of the credit", () => {
+  it("cash_to_collect_net_of_credit_test: trip and finish cashToCollect = fare − wallet − credit, min 0", async () => {
+    await setSwitch("SE", true);
+    // Under way (accepted, on board): the driver's and admin's cashToCollect.
+    const { trip } = await onBoard(SE);
+    for (const viewer of ["driver", "admin"] as const) {
+      expect(tripProjection(trip, viewer)["cashToCollect"]).toEqual({ amountMinor: FARE - DISCOUNT, currency: "SEK" });
+    }
+    // With a wallet part (also shown to the rider).
+    const w = await onBoard(SE, { wallet: 2_500 });
+    for (const viewer of ["driver", "admin", "rider"] as const) {
+      expect(tripProjection(w.trip, viewer)["cashToCollect"]).toEqual({ amountMinor: FARE - 2_500 - DISCOUNT, currency: "SEK" });
+    }
+    // Never below 0.
+    const big = await onBoard(SE, { wallet: 14_000 });
+    expect(tripProjection(big.trip, "driver")["cashToCollect"]).toEqual({ amountMinor: 0, currency: "SEK" });
+    // After the paid end: finish.cashToCollect on every view, and owedToMovera from the cash really held.
+    const done = await complete(trip);
+    for (const viewer of ["driver", "admin", "rider"] as const) {
+      const finish = tripProjection(done, viewer)["finish"] as { cashToCollect: { amountMinor: number }; owedToMovera?: { amountMinor: number } };
+      expect(finish.cashToCollect.amountMinor).toBe(FARE - DISCOUNT);
+      if (viewer !== "rider") expect(finish.owedToMovera!.amountMinor).toBe(FARE - DISCOUNT - EARNINGS);
+    }
+    // Switch OFF: today's full fare.
+    await setSwitch("SE", false);
+    const off = await onBoard(SE);
+    expect(tripProjection(off.trip, "driver")["cashToCollect"]).toEqual({ amountMinor: FARE, currency: "SEK" });
+    await setSwitch("SE", true);
+  });
+});
