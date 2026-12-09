@@ -23,6 +23,7 @@ type RiderRow = {
   outstanding_currency: string | null;
   consents: unknown;
   pin_always?: boolean;
+  ride_profile?: "personal" | "business";
 };
 
 /**
@@ -53,6 +54,8 @@ export function riderView(row: RiderRow, currency: string, byCurrency?: Array<{ 
     consents: row.consents ?? {},
     // v0.18.175 (contract.json#pinPerZone.riderChoice): the rider's own PIN choice, always sent (default off).
     safety: { pinAlways: row.pin_always === true },
+    // v0.18.208 (contract.json#rideProfile): always sent; personal when never set.
+    rideProfile: row.ride_profile === "business" ? "business" : "personal",
     // v0.18.39 A2 (G16): the rider sees a warning or pause with its reason.
     moderation: moderationView(row as never),
   };
@@ -79,9 +82,13 @@ export async function updateRiderProfile(trx: Trx, riderId: string, body: unknow
   if (typeof body === "object" && body !== null && "email" in body) {
     throw badRequest("Change the e-mail with a code: POST /account/email/change.", "email_needs_code");
   }
+  // v0.18.208 (contract.json#rideProfile.error): another value is 400 invalid_request reason invalid_ride_profile.
+  if (typeof body === "object" && body !== null && "rideProfile" in body && !["personal", "business"].includes((body as { rideProfile: unknown }).rideProfile as string)) {
+    throw badRequest("The ride profile is personal or business.", "invalid_ride_profile");
+  }
   const problem = schemaProblem("RiderProfileUpdate", body);
   if (problem !== null) throw badRequest(`The profile change is not valid: ${problem}.`, "invalid_body");
-  const update = body as { expectedVersion: number; firstName?: string; language?: string; consents?: Record<string, boolean>; safety?: { pinAlways: boolean } };
+  const update = body as { expectedVersion: number; firstName?: string; language?: string; consents?: Record<string, boolean>; safety?: { pinAlways: boolean }; rideProfile?: "personal" | "business" };
   const row = await loadRider(trx, riderId, true);
   if (row.version !== update.expectedVersion) {
     throw new ApiError("version_mismatch", "Your profile changed since you last saw it.", { projection: riderView(row, currency) });
@@ -94,6 +101,7 @@ export async function updateRiderProfile(trx: Trx, riderId: string, body: unknow
       ...(update.language !== undefined ? { language: update.language } : {}),
       ...(update.consents !== undefined ? { consents: JSON.stringify({ ...((row.consents as object) ?? {}), ...update.consents }) } : {}),
       ...(update.safety !== undefined ? { pin_always: update.safety.pinAlways } : {}),
+      ...(update.rideProfile !== undefined ? { ride_profile: update.rideProfile } : {}),
       version: row.version + 1,
       updated_at: now,
     })
@@ -103,6 +111,11 @@ export async function updateRiderProfile(trx: Trx, riderId: string, body: unknow
   const was = row.pin_always === true;
   if (update.safety !== undefined && update.safety.pinAlways !== was) {
     await audit(trx, { adminId: null, action: "rider.safety_changed", targetType: "rider", targetId: riderId, detail: { pinAlways: { from: was, to: update.safety.pinAlways } }, at: now });
+  }
+  // v0.18.208 (contract.json#rideProfile.patch): audit-logged like the other profile changes.
+  const wasProfile = row.ride_profile === "business" ? "business" : "personal";
+  if (update.rideProfile !== undefined && update.rideProfile !== wasProfile) {
+    await audit(trx, { adminId: null, action: "rider.ride_profile_changed", targetType: "rider", targetId: riderId, detail: { rideProfile: { from: wasProfile, to: update.rideProfile } }, at: now });
   }
   return riderView(await loadRider(trx, riderId), currency, await outstandingByCurrency(trx, riderId));
 }

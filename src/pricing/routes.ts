@@ -10,6 +10,7 @@ import { parseBody } from "../http/validate.js";
 import { registerApprovalHandler, runOrRequest, type PendingApproval } from "../admin/approvals.js";
 import { audit } from "../admin/audit.js";
 import { checkRulesOff } from "../admin/categoryAudit.js";
+import { badgeServeOn, saveBadge } from "./categoryBadge.js";
 import { newId } from "../ids.js";
 import { contract } from "../contract/contract.js";
 import { CONFIG_DOCS, PUBLISH_ACTION, PUBLISH_PERMISSION, configHistory, getScope, getZone, liveDocument, rewriteLive, type Publication } from "../config/service.js";
@@ -110,7 +111,7 @@ registerApprovalHandler(SURGE_ACTION, async (trx, payload, _approvedBy, requeste
 
 /* ---------------------------------------------------------------- car type catalog */
 
-type CategoryRow = { category_id: string; label: string; line: Record<string, string>; seats: number; built_in: boolean; sort: number; archived_at: Date | null; archived_by: string | null; archive_reason: string | null };
+type CategoryRow = { category_id: string; label: string; line: Record<string, string>; seats: number; built_in: boolean; sort: number; archived_at: Date | null; archived_by: string | null; archive_reason: string | null; badge?: Record<string, unknown> | null };
 
 export function categoryView(row: CategoryRow) {
   return {
@@ -120,6 +121,8 @@ export function categoryView(row: CategoryRow) {
     seats: row.seats,
     builtIn: row.built_in,
     sort: row.sort,
+    // v0.18.208 (contract.json#categoryBadge): absent = no badge set.
+    ...(row.badge ? { badge: row.badge } : {}),
     ...(row.archived_at
       ? {
           archivedAt: row.archived_at.toISOString(),
@@ -179,17 +182,24 @@ async function switchOffEverywhere(trx: Trx, categoryId: string, by: string, now
   return changed;
 }
 
-/** The catalog the apps get: label, sub-line and seats from the admin catalog; archived car types left out. */
-export async function withCatalog(ex: Executor, document: Record<string, unknown>): Promise<Record<string, unknown>> {
+/**
+ * The catalog the apps get: label, sub-line and seats from the admin catalog; archived car types left out. v0.18.208
+ * (contract.json#categoryBadge.serveSwitch): with a rider zone whose pricing.category.badge.serve is on, every category
+ * with a stored badge carries it (on false included); off (the default) = no badge key at all.
+ */
+export async function withCatalog(ex: Executor, document: Record<string, unknown>, badgeZoneId?: string): Promise<Record<string, unknown>> {
   const catalog = document["catalog"] as { categories?: Array<Record<string, unknown>> } | undefined;
   if (!catalog || !Array.isArray(catalog.categories)) return document;
   const rows = (await ex.selectFrom("categories").selectAll().execute()) as unknown as CategoryRow[];
   const byId = new Map(rows.map((r) => [r.category_id, r]));
+  const serve = badgeZoneId !== undefined && (await badgeServeOn(ex, badgeZoneId));
   const categories = catalog.categories
     .filter((c) => !byId.get(String(c["id"]))?.archived_at)
     .map((c) => {
       const row = byId.get(String(c["id"]));
-      return row ? { ...c, label: row.label, seats: row.seats, line: categoryView(row).line } : c;
+      if (!row) return c;
+      const { badge: _stale, ...rest } = c;
+      return { ...rest, label: row.label, seats: row.seats, line: categoryView(row).line, ...(serve && row.badge ? { badge: row.badge } : {}) };
     });
   return { ...document, catalog: { ...catalog, categories } };
 }
@@ -328,6 +338,18 @@ export async function pricingRoutes(app: FastifyInstance, deps: PricingDeps): Pr
       const before = await lockCategory(trx, categoryId);
       await trx.updateTable("categories").set({ label: body.label, line: JSON.stringify(body.line), seats: body.seats, ...(body.sort !== undefined ? { sort: body.sort } : {}), updated_at: now() }).where("category_id", "=", categoryId).execute();
       await audit(trx, { adminId: who.subjectId, action: "category.edit", targetType: "category", targetId: categoryId, detail: { before: categoryView(before), label: body.label, seats: body.seats, line: body.line }, at: now() });
+      return { status: 200, body: categoryView(await lockCategory(trx, categoryId)) };
+    });
+    return outcome.body;
+  });
+
+  // v0.18.208 (contract.json#categoryBadge.route): the badge has its own route, so the category PUT above never wipes it.
+  app.put(`${API_PREFIX}/admin/categories/:categoryId/badge`, async (request) => {
+    const who = await authenticateAdmin(request, guard, "settings.publish");
+    const { categoryId } = parseBody(z.object({ categoryId: CATEGORY }), request.params);
+    const outcome = await runIdempotent(deps.db, idem(request, who, request.body ?? null), async (trx) => {
+      const before = await lockCategory(trx, categoryId);
+      await saveBadge(trx, categoryId, before.badge, request.body, who.subjectId, now());
       return { status: 200, body: categoryView(await lockCategory(trx, categoryId)) };
     });
     return outcome.body;

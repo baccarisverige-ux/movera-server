@@ -28,6 +28,17 @@
           "sv": "Vardagsresa",
           "fr": "Course du quotidien",
           "en": "Everyday ride"
+        },
+        "badge": {
+          "on": true,
+          "always": true,
+          "preset": "recommended",
+          "text": {
+            "sv": "Rekommenderad",
+            "en": "Recommended",
+            "fr": "Recommandé"
+          },
+          "colour": "#2563EB"
         }
       },
       {

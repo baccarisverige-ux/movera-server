@@ -110,6 +110,8 @@ export interface CategoriesTable {
   archived_by: string | null;
   archive_reason: string | null;
   updated_at: Generated<Date>;
+  /** v0.18.208 (migration 0161, contract.json#categoryBadge): CategoryBadge or NULL (none set). */
+  badge: ColumnType<Record<string, unknown> | null, string | null | undefined, string | null>;
 }
 
 /** v0.18.171 (migration 0140, contract.json#googleRoadLines.dailyBudget): Google Routes calls per America/Los_Angeles day. */

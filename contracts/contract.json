@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.206",
+  "version": "0.18.208",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -4390,6 +4390,9 @@
     },
     "guestBooking": {
       "on": true
+    },
+    "categoryBadge": {
+      "serve": false
     }
   },
   "realtime": {
@@ -4571,7 +4574,7 @@
       "internal",
       "upgrade_required"
     ],
-    "reason": "optional machine-readable detail under a code (snake_case), e.g. invalid_request + invalid_phone, invalid_otp_code, invalid_otp_session; never shown to users as is. v0.15.0: the sign-in reasons are listed in auth.signInErrors. v0.18.5 reasons: invalid_file_content, categories_required, note_required, expiry_too_far, driver_photo_unavailable, legal_country_unknown. v0.18.7 reasons: pickup_move_too_far, pickup_fixed_after_arrival, route_change_not_available. v0.18.8 reasons: pin_required, pin_wrong, pin_locked, pin_not_required, pin_not_now, pin_blocked, pin_trip_over, not_a_no_show. v0.18.24 reason: too_many_requests (429 rate_limited, contract.json#rateLimit). v0.18.30 reasons: invalid_ticket_category, invalid_ticket_body (contract.json#smallFixes.ticketReasons). v0.18.44 reason: dropoff_too_close (400 invalid_request, contract.json#sameAddress). v0.18.49 reason: sign_out_on_trip (409 conflict, contract.json#auth.signOutOnTrip). v0.18.56 reasons: message_too_long, unknown_quick_reply, translate_target_not_allowed (400 invalid_request), translation_off (403 forbidden), coming_soon (503 unavailable) (contract.json#chat, §78). v0.18.64 reason: auto_translate_off (403 forbidden, contract.json#chat.autoTranslate, §85). v0.18.76 reasons: email_needs_code (400 invalid_request), email_not_verified (409 invalid_transition) (contract.json#emailVerified). v0.18.82 reason: fare_is_driver_pay (400 invalid_request, admin adjust / complete sent the old fare field; contract.json#moneyBase.adminFare). v0.18.84 reasons (contract.json#debtModel): rider_debt_above_max (409 conflict, POST /trips pay in car), driver_owes_movera (409 conflict, admin assign of a cash trip to a driver at or over the owes-limit), owed_changed (409 conflict, paid-movera), paid_above_owed and owes_limit_needs_amount (400 invalid_request). v0.18.86 reason: commission_steps_invalid (400 invalid_request, PUT /admin/config/pricing and its publish; details [\"step:<index>\", \"problem:<code>\"], contract.json#commissionSteps.validation). v0.18.93 reasons: driver_away_from_pickup (409, the driver's no-show while the waiting clock is stopped), invalid_auto_arrive_distance (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the driver's stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back). v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.206 reason: category_rules_on (409 invalid_transition, POST /admin/categories/{categoryId}/archive while the rule is On in a country; contract.json#categoryRulesAny.archive).",
+    "reason": "optional machine-readable detail under a code (snake_case), e.g. invalid_request + invalid_phone, invalid_otp_code, invalid_otp_session; never shown to users as is. v0.15.0: the sign-in reasons are listed in auth.signInErrors. v0.18.5 reasons: invalid_file_content, categories_required, note_required, expiry_too_far, driver_photo_unavailable, legal_country_unknown. v0.18.7 reasons: pickup_move_too_far, pickup_fixed_after_arrival, route_change_not_available. v0.18.8 reasons: pin_required, pin_wrong, pin_locked, pin_not_required, pin_not_now, pin_blocked, pin_trip_over, not_a_no_show. v0.18.24 reason: too_many_requests (429 rate_limited, contract.json#rateLimit). v0.18.30 reasons: invalid_ticket_category, invalid_ticket_body (contract.json#smallFixes.ticketReasons). v0.18.44 reason: dropoff_too_close (400 invalid_request, contract.json#sameAddress). v0.18.49 reason: sign_out_on_trip (409 conflict, contract.json#auth.signOutOnTrip). v0.18.56 reasons: message_too_long, unknown_quick_reply, translate_target_not_allowed (400 invalid_request), translation_off (403 forbidden), coming_soon (503 unavailable) (contract.json#chat, §78). v0.18.64 reason: auto_translate_off (403 forbidden, contract.json#chat.autoTranslate, §85). v0.18.76 reasons: email_needs_code (400 invalid_request), email_not_verified (409 invalid_transition) (contract.json#emailVerified). v0.18.82 reason: fare_is_driver_pay (400 invalid_request, admin adjust / complete sent the old fare field; contract.json#moneyBase.adminFare). v0.18.84 reasons (contract.json#debtModel): rider_debt_above_max (409 conflict, POST /trips pay in car), driver_owes_movera (409 conflict, admin assign of a cash trip to a driver at or over the owes-limit), owed_changed (409 conflict, paid-movera), paid_above_owed and owes_limit_needs_amount (400 invalid_request). v0.18.86 reason: commission_steps_invalid (400 invalid_request, PUT /admin/config/pricing and its publish; details [\"step:<index>\", \"problem:<code>\"], contract.json#commissionSteps.validation). v0.18.93 reasons: driver_away_from_pickup (409, the driver's no-show while the waiting clock is stopped), invalid_auto_arrive_distance (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the driver's stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back). v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.206 reason: category_rules_on (409 invalid_transition, POST /admin/categories/{categoryId}/archive while the rule is On in a country; contract.json#categoryRulesAny.archive). v0.18.208 reasons: invalid_colour and invalid_badge_text (400 invalid_request, PUT /admin/categories/{categoryId}/badge, contract.json#categoryBadge), invalid_ride_profile (400 invalid_request, PATCH /rider/profile, contract.json#rideProfile).",
     "upgradeRequired": "v0.18.154 (P16c minimum app version; owner 2026-11-21 20:30 \"Yes, build it now (Recommended)\", Rules plan/NUMBERS.md P16c; Rule 0; X-Api-Version stays 0.5; additive; no migration; follows v0.18.153): upgrade_required is HTTP 426, never retryable; reason app_update_required (contract.json#appUpdate.server)."
   },
   "headers": {
@@ -14291,5 +14294,145 @@
         }
       }
     }
+  },
+  "categoryBadge": {
+    "since": "0.18.208",
+    "note": "v0.18.208 (choose-ride redesign job 1, contract step C-1; owner 2026-12-08/09 Rules plan/CHOOSE-RIDE-REDESIGN-PLAN.md and plan/JOB1-STEPS-S1.md; Rule 0; X-Api-Version stays `0.5`; additive, optional; server migration 0161 (categories.badge jsonb); openapi part 2220; follows v0.18.207): one small coloured badge per ride (category), set in admin Riders > Promotions > Badges & look, shown by the rider app ONLY on the selected ride on Choose a ride.",
+    "field": "badge",
+    "shape": "CategoryBadge { on, always, preset?, text: { sv, en, fr }, colour }. on false = no badge drawn (text and colour are kept for later). always true = the edge style, shown for as long as the ride is selected; always false = a pill before the description that shows 1.6 s and closes to the left. preset = a key of readyList; text = the word in each app language, shown UPPERCASE by the apps.",
+    "languages": [
+      "sv",
+      "en",
+      "fr"
+    ],
+    "minChars": 1,
+    "maxChars": 24,
+    "textRule": "Each of sv, en, fr is required; trimmed, then 1-24 characters (code points). Shown UPPERCASE (the stored value keeps its case). Free text: the admin is warned \"the claim must be true\" before saving.",
+    "hex": {
+      "pattern": "^#[0-9A-Fa-f]{6}$",
+      "stored": "upper-case",
+      "rule": "ANY colour #RRGGBB (owner 2026-12-09 \"have all colors\"); the server stores it upper-case. #FFF, names (pink) and hex without # are invalid_colour."
+    },
+    "readyList": {
+      "recommended": {
+        "sv": "Rekommenderad",
+        "en": "Recommended",
+        "fr": "Recommandé"
+      },
+      "faster": {
+        "sv": "Snabbare",
+        "en": "Faster",
+        "fr": "Plus rapide"
+      },
+      "popular": {
+        "sv": "Populär",
+        "en": "Popular",
+        "fr": "Populaire"
+      },
+      "new": {
+        "sv": "Ny",
+        "en": "New",
+        "fr": "Nouveau"
+      },
+      "eco": {
+        "sv": "Miljövänlig",
+        "en": "Eco",
+        "fr": "Écologique"
+      },
+      "quiet": {
+        "sv": "Lugn resa",
+        "en": "Quiet ride",
+        "fr": "Trajet calme"
+      },
+      "spacious": {
+        "sv": "Rymlig",
+        "en": "Spacious",
+        "fr": "Spacieux"
+      }
+    },
+    "preset": "With preset set and no text, the server fills text from readyList[preset] (all three languages). With preset and text both sent, text is stored as sent (the admin edited a ready word) and the audit row has freeText true. A preset that is not a readyList key is invalid_badge_text.",
+    "quickPicks": [
+      "#2563EB",
+      "#111111",
+      "#F1F2F4",
+      "#16803D",
+      "#C2410C",
+      "#6D28D9",
+      "#B91C1C",
+      "#0F766E"
+    ],
+    "quickPicksNote": "Admin only, a shortcut, never a limit: blue (default), black, light grey, green, orange, purple, red, teal, read from Rules plan/mockups/choose-ride-badge-colours.png.",
+    "default": "#2563EB",
+    "ink": {
+      "light": "#FFFFFF",
+      "dark": "#000000",
+      "minContrast": 4.5,
+      "formula": "WCAG 2 relative luminance L = 0.2126 R + 0.7152 G + 0.0722 B with each channel c = v/255, c <= 0.04045 ? c/12.92 : ((c+0.055)/1.055)^2.4; contrast = (Lhi + 0.05) / (Llo + 0.05).",
+      "rule": "The badge text colour is chosen automatically: light (#FFFFFF) or dark (#000000, pure black, Fable r3 fix 1), whichever gives the higher contrast against the badge colour (a tie picks light). With pure black and white this is always >= 4.5:1 for every #RRGGBB. One shared pure function in the admin and the rider app; the admin never lets the ink be chosen by hand."
+    },
+    "outlineRule": {
+      "minContrast": 3.0,
+      "widthPt": 1,
+      "colour": "ink",
+      "rule": "When the badge colour against the tile background it sits on is below 3:1 (e.g. #FFFFFF or light grey #F1F2F4 on a white tile), the badge gets a 1 pt outline in its ink colour so its edge stays visible (Fable r3 fix 2)."
+    },
+    "priority": [
+      "busy",
+      "price",
+      "eta",
+      "badge"
+    ],
+    "priorityRule": "Inside one ride tile, Busy > price (shimmer / crossed) > ETA > badge: the badge is dropped first. When the Busy pill is on the selected ride, the badge is not drawn. The tile height never changes.",
+    "shownOn": "Only on the selected ride. Reduce motion: no animation; the spoken label carries the badge word from the first frame.",
+    "fallback": "No badge object on a category (switch off, or a server before v0.18.208) = the rider app shows its built-in RECOMMENDED / FASTER exactly as today. A badge object with on false = no badge at all (never the built-in one). Invalid or absent colour in the app = default.",
+    "serveSwitch": {
+      "key": "pricing.category.badge.serve",
+      "default": false,
+      "where": "PricingDocument.categoryBadge.serve (the zone pricing document, saved and published like the other pricing settings; absent = configDefaults.categoryBadge.serve = false).",
+      "rule": "GET /rider/config carries catalog.categories[].badge ONLY while the zone's switch is on; when on, every category with a stored badge carries it (on false included, never left out). The server ships with the switch off; it is turned on in prod only with the owner's OK after the seeded badges are reviewed."
+    },
+    "route": {
+      "method": "PUT",
+      "path": "/admin/categories/{categoryId}/badge",
+      "body": "CategoryBadgeInput",
+      "permission": "settings.publish",
+      "ok": "200 CategoryDef (with badge)",
+      "errors": "400 invalid_request reason invalid_colour (colour not #RRGGBB) or invalid_badge_text (text missing a language, empty or over 24 characters, unknown preset, on / always missing); 404 unknown category.",
+      "separate": "A separate route so the old category PUT (CategoryDefInput, admin Manage categories) can never wipe the badge: PUT /admin/categories/{categoryId} keeps the stored badge as it is.",
+      "audit": {
+        "action": "category.badge.edit",
+        "fields": [
+          "before",
+          "after",
+          "freeText",
+          "adminId",
+          "at"
+        ],
+        "rule": "One audit row per save with the badge before and after, freeText true when any text was typed (not filled from a preset), the admin id and the time."
+      }
+    },
+    "seed": "Server migration 0161 seeds economy = { on true, always true, preset recommended, Rekommenderad / Recommended / Recommandé, #2563EB } and priority = { on true, always false, preset faster, the rider app's filterFaster words, #2563EB }, so today's RECOMMENDED / FASTER keep showing; other categories none.",
+    "compat": "badge is a NEW optional object; no existing key is renamed or retyped. fixtures/compat/rider_app_config_released.json = the config released apps read + badge. The rider app's own Dart RideCatalogItem.badge string is not a wire field.",
+    "rider": "Rider app: read catalog.categories[].badge; show it on the selected ride only, edge style when always, otherwise the 1.6 s pill; ink and outline by the rules above; fall back as in fallback.",
+    "admin": "Admin: Riders > Promotions > Badges & look tab, one row per category from GET /admin/categories (not archived): switch, Always shown, ready word or free text (sv/en/fr), colour picker (any hex + quickPicks), live phone preview; saves with PUT /admin/categories/{categoryId}/badge.",
+    "server": "Server: categories.badge jsonb null; validate, upper-case the hex, trim the text, fill from preset, audit; serve per serveSwitch."
+  },
+  "rideProfile": {
+    "since": "0.18.208",
+    "note": "v0.18.208 (R7 add-on, Rules plan/JOB1-STEPS-S1.md section J): one Personal | Business ride profile saved on the rider's account, shared by the Wallet & Payments switch and the Choose a ride pay row. Rule D: both switches stay hidden in the rider app (enableBusinessProfile false); nothing else changes.",
+    "field": "rideProfile",
+    "values": [
+      "personal",
+      "business"
+    ],
+    "default": "personal",
+    "get": "GET /rider/profile always carries Rider.rideProfile (personal when never set). The admin rider views carry it read-only; a reader treats an absent value as personal.",
+    "patch": "PATCH /rider/profile takes optional rideProfile with the same expectedVersion rule (stale = 409 version_mismatch); a body without it keeps the stored value; saved values bump the version and are audit-logged like other profile edits.",
+    "error": {
+      "status": 400,
+      "code": "invalid_request",
+      "reason": "invalid_ride_profile"
+    },
+    "noFields": "No business fields (company, receipts to, expense note) are part of this version; the driver never sees it; pay in car is the same for both."
   }
 }

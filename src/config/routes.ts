@@ -153,7 +153,8 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     // v0.18.158 (contract.json#crashCatcher.setting): both apps always get crashReports.on (missing = on).
     document = withCrashReports(document);
     // v0.7.1 (contract.json#categoryCatalog): label, sub-line and seats from the admin catalog; archived car types left out.
-    return withCatalog(deps.db, document);
+    // v0.18.208 (contract.json#categoryBadge.serveSwitch): rider badges only while the zone's switch is on.
+    return withCatalog(deps.db, document, doc === "rider_app_config" ? zoneId : undefined);
   };
   app.get(`${API_PREFIX}/rider/config`, serveAppDoc("rider_app_config", "rider"));
   app.get(`${API_PREFIX}/driver/config`, serveAppDoc("driver_app_config", "driver"));

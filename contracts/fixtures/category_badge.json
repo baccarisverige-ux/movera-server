@@ -1,0 +1,327 @@
+{
+  "note": "v0.18.208 (contract.json#categoryBadge, #rideProfile): cases for the category badge and the account ride profile. Replayed by scripts/verify_v0_18_208.py; the server, admin and rider app replay them too.",
+  "hex": [
+    {
+      "in": "#2563EB",
+      "ok": true,
+      "stored": "#2563EB"
+    },
+    {
+      "in": "#1a2B3c",
+      "ok": true,
+      "stored": "#1A2B3C"
+    },
+    {
+      "in": "#ffffff",
+      "ok": true,
+      "stored": "#FFFFFF"
+    },
+    {
+      "in": "pink",
+      "ok": false
+    },
+    {
+      "in": "#FFF",
+      "ok": false
+    },
+    {
+      "in": "#GGGGGG",
+      "ok": false
+    },
+    {
+      "in": "2563EB",
+      "ok": false
+    },
+    {
+      "in": "#12345G",
+      "ok": false
+    },
+    {
+      "in": "#2563EB0",
+      "ok": false
+    }
+  ],
+  "inputs": [
+    {
+      "name": "preset only",
+      "body": {
+        "on": true,
+        "always": true,
+        "preset": "recommended",
+        "colour": "#2563EB"
+      },
+      "reason": null
+    },
+    {
+      "name": "free text",
+      "body": {
+        "on": true,
+        "always": false,
+        "text": {
+          "sv": "Bäst pris",
+          "en": "Best price",
+          "fr": "Meilleur prix"
+        },
+        "colour": "#16803D"
+      },
+      "reason": null
+    },
+    {
+      "name": "off keeps text",
+      "body": {
+        "on": false,
+        "always": false,
+        "text": {
+          "sv": "Ny",
+          "en": "New",
+          "fr": "Nouveau"
+        },
+        "colour": "#2563EB"
+      },
+      "reason": null
+    },
+    {
+      "name": "24 chars",
+      "body": {
+        "on": true,
+        "always": false,
+        "text": {
+          "sv": "AAAAAAAAAAAAAAAAAAAAAAAA",
+          "en": "BBBBBBBBBBBBBBBBBBBBBBBB",
+          "fr": "CCCCCCCCCCCCCCCCCCCCCCCC"
+        },
+        "colour": "#2563EB"
+      },
+      "reason": null
+    },
+    {
+      "name": "25 chars",
+      "body": {
+        "on": true,
+        "always": false,
+        "text": {
+          "sv": "AAAAAAAAAAAAAAAAAAAAAAAAA",
+          "en": "B",
+          "fr": "C"
+        },
+        "colour": "#2563EB"
+      },
+      "reason": "invalid_badge_text"
+    },
+    {
+      "name": "no fr",
+      "body": {
+        "on": true,
+        "always": false,
+        "text": {
+          "sv": "Ny",
+          "en": "New"
+        },
+        "colour": "#2563EB"
+      },
+      "reason": "invalid_badge_text"
+    },
+    {
+      "name": "unknown preset",
+      "body": {
+        "on": true,
+        "always": false,
+        "preset": "cheapest",
+        "colour": "#2563EB"
+      },
+      "reason": "invalid_badge_text"
+    },
+    {
+      "name": "no on",
+      "body": {
+        "always": false,
+        "preset": "new",
+        "colour": "#2563EB"
+      },
+      "reason": "invalid_badge_text"
+    },
+    {
+      "name": "short hex",
+      "body": {
+        "on": true,
+        "always": false,
+        "preset": "new",
+        "colour": "#FFF"
+      },
+      "reason": "invalid_colour"
+    },
+    {
+      "name": "colour name",
+      "body": {
+        "on": true,
+        "always": false,
+        "preset": "new",
+        "colour": "red"
+      },
+      "reason": "invalid_colour"
+    }
+  ],
+  "ink": [
+    {
+      "colour": "#2563EB",
+      "ink": "#FFFFFF"
+    },
+    {
+      "colour": "#111111",
+      "ink": "#FFFFFF"
+    },
+    {
+      "colour": "#F1F2F4",
+      "ink": "#000000"
+    },
+    {
+      "colour": "#16803D",
+      "ink": "#FFFFFF"
+    },
+    {
+      "colour": "#C2410C",
+      "ink": "#FFFFFF"
+    },
+    {
+      "colour": "#6D28D9",
+      "ink": "#FFFFFF"
+    },
+    {
+      "colour": "#B91C1C",
+      "ink": "#FFFFFF"
+    },
+    {
+      "colour": "#0F766E",
+      "ink": "#FFFFFF"
+    },
+    {
+      "colour": "#FFFFFF",
+      "ink": "#000000"
+    },
+    {
+      "colour": "#777777",
+      "ink": "#000000"
+    },
+    {
+      "colour": "#808080",
+      "ink": "#000000"
+    },
+    {
+      "colour": "#FACC15",
+      "ink": "#000000"
+    }
+  ],
+  "outline": [
+    {
+      "colour": "#FFFFFF",
+      "tile": "#FFFFFF",
+      "outline": true
+    },
+    {
+      "colour": "#F1F2F4",
+      "tile": "#FFFFFF",
+      "outline": true
+    },
+    {
+      "colour": "#2563EB",
+      "tile": "#FFFFFF",
+      "outline": false
+    },
+    {
+      "colour": "#111111",
+      "tile": "#FFFFFF",
+      "outline": false
+    },
+    {
+      "colour": "#111111",
+      "tile": "#111111",
+      "outline": true
+    }
+  ],
+  "riderConfig": [
+    {
+      "name": "switch off",
+      "serve": false,
+      "stored": {
+        "on": true,
+        "always": true,
+        "preset": "recommended",
+        "text": {
+          "sv": "Rekommenderad",
+          "en": "Recommended",
+          "fr": "Recommandé"
+        },
+        "colour": "#2563EB"
+      },
+      "served": null,
+      "app": "built-in RECOMMENDED"
+    },
+    {
+      "name": "switch on, badge on",
+      "serve": true,
+      "stored": {
+        "on": true,
+        "always": true,
+        "preset": "recommended",
+        "text": {
+          "sv": "Rekommenderad",
+          "en": "Recommended",
+          "fr": "Recommandé"
+        },
+        "colour": "#2563EB"
+      },
+      "served": "stored",
+      "app": "server badge"
+    },
+    {
+      "name": "switch on, badge off",
+      "serve": true,
+      "stored": {
+        "on": false,
+        "always": false,
+        "text": {
+          "sv": "Ny",
+          "en": "New",
+          "fr": "Nouveau"
+        },
+        "colour": "#2563EB"
+      },
+      "served": "stored",
+      "app": "no badge"
+    }
+  ],
+  "rideProfile": {
+    "getDefault": {
+      "rideProfile": "personal"
+    },
+    "patch": [
+      {
+        "before": "personal",
+        "body": {
+          "expectedVersion": 3,
+          "rideProfile": "business"
+        },
+        "status": 200,
+        "after": "business"
+      },
+      {
+        "before": "business",
+        "body": {
+          "expectedVersion": 4,
+          "firstName": "Ali"
+        },
+        "status": 200,
+        "after": "business"
+      },
+      {
+        "before": "personal",
+        "body": {
+          "expectedVersion": 3,
+          "rideProfile": "company"
+        },
+        "status": 400,
+        "reason": "invalid_ride_profile"
+      }
+    ]
+  }
+}
