@@ -12,12 +12,16 @@ import type { ZonesTable, SurgeSamplesTable, QuotesTable, SurgeSchedulesTable, S
 import type { SearchesTable, OffersTable, OfferEventsTable, DispatchControlsTable, DispatchEventsTable, DispatchPresetsTable, DriverGroupsTable, RadarZonesTable, RadarZoneRulesTable, RadarZoneSendsTable, AreaEventsTable, ReservationPolicyTable, AirportQueueAreasTable, AirportQueueEntriesTable } from "./dispatch.js";
 import type { AreasTable, AreaSeedRunsTable } from "./areas.js";
 import type { CarCatalogueSeedRunsTable, CarMakesTable, CarModelsTable } from "./carCatalogue.js";
+import type { HomeCardsTable, HomeCardImagesTable, HomeCardSettingsTable } from "./homeCards.js";
 import type { BiometricDevicesTable, BiometricStatusTable, BiometricTokenHistoryTable } from "./biometric.js";
 import type { BonusCampaignsTable, BonusProgressTable, BonusTripsCountedTable, BonusRiderDaysTable } from "./bonuses.js";
 import type { RiderFeesTable, EarningsEntriesTable, PayoutsTable, WalletEntriesTable, RefundsTable } from "./payments.js";
 import type { MoveraSendsTable, SupportTicketsTable, SupportSettingsTable, AdminAlertBookTable, AdminAlertRecordsTable, AdminAlertQuietTable, AdminIncidentSettingsTable, ReviewRulesTable, ReviewPeopleTable, TicketMessagesTable, IncidentsTable, IncidentEventsTable } from "./support.js";
 
 export interface Database {
+  home_cards: HomeCardsTable;
+  home_card_images: HomeCardImagesTable;
+  home_card_settings: HomeCardSettingsTable;
   bonus_campaigns: BonusCampaignsTable;
   bonus_progress: BonusProgressTable;
   bonus_trips_counted: BonusTripsCountedTable;

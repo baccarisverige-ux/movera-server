@@ -1,4 +1,5 @@
 import { withGuestBookingFeature, withLivePickupEtaFeature } from "../riders/pickupEta.js";
+import { withHomeCards } from "../homecards/riderConfig.js";
 import { dontMatchSettings } from "../blockedPairs/service.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { tipAmountsFor, tipRulesOf, withPaymentOptions } from "../trips/finish.js";
@@ -136,6 +137,8 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     if (doc === "rider_app_config") document = await withLivePickupEtaFeature(deps.db, document, zoneId);
     // v0.18.205 (contract.json#guestBooking.flag): features.guestBooking is the zone's dispatch switch (default on).
     if (doc === "rider_app_config") document = await withGuestBookingFeature(deps.db, document, zoneId);
+    // v0.18.211 (contract.json#homeCards.riderConfig): homeCards only while the country's home.cards.serve is on (default off).
+    if (doc === "rider_app_config") document = await withHomeCards(deps.db, document, zone.country);
     // v0.18.144 (contract.json#liveLocation.setting): liveLocation is always served with its three keys.
     if (doc === "rider_app_config") document = withLiveLocation(document);
     // v0.18.192 (contract.json#searchingSheet.server): the searching sheet cards are always served complete.

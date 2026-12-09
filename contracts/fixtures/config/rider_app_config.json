@@ -440,5 +440,49 @@
       "fr": "Occupé",
       "en": "Busy"
     }
+  },
+  "homeCards": {
+    "storySeconds": 4,
+    "switchMs": 900,
+    "cards": [
+      {
+        "id": "hc_planahead01",
+        "kind": "plan_ahead",
+        "order": 0,
+        "action": "open_schedule",
+        "colour": "#30506E",
+        "ink": "#FFFFFF"
+      },
+      {
+        "id": "hc_safety0001",
+        "kind": "default",
+        "order": 1,
+        "title": {
+          "sv": "Res tryggt",
+          "en": "Ride safely",
+          "fr": "Roulez serein"
+        },
+        "body": {
+          "sv": "Dela din resa med en vän.",
+          "en": "Share your trip with a friend.",
+          "fr": "Partagez votre trajet avec un proche."
+        },
+        "button": {
+          "sv": "Läs mer",
+          "en": "Read more",
+          "fr": "En savoir plus"
+        },
+        "alt": {
+          "sv": "En bil i staden",
+          "en": "A car in the city",
+          "fr": "Une voiture en ville"
+        },
+        "action": "open_safety",
+        "colour": "#1A7F37",
+        "ink": "#FFFFFF",
+        "imageUrl": "/api/v1/rider/home-cards/hc_safety0001/image?v=2",
+        "imageVersion": 2
+      }
+    ]
   }
 }

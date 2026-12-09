@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.205",
+  "version": "0.18.211",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -4381,6 +4381,9 @@
     },
     "guestBooking": {
       "on": true
+    },
+    "homeCards": {
+      "serve": false
     }
   },
   "realtime": {
@@ -4562,7 +4565,7 @@
       "internal",
       "upgrade_required"
     ],
-    "reason": "optional machine-readable detail under a code (snake_case), e.g. invalid_request + invalid_phone, invalid_otp_code, invalid_otp_session; never shown to users as is. v0.15.0: the sign-in reasons are listed in auth.signInErrors. v0.18.5 reasons: invalid_file_content, categories_required, note_required, expiry_too_far, driver_photo_unavailable, legal_country_unknown. v0.18.7 reasons: pickup_move_too_far, pickup_fixed_after_arrival, route_change_not_available. v0.18.8 reasons: pin_required, pin_wrong, pin_locked, pin_not_required, pin_not_now, pin_blocked, pin_trip_over, not_a_no_show. v0.18.24 reason: too_many_requests (429 rate_limited, contract.json#rateLimit). v0.18.30 reasons: invalid_ticket_category, invalid_ticket_body (contract.json#smallFixes.ticketReasons). v0.18.44 reason: dropoff_too_close (400 invalid_request, contract.json#sameAddress). v0.18.49 reason: sign_out_on_trip (409 conflict, contract.json#auth.signOutOnTrip). v0.18.56 reasons: message_too_long, unknown_quick_reply, translate_target_not_allowed (400 invalid_request), translation_off (403 forbidden), coming_soon (503 unavailable) (contract.json#chat, §78). v0.18.64 reason: auto_translate_off (403 forbidden, contract.json#chat.autoTranslate, §85). v0.18.76 reasons: email_needs_code (400 invalid_request), email_not_verified (409 invalid_transition) (contract.json#emailVerified). v0.18.82 reason: fare_is_driver_pay (400 invalid_request, admin adjust / complete sent the old fare field; contract.json#moneyBase.adminFare). v0.18.84 reasons (contract.json#debtModel): rider_debt_above_max (409 conflict, POST /trips pay in car), driver_owes_movera (409 conflict, admin assign of a cash trip to a driver at or over the owes-limit), owed_changed (409 conflict, paid-movera), paid_above_owed and owes_limit_needs_amount (400 invalid_request). v0.18.86 reason: commission_steps_invalid (400 invalid_request, PUT /admin/config/pricing and its publish; details [\"step:<index>\", \"problem:<code>\"], contract.json#commissionSteps.validation). v0.18.93 reasons: driver_away_from_pickup (409, the driver's no-show while the waiting clock is stopped), invalid_auto_arrive_distance (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the driver's stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back). v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking).",
+    "reason": "optional machine-readable detail under a code (snake_case), e.g. invalid_request + invalid_phone, invalid_otp_code, invalid_otp_session; never shown to users as is. v0.15.0: the sign-in reasons are listed in auth.signInErrors. v0.18.5 reasons: invalid_file_content, categories_required, note_required, expiry_too_far, driver_photo_unavailable, legal_country_unknown. v0.18.7 reasons: pickup_move_too_far, pickup_fixed_after_arrival, route_change_not_available. v0.18.8 reasons: pin_required, pin_wrong, pin_locked, pin_not_required, pin_not_now, pin_blocked, pin_trip_over, not_a_no_show. v0.18.24 reason: too_many_requests (429 rate_limited, contract.json#rateLimit). v0.18.30 reasons: invalid_ticket_category, invalid_ticket_body (contract.json#smallFixes.ticketReasons). v0.18.44 reason: dropoff_too_close (400 invalid_request, contract.json#sameAddress). v0.18.49 reason: sign_out_on_trip (409 conflict, contract.json#auth.signOutOnTrip). v0.18.56 reasons: message_too_long, unknown_quick_reply, translate_target_not_allowed (400 invalid_request), translation_off (403 forbidden), coming_soon (503 unavailable) (contract.json#chat, §78). v0.18.64 reason: auto_translate_off (403 forbidden, contract.json#chat.autoTranslate, §85). v0.18.76 reasons: email_needs_code (400 invalid_request), email_not_verified (409 invalid_transition) (contract.json#emailVerified). v0.18.82 reason: fare_is_driver_pay (400 invalid_request, admin adjust / complete sent the old fare field; contract.json#moneyBase.adminFare). v0.18.84 reasons (contract.json#debtModel): rider_debt_above_max (409 conflict, POST /trips pay in car), driver_owes_movera (409 conflict, admin assign of a cash trip to a driver at or over the owes-limit), owed_changed (409 conflict, paid-movera), paid_above_owed and owes_limit_needs_amount (400 invalid_request). v0.18.86 reason: commission_steps_invalid (400 invalid_request, PUT /admin/config/pricing and its publish; details [\"step:<index>\", \"problem:<code>\"], contract.json#commissionSteps.validation). v0.18.93 reasons: driver_away_from_pickup (409, the driver's no-show while the waiting clock is stopped), invalid_auto_arrive_distance (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the driver's stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back). v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.211 reasons (contract.json#homeCards): last_card_on (409 conflict, the change would leave no card on in the country), plan_ahead_cannot_delete (409 conflict), home_card_not_found (404 not_found), unknown_action, texts_required, alt_required, bad_colour, image_bad_type, image_too_big, image_too_many_pixels, image_missing (400 invalid_request).",
     "upgradeRequired": "v0.18.154 (P16c minimum app version; owner 2026-11-21 20:30 \"Yes, build it now (Recommended)\", Rules plan/NUMBERS.md P16c; Rule 0; X-Api-Version stays 0.5; additive; no migration; follows v0.18.153): upgrade_required is HTTP 426, never retryable; reason app_update_required (contract.json#appUpdate.server)."
   },
   "headers": {
@@ -13802,5 +13805,133 @@
     "adminChatsRatings": "Admin chat list (GET /admin/chats): riderFirstName stays the account holder; AdminChatRow.guestRide true marks a guest ride (the name is not in the list). Admin ratings (GET /admin/ratings): the rating stays with the account holder; AdminRating.guestName is the guest when the rated trip was a guest ride.",
     "rider": "Rider app: a Guest pill on Plan your ride while features.guestBooking is true; the name field validates with nameRules before sending; trip cards, history and receipt show it.",
     "server": "Server: validate and normalise (nameRules), store on the trip, return it in every read listed, keep it through every change, clear it with the account."
+  },
+  "homeCards": {
+    "since": "0.18.211",
+    "note": "v0.18.211 (Home cards, Lane C job 2: default cards, pictures first; owner 2026-12-08 decisions lines 270-287 'Pictures first', size 'Approved'; Rules plan/HOMECARDS-JOB1-STEPS-S3.md incl. Fable GO fixes J; Rule 0; X-Api-Version stays `0.5`; additive, optional; server migration 0164; openapi part 2250; follows v0.18.210): the rider Home sheet's Plan ahead slot can show a short story of wide cards (title, text and a pill button left, a picture right) the admin makes per country. Ships OFF: with the switch off the rider config has no homeCards and the app shows today's Plan ahead card exactly as now.",
+    "slot": "ONE slot = exactly today's Plan ahead card space including its 'Schedule a ride' button area; a card is never bigger. The slot keeps today's height and shrinks with the app's existing fit rule (rider HomeSheetFit.pictureOf); radius = today's card radius (20).",
+    "kinds": [
+      "plan_ahead",
+      "default"
+    ],
+    "planAhead": "Every country has exactly one card of kind plan_ahead (created by the server; never deletable: 409 conflict reason plan_ahead_cannot_delete). It is today's card: the rider app draws today's Plan ahead card with its own built-in texts and picture, so the plan_ahead card carries no texts or picture and the admin edits only on, order and colour. Permanent fallback: when homeCards is absent, empty, invalid, the app is offline or every listed card fails, the slot shows today's Plan ahead card.",
+    "bookLater": "When booking later is off in the rider's zone (RiderAppConfig.booking.reservationsOn false) the server leaves the plan_ahead card out of homeCards.cards; with no other card on it leaves homeCards out, and the slot shows exactly what today's app shows with booking later off.",
+    "languages": [
+      "sv",
+      "en",
+      "fr"
+    ],
+    "limits": {
+      "title": 40,
+      "body": 80,
+      "button": 20,
+      "alt": 120
+    },
+    "textsRule": "A default card needs title (2 lines in the app), body and button label in sv, en and fr, each 1 to its limit after trimming (else 400 invalid_request reason texts_required).",
+    "altRule": "A card with a picture needs alt text (the spoken label of the picture) in sv, en and fr, 1-120 characters (else 400 invalid_request reason alt_required: on upload when the card has no alt yet, or on a save that removes it).",
+    "actions": [
+      "open_schedule",
+      "open_plan_ride",
+      "open_safety",
+      "open_promotion_details"
+    ],
+    "actionRule": "The button (and a tap on the card) does one action of this fixed list; no free link or URL anywhere (an unknown value is 400 invalid_request reason unknown_action). open_schedule = today's 'Schedule a ride'; open_plan_ride = Plan your ride; open_safety = the Safety screen; open_promotion_details is reserved for the PROMOTIONS job (the app ignores a card with an action it does not know).",
+    "colour": {
+      "pattern": "^#[0-9A-F]{6}$",
+      "rule": "The card colour, #RRGGBB upper case (else 400 invalid_request reason bad_colour)."
+    },
+    "ink": {
+      "black": "#000000",
+      "white": "#FFFFFF",
+      "minContrast": 4.5,
+      "rule": "The text ink of a card is black or white, whichever has the higher WCAG 2 contrast with the card colour (relative luminance, (L1 + 0.05) / (L2 + 0.05)); every #RRGGBB colour reaches at least 4.5:1 with one of them. The server sends it as HomeCard.ink; the same formula as the category badge ink rule."
+    },
+    "story": {
+      "storySeconds": 4,
+      "switchMs": 900,
+      "rule": "All ON cards in order form the story: bars above the card, 4 s per card, 0.9 s ease-in-out switch, a very slow picture zoom. 1 card on = like today: no bars, no timer. The story runs only while the slot is visible (not below the sheet stop, another tab, a page on top or the app in the background); no auto-advance with reduce motion or a screen reader; touch pauses; a horizontal swipe changes only the card."
+    },
+    "lastCardOn": "At least one card stays on per country: a change (PUT card, PUT order, DELETE) that would leave none on is 409 conflict reason last_card_on and changes nothing.",
+    "switch": {
+      "name": "home.cards.serve",
+      "default": false,
+      "scope": "country",
+      "note": "Per country (the admin's top country selector), saved with PUT /admin/home-cards/settings?country=. Off (default): the rider config of that country's zones carries no homeCards. Ships off until the rider build is on phones and the owner says on."
+    },
+    "admin": "Admin › Riders › Promotions › Home cards (country picker). Every read and write names its country (?country=CC, or the card's own country); reading needs settings.read, every change settings.publish, each change one audit row (home_card.create / edit / delete / order / image / settings) with its author.",
+    "riderConfig": "RiderAppConfig.homeCards { storySeconds, switchMs, cards } only while the zone's country has the switch on: only ON cards, sorted by order, each with its texts in all three languages (the app picks its language), colour, ink, action and, when it has a picture, imageUrl (GET /rider/home-cards/{cardId}/image?v=<imageVersion>) and alt.",
+    "image": {
+      "in": {
+        "mediaTypes": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ],
+        "maxBytes": 8388608,
+        "maxPixels": 24000000
+      },
+      "out": {
+        "mediaType": "image/webp",
+        "width": 456,
+        "height": 608,
+        "targetBytes": 122880,
+        "maxBytes": 153600,
+        "aspect": "3:4"
+      },
+      "crop": "The admin crops in a fixed 3:4 frame (the picture box of the card: about 42% of the card width by the card height, read from Rules plan/mockups/home-card-today-vs-new.png) with drag and zoom; the server also cover-crops to 3:4 so any upload fits.",
+      "strip": "The server always re-encodes to webp (never stores the original bytes), strips EXIF, GPS and all other metadata, refuses an image over 24 megapixels before decoding it (400 image_too_many_pixels), over 8 MB (400 image_too_big) or not a real jpeg, png or webp (400 image_bad_type, checked on the bytes, not the name), resizes to exactly 456 x 608 (the box at 3x) and lowers the quality until the copy is at most about 120 KB (never over 150 KB).",
+      "serve": "GET /rider/home-cards/{cardId}/image?v= (rider bearer) answers the stored webp with Cache-Control private, max-age=31536000, immutable; a new upload raises imageVersion, so the URL changes. A missing or old version is 404 not_found reason home_card_not_found.",
+      "draw": "The app draws the picture cover-cropped inside the fixed box; until it loads (and if it fails) the card shows today's Plan ahead picture; a card whose picture fails is skipped from the story.",
+      "pipeline": "The upload pipeline (server image step and the admin crop dialog) is owned by Home cards; PROMOTIONS reuses it."
+    },
+    "errors": {
+      "last_card_on": {
+        "status": 409,
+        "code": "conflict"
+      },
+      "plan_ahead_cannot_delete": {
+        "status": 409,
+        "code": "conflict"
+      },
+      "home_card_not_found": {
+        "status": 404,
+        "code": "not_found"
+      },
+      "unknown_action": {
+        "status": 400,
+        "code": "invalid_request"
+      },
+      "texts_required": {
+        "status": 400,
+        "code": "invalid_request"
+      },
+      "alt_required": {
+        "status": 400,
+        "code": "invalid_request"
+      },
+      "bad_colour": {
+        "status": 400,
+        "code": "invalid_request"
+      },
+      "image_bad_type": {
+        "status": 400,
+        "code": "invalid_request"
+      },
+      "image_too_big": {
+        "status": 400,
+        "code": "invalid_request"
+      },
+      "image_too_many_pixels": {
+        "status": 400,
+        "code": "invalid_request"
+      },
+      "image_missing": {
+        "status": 400,
+        "code": "invalid_request"
+      },
+      "note": "An image over the limit is 400 invalid_request reason image_too_big like the driver document upload (file_too_large), not an HTTP 413: the contract has no 413 code."
+    },
+    "compat": "Additive and optional: released apps never read homeCards and keep today's Plan ahead card; the driver app and DriverAppConfig are unchanged.",
+    "later": "Not in this version: promotion cards (group targeting, PROMOTIONS job), videos, moving the banners (own follow-up job)."
   }
 }

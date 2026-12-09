@@ -1,11 +1,11 @@
-# Movera API v0.18.205 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.211 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.205
+  version: 0.18.211
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.205 in this folder; this file must agree with them.
+    v0.18.211 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.205
+  version: 0.18.211
   source: contract.json
 paths:
   /auth/otp/request:
@@ -24442,6 +24442,479 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /admin/home-cards:
+    get:
+      operationId: adminListHomeCards
+      summary: The country's Home cards and its serve switch
+      description: 'v0.18.211 (contract.json#homeCards): v0.18.211 (Home cards, Lane C job 2: default cards, pictures first;
+        owner 2026-12-08 decisions lines 270-287 ''Pictures first'', size ''Approved''; Rules plan/HOMECARDS-JOB1-STEPS-S3.md
+        incl. Fable GO fixes J; Rule 0; X-Api-Version stays `0.5`; additive, optional; server migration 0164; openapi part
+        2250; follows v0.18.210): the rider Home sheet''s Plan ahead slot can show a short story of wide cards (title, text
+        and a pill button left, a picture right) the admin makes per country. Ships OFF: with the switch off the rider config
+        has no homeCards and the app shows today''s Plan ahead card exactly as now. Every country has exactly one card of
+        kind plan_ahead (created by the server; never deletable: 409 conflict reason plan_ahead_cannot_delete). It is today''s
+        card: the rider app draws today''s Plan ahead card with its own built-in texts and picture, so the plan_ahead card
+        carries no texts or picture and the admin edits only on, order and colour. Permanent fallback: when homeCards is absent,
+        empty, invalid, the app is offline or every listed card fails, the slot shows today''s Plan ahead card.'
+      tags:
+      - Admin · Home cards
+      x-actor:
+      - admin
+      x-permission: settings.read
+      x-read-only: true
+      parameters:
+      - name: country
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/CountryCode'
+        description: The country (the admin's top country selector).
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminHomeCards'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      operationId: adminCreateHomeCard
+      summary: Add a default card (last in the order)
+      description: 'v0.18.211 (contract.json#homeCards): A default card needs title (2 lines in the app), body and button
+        label in sv, en and fr, each 1 to its limit after trimming (else 400 invalid_request reason texts_required). The button
+        (and a tap on the card) does one action of this fixed list; no free link or URL anywhere (an unknown value is 400
+        invalid_request reason unknown_action). open_schedule = today''s ''Schedule a ride''; open_plan_ride = Plan your ride;
+        open_safety = the Safety screen; open_promotion_details is reserved for the PROMOTIONS job (the app ignores a card
+        with an action it does not know).'
+      tags:
+      - Admin · Home cards
+      x-actor:
+      - admin
+      x-permission: settings.publish
+      parameters:
+      - name: country
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/CountryCode'
+        description: The country (the admin's top country selector).
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HomeCardInput'
+      responses:
+        '201':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminHomeCard'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/home-cards/settings:
+    put:
+      operationId: adminPutHomeCardsSettings
+      summary: Turn serving Home cards on or off in the country
+      description: 'v0.18.211 (contract.json#homeCards): Per country (the admin''s top country selector), saved with PUT /admin/home-cards/settings?country=.
+        Off (default): the rider config of that country''s zones carries no homeCards. Ships off until the rider build is
+        on phones and the owner says on.'
+      tags:
+      - Admin · Home cards
+      x-actor:
+      - admin
+      x-permission: settings.publish
+      parameters:
+      - name: country
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/CountryCode'
+        description: The country (the admin's top country selector).
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminHomeCardsSettings'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminHomeCards'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/home-cards/order:
+    put:
+      operationId: adminPutHomeCardsOrder
+      summary: Set the order and on/off of every card of the country
+      description: 'v0.18.211 (contract.json#homeCards): At least one card stays on per country: a change (PUT card, PUT order,
+        DELETE) that would leave none on is 409 conflict reason last_card_on and changes nothing. A list that does not hold
+        every card of the country exactly once is 400 invalid_request.'
+      tags:
+      - Admin · Home cards
+      x-actor:
+      - admin
+      x-permission: settings.publish
+      parameters:
+      - name: country
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/CountryCode'
+        description: The country (the admin's top country selector).
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminHomeCardsOrder'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminHomeCards'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/home-cards/{cardId}:
+    put:
+      operationId: adminPutHomeCard
+      summary: Change a card
+      description: 'v0.18.211 (contract.json#homeCards): At least one card stays on per country: a change (PUT card, PUT order,
+        DELETE) that would leave none on is 409 conflict reason last_card_on and changes nothing. A card with a picture needs
+        alt text (the spoken label of the picture) in sv, en and fr, 1-120 characters (else 400 invalid_request reason alt_required:
+        on upload when the card has no alt yet, or on a save that removes it).'
+      tags:
+      - Admin · Home cards
+      x-actor:
+      - admin
+      x-permission: settings.publish
+      parameters:
+      - name: cardId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^hc_[0-9a-z]{8,32}$
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HomeCardInput'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminHomeCard'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    delete:
+      operationId: adminDeleteHomeCard
+      summary: Delete a default card and its picture
+      description: 'v0.18.211 (contract.json#homeCards): Every country has exactly one card of kind plan_ahead (created by
+        the server; never deletable: 409 conflict reason plan_ahead_cannot_delete). It is today''s card: the rider app draws
+        today''s Plan ahead card with its own built-in texts and picture, so the plan_ahead card carries no texts or picture
+        and the admin edits only on, order and colour. Permanent fallback: when homeCards is absent, empty, invalid, the app
+        is offline or every listed card fails, the slot shows today''s Plan ahead card. At least one card stays on per country:
+        a change (PUT card, PUT order, DELETE) that would leave none on is 409 conflict reason last_card_on and changes nothing.'
+      tags:
+      - Admin · Home cards
+      x-actor:
+      - admin
+      x-permission: settings.publish
+      parameters:
+      - name: cardId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^hc_[0-9a-z]{8,32}$
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '204':
+          description: No content
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/home-cards/{cardId}/image:
+    post:
+      operationId: adminUploadHomeCardImage
+      summary: Upload the card's picture (stored as a small webp)
+      description: 'v0.18.211 (contract.json#homeCards): The server always re-encodes to webp (never stores the original bytes),
+        strips EXIF, GPS and all other metadata, refuses an image over 24 megapixels before decoding it (400 image_too_many_pixels),
+        over 8 MB (400 image_too_big) or not a real jpeg, png or webp (400 image_bad_type, checked on the bytes, not the name),
+        resizes to exactly 456 x 608 (the box at 3x) and lowers the quality until the copy is at most about 120 KB (never
+        over 150 KB). A card with a picture needs alt text (the spoken label of the picture) in sv, en and fr, 1-120 characters
+        (else 400 invalid_request reason alt_required: on upload when the card has no alt yet, or on a save that removes it).
+        The upload pipeline (server image step and the admin crop dialog) is owned by Home cards; PROMOTIONS reuses it.'
+      tags:
+      - Admin · Home cards
+      x-actor:
+      - admin
+      x-permission: settings.publish
+      parameters:
+      - name: cardId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^hc_[0-9a-z]{8,32}$
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/HomeCardImageUpload'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminHomeCard'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    get:
+      operationId: adminGetHomeCardImage
+      summary: The stored picture of a card (admin preview)
+      description: 'v0.18.211 (contract.json#homeCards): AdminHomeCard.imageUrl; the same stored webp the rider gets.'
+      tags:
+      - Admin · Home cards
+      x-actor:
+      - admin
+      x-permission: settings.read
+      x-read-only: true
+      parameters:
+      - name: cardId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^hc_[0-9a-z]{8,32}$
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: The webp picture
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /rider/home-cards/{cardId}/image:
+    get:
+      operationId: getRiderHomeCardImage
+      summary: A Home card picture
+      description: 'v0.18.211 (contract.json#homeCards): GET /rider/home-cards/{cardId}/image?v= (rider bearer) answers the
+        stored webp with Cache-Control private, max-age=31536000, immutable; a new upload raises imageVersion, so the URL
+        changes. A missing or old version is 404 not_found reason home_card_not_found.'
+      tags:
+      - Rider · Home
+      x-actor:
+      - rider
+      x-read-only: true
+      parameters:
+      - name: cardId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^hc_[0-9a-z]{8,32}$
+      - name: v
+        in: query
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+        description: The card's imageVersion.
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: The webp picture
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -32786,6 +33259,13 @@ components:
           $ref: '#/components/schemas/SearchingSheetSettings'
         busyLabel:
           $ref: '#/components/schemas/BusyLabelSettings'
+        homeCards:
+          allOf:
+          - $ref: '#/components/schemas/RiderHomeCards'
+          description: 'v0.18.211 (contract.json#homeCards): Per country (the admin''s top country selector), saved with PUT
+            /admin/home-cards/settings?country=. Off (default): the rider config of that country''s zones carries no homeCards.
+            Ships off until the rider build is on phones and the owner says on. Additive and optional: released apps never
+            read homeCards and keep today''s Plan ahead card; the driver app and DriverAppConfig are unchanged.'
     DriverAppConfig:
       type: object
       description: Per-zone driver document built by Admin exporters. Unknown keys are ignored; missing keys fall back to
@@ -35836,7 +36316,10 @@ components:
             v0.18.93 reasons: driver_away_from_pickup (409, the driver''s no-show while the waiting clock is stopped), invalid_auto_arrive_distance
             (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the
             driver''s stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back).
-            v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.109 reason: fleet_other_country
+            v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.211 reasons (contract.json#homeCards):
+            last_card_on (409 conflict, the change would leave no card on in the country), plan_ahead_cannot_delete (409 conflict),
+            home_card_not_found (404 not_found), unknown_action, texts_required, alt_required, bad_colour, image_bad_type,
+            image_too_big, image_too_many_pixels, image_missing (400 invalid_request). v0.18.109 reason: fleet_other_country
             (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
             v0.18.174 (contract.json#priceChangeAsk): price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule
             with agreedQuoteId): 409 conflict: the fresh price is higher than the agreed one and the rider has not accepted
@@ -49811,4 +50294,405 @@ components:
             - $ref: '#/components/schemas/PickupEtaLive'
             - $ref: '#/components/schemas/PickupEtaEstimate'
           description: One entry per category of the zone.
+      additionalProperties: false
+    Localized20:
+      type: object
+      description: 'v0.18.211 (contract.json#homeCards): one text per app language, each 1-20 characters.'
+      required:
+      - sv
+      - en
+      - fr
+      properties:
+        sv:
+          type: string
+          minLength: 1
+          maxLength: 20
+        en:
+          type: string
+          minLength: 1
+          maxLength: 20
+        fr:
+          type: string
+          minLength: 1
+          maxLength: 20
+      additionalProperties: false
+    Localized40:
+      type: object
+      description: 'v0.18.211 (contract.json#homeCards): one text per app language, each 1-40 characters.'
+      required:
+      - sv
+      - en
+      - fr
+      properties:
+        sv:
+          type: string
+          minLength: 1
+          maxLength: 40
+        en:
+          type: string
+          minLength: 1
+          maxLength: 40
+        fr:
+          type: string
+          minLength: 1
+          maxLength: 40
+      additionalProperties: false
+    Localized80:
+      type: object
+      description: 'v0.18.211 (contract.json#homeCards): one text per app language, each 1-80 characters.'
+      required:
+      - sv
+      - en
+      - fr
+      properties:
+        sv:
+          type: string
+          minLength: 1
+          maxLength: 80
+        en:
+          type: string
+          minLength: 1
+          maxLength: 80
+        fr:
+          type: string
+          minLength: 1
+          maxLength: 80
+      additionalProperties: false
+    Localized120:
+      type: object
+      description: 'v0.18.211 (contract.json#homeCards): one text per app language, each 1-120 characters.'
+      required:
+      - sv
+      - en
+      - fr
+      properties:
+        sv:
+          type: string
+          minLength: 1
+          maxLength: 120
+        en:
+          type: string
+          minLength: 1
+          maxLength: 120
+        fr:
+          type: string
+          minLength: 1
+          maxLength: 120
+      additionalProperties: false
+    HomeCard:
+      type: object
+      description: 'v0.18.211 (contract.json#homeCards): one ON card as the rider app gets it. A plan_ahead card has no texts
+        or picture (today''s card). A default card needs title (2 lines in the app), body and button label in sv, en and fr,
+        each 1 to its limit after trimming (else 400 invalid_request reason texts_required).'
+      required:
+      - id
+      - kind
+      - order
+      - action
+      - colour
+      - ink
+      properties:
+        id:
+          type: string
+          pattern: ^hc_[0-9a-z]{8,32}$
+        kind:
+          type: string
+          enum:
+          - plan_ahead
+          - default
+          description: 'v0.18.211 (contract.json#homeCards): Every country has exactly one card of kind plan_ahead (created
+            by the server; never deletable: 409 conflict reason plan_ahead_cannot_delete). It is today''s card: the rider
+            app draws today''s Plan ahead card with its own built-in texts and picture, so the plan_ahead card carries no
+            texts or picture and the admin edits only on, order and colour. Permanent fallback: when homeCards is absent,
+            empty, invalid, the app is offline or every listed card fails, the slot shows today''s Plan ahead card.'
+        order:
+          type: integer
+          minimum: 0
+        title:
+          $ref: '#/components/schemas/Localized40'
+        body:
+          $ref: '#/components/schemas/Localized80'
+        button:
+          $ref: '#/components/schemas/Localized20'
+        alt:
+          $ref: '#/components/schemas/Localized120'
+        action:
+          type: string
+          enum:
+          - open_schedule
+          - open_plan_ride
+          - open_safety
+          - open_promotion_details
+          description: 'v0.18.211 (contract.json#homeCards): The button (and a tap on the card) does one action of this fixed
+            list; no free link or URL anywhere (an unknown value is 400 invalid_request reason unknown_action). open_schedule
+            = today''s ''Schedule a ride''; open_plan_ride = Plan your ride; open_safety = the Safety screen; open_promotion_details
+            is reserved for the PROMOTIONS job (the app ignores a card with an action it does not know).'
+        colour:
+          type: string
+          pattern: ^#[0-9A-F]{6}$
+          description: 'v0.18.211 (contract.json#homeCards): The card colour, #RRGGBB upper case (else 400 invalid_request
+            reason bad_colour).'
+        ink:
+          type: string
+          enum:
+          - '#000000'
+          - '#FFFFFF'
+          description: 'v0.18.211 (contract.json#homeCards): The text ink of a card is black or white, whichever has the higher
+            WCAG 2 contrast with the card colour (relative luminance, (L1 + 0.05) / (L2 + 0.05)); every #RRGGBB colour reaches
+            at least 4.5:1 with one of them. The server sends it as HomeCard.ink; the same formula as the category badge ink
+            rule.'
+        imageUrl:
+          type: string
+          description: 'v0.18.211 (contract.json#homeCards): GET /rider/home-cards/{cardId}/image?v= (rider bearer) answers
+            the stored webp with Cache-Control private, max-age=31536000, immutable; a new upload raises imageVersion, so
+            the URL changes. A missing or old version is 404 not_found reason home_card_not_found. The app draws the picture
+            cover-cropped inside the fixed box; until it loads (and if it fails) the card shows today''s Plan ahead picture;
+            a card whose picture fails is skipped from the story.'
+        imageVersion:
+          type: integer
+          minimum: 0
+          description: Raised by each picture upload; 0 = no picture.
+      additionalProperties: false
+    RiderHomeCards:
+      type: object
+      description: 'v0.18.211 (contract.json#homeCards): RiderAppConfig.homeCards { storySeconds, switchMs, cards } only while
+        the zone''s country has the switch on: only ON cards, sorted by order, each with its texts in all three languages
+        (the app picks its language), colour, ink, action and, when it has a picture, imageUrl (GET /rider/home-cards/{cardId}/image?v=<imageVersion>)
+        and alt. All ON cards in order form the story: bars above the card, 4 s per card, 0.9 s ease-in-out switch, a very
+        slow picture zoom. 1 card on = like today: no bars, no timer. The story runs only while the slot is visible (not below
+        the sheet stop, another tab, a page on top or the app in the background); no auto-advance with reduce motion or a
+        screen reader; touch pauses; a horizontal swipe changes only the card. When booking later is off in the rider''s zone
+        (RiderAppConfig.booking.reservationsOn false) the server leaves the plan_ahead card out of homeCards.cards; with no
+        other card on it leaves homeCards out, and the slot shows exactly what today''s app shows with booking later off.'
+      required:
+      - storySeconds
+      - switchMs
+      - cards
+      properties:
+        storySeconds:
+          type: integer
+          minimum: 1
+          maximum: 30
+          description: Seconds per card in the story.
+          default: 4
+        switchMs:
+          type: integer
+          minimum: 0
+          maximum: 5000
+          description: Milliseconds of the switch between cards.
+          default: 900
+        cards:
+          type: array
+          items:
+            $ref: '#/components/schemas/HomeCard'
+          minItems: 1
+          description: Only ON cards, sorted by order.
+      additionalProperties: false
+    HomeCardInput:
+      type: object
+      description: 'v0.18.211 (contract.json#homeCards): POST creates a default card (texts required); PUT replaces a card''s
+        fields (a plan_ahead card takes only on, action and colour). A default card needs title (2 lines in the app), body
+        and button label in sv, en and fr, each 1 to its limit after trimming (else 400 invalid_request reason texts_required).
+        A card with a picture needs alt text (the spoken label of the picture) in sv, en and fr, 1-120 characters (else 400
+        invalid_request reason alt_required: on upload when the card has no alt yet, or on a save that removes it).'
+      required:
+      - 'on'
+      - action
+      - colour
+      properties:
+        'on':
+          type: boolean
+          description: 'true: the card is in the story. At least one card stays on per country: a change (PUT card, PUT order,
+            DELETE) that would leave none on is 409 conflict reason last_card_on and changes nothing.'
+        title:
+          $ref: '#/components/schemas/Localized40'
+        body:
+          $ref: '#/components/schemas/Localized80'
+        button:
+          $ref: '#/components/schemas/Localized20'
+        alt:
+          $ref: '#/components/schemas/Localized120'
+        action:
+          type: string
+          enum:
+          - open_schedule
+          - open_plan_ride
+          - open_safety
+          - open_promotion_details
+          description: 'v0.18.211 (contract.json#homeCards): The button (and a tap on the card) does one action of this fixed
+            list; no free link or URL anywhere (an unknown value is 400 invalid_request reason unknown_action). open_schedule
+            = today''s ''Schedule a ride''; open_plan_ride = Plan your ride; open_safety = the Safety screen; open_promotion_details
+            is reserved for the PROMOTIONS job (the app ignores a card with an action it does not know).'
+        colour:
+          type: string
+          pattern: ^#[0-9A-F]{6}$
+          description: 'v0.18.211 (contract.json#homeCards): The card colour, #RRGGBB upper case (else 400 invalid_request
+            reason bad_colour).'
+      additionalProperties: false
+    AdminHomeCard:
+      type: object
+      description: 'v0.18.211 (contract.json#homeCards): Admin › Riders › Promotions › Home cards (country picker). Every
+        read and write names its country (?country=CC, or the card''s own country); reading needs settings.read, every change
+        settings.publish, each change one audit row (home_card.create / edit / delete / order / image / settings) with its
+        author.'
+      required:
+      - id
+      - country
+      - kind
+      - 'on'
+      - order
+      - action
+      - colour
+      - ink
+      - imageVersion
+      - updatedAt
+      properties:
+        id:
+          type: string
+          pattern: ^hc_[0-9a-z]{8,32}$
+        country:
+          $ref: '#/components/schemas/CountryCode'
+        kind:
+          type: string
+          enum:
+          - plan_ahead
+          - default
+          description: 'v0.18.211 (contract.json#homeCards): Every country has exactly one card of kind plan_ahead (created
+            by the server; never deletable: 409 conflict reason plan_ahead_cannot_delete). It is today''s card: the rider
+            app draws today''s Plan ahead card with its own built-in texts and picture, so the plan_ahead card carries no
+            texts or picture and the admin edits only on, order and colour. Permanent fallback: when homeCards is absent,
+            empty, invalid, the app is offline or every listed card fails, the slot shows today''s Plan ahead card.'
+        'on':
+          type: boolean
+        order:
+          type: integer
+          minimum: 0
+        title:
+          $ref: '#/components/schemas/Localized40'
+        body:
+          $ref: '#/components/schemas/Localized80'
+        button:
+          $ref: '#/components/schemas/Localized20'
+        alt:
+          $ref: '#/components/schemas/Localized120'
+        action:
+          type: string
+          enum:
+          - open_schedule
+          - open_plan_ride
+          - open_safety
+          - open_promotion_details
+          description: 'v0.18.211 (contract.json#homeCards): The button (and a tap on the card) does one action of this fixed
+            list; no free link or URL anywhere (an unknown value is 400 invalid_request reason unknown_action). open_schedule
+            = today''s ''Schedule a ride''; open_plan_ride = Plan your ride; open_safety = the Safety screen; open_promotion_details
+            is reserved for the PROMOTIONS job (the app ignores a card with an action it does not know).'
+        colour:
+          type: string
+          pattern: ^#[0-9A-F]{6}$
+          description: 'v0.18.211 (contract.json#homeCards): The card colour, #RRGGBB upper case (else 400 invalid_request
+            reason bad_colour).'
+        ink:
+          type: string
+          enum:
+          - '#000000'
+          - '#FFFFFF'
+        imageUrl:
+          type: string
+          description: The admin preview of the stored picture (same webp the rider gets).
+        imageVersion:
+          type: integer
+          minimum: 0
+          description: Raised by each picture upload; 0 = no picture.
+        imageBytes:
+          type: integer
+          minimum: 0
+          description: Size of the stored webp copy.
+        updatedAt:
+          $ref: '#/components/schemas/Timestamp'
+        updatedBy:
+          type: string
+      additionalProperties: false
+    AdminHomeCards:
+      type: object
+      description: 'v0.18.211 (contract.json#homeCards): Admin › Riders › Promotions › Home cards (country picker). Every
+        read and write names its country (?country=CC, or the card''s own country); reading needs settings.read, every change
+        settings.publish, each change one audit row (home_card.create / edit / delete / order / image / settings) with its
+        author.'
+      required:
+      - country
+      - serve
+      - storySeconds
+      - switchMs
+      - cards
+      properties:
+        country:
+          $ref: '#/components/schemas/CountryCode'
+        serve:
+          type: boolean
+          description: 'v0.18.211 (contract.json#homeCards): Per country (the admin''s top country selector), saved with PUT
+            /admin/home-cards/settings?country=. Off (default): the rider config of that country''s zones carries no homeCards.
+            Ships off until the rider build is on phones and the owner says on.'
+          default: false
+        storySeconds:
+          type: integer
+          minimum: 1
+        switchMs:
+          type: integer
+          minimum: 0
+        cards:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminHomeCard'
+          description: Every card of the country (on and off), sorted by order; the plan_ahead card always present.
+      additionalProperties: false
+    AdminHomeCardsSettings:
+      type: object
+      required:
+      - serve
+      properties:
+        serve:
+          type: boolean
+          description: 'v0.18.211 (contract.json#homeCards): Per country (the admin''s top country selector), saved with PUT
+            /admin/home-cards/settings?country=. Off (default): the rider config of that country''s zones carries no homeCards.
+            Ships off until the rider build is on phones and the owner says on.'
+      additionalProperties: false
+    AdminHomeCardsOrder:
+      type: object
+      required:
+      - cards
+      properties:
+        cards:
+          type: array
+          items:
+            type: object
+            required:
+            - id
+            - 'on'
+            properties:
+              id:
+                type: string
+                pattern: ^hc_[0-9a-z]{8,32}$
+              'on':
+                type: boolean
+            additionalProperties: false
+          minItems: 1
+          description: 'Every card of the country exactly once, in the new order, each with its on value. At least one card
+            stays on per country: a change (PUT card, PUT order, DELETE) that would leave none on is 409 conflict reason last_card_on
+            and changes nothing.'
+      additionalProperties: false
+    HomeCardImageUpload:
+      type: object
+      description: 'v0.18.211 (contract.json#homeCards): The server always re-encodes to webp (never stores the original bytes),
+        strips EXIF, GPS and all other metadata, refuses an image over 24 megapixels before decoding it (400 image_too_many_pixels),
+        over 8 MB (400 image_too_big) or not a real jpeg, png or webp (400 image_bad_type, checked on the bytes, not the name),
+        resizes to exactly 456 x 608 (the box at 3x) and lowers the quality until the copy is at most about 120 KB (never
+        over 150 KB). The admin crops in a fixed 3:4 frame (the picture box of the card: about 42% of the card width by the
+        card height, read from Rules plan/mockups/home-card-today-vs-new.png) with drag and zoom; the server also cover-crops
+        to 3:4 so any upload fits.'
+      required:
+      - file
+      properties:
+        file:
+          type: string
+          contentMediaType: application/octet-stream
       additionalProperties: false
