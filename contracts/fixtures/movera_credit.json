@@ -1,0 +1,84 @@
+{
+  "note": "v0.18.209 (contract.json#moveraCredit): reference cases for the pay-in-car Movera credit. Amounts in minor units of SEK. total = the full fare (a discount line paidBy movera is a memo line outside the total). expect = { cashDue, moveraCredit, driverEarnings }. scripts/verify_v0_18_209.py and the server test test/money/movera_credit.test.ts read this file.",
+  "trips": [
+    {
+      "name": "switch_off_full_fare",
+      "switchOn": false,
+      "paymentMethod": "cash",
+      "total": 15000,
+      "wallet": 0,
+      "driverEarnings": 12000,
+      "fareLines": [
+        { "code": "base", "amount": { "amountMinor": 15000, "currency": "SEK" } },
+        { "code": "discount", "amount": { "amountMinor": -1500, "currency": "SEK" }, "paidBy": "movera" }
+      ],
+      "expect": { "cashDue": 15000, "moveraCredit": 0, "driverEarnings": 12000 }
+    },
+    {
+      "name": "discount_15_of_150",
+      "switchOn": true,
+      "paymentMethod": "cash",
+      "total": 15000,
+      "wallet": 0,
+      "driverEarnings": 12000,
+      "fareLines": [
+        { "code": "base", "amount": { "amountMinor": 15000, "currency": "SEK" } },
+        { "code": "discount", "amount": { "amountMinor": -1500, "currency": "SEK" }, "paidBy": "movera" }
+      ],
+      "expect": { "cashDue": 13500, "moveraCredit": 1500, "driverEarnings": 12000 }
+    },
+    {
+      "name": "discount_with_wallet_part",
+      "switchOn": true,
+      "paymentMethod": "cash",
+      "total": 15000,
+      "wallet": 2500,
+      "driverEarnings": 12000,
+      "fareLines": [
+        { "code": "base", "amount": { "amountMinor": 15000, "currency": "SEK" } },
+        { "code": "discount", "amount": { "amountMinor": -1500, "currency": "SEK" }, "paidBy": "movera" }
+      ],
+      "expect": { "cashDue": 11000, "moveraCredit": 1500, "driverEarnings": 12000 }
+    },
+    {
+      "name": "credit_capped_at_cash",
+      "switchOn": true,
+      "paymentMethod": "cash",
+      "total": 15000,
+      "wallet": 14000,
+      "driverEarnings": 12000,
+      "fareLines": [
+        { "code": "base", "amount": { "amountMinor": 15000, "currency": "SEK" } },
+        { "code": "discount", "amount": { "amountMinor": -1500, "currency": "SEK" }, "paidBy": "movera" }
+      ],
+      "expect": { "cashDue": 0, "moveraCredit": 1000, "driverEarnings": 12000 }
+    },
+    {
+      "name": "card_never_credit",
+      "switchOn": true,
+      "paymentMethod": "card",
+      "total": 15000,
+      "wallet": 0,
+      "driverEarnings": 12000,
+      "fareLines": [
+        { "code": "base", "amount": { "amountMinor": 15000, "currency": "SEK" } },
+        { "code": "discount", "amount": { "amountMinor": -1500, "currency": "SEK" }, "paidBy": "movera" }
+      ],
+      "expect": { "cashDue": 0, "moveraCredit": 0, "driverEarnings": 12000 }
+    },
+    {
+      "name": "rider_paid_discount_unchanged",
+      "switchOn": true,
+      "paymentMethod": "cash",
+      "total": 13500,
+      "wallet": 0,
+      "driverEarnings": 10800,
+      "fareLines": [
+        { "code": "base", "amount": { "amountMinor": 15000, "currency": "SEK" } },
+        { "code": "discount", "amount": { "amountMinor": -1500, "currency": "SEK" } }
+      ],
+      "expect": { "cashDue": 13500, "moveraCredit": 0, "driverEarnings": 10800 }
+    }
+  ],
+  "rounding": { "discountMajor": "33.335", "creditMinor": 3334 }
+}

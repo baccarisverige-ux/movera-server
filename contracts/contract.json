@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.205",
+  "version": "0.18.209",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -138,7 +138,7 @@
       "pickup_fee": "the rider's fixed pickup fee (§3.2); Movera keeps it",
       "rounding": "total (rounded once to priceStep) − the sum of the other rounded lines; may be negative",
       "outstanding_fee": "an unpaid cash cancel / no-show fee from an earlier trip (FareLine.sourceTripId), added after the price step rounding; owed to Movera, never in driverEarnings (§3.7)",
-      "discount": "unchanged from v0.5.0; promotions are off in the test week",
+      "discount": "unchanged from v0.5.0; promotions are off in the test week v0.18.209 (contract.json#moveraCredit.source): a discount line with paidBy movera is a memo line outside the total: the rider pays total − |discount| in the car and Movera credits the driver |discount| (only with CountryRules.moveraCredit.enabled).",
       "cancel_fee": "unchanged from v0.5.0"
     }
   },
@@ -4381,6 +4381,9 @@
     },
     "guestBooking": {
       "on": true
+    },
+    "moveraCredit": {
+      "enabled": false
     }
   },
   "realtime": {
@@ -5384,7 +5387,8 @@
       "tips",
       "cash_collected",
       "fees",
-      "paid_to_movera"
+      "paid_to_movera",
+      "movera_credit"
     ],
     "sources": [
       "weekly",
@@ -5487,10 +5491,11 @@
       "fees": "Cancel and no-show fees charged that day (also inside gross). v0.18.82: counted once, on the day the fee was charged; the same fee paid later with another trip (its outstanding_fee line) is not counted again.",
       "tips": "Tips given on the day's trips, a line of their own, not in gross.",
       "refunds": "Refunds of the day's trips, counted on the TRIP's day: a later refund changes that older day (its summary is re-summed).",
-      "moveraEarnings": "v0.18.82 (owner 107, contract.json#moneyBase.kpiMoney): commission (moneyBase.commission) + Movera's share of fees − Movera's pay changes (earnings entries kind adjustment: driver-pay changes and an admin's driverPay delta, which Movera pays and which are not in commission; a refund taken from the driver is a negative change, so it nets out against that refund) − refunds of the day's trips. Can be negative. Before v0.18.82: What Movera keeps: commission (trips.commission, already net of pickup pay and driver bonuses: commission = fare - debtCollected - driverEarnings - pickupPay - driverBonus) + Movera's share of fees - refunds of the day's trips. Can be negative. v0.18.13 (audit 2026-11-02 H2): pickup pay and bonuses are no longer taken off a second time, and refunds are taken off (server migration 0047 rewrites the stored days). v0.18.87 (BQ-M19, owner 107 'Yes, count + fix old days (Rec.)' + the approved B2.4 plan, which names the lost-driver bonus; owner 2026-11-13 'Movera commission is how much movera keep'): Movera's pay changes also include the lost-driver payment (payLostDriver: the driverBonus of an admin cancel or reassign) and an admin driver bonus added after the trip's paid end, as well as the adjustment entries; each is taken off once. A bonus that was on the trip at its paid end is inside commission and is not taken off again (moneyBase.bonusOutsideCommission).",
+      "moveraEarnings": "v0.18.82 (owner 107, contract.json#moneyBase.kpiMoney): commission (moneyBase.commission) + Movera's share of fees − Movera's pay changes (earnings entries kind adjustment: driver-pay changes and an admin's driverPay delta, which Movera pays and which are not in commission; a refund taken from the driver is a negative change, so it nets out against that refund) − refunds of the day's trips. Can be negative. Before v0.18.82: What Movera keeps: commission (trips.commission, already net of pickup pay and driver bonuses: commission = fare - debtCollected - driverEarnings - pickupPay - driverBonus) + Movera's share of fees - refunds of the day's trips. Can be negative. v0.18.13 (audit 2026-11-02 H2): pickup pay and bonuses are no longer taken off a second time, and refunds are taken off (server migration 0047 rewrites the stored days). v0.18.87 (BQ-M19, owner 107 'Yes, count + fix old days (Rec.)' + the approved B2.4 plan, which names the lost-driver bonus; owner 2026-11-13 'Movera commission is how much movera keep'): Movera's pay changes also include the lost-driver payment (payLostDriver: the driverBonus of an admin cancel or reassign) and an admin driver bonus added after the trip's paid end, as well as the adjustment entries; each is taken off once. A bonus that was on the trip at its paid end is inside commission and is not taken off again (moneyBase.bonusOutsideCommission). v0.18.209 (contract.json#moveraCredit.kpi): − the movera_credit entries of the day's trips (Movera pays the discount).",
       "netRevenue": "v0.18.13: equals moveraEarnings (refunds are already taken off); the admin no longer subtracts refunds again.",
       "fleets": "Fleet views get only the driver earnings; there is no owners' share.",
-      "missing": "A value the server does not send reads \"Not connected yet\" (sv \"Inte kopplad än\"), never 0."
+      "missing": "A value the server does not send reads \"Not connected yet\" (sv \"Inte kopplad än\"), never 0.",
+      "promotionCost": "v0.18.209 (contract.json#moveraCredit.kpi; optional, absent from an older server): Σ movera_credit entries of the day's trips, reversals included: \"Promotion cost (Movera pays)\". Already taken off moveraEarnings; not taken off again."
     }
   },
   "driverIncomeYear": {
@@ -5508,7 +5513,7 @@
       "feeShare": "Σ fee_share entries: the driver's share of cancel and no-show fees.",
       "moveraCommission": "Σ commission of the trip entries: what Movera kept at each trip's paid end (moneyBase.commission, the one formula fare − debtCollected − driverEarnings − pickupPay − driverBonus).",
       "moveraFees": "Movera's share of the cancel and no-show fees the payee got a fee_share of (the fee trip's commission, as Payout.summary moveraGets reads it).",
-      "netEarnings": "What the payee earned: Σ the entries of the kinds trip, pickup_pay, fee_share, tip, adjustment and bonus. netEarnings = GET /driver/earnings net for the same period (the same entries, by the same entry time). This is the DAC7 consideration.",
+      "netEarnings": "What the payee earned: Σ the entries of the kinds trip, pickup_pay, fee_share, tip, adjustment and bonus. netEarnings = GET /driver/earnings net for the same period (the same entries, by the same entry time). This is the DAC7 consideration. v0.18.209 (contract.json#moveraCredit.dac7): also the movera_credit entries (credited by Movera).",
       "cashCollectedByDriver": "Σ cash of the trip and tip entries: money the driver took in the car (pay in the car). Part of netEarnings already in his hand.",
       "paidOutByMovera": "Σ max(0, payouts.amount_minor) of the payee's drivers' payouts marked paid, counted on the zone-local day of payouts.paid_at (the payout's zone, else the driver's first zone, else his country); never below 0 (a payout where the driver owed Movera pays nothing out). Not derived from the entries. A pending payout never counts."
     },
@@ -13802,5 +13807,56 @@
     "adminChatsRatings": "Admin chat list (GET /admin/chats): riderFirstName stays the account holder; AdminChatRow.guestRide true marks a guest ride (the name is not in the list). Admin ratings (GET /admin/ratings): the rating stays with the account holder; AdminRating.guestName is the guest when the rated trip was a guest ride.",
     "rider": "Rider app: a Guest pill on Plan your ride while features.guestBooking is true; the name field validates with nameRules before sending; trip cards, history and receipt show it.",
     "server": "Server: validate and normalise (nameRules), store on the trip, return it in every read listed, keep it through every change, clear it with the account."
+  },
+  "moveraCredit": {
+    "since": "0.18.209",
+    "note": "v0.18.209 (Lane B job 1, pay-in-car Movera credit ledger; owner 2026-12-08 \"Movera pays (Recommended)\" (Rules decisions/session-2026-12-08-answers.md:219), Fable plan round 2 condition 4 and round 3 fixes (Rules plan/LANE-B-JOB1-STEPS-S2.md); Rule 0; X-Api-Version stays `0.5`; additive, optional; server migration 0162; openapi part 2230; ships OFF in every country). This job builds only the money base: there is no discount source yet (promotions, badge discounts and vouchers come in later jobs); it is tested with an injected discount line.",
+    "rule": "A rider discount paid by Movera on a pay-in-car trip: the driver earns as if the rider paid the full price (driverEarnings, commission and the trip entry's gross are computed on the full fare); the rider pays fare − discount in the car; Movera credits the driver the discount as one earnings entry of kind movera_credit (+discount). The credit lowers what the driver owes Movera; if it is more than he owes, Movera owes him the rest, paid out by the existing payout (no new payout path).",
+    "source": "The only source is a FareLine with code discount and paidBy movera (FareLine.paidBy; absent = rider, today's meaning). Such a line is a memo line: it is NOT part of the total (total stays the full price the driver earns on); its amount is negative (−discount). A discount line paidBy rider (or without paidBy) keeps today's meaning. paidBy is allowed on the discount line only.",
+    "switch": {
+      "key": "money.moveraCredit.enabled",
+      "where": "CountryRules.moveraCredit.enabled of the country standard (country_rules ?country=); a zone's own value is ignored.",
+      "default": false,
+      "gates": "The switch turns ON/OFF only the Movera credit. Pay in the car never depends on it. OFF: a trip never gets a credit entry, the rider pays and the driver collects the full fare (today's behaviour exactly), and a discount line paidBy movera is ignored for money.",
+      "accountant": "Stays OFF in a country until the owner's accountant answers there (what goes in the taximeter, VAT on a Movera-paid discount; Rules plan/REMINDERS.md)."
+    },
+    "fixedAtStart": "The credit (= the discount of the trip's fare version, in minor units of the trip's currency) is fixed and stored on the trip when the trip starts (trips.movera_credit_minor), with the switch as it is then; a later promotion change or switch change does not move it. A route change makes a new fare version and a new amount, which is shown in the driver app (CompletePreview) before the trip can be completed. At the paid end the credit is min(stored credit, fare − wallet part): the cash to collect is never below 0.",
+    "cashDue": "Pay-in-car only: cashDue = total − moveraCredit − wallet part (CompletePreview.cashDue, trips.cash_collected_minor, Receipt.cashPaid). cashDue + moveraCredit + wallet part = total exactly. A card / Apple Pay / wallet trip never gets a credit (Rule D: only pay in the car is shown).",
+    "rounding": "The discount is computed in minor units, rounded half-up once (33.335 kr → 3334 öre); collect = fare − credit exactly.",
+    "write": "The movera_credit entry is written in the SAME database transaction as the trip's paid end (complete, the rider's early end, the driver's end on board, admin complete); at most one positive credit per trip (unique per trip; a retried completion writes nothing more); a rolled-back completion leaves none.",
+    "reversal": "Reversal = one opposite entry (kind movera_credit, −credit) only; an entry is never edited or deleted. Causes: refund, dispute, fraud (an admin's full refund of the trip). At most one reversal per trip. If the credit was already paid out, the next payout is reduced by it; the driver's balance may go below 0 (shown in the admin and the driver wallet, as any negative payout).",
+    "cancel": "A cancelled trip (no paid end) never gets a credit.",
+    "earningsKinds": [
+      "trip",
+      "pickup_pay",
+      "fee_share",
+      "adjustment",
+      "tip",
+      "bonus",
+      "paid_to_movera",
+      "movera_credit"
+    ],
+    "payoutLine": "payouts.lines gains movera_credit: Σ movera_credit entries of the payout (signed; a reversal is negative). The payout amount = … + movera_credit. A week with only credits gives a positive payout.",
+    "texts": {
+      "line": {
+        "sv": "Kredit från Movera (rabatt)",
+        "en": "Credit from Movera (discount)",
+        "fr": "Crédit de Movera (remise)"
+      },
+      "promotionCost": {
+        "sv": "Kampanjkostnad (Movera betalar)",
+        "en": "Promotion cost (Movera pays)",
+        "fr": "Coût des promotions (Movera paie)"
+      },
+      "driverCollect": {
+        "sv": "Ta betalt {cash}. Movera krediterar dig {credit}.",
+        "en": "Collect {cash}. Movera credits you {credit}.",
+        "fr": "Encaissez {cash}. Movera vous crédite {credit}."
+      }
+    },
+    "earnings": "GET /driver/earnings: EarningsPeriod.moveraCredit (optional Money) = Σ movera_credit entries of the period; net includes it.",
+    "dac7": "driverIncomeYear.money.netEarnings adds the kind movera_credit (driver income credited by Movera); DriverIncomeTotals.moveraCredit (optional) = Σ movera_credit entries.",
+    "kpi": "KpiDay.moveraEarnings − Σ movera_credit entries of the day's trips (Movera pays the discount); KpiDay.promotionCost (optional Money) = Σ movera_credit entries of the day's trips (\"Promotion cost (Movera pays)\").",
+    "views": "CompletePreview.moveraCredit and TripProjection.moveraCredit (driver, rider and admin views of a trip with a credit; absent = none) are the same number to the minor unit as the movera_credit entry and the Receipt discount line; with a reversal TripProjection.moveraCreditReversed is true."
   }
 }
