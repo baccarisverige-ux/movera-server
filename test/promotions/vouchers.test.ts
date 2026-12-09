@@ -2,7 +2,7 @@ import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { insertRider } from "../support/seed.js";
-import { createVoucher, redeemVoucher, type VoucherInput } from "../../src/promotions/vouchers.js";
+import { createVoucher, listVouchers, redeemVoucher, type VoucherInput } from "../../src/promotions/vouchers.js";
 import { NOW } from "./fixtures/world.js";
 
 /**
@@ -81,5 +81,29 @@ describe("vouchers (wallet credit)", () => {
       await expect(redeem(rider, code)).rejects.toMatchObject({ code: "invalid_request", options: { reason: "voucher_invalid" } });
     }
     expect((await wallet(rider)).balance).toBe(5000);
+  });
+});
+
+describe("GET /admin/vouchers (list)", () => {
+  it("admin_voucher_list_filters_and_paging: country, status (ended by time too), newest first, cursor pages", async () => {
+    const at = (m: number) => new Date(NOW.getTime() + m * 1000);
+    const mk = (code: string, o: Partial<VoucherInput>, m: number) => database.db.transaction().execute((trx) => createVoucher(trx, MARKETING, input(code, o), at(m)));
+    await mk("LIST-FR-1", { country: "FR", currency: "EUR", timeZone: "Europe/Paris" }, 1);
+    const p = await mk("LIST-FR-2", { country: "FR", currency: "EUR", timeZone: "Europe/Paris" }, 2);
+    await mk("LIST-FR-3", { country: "FR", currency: "EUR", timeZone: "Europe/Paris", startsLocal: "2026-11-01T00:00", endsLocal: "2026-12-01T00:00" }, 3);
+    await mk("LIST-FR-4", { country: "FR", currency: "EUR", timeZone: "Europe/Paris" }, 4);
+    await sql`UPDATE vouchers SET status = 'paused' WHERE voucher_id = ${p.voucher_id}`.execute(database.db);
+    const all = await listVouchers(database.db, { country: "FR", limit: 2 }, NOW);
+    expect(all.items.map((v) => v.code)).toEqual(["LIST-FR-4", "LIST-FR-3"]);
+    expect(all.nextCursor).toEqual(expect.any(String));
+    const next = await listVouchers(database.db, { country: "FR", limit: 2, cursor: all.nextCursor! }, NOW);
+    expect(next.items.map((v) => v.code)).toEqual(["LIST-FR-2", "LIST-FR-1"]);
+    expect(next.nextCursor).toBeNull();
+    expect((await listVouchers(database.db, { country: "FR", status: "ended" }, NOW)).items.map((v) => v.code)).toEqual(["LIST-FR-3"]);
+    expect((await listVouchers(database.db, { country: "FR", status: "paused" }, NOW)).items.map((v) => v.code)).toEqual(["LIST-FR-2"]);
+    expect((await listVouchers(database.db, { country: "FR", status: "running" }, NOW)).items.map((v) => v.code)).toEqual(["LIST-FR-4", "LIST-FR-1"]);
+    const one = (await listVouchers(database.db, { country: "FR", status: "paused" }, NOW)).items[0]!;
+    expect(one).toMatchObject({ voucherId: p.voucher_id, status: "paused", country: "FR", currency: "EUR", amountMinor: 5000, maxUsesTotal: 100, budgetMinor: 500000, uses: 0, paid: { amountMinor: 0, currency: "EUR" } });
+    await expect(listVouchers(database.db, { cursor: "garbage" }, NOW)).rejects.toMatchObject({ options: { reason: "invalid_cursor" } });
   });
 });
