@@ -27,7 +27,7 @@ export interface DriverPhoneDataTable {
   preferences_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   emergency_contacts: ColumnType<unknown, string | undefined, string>;
   contacts_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
-  /** v0.18.206 migration 0161 (categoryRulesAny.moreRules.featureNotes.pets_opt_in): NULL = false. */
+  /** v0.18.206 migration 0168 (categoryRulesAny.moreRules.featureNotes.pets_opt_in): NULL = false. */
   pets_opt_in: ColumnType<boolean | null, boolean | null | undefined, boolean | null>;
 }
 

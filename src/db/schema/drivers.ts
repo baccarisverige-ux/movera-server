@@ -106,7 +106,7 @@ export interface VehiclesTable {
   /** v0.18.178 (contract.json#carCatalogue): the catalogue rows picked; NULL = typed by hand (Annat). No foreign key. */
   make_id: ColumnType<string | null, string | null | undefined, string | null>;
   model_id: ColumnType<string | null, string | null | undefined, string | null>;
-  /** v0.18.206 migration 0161 (categoryRulesAny.moreRules.vehicle): NULL = not given. */
+  /** v0.18.206 migration 0168 (categoryRulesAny.moreRules.vehicle): NULL = not given. */
   doors: ColumnType<number | null, number | null | undefined, number | null>;
   body_type: ColumnType<string | null, string | null | undefined, string | null>;
   features: ColumnType<string[] | null, string[] | null | undefined, string[] | null>;
