@@ -20,7 +20,7 @@ Server PR 2: the nearby cars use it, with the security rules and the Google fall
 ```jsonc
 {
   "items": [
-    { "key": "pJ3xk0aQ1Zb_", "lat": 59.33312, "lng": 18.06721, "heading": 92, "trail": "_p~iF~ps|U_ulLnnqC" }
+    { "key": "<12 characters>", "lat": 59.33312, "lng": 18.06721, "heading": 92, "trail": "_p~iF~ps|U_ulLnnqC" }
   ],
   "refreshSeconds": 5,
   "radiusMeters": 3000,
