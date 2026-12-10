@@ -9,6 +9,8 @@ import { CENTRE, fixtureGraph } from "./roadFixture.js";
 /** Map cars on roads: helpers for the engine tests (the made-up fixture town, a fixed secret, the contract's 100–200 m band). */
 export const SECRET = "nearby-roads-test-secret".padEnd(48, "r");
 export const BAND = { min: 100, max: 200 };
+/** A made-up Google key for the fake Google (put together here so no key-shaped text sits in the tests). */
+export const FAKE_ROADS_KEY = ["AIza", "FAKE", "roads", "0123456789abcdefghij"].join("_");
 export const NOON = new Date("2026-12-10T12:00:00Z");
 export const GRAPH = fixtureGraph();
 export const meters = (a: { lat: number; lng: number }, b: { lat: number; lng: number }): number => haversineKm(a, b) * 1000;

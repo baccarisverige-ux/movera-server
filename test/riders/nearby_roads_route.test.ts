@@ -12,7 +12,7 @@ import { MAP_CARS_DEFAULTS } from "../../src/riders/nearbyRoads/settings.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { setMapCars } from "../support/mapCars.js";
-import { fakeGoogle, GRAPH, meters } from "../support/nearbyRoads.js";
+import { FAKE_ROADS_KEY, fakeGoogle, GRAPH, meters } from "../support/nearbyRoads.js";
 import { fixtureRoadsDir, town } from "../support/roadFixture.js";
 import { call, NORRMALM, signIn, testWorld } from "../support/world.js";
 
@@ -134,7 +134,7 @@ describe("cars on roads, end to end", () => {
 
   it("a hanging Google never slows the answer", async () => {
     const hanging = fakeGoogle({ hang: true });
-    const google = new GoogleRoadsFallback({ apiKey: "AIzaTESTKEY_roads_0123456789abcdefghij", fetcher: hanging.fetcher, timeoutMs: 400 });
+    const google = new GoogleRoadsFallback({ apiKey: FAKE_ROADS_KEY, fetcher: hanging.fetcher, timeoutMs: 400 });
     const second = await freshDatabase();
     const slow = await testWorld(second.db, second.url, clock, { nearbyRoads: new NearbyRoads(undefined, google) });
     try {

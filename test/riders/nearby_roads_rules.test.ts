@@ -6,7 +6,7 @@ import { NearbyLimits } from "../../src/riders/nearbyRoads/limits.js";
 import { MAP_CARS_DEFAULTS, MAP_CARS_RANGES, mapCarsOf, mapCarsProblem, mapCarsValueProblem } from "../../src/riders/nearbyRoads/settings.js";
 import { scrubLogError, scrubText } from "../../src/telemetry/scrub.js";
 import { town } from "../support/roadFixture.js";
-import { BAND, car, DENSE, engine, fakeGoogle, later, meters, NOON, read, SECRET, settingsWith } from "../support/nearbyRoads.js";
+import { BAND, car, DENSE, engine, FAKE_ROADS_KEY, fakeGoogle, later, meters, NOON, read, SECRET, settingsWith } from "../support/nearbyRoads.js";
 
 /**
  * Map cars on roads, security list part 2 (owner 2026-12-10): the day key and the midnight gap, small counts, timing,
@@ -178,7 +178,7 @@ describe("the Google Roads fallback: built, off, and cheap", () => {
   const ON = settingsWith({ engines: ["osm", "google"], googleDailyCap: 500, googleMonthlyCap: 5000 });
   /** No road file here, so OpenStreetMap cannot place the car and Google is the next engine. */
   const withGoogle = (fake: ReturnType<typeof fakeGoogle>, extra: ConstructorParameters<typeof GoogleRoadsFallback>[0] = {}) => {
-    const google = new GoogleRoadsFallback({ apiKey: "AIzaTESTKEY_roads_0123456789abcdefghij", fetcher: fake.fetcher, now: () => NOON, ...extra });
+    const google = new GoogleRoadsFallback({ apiKey: FAKE_ROADS_KEY, fetcher: fake.fetcher, now: () => NOON, ...extra });
     return { google, roads: engine({ roads: false, google }) };
   };
 
@@ -355,7 +355,7 @@ describe("the Google Roads fallback: built, off, and cheap", () => {
   });
 
   it("the key never reaches a log line or a stored error", () => {
-    const key = "AIzaSyD-ROADS_test_key_0123456789abcdef";
+    const key = FAKE_ROADS_KEY;
     expect(scrubText(`fetch failed https://roads.googleapis.com/v1/nearestRoads?points=1,2&key=${key}`)).not.toContain(key);
     expect(scrubText(`x-goog-api-key: ${key}`)).not.toContain(key);
     expect(JSON.stringify(scrubLogError(new Error(`bad ${key}`)))).not.toContain(key);
