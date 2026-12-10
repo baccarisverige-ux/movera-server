@@ -1,6 +1,43 @@
 {
-  "note": "Map cars on roads: the road files the server may load from ROADS_DIR, each with its sha256 (src/maps/roads/load.ts). Written by `npm run roads:build -- --write-manifest`. A file that is not listed here, or whose bytes differ, is never used.",
+  "note": "Map cars on roads: the road files the server may load from ROADS_DIR, each with its sha256 (src/maps/roads/load.ts). Written by `npm run roads:build -- --write-manifest`; the files of 2026-12-10 were built by the 'Road files' workflow (run 48671327356) and are in this directory. A file that is not listed here, or whose bytes differ, is never used.",
   "version": 1,
   "attribution": "© OpenStreetMap contributors",
-  "files": []
+  "files": [
+    {
+      "file": "fr-paris.bin",
+      "sha256": "be55b050859342ada3e6ac4b2410db54556c9cd05abe7eec103508cc328cc638",
+      "bytes": 12333684,
+      "country": "FR",
+      "zones": [
+        "FR-PC"
+      ],
+      "sourceDate": "2026-12-09",
+      "nodes": 303487,
+      "segments": 359093
+    },
+    {
+      "file": "se-stockholm.bin",
+      "sha256": "5aff817b6661e521a9545a0368b8f03f21722dbf96573ce031e8eac43460673f",
+      "bytes": 18304220,
+      "country": "SE",
+      "zones": [
+        "Z001"
+      ],
+      "sourceDate": "2026-12-09",
+      "nodes": 437862,
+      "segments": 459016
+    },
+    {
+      "file": "tn-tunis.bin",
+      "sha256": "3e644ca82a782ac2118d0e9032aff363c821f19c6418fd78baf3124b3cea0f8d",
+      "bytes": 7162756,
+      "country": "TN",
+      "zones": [
+        "TN-TC"
+      ],
+      "sourceDate": "2026-12-09",
+      "nodes": 164458,
+      "segments": 201500
+    }
+  ]
 }
