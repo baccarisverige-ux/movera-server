@@ -1,3 +1,4 @@
+/* global URL, console */
 // Writes fixture-town.osm.json: a small made-up town round Sergels torg for the road-graph tests (no OpenStreetMap
 // data in it). Run: node test/fixtures/roads/make_fixture.mjs. Metres are east (x) / north (y) of the centre.
 //  - a street grid 1.2 km x 1.2 km, a street every 200 m, shape points every 100 m (thinned away by the build);
