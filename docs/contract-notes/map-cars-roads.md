@@ -138,6 +138,9 @@ The app never calls Google Roads or any road service; it has no key.
 - **OpenStreetMap (main).** Geofabrik extracts, cut to each zone's box plus 3 km (`data/roads/areas.json`), built by
   `npm run roads:build` into one binary file per area. The server loads the files named in `data/roads/manifest.json`
   from `ROADS_DIR` after checking their sha256; a missing or wrong file leaves that area on the plain blur.
+  Measured 2026-12-10 (extracts of 2026-12-09): Stockholm county 17.5 MB, Paris zone 11.8 MB, Greater Tunis 6.8 MB;
+  all three loaded: about 46 MB of server memory, about 50 ms at boot. The files are in the repo (`data/roads`) and the
+  image sets `ROADS_DIR` to them.
 - **Google Roads `nearestRoads` (fallback).** Only when OpenStreetMap has no road within `snapMaxMeters` of a
   standing car, only with the already-blurred point (never a real position), never awaited inside the request (the
   result serves the next read), up to 100 points per request, kept in memory for 10 minutes, checked before use, capped per country per day and per month. **Off by default** (`engines` without `google`, both caps 0): it costs nothing until the owner turns it on in the admin. Its own
