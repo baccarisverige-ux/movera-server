@@ -1,0 +1,6 @@
+{
+  "note": "Map cars on roads: the road files the server may load from ROADS_DIR, each with its sha256 (src/maps/roads/load.ts). Written by `npm run roads:build -- --write-manifest`. A file that is not listed here, or whose bytes differ, is never used.",
+  "version": 1,
+  "attribution": "© OpenStreetMap contributors",
+  "files": []
+}
