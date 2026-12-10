@@ -7,6 +7,7 @@ import { liveLocationProblem } from "../trips/liveLocation.js";
 import { searchingSheetProblem } from "./searchingSheet.js";
 import { busyLabelProblem } from "./busyLabel.js";
 import { livePickupEtaProblem } from "./livePickupEta.js";
+import { mapCarsProblem } from "../riders/nearbyRoads/settings.js";
 import { appUpdateProblem } from "./appUpdate.js";
 import { reservationSettings } from "../reservations/plan.js";
 import { rideCheckSettingsOf } from "../trips/onTripSettings.js";
@@ -185,6 +186,11 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "dispatch") {
     const eta = livePickupEtaProblem(document);
     if (eta !== null) throw badRequest(`The dispatch document is not valid: ${eta}.`, "invalid_document");
+  }
+  // Map cars on roads (docs/contract-notes/map-cars-roads.md §4): CountryRules.mapCars is checked here (the contract copy does not carry it yet).
+  if (doc === "country_rules") {
+    const cars = mapCarsProblem(document);
+    if (cars !== null) throw badRequest(`The country_rules document is not valid: ${cars}.`, "invalid_document");
   }
   const problem = schemaProblem(SCHEMA[doc], document);
   if (problem !== null) throw badRequest(`The ${doc} document is not valid: ${problem}.`, "invalid_document");

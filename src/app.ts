@@ -29,6 +29,11 @@ import { googleBudgetRoutes } from "./maps/budgetRoutes.js";
 import { dbDailyGuard } from "./maps/googleBudget.js";
 import { mapsRoutes } from "./maps/routes.js";
 import { tripRoutes } from "./trips/routes.js";
+import { zoneAt } from "./config/zoneLookup.js";
+import { loadRoads } from "./maps/roads/load.js";
+import { mapCarsAdminRoutes } from "./riders/nearbyRoads/adminRoutes.js";
+import { NearbyRoads } from "./riders/nearbyRoads/engine.js";
+import { GoogleRoadsFallback } from "./riders/nearbyRoads/googleRoads.js";
 import { chatRoutes } from "./chat/routes.js";
 import type { Translator } from "./chat/translate.js";
 import { callRoutes } from "./calls/routes.js";
@@ -83,7 +88,7 @@ const REQUEST_ID = /^[\x21-\x7e]{1,128}$/;
 /** B1.27: what a log line and a stored server error say for a request that matched no route (its path is never written). */
 const NO_ROUTE = "(no route)";
 
-export type BuildOptions = { env: Env; logger?: boolean | { stream: NodeJS.WritableStream }; db?: Db; clock?: () => Date; router?: Router; traffic?: Router | null; places?: Places; hub?: NotificationHub; sms?: SmsProvider; providers?: Partial<Record<Provider, ProviderVerifier>>; push?: PushServices; translator?: Translator; email?: EmailSender; signInSms?: CodeSmsSender; sentryFetch?: typeof fetch; healthDb?: Db; shed?: ShedOptions; stripe?: StripeApi | null };
+export type BuildOptions = { env: Env; logger?: boolean | { stream: NodeJS.WritableStream }; db?: Db; clock?: () => Date; router?: Router; traffic?: Router | null; places?: Places; hub?: NotificationHub; sms?: SmsProvider; providers?: Partial<Record<Provider, ProviderVerifier>>; push?: PushServices; translator?: Translator; email?: EmailSender; signInSms?: CodeSmsSender; sentryFetch?: typeof fetch; healthDb?: Db; shed?: ShedOptions; stripe?: StripeApi | null; nearbyRoads?: NearbyRoads };
 
 const READY_TIMEOUT_MS = 2000;
 const HEALTH_DB_TIMEOUT_MS = 1000;
@@ -125,7 +130,7 @@ async function timerBacklog(db: Db): Promise<Record<string, { parked: number; ov
 }
 const CORS_HEADERS = "Authorization, Content-Type, Idempotency-Key, X-Api-Version, X-Contract-Version, X-Request-Id, X-App-Version, X-App-Platform, Last-Event-ID, Accept, Accept-Language";
 
-export async function buildApp({ env, logger = true, db, clock, router, traffic, places, hub, sms, providers, push, translator, email, signInSms, sentryFetch, healthDb, shed, stripe }: BuildOptions): Promise<FastifyInstance> {
+export async function buildApp({ env, logger = true, db, clock, router, traffic, places, hub, sms, providers, push, translator, email, signInSms, sentryFetch, healthDb, shed, stripe, nearbyRoads }: BuildOptions): Promise<FastifyInstance> {
   // G34 P2: the health checks ask the database on their own small pool (main.ts, db.ts createHealthPool) when given, so a
   // full app pool is never reported as "database not reachable"; without one (tests, tools) they use the app's.
   const probeDb = healthDb ?? db;
@@ -401,7 +406,28 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     app.decorate("trafficRouter", trafficRoads ?? null);
     await quoteRoutes(app, { db, jwtSecret, router: roads, ...(trafficRoads ? { traffic: trafficRoads } : {}), ...(clock ? { clock } : {}) });
     const search = places ?? (env.GOOGLE_MAPS_API_KEY !== undefined ? new CachedPlaces(new GooglePlaces(env.GOOGLE_MAPS_API_KEY)) : new NoPlaces());
-    await tripRoutes(app, { db, jwtSecret, router: roads, ...(trafficRoads ? { traffic: trafficRoads } : {}), paymentMethods: supportedPaymentMethods(env.PAYMENT_METHODS_PAUSED), currency: "SEK", nearbyCacheMs: env.NEARBY_CACHE_MS, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
+    // Map cars on roads (owner 2026-12-10; docs/contract-notes/map-cars-roads.md): the road files of ROADS_DIR (checked
+    // against data/roads/manifest.json) and the Google fallback (off unless a country's admin setting turns it on). A
+    // missing or wrong road file is logged and leaves that area on the plain blur; the server starts all the same.
+    const mapCarRoads =
+      nearbyRoads ??
+      new NearbyRoads(
+        loadRoads(env.ROADS_DIR),
+        new GoogleRoadsFallback({
+          apiKey: env.GOOGLE_ROADS_API_KEY,
+          copies: env.WEB_COPIES ?? 1,
+          // A Google answer is kept only when it lies in the same zone as the point that was asked.
+          inZone: async (asked, snapped) => {
+            const [from, to] = [await zoneAt(db, asked), await zoneAt(db, snapped)];
+            return from !== null && to !== null && from.zoneId === to.zoneId;
+          },
+          ...(clock ? { now: clock } : {}),
+        }),
+      );
+    for (const problem of mapCarRoads.load.problems) app.log.error({ event: "road_file_problem" }, problem);
+    if (mapCarRoads.load.loaded.length > 0) app.log.info({ event: "road_files_loaded", files: mapCarRoads.load.loaded.map((f) => f.file) }, "map cars on roads: road files loaded");
+    await mapCarsAdminRoutes(app, { db, jwtSecret, nearbyRoads: mapCarRoads, ...(clock ? { clock } : {}) });
+    await tripRoutes(app, { db, jwtSecret, nearbyRoads: mapCarRoads, router: roads, ...(trafficRoads ? { traffic: trafficRoads } : {}), paymentMethods: supportedPaymentMethods(env.PAYMENT_METHODS_PAUSED), currency: "SEK", nearbyCacheMs: env.NEARBY_CACHE_MS, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
     // v0.18.136 (DRAFT, contract.json#stripeFees): one Stripe module (test or live keys); the rider fee is its first use.
     const payments = stripe !== undefined ? stripe : stripeFromEnv(env);
     // Live mode (contract.json#stripeFees.status): the admin status and the system_health alert read this copy's mode.

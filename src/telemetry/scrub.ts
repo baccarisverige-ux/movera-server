@@ -6,6 +6,9 @@ const PRIVATE_KEY = /^(lat|lng|lon|latitude|longitude|phone|email|e-?mail|token|
 export function scrubText(text: string): string {
   return text
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [token]")
+    // Map cars on roads: a Google API key (GOOGLE_ROADS_API_KEY and the like) never reaches a log line or a stored error.
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[key]")
+    .replace(/([?&]key=)[^&\s"']+/gi, "$1[key]")
     .replace(/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+/g, "[token]")
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
     .replace(/-?\d{1,3}\.\d{3,}\s*[,;\s]\s*-?\d{1,3}\.\d{3,}/g, "[coordinates]")
