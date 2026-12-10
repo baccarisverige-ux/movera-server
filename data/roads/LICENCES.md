@@ -1,8 +1,13 @@
 # Road data (map cars on roads)
 
-The road files are built offline by `npm run roads:build` from OpenStreetMap extracts published by Geofabrik
-(download.geofabrik.de) and are **not** in this repository: only `manifest.json` (file names and sha256) and
-`areas.json` (the areas to build) are. The server loads the files from `ROADS_DIR`.
+The road files (`*.bin`) are built by `npm run roads:build` (the "Road files" workflow, on a GitHub runner) from
+OpenStreetMap extracts published by Geofabrik (download.geofabrik.de). They are kept in this directory, one per
+service zone, so the image needs no download at build time and costs nothing to store: `se-stockholm.bin` (Z001),
+`fr-paris.bin` (FR-PC), `tn-tunis.bin` (TN-TC), extracts of 2026-12-10. `manifest.json` names each file with its sha256;
+the server uses a file only when its bytes match. `areas.json` lists the areas to build.
+
+They are a database derived from OpenStreetMap and are open under the same licence (ODbL 1.0): anyone may copy and
+reuse them with the credit below.
 
 | Data | Source | Licence | Credit |
 |---|---|---|---|

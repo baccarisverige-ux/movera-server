@@ -1,6 +1,7 @@
 import { copyFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { readEnv } from "../../../src/env.js";
 import { sha256Hex } from "../../../src/maps/roads/format.js";
@@ -107,5 +108,33 @@ describe("loading road files", () => {
     expect(problems).toEqual([]);
     expect(manifest.attribution).toBe("© OpenStreetMap contributors");
     for (const f of manifest.files) expect(f.sha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+/**
+ * The real road files of the service zones are in the repo (data/roads, built by the "Road files" workflow): each
+ * must match the manifest and pass every check, and a car in the middle of each zone must find a road.
+ */
+describe("the road files in the repo", () => {
+  const load = loadRoads(fileURLToPath(new URL("../../../data/roads/", import.meta.url)));
+
+  it("every file the manifest names is there, matches its sha256 and loads", () => {
+    expect(load.problems).toEqual([]);
+    expect(load.loaded.map((f) => `${f.file} ${f.country} ${f.zones.join(",")}`)).toEqual(["fr-paris.bin FR FR-PC", "se-stockholm.bin SE Z001", "tn-tunis.bin TN TN-TC"]);
+    for (const f of load.loaded) {
+      expect(f.sourceDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(f.segments).toBeGreaterThan(100_000);
+      expect(f.bytes).toBeLessThan(25 * 1024 * 1024);
+    }
+  });
+
+  it("known streets are found: Sergels torg, Place de la Concorde, Avenue Habib Bourguiba", () => {
+    for (const [lat, lng] of [[59.3326, 18.0649], [48.8656, 2.3212], [36.7998, 10.1802]] as const) {
+      const graph = load.roads.at({ lat, lng });
+      expect(graph).not.toBeNull();
+      expect(graph!.nearest({ lat, lng }, 60)).not.toBeNull();
+    }
+    // Outside every zone: no graph.
+    expect(load.roads.at({ lat: 57.7, lng: 11.97 })).toBeNull();
   });
 });
