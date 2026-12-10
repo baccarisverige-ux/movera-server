@@ -12,6 +12,7 @@ import { API_PREFIX } from "../http/prefix.js";
 import { hasStoredAnswer, readIdempotencyKey, runIdempotent } from "../http/idempotency.js";
 import { parseBody } from "../http/validate.js";
 import { NearbyCache, nearbyVehicles } from "../riders/nearby.js";
+import type { RoadSnapper } from "../riders/roadSnap.js";
 import { PickupEtaCache, pickupEta, SessionMinuteLimit } from "../riders/pickupEta.js";
 import { getRiderProfile, updateRiderProfile } from "../riders/service.js";
 import { requestAccountDeletion } from "../accounts/deletion.js";
@@ -39,7 +40,7 @@ const NearbyQuery = z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.c
 const RouteChangeBody = z.object({ expectedVersion: z.number().int().min(1), routeQuoteId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
 const RouteChangeAnswer = z.object({ expectedVersion: z.number().int().min(1), changeId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
 
-export type TripDeps = { db: Db; router?: Router; traffic?: Router; jwtSecret: string; paymentMethods: readonly string[]; currency: string; hub?: NotificationHub; clock?: () => Date; telephony?: TelephonyProvider; nearbyCacheMs?: number };
+export type TripDeps = { db: Db; router?: Router; traffic?: Router; jwtSecret: string; paymentMethods: readonly string[]; currency: string; hub?: NotificationHub; clock?: () => Date; telephony?: TelephonyProvider; nearbyCacheMs?: number; roadSnapper?: RoadSnapper };
 
 const ID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const CancelBody = z.object({ expectedVersion: z.number().int().min(1), reasonCode: z.string().min(1), note: z.string().max(1000).optional() });
@@ -285,7 +286,8 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     const point = parseBody(NearbyQuery, request.query);
     // v0.18.4 (G3-R4): the open map makes the rider "online" in its zone for the admin's Dashboard.
     await markRiderSeen(deps.db, who.subjectId, point, now());
-    return nearbyVehicles(deps.db, point, deps.jwtSecret, now(), nearbyCache);
+    // map-cars-snap (docs/contract-notes/map-cars-snap.md): the cars on the nearest road when the server has a Google key.
+    return nearbyVehicles(deps.db, point, deps.jwtSecret, now(), nearbyCache, deps.roadSnapper);
   });
 
   // v0.18.204 (contract.json#livePickupEta): the live pickup ETA per category for Choose your ride; the zone's free drivers

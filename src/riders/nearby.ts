@@ -6,6 +6,7 @@ import { DISPATCH_FIX_MAX_AGE_SECONDS } from "../drivers/service.js";
 import { contract } from "../contract/contract.js";
 import { haversineKm } from "../maps/routing.js";
 import { DRIVER_ASSIGNED } from "../rules/transitions.js";
+import { SNAP_CELL_METERS, SNAP_MAX_METERS, type RoadSnapper } from "./roadSnap.js";
 
 /**
  * The free cars near the rider, for its map while it chooses a ride (contract v0.5.2 §13, contract.json#riderNearby).
@@ -21,6 +22,9 @@ const METERS_PER_DEGREE = 111_320;
 /** v0.18.4 (G3-D4, contract.json#driverHome.nearbyBlur): every car is moved minMeters..maxMeters, stable per slot. */
 type Blur = { minMeters: number; maxMeters: number; stableMinutes: number };
 const BLUR = (contract as unknown as { driverHome: { nearbyBlur: Blur } }).driverHome.nearbyBlur;
+/** map-cars-snap: a snapped car is never shown nearer than this to the real one (riders/roadSnap.ts). */
+export const BLUR_MIN_METERS = BLUR.minMeters;
+export const BLUR_MAX_METERS = BLUR.maxMeters;
 
 /** The car's shown position: moved by a distance and direction from an HMAC of the driver and the time slot. */
 export function blurred(secret: string, driverId: string, at: { lat: number; lng: number }, now: Date): { lat: number; lng: number } {
@@ -135,15 +139,36 @@ function shownCar(secret: string, r: DriverRow, now: Date): NearbyCar {
   };
 }
 
-export async function nearbyVehicles(ex: Executor, point: { lat: number; lng: number }, secret: string, now: Date, cache?: NearbyCache) {
+/**
+ * map-cars-snap (docs/contract-notes/map-cars-snap.md): the cars as shownCar gives them, each then put on the nearest
+ * road (riders/roadSnap.ts). Only the BLURRED position is snapped; the real one is passed only for the minimum distance
+ * check. A snapped car's heading is the one derived from its last two snapped positions when there is one, else the
+ * driver app's own (as before). Without a snapper, or when snapping is off or fails: exactly shownCar.
+ */
+async function shownCars(secret: string, rows: DriverRow[], now: Date, snapper: RoadSnapper | undefined, at: { lat: number; lng: number }): Promise<NearbyCar[]> {
+  if (snapper === undefined || rows.length === 0) return rows.map((r) => shownCar(secret, r, now));
+  const blurSlot = Math.floor(now.getTime() / (BLUR.stableMinutes * 60_000));
+  const inputs = rows.map((r) => ({ key: vehicleKey(secret, r.driver_id, now), blurred: blurred(secret, r.driver_id, { lat: r.lat, lng: r.lng }, now), real: { lat: r.lat, lng: r.lng }, blurSlot }));
+  const snapped = await snapper.snap(await snapper.countryAt(at), inputs, now);
+  return rows.map((r, i) => {
+    const car = shownCar(secret, r, now);
+    const s = snapped[i];
+    if (s === undefined || !s.snapped) return car;
+    return { ...car, lat: round(s.lat), lng: round(s.lng), ...(s.heading !== undefined ? { heading: s.heading } : {}) };
+  });
+}
+
+export async function nearbyVehicles(ex: Executor, point: { lat: number; lng: number }, secret: string, now: Date, cache?: NearbyCache, snapper?: RoadSnapper) {
   if (cache?.on) {
     // The whole cell: every car whose shown position can be within radiusMeters of any point of the cell (half the
     // cell's diagonal plus the largest blur further out), more of them than one rider is shown.
     const cell = nearbyCell(point);
     const centre = { lat: (Math.floor(point.lat / NEARBY_CELL_DEGREES) + 0.5) * NEARBY_CELL_DEGREES, lng: (Math.floor(point.lng / NEARBY_CELL_DEGREES) + 0.5) * NEARBY_CELL_DEGREES };
     const halfDiagonal = (NEARBY_CELL_DEGREES * METERS_PER_DEGREE * Math.SQRT2) / 2;
+    // map-cars-snap: a snapped car can be up to a cell and SNAP_MAX_METERS further from its blurred point.
+    const snapMargin = snapper !== undefined ? SNAP_CELL_METERS + SNAP_MAX_METERS : 0;
     const cars = await cache.cars(cell, now, async () =>
-      (await freeCarsAround(ex, centre, RULES.radiusMeters + halfDiagonal + BLUR.maxMeters, RULES.maxVehicles * 8, now)).map((r) => shownCar(secret, r, now)),
+      shownCars(secret, await freeCarsAround(ex, centre, RULES.radiusMeters + halfDiagonal + BLUR.maxMeters + snapMargin, RULES.maxVehicles * 8, now), now, snapper, centre),
     );
     const items = cars
       .map((car) => ({ car, meters: haversineKm(point, car) * 1000 }))
@@ -154,11 +179,12 @@ export async function nearbyVehicles(ex: Executor, point: { lat: number; lng: nu
     return { items, refreshSeconds: RULES.refreshSeconds, radiusMeters: RULES.radiusMeters };
   }
   const rows = await freeCarsAround(ex, point, RULES.radiusMeters, RULES.maxVehicles * 4, now);
-  const items = rows
+  const nearest = rows
     .map((r) => ({ r, meters: haversineKm(point, { lat: r.lat, lng: r.lng }) * 1000 }))
     .filter((x) => x.meters <= RULES.radiusMeters)
     .sort((a, b) => a.meters - b.meters || (a.r.driver_id < b.r.driver_id ? -1 : 1))
     .slice(0, RULES.maxVehicles)
-    .map(({ r }) => shownCar(secret, r, now));
+    .map(({ r }) => r);
+  const items = await shownCars(secret, nearest, now, snapper, point);
   return { items, refreshSeconds: RULES.refreshSeconds, radiusMeters: RULES.radiusMeters };
 }

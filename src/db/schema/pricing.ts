@@ -113,6 +113,22 @@ export interface CategoriesTable {
 }
 
 /** v0.18.171 (migration 0140, contract.json#googleRoadLines.dailyBudget): Google Routes calls per America/Los_Angeles day. */
+/** map-cars-snap (migration 0161): Google Roads nearestRoads calls per Los Angeles day and country. */
+export interface GoogleRoadSnapCallsDailyTable {
+  day: ColumnType<string, string, string>;
+  country: string;
+  calls: Generated<number>;
+}
+
+/** map-cars-snap (migration 0161): the nearest road point of a 25 m map cell (geography only). */
+export interface RoadSnapCellsTable {
+  cell: string;
+  slot: number;
+  lat: number | null;
+  lng: number | null;
+  updated_at: Date;
+}
+
 export interface GoogleRouteCallsDailyTable {
   day: ColumnType<string, string, string>;
   country: string;

@@ -28,6 +28,7 @@ import { pricingProblems } from "./pricingRules.js";
 import { KEPT_KEYS, checkRemoveKeys, withKeptKeys } from "./keptKeys.js";
 import { checkPayRequestSetting } from "../drivers/payRequestSetting.js";
 import { checkRiderFeeStripeSetting } from "./riderFeeStripeSetting.js";
+import { checkSnapToRoadsSetting } from "./roadSnapSetting.js";
 import { perMinWithAppFee } from "../rules/fare.js";
 import { pricingStepsProblem } from "../rules/commissionSteps.js";
 import { randomBytes } from "node:crypto";
@@ -143,6 +144,8 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "country_rules") checkPayRequestSetting(zone.currency, document);
   // v0.18.136 (contract.json#stripeFees.setting): the Stripe rider fee switch is a boolean.
   if (doc === "country_rules") checkRiderFeeStripeSetting(document);
+  // map-cars-snap (docs/contract-notes/map-cars-snap.md): CountryRules.riderNearby.snapToRoads (country standard only).
+  if (doc === "country_rules") checkSnapToRoadsSetting(zone.kind, document);
   // v0.18.115 BQ-V21 (contract.json#pickupSpots.server): booking.pickupSpots.on is true or false (checked here, so the
   // rule holds whatever contract copy the schema check reads).
   if (doc === "rider_app_config") {
