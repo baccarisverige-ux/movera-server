@@ -12,6 +12,7 @@ import { liftEndedPauses } from "../riders/moderation.js";
 import { purgeOldShares } from "../safety/shareCleanup.js";
 import { ACCOUNT_ERASE, eraseDueAccounts } from "../accounts/deletion.js";
 import { sweepPromotions } from "../promotions/wire.js";
+import { RIDER_GROUP_RECOUNT, riderGroupRecountTick } from "../riders/groups/recount.js";
 import type { TimerHandler } from "./timers.js";
 
 /**
@@ -57,6 +58,9 @@ type Cleanup = (ex: Executor, now: Date, limit: number) => Promise<number>;
 const ago = (now: Date, ms: number) => new Date(now.getTime() - ms);
 
 const CLEANUPS: Record<string, Cleanup> = {
+  // v0.18.210 (contract.json#riderGroups.recount): the bounded rider-group recount; back in seconds while a run is partial.
+  // Works only on groups that asked (Recount now, a save); the nightly request is behind rider_group_settings (default off).
+  [RIDER_GROUP_RECOUNT]: riderGroupRecountTick,
   [CLEANUP_IDEMPOTENCY_KEYS]: (ex, now, limit) => sweepIdempotencyKeys(ex, ago(now, IDEMPOTENCY_KEY_TTL_MS), limit),
   // Trip GPS traces 30 days after the fix (owner decision 11); the driver's latest position stays.
   [CLEANUP_TRIP_LOCATIONS]: async (ex, now, limit) => {
