@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { TEST_PHONES } from "../../src/auth/testPhones.js";
-import { checkDocument } from "../../src/config/service.js";
+import { checkDocument, KEPT_ON_RESTORE, restoreVersion } from "../../src/config/service.js";
 import { CONTRACTS_DIR } from "../../src/contract/contract.js";
 import { seedDriver } from "../../src/drivers/service.js";
 import { loadRoads } from "../../src/maps/roads/load.js";
@@ -316,6 +316,13 @@ describe("the admin's settings API", () => {
     expect((stored.document as { mapCars: unknown }).mapCars).toEqual({ sparseMinCars: 0 });
     const history = await database.db.selectFrom("config_history").select("note").where("doc", "=", "country_rules").where("zone_id", "=", "standard-SE").execute();
     expect(history.filter((h) => h.note === "Map cars on roads settings")).toHaveLength(2);
+    // A Restore of the older version (the one with the kill switch off) keeps the mapCars that is live now.
+    const live = stored.version;
+    await database.db.transaction().execute((trx) => restoreVersion(trx, { doc: "country_rules", zoneId: "standard-SE", version: live - 1, expectedVersion: live, by: admin.adminId }, clock.now));
+    const restored = await database.db.selectFrom("config_live").select(["document", "version"]).where("doc", "=", "country_rules").where("zone_id", "=", "standard-SE").executeTakeFirstOrThrow();
+    expect(restored.version).toBe(live + 1);
+    expect((restored.document as { mapCars: unknown }).mapCars).toEqual({ sparseMinCars: 0 });
+    expect(KEPT_ON_RESTORE.country_rules).toContain("mapCars");
   });
 
   it("a country_rules document with a mapCars that is not valid is refused on save and publish (invalid_document)", () => {

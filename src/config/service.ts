@@ -654,7 +654,9 @@ export async function configHistory(ex: Executor, doc: ConfigDoc, zoneId: string
 export const KEPT_ON_RESTORE: Partial<Record<ConfigDoc, readonly string[]>> = {
   // Owner 2026-11-17: the current call settings stay too (calls.adminCallRoles, calls.phoneProvider; dotted paths).
   // v0.18.139 (pricingHistory.restoreKeeps): the monthly pay request (switch, day, payment link, minimum) stays too.
-  country_rules: ["payoutMode", "payoutSchedule", "maxRiderDebt", "driverOwesLimit", "calls.adminCallRoles", "calls.phoneProvider", "driverPayRequest", "riderFeeStripe", "smsSignInOtherCountries"],
+  // Map cars on roads (review of #385, 2026-12-11): mapCars stays too, so a Restore or Undo never brings back an old
+  // kill-switch state or old limits; it is changed by PUT /admin/maps/cars-on-roads only.
+  country_rules: ["payoutMode", "payoutSchedule", "maxRiderDebt", "driverOwesLimit", "calls.adminCallRoles", "calls.phoneProvider", "driverPayRequest", "riderFeeStripe", "smsSignInOtherCountries", "mapCars"],
   // v0.18.157 (pricingHistory.restoreKeeps): the SMS sign-in for other countries stays too (super admins only change it).
   // v0.18.136 (pricingHistory.restoreKeeps): the Stripe rider fee switch stays too.
 };
