@@ -25763,13 +25763,14 @@ paths:
       operationId: adminPromotionHeldRiders
       summary: Riders this promotion shares with another not-ended promotion (warning)
       description: 'v0.18.213 (contract.json#promotions.wiring): (5) Admin WARNING ("X riders are already in promotion A.
-        They''ll join this one when A ends."): GET /admin/promotions/{promotionId}/held-riders (riders.read) -> 200 HeldRiders
-        { promotionId, heldBy: [{ promotionId, name, riders: integer | "all", riderIds (at most 20) }] }; 404 promotion_not_found.
-        heldBy lists the OLDER not-ended promotions of the country (running or paused, incl. started for later; created before
-        this one, then by promotionId) that share riders with this one — those are the ones that hold the shared riders, so
-        an older promotion is never told that a newer one holds its riders: ''everyone'' on either side shares all of the
-        other''s riders ("all" when both are everyone); picked / group by the riders they share now; [] for an ended promotion.
-        Information only. heldBy never has an entry with riders 0: a promotion sharing nobody is left out.'
+        They''ll join this one when A ends or their rides on A are used."): GET /admin/promotions/{promotionId}/held-riders
+        (riders.read) -> 200 HeldRiders { promotionId, heldBy: [{ promotionId, name, riders: integer | "all", riderIds (at
+        most 20) }] }; 404 promotion_not_found. heldBy lists the OLDER not-ended promotions of the country (running or paused,
+        incl. started for later; created before this one, then by promotionId) that share riders with this one — those are
+        the ones that hold the shared riders, so an older promotion is never told that a newer one holds its riders: ''everyone''
+        on either side shares all of the other''s riders ("all" when both are everyone); picked / group by the riders they
+        share now; [] for an ended promotion. Information only. heldBy never has an entry with riders 0: a promotion sharing
+        nobody is left out.'
       tags:
       - Admin · Promotions
       x-actor:
@@ -53099,13 +53100,14 @@ components:
     HeldRiders:
       type: object
       description: 'v0.18.213 (contract.json#promotions.wiring): (5) Admin WARNING ("X riders are already in promotion A.
-        They''ll join this one when A ends."): GET /admin/promotions/{promotionId}/held-riders (riders.read) -> 200 HeldRiders
-        { promotionId, heldBy: [{ promotionId, name, riders: integer | "all", riderIds (at most 20) }] }; 404 promotion_not_found.
-        heldBy lists the OLDER not-ended promotions of the country (running or paused, incl. started for later; created before
-        this one, then by promotionId) that share riders with this one — those are the ones that hold the shared riders, so
-        an older promotion is never told that a newer one holds its riders: ''everyone'' on either side shares all of the
-        other''s riders ("all" when both are everyone); picked / group by the riders they share now; [] for an ended promotion.
-        Information only. heldBy never has an entry with riders 0: a promotion sharing nobody is left out.'
+        They''ll join this one when A ends or their rides on A are used."): GET /admin/promotions/{promotionId}/held-riders
+        (riders.read) -> 200 HeldRiders { promotionId, heldBy: [{ promotionId, name, riders: integer | "all", riderIds (at
+        most 20) }] }; 404 promotion_not_found. heldBy lists the OLDER not-ended promotions of the country (running or paused,
+        incl. started for later; created before this one, then by promotionId) that share riders with this one — those are
+        the ones that hold the shared riders, so an older promotion is never told that a newer one holds its riders: ''everyone''
+        on either side shares all of the other''s riders ("all" when both are everyone); picked / group by the riders they
+        share now; [] for an ended promotion. Information only. heldBy never has an entry with riders 0: a promotion sharing
+        nobody is left out.'
       required:
       - promotionId
       - heldBy

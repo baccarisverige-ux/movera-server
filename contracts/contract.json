@@ -14348,11 +14348,16 @@
       "sweepMinutes": 5,
       "sweepJob": "sweep_promotions",
       "quote": "At the quote and in GET /rider/promotions/active only the promotion that holds the rider is used, so Quote.appliedDiscount never comes from two promotions.",
-      "heldRiders": "(5) Admin WARNING (\"X riders are already in promotion A. They'll join this one when A ends.\"): GET /admin/promotions/{promotionId}/held-riders (riders.read) -> 200 HeldRiders { promotionId, heldBy: [{ promotionId, name, riders: integer | \"all\", riderIds (at most 20) }] }; 404 promotion_not_found. heldBy lists the OLDER not-ended promotions of the country (running or paused, incl. started for later; created before this one, then by promotionId) that share riders with this one — those are the ones that hold the shared riders, so an older promotion is never told that a newer one holds its riders: 'everyone' on either side shares all of the other's riders (\"all\" when both are everyone); picked / group by the riders they share now; [] for an ended promotion. Information only. heldBy never has an entry with riders 0: a promotion sharing nobody is left out.",
+      "heldRiders": "(5) Admin WARNING (\"X riders are already in promotion A. They'll join this one when A ends or their rides on A are used.\"): GET /admin/promotions/{promotionId}/held-riders (riders.read) -> 200 HeldRiders { promotionId, heldBy: [{ promotionId, name, riders: integer | \"all\", riderIds (at most 20) }] }; 404 promotion_not_found. heldBy lists the OLDER not-ended promotions of the country (running or paused, incl. started for later; created before this one, then by promotionId) that share riders with this one — those are the ones that hold the shared riders, so an older promotion is never told that a newer one holds its riders: 'everyone' on either side shares all of the other's riders (\"all\" when both are everyone); picked / group by the riders they share now; [] for an ended promotion. Information only. heldBy never has an entry with riders 0: a promotion sharing nobody is left out.",
       "maxRidersListed": 20,
       "groupSide": "(6) Group side (rider groups 0.18.210): nothing is refused there either. A rider may always be added to a group; if the group's promotion has not ended and another promotion holds him, he becomes a member, stays on his promotion and joins the group's promotion when his ends. Server helper for the same warning in the Groups screen: ridersHeldByAnotherPromotion(groupId, riderIds).",
       "noOverlapError": "(4) There is no promotion_overlap error (the earlier drafts' refusal is gone).",
-      "warningText": "Admin warning wording stays \"X riders are already in promotion A. They'll join this one when A ends.\" (admin panel #445). With the rides-used handover they can also join earlier; changing it to \"when A ends or their rides on A are used\" is the owner's call (open)."
+      "warningText": {
+        "decided": "Supervisor decision 2026-12-11 (admin panel #445 uses exactly these, sv / en / fr): the warning names both ways a rider moves on.",
+        "many": "X riders are already in promotion A. They'll join this one when A ends or their rides on A are used.",
+        "one": "1 rider is already in promotion A. They'll join this one when A ends or their rides on A are used.",
+        "all": "All riders shared with promotion A are already in it. They'll join this one when A ends or their rides on A are used."
+      }
     }
   }
 }
