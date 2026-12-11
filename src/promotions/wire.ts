@@ -22,7 +22,8 @@ import { promotionsEnabled } from "./switch.js";
  *   paid end  trips/ride/finish.ts creditTrip       settleTripDiscount (count what Movera really credited)
  *   free end  trips/commands.ts applyCommand        releaseTripDiscount (cancel, no driver, no-show: budget and ride back)
  *   clean-up  jobs/housekeeping.ts                  sweepPromotions   (safety net + promotions past their end)
- * Owner rules: pay in the car only (Rule D); the wallet pays first, the discount after (D4: the credit is
+ * Owner rules: Movera never pays from its own pocket (discount = min(percent, cap per ride, Movera's commission on the
+ * ride), at the quote, at board and at the paid end); pay in the car only (Rule D); the wallet pays first, the discount after (D4: the credit is
  * min(discount, fare − wallet), Lane B creditAtEnd); the driver ledger is Lane B's (promotions never write it).
  */
 
@@ -45,7 +46,7 @@ export async function promotionsOn(ex: Executor, zoneId: string | null): Promise
   return moveraCreditOn(ex, zoneId);
 }
 
-export type QuoteDiscounter = (quote: { quoteId: string; categoryId: string; fareLines: ReadonlyArray<Line>; distanceMeters: number }) => Promise<QuoteDiscountView | null>;
+export type QuoteDiscounter = (quote: { quoteId: string; categoryId: string; fareLines: ReadonlyArray<Line>; distanceMeters: number; commissionMinor: number }) => Promise<QuoteDiscountView | null>;
 
 /**
  * The discount of each price of one POST /quotes, or null when there is nothing to give (switch off, another payment
@@ -67,7 +68,7 @@ export async function quoteDiscounter(
   }
   if (offers.length === 0) return null;
   return async (quote) => {
-    const applied = pickDiscount({ categoryId: quote.categoryId, fareLines: quote.fareLines.map((l) => ({ code: l.code, amountMinor: l.amount.amountMinor })), distanceMeters: quote.distanceMeters }, offers);
+    const applied = pickDiscount({ categoryId: quote.categoryId, fareLines: quote.fareLines.map((l) => ({ code: l.code, amountMinor: l.amount.amountMinor })), distanceMeters: quote.distanceMeters, commissionMinor: quote.commissionMinor }, offers);
     if (applied === null) return null;
     await sql`UPDATE quotes SET applied_discount = ${JSON.stringify(applied)}::jsonb WHERE quote_id = ${quote.quoteId}`.execute(trx);
     return { source: applied.source, id: applied.id, amount: { amountMinor: applied.amountMinor, currency: input.currency }, percentOff: applied.percentOff, paidBy: "movera" };
@@ -114,9 +115,10 @@ async function hasOpenHold(ex: Executor, tripId: string): Promise<boolean> {
  * Else the trip's fare lines as they must be when Lane B fixes the credit:
  * - rider and driver share a phone, an account or a device → the hold is released and the line dropped (full fare, no credit);
  * - else the SAME % and cap as booked are applied again to the ride part as it is now (waiting, a route change or an
- *   upgrade before boarding rebuilt the lines), never above the budget that is left, and the line is put back.
+ *   upgrade before boarding rebuilt the lines), never above the budget that is left and never above Movera's commission
+ *   on the ride as it is now (`commissionMinor`, owner rule 2026-12-11), and the line is put back.
  */
-export async function boardDiscount(trx: Trx, trip: { trip_id: string; driver_id: string | null }, fareLinesNow: unknown, now: Date): Promise<string | null> {
+export async function boardDiscount(trx: Trx, trip: { trip_id: string; driver_id: string | null }, fareLinesNow: unknown, commissionMinor: number, now: Date): Promise<string | null> {
   if (!(await hasOpenHold(trx, trip.trip_id))) return null;
   const lines = withoutDiscount(fareLinesNow);
   if (trip.driver_id !== null) {
@@ -127,8 +129,18 @@ export async function boardDiscount(trx: Trx, trip: { trip_id: string; driver_id
     }
   }
   const base = discountableMinor(lines.map((l) => ({ code: l.code, amountMinor: l.amount.amountMinor })));
-  const line = await repriceHold(trx, { tripId: trip.trip_id, newBaseMinor: base, now });
+  const line = await repriceHold(trx, { tripId: trip.trip_id, newBaseMinor: base, commissionMinor, now });
   return JSON.stringify(line ? [...lines, line] : lines);
+}
+
+/**
+ * Owner rule 2026-12-11 ("Movera must NEVER pay from its own pocket"): the credit of a paid end is never more than
+ * Movera's commission on the ride as it is paid (an early end or a fare change after boarding may have lowered it), so
+ * Movera's net on the ride is never below 0. A trip without a credit (0) stays 0: today's trip end exactly.
+ */
+export function creditWithinCommission(creditMinor: number, commissionMinor: number | string | null | undefined): number {
+  if (creditMinor <= 0) return creditMinor;
+  return Math.max(0, Math.min(creditMinor, Math.floor(Number(commissionMinor ?? 0))));
 }
 
 /** One promotions step in a savepoint: an error rolls back only the step, never the trip end (the sweep settles it later). */

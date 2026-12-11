@@ -1,6 +1,6 @@
 import { sql } from "kysely";
 import type { Db, Trx } from "../db/db.js";
-import type { AppliedDiscount } from "./engine.js";
+import { withinCommission, type AppliedDiscount } from "./engine.js";
 import { sharedIdentity, type SharedReason } from "./fraud.js";
 import { lockedAmount } from "./lock.js";
 import { discountFareLine, type DiscountFareLine } from "./ports.js";
@@ -110,13 +110,14 @@ export async function checkAtBoard(trx: Trx, input: { tripId: string; driverId: 
  * never at completion. The budget check stays: a higher amount that would pass the budget is cut to what is left.
  * Returns the new discount fare line (null: no open hold).
  */
-export async function repriceHold(trx: Trx, input: { tripId: string; newBaseMinor: number; now: Date }): Promise<DiscountFareLine | null> {
+export async function repriceHold(trx: Trx, input: { tripId: string; newBaseMinor: number; commissionMinor?: number | null; now: Date }): Promise<DiscountFareLine | null> {
   const hold = await lockHold(trx, { tripId: input.tripId });
   if (hold === null || hold.state !== "held") return null;
   const p = await lockPromotion(trx, hold.source_id);
   const old = Number(hold.amount_minor);
   const room = p === null ? 0 : Number(p.budget_minor) - Number(p.paid_minor) - Number(p.held_minor) + old;
-  const amountMinor = Math.max(0, Math.min(room, lockedAmount({ percentOff: hold.percent_off, capMinor: Number(hold.cap_minor), amountMinor: old }, input.newBaseMinor)));
+  // Owner rule 2026-12-11: never more than Movera's commission on the ride as it is now.
+  const amountMinor = withinCommission(Math.max(0, Math.min(room, lockedAmount({ percentOff: hold.percent_off, capMinor: Number(hold.cap_minor), amountMinor: old }, input.newBaseMinor))), input.commissionMinor);
   await sql`UPDATE promotion_holds SET amount_minor = ${amountMinor} WHERE hold_id = ${hold.hold_id}`.execute(trx);
   await moveMoney(trx, hold.source_id, amountMinor - old, 0, input.now);
   return discountFareLine(amountMinor, hold.currency, { type: "promotion", id: hold.source_id });

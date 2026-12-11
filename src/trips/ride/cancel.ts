@@ -22,6 +22,7 @@ import { newPin } from "./steps.js";
 import { creditTrip, earlyEndPrice, keptChange, type FrozenMoney } from "./finish.js";
 import { noticeLanguage, tripZoneId } from "../../notifications/noticeLanguage.js";
 import { creditAtEnd } from "../../finance/moveraCredit.js";
+import { creditWithinCommission } from "../../promotions/wire.js";
 
 /* ---------------------------------------------------------------- no-show */
 
@@ -165,7 +166,7 @@ export async function driverCancel(trx: Trx, driverId: string, tripId: string, b
     const { money, debt } = await priceWithDebt(trx, trip, { fare_minor: Number(trip.fare_minor), ...priced.money } as FrozenMoney & { fare_minor: number }, true, now);
     const wallet = await spendWallet(trx, trip, money.fare_minor, now);
     // v0.18.209 (contract.json#moveraCredit.cashDue): Movera pays its discount; the rider pays the rest in the car.
-    const moveraCredit = await creditAtEnd(trx, trip, money.fare_minor, wallet);
+    const moveraCredit = creditWithinCommission(await creditAtEnd(trx, trip, money.fare_minor, wallet), (money as FrozenMoney).commission_minor ?? trip.commission_minor);
     const info: EndInfo = { ...priced.info, reasonCode: body.reasonCode };
     const ended = await applyCommand(trx, trip, {
       command: "cancel",

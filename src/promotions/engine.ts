@@ -27,7 +27,12 @@ export type Offer = {
   createdAt: Date;
 };
 
-export type PriceInput = { categoryId: string; fareLines: ReadonlyArray<{ code: string; amountMinor: number }>; distanceMeters: number };
+/**
+ * `commissionMinor` (owner rule 2026-12-11, "Movera never pays from its own pocket"): Movera's commission on this ride.
+ * When given, the discount is never more than it: discount = min(percent of the ride part, the cap per ride, the
+ * commission). Left out (the engine's own tests, an invite without a ride price): no commission limit.
+ */
+export type PriceInput = { categoryId: string; fareLines: ReadonlyArray<{ code: string; amountMinor: number }>; distanceMeters: number; commissionMinor?: number };
 
 export type Refusal = "ride_type" | "min_fare" | "min_distance" | "nothing_to_discount";
 
@@ -50,13 +55,19 @@ export function amountWith(lock: { percentOff: number; capMinor: number }, baseM
   return Math.min(lock.capMinor, percentOf(baseMinor, lock.percentOff), Math.max(0, baseMinor));
 }
 
+/** The owner's money rule: never more than Movera's commission on the ride (undefined = not limited here). */
+export function withinCommission(amountMinor: number, commissionMinor: number | null | undefined): number {
+  if (commissionMinor === undefined || commissionMinor === null) return amountMinor;
+  return Math.max(0, Math.min(amountMinor, Math.floor(commissionMinor)));
+}
+
 /** What one offer gives on this price, or why it does not apply. */
 export function amountFor(offer: Offer, price: PriceInput): { amountMinor: number } | { refused: Refusal } {
   if (offer.categoryIds.length > 0 && !offer.categoryIds.includes(price.categoryId)) return { refused: "ride_type" };
   const base = discountableMinor(price.fareLines);
   if (base < offer.minFareMinor) return { refused: "min_fare" };
   if (price.distanceMeters < offer.minDistanceMeters) return { refused: "min_distance" };
-  const amountMinor = amountWith(offer, base);
+  const amountMinor = withinCommission(amountWith(offer, base), price.commissionMinor);
   return amountMinor > 0 ? { amountMinor } : { refused: "nothing_to_discount" };
 }
 

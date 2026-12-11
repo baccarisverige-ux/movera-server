@@ -363,3 +363,32 @@ describe("the Home card library", () => {
     expect((await fetch(`${sim.base}/promotions/cards/${card["cardId"]}/0000000000000000.png`)).status).toBe(404);
   });
 });
+
+describe("owner rule 2026-12-11: the discount is never more than Movera's commission on the ride", () => {
+  it("commission_caps_quote_board_and_finish: a 100 % promotion gives exactly the commission; Movera's net is 0, never below", async () => {
+    await setSwitches(true, true);
+    const third = await sim.rider(2);
+    const big = await started({ percentOff: 100, capMinor: 10_000_000, budgetMinor: 100_000_000, audience: "picked", pickedRiderIds: [third.id] });
+    const quotes = await third.quote({ categoryIds: ["economy"] });
+    const quote = quotes.body["quotes"][0] as Json;
+    const stored = await sim.db.selectFrom("quotes").select(["total_minor", "driver_earnings_minor"]).where("quote_id", "=", quote["quoteId"]).executeTakeFirstOrThrow();
+    const commission = Number(stored.total_minor) - Number(stored.driver_earnings_minor);
+    expect(commission).toBeGreaterThan(0);
+    expect(commission).toBeLessThan(Number(stored.total_minor));
+    expect(quote["appliedDiscount"]).toMatchObject({ id: big["promotionId"], amount: { amountMinor: commission, currency: "SEK" }, percentOff: 100 });
+    const { tripId } = await bookAndAccept(sim, third, driver);
+    const boarded = await drive(driver, tripId, "rider_onboard");
+    const atBoard = await sim.db.selectFrom("trips").select(["commission_minor", "movera_credit_minor"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    expect(Number(atBoard.movera_credit_minor)).toBeLessThanOrEqual(Number(atBoard.commission_minor));
+    expect(boarded["moveraCredit"]["amountMinor"]).toBe(Number(atBoard.movera_credit_minor));
+    await drive(driver, tripId, "in_trip");
+    await finish(tripId);
+    const trip = await sim.db.selectFrom("trips").select(["fare_minor", "cash_collected_minor", "commission_minor", "movera_credit_minor", "driver_earnings_minor"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    const credit = Number(trip.movera_credit_minor);
+    expect(credit).toBeGreaterThan(0);
+    expect(credit).toBeLessThanOrEqual(Number(trip.commission_minor));
+    expect(Number(trip.cash_collected_minor) + credit).toBe(Number(trip.fare_minor));
+    expect(await credits(tripId)).toEqual([credit]);
+    expect(await holds(tripId)).toEqual([{ state: "counted", amount_minor: String(credit), release_reason: null }]);
+  });
+});

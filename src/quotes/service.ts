@@ -224,7 +224,7 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
       })
       .execute();
     // route-eta-2026-12-01: the pickup time from the nearest available driver of the category (null: none online).
-    const appliedDiscount = discounter === null ? null : await discounter({ quoteId, categoryId, fareLines: fare.fareLines, distanceMeters: leg.distanceMeters });
+    const appliedDiscount = discounter === null ? null : await discounter({ quoteId, categoryId, fareLines: fare.fareLines, distanceMeters: leg.distanceMeters, commissionMinor: fare.total.amountMinor - fare.driverEarnings.amountMinor });
     const pickupEtaSeconds = kind === "scheduled" ? null : await pickupEtaSecondsFor(trx, { pickup: body.pickup, zone_id: zone.zoneId }, categoryId, now);
     quotes.push({
       quoteId,

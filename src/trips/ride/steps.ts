@@ -76,7 +76,7 @@ export async function driverStep(trx: Trx, driverId: string, tripId: string, com
     // as it is now; a later promotion or switch change does not move it (0 = none, the switch OFF: today's trip).
     // v0.18.213 (contract.json#promotions.counting): a held promotion discount is checked (shared phone / account /
     // device) and put on the lines as they are now, BEFORE the credit is fixed. null = no discount: nothing changes.
-    const promoLines = await boardDiscount(trx, trip, set.fare_lines ?? trip.fare_lines, now);
+    const promoLines = await boardDiscount(trx, trip, set.fare_lines ?? trip.fare_lines, Number(set.commission_minor ?? trip.commission_minor ?? 0), now);
     if (promoLines !== null) set.fare_lines = promoLines;
     set.movera_credit_minor = await fixMoveraCredit(trx, { ...trip, fare_lines: set.fare_lines ?? trip.fare_lines } as TripRow);
     const boarded = await applyCommand(trx, trip, { command, actor: "driver", now, set });

@@ -15,6 +15,32 @@ const price = (rideMinor: number, extra: Array<{ code: string; amountMinor: numb
   categoryId, distanceMeters, fareLines: [{ code: "base", amountMinor: rideMinor }, ...extra],
 });
 
+describe("owner rule 2026-12-11: Movera never pays from its own pocket", () => {
+  // discount = min(percent of the fare, the promotion's max per ride, Movera's commission on that ride). Amounts in öre.
+  const KR = 100;
+  const ride = (fareKr: number, commissionKr: number): PriceInput => ({ ...price(fareKr * KR), commissionMinor: commissionKr * KR });
+
+  it("worked_example_1000kr_10_percent: 100 kr off", () => {
+    expect(pickDiscount(ride(1000, 200), [offer({ id: "p", percentOff: 10, capMinor: 100 * KR })])?.amountMinor).toBe(100 * KR);
+  });
+
+  it("worked_example_1000kr_30_percent_capped_at_100kr", () => {
+    expect(pickDiscount(ride(1000, 200), [offer({ id: "p", percentOff: 30, capMinor: 100 * KR })])?.amountMinor).toBe(100 * KR);
+  });
+
+  it("small_fare_commission_below_cap: the discount equals the commission", () => {
+    // 200 kr fare, 30 % = 60 kr, cap 100 kr, Movera's commission 40 kr → 40 kr.
+    expect(pickDiscount(ride(200, 40), [offer({ id: "p", percentOff: 30, capMinor: 100 * KR })])?.amountMinor).toBe(40 * KR);
+  });
+
+  it("no_commission_no_discount; the best offer is judged after the limit", () => {
+    expect(pickDiscount(ride(200, 0), [offer({ id: "p", percentOff: 30 })])).toBeNull();
+    const two = pickDiscount(ride(200, 40), [offer({ id: "late", percentOff: 50, endsAt: T("2026-12-30T00:00:00Z") }), offer({ id: "soon", percentOff: 30, endsAt: T("2026-12-20T00:00:00Z") })]);
+    // Both give 40 kr after the limit: the one ending soonest wins.
+    expect(two).toMatchObject({ id: "soon", amountMinor: 40 * KR });
+  });
+});
+
 describe("promotions engine", () => {
   it("one_discount_no_stacking: two promotions and an invite credit give ONE applied discount", () => {
     const pick = pickDiscount(price(20000), [offer({ id: "a", percentOff: 10 }), offer({ id: "b", percentOff: 15 }), offer({ id: "inv", source: "invite", percentOff: 5 })]);

@@ -1,4 +1,4 @@
-import { settleTripDiscount } from "../../promotions/wire.js";
+import { creditWithinCommission, settleTripDiscount } from "../../promotions/wire.js";
 import { moneyText, type CurrencyCode } from "../../rules/money.js";
 import { recordRiderRating } from "../../drivers/publicProfile.js";
 import { blockPair, dontMatchSettings } from "../../blockedPairs/service.js";
@@ -39,7 +39,8 @@ export async function endEarly(trx: Trx, riderId: string, tripId: string, body: 
   const { money, debt } = await priceWithDebt(trx, trip, await drivenColumns(trx, trip, await drivenFare(trx, trip, now), now), true, now);
   const wallet = await spendWallet(trx, trip, money.fare_minor, now);
   // v0.18.209 (contract.json#moveraCredit.cashDue): Movera pays its discount; the rider pays the rest in the car.
-  const moveraCredit = await creditAtEnd(trx, trip, money.fare_minor, wallet);
+  // v0.18.213 (owner rule 2026-12-11): never more than Movera's commission on the ride as it is paid.
+  const moveraCredit = creditWithinCommission(await creditAtEnd(trx, trip, money.fare_minor, wallet), (money as FrozenMoney).commission_minor ?? trip.commission_minor);
   const reasonCode = body.reasonCode ?? "something_else";
   const cancellation = { actor: "rider", reasonCode, at: now.toISOString(), fee: null, ...(body.note ? { note: body.note } : {}) };
   const info: EndInfo = { endedEarly: true, endedBy: "rider", reasonCode };
@@ -196,7 +197,7 @@ export async function completePreview(ex: Executor, driverId: string, tripId: st
   const expiresAt = new Date(now.getTime() + PREVIEW_FREEZE_SECONDS * 1000);
   const row = { preview_id: previewId, driver_id: driverId, expires_at: expiresAt, early_end: early, fare_minor: fare, wallet_minor: wallet, money: JSON.stringify(money), created_at: now };
   await ex.insertInto("complete_previews").values({ trip_id: tripId, ...row }).onConflict((c) => c.column("trip_id").doUpdateSet(row)).execute();
-  const moveraCredit = await creditAtEnd(ex, trip, fare, wallet);
+  const moveraCredit = creditWithinCommission(await creditAtEnd(ex, trip, fare, wallet), (money as FrozenMoney).commission_minor ?? trip.commission_minor);
   return previewBody(trip, { previewId, expiresAt, early, fare, wallet, moveraCredit, money, near });
 }
 
@@ -226,7 +227,7 @@ export async function completeTrip(trx: Trx, who: { actor: "driver" | "admin"; s
   const { fare, money, debt } = await priceWithDebt(trx, trip, { ...before.money, fare_minor: before.fare }, true, now);
   const wallet = await spendWallet(trx, trip, fare, now);
   // v0.18.209 (contract.json#moveraCredit.cashDue): the rider owes fare − wallet − Movera's credit in the car.
-  const moveraCredit = await creditAtEnd(trx, trip, fare, wallet);
+  const moveraCredit = creditWithinCommission(await creditAtEnd(trx, trip, fare, wallet), (money as FrozenMoney).commission_minor ?? trip.commission_minor);
   const owed = fare - wallet - moveraCredit;
   // With a previewId the cash shown must be the cash part of this price; if not, nothing is completed and the app
   // gets a fresh price to show (409 price_changed, never a 400 that leaves the driver stuck).
