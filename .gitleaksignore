@@ -9,3 +9,6 @@ e19665145a328914b610127018cd37b19bc702dd:test/email/resend.test.ts:generic-api-k
 # of commit fc03d13 only; the file now uses randomUUID(). Only these exact fingerprints are ignored.
 fc03d13b2fa3158a204cdab019f4d648b323fb7d:test/areas/search_and_put.test.ts:generic-api-key:83
 fc03d13b2fa3158a204cdab019f4d648b323fb7d:test/areas/search_and_put.test.ts:generic-api-key:84
+# 2026-12-10 (map cars on roads): an EXAMPLE of the opaque car key (12 made-up characters, not a secret) in the
+# contract note of commit 0cd0c80 only; the note now shows a placeholder. Only this exact fingerprint is ignored.
+0cd0c80443155fb7c8854b947381cad693be8a95:docs/contract-notes/map-cars-roads.md:generic-api-key:23

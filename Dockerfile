@@ -19,6 +19,8 @@ COPY migrations ./migrations
 # v0.18.172 (contract.json#preferredAreas.seed): the area rows the boot seed upserts (src/areas/seed.ts).
 COPY data/areas ./data/areas
 COPY data/car-catalogue ./data/car-catalogue
+# Map cars on roads: the manifest (file names + sha256) of the road files; the files themselves are in ROADS_DIR.
+COPY data/roads ./data/roads
 USER node
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

@@ -276,6 +276,12 @@ const schema = z.object({
    * 0.005° grid cell this many ms per server copy (0: off, every rider reads the database).
    */
   NEARBY_CACHE_MS: z.coerce.number().int().min(0).max(60_000).default(2500),
+  /**
+   * Map cars on roads (owner 2026-12-10; docs/contract-notes/map-cars-roads.md): the directory that holds the road files
+   * built by `npm run roads:build` (OpenStreetMap). Only files named in data/roads/manifest.json with the right sha256
+   * are loaded (src/maps/roads/load.ts). Unset, or a file missing or wrong: cars there keep the plain blur; the boot never fails.
+   */
+  ROADS_DIR: z.string().min(1).max(500).optional(),
   SHED_LOOP_DELAY_MS: z.coerce.number().int().min(0).max(60_000).default(1000),
   /**
    * B1.9 (owner W1 Q73, 2026-11-11): a failed stream read (trip, offer, settings, admin live, dispatch, incident

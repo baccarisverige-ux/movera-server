@@ -1,0 +1,9 @@
+{
+  "note": "Map cars on roads: the areas `npm run roads:build` makes a road file for. `box` is the zone's rectangle (zones.south/west/north/east); the build adds marginKm on every side. `source` is the Geofabrik extract to download (HTTPS) and pass as --input.",
+  "marginKm": 3,
+  "areas": [
+    { "name": "se-stockholm", "country": "SE", "zones": ["Z001"], "source": "https://download.geofabrik.de/europe/sweden-latest.osm.pbf", "box": { "south": 58.7, "west": 17.25, "north": 60.25, "east": 19.35 } },
+    { "name": "fr-paris", "country": "FR", "zones": ["FR-PC"], "source": "https://download.geofabrik.de/europe/france/ile-de-france-latest.osm.pbf", "box": { "south": 48.7, "west": 2.05, "north": 49.05, "east": 2.65 } },
+    { "name": "tn-tunis", "country": "TN", "zones": ["TN-TC"], "source": "https://download.geofabrik.de/africa/tunisia-latest.osm.pbf", "box": { "south": 36.55, "west": 9.75, "north": 37.02, "east": 10.42 } }
+  ]
+}

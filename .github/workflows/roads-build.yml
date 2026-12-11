@@ -1,0 +1,73 @@
+name: Road files (map cars on roads)
+
+# Builds the road files of data/roads/areas.json from Geofabrik OpenStreetMap extracts and reports their size,
+# sha256 and the memory they take when the server loads them. Manual (workflow_dispatch), and on a pull request
+# that changes the areas or this file. It changes nothing: no commit, no deploy; the files are an artifact.
+# To use a built file: put it in ROADS_DIR and its printed manifest entry in data/roads/manifest.json.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'data/roads/areas.json'
+      - '.github/workflows/roads-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: roads-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and measure road files
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NODE_OPTIONS: --max-old-space-size=6000
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Download the extracts (Geofabrik, HTTPS)
+        run: |
+          mkdir -p osm
+          for path in europe/sweden europe/france/ile-de-france africa/tunisia; do
+            curl --fail --silent --show-error --location --retry 3 -o "osm/$(basename "$path").osm.pbf" "https://download.geofabrik.de/$path-latest.osm.pbf"
+          done
+          ls -l osm
+      - name: Build
+        run: |
+          set -o pipefail
+          {
+            npm run --silent roads:build -- --area se-stockholm --input osm/sweden.osm.pbf --out roads-out
+            npm run --silent roads:build -- --area fr-paris --input osm/ile-de-france.osm.pbf --out roads-out
+            npm run --silent roads:build -- --area tn-tunis --input osm/tunisia.osm.pbf --out roads-out
+          } | tee build.log
+          ls -l roads-out
+          sha256sum roads-out/*.bin
+      - name: Memory when the server loads them
+        run: npx tsx .github/roads/measure.ts roads-out | tee measure.log
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '### Road files'
+            echo '```'
+            cat build.log measure.log 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: road-files
+          path: |
+            roads-out/*.bin
+            build.log
+            measure.log
+          retention-days: 14
