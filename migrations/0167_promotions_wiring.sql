@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS promotion_cards (
 
 ALTER TABLE promotions ADD COLUMN IF NOT EXISTS card_id text;
 
--- Undo (run by hand only; drops the stored discounts of open quotes and the card pictures, never money records):
+-- Run by hand only; drops the stored discounts of open quotes and the card pictures, never money records.
+-- undo:
 -- ALTER TABLE promotions DROP COLUMN IF EXISTS card_id;
 -- DROP TABLE IF EXISTS promotion_cards;
 -- ALTER TABLE quotes DROP COLUMN IF EXISTS applied_discount;

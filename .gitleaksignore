@@ -30,3 +30,14 @@ c8dc18ba914bd9d6cc99cbdb64aea72a6a9958e1:test/riders/nearby_roads_rules.test.ts:
 5a66ef6285f68220dcd64ad6c25d32fe8c3a69bf:contracts/fixtures/map_cars.json:generic-api-key:23
 5a66ef6285f68220dcd64ad6c25d32fe8c3a69bf:contracts/fixtures/map_cars.json:generic-api-key:24
 5a66ef6285f68220dcd64ad6c25d32fe8c3a69bf:contracts/fixtures/map_cars.json:generic-api-key:25
+# Promotions wiring (2026-12-11): the same made-up car keys of contracts/fixtures/map_cars.json, in this branch's own
+# contract-copy commit (the copy is byte for byte, not edited here). Only these exact fingerprints are ignored.
+9aa3b4347e33947e88cdc017b61b7207abb8e4e4:contracts/fixtures/map_cars.json:generic-api-key:7
+9aa3b4347e33947e88cdc017b61b7207abb8e4e4:contracts/fixtures/map_cars.json:generic-api-key:8
+9aa3b4347e33947e88cdc017b61b7207abb8e4e4:contracts/fixtures/map_cars.json:generic-api-key:16
+9aa3b4347e33947e88cdc017b61b7207abb8e4e4:contracts/fixtures/map_cars.json:generic-api-key:20
+9aa3b4347e33947e88cdc017b61b7207abb8e4e4:contracts/fixtures/map_cars.json:generic-api-key:21
+9aa3b4347e33947e88cdc017b61b7207abb8e4e4:contracts/fixtures/map_cars.json:generic-api-key:22
+9aa3b4347e33947e88cdc017b61b7207abb8e4e4:contracts/fixtures/map_cars.json:generic-api-key:23
+9aa3b4347e33947e88cdc017b61b7207abb8e4e4:contracts/fixtures/map_cars.json:generic-api-key:24
+9aa3b4347e33947e88cdc017b61b7207abb8e4e4:contracts/fixtures/map_cars.json:generic-api-key:25
