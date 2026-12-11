@@ -80,11 +80,6 @@ const rules = (extra: Record<string, unknown>) => {
   const r = sample("rider_app_config"), d = sample("driver_app_config");
   return { version: 1, publishedAt: clock.now.toISOString(), country: "SE", currency: "SEK", tips: r.tips ?? [], raiseSteps: r.raiseSteps ?? [], driverBonus: d.driverBonus ?? {}, ...extra };
 };
-const nearbyCount = async () => {
-  const res = await call(app, "GET", `/rider/nearby-vehicles?lat=${NORRMALM.lat}&lng=${NORRMALM.lng}`, rider);
-  expect(res.statusCode, res.body).toBe(200);
-  return (res.json().items as unknown[]).length;
-};
 const quote = async () => (await call(app, "POST", "/quotes", rider, { pickup: NORRMALM, dropoff: SODERMALM, stops: [], categoryIds: ["economy"] })).json().quotes[0] as { quoteId: string; pickupEtaSeconds: number | null; availability: string };
 async function book() {
   const q = await quote();
@@ -99,7 +94,6 @@ const pause = async (paused: boolean) => {
   await database.db.deleteFrom("dispatch_controls").execute();
   if (paused) await database.db.insertInto("dispatch_controls").values({ zone_id: "Z001", paused: true, mode: null, by: null, at: clock.now, version: 1 }).execute();
 };
-const onlineStatus = async (key: Key) => (await call(app, "GET", "/driver/profile", drivers[key].headers)).json().onlineStatus as string;
 
 beforeAll(async () => {
   database = await freshDatabase();
