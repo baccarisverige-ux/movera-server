@@ -18,7 +18,7 @@ import { call, NORRMALM, SODERMALM, signIn, testWorld, WORLD_JWT_SECRET } from "
  * Contract v0.18.218 (contract.json#staleFix; owner "A: stay visible up to 30 min"). The bug: a driver app in the
  * background on a phone that stands still sends its last position again with its real measured time; after 300 s the
  * driver was dropped from the rider's nearby cars and from dispatch while he stayed online. Now a fix sent with resentAt
- * from a car that stands still counts for CountryRules.staleFixMaxMinutes (default 30).
+ * from a car that stands still counts for CountryRules.staleFixMaxMinutes (default 20, owner; range 5-60).
  * A = the new driver app (sends resentAt), B = an older app (does not). Both stand still near Sergels torg.
  * Every "counts" expectation on A fails on the server before this change; every expectation on B passes before and after.
  */
@@ -143,14 +143,14 @@ beforeEach(async () => {
 describe("the rule (drivers/fixAge.ts = contract.json#staleFix.rule, cases of fixtures/stale_fix.json)", () => {
   // The contract's cases, word for word (the server's contract copy gets the file with the v0.18.218 sync).
   const CASES: Array<[string, number, number, boolean, boolean, number, boolean]> = [
-    ["fresh fix, old app", 20, 5, false, false, 30, true],
-    ["old app, still phone, 6 min: today's rule", 360, 5, false, false, 30, false],
-    ["re-sent, still, 6 min", 360, 5, true, false, 30, true],
-    ["re-sent, still, 29 min 59 s", 1799, 5, true, false, 30, true],
-    ["re-sent, still, 30 min: over", 1800, 5, true, false, 30, false],
-    ["re-sent, moving, 6 min: 300 s rule", 360, 5, true, true, 30, false],
-    ["re-sent, moving, 4 min: still fresh", 240, 5, true, true, 30, true],
-    ["re-sent, still, the phone went silent 121 s ago", 600, 121, true, false, 30, false],
+    ["fresh fix, old app", 20, 5, false, false, 20, true],
+    ["old app, still phone, 6 min: today's rule", 360, 5, false, false, 20, false],
+    ["re-sent, still, 6 min", 360, 5, true, false, 20, true],
+    ["re-sent, still, 19 min 59 s", 1199, 5, true, false, 20, true],
+    ["re-sent, still, 20 min: over", 1200, 5, true, false, 20, false],
+    ["re-sent, moving, 6 min: 300 s rule", 360, 5, true, true, 20, false],
+    ["re-sent, moving, 4 min: still fresh", 240, 5, true, true, 20, true],
+    ["re-sent, still, the phone went silent 121 s ago", 600, 121, true, false, 20, false],
     ["setting 5: 6 min is over", 360, 5, true, false, 5, false],
     ["setting 60: 59 min counts", 3540, 5, true, false, 60, true],
   ];
@@ -166,7 +166,7 @@ describe("the rule (drivers/fixAge.ts = contract.json#staleFix.rule, cases of fi
 
   it("the windows are the ones of before; the setting reads defensively; a wrong resentAt is no resentAt", () => {
     expect([POSITION_FRESH_SECONDS, RECEIVED_WITHIN_SECONDS]).toEqual([DISPATCH_FIX_MAX_AGE_SECONDS, STALE_AFTER_SECONDS]);
-    expect([undefined, null, 4, 61, 7.5, "x", 5, 60, "45"].map(staleFixMinutesOf)).toEqual([30, 30, 30, 30, 30, 30, 5, 60, 45]);
+    expect([undefined, null, 4, 61, 7.5, "x", 5, 60, "45"].map(staleFixMinutesOf)).toEqual([20, 20, 20, 20, 20, 20, 5, 60, 45]);
     expect([{}, { staleFixMaxMinutes: 5 }, { staleFixMaxMinutes: 60 }].map(staleFixProblem)).toEqual([null, null, null]);
     for (const bad of [4, 61, 7.5, "30", null, true]) expect(staleFixProblem({ staleFixMaxMinutes: bad }), String(bad)).toContain("5 to 60");
     const now = new Date("2026-12-11T12:00:00Z");
@@ -188,7 +188,7 @@ describe("a still phone that sends its last position again", () => {
     const rows = await database.db.selectFrom("driver_locations").select(["driver_id", "resent_at", "stale_until", "measured_at"]).orderBy("driver_id").execute();
     const a = rows.find((r) => r.driver_id === drivers.A.id)!, b = rows.find((r) => r.driver_id === drivers.B.id)!;
     expect(a.resent_at?.toISOString()).toBe(clock.now.toISOString());
-    expect(a.stale_until?.getTime()).toBe(a.measured_at.getTime() + 30 * 60_000);
+    expect(a.stale_until?.getTime()).toBe(a.measured_at.getTime() + 20 * 60_000);
     expect(a.measured_at.toISOString(), "measuredAt stays the real GPS time").toBe(measured.A.toISOString());
     expect([b.resent_at, b.stale_until]).toEqual([null, null]);
     // Both are still online: going offline is decided by the received time, unchanged.
@@ -296,12 +296,14 @@ describe("the limits of the rule", () => {
     expect((await again("A", { moving: true })).json()).toMatchObject({ accepted: 0 });
   });
 
-  it("default 30 min: counts at 29 min, not stored after 30 min", async () => {
-    await standStill(29 * 60);
+  it("default 20 min (also for a driver without a country): counts at 19 min, not stored after 20 min", async () => {
+    await database.db.updateTable("drivers").set({ country: null }).where("driver_id", "=", drivers.A.id).execute();
+    await standStill(19 * 60);
     expect(await nearbyCount()).toBe(1);
     later(61);
     expect((await again("A")).json()).toMatchObject({ accepted: 0 });
     expect(await nearbyCount()).toBe(0);
+    await database.db.updateTable("drivers").set({ country: "SE" }).where("driver_id", "=", drivers.A.id).execute();
   });
 
   it("the phone goes silent: after 120 s without a send the re-sent position no longer counts", async () => {

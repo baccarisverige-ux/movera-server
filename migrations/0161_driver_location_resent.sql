@@ -1,4 +1,4 @@
--- v0.18.218 (contract.json#staleFix; owner "A: stay visible up to 30 min"): a driver app in the background on a phone that
+-- v0.18.218 (contract.json#staleFix; owner "A: stay visible", default 20 min): a driver app in the background on a phone that
 -- stands still sends its last position again, now marked with GeoFix.resentAt. Two nullable columns on driver_locations:
 -- resent_at   = the phone's clock at the re-send (NULL = a newly measured position, or an app that does not send it);
 -- stale_until = until when this re-sent position of a car that stands still counts for nearby cars and dispatch

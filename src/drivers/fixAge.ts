@@ -1,7 +1,7 @@
 import { sql, type RawBuilder } from "kysely";
 
 /**
- * v0.18.218 (contract.json#staleFix; owner "A: stay visible up to 30 min"): does a stored driver position count where
+ * v0.18.218 (contract.json#staleFix; owner "A: stay visible", default 20 min): does a stored driver position count where
  * the PLACE matters (riders' nearby cars, dispatch candidates, the pickup time, admin offers and pickers)?
  *
  * The bug: a driver app in the background on a phone that stands still gets no new position from the phone and sends its
@@ -11,7 +11,7 @@ import { sql, type RawBuilder } from "kysely";
  * The rule (one place, read by every site): a position counts when
  *   (a) it was measured in the last POSITION_FRESH_SECONDS (300; the rule of before, unchanged), OR
  *   (b) it was sent with resentAt, the car stands still (moving is not true), the server received it in the last
- *       RECEIVED_WITHIN_SECONDS (120) and it was measured in the last CountryRules.staleFixMaxMinutes (default 30).
+ *       RECEIVED_WITHIN_SECONDS (120) and it was measured in the last CountryRules.staleFixMaxMinutes (default 20; the owner set 20, range 5-60).
  * (b) is worked out when the fix is stored (driver_locations.stale_until = measured_at + the country's minutes, NULL when
  * it does not apply), so a read needs no country lookup. A driver app that sends no resentAt never has stale_until:
  * exactly the behaviour of before. A driver who was moving when the phone went quiet keeps the 300 s rule.
@@ -22,7 +22,7 @@ export const POSITION_FRESH_SECONDS = 300;
 /** A re-sent position only counts while the phone keeps sending (= STALE_AFTER_SECONDS, drivers/service.ts). */
 export const RECEIVED_WITHIN_SECONDS = 120;
 /** CountryRules.staleFixMaxMinutes: default and range (contract.json#staleFix.defaultMinutes / rangeMinutes). */
-export const STALE_FIX_DEFAULT_MINUTES = 30;
+export const STALE_FIX_DEFAULT_MINUTES = 20;
 export const STALE_FIX_RANGE: readonly [number, number] = [5, 60];
 /** A resentAt further from the server's clock than this is not used (contract.json#staleFix.server). */
 export const RESENT_AHEAD_MS = 60 * 1000;

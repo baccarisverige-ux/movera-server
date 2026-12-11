@@ -455,7 +455,7 @@ type LocationFacts = {
   /** v0.18.110 BQ-V44 (bonusCampaigns.counting.who): only an active account counts toward a campaign. */
   account_status: string;
   has_open_entry: boolean;
-  /** v0.18.218 (contract.json#staleFix): his country's CountryRules.staleFixMaxMinutes (default 30). */
+  /** v0.18.218 (contract.json#staleFix): his country's CountryRules.staleFixMaxMinutes (default 20; also for a driver without a country). */
   stale_fix_minutes: number;
   /** v0.18.93 (contract.json#autoArrive): + the trip's kept distances and whether its waiting clock stands still. */
   /** v0.18.108 (contract.json#autoArrive.stops): + the trip's stops and stop visits (the geofence job at middle stops). */
