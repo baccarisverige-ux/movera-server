@@ -1,4 +1,5 @@
 import { contract } from "../contract/contract.js";
+import { demoteOldPositions } from "./oldPosition.js";
 
 /**
  * Automatic dispatch decisions (contract v0.5.1 §3.6, contract.json#dispatch), as the admin panel's rules
@@ -17,7 +18,8 @@ export type DispatchDoc = {
   timeZone: string;
   radar: { on: boolean; drivers: number; seconds: number; then: Then; steps?: number[] };
   /** v0.18.27 reaskAfterSeconds (owner Q1, exclusive only): the wait before decliners are asked again (missing = seconds). */
-  exclusive: { on: boolean; drivers: number; seconds: number; then: Then; steps?: number[]; reaskAfterSeconds?: number };
+  /** v0.18.219 oldPositionSeconds (contract.json#oldPositionOffers.setting, exclusive only): the answer time of a driver with an old position (missing = 8). */
+  exclusive: { on: boolean; drivers: number; seconds: number; then: Then; steps?: number[]; reaskAfterSeconds?: number; oldPositionSeconds?: number };
   /** v0.18.9 (owner 2026-11-01, rule 16): which offer goes out first; missing = auto (choose decides, as before). */
   start?: { mode: StartChoice; nearKm?: number };
   /** v0.18.9: farthest pickup (km, missing = widest step) and longest pickup ETA (min, 0 / missing = off). */
@@ -118,9 +120,11 @@ export type Candidate = {
   neighbour?: boolean;
   /** v0.18.33 (owner Q7): a driver on a trip who can still reach this booked ride in time (Exclusive only, never Radar). */
   bookedNext?: boolean;
+  /** v0.18.219 (contract.json#oldPositionOffers.oldPosition): his position counts only by the re-send rule (measured more than 300 s ago). */
+  oldPosition?: boolean;
 };
 
-export type Ranked = { id: string; km: number; score: number; fav: boolean; near: boolean; riding: boolean; out: boolean; neighbour?: boolean; bookedNext?: boolean };
+export type Ranked = { id: string; km: number; score: number; fav: boolean; near: boolean; riding: boolean; out: boolean; neighbour?: boolean; bookedNext?: boolean; oldPosition?: boolean };
 
 /** v0.18.9: a mode's own search steps (radar.steps / exclusive.steps), else the shared radius.steps. */
 export function stepsOf(doc: DispatchDoc, mode: Mode): number[] {
@@ -190,9 +194,10 @@ export function rank(doc: DispatchDoc, candidates: Candidate[], categoryId: stri
       if (w && r !== null && r !== undefined) score += halfUp((w / wsum) * 100 * Math.max(0, Math.min(1, r)));
     }
     const out = (!!f && !near && !d.bookedNext) || !(d.categoryIds ?? [categoryId]).includes(categoryId) || km > maxKm || (maxEta > 0 && eta > maxEta);
-    return { id: d.driverId, km, score, fav: fav && !!weights.get("favourite"), near, riding: !!f, out, ...(d.neighbour ? { neighbour: true } : {}), ...(d.bookedNext ? { bookedNext: true } : {}) };
+    return { id: d.driverId, km, score, fav: fav && !!weights.get("favourite"), near, riding: !!f, out, ...(d.neighbour ? { neighbour: true } : {}), ...(d.bookedNext ? { bookedNext: true } : {}), ...(d.oldPosition && !f ? { oldPosition: true } : {}) };
   });
-  return rows.sort((a, b) => b.score - a.score || a.km - b.km || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  // v0.18.219 (contract.json#oldPositionOffers.ranking): an old-position driver stands after the fresh drivers at a similar distance.
+  return demoteOldPositions(rows.sort((a, b) => b.score - a.score || a.km - b.km || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
 }
 
 function inRange(doc: DispatchDoc, ranked: Ranked[], mode: Mode, km: number, step = Number.MAX_SAFE_INTEGER): Ranked[] {
