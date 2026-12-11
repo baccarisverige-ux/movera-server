@@ -215,21 +215,23 @@ describe("v0.18.209 movera credit: switch ON", () => {
     expect(lines.find((l) => l.code === "cash_collected")?.amountMinor).toBe(-FARE);
   });
 
-  it("driver earnings period: moveraCredit total, net includes it", async () => {
+  it("driver earnings period: moveraCredit total as its own field; net is the earnings on the full fare (the credit is not added)", async () => {
     const { trip, driverId } = await onBoard(SE);
     await complete(trip);
     const report = await driverEarnings(database.db, driverId, { period: "week", from: FROM.toISOString(), to: TO.toISOString(), timeZone: SE.tz, currency: "SEK" }, NOW);
     const p = report.periods[0]! as { moveraCredit?: { amountMinor: number }; net: { amountMinor: number } };
     expect(p.moveraCredit).toEqual({ amountMinor: DISCOUNT, currency: "SEK" });
-    expect(p.net.amountMinor).toBe(EARNINGS + DISCOUNT);
+    // Owner 2026-12-11 (moveraCredit.settlement): the driver earns fare − commission once; the credit is not extra income.
+    expect(p.net.amountMinor).toBe(EARNINGS);
   });
 
-  it("dac7_counts_credit: netEarnings includes the credit; moveraCredit total", async () => {
+  it("dac7_counts_credit: netEarnings = earnings on the full fare (the credit is its own total, not added); cash = the cash really taken", async () => {
     const { trip, driverId } = await onBoard(SE);
     await complete(trip);
     const rows = await incomeRows(database.db, { year: 2026, detail: "quarter", zones: null }, [{ payeeId: driverId, currency: "SEK" }]);
     const totals = rows[0] as Record<string, { amountMinor: number }>;
-    expect(totals["netEarnings"]!.amountMinor).toBe(EARNINGS + DISCOUNT);
+    expect(totals["netEarnings"]!.amountMinor).toBe(EARNINGS);
+    expect(totals["cashCollectedByDriver"]!.amountMinor).toBe(FARE - DISCOUNT);
     expect(totals["moveraCredit"]).toEqual({ amountMinor: DISCOUNT, currency: "SEK" });
   });
 

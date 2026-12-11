@@ -24,7 +24,7 @@ import { pickupInRunningEvent, WAITING_PAID, WAITING_NO_SHOW } from "./timers.js
 import { etaNowLocked } from "../etaNow.js";
 import { writeAutoMessage } from "../messages.js";
 import { backAt, chargedSecondsAt, rebookWaitingAlerts, tripGeofence } from "./geofence.js";
-import { fixMoveraCredit } from "../../finance/moveraCredit.js";
+import { fixCreditAtStart, lowerMoveraLines } from "../../finance/moveraCredit.js";
 import { boardDiscount } from "../../promotions/wire.js";
 
 /* ---------------------------------------------------------------- the driver's steps */
@@ -78,7 +78,11 @@ export async function driverStep(trx: Trx, driverId: string, tripId: string, com
     // device) and put on the lines as they are now, BEFORE the credit is fixed. null = no discount: nothing changes.
     const promoLines = await boardDiscount(trx, trip, set.fare_lines ?? trip.fare_lines, Number(set.commission_minor ?? trip.commission_minor ?? 0), now);
     if (promoLines !== null) set.fare_lines = promoLines;
-    set.movera_credit_minor = await fixMoveraCredit(trx, { ...trip, fare_lines: set.fare_lines ?? trip.fare_lines } as TripRow);
+    // Owner D6 (weeklyCap.apply): over the driver's weekly cap the discount line is lowered to the credit (the rider pays
+    // the difference in the car, never the driver).
+    const fixed = await fixCreditAtStart(trx, { ...trip, fare_lines: set.fare_lines ?? trip.fare_lines, commission_minor: set.commission_minor ?? trip.commission_minor } as TripRow, now);
+    set.movera_credit_minor = fixed.creditMinor;
+    if (fixed.fareLines !== null) set.fare_lines = fixed.fareLines;
     const boarded = await applyCommand(trx, trip, { command, actor: "driver", now, set });
     await etaNowLocked(trx, tripId, now);
     // From now on the server watches for the driver going silent (owner decision 2026-10-26).
@@ -91,10 +95,18 @@ export async function driverStep(trx: Trx, driverId: string, tripId: string, com
     const waiting = trip.waiting as Waiting | null;
     const set: Updateable<TripsTable> = { started_at: now, ...noPickupEta(trip) };
     // v0.18.209 (contract.json#moveraCredit.fixedAtStart): a trip boarded by an older build is fixed at Start trip.
-    if (trip.movera_credit_minor === null || trip.movera_credit_minor === undefined) set.movera_credit_minor = await fixMoveraCredit(trx, trip);
+    let lowerTo: number | null = null;
+    if (trip.movera_credit_minor === null || trip.movera_credit_minor === undefined) {
+      const fixed = await fixCreditAtStart(trx, trip, now);
+      set.movera_credit_minor = fixed.creditMinor;
+      if (fixed.fareLines !== null) lowerTo = fixed.creditMinor;
+    }
     if (waiting && waiting.chargedSeconds > 0 && !((trip.fare_lines as FareLine[]) ?? []).some((l) => l.code === "waiting")) {
       Object.assign(set, fareColumns(trip, await fareWithWaiting(trx, trip, waiting.chargedSeconds)));
     }
+    // Owner D6 (weeklyCap.apply): over the weekly cap the discount line is lowered to the credit.
+    const lowered = lowerTo === null ? null : lowerMoveraLines(set.fare_lines ?? trip.fare_lines, lowerTo);
+    if (lowered) set.fare_lines = JSON.stringify(lowered);
     const started = await applyCommand(trx, trip, { command, actor: "driver", now, set });
     // Live 5+5 2026-11-08 (problem 5): no drop-off ETA yet (the tick booked at boarding has not run): it runs now.
     if ((trip.eta as { target?: string } | null)?.target !== "dropoff") await etaNowLocked(trx, tripId, now);

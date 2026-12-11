@@ -123,9 +123,9 @@ const SUMS = sql`
   coalesce(sum(amount) FILTER (WHERE kind = 'fee_share'), 0) AS "feeShare",
   coalesce(sum(commission) FILTER (WHERE kind = 'trip'), 0) AS "moveraCommission",
   coalesce(sum(movera_fee), 0) AS "moveraFees",
-  coalesce(sum(amount) FILTER (WHERE kind <> 'payout'), 0) AS "netEarnings",
+  coalesce(sum(amount) FILTER (WHERE kind NOT IN ('payout', 'movera_credit')), 0) AS "netEarnings",
   coalesce(sum(amount) FILTER (WHERE kind = 'movera_credit'), 0) AS "moveraCredit",
-  coalesce(sum(cash) FILTER (WHERE kind IN ('trip', 'tip')), 0) AS "cashCollectedByDriver",
+  coalesce(sum(cash) FILTER (WHERE kind IN ('trip', 'tip')), 0) - coalesce(sum(amount) FILTER (WHERE kind = 'movera_credit'), 0) AS "cashCollectedByDriver",
   coalesce(sum(paid_out), 0) AS "paidOutByMovera"`;
 
 type Group = { payee_id: string; payee_kind: "company" | "driver"; currency: string; period: string; drivers: string[]; line_key?: string | null; trip_id?: string | null; zone_id?: string | null; payment_method?: string | null; local_time?: string; has_trip?: boolean; is_payout?: boolean } & Record<string, unknown>;

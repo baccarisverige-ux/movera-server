@@ -23,7 +23,7 @@ import { promotionsEnabled } from "./switch.js";
  *   free end  trips/commands.ts applyCommand        releaseTripDiscount (cancel, no driver, no-show: budget and ride back)
  *   clean-up  jobs/housekeeping.ts                  sweepPromotions   (safety net + promotions past their end)
  * Owner rules: Movera never pays from its own pocket (discount = min(percent, cap per ride, Movera's commission on the
- * ride), at the quote, at board and at the paid end); pay in the car only (Rule D); the wallet pays first, the discount after (D4: the credit is
+ * ride), at the quote and at board here; at the paid end by Lane B's creditAtEnd); pay in the car only (Rule D); the wallet pays first, the discount after (D4: the credit is
  * min(discount, fare − wallet), Lane B creditAtEnd); the driver ledger is Lane B's (promotions never write it).
  */
 
@@ -131,16 +131,6 @@ export async function boardDiscount(trx: Trx, trip: { trip_id: string; driver_id
   const base = discountableMinor(lines.map((l) => ({ code: l.code, amountMinor: l.amount.amountMinor })));
   const line = await repriceHold(trx, { tripId: trip.trip_id, newBaseMinor: base, commissionMinor, now });
   return JSON.stringify(line ? [...lines, line] : lines);
-}
-
-/**
- * Owner rule 2026-12-11 ("Movera must NEVER pay from its own pocket"): the credit of a paid end is never more than
- * Movera's commission on the ride as it is paid (an early end or a fare change after boarding may have lowered it), so
- * Movera's net on the ride is never below 0. A trip without a credit (0) stays 0: today's trip end exactly.
- */
-export function creditWithinCommission(creditMinor: number, commissionMinor: number | string | null | undefined): number {
-  if (creditMinor <= 0) return creditMinor;
-  return Math.max(0, Math.min(creditMinor, Math.floor(Number(commissionMinor ?? 0))));
 }
 
 /** One promotions step in a savepoint: an error rolls back only the step, never the trip end (the sweep settles it later). */

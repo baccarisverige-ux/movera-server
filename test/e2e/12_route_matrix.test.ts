@@ -18,7 +18,12 @@ import { contractOps as contractOpsOf, serverRoutes, type Op } from "./routeMatr
  * Routes the server serves that the contract does not (yet) list, with who may call them. v0.18.13 (audit M4): the four
  * refund routes are in openapi.yaml now, so nothing is left here.
  */
-const EXTRA: Record<string, Op> = {};
+const EXTRA: Record<string, Op> = {
+  // Map cars on roads (owner 2026-12-10): the per-country settings API; its contract draft is
+  // docs/contract-notes/map-cars-roads.md §5 (the contracts repo has its own queue).
+  "GET /admin/maps/cars-on-roads": { actors: ["admin"], permission: "settings.read" },
+  "PUT /admin/maps/cars-on-roads": { actors: ["admin"], permission: "settings.publish" },
+};
 const contractOps = () => contractOpsOf(EXTRA);
 
 let sim: Sim;

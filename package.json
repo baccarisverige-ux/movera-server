@@ -15,6 +15,7 @@
     "test": "vitest run",
     "migrate": "tsx src/db/migrateCli.ts",
     "admin": "tsx src/admin/cli.ts",
+    "roads:build": "tsx src/maps/roads/buildCli.ts",
     "contract:verify": "cd contracts && sha256sum -c --quiet CHECKSUMS && echo contract ok",
     "test:coverage": "vitest run --coverage",
     "lint": "eslint .",
