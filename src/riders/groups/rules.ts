@@ -101,8 +101,10 @@ export function ruleSql(rule: GroupRule, ctx: RuleContext): RawBuilder<boolean> 
     case "rides_with_stops": return compare(count(sql`jsonb_array_length(t.stops) > 0`), rule.op, v);
     case "money_spent": return compare(sql`(SELECT coalesce(sum(t.fare_minor), 0) FROM trips t WHERE ${done} AND t.currency = ${currency})`, rule.op, v);
     case "avg_price": return compare(sql`(SELECT avg(t.fare_minor) FROM trips t WHERE ${done} AND t.currency = ${currency})`, rule.op, v);
-    // A promotion discount line is {code: "discount", paidBy: "movera", source: {type: "promotion", id}} (contract.json#riderGroups.ruleKeys.promotions_used).
-    case "promotions_used": return compare(count(sql`jsonb_path_exists(t.fare_lines, '$[*] ? (@.code == "discount" && @.source.type == "promotion")')`), rule.op, v);
+    // v0.18.213 (contract.json#riderGroups.ruleKeys.promotions_used): the rider's counted promotion discounts, one per
+    // paid ride with a promotion discount (promotion_holds state counted, settled in the period).
+    case "promotions_used": return compare(sql`(SELECT count(*) FROM promotion_holds h WHERE h.rider_id = r.rider_id AND h.state = 'counted'
+      AND h.settled_at >= ${sinceSql} AND h.settled_at <= ${now}::timestamptz)`, rule.op, v);
     case "tips_given": return compare(count(sql`t.tip IS NOT NULL AND t.tip <> 'null'::jsonb`), rule.op, v);
     case "unpaid_balance": return compare(sql`CASE WHEN r.outstanding_currency = ${currency} THEN r.outstanding_minor ELSE 0 END`, rule.op, v);
     case "joined_days_ago": return compare(sql`floor(extract(epoch FROM (${now}::timestamptz - r.created_at)) / ${DAY_S})`, rule.op, v);

@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { forgetLiveDocuments } from "../../src/config/service.js";
 import { PLACEHOLDER_CARD_ID, placeholderPng } from "../../src/promotions/cards.js";
 import { sweepPromotions, wireHooks } from "../../src/promotions/wire.js";
+import { runRecount } from "../../src/riders/groups/recount.js";
 import { bookAndAccept, drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "./harness.js";
 
 /**
@@ -645,3 +646,86 @@ describe("owner HARD rule 2026-12-11: a rider is never in two promotions at the 
     expect(await slotOf(other.id)).toEqual([]);
   });
 });
+
+describe("rider groups (0.18.210) as a promotion's audience: real groups, nothing refused", () => {
+  const discountOfQuote = async (who: Rider) => ((await who.quote({ categoryIds: ["economy"] })).body["quotes"][0] as Json)["appliedDiscount"] as Json | undefined;
+  const slotOf = async (riderId: string) => (await sql<{ promotion_id: string }>`SELECT promotion_id FROM promotion_rider_slots WHERE rider_id = ${riderId} AND released_at IS NULL`.execute(sim.db)).rows.map((r) => r.promotion_id);
+  const uses = async (groupId: string) => (await sql<{ promotion_id: string; active: boolean }>`SELECT promotion_id, active FROM rider_group_uses WHERE group_id = ${groupId}`.execute(sim.db)).rows;
+  const recountState = async (groupId: string) => (await sql<{ recount_state: string }>`SELECT recount_state FROM rider_groups WHERE group_id = ${groupId}`.execute(sim.db)).rows[0]!.recount_state;
+  const rate = (riderId: string, sum: number) => sql`UPDATE riders SET rating_sum = ${sum}, rating_count = 10 WHERE rider_id = ${riderId}`.execute(sim.db);
+  const endOf = async (id: string) => {
+    const p = await owner.get(`/admin/promotions/${id}`);
+    const res = await owner.post(`/admin/promotions/${id}/end`, { expectedVersion: p.body["version"] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  };
+  /** A group of the riders rated 4.5 or more, counted once (the recount the timer would run). */
+  async function topRated(name: string): Promise<string> {
+    const made = await owner.post("/admin/rider-groups", { name, country: "SE", rules: [{ key: "rating", op: "gte", value: 4.5 }] });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    await runRecount(sim.db, sim.clock.now);
+    return made.body["groupId"] as string;
+  }
+
+  it("group_member_gets_the_discount_non_member_not; start marks the use and asks a recount; a new member gets it at his next quote; End marks the use inactive", async () => {
+    await setSwitches(true, true);
+    await endOthers();
+    await rate(rider.id, 49);
+    await rate(other.id, 30);
+    const groupId = await topRated("Top rated");
+    const read = await owner.get(`/admin/rider-groups/${groupId}`);
+    expect(read.body).toMatchObject({ members: 1, usedBy: [], heldByPromotions: [] });
+    const g = await started({ audience: "group", groupId, names: { sv: "G", en: "Gold", fr: "G" } });
+    expect(await uses(groupId)).toEqual([{ promotion_id: g["promotionId"], active: true }]);
+    expect(await recountState(groupId)).toBe("requested");
+    await runRecount(sim.db, sim.clock.now);
+    expect(await discountOfQuote(rider)).toMatchObject({ id: g["promotionId"] });
+    expect(await discountOfQuote(other)).toBeUndefined();
+    // `other` becomes a member at the next recount, and gets the discount at his next quote.
+    await rate(other.id, 48);
+    await sql`UPDATE rider_groups SET recount_state = 'requested' WHERE group_id = ${groupId} AND recount_state = 'idle'`.execute(sim.db);
+    await runRecount(sim.db, sim.clock.now);
+    expect(await discountOfQuote(other)).toMatchObject({ id: g["promotionId"] });
+    // While a running promotion uses the group its rules are locked (409 group_in_use, with the name).
+    const group = await owner.get(`/admin/rider-groups/${groupId}`);
+    const locked = await owner.put(`/admin/rider-groups/${groupId}`, { expectedVersion: group.body["version"], rules: [{ key: "rating", op: "gte", value: 4 }] });
+    expect(locked.status).toBe(409);
+    expect(locked.body).toMatchObject({ reason: "group_in_use", details: ["Gold"] });
+    await endOf(g["promotionId"]);
+    expect(await uses(groupId)).toEqual([{ promotion_id: g["promotionId"], active: false }]);
+    expect((await owner.put(`/admin/rider-groups/${groupId}`, { expectedVersion: group.body["version"], rules: [{ key: "rating", op: "gte", value: 4 }] })).status).toBe(200);
+  });
+
+  it("held_member_handed_over: the group shows heldByPromotions and held-riders counts the group's members; the held member joins when his promotion ends", async () => {
+    await setSwitches(true, true);
+    await endOthers();
+    const third = await sim.rider(2);
+    const a = await started({ audience: "picked", pickedRiderIds: [third.id], names: { sv: "A", en: "Alpha", fr: "A" } });
+    expect(await discountOfQuote(third)).toMatchObject({ id: a["promotionId"] });
+    await rate(rider.id, 49);
+    await rate(other.id, 30);
+    await rate(third.id, 50);
+    const groupId = await topRated("Top rated 2");
+    // Nothing is refused: the group's promotion is saved and started although Alpha holds `third`.
+    const draft = await owner.post("/admin/promotions", promotion({ cardId: PLACEHOLDER_CARD_ID, audience: "group", groupId, percentOff: 30, names: { sv: "G2", en: "Gold2", fr: "G2" } }));
+    expect(draft.status, JSON.stringify(draft.body)).toBe(201);
+    const g = await owner.post(`/admin/promotions/${draft.body["promotionId"]}/start`, { expectedVersion: draft.body["version"] });
+    expect(g.status, JSON.stringify(g.body)).toBe(200);
+    await runRecount(sim.db, sim.clock.now);
+    expect(await discountOfQuote(rider)).toMatchObject({ id: g.body["promotionId"] });
+    // The group detail: one other promotion holds one of its members (counts only, no rider ids).
+    const detail = await owner.get(`/admin/rider-groups/${groupId}`);
+    expect(detail.body["heldByPromotions"]).toEqual([{ promotionId: a["promotionId"], name: "Alpha", riders: 1 }]);
+    expect(JSON.stringify(detail.body["heldByPromotions"])).not.toContain(third.id);
+    // The promotion side counts the group's members the same way.
+    const held = await owner.get(`/admin/promotions/${g.body["promotionId"]}/held-riders`);
+    expect(held.body).toMatchObject({ heldBy: [{ promotionId: a["promotionId"], name: "Alpha", riders: 1 }] });
+    expect(await discountOfQuote(third)).toMatchObject({ id: a["promotionId"] });
+    // Alpha ends: `third` is handed over to the group's promotion at once.
+    await endOf(a["promotionId"]);
+    expect(await slotOf(third.id)).toEqual([g.body["promotionId"]]);
+    expect(await discountOfQuote(third)).toMatchObject({ id: g.body["promotionId"], percentOff: 30 });
+    expect((await owner.get(`/admin/rider-groups/${groupId}`)).body["heldByPromotions"]).toEqual([]);
+    await endOf(g.body["promotionId"]);
+  });
+});
+

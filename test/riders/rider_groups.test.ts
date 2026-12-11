@@ -307,21 +307,25 @@ describe("rider groups (contract.json#riderGroups)", () => {
     expect((await membersOf(g.groupId)).map((m) => m.rider_id)).toContain("rdr_o001");
   });
 
-  it("promotions_used counts a {code: discount, source.type: promotion} line on a completed ride; a discount line without a source counts 0", async () => {
+  it("promotions_used counts the rider's counted promotion discounts in the period (promotion_holds); held, released or older ones count 0", async () => {
     const { checkRules, matchSql } = await import("../../src/riders/groups/rules.js");
     await rider("rdr_u001");
     await rider("rdr_u002");
-    await ride("rdr_u001", { daysAgo: 1 });
-    await ride("rdr_u002", { daysAgo: 1 });
-    await sql`UPDATE trips SET fare_lines = ${JSON.stringify([{ code: "base", amountMinor: 20000 }, { code: "discount", paidBy: "movera", amountMinor: -2000, source: { type: "promotion", id: "prm_1" } }])}::jsonb WHERE rider_id = 'rdr_u001'`.execute(database.db);
-    await sql`UPDATE trips SET fare_lines = ${JSON.stringify([{ code: "base", amountMinor: 20000 }, { code: "discount", paidBy: "movera", amountMinor: -2000 }])}::jsonb WHERE rider_id = 'rdr_u002'`.execute(database.db);
-    const used = async (riderId: string, op: "eq", value: number) => {
-      const where = matchSql("SE", checkRules([{ key: "promotions_used", op, value, periodDays: 30 }], true), { now: clock.now, currency: "SEK" });
-      return (await sql<{ n: number }>`SELECT count(*)::int AS n FROM riders r WHERE r.rider_id = ${riderId} AND ${where}`.execute(database.db)).rows[0]!.n;
+    const hold = (id: string, riderId: string, state: string, settledDaysAgo: number | null) => sql`INSERT INTO promotion_holds
+      (hold_id, source_type, source_id, rider_id, quote_id, currency, percent_off, cap_minor, amount_minor, state, expires_at, created_at, settled_at)
+      VALUES (${id}, 'promotion', 'prm_x', ${riderId}, ${"quo_" + id}, 'SEK', 20, 5000, 2000, ${state}, ${ago(0)}, ${ago(40)}, ${settledDaysAgo === null ? null : ago(settledDaysAgo)})`.execute(database.db);
+    await hold("phd_1", "rdr_u001", "counted", 2);
+    await hold("phd_2", "rdr_u001", "counted", 45);
+    await hold("phd_3", "rdr_u002", "held", null);
+    await hold("phd_4", "rdr_u002", "released", 3);
+    const used = async (riderId: string, value: number, periodDays?: number) => {
+      const where = matchSql("SE", checkRules([{ key: "promotions_used", op: "eq", value, ...(periodDays ? { periodDays } : {}) }], true), { now: clock.now, currency: "SEK" });
+      return (await sql<{ n: number }>`SELECT count(*)::int AS n FROM riders r WHERE r.rider_id = ${riderId} AND ${where}`.execute(database.db)).rows[0]!.n === 1;
     };
-    expect(await used("rdr_u001", "eq", 1)).toBe(1);
-    expect(await used("rdr_u002", "eq", 0)).toBe(1);
-    expect(await used("rdr_u002", "eq", 1)).toBe(0);
+    expect(await used("rdr_u001", 1, 30)).toBe(true);
+    expect(await used("rdr_u001", 2)).toBe(true);
+    expect(await used("rdr_u002", 0, 30)).toBe(true);
+    expect(await used("rdr_u002", 0)).toBe(true);
   });
 
   it("rider_group_uses: active=true blocks rule edits, maxRiders and archive (409 group_in_use with names); active=false blocks nothing", async () => {

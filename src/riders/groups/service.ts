@@ -97,8 +97,29 @@ export async function listGroups(ex: Executor, who: Principal, q: { country?: st
   return { items };
 }
 
+/**
+ * v0.18.213 (contract.json#promotions.onePerRider, groupSide; owner 2026-12-11 "nothing is refused"): for each OTHER
+ * promotion that holds members of this group while a promotion using it (rider_group_uses active, not ended) wants them,
+ * how many it holds. Those riders stay on it and join the group's promotion when it ends or their rides on it are used
+ * (promotions/handover.ts). One query; [] when no running or paused promotion uses the group. Counts only, no rider ids.
+ */
+export async function heldByPromotions(ex: Executor, groupId: string): Promise<Array<{ promotionId: string; name: string; riders: number }>> {
+  const rows = (await sql<{ promotion_id: string; names: Record<string, string>; riders: string }>`
+    SELECT s.promotion_id, p.names, count(DISTINCT m.rider_id) AS riders
+    FROM rider_group_members m
+    JOIN rider_group_uses u ON u.group_id = m.group_id AND u.active
+    JOIN promotions gp ON gp.promotion_id = u.promotion_id AND gp.status IN ('running', 'paused')
+    JOIN promotion_rider_slots s ON s.rider_id = m.rider_id AND s.country = gp.country AND s.released_at IS NULL AND s.promotion_id <> gp.promotion_id
+    JOIN promotions p ON p.promotion_id = s.promotion_id
+    WHERE m.group_id = ${groupId} AND m.state = 'member'
+    GROUP BY s.promotion_id, p.names, p.created_at
+    ORDER BY p.created_at, s.promotion_id`.execute(ex)).rows;
+  return rows.map((r) => ({ promotionId: r.promotion_id, name: r.names.en || r.names.sv || r.names.fr || r.promotion_id, riders: Number(r.riders) }));
+}
+
 export async function getGroup(ex: Executor, who: Principal, groupId: string) {
-  return view(ex, await readVisible(ex, who, groupId));
+  const row = await readVisible(ex, who, groupId);
+  return { ...(await view(ex, row)), heldByPromotions: await heldByPromotions(ex, groupId) };
 }
 
 export type CreateBody = { name: string; country: string; rules: unknown; maxRiders?: number | null };
