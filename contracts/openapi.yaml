@@ -26587,13 +26587,15 @@ components:
           allOf:
           - $ref: '#/components/schemas/Taximeter'
           description: 'v0.18.209 (contract.json#moveraCredit.taximeter, owner 2026-12-11): TripProjection.taximeter (driver
-            view only; never in the rider or admin views) { fixedPrice, collectFromRider, moveraPart, final }: present from
-            accepted (accept, driver_to_pickup, arrived, on board, and on the paid end the driver''s trip end) when the trip
-            is paid in the car, the setting was on at accept, and the trip has a Movera discount: before boarding a fare line
-            { code: discount, paidBy: movera }, from boarding a stored credit above 0 (a weekly cap that leaves 0 removes
-            the field; the driver then collects the full fare). Absent on a trip cancelled without a paid end. OFF (the default):
-            TripProjection.taximeter and CompletePreview.taximeter are absent; every answer is byte-identical to the setting
-            not existing.'
+            view only; never in the rider or admin views) { fixedPrice, collectFromRider, moveraPart, final, keyedPrice? }:
+            present from accepted (accept, driver_to_pickup, arrived, on board, and on the paid end the driver''s trip end)
+            on a pay-in-car trip that SHOWED the split: the setting was on at accept AND the fare had a Movera discount line
+            (paidBy movera) at accept (both kept on the trip). Once shown it stays to the end, also when the Movera part becomes
+            0 at boarding (the weekly cap used up, or the discount line removed at boarding): then moveraPart is 0, collectFromRider
+            = fare − wallet part (the full fare to collect) and the driver app says texts.noMoveraPart instead of the Movera
+            line. A trip that never showed it (setting off, no Movera discount at accept) never gets the field. Absent on
+            a trip cancelled without a paid end. OFF (the default): TripProjection.taximeter and CompletePreview.taximeter
+            are absent; every answer is byte-identical to the setting not existing.'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
@@ -35291,9 +35293,9 @@ components:
           allOf:
           - $ref: '#/components/schemas/Taximeter'
           description: 'v0.18.209 (contract.json#moveraCredit.taximeter, owner 2026-12-11): CompletePreview.taximeter (driver
-            only): the same object with final=true, from the frozen price: fixedPrice = CompletePreview.total, collectFromRider
-            = CompletePreview.cashDue, moveraPart = CompletePreview.moveraCredit; present under the same conditions (setting
-            on at accept, moveraCredit above 0).'
+            only): the same object with final=true and keyedPrice, from the frozen price: fixedPrice = CompletePreview.total,
+            collectFromRider = CompletePreview.cashDue, moveraPart = CompletePreview.moveraCredit (0 when absent); present
+            under the same conditions (the trip showed the split).'
       additionalProperties: false
     RouteRequest:
       type: object
@@ -50700,11 +50702,13 @@ components:
         = TripProjection.walletApplied / the preview''s wallet part, 0 when absent). final=false before boarding: the EXPECTED
         split, moveraPart = min(the Movera discount, Movera''s commission on the ride, total − the wallet part known then),
         the wallet first (moveraCredit.order); the weekly cap and the wallet are applied at boarding, so the numbers can still
-        change and the app says texts.lockedAtStart. final=true from boarding: moveraPart = TripProjection.moveraCredit (the
-        stored credit, wallet first), collectFromRider = TripProjection.cashToCollect. A route change (or any new fare version)
-        gives the new fare: fixedPrice is the new total and collectFromRider follows; moveraPart stays the stored credit (never
-        above total − wallet part). The driver app keeps the fixedPrice it showed when final became true and, when a later
-        fixedPrice differs, shows texts.rekey before Complete; CompletePreview.taximeter is the final word.'
+        change and the app says texts.lockedAtStart. final=true from boarding: moveraPart = the stored credit (TripProjection.moveraCredit,
+        0 when none), collectFromRider = TripProjection.cashToCollect (fare − wallet − credit). A route change (or any new
+        fare version) gives the new fare: fixedPrice is the new total and collectFromRider follows; moveraPart stays the stored
+        credit (never above total − wallet part). keyedPrice (Money, present from boarding) is the fixed price the driver
+        keyed at boarding, stored on the trip; when fixedPrice differs from keyedPrice the driver app shows texts.rekey with
+        the new fixedPrice before Complete (no phone memory needed, an app restart keeps it). CompletePreview.taximeter is
+        the final word.'
       required:
       - fixedPrice
       - collectFromRider
@@ -50726,6 +50730,11 @@ components:
         final:
           type: boolean
           description: false before boarding (the expected split, may still change), true from boarding.
+        keyedPrice:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'From boarding: the fixed price the driver keyed at boarding (stored on the trip); fixedPrice other
+            than this = re-key (texts.rekey).'
       additionalProperties: false
     PayoutMoveraPart:
       type: object

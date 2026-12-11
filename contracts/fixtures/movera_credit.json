@@ -120,7 +120,9 @@
     {"name": "wallet_first", "boarded": true, "settingOn": true, "total": 10000, "discount": 3000, "commission": 4000, "wallet": 8000, "storedCredit": 3000, "expect": {"fixedPrice": 10000, "collectFromRider": 0, "moveraPart": 2000, "final": true}},
     {"name": "weekly_cap_lowered", "boarded": true, "settingOn": true, "total": 20000, "discount": 3000, "commission": 4000, "wallet": 0, "storedCredit": 1000, "expect": {"fixedPrice": 20000, "collectFromRider": 19000, "moveraPart": 1000, "final": true}},
     {"name": "route_change_new_fare", "boarded": true, "settingOn": true, "total": 26000, "discount": 3000, "commission": 5200, "wallet": 0, "storedCredit": 3000, "expect": {"fixedPrice": 26000, "collectFromRider": 23000, "moveraPart": 3000, "final": true}},
-    {"name": "weekly_cap_left_zero_absent", "boarded": true, "settingOn": true, "total": 20000, "discount": 3000, "commission": 4000, "wallet": 0, "storedCredit": 0, "expect": null},
+    {"name": "weekly_cap_left_zero_stays_full_collect", "boarded": true, "settingOn": true, "total": 20000, "discount": 3000, "commission": 4000, "wallet": 0, "storedCredit": 0, "expect": {"fixedPrice": 20000, "collectFromRider": 20000, "moveraPart": 0, "final": true}},
+    {"name": "discount_removed_at_boarding_stays_full_collect", "boarded": true, "settingOn": true, "total": 20000, "discount": 0, "discountAtAccept": 3000, "commission": 4000, "wallet": 0, "storedCredit": 0, "expect": {"fixedPrice": 20000, "collectFromRider": 20000, "moveraPart": 0, "final": true}},
+    {"name": "no_discount_at_accept_absent", "boarded": false, "settingOn": true, "total": 20000, "discount": 0, "discountAtAccept": 0, "commission": 4000, "wallet": 0, "storedCredit": null, "expect": null},
     {"name": "setting_off_absent", "boarded": true, "settingOn": false, "total": 20000, "discount": 3000, "commission": 4000, "wallet": 0, "storedCredit": 3000, "expect": null}
   ],
   "receiptNumber": {
