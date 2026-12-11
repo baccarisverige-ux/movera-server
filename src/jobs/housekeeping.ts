@@ -11,6 +11,7 @@ import { sweepDocumentExpiry, sweepSignUpReminders } from "../drivers/reminders.
 import { liftEndedPauses } from "../riders/moderation.js";
 import { purgeOldShares } from "../safety/shareCleanup.js";
 import { ACCOUNT_ERASE, eraseDueAccounts } from "../accounts/deletion.js";
+import { sweepPromotions } from "../promotions/wire.js";
 import type { TimerHandler } from "./timers.js";
 
 /**
@@ -48,6 +49,8 @@ export const BOOK_SILENCE_CHECKS = "book_silence_checks";
 export const DOCUMENT_EXPIRY = "document_expiry";
 export const SIGN_UP_REMINDERS = "sign_up_reminders";
 export const LIFT_ENDED_PAUSES = "lift_ended_pauses";
+/** v0.18.213 (contract.json#promotions.counting): promotions past their end, and held discounts nobody settled. */
+export const SWEEP_PROMOTIONS = "sweep_promotions";
 
 /** A delete clean-up: removes at most `limit` rows, returns how many it removed. */
 type Cleanup = (ex: Executor, now: Date, limit: number) => Promise<number>;
@@ -109,6 +112,8 @@ const JOBS: Record<string, (ex: Executor, now: Date) => Promise<unknown>> = {
   [LIFT_ENDED_PAUSES]: liftEndedPauses,
   // v0.18.134 (contract.json#accountDeletion.job): erase accounts 30 days after the request (dry-run while the switch is off).
   [ACCOUNT_ERASE]: eraseDueAccounts,
+  // v0.18.213 (contract.json#promotions.counting): the hourly safety net; nothing to do while no promotion exists.
+  [SWEEP_PROMOTIONS]: sweepPromotions,
 };
 
 /** Every housekeeping kind (recurring: re-armed at start, booked at start). Not trip or safety: not in the loud list. */

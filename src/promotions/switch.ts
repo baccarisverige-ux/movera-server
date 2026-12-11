@@ -21,3 +21,17 @@ export function checkPromotionsSetting(document: unknown): void {
   const ok = typeof set === "object" && set !== null && !Array.isArray(set) && typeof (set as Record<string, unknown>)["enabled"] === "boolean" && Object.keys(set).every((k) => k === "enabled");
   if (!ok) throw badRequest("The promotions setting needs its on / off switch only.", "promotions_setting_invalid");
 }
+
+/**
+ * The wiring's save check (config/service.ts checkDocument, country_rules): the switch shape above, and promotions may
+ * only be ON where Movera's discount credit is ON in the same country document (CountryRules.moveraCredit.enabled,
+ * contract 0.18.209). A promotion discount is paid to the driver as that credit on a pay-in-car trip; with the credit
+ * off the rider would pay the full fare, so the pair "promotions on, credit off" is refused in both directions.
+ */
+export function checkPromotionsNeedCredit(document: unknown): void {
+  checkPromotionsSetting(document);
+  const doc = document as { promotions?: { enabled?: unknown }; moveraCredit?: { enabled?: unknown } } | null;
+  if (doc?.promotions?.enabled === true && doc.moveraCredit?.enabled !== true) {
+    throw badRequest("Switch Movera's discount credit on in this country first: promotions are paid to the driver as that credit.", "promotions_need_movera_credit");
+  }
+}

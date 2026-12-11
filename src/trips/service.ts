@@ -1,3 +1,4 @@
+import { holdAtBooking } from "../promotions/wire.js";
 import { maxRiderDebtOf, riderDebt } from "../riders/debt.js";
 import { writeAutoMessage } from "./messages.js";
 import { checkOpenBookedCap, checkWindow, planBookedRide } from "../reservations/service.js";
@@ -159,6 +160,8 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   // v0.18.33 (fix job 5 R29, contract.json#afterTestRules.walletFirst): the wallet pays first from booking on — the part
   // of the fare the balance in the trip's currency covers is reserved now (worked out again at boarding).
   const walletApplied = bookingRules.walletFirst ? await walletCovers(trx, riderId, quote.currency, Number(quote.total_minor)) : 0;
+  // v0.18.213 (contract.json#promotions.counting): the quote's discount is held now (null: none, today's booking).
+  const discountedLines = await holdAtBooking(trx, { quote, tripId, riderId, paymentMethod: body.paymentMethod, now });
   try {
     await trx
       .insertInto("trips")
@@ -182,7 +185,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
         quote_expires_at: quote.expires_at,
         currency: quote.currency,
         fare_minor: quote.total_minor,
-        fare_lines: JSON.stringify(quote.fare_lines),
+        fare_lines: discountedLines ?? JSON.stringify(quote.fare_lines),
         booked_fare_minor: quote.total_minor,
         driver_earnings_minor: driverEarnings,
         commission_minor: commissionOf(Number(quote.total_minor), quote.fare_lines, driverEarnings, 0, 0),

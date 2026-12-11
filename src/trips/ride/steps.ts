@@ -25,6 +25,7 @@ import { etaNowLocked } from "../etaNow.js";
 import { writeAutoMessage } from "../messages.js";
 import { backAt, chargedSecondsAt, rebookWaitingAlerts, tripGeofence } from "./geofence.js";
 import { fixMoveraCredit } from "../../finance/moveraCredit.js";
+import { boardDiscount } from "../../promotions/wire.js";
 
 /* ---------------------------------------------------------------- the driver's steps */
 
@@ -73,6 +74,10 @@ export async function driverStep(trx: Trx, driverId: string, tripId: string, com
     set.wallet_applied_minor = walletFirstOf(trip) ? await walletCovers(trx, trip.rider_id, trip.currency, Number(set.fare_minor ?? trip.fare_minor)) : 0;
     // v0.18.209 (contract.json#moveraCredit.fixedAtStart): Movera's credit is fixed when the trip starts, with the switch
     // as it is now; a later promotion or switch change does not move it (0 = none, the switch OFF: today's trip).
+    // v0.18.213 (contract.json#promotions.counting): a held promotion discount is checked (shared phone / account /
+    // device) and put on the lines as they are now, BEFORE the credit is fixed. null = no discount: nothing changes.
+    const promoLines = await boardDiscount(trx, trip, set.fare_lines ?? trip.fare_lines, now);
+    if (promoLines !== null) set.fare_lines = promoLines;
     set.movera_credit_minor = await fixMoveraCredit(trx, { ...trip, fare_lines: set.fare_lines ?? trip.fare_lines } as TripRow);
     const boarded = await applyCommand(trx, trip, { command, actor: "driver", now, set });
     await etaNowLocked(trx, tripId, now);

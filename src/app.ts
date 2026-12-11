@@ -1,3 +1,4 @@
+import { promotionRoutes } from "./promotions/routes.js";
 import { GoogleRoutesRouter, setLiveTrafficConfigured } from "./maps/googleRoutes.js";
 import { noteSilentFallback, setSilentFallbackLog } from "./maps/liveTraffic.js";
 import { configureSessionCache } from "./auth/sessionCache.js";
@@ -369,6 +370,8 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     await blockedPairRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     // v0.18.110 BQ-V44 (contract.json#bonusCampaigns): Admin › Drivers › Bonuses and the driver's Campaigns.
     await bonusRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
+    // v0.18.213 (contract.json#promotions): rider promotions + vouchers; OFF until CountryRules.promotions.enabled.
+    await promotionRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     await configRoutes(app, { db, jwtSecret, defaultZoneId: env.DEFAULT_ZONE_ID, smsConnected: sosSms !== undefined, paymentMethods: supportedPaymentMethods(env.PAYMENT_METHODS_PAUSED), ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
     // v0.18.163 (owner 2026-11-25 "We cannot use data for open street map"): no OSRM any more, whatever OSRM_URL says
     // (the variable is left as it is; OsrmRouter stays in maps/routing.ts, unused, Rule 21). Roads = the straight-line

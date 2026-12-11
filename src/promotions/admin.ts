@@ -73,7 +73,7 @@ export function languagesMissing(p: { names: Partial<Names>; texts: Partial<Name
   return LANGS.filter((l) => (p.names[l] ?? "").trim() === "" || (p.texts[l] ?? "").trim() === "");
 }
 
-function checkRoles(who: Who, input: PromotionInput): void {
+export function checkRoles(who: Who, input: PromotionInput): void {
   requireMay(who, "draft");
   if (input.audience === "everyone") requireMay(who, "everyone");
   const colours = (input.bandColour ?? LOOK_DEFAULTS.bandColour).toUpperCase() !== LOOK_DEFAULTS.bandColour || (input.tagColour ?? LOOK_DEFAULTS.tagColour).toUpperCase() !== LOOK_DEFAULTS.tagColour;
@@ -109,7 +109,7 @@ export async function createPromotion(trx: Trx, who: Who, input: PromotionInput,
   return (await promotionById(trx, id))!;
 }
 
-async function lockedFor(trx: Trx, promotionId: string, expectedVersion: number): Promise<PromotionRow> {
+export async function lockedFor(trx: Trx, promotionId: string, expectedVersion: number): Promise<PromotionRow> {
   const p = await promotionById(trx, promotionId, true);
   if (p === null) throw notFound("No such promotion.", "promotion_not_found");
   if (p.version !== expectedVersion) throw new ApiError("version_mismatch", "The promotion changed; reload it.", { reason: "promotion_changed" });

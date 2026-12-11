@@ -1,3 +1,4 @@
+import { checkPromotionsNeedCredit } from "../promotions/switch.js";
 import { followFloor } from "../riders/debtFloor.js";
 import { checkCountryCashOffers } from "../drivers/owes.js";
 import { pickupSpotsProblem } from "./pickupSpots.js";
@@ -119,6 +120,8 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "country_rules") checkSmsSignIn(zone.kind, document);
   // v0.18.157 (contract.json#smsSignIn.otherCountries.setting): CountryRules.smsSignInOtherCountries (home standard only).
   if (doc === "country_rules") checkSmsSignInOther(zone.kind, zone.country, document);
+  // v0.18.213 (contract.json#promotions.setting): CountryRules.promotions { enabled }; ON needs moveraCredit ON.
+  if (doc === "country_rules") checkPromotionsNeedCredit(document);
   // v0.18.189 (contract.json#biometricSignIn.setting): CountryRules.biometricSignIn (country standard only; enabled, maxAgeDays).
   if (doc === "country_rules") checkBiometricSignIn(zone.kind, document);
   // v0.18.86 J5b (contract.json#commissionSteps.validation): the steps have their own reason and details, so they are

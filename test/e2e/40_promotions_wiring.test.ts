@@ -1,0 +1,306 @@
+import { sql } from "kysely";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { forgetLiveDocuments } from "../../src/config/service.js";
+import { sweepPromotions, wireHooks } from "../../src/promotions/wire.js";
+import { bookAndAccept, drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "./harness.js";
+
+/**
+ * v0.18.213 draft (Lane B job 2 step b2, the wiring; owner D1 "promotions stay OFF at launch"): the promotions engine
+ * joined to a real ride through the HTTP API (quote → booking → board → paid end / cancel), with the two country
+ * switches (CountryRules.promotions.enabled, CountryRules.moveraCredit.enabled). The first block proves the rule of the
+ * job: with the switch OFF a started promotion changes NOTHING (the quote answer is the same, key for key).
+ */
+
+let sim: Sim;
+let osrm: Awaited<ReturnType<typeof fakeOsrm>>;
+let rider: Rider;
+let other: Rider;
+let driver: Driver;
+let owner: Admin;
+
+const promotion = (o: Json = {}): Json => ({
+  country: "SE", currency: "SEK", timeZone: "Europe/Stockholm", names: { sv: "Höst", en: "Autumn", fr: "Automne" }, texts: { sv: "20 % rabatt", en: "20 % off", fr: "20 % de remise" },
+  audience: "everyone", percentOff: 20, capMinor: 5000, ridesPerRider: 2, budgetMinor: 100000, startsLocal: "2026-10-01T00:00", endsLocal: "2026-11-30T00:00", ...o,
+});
+
+/** The two country switches, written the way the tests of both jobs write them (the live country standard of SE). */
+async function setSwitches(promotions: boolean, moveraCredit: boolean) {
+  const document = JSON.stringify({ promotions: { enabled: promotions }, moveraCredit: { enabled: moveraCredit } });
+  await sql`
+    INSERT INTO config_live (doc, zone_id, version, document, published_at, published_by) VALUES ('country_rules', 'standard-SE', 1, ${document}, now(), NULL)
+    ON CONFLICT (doc, zone_id) DO UPDATE SET document = config_live.document || ${document}::jsonb`.execute(sim.db);
+  forgetLiveDocuments();
+}
+
+/** A started promotion, made through the admin API with the switch on (start is refused while it is off). */
+async function started(o: Json = {}): Promise<Json> {
+  const made = await owner.post("/admin/promotions", promotion(o));
+  expect(made.status, JSON.stringify(made.body)).toBe(201);
+  const start = await owner.post(`/admin/promotions/${made.body["promotionId"]}/start`, { expectedVersion: made.body["version"] });
+  expect(start.status, JSON.stringify(start.body)).toBe(200);
+  return start.body;
+}
+
+const row = async (id: string) => (await sql<{ status: string; paused_reason: string | null; paid_minor: string; held_minor: string }>`SELECT status, paused_reason, paid_minor, held_minor FROM promotions WHERE promotion_id = ${id}`.execute(sim.db)).rows[0]!;
+const holds = async (tripId: string) => (await sql<{ state: string; amount_minor: string; release_reason: string | null }>`SELECT state, amount_minor, release_reason FROM promotion_holds WHERE trip_id = ${tripId}`.execute(sim.db)).rows;
+const count = async (table: "promotion_holds" | "promotion_enrolments") => Number((await sql<{ n: string }>`SELECT count(*) AS n FROM ${sql.table(table)}`.execute(sim.db)).rows[0]!.n);
+const credits = async (tripId: string) => (await sim.db.selectFrom("earnings_entries").select(["amount_minor"]).where("trip_id", "=", tripId).where("kind", "=", "movera_credit").execute()).map((e) => Number(e.amount_minor));
+/** A quote answer without what differs between any two calls (ids, times). */
+const stable = (body: Json) => JSON.parse(JSON.stringify(body, (key, value) => (["quoteId", "expiresAt", "serverTime", "requestId", "pickupEtaSeconds"].includes(key) ? undefined : value)));
+const discountOf = (trip: Json) => (trip["fareLines"] as Json[]).filter((l) => l["code"] === "discount");
+
+async function finish(tripId: string) {
+  await sim.advance(60);
+  await driver.moveTo(PLACES.medborgar);
+  await sim.advance(17 * 60);
+  await driver.moveTo(PLACES.medborgar);
+  const done = await driver.command(tripId, "complete");
+  expect(done.status, JSON.stringify(done.body)).toBe(200);
+  return done.body;
+}
+
+beforeAll(async () => {
+  osrm = await fakeOsrm({ distance: 8000, duration: 1080 });
+  sim = await Sim.start({ osrmUrl: osrm.url });
+  rider = await sim.rider(0);
+  other = await sim.rider(1);
+  driver = await sim.driver(1, PLACES.nearSergels);
+  owner = await sim.owner();
+});
+afterAll(async () => {
+  await sim.stop();
+  await osrm.close();
+});
+
+describe("switch OFF = today", () => {
+  let before: Json;
+  let promotionId: string;
+
+  it("switch_off_quote_unchanged: a running promotion changes no key of the quote answer", async () => {
+    const first = await rider.quote();
+    expect(first.status).toBe(201);
+    before = stable(first.body);
+    // A promotion is started while the switches are on, then both go off (the launch state, D1).
+    await setSwitches(true, true);
+    promotionId = (await started())["promotionId"];
+    await setSwitches(false, false);
+    const after = await rider.quote();
+    expect(after.status).toBe(201);
+    expect(stable(after.body)).toEqual(before);
+    for (const q of after.body["quotes"] as Json[]) expect(q).not.toHaveProperty("appliedDiscount");
+    expect(await count("promotion_enrolments")).toBe(0);
+  });
+
+  it("promotions_on_credit_off_quote_unchanged: no discount is shown where Movera cannot credit the driver", async () => {
+    await setSwitches(true, false);
+    const after = await rider.quote();
+    expect(stable(after.body)).toEqual(before);
+    expect(await count("promotion_enrolments")).toBe(0);
+    await setSwitches(false, false);
+  });
+
+  it("switch_off_ride_unchanged: booking, boarding and the paid end hold, credit and count nothing", async () => {
+    const { tripId, quote } = await bookAndAccept(sim, rider, driver);
+    expect(discountOf(await rider.trip(tripId))).toEqual([]);
+    await drive(driver, tripId, "in_trip");
+    const done = await finish(tripId);
+    expect(done["fare"]).toEqual(quote["total"]);
+    expect(done).not.toHaveProperty("moveraCredit");
+    expect(await credits(tripId)).toEqual([]);
+    expect(await count("promotion_holds")).toBe(0);
+    expect(await row(promotionId)).toMatchObject({ paid_minor: "0", held_minor: "0", status: "running" });
+  });
+
+  it("switch_off_rider_sees_no_promotion and a start is refused (409 promotions_off)", async () => {
+    const active = await rider.get("/rider/promotions/active");
+    expect(active.status).toBe(200);
+    expect(active.body["promotion"]).toBeNull();
+    const draft = await owner.post("/admin/promotions", promotion());
+    const start = await owner.post(`/admin/promotions/${draft.body["promotionId"]}/start`, { expectedVersion: draft.body["version"] });
+    expect(start.status).toBe(409);
+    expect(start.body["reason"]).toBe("promotions_off");
+    // The first promotion is ended so the blocks below start clean.
+    const p = await owner.get(`/admin/promotions/${promotionId}`);
+    expect((await owner.post(`/admin/promotions/${promotionId}/end`, { expectedVersion: p.body["version"] })).status).toBe(200);
+  });
+});
+
+describe("switch ON: one ride, quote to paid end", () => {
+  let promo: Json;
+  let amount: number;
+
+  it("quote_applies_discount: total stays the full price, appliedDiscount is 20 % capped, paid by Movera", async () => {
+    await setSwitches(true, true);
+    promo = await started();
+    const quotes = await rider.quote({ categoryIds: ["economy"] });
+    const quote = quotes.body["quotes"][0] as Json;
+    const ridePart = (quote["fareLines"] as Json[]).filter((l) => ["base", "distance", "time", "minimum_adjust", "surge"].includes(l["code"])).reduce((s, l) => s + l["amount"]["amountMinor"], 0);
+    amount = Math.min(5000, Math.floor((ridePart * 20 + 50) / 100));
+    expect(amount).toBeGreaterThan(0);
+    expect(quote["appliedDiscount"]).toEqual({ source: "promotion", id: promo["promotionId"], amount: { amountMinor: amount, currency: "SEK" }, percentOff: 20, paidBy: "movera" });
+    const plain = await other.quote({ categoryIds: ["economy"], paymentMethod: "card" });
+    expect(plain.body["quotes"][0]).not.toHaveProperty("appliedDiscount");
+    expect(plain.body["quotes"][0]["total"]).toEqual(quote["total"]);
+  });
+
+  it("active_promotion: the rider's Home ticket reads the real route", async () => {
+    await sql`UPDATE riders SET last_seen_zone_id = 'Z001', language = 'sv' WHERE rider_id = ${rider.id}`.execute(sim.db);
+    const active = await rider.get("/rider/promotions/active");
+    expect(active.status).toBe(200);
+    expect(active.body["promotion"]).toMatchObject({ id: promo["promotionId"], title: "Höst", text: "20 % rabatt", percentOff: 20, ridesLeft: 2, ridesTotal: 2, maxDiscountMinor: 5000, currency: "SEK", rideTypes: [], look: { bandColour: "#000000", tagColour: "#2563EB" } });
+  });
+
+  it("hold_at_booking → board_fixes_credit → finish_counts: cash + credit = fare, budget counts what was paid", async () => {
+    const { tripId, quote } = await bookAndAccept(sim, rider, driver);
+    expect(await holds(tripId)).toEqual([{ state: "held", amount_minor: String(amount), release_reason: null }]);
+    expect(await row(promo["promotionId"])).toMatchObject({ held_minor: String(amount), paid_minor: "0" });
+    expect(discountOf(await rider.trip(tripId))).toEqual([{ code: "discount", amount: { amountMinor: -amount, currency: "SEK" }, paidBy: "movera", source: { type: "promotion", id: promo["promotionId"] } }]);
+    const boarded = await drive(driver, tripId, "rider_onboard");
+    expect(boarded["moveraCredit"]).toEqual({ amountMinor: amount, currency: "SEK" });
+    await drive(driver, tripId, "in_trip");
+    const done = await finish(tripId);
+    expect(done["fare"]).toEqual(quote["total"]);
+    expect(done["moveraCredit"]).toEqual({ amountMinor: amount, currency: "SEK" });
+    const trip = await sim.db.selectFrom("trips").select(["cash_collected_minor", "fare_minor"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    expect(Number(trip.cash_collected_minor) + amount).toBe(Number(trip.fare_minor));
+    expect(await credits(tripId)).toEqual([amount]);
+    expect(await holds(tripId)).toEqual([{ state: "counted", amount_minor: String(amount), release_reason: null }]);
+    expect(await row(promo["promotionId"])).toMatchObject({ held_minor: "0", paid_minor: String(amount), status: "running" });
+  });
+
+  it("results_and_list: rides, riders, discount given and credit paid agree with the ledger", async () => {
+    const results = await owner.get(`/admin/promotions/${promo["promotionId"]}/results`);
+    expect(results.status).toBe(200);
+    expect(results.body).toMatchObject({ rides: 1, riders: 1, ridersReached: 1, discountGiven: { amountMinor: amount, currency: "SEK" }, creditPaid: { amountMinor: amount, currency: "SEK" }, budget: { amountMinor: 100000, currency: "SEK" }, budgetLeft: { amountMinor: 100000 - amount, currency: "SEK" } });
+    const list = await owner.get("/admin/promotions?country=SE&status=running");
+    expect(list.status).toBe(200);
+    expect(list.body["promotions"]).toHaveLength(1);
+    expect(list.body["promotions"][0]).toMatchObject({ promotionId: promo["promotionId"], status: "running", budgetUsed: { amountMinor: amount, currency: "SEK" }, budget: { amountMinor: 100000, currency: "SEK" } });
+    expect((await rider.get("/rider/promotions/active")).body["promotion"]).toMatchObject({ ridesLeft: 1 });
+  });
+
+  it("cancel_releases_hold: the budget and the rider's ride come back", async () => {
+    const { tripId } = await rider.book();
+    expect((await row(promo["promotionId"])).held_minor).toBe(String(amount));
+    const cancel = await rider.command(tripId, "cancel", { reasonCode: "plans_changed" });
+    expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
+    expect(await holds(tripId)).toMatchObject([{ state: "released" }]);
+    expect(await row(promo["promotionId"])).toMatchObject({ held_minor: "0", paid_minor: String(amount) });
+    expect((await rider.get("/rider/promotions/active")).body["promotion"]).toMatchObject({ ridesLeft: 1 });
+  });
+
+  it("booking_refused_when_discount_gone: a paused promotion gives 409 discount_not_available, never a silent full price", async () => {
+    const quotes = await rider.quote({ categoryIds: ["economy"] });
+    const quote = quotes.body["quotes"][0] as Json;
+    expect(quote).toHaveProperty("appliedDiscount");
+    const now = await owner.get(`/admin/promotions/${promo["promotionId"]}`);
+    const paused = await owner.post(`/admin/promotions/${promo["promotionId"]}/pause`, { expectedVersion: now.body["version"] });
+    expect(paused.body).toMatchObject({ status: "paused", pausedReason: "admin" });
+    const res = await rider.post("/trips", { quoteId: quote["quoteId"], categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "cash" });
+    expect(res.status).toBe(409);
+    expect(res.body["reason"]).toBe("discount_not_available");
+    expect(await sim.db.selectFrom("trips").select("trip_id").where("quote_id", "=", quote["quoteId"]).execute()).toEqual([]);
+    const fresh = await rider.quote({ categoryIds: ["economy"] });
+    expect(fresh.body["quotes"][0]).not.toHaveProperty("appliedDiscount");
+    const again = await owner.post(`/admin/promotions/${promo["promotionId"]}/start`, { expectedVersion: paused.body["version"] });
+    expect(again.body).toMatchObject({ status: "running" });
+  });
+
+  it("board_refuses_shared_account: no credit is fixed, the rider pays the full fare, the hold is released", async () => {
+    await sql`UPDATE riders SET email = 'same@movera.test' WHERE rider_id = ${other.id}`.execute(sim.db);
+    await sql`UPDATE drivers SET email = 'same@movera.test' WHERE driver_id = ${driver.id}`.execute(sim.db);
+    const { tripId, quote } = await bookAndAccept(sim, other, driver);
+    expect(quote).toHaveProperty("appliedDiscount");
+    const boarded = await drive(driver, tripId, "rider_onboard");
+    expect(boarded).not.toHaveProperty("moveraCredit");
+    expect(discountOf(boarded)).toEqual([]);
+    expect(await holds(tripId)).toEqual([{ state: "released", amount_minor: String(amount), release_reason: "shared_account" }]);
+    await drive(driver, tripId, "in_trip");
+    const done = await finish(tripId);
+    expect(await credits(tripId)).toEqual([]);
+    const trip = await sim.db.selectFrom("trips").select(["cash_collected_minor", "fare_minor"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    expect(Number(trip.cash_collected_minor)).toBe(Number(trip.fare_minor));
+    expect(done["fare"]).toEqual(quote["total"]);
+    await sql`UPDATE drivers SET email = NULL WHERE driver_id = ${driver.id}`.execute(sim.db);
+  });
+
+  it("count_failure_never_fails_the_trip_end; the sweep settles it from the ledger", async () => {
+    await sql`UPDATE riders SET email = NULL WHERE rider_id = ${other.id}`.execute(sim.db);
+    const { tripId } = await bookAndAccept(sim, other, driver);
+    await drive(driver, tripId, "in_trip");
+    wireHooks.beforeSettle = async () => {
+      throw new Error("test: the count step fails");
+    };
+    try {
+      await finish(tripId);
+    } finally {
+      delete wireHooks.beforeSettle;
+    }
+    expect(await credits(tripId)).toEqual([amount]);
+    expect(await holds(tripId)).toMatchObject([{ state: "held" }]);
+    await sim.advance(10 * 60);
+    expect(await sim.db.transaction().execute((trx) => sweepPromotions(trx, sim.clock.now))).toBe(1);
+    expect(await holds(tripId)).toEqual([{ state: "counted", amount_minor: String(amount), release_reason: null }]);
+    expect(await row(promo["promotionId"])).toMatchObject({ held_minor: "0", paid_minor: String(amount * 2) });
+  });
+});
+
+describe("admin: read, edit, budget, sweep", () => {
+  it("edit_draft_then_locked_fields_when_running", async () => {
+    const made = await owner.post("/admin/promotions", promotion({ audience: "picked", pickedRiderIds: [rider.id], names: { en: "Draft" }, texts: {} }));
+    expect(made.status).toBe(201);
+    expect(made.body).toMatchObject({ status: "draft", audience: "picked", pickedRiderIds: [rider.id], cap: { amountMinor: 5000, currency: "SEK" }, look: { bandColour: "#000000", tagColour: "#2563EB" }, designs: [] });
+    const id = made.body["promotionId"];
+    const edited = await owner.put(`/admin/promotions/${id}`, { expectedVersion: made.body["version"], promotion: promotion({ audience: "picked", pickedRiderIds: [rider.id, other.id], percentOff: 30, designs: [{ mediaId: "med_1", descriptions: { en: "One" } }] }) });
+    expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+    expect(edited.body).toMatchObject({ percentOff: 30, version: made.body["version"] + 1, pickedRiderIds: [rider.id, other.id], designs: [{ mediaId: "med_1", enabled: true }] });
+    expect((await owner.put(`/admin/promotions/${id}`, { expectedVersion: made.body["version"], promotion: promotion() })).status).toBe(409);
+    const start = await owner.post(`/admin/promotions/${id}/start`, { expectedVersion: edited.body["version"] });
+    expect(start.status).toBe(200);
+    const live = promotion({ audience: "picked", pickedRiderIds: [rider.id, other.id], percentOff: 30 });
+    const locked = await owner.put(`/admin/promotions/${id}`, { expectedVersion: start.body["version"], promotion: { ...live, percentOff: 50, capMinor: 9000 } });
+    expect(locked.status).toBe(409);
+    expect(locked.body["reason"]).toBe("promotion_locked_field");
+    const words = await owner.put(`/admin/promotions/${id}`, { expectedVersion: start.body["version"], promotion: { ...live, names: { sv: "Ny", en: "New", fr: "Nouveau" }, endsLocal: "2026-12-15T00:00", designs: [] } });
+    expect(words.status, JSON.stringify(words.body)).toBe(200);
+    // The design left out is kept (its counters are results), switched off.
+    expect(words.body).toMatchObject({ names: { en: "New" }, endsLocal: "2026-12-15T00:00", percentOff: 30, designs: [{ mediaId: "med_1", enabled: false }] });
+    const budget = await owner.put(`/admin/promotions/${id}/budget`, { expectedVersion: words.body["version"], budgetMinor: 250000 });
+    expect(budget.body).toMatchObject({ budget: { amountMinor: 250000, currency: "SEK" } });
+    const end = await owner.post(`/admin/promotions/${id}/end`, { expectedVersion: budget.body["version"] });
+    expect(end.body).toMatchObject({ status: "ended" });
+    expect((await owner.put(`/admin/promotions/${id}`, { expectedVersion: end.body["version"], promotion: live })).body["reason"]).toBe("promotion_ended");
+    expect((await owner.get("/admin/promotions/prm_none")).status).toBe(404);
+  });
+
+  it("list_pages_newest_first and roles: support reads, cannot write", async () => {
+    const all = await owner.get("/admin/promotions?limit=2");
+    expect(all.body["promotions"]).toHaveLength(2);
+    expect(typeof all.body["nextCursor"]).toBe("string");
+    const next = await owner.get(`/admin/promotions?limit=200&cursor=${encodeURIComponent(all.body["nextCursor"])}`);
+    expect(next.body["nextCursor"]).toBeNull();
+    const ids = [...all.body["promotions"], ...next.body["promotions"]].map((p: Json) => p["promotionId"]);
+    expect(new Set(ids).size).toBe(ids.length);
+    const times = [...all.body["promotions"], ...next.body["promotions"]].map((p: Json) => p["createdAt"]);
+    expect([...times].sort().reverse()).toEqual(times);
+    expect((await rider.get("/admin/promotions")).status).toBe(403);
+  });
+
+  it("sweep_ends_a_promotion_past_its_end", async () => {
+    const p = await started({ endsLocal: "2026-10-28T00:00" });
+    const later = new Date("2026-10-28T12:00:00Z");
+    expect((await row(p["promotionId"])).status).toBe("running");
+    await sim.db.transaction().execute((trx) => sweepPromotions(trx, later));
+    expect((await row(p["promotionId"])).status).toBe("ended");
+    expect((await rider.quote({ categoryIds: ["economy"] })).body["quotes"][0]["appliedDiscount"]?.["id"]).not.toBe(p["promotionId"]);
+  });
+});
+
+describe("the country switch is saved with its rule", () => {
+  it("promotions_need_movera_credit: ON is refused where the credit is off; both ON is saved", async () => {
+    const refused = await sim.publish(owner, "country_rules", "FR", (d) => ({ ...d, promotions: { enabled: true }, moveraCredit: { enabled: false } })).catch((e: Error) => e.message);
+    expect(String(refused)).toContain("promotions_need_movera_credit");
+    const shape = await sim.publish(owner, "country_rules", "FR", (d) => ({ ...d, promotions: { enabled: true, extra: 1 }, moveraCredit: { enabled: true } })).catch((e: Error) => e.message);
+    expect(String(shape)).toContain("promotions_setting_invalid");
+  });
+});

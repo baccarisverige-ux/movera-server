@@ -18,6 +18,7 @@ import { airportExtras } from "../pricing/airport.js";
 import { surgeFor, type DocSurge } from "../pricing/surge.js";
 import { haversineKm } from "../maps/routing.js";
 import { checkMinTrip, minTripMetersOf } from "./minTrip.js";
+import { quoteDiscounter, type QuoteDiscountView } from "../promotions/wire.js";
 
 /**
  * POST /quotes (contract §3.5, §7): a price per category for one route, from the pickup zone's published pricing
@@ -64,6 +65,8 @@ export type QuoteView = {
   routePolyline?: string;
   /** S5 J8 (contract v0.18.84 debtModel.quoteInfo): the rider's debt in the quote's currency, information only. */
   walletDebt?: { amountMinor: number; currency: string };
+  /** v0.18.213 (contract.json#promotions.quote): Movera's discount on this price; `total` stays the full price. Absent = none. */
+  appliedDiscount?: QuoteDiscountView;
 };
 
 export type QuoteWarning = { reason: "same_pickup_dropoff"; meters: number; limitMeters: number };
@@ -168,6 +171,9 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
   const wanted = body.categoryIds ?? Object.keys(pricing.document.categories).sort(byCatalogOrder);
   const quotes: QuoteView[] = [];
   const expiresAt = new Date(now.getTime() + QUOTE_TTL_SECONDS * 1000);
+  // v0.18.213 (contract.json#promotions.quote): null while the country's promotions switch is off (default) or the rider
+  // has no promotion: then nothing below changes and the quotes are exactly today's.
+  const discounter = await quoteDiscounter(trx, { riderId, zoneId: zone.zoneId, currency: pricing.document.currency, paymentMethod: body.paymentMethod, pickupAt: kind === "scheduled" ? new Date(body.scheduledAt!) : null, now });
   for (const categoryId of wanted) {
     const category = pricing.document.categories[categoryId];
     if (category === undefined || !category.enabled) {
@@ -218,6 +224,7 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
       })
       .execute();
     // route-eta-2026-12-01: the pickup time from the nearest available driver of the category (null: none online).
+    const appliedDiscount = discounter === null ? null : await discounter({ quoteId, categoryId, fareLines: fare.fareLines, distanceMeters: leg.distanceMeters });
     const pickupEtaSeconds = kind === "scheduled" ? null : await pickupEtaSecondsFor(trx, { pickup: body.pickup, zone_id: zone.zoneId }, categoryId, now);
     quotes.push({
       quoteId,
@@ -242,6 +249,7 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
       ...(leg.source === "google" && leg.polyline ? { routePolyline: leg.polyline } : {}),
       ...(fare.surgeMultiplier > 1 ? { surge: { multiplier: fare.surgeMultiplier, ...(surge.until ? { until: surge.until } : {}) } } : {}),
       ...walletDebt,
+      ...(appliedDiscount ? { appliedDiscount } : {}),
     });
   }
   const warning = await samePointWarning(trx, zone.zoneId, body);

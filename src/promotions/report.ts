@@ -3,6 +3,7 @@ import type { Executor } from "../db/db.js";
 import { notFound } from "../http/errors.js";
 import { runningAt } from "./lock.js";
 import { promotionById, type PromotionRow } from "./store.js";
+import { promotionsEnabled } from "./switch.js";
 
 /**
  * v0.18.213 draft (contract.json#promotions.results, Fable fix 6): the Results tab (riders reached, rides, discount paid,
@@ -18,7 +19,14 @@ export type Results = {
   ridersReached: number;
   ridersWaiting: number;
   rides: number;
+  /** Different riders with at least one paid discounted ride. */
+  riders: number;
   discountPaid: { amountMinor: number; currency: string };
+  /** What riders got off their rides (the counted discounts; the same number as discountPaid, the contract's name). */
+  discountGiven: { amountMinor: number; currency: string };
+  /** Movera credit paid to drivers for those rides: the movera_credit ledger entries, reversals taken off. */
+  creditPaid: { amountMinor: number; currency: string };
+  budget: { amountMinor: number; currency: string };
   held: { amountMinor: number; currency: string };
   budgetLeft: { amountMinor: number; currency: string };
   designs: Array<{ designId: string; mediaId: string; enabled: boolean; views: number; taps: number }>;
@@ -30,10 +38,13 @@ export async function results(ex: Executor, promotionId: string): Promise<Result
   const e = await sql<{ enrolled: string; waiting: string }>`
     SELECT count(*) FILTER (WHERE state = 'enrolled') AS enrolled, count(*) FILTER (WHERE state = 'waiting') AS waiting
     FROM promotion_enrolments WHERE promotion_id = ${promotionId}`.execute(ex);
-  const h = await sql<{ rides: string; paid: string | null }>`
-    SELECT count(*) AS rides, sum(amount_minor) AS paid FROM promotion_holds WHERE source_type = 'promotion' AND source_id = ${promotionId} AND state = 'counted'`.execute(ex);
+  const h = await sql<{ rides: string; riders: string; paid: string | null }>`
+    SELECT count(*) AS rides, count(DISTINCT rider_id) AS riders, sum(amount_minor) AS paid FROM promotion_holds WHERE source_type = 'promotion' AND source_id = ${promotionId} AND state = 'counted'`.execute(ex);
   const d = await sql<{ design_id: string; media_id: string; enabled: boolean; views: string; taps: string }>`
     SELECT design_id, media_id, enabled, views, taps FROM promotion_designs WHERE promotion_id = ${promotionId} ORDER BY position, design_id`.execute(ex);
+  const c = await sql<{ credit: string | null }>`
+    SELECT sum(e.amount_minor) AS credit FROM promotion_holds h JOIN earnings_entries e ON e.trip_id = h.trip_id AND e.kind = 'movera_credit'
+    WHERE h.source_type = 'promotion' AND h.source_id = ${promotionId} AND h.state = 'counted'`.execute(ex);
   const money = (amountMinor: number) => ({ amountMinor, currency: p.currency });
   const paid = Number(h.rows[0]!.paid ?? 0);
   return {
@@ -43,7 +54,11 @@ export async function results(ex: Executor, promotionId: string): Promise<Result
     ridersReached: Number(e.rows[0]!.enrolled),
     ridersWaiting: Number(e.rows[0]!.waiting),
     rides: Number(h.rows[0]!.rides),
+    riders: Number(h.rows[0]!.riders),
     discountPaid: money(paid),
+    discountGiven: money(paid),
+    creditPaid: money(Number(c.rows[0]!.credit ?? 0)),
+    budget: money(Number(p.budget_minor)),
     held: money(Number(p.held_minor)),
     budgetLeft: money(Math.max(0, Number(p.budget_minor) - paid - Number(p.held_minor))),
     designs: d.rows.map((r) => ({ designId: r.design_id, mediaId: r.media_id, enabled: r.enabled, views: Number(r.views), taps: Number(r.taps) })),
@@ -71,7 +86,10 @@ export async function mine(ex: Executor, riderId: string, at: Date): Promise<{ p
     FROM promotion_enrolments e JOIN promotions p ON p.promotion_id = e.promotion_id
     WHERE e.rider_id = ${riderId} AND e.state = 'enrolled' AND p.status = 'running'
     ORDER BY p.percent_off DESC, p.cap_minor DESC, p.ends_at, p.created_at, p.promotion_id`.execute(ex);
-  const live = rows.rows.filter((p) => runningAt({ startsAt: p.starts_at, endsAt: p.ends_at }, at) && Number(p.taken) < p.rides_per_rider);
+  // The wiring (b2): a country whose switch went off after riders were enrolled shows nothing (off = today).
+  const on = new Map<string, boolean>();
+  for (const p of rows.rows) if (!on.has(p.country)) on.set(p.country, await promotionsEnabled(ex, p.country));
+  const live = rows.rows.filter((p) => on.get(p.country) === true && runningAt({ startsAt: p.starts_at, endsAt: p.ends_at }, at) && Number(p.taken) < p.rides_per_rider);
   const promotions = live.map((p) => ({
     promotionId: p.promotion_id,
     names: p.names,
