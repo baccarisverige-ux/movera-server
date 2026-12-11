@@ -4437,7 +4437,10 @@
           "currency": "TND"
         }
       },
-      "pairTripsPerWeek": 5
+      "pairTripsPerWeek": 5,
+      "taximeterLine": {
+        "enabled": false
+      }
     }
   },
   "realtime": {
@@ -4619,7 +4622,7 @@
       "internal",
       "upgrade_required"
     ],
-    "reason": "optional machine-readable detail under a code (snake_case), e.g. invalid_request + invalid_phone, invalid_otp_code, invalid_otp_session; never shown to users as is. v0.15.0: the sign-in reasons are listed in auth.signInErrors. v0.18.5 reasons: invalid_file_content, categories_required, note_required, expiry_too_far, driver_photo_unavailable, legal_country_unknown. v0.18.7 reasons: pickup_move_too_far, pickup_fixed_after_arrival, route_change_not_available. v0.18.8 reasons: pin_required, pin_wrong, pin_locked, pin_not_required, pin_not_now, pin_blocked, pin_trip_over, not_a_no_show. v0.18.24 reason: too_many_requests (429 rate_limited, contract.json#rateLimit). v0.18.30 reasons: invalid_ticket_category, invalid_ticket_body (contract.json#smallFixes.ticketReasons). v0.18.44 reason: dropoff_too_close (400 invalid_request, contract.json#sameAddress). v0.18.49 reason: sign_out_on_trip (409 conflict, contract.json#auth.signOutOnTrip). v0.18.56 reasons: message_too_long, unknown_quick_reply, translate_target_not_allowed (400 invalid_request), translation_off (403 forbidden), coming_soon (503 unavailable) (contract.json#chat, §78). v0.18.64 reason: auto_translate_off (403 forbidden, contract.json#chat.autoTranslate, §85). v0.18.76 reasons: email_needs_code (400 invalid_request), email_not_verified (409 invalid_transition) (contract.json#emailVerified). v0.18.82 reason: fare_is_driver_pay (400 invalid_request, admin adjust / complete sent the old fare field; contract.json#moneyBase.adminFare). v0.18.84 reasons (contract.json#debtModel): rider_debt_above_max (409 conflict, POST /trips pay in car), driver_owes_movera (409 conflict, admin assign of a cash trip to a driver at or over the owes-limit), owed_changed (409 conflict, paid-movera), paid_above_owed and owes_limit_needs_amount (400 invalid_request). v0.18.86 reason: commission_steps_invalid (400 invalid_request, PUT /admin/config/pricing and its publish; details [\"step:<index>\", \"problem:<code>\"], contract.json#commissionSteps.validation). v0.18.93 reasons: driver_away_from_pickup (409, the driver's no-show while the waiting clock is stopped), invalid_auto_arrive_distance (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the driver's stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back). v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.208 reasons: invalid_map_cars (400 invalid_request, PUT /admin/maps/cars-on-roads, contract.json#mapCars.admin), country_rules_not_published (409 conflict, the same PUT when the country has no published country_rules), too_many_requests (429 rate_limited on GET /rider/nearby-vehicles over CountryRules.mapCars.perSessionPerMinute / perAddressPerMinute, contract.json#mapCars.limits). v0.18.209 reasons: invalid_credit_cap (400 invalid_request, CountryRules.moveraCredit.weeklyCapPerDriver, contract.json#moveraCredit.weeklyCap), invalid_period (400 invalid_request, GET /admin/finance/credit-pairs over 26 weeks or from after to, contract.json#moveraCredit.pairs).",
+    "reason": "optional machine-readable detail under a code (snake_case), e.g. invalid_request + invalid_phone, invalid_otp_code, invalid_otp_session; never shown to users as is. v0.15.0: the sign-in reasons are listed in auth.signInErrors. v0.18.5 reasons: invalid_file_content, categories_required, note_required, expiry_too_far, driver_photo_unavailable, legal_country_unknown. v0.18.7 reasons: pickup_move_too_far, pickup_fixed_after_arrival, route_change_not_available. v0.18.8 reasons: pin_required, pin_wrong, pin_locked, pin_not_required, pin_not_now, pin_blocked, pin_trip_over, not_a_no_show. v0.18.24 reason: too_many_requests (429 rate_limited, contract.json#rateLimit). v0.18.30 reasons: invalid_ticket_category, invalid_ticket_body (contract.json#smallFixes.ticketReasons). v0.18.44 reason: dropoff_too_close (400 invalid_request, contract.json#sameAddress). v0.18.49 reason: sign_out_on_trip (409 conflict, contract.json#auth.signOutOnTrip). v0.18.56 reasons: message_too_long, unknown_quick_reply, translate_target_not_allowed (400 invalid_request), translation_off (403 forbidden), coming_soon (503 unavailable) (contract.json#chat, §78). v0.18.64 reason: auto_translate_off (403 forbidden, contract.json#chat.autoTranslate, §85). v0.18.76 reasons: email_needs_code (400 invalid_request), email_not_verified (409 invalid_transition) (contract.json#emailVerified). v0.18.82 reason: fare_is_driver_pay (400 invalid_request, admin adjust / complete sent the old fare field; contract.json#moneyBase.adminFare). v0.18.84 reasons (contract.json#debtModel): rider_debt_above_max (409 conflict, POST /trips pay in car), driver_owes_movera (409 conflict, admin assign of a cash trip to a driver at or over the owes-limit), owed_changed (409 conflict, paid-movera), paid_above_owed and owes_limit_needs_amount (400 invalid_request). v0.18.86 reason: commission_steps_invalid (400 invalid_request, PUT /admin/config/pricing and its publish; details [\"step:<index>\", \"problem:<code>\"], contract.json#commissionSteps.validation). v0.18.93 reasons: driver_away_from_pickup (409, the driver's no-show while the waiting clock is stopped), invalid_auto_arrive_distance (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the driver's stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back). v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.208 reasons: invalid_map_cars (400 invalid_request, PUT /admin/maps/cars-on-roads, contract.json#mapCars.admin), country_rules_not_published (409 conflict, the same PUT when the country has no published country_rules), too_many_requests (429 rate_limited on GET /rider/nearby-vehicles over CountryRules.mapCars.perSessionPerMinute / perAddressPerMinute, contract.json#mapCars.limits). v0.18.209 reasons: invalid_credit_cap (400 invalid_request, CountryRules.moveraCredit.weeklyCapPerDriver, contract.json#moveraCredit.weeklyCap), invalid_period (400 invalid_request, GET /admin/finance/credit-pairs over 26 weeks or from after to, contract.json#moveraCredit.pairs). v0.18.209 reason: taximeter_needs_credit (400 invalid_request, CountryRules.moveraCredit.taximeterLine.enabled true while moveraCredit.enabled is not true, contract.json#moveraCredit.taximeter.setting).",
     "upgradeRequired": "v0.18.154 (P16c minimum app version; owner 2026-11-21 20:30 \"Yes, build it now (Recommended)\", Rules plan/NUMBERS.md P16c; Rule 0; X-Api-Version stays 0.5; additive; no migration; follows v0.18.153): upgrade_required is HTTP 426, never retryable; reason app_update_required (contract.json#appUpdate.server)."
   },
   "headers": {
@@ -14184,6 +14187,103 @@
     "later": "v0.18.214 (later, not built here): owner D3/D7 — vouchers come after launch and are a fixed wallet credit only (an amount put on the rider wallet; never a percentage, never a fare line, never a Movera credit to the driver). They then pay as the wallet part, first in the D4 order.",
     "labels": "v0.18.209 tax labels (promotions batch 1, research 2026-12-11): the driver's VAT base is the FULL fare; the commission is on the full fare. Movera's part is always labelled as texts.ledgerLine (\"Promotion paid by Movera on behalf of the rider, part of the fare for trip X\"; short form texts.line \"Movera promotion\"), never as a bonus, a gift or driver pay: no screen, export or entry text uses the word bonus for it. The receipt is in the driver's name and shows three rows: texts.receiptFare = the full fare incl. VAT, texts.line = −moveraCredit, texts.receiptPaidToDriver = cashDue (+ the wallet part on its own row as today) (example: Fare 200 incl. VAT · Movera promotion −50 · Paid to driver 150). The VAT on the receipt is computed on the full fare. The earlier wording \"Credit from Movera (discount)\" / \"Movera credits you\" is replaced by these texts everywhere.",
     "settlement": "Owner 2026-12-11: the promotion is covered from Movera's commission by SETTLEMENT. In the weekly statement the Movera credit of a trip is netted against what the driver owes Movera (the commission he holds in cash); the credit is never above that commission (commissionCap), so the driver always ends with the full fare less the commission and Movera's net commission is never below 0. On paper (VAT, DAC7) nothing is netted: the commission stays on the full fare and the credit is a separate line (texts.ledgerLine). The netting happens only in the cash settlement (the payout amount and what he owes). The credit is therefore never extra income: EarningsPeriod.net, driverIncomeYear netEarnings and Payout.summary driverGets do not add it (Payout.summary moveraGets is lowered by it: Movera's commission less the promotion). Worked example: fare 200, promotion 30 % = 60, commission 20 % = 40. The credit is min(60, 40) = 40; the rider pays 160 in the car; the trip entry is gross 200, commission 40, earnings 160; the credit entry is +40; the settlement is 40 − 40 = 0; the driver ends with 160 and Movera's net commission is 0. With a promotion of 10 % = 20: the rider pays 180, the credit is 20, the driver owes Movera 40 − 20 = 20 and ends with 160; Movera keeps 20. The payout's lines (first example): trips 160, cash_collected −200 (the fare collected: 160 in cash + 40 from Movera), movera_credit +40; amount 0.",
-    "commissionCap": "Owner 2026-12-11: Movera never pays from its pocket. The Movera credit of a ride is never above Movera's commission on that ride (moneyBase.commission of the trip, never below 0): when the trip starts the credit is fixed as min(the discount, the ride's commission, weeklyCapPerDriver − used this week), and at the paid end as min(stored credit, total − wallet part, the commission of the final price). Above it the Movera discount line is lowered to the credit and the rider pays the difference in the car, never the driver. So the netting always leaves Movera's net commission (commission − credit) at 0 or more, and a settlement never pays a driver more for a ride than Movera's commission on it. The discount source (promotions, v0.18.214) caps the discount the same way before the trip: min(percent × fare, the max per ride, the commission)."
+    "commissionCap": "Owner 2026-12-11: Movera never pays from its pocket. The Movera credit of a ride is never above Movera's commission on that ride (moneyBase.commission of the trip, never below 0): when the trip starts the credit is fixed as min(the discount, the ride's commission, weeklyCapPerDriver − used this week), and at the paid end as min(stored credit, total − wallet part, the commission of the final price). Above it the Movera discount line is lowered to the credit and the rider pays the difference in the car, never the driver. So the netting always leaves Movera's net commission (commission − credit) at 0 or more, and a settlement never pays a driver more for a ride than Movera's commission on it. The discount source (promotions, v0.18.214) caps the discount the same way before the trip: min(percent × fare, the max per ride, the commission).",
+    "taximeter": {
+      "since": "0.18.209",
+      "owner": "Owner 2026-12-11 (Sweden): the FULL fare goes in the taximeter as a fixed price, keyed before the trip. The payment is split: what the rider pays in the car, plus the Movera part as \"faktura/kredit Movera\". Never use the taximeter's discount button.",
+      "rule": "On a pay-in-car trip with a Movera credit the driver keys the trip's full fare (TripProjection.total, the fare the driver earns on) in the taximeter as a FIXED PRICE before the trip, never the fare less the discount. The taximeter receipt splits the payment: collectFromRider (what the rider pays in the car, cash or card terminal) + moveraPart (\"faktura/kredit Movera\", the Movera credit, settled in the weekly payout) + the wallet part (TripProjection.walletApplied, 0 when absent). The taximeter's discount button is never used.",
+      "setting": {
+        "key": "money.moveraCredit.taximeterLine.enabled",
+        "where": "CountryRules.moveraCredit.taximeterLine { enabled: boolean } of the country standard only (a zone's own value is ignored); default false in every country (configDefaults.moveraCredit.taximeterLine).",
+        "needsCredit": "Read only when CountryRules.moveraCredit.enabled is true. Saving taximeterLine.enabled true while moveraCredit.enabled is not true is refused: 400 invalid_request reason taximeter_needs_credit.",
+        "fixedAtAccept": "The server reads the setting (and the credit switch) when the driver accepts the trip and keeps it on the trip; a later change of the setting does not move a running trip.",
+        "off": "OFF (the default): TripProjection.taximeter and CompletePreview.taximeter are absent; every answer is byte-identical to the setting not existing."
+      },
+      "field": "TripProjection.taximeter (driver view only; never in the rider or admin views) { fixedPrice, collectFromRider, moveraPart, final }: present from accepted (accept, driver_to_pickup, arrived, on board, and on the paid end the driver's trip end) when the trip is paid in the car, the setting was on at accept, and the trip has a Movera discount: before boarding a fare line { code: discount, paidBy: movera }, from boarding a stored credit above 0 (a weekly cap that leaves 0 removes the field; the driver then collects the full fare). Absent on a trip cancelled without a paid end.",
+      "final": "final=false before boarding: the EXPECTED split, moveraPart = min(the Movera discount, Movera's commission on the ride, total − the wallet part known then), the wallet first (moveraCredit.order); the weekly cap and the wallet are applied at boarding, so the numbers can still change and the app says texts.lockedAtStart. final=true from boarding: moveraPart = TripProjection.moveraCredit (the stored credit, wallet first), collectFromRider = TripProjection.cashToCollect.",
+      "routeChange": "A route change (or any new fare version) gives the new fare: fixedPrice is the new total and collectFromRider follows; moveraPart stays the stored credit (never above total − wallet part). The driver app keeps the fixedPrice it showed when final became true and, when a later fixedPrice differs, shows texts.rekey before Complete; CompletePreview.taximeter is the final word.",
+      "completePreview": "CompletePreview.taximeter (driver only): the same object with final=true, from the frozen price: fixedPrice = CompletePreview.total, collectFromRider = CompletePreview.cashDue, moveraPart = CompletePreview.moveraCredit; present under the same conditions (setting on at accept, moveraCredit above 0).",
+      "invariant": "collectFromRider + moveraPart + walletPart = fixedPrice, to the minor unit, in every view (walletPart = TripProjection.walletApplied / the preview's wallet part, 0 when absent).",
+      "offline": "The driver app stores the latest taximeter it received with final=true and shows those stored values while offline.",
+      "texts": {
+        "taximeterFixed": {
+          "sv": "Taxameter: {fare} (fast pris)",
+          "en": "Taximeter: {fare} (fixed price)",
+          "fr": "Taximètre : {fare} (prix fixe)"
+        },
+        "collectFromRider": {
+          "sv": "Ta betalt av resenären: {cash}",
+          "en": "Collect from the rider: {cash}",
+          "fr": "Encaissez auprès du passager : {cash}"
+        },
+        "moveraPart": {
+          "sv": "Faktura/kredit Movera: {credit}",
+          "en": "Invoice/credit Movera: {credit}",
+          "fr": "Facture/crédit Movera : {credit}"
+        },
+        "neverDiscountButton": {
+          "sv": "Använd aldrig taxameterns rabattknapp.",
+          "en": "Never use the taximeter's discount button.",
+          "fr": "N'utilisez jamais le bouton de remise du taximètre."
+        },
+        "rekey": {
+          "sv": "Priset har ändrats. Nytt fast pris i taxametern: {fare}.",
+          "en": "The price has changed. New fixed price in the taximeter: {fare}.",
+          "fr": "Le prix a changé. Nouveau prix fixe dans le taximètre : {fare}."
+        },
+        "lockedAtStart": {
+          "sv": "Beloppet låses när resan startar.",
+          "en": "The amount is locked when the trip starts.",
+          "fr": "Le montant est fixé au début de la course."
+        },
+        "adminSetting": {
+          "sv": "Taxameterrad (hela priset som fast pris)",
+          "en": "Taximeter line (full fare as fixed price)",
+          "fr": "Ligne taximètre (prix complet en prix fixe)"
+        },
+        "adminSettingHelp": {
+          "sv": "Kräver Movera-kredit PÅ. Föraren slår in hela priset som fast pris och delar betalningen: resenären + faktura/kredit Movera.",
+          "en": "Needs Movera credit ON. The driver keys the full fare as a fixed price and splits the payment: the rider + invoice/credit Movera.",
+          "fr": "Nécessite le crédit Movera activé. Le chauffeur saisit le prix complet en prix fixe et partage le paiement : le passager + facture/crédit Movera."
+        }
+      },
+      "fixture": "fixtures/movera_credit.json#taximeter"
+    },
+    "receiptNumber": {
+      "since": "0.18.209",
+      "owner": "Owner 2026-12-11: a NEW RUNNING RECEIPT NUMBER per country and year (e.g. SE-2027-000123), given at the paid end of every trip, printed on the rider receipt, the driver's trip end and the payout line. Never reused, gap-free.",
+      "format": "<country>-<year>-<number>: the trip zone's country (ISO 3166-1 alpha-2), the year of the paid end in the zone's local time, and the running number of that country and year, at least 6 digits with leading zeros (SE-2027-000123; 1000000 and up are written in full). Pattern ^[A-Z]{2}-[0-9]{4}-[0-9]{6,}$.",
+      "when": "Given ONCE, in the same database transaction as the paid end of EVERY trip (pay in the car or not; complete, the rider's early end, the driver's end on board, admin complete), whatever the credit switch. A trip keeps its number for good (a refund or reversal never changes it); a retried completion gets no second number; a cancelled trip without a paid end gets none.",
+      "gapFree": "One counter per country and year; the next number is taken in the paid end's transaction, so a rolled-back completion takes none: the numbers of a country and year are 1, 2, 3, … with no gap and no number twice (unique), also under parallel completions.",
+      "older": "Trips paid before the server's migration have no number: the field is absent (never invented).",
+      "fields": "Receipt.receiptNumber (rider, driver and admin receipts), TripFinish.receiptNumber (TripProjection.finish: the driver's trip end, and the rider and admin views), PayoutMoveraPart.receiptNumber (the payout line of the Movera part).",
+      "texts": {
+        "label": {
+          "sv": "Kvittonummer",
+          "en": "Receipt number",
+          "fr": "Numéro de reçu"
+        }
+      },
+      "pattern": "^[A-Z]{2}-[0-9]{4}-[0-9]{6,}$"
+    },
+    "payoutParts": {
+      "since": "0.18.209",
+      "rule": "Payout.moveraParts (driver view GET /driver/payouts and admin view GET /admin/payouts, and the payout returned by POST /admin/payouts and …/paid): one row per movera_credit entry of the payout, [{ tripId, endedAt, receiptNumber?, amount }], amount signed (a reversal is its own negative row; the reversed trip's receiptNumber and endedAt). Σ amount = the payout's movera_credit line exactly. Present only when the payout has movera_credit entries (absent otherwise: a payout without credits is unchanged). Ordered by endedAt, then tripId, the credit before its reversal.",
+      "frozen": "The rows of a paid payout are frozen with its summary when it is marked paid (payoutSummary.frozenWhenPaid); an entry belongs to one payout only, so a row never moves.",
+      "csv": "The admin payout detail downloads the rows as a CSV built by the admin app from Payout.moveraParts (no new server route): columns payoutId;tripId;endedAt;receiptNumber;amount;currency, UTF-8 with BOM, ';' separated, the amount in major units with the currency's decimals, text cells through the CSV formula guard; file movera-payout-<payoutId>-movera-parts.csv.",
+      "driverApp": "The driver app's weekly payout detail lists each Movera part: date and time of the trip end (local time), the receipt number, the amount (texts.title as the heading).",
+      "texts": {
+        "title": {
+          "sv": "Faktura/kredit Movera per resa",
+          "en": "Invoice/credit Movera per trip",
+          "fr": "Facture/crédit Movera par course"
+        },
+        "csv": {
+          "sv": "Ladda ner Movera-delar (CSV)",
+          "en": "Download Movera parts (CSV)",
+          "fr": "Télécharger les parts Movera (CSV)"
+        }
+      }
+    }
   }
 }

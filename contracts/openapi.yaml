@@ -26583,6 +26583,17 @@ components:
             dispute, fraud (an admin''s full refund of the trip). At most one reversal per trip. If the credit was already
             paid out, the next payout is reduced by it; the driver''s balance may go below 0 (shown in the admin and the driver
             wallet, as any negative payout).'
+        taximeter:
+          allOf:
+          - $ref: '#/components/schemas/Taximeter'
+          description: 'v0.18.209 (contract.json#moveraCredit.taximeter, owner 2026-12-11): TripProjection.taximeter (driver
+            view only; never in the rider or admin views) { fixedPrice, collectFromRider, moveraPart, final }: present from
+            accepted (accept, driver_to_pickup, arrived, on board, and on the paid end the driver''s trip end) when the trip
+            is paid in the car, the setting was on at accept, and the trip has a Movera discount: before boarding a fare line
+            { code: discount, paidBy: movera }, from boarding a stored credit above 0 (a weekly cap that leaves 0 removes
+            the field; the driver then collects the full fare). Absent on a trip cancelled without a paid end. OFF (the default):
+            TripProjection.taximeter and CompletePreview.taximeter are absent; every answer is byte-identical to the setting
+            not existing.'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
@@ -29861,6 +29872,20 @@ components:
           allOf:
           - $ref: '#/components/schemas/PayoutSummary'
           description: 'v0.18.89: driver and admin views: the 2 lines Driver gets / Movera gets (contract.json#priceDisplay.payoutSummary).'
+        moveraParts:
+          type: array
+          items:
+            $ref: '#/components/schemas/PayoutMoveraPart'
+          description: 'v0.18.209 (contract.json#moveraCredit.payoutParts): Payout.moveraParts (driver view GET /driver/payouts
+            and admin view GET /admin/payouts, and the payout returned by POST /admin/payouts and …/paid): one row per movera_credit
+            entry of the payout, [{ tripId, endedAt, receiptNumber?, amount }], amount signed (a reversal is its own negative
+            row; the reversed trip''s receiptNumber and endedAt). Σ amount = the payout''s movera_credit line exactly. Present
+            only when the payout has movera_credit entries (absent otherwise: a payout without credits is unchanged). Ordered
+            by endedAt, then tripId, the credit before its reversal. The rows of a paid payout are frozen with its summary
+            when it is marked paid (payoutSummary.frozenWhenPaid); an entry belongs to one payout only, so a row never moves.
+            The admin payout detail downloads the rows as a CSV built by the admin app from Payout.moveraParts (no new server
+            route): columns payoutId;tripId;endedAt;receiptNumber;amount;currency, UTF-8 with BOM, '';'' separated, the amount
+            in major units with the currency''s decimals, text cells through the CSV formula guard; file movera-payout-<payoutId>-movera-parts.csv.'
       description: 'v0.18.13: v0.18.13 (audit M1): one payout is in ONE currency: the unpaid entries of a driver''s period
         are paid per currency (a driver with kr and € entries gets two payouts); amounts of different currencies are never
         added.'
@@ -31186,6 +31211,23 @@ components:
                 (integer, default 5, range 2-50): a rider and a driver who finish this many trips together or more in one
                 payout week are a pair that rides together too often.'
               default: 5
+            taximeterLine:
+              type: object
+              description: 'v0.18.209 (contract.json#moveraCredit.taximeter, owner 2026-12-11): settings key money.moveraCredit.taximeterLine.enabled.
+                CountryRules.moveraCredit.taximeterLine { enabled: boolean } of the country standard only (a zone''s own value
+                is ignored); default false in every country (configDefaults.moveraCredit.taximeterLine). Read only when CountryRules.moveraCredit.enabled
+                is true. Saving taximeterLine.enabled true while moveraCredit.enabled is not true is refused: 400 invalid_request
+                reason taximeter_needs_credit. The server reads the setting (and the credit switch) when the driver accepts
+                the trip and keeps it on the trip; a later change of the setting does not move a running trip.'
+              required:
+              - enabled
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'v0.18.209 (contract.json#moveraCredit.taximeter, owner 2026-12-11): OFF (the default): TripProjection.taximeter
+                    and CompletePreview.taximeter are absent; every answer is byte-identical to the setting not existing.'
+                  default: false
+              additionalProperties: false
           additionalProperties: false
       x-server-only: true
     FeeRule:
@@ -35245,6 +35287,13 @@ components:
             discount is not given on that trip: the discount line paidBy movera is lowered to the credit, so the rider pays
             the difference in the car; the driver app shows it in CompletePreview (cashDue, moveraCredit) and the rider''s
             trip view shows the price before the trip is completed. The driver never pays it (owner-confirmed 2026-12-11).'
+        taximeter:
+          allOf:
+          - $ref: '#/components/schemas/Taximeter'
+          description: 'v0.18.209 (contract.json#moveraCredit.taximeter, owner 2026-12-11): CompletePreview.taximeter (driver
+            only): the same object with final=true, from the frozen price: fixedPrice = CompletePreview.total, collectFromRider
+            = CompletePreview.cashDue, moveraPart = CompletePreview.moveraCredit; present under the same conditions (setting
+            on at accept, moveraCredit above 0).'
       additionalProperties: false
     RouteRequest:
       type: object
@@ -36184,7 +36233,9 @@ components:
             on GET /rider/nearby-vehicles over CountryRules.mapCars.perSessionPerMinute / perAddressPerMinute, contract.json#mapCars.limits).
             v0.18.209 reasons: invalid_credit_cap (400 invalid_request, CountryRules.moveraCredit.weeklyCapPerDriver, contract.json#moveraCredit.weeklyCap),
             invalid_period (400 invalid_request, GET /admin/finance/credit-pairs over 26 weeks or from after to, contract.json#moveraCredit.pairs).
-            v0.18.109 reason: fleet_other_country (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
+            v0.18.209 reason: taximeter_needs_credit (400 invalid_request, CountryRules.moveraCredit.taximeterLine.enabled
+            true while moveraCredit.enabled is not true, contract.json#moveraCredit.taximeter.setting). v0.18.109 reason:
+            fleet_other_country (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
             v0.18.174 (contract.json#priceChangeAsk): price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule
             with agreedQuoteId): 409 conflict: the fresh price is higher than the agreed one and the rider has not accepted
             it; ask with the fresh quote''s price, then send again with priceAccepted true.'
@@ -42724,6 +42775,20 @@ components:
             you"); 0: "Settled". It follows driverTotal (later pay changes and bonuses included). Trip details, ride history,
             the cash balance sheet and "Other earnings" show this number; the driver app no longer works it out (core/earnings/cash_balance.dart)
             for server trips. Sums over many trips come from the server (EarningsPeriod, Payout.summary), not a phone sum.'
+        receiptNumber:
+          type: string
+          pattern: ^[A-Z]{2}-[0-9]{4}-[0-9]{6,}$
+          maxLength: 32
+          description: 'v0.18.209 (contract.json#moveraCredit.receiptNumber, owner 2026-12-11): <country>-<year>-<number>:
+            the trip zone''s country (ISO 3166-1 alpha-2), the year of the paid end in the zone''s local time, and the running
+            number of that country and year, at least 6 digits with leading zeros (SE-2027-000123; 1000000 and up are written
+            in full). Pattern ^[A-Z]{2}-[0-9]{4}-[0-9]{6,}$. Given ONCE, in the same database transaction as the paid end
+            of EVERY trip (pay in the car or not; complete, the rider''s early end, the driver''s end on board, admin complete),
+            whatever the credit switch. A trip keeps its number for good (a refund or reversal never changes it); a retried
+            completion gets no second number; a cancelled trip without a paid end gets none. One counter per country and year;
+            the next number is taken in the paid end''s transaction, so a rolled-back completion takes none: the numbers of
+            a country and year are 1, 2, 3, … with no gap and no number twice (unique), also under parallel completions. Trips
+            paid before the server''s migration have no number: the field is absent (never invented).'
     MoneySplit:
       type: object
       description: 'v0.18.10: admin view only. Admin view only: TripProjection.moneySplit { riderPaid, driverTotal, movera,
@@ -42869,6 +42934,20 @@ components:
             to one; then 2-40 characters (code points), only letters of any script (Unicode L*), combining marks (M*), spaces,
             hyphens and plain apostrophes, at least 2 letters. No digits, other symbols, emoji, ''@'', URLs or line breaks.
             Cases: fixtures/guest_booking.json.'
+        receiptNumber:
+          type: string
+          pattern: ^[A-Z]{2}-[0-9]{4}-[0-9]{6,}$
+          maxLength: 32
+          description: 'v0.18.209 (contract.json#moveraCredit.receiptNumber, owner 2026-12-11): <country>-<year>-<number>:
+            the trip zone''s country (ISO 3166-1 alpha-2), the year of the paid end in the zone''s local time, and the running
+            number of that country and year, at least 6 digits with leading zeros (SE-2027-000123; 1000000 and up are written
+            in full). Pattern ^[A-Z]{2}-[0-9]{4}-[0-9]{6,}$. Given ONCE, in the same database transaction as the paid end
+            of EVERY trip (pay in the car or not; complete, the rider''s early end, the driver''s end on board, admin complete),
+            whatever the credit switch. A trip keeps its number for good (a refund or reversal never changes it); a retried
+            completion gets no second number; a cancelled trip without a paid end gets none. One counter per country and year;
+            the next number is taken in the paid end''s transaction, so a rolled-back completion takes none: the numbers of
+            a country and year are 1, 2, 3, … with no gap and no number twice (unique), also under parallel completions. Trips
+            paid before the server''s migration have no number: the field is absent (never invented).'
     ReceiptResendCommand:
       type: object
       required:
@@ -50609,4 +50688,73 @@ components:
         nextCursor:
           type: string
           maxLength: 512
+      additionalProperties: false
+    Taximeter:
+      type: object
+      description: 'v0.18.209 (contract.json#moveraCredit.taximeter, owner 2026-12-11): On a pay-in-car trip with a Movera
+        credit the driver keys the trip''s full fare (TripProjection.total, the fare the driver earns on) in the taximeter
+        as a FIXED PRICE before the trip, never the fare less the discount. The taximeter receipt splits the payment: collectFromRider
+        (what the rider pays in the car, cash or card terminal) + moveraPart ("faktura/kredit Movera", the Movera credit,
+        settled in the weekly payout) + the wallet part (TripProjection.walletApplied, 0 when absent). The taximeter''s discount
+        button is never used. collectFromRider + moveraPart + walletPart = fixedPrice, to the minor unit, in every view (walletPart
+        = TripProjection.walletApplied / the preview''s wallet part, 0 when absent). final=false before boarding: the EXPECTED
+        split, moveraPart = min(the Movera discount, Movera''s commission on the ride, total − the wallet part known then),
+        the wallet first (moveraCredit.order); the weekly cap and the wallet are applied at boarding, so the numbers can still
+        change and the app says texts.lockedAtStart. final=true from boarding: moveraPart = TripProjection.moveraCredit (the
+        stored credit, wallet first), collectFromRider = TripProjection.cashToCollect. A route change (or any new fare version)
+        gives the new fare: fixedPrice is the new total and collectFromRider follows; moveraPart stays the stored credit (never
+        above total − wallet part). The driver app keeps the fixedPrice it showed when final became true and, when a later
+        fixedPrice differs, shows texts.rekey before Complete; CompletePreview.taximeter is the final word.'
+      required:
+      - fixedPrice
+      - collectFromRider
+      - moveraPart
+      - final
+      properties:
+        fixedPrice:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: The full fare keyed in the taximeter as a fixed price (the trip's total).
+        collectFromRider:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: What the rider pays in the car.
+        moveraPart:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'The Movera part: "faktura/kredit Movera" (the Movera credit).'
+        final:
+          type: boolean
+          description: false before boarding (the expected split, may still change), true from boarding.
+      additionalProperties: false
+    PayoutMoveraPart:
+      type: object
+      description: 'v0.18.209 (contract.json#moveraCredit.payoutParts): one movera_credit entry of the payout.'
+      required:
+      - tripId
+      - endedAt
+      - amount
+      properties:
+        tripId:
+          $ref: '#/components/schemas/Id'
+        endedAt:
+          $ref: '#/components/schemas/Timestamp'
+        receiptNumber:
+          type: string
+          pattern: ^[A-Z]{2}-[0-9]{4}-[0-9]{6,}$
+          maxLength: 32
+          description: 'v0.18.209 (contract.json#moveraCredit.receiptNumber, owner 2026-12-11): <country>-<year>-<number>:
+            the trip zone''s country (ISO 3166-1 alpha-2), the year of the paid end in the zone''s local time, and the running
+            number of that country and year, at least 6 digits with leading zeros (SE-2027-000123; 1000000 and up are written
+            in full). Pattern ^[A-Z]{2}-[0-9]{4}-[0-9]{6,}$. Given ONCE, in the same database transaction as the paid end
+            of EVERY trip (pay in the car or not; complete, the rider''s early end, the driver''s end on board, admin complete),
+            whatever the credit switch. A trip keeps its number for good (a refund or reversal never changes it); a retried
+            completion gets no second number; a cancelled trip without a paid end gets none. One counter per country and year;
+            the next number is taken in the paid end''s transaction, so a rolled-back completion takes none: the numbers of
+            a country and year are 1, 2, 3, … with no gap and no number twice (unique), also under parallel completions. Trips
+            paid before the server''s migration have no number: the field is absent (never invented).'
+        amount:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'Signed: the credit (+) or its reversal (−).'
       additionalProperties: false
