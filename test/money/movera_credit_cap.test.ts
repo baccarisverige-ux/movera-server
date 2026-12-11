@@ -4,7 +4,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CONTRACTS_DIR } from "../../src/contract/contract.js";
 import { standardKey } from "../../src/config/service.js";
 import type { TripRow } from "../../src/db/tripLog.js";
+import { makePayouts } from "../../src/admin/payouts.js";
+import { payoutSummaries } from "../../src/admin/payoutSummary.js";
+import { netByDriver } from "../../src/drivers/owes.js";
 import { creditPairs } from "../../src/finance/creditPairs.js";
+import { incomeRows } from "../../src/finance/driverIncome.js";
+import { driverEarnings } from "../../src/trips/ride/earnings.js";
 import { creditSetting, fixCreditAtStart, lowerMoveraLines, weekCreditUsed } from "../../src/finance/moveraCredit.js";
 import { capProblem, pairTripsOf, weeklyCapOf } from "../../src/finance/moveraCreditCap.js";
 import { creditWallet } from "../../src/riders/wallet.js";
@@ -261,6 +266,61 @@ describe("D4 wallet first (switch ON, no cap)", () => {
       // The part of the discount that no longer fits is not credited: the receipt's line is the credit.
       expect(movera((await receiptOf(database.db, done, "rider")).fareLines).reduce((s, l) => s - l.amount.amountMinor, 0), c.name).toBe(c.expect.moveraCredit);
     }
+  });
+});
+
+describe("owner 2026-12-11: the promotion is covered from Movera's commission by settlement", () => {
+  // The owner's worked example: fare 200, promotion 30 % (60, paid by Movera), commission 20 % (40) → driver pay 160.
+  const F = 20_000, PROMO = 6_000, PAY = 16_000, COMMISSION = 4_000;
+  async function ride(driverId: string, promo: number) {
+    const t = await trip({ driverId, fare: F, discount: promo });
+    const lines = discountLines(promo, F);
+    await database.db.updateTable("trips").set({ driver_earnings_minor: PAY, commission_minor: commissionOf(F, lines as never, PAY, 0, 0) }).where("trip_id", "=", t.id).execute();
+    await board(t);
+    return { ...t, ...(await finish(t)) };
+  }
+  const week = { period: "week" as const, from: "2026-12-06T23:00:00Z", to: "2026-12-13T23:00:00Z", timeZone: "Europe/Stockholm", currency: "SEK" };
+
+  it("200 fare, 60 promotion, 40 commission: the rider pays 140, the settlement pays the driver 20, he ends with 160", async () => {
+    await setRules("SE", { enabled: true, weeklyCapPerDriver: null });
+    const driverId = await insertDriver(database.db);
+    const r = await ride(driverId, PROMO);
+    // In the car: the rider pays 140; the driver app shows the promotion 60 and his pay 160 (as for any 200 ride).
+    expect(r.preview.cashDue.amountMinor).toBe(F - PROMO);
+    expect(r.preview.moveraCredit).toEqual(sek(PROMO));
+    expect(r.preview.driverEarnings.amountMinor).toBe(PAY);
+    // On paper: the commission is on the FULL fare, and the credit is its own line.
+    expect(await entriesOf(r.id)).toEqual([{ kind: "movera_credit", amount: PROMO, cash: null, gross: null }, { kind: "trip", amount: PAY, cash: F, gross: F }]);
+    const entry = await database.db.selectFrom("earnings_entries").select("commission_minor").where("trip_id", "=", r.id).where("kind", "=", "trip").executeTakeFirstOrThrow();
+    expect(Number(entry.commission_minor)).toBe(COMMISSION);
+    // Settlement: the credit 60 is netted against the commission 40 he owes; the credit is bigger, so Movera pays the 20.
+    expect((await netByDriver(database.db, [driverId], "SEK")).get(driverId)).toBe(PROMO - COMMISSION);
+    // The driver's statement: net 160 (not 220), cash taken 140, promotion 60 as its own field; net − cash = the 20.
+    const p = (await driverEarnings(database.db, driverId, week, NOW)).periods.find((x) => x.tripCount === 1)! as unknown as Record<string, { amountMinor: number }>;
+    expect([p["gross"]!.amountMinor, p["commission"]!.amountMinor, p["net"]!.amountMinor, p["cashCollected"]!.amountMinor, p["moveraCredit"]!.amountMinor]).toEqual([F, COMMISSION, PAY, F - PROMO, PROMO]);
+    // DAC7 / the year statement: the same numbers.
+    const income = (await incomeRows(database.db, { year: 2026, detail: "quarter", zones: null }, [{ payeeId: driverId, currency: "SEK" }]))[0] as Record<string, { amountMinor: number }>;
+    expect([income["grossFares"]!.amountMinor, income["moveraCommission"]!.amountMinor, income["netEarnings"]!.amountMinor, income["cashCollectedByDriver"]!.amountMinor, income["moveraCredit"]!.amountMinor]).toEqual([F, COMMISSION, PAY, F - PROMO, PROMO]);
+    // The admin payout: +20 to the driver; the credit is a separate line; "Driver gets" 160, "Movera gets" 40 − 60 = −20.
+    const [payout] = await database.db.transaction().execute((trx) => makePayouts(trx, { driverId, from: new Date(week.from), to: new Date(week.to), source: "manual", by: null }, NOW));
+    expect(Number(payout!.amount_minor)).toBe(PROMO - COMMISSION);
+    const lines = Object.fromEntries((payout!.lines as Array<{ code: string; amountMinor: number }>).map((l) => [l.code, l.amountMinor]));
+    expect(lines).toEqual({ trips: PAY, cash_collected: -F, movera_credit: PROMO });
+    const summary = (await payoutSummaries(database.db, [payout as never], "admin")).get(payout!.payout_id)!;
+    expect([summary.driverGets.amountMinor, summary.moveraGets.amountMinor]).toEqual([PAY, COMMISSION - PROMO]);
+    // He ends with the full fare less the commission: the cash he took + the payout.
+    expect(F - PROMO + Number(payout!.amount_minor)).toBe(F - COMMISSION);
+    // The admin's trip view: rider 140 = driver 160 + Movera −20.
+    const split = tripProjection(r.done, "admin")["moneySplit"] as Record<string, { amountMinor: number }> | undefined;
+    expect([split!["riderPaid"]!.amountMinor, split!["driverTotal"]!.amountMinor, split!["movera"]!.amountMinor]).toEqual([F - PROMO, PAY, COMMISSION - PROMO]);
+  });
+
+  it("a smaller promotion (10 % = 20) than the commission (40): the driver owes the rest (20) and still ends with 160", async () => {
+    const driverId = await insertDriver(database.db);
+    const r = await ride(driverId, 2_000);
+    expect(r.preview.cashDue.amountMinor).toBe(18_000);
+    expect((await netByDriver(database.db, [driverId], "SEK")).get(driverId)).toBe(2_000 - COMMISSION);
+    expect(18_000 + (2_000 - COMMISSION)).toBe(F - COMMISSION);
   });
 });
 

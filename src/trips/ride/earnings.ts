@@ -61,8 +61,11 @@ export async function driverEarnings(ex: Executor, driverId: string, input: { pe
   for (const r of rows.rows) {
     // BQ-NET (V44 supervisor SF1): net is what the payout pays for the period's entries, so every bonus entry counts —
     // the trip bonus at the paid end, an admin bonus after the paid end and the lost-driver payment (payouts.ts bonus line).
-    // v0.18.209 (contract.json#moveraCredit.earnings): Movera's credits are in net (the payout pays them).
-    const net = Number(r.earnings) + Number(r.pickup) + Number(r.fees) + Number(r.tips) + Number(r.adjustments) + Number(r.bonus) + Number(r.credit);
+    // v0.18.209 (contract.json#moveraCredit.settlement, owner 2026-12-11): the driver earns the full fare less the commission,
+    // ONCE. Movera's credit is how a part of that fare reached him (Movera paid it for the rider), not extra income: it is
+    // its own field and NOT in net. The cash he really took is the entries' full-price cash less the credit, so
+    // net − cashCollected is still what the settlement pays him (the credit netted against what he owes Movera).
+    const net = Number(r.earnings) + Number(r.pickup) + Number(r.fees) + Number(r.tips) + Number(r.adjustments) + Number(r.bonus);
     periods.push({
       periodStart: r.start.toISOString(),
       periodEnd: r.end.toISOString(),
@@ -72,7 +75,7 @@ export async function driverEarnings(ex: Executor, driverId: string, input: { pe
       pickupPay: money(r.pickup),
       tips: money(r.tips),
       adjustments: money(r.adjustments),
-      cashCollected: money(r.cash),
+      cashCollected: money(Number(r.cash) - Number(r.credit)),
       fees: money(r.fees),
       // v0.18.110 BQ-V44 (bonusCampaigns.money.earnings; NET supervisor V44-N1/N3): every bonus entry of the period (trip
       // bonuses and campaigns) as its own field — the SAME sum BQ-NET already puts in net, so net does not change.
