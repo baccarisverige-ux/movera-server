@@ -101,11 +101,18 @@ export async function weekCreditUsed(ex: Executor, driverId: string, exceptTripI
   return Number(row.rows[0]?.used ?? 0);
 }
 
-type StartTrip = Pick<TripRow, "zone_id" | "payment_method" | "fare_lines"> & Partial<Pick<TripRow, "trip_id" | "driver_id">>;
+type StartTrip = Pick<TripRow, "zone_id" | "payment_method" | "fare_lines"> & Partial<Pick<TripRow, "trip_id" | "driver_id" | "commission_minor">>;
+
+/**
+ * Owner 2026-12-11 (contract.json#moveraCredit.commissionCap): Movera never pays from its pocket — the credit of a ride is
+ * never above Movera's commission on that ride, so the netting always leaves Movera's net commission at 0 or more.
+ */
+export const commissionCapOf = (commissionMinor: unknown): number => Math.max(0, Number(commissionMinor ?? 0) || 0);
 
 /**
  * contract.json#moveraCredit.fixedAtStart + owner D6 (weeklyCap.apply): the credit stored on the trip when it starts
- * (boarding): min(the Movera-paid discount, the driver's weekly cap − what he already got this week), never below 0, when
+ * (boarding): min(the Movera-paid discount, Movera's commission on the ride, the driver's weekly cap − what he already got
+ * this week), never below 0, when
  * the switch is ON in the trip's country and the trip is paid in the car; 0 otherwise. `fareLines` = the trip's lines with
  * the discount lowered to the credit (only when the cap lowered it; the rider then pays the difference, never the driver).
  * The switch OFF (or a trip not paid in the car) changes nothing: credit 0, the lines as they are (today's trip).
@@ -113,12 +120,14 @@ type StartTrip = Pick<TripRow, "zone_id" | "payment_method" | "fare_lines"> & Pa
 export async function fixCreditAtStart(ex: Executor, trip: StartTrip, now: Date): Promise<{ creditMinor: number; fareLines: string | null }> {
   const none = { creditMinor: 0, fareLines: null };
   if (trip.payment_method !== "cash") return none;
-  const discount = moveraDiscountOf(trip.fare_lines);
+  let discount = moveraDiscountOf(trip.fare_lines);
   if (discount <= 0) return none;
   const country = await zoneCountry(ex, trip.zone_id);
   const setting = country ? await creditSetting(ex, country) : null;
   if (!setting?.enabled) return none;
-  let creditMinor = discount;
+  // The ride's own cap first: never above Movera's commission on this ride (the rider pays the rest in the car).
+  let creditMinor = Math.min(discount, commissionCapOf(trip.commission_minor));
+  discount = creditMinor;
   if (setting.weeklyCapMinor !== null && trip.driver_id) {
     // One driver's trips are fixed one at a time (his row is locked), so two trips cannot both take the last of the cap.
     await sql`SELECT 1 FROM drivers WHERE driver_id = ${trip.driver_id} FOR UPDATE`.execute(ex);
@@ -142,10 +151,11 @@ export async function fixMoveraCredit(ex: Executor, trip: StartTrip, now: Date =
  * to collect is never below 0; the part of the discount that no longer fits is not credited and not kept. The stored
  * credit is the one fixed at the start (a trip that never passed boarding is fixed now). 0 on a trip not paid in the car.
  */
-export async function creditAtEnd(ex: Executor, trip: TripRow, fareMinor: number, walletMinor: number, now: Date = new Date()): Promise<number> {
+export async function creditAtEnd(ex: Executor, trip: TripRow, fareMinor: number, walletMinor: number, now: Date = new Date(), commissionMinor?: number): Promise<number> {
   if (trip.payment_method !== "cash") return 0;
   const stored = trip.movera_credit_minor === null || trip.movera_credit_minor === undefined ? await fixMoveraCredit(ex, trip, now) : Number(trip.movera_credit_minor);
-  return Math.max(0, Math.min(stored, fareMinor - walletMinor));
+  // commissionCap: never above Movera's commission of the final price (an early end may lower it).
+  return Math.max(0, Math.min(stored, fareMinor - walletMinor, commissionCapOf(commissionMinor ?? trip.commission_minor)));
 }
 
 /**
@@ -154,10 +164,10 @@ export async function creditAtEnd(ex: Executor, trip: TripRow, fareMinor: number
  * to it (contract.json#moveraCredit.views: the receipt's discount line = the entry to the minor unit). A trip without a
  * credit at its start keeps its lines untouched (the switch OFF: today's trip exactly).
  */
-export async function creditEndSet(ex: Executor, trip: TripRow, fareMinor: number, walletMinor: number, fareLinesIn: unknown, now: Date): Promise<{ moveraCredit: number; set: { movera_credit_minor: number; fare_lines?: string } }> {
+export async function creditEndSet(ex: Executor, trip: TripRow, fareMinor: number, walletMinor: number, fareLinesIn: unknown, now: Date, commissionMinor?: number): Promise<{ moveraCredit: number; set: { movera_credit_minor: number; fare_lines?: string } }> {
   const fixedNow = trip.movera_credit_minor === null || trip.movera_credit_minor === undefined;
   const started = trip.payment_method !== "cash" ? 0 : fixedNow ? await fixMoveraCredit(ex, trip, now) : Number(trip.movera_credit_minor);
-  const moveraCredit = trip.payment_method !== "cash" ? 0 : Math.max(0, Math.min(started, fareMinor - walletMinor));
+  const moveraCredit = trip.payment_method !== "cash" ? 0 : Math.max(0, Math.min(started, fareMinor - walletMinor, commissionCapOf(commissionMinor ?? trip.commission_minor)));
   const lowered = started > 0 || (fixedNow && trip.payment_method === "cash" && (await moveraCreditOn(ex, trip.zone_id))) ? lowerMoveraLines(fareLinesIn ?? trip.fare_lines, moveraCredit) : null;
   return { moveraCredit, set: { movera_credit_minor: moveraCredit, ...(lowered ? { fare_lines: JSON.stringify(lowered) } : {}) } };
 }

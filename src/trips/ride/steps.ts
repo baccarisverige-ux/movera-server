@@ -75,7 +75,7 @@ export async function driverStep(trx: Trx, driverId: string, tripId: string, com
     // as it is now; a later promotion or switch change does not move it (0 = none, the switch OFF: today's trip).
     // Owner D6 (weeklyCap.apply): over the driver's weekly cap the discount line is lowered to the credit (the rider pays
     // the difference in the car, never the driver).
-    const fixed = await fixCreditAtStart(trx, { ...trip, fare_lines: set.fare_lines ?? trip.fare_lines } as TripRow, now);
+    const fixed = await fixCreditAtStart(trx, { ...trip, fare_lines: set.fare_lines ?? trip.fare_lines, commission_minor: set.commission_minor ?? trip.commission_minor } as TripRow, now);
     set.movera_credit_minor = fixed.creditMinor;
     if (fixed.fareLines !== null) set.fare_lines = fixed.fareLines;
     const boarded = await applyCommand(trx, trip, { command, actor: "driver", now, set });

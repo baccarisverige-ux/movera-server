@@ -42,6 +42,7 @@ const Z = { zone: "Z001", currency: "SEK" };
 type Fx = {
   walletFirst: Array<{ name: string; total: number; wallet: number; credit: number; expect: { walletPart: number; moveraCredit: number; cashDue: number } }>;
   weeklyCap: Array<{ name: string; cap: number | null; weekUsed: number; discount: number; expect: { moveraCredit: number; discountPaidByMovera: number } }>;
+  commissionCap: Array<{ name: string; total: number; discount: number; commission: number; expect: Record<string, number> }>;
   pairs: { threshold: number; trips: Array<{ riderId: string; driverId: string; week: string; count: number; credits: number }>; expect: Array<{ riderId: string; driverId: string; trips: number; creditTrips: number; weeksOver: number }> };
 };
 const fixture = JSON.parse(readFileSync(`${CONTRACTS_DIR}/fixtures/movera_credit.json`, "utf8")) as Fx;
@@ -60,16 +61,17 @@ const discountLines = (discount: number, fare = FARE) => [{ code: "base", amount
 const row = async (id: string) => (await database.db.selectFrom("trips").selectAll().where("trip_id", "=", id).executeTakeFirstOrThrow()) as unknown as TripRow;
 
 /** A pay-in-car trip with an injected Movera discount line, waiting at the pickup (status arrived) or as given. */
-async function trip(o: { driverId?: string; riderId?: string; discount?: number; fare?: number; wallet?: number; status?: string; method?: string } = {}) {
+async function trip(o: { driverId?: string; riderId?: string; discount?: number; fare?: number; earnings?: number; wallet?: number; status?: string; method?: string } = {}) {
   const riderId = o.riderId ?? (await insertRider(database.db));
   const driverId = o.driverId ?? (await insertDriver(database.db));
   const id = await insertTrip(database.db, riderId, { status: o.status ?? "arrived", driverId });
   const fare = o.fare ?? FARE;
+  const earnings = o.earnings ?? (fare === FARE ? EARNINGS : Math.round(fare * 0.8));
   const lines = discountLines(o.discount ?? 1_500, fare);
   if ((o.wallet ?? 0) > 0) await database.db.transaction().execute((trx) => creditWallet(trx, riderId, sek(o.wallet!), null, NOW, "adjustment"));
   await database.db.updateTable("trips").set({
-    zone_id: Z.zone, category_id: "economy", currency: Z.currency, fare_minor: fare, booked_fare_minor: fare, fare_lines: JSON.stringify(lines), driver_earnings_minor: EARNINGS, pickup_pay_minor: 0, driver_bonus_minor: 0,
-    commission_minor: commissionOf(fare, lines as never, EARNINGS, 0, 0), payment_method: o.method ?? "cash", accepted_at: new Date(NOW.getTime() - 30 * 60_000),
+    zone_id: Z.zone, category_id: "economy", currency: Z.currency, fare_minor: fare, booked_fare_minor: fare, fare_lines: JSON.stringify(lines), driver_earnings_minor: earnings, pickup_pay_minor: 0, driver_bonus_minor: 0,
+    commission_minor: commissionOf(fare, lines as never, earnings, 0, 0), payment_method: o.method ?? "cash", accepted_at: new Date(NOW.getTime() - 30 * 60_000),
   }).where("trip_id", "=", id).execute();
   return { id, riderId, driverId };
 }
@@ -269,58 +271,86 @@ describe("D4 wallet first (switch ON, no cap)", () => {
   });
 });
 
-describe("owner 2026-12-11: the promotion is covered from Movera's commission by settlement", () => {
-  // The owner's worked example: fare 200, promotion 30 % (60, paid by Movera), commission 20 % (40) → driver pay 160.
-  const F = 20_000, PROMO = 6_000, PAY = 16_000, COMMISSION = 4_000;
-  async function ride(driverId: string, promo: number) {
-    const t = await trip({ driverId, fare: F, discount: promo });
-    const lines = discountLines(promo, F);
-    await database.db.updateTable("trips").set({ driver_earnings_minor: PAY, commission_minor: commissionOf(F, lines as never, PAY, 0, 0) }).where("trip_id", "=", t.id).execute();
-    await board(t);
-    return { ...t, ...(await finish(t)) };
-  }
+describe("owner 2026-12-11: the promotion is covered from Movera's commission by settlement; never above the commission", () => {
+  // The owner's worked example: fare 200, promotion 30 % (60), commission 20 % (40) → driver pay 160.
+  // Movera never pays from its pocket: the credit is capped at the commission (40), the rider pays the other 20.
+  const F = 20_000, PAY = 16_000, COMMISSION = 4_000;
+  const ride = async (driverId: string, promo: number, wallet = 0) => {
+    const t = await trip({ driverId, fare: F, earnings: PAY, discount: promo, wallet });
+    const boarded = await board(t);
+    return { ...t, boarded, ...(await finish(t)) };
+  };
   const week = { period: "week" as const, from: "2026-12-06T23:00:00Z", to: "2026-12-13T23:00:00Z", timeZone: "Europe/Stockholm", currency: "SEK" };
+  const statement = async (driverId: string) => {
+    const p = (await driverEarnings(database.db, driverId, week, NOW)).periods.find((x) => x.tripCount === 1)! as unknown as Record<string, { amountMinor: number } | undefined>;
+    const income = (await incomeRows(database.db, { year: 2026, detail: "quarter", zones: null }, [{ payeeId: driverId, currency: "SEK" }]))[0] as Record<string, { amountMinor: number } | undefined>;
+    const [payout] = await database.db.transaction().execute((trx) => makePayouts(trx, { driverId, from: new Date(week.from), to: new Date(week.to), source: "manual", by: null }, NOW));
+    const lines = Object.fromEntries((payout!.lines as Array<{ code: string; amountMinor: number }>).map((l) => [l.code, l.amountMinor]));
+    const summary = (await payoutSummaries(database.db, [payout as never], "admin")).get(payout!.payout_id)!;
+    return {
+      driver: [p["gross"]!.amountMinor, p["commission"]!.amountMinor, p["net"]!.amountMinor, p["cashCollected"]!.amountMinor, p["moveraCredit"]?.amountMinor ?? 0],
+      dac7: [income["grossFares"]!.amountMinor, income["moveraCommission"]!.amountMinor, income["netEarnings"]!.amountMinor, income["cashCollectedByDriver"]!.amountMinor, income["moveraCredit"]?.amountMinor ?? 0],
+      payout: Number(payout!.amount_minor), lines, driverGets: summary.driverGets.amountMinor, moveraGets: summary.moveraGets.amountMinor,
+    };
+  };
 
-  it("200 fare, 60 promotion, 40 commission: the rider pays 140, the settlement pays the driver 20, he ends with 160", async () => {
+  it("200 fare, 30 % promotion (60), 20 % commission (40): the credit is 40, the rider pays 160, Movera's net commission is 0, the driver ends with 160", async () => {
     await setRules("SE", { enabled: true, weeklyCapPerDriver: null });
     const driverId = await insertDriver(database.db);
-    const r = await ride(driverId, PROMO);
-    // In the car: the rider pays 140; the driver app shows the promotion 60 and his pay 160 (as for any 200 ride).
-    expect(r.preview.cashDue.amountMinor).toBe(F - PROMO);
-    expect(r.preview.moveraCredit).toEqual(sek(PROMO));
+    const r = await ride(driverId, 6_000);
+    // The credit is capped at the commission at boarding; the discount line is lowered to it.
+    expect(Number(r.boarded.movera_credit_minor)).toBe(COMMISSION);
+    expect(movera(r.boarded.fare_lines)).toEqual([{ code: "discount", paidBy: "movera", amount: sek(-COMMISSION) }]);
+    expect(r.preview.cashDue.amountMinor).toBe(F - COMMISSION);
+    expect(r.preview.moveraCredit).toEqual(sek(COMMISSION));
     expect(r.preview.driverEarnings.amountMinor).toBe(PAY);
-    // On paper: the commission is on the FULL fare, and the credit is its own line.
-    expect(await entriesOf(r.id)).toEqual([{ kind: "movera_credit", amount: PROMO, cash: null, gross: null }, { kind: "trip", amount: PAY, cash: F, gross: F }]);
-    const entry = await database.db.selectFrom("earnings_entries").select("commission_minor").where("trip_id", "=", r.id).where("kind", "=", "trip").executeTakeFirstOrThrow();
-    expect(Number(entry.commission_minor)).toBe(COMMISSION);
-    // Settlement: the credit 60 is netted against the commission 40 he owes; the credit is bigger, so Movera pays the 20.
-    expect((await netByDriver(database.db, [driverId], "SEK")).get(driverId)).toBe(PROMO - COMMISSION);
-    // The driver's statement: net 160 (not 220), cash taken 140, promotion 60 as its own field; net − cash = the 20.
-    const p = (await driverEarnings(database.db, driverId, week, NOW)).periods.find((x) => x.tripCount === 1)! as unknown as Record<string, { amountMinor: number }>;
-    expect([p["gross"]!.amountMinor, p["commission"]!.amountMinor, p["net"]!.amountMinor, p["cashCollected"]!.amountMinor, p["moveraCredit"]!.amountMinor]).toEqual([F, COMMISSION, PAY, F - PROMO, PROMO]);
-    // DAC7 / the year statement: the same numbers.
-    const income = (await incomeRows(database.db, { year: 2026, detail: "quarter", zones: null }, [{ payeeId: driverId, currency: "SEK" }]))[0] as Record<string, { amountMinor: number }>;
-    expect([income["grossFares"]!.amountMinor, income["moveraCommission"]!.amountMinor, income["netEarnings"]!.amountMinor, income["cashCollectedByDriver"]!.amountMinor, income["moveraCredit"]!.amountMinor]).toEqual([F, COMMISSION, PAY, F - PROMO, PROMO]);
-    // The admin payout: +20 to the driver; the credit is a separate line; "Driver gets" 160, "Movera gets" 40 − 60 = −20.
-    const [payout] = await database.db.transaction().execute((trx) => makePayouts(trx, { driverId, from: new Date(week.from), to: new Date(week.to), source: "manual", by: null }, NOW));
-    expect(Number(payout!.amount_minor)).toBe(PROMO - COMMISSION);
-    const lines = Object.fromEntries((payout!.lines as Array<{ code: string; amountMinor: number }>).map((l) => [l.code, l.amountMinor]));
-    expect(lines).toEqual({ trips: PAY, cash_collected: -F, movera_credit: PROMO });
-    const summary = (await payoutSummaries(database.db, [payout as never], "admin")).get(payout!.payout_id)!;
-    expect([summary.driverGets.amountMinor, summary.moveraGets.amountMinor]).toEqual([PAY, COMMISSION - PROMO]);
-    // He ends with the full fare less the commission: the cash he took + the payout.
-    expect(F - PROMO + Number(payout!.amount_minor)).toBe(F - COMMISSION);
-    // The admin's trip view: rider 140 = driver 160 + Movera −20.
-    const split = tripProjection(r.done, "admin")["moneySplit"] as Record<string, { amountMinor: number }> | undefined;
-    expect([split!["riderPaid"]!.amountMinor, split!["driverTotal"]!.amountMinor, split!["movera"]!.amountMinor]).toEqual([F - PROMO, PAY, COMMISSION - PROMO]);
+    // On paper: the commission is on the FULL fare, the credit is its own line.
+    expect(await entriesOf(r.id)).toEqual([{ kind: "movera_credit", amount: COMMISSION, cash: null, gross: null }, { kind: "trip", amount: PAY, cash: F, gross: F }]);
+    // Settlement: the credit 40 is netted against the commission 40: nothing is owed either way.
+    expect((await netByDriver(database.db, [driverId], "SEK")).get(driverId)).toBe(0);
+    expect(await statement(driverId)).toEqual({
+      driver: [F, COMMISSION, PAY, F - COMMISSION, COMMISSION], dac7: [F, COMMISSION, PAY, F - COMMISSION, COMMISSION],
+      payout: 0, lines: { trips: PAY, cash_collected: -F, movera_credit: COMMISSION }, driverGets: PAY, moveraGets: 0,
+    });
+    const split = tripProjection(r.done, "admin")["moneySplit"] as Record<string, { amountMinor: number }>;
+    expect([split["riderPaid"]!.amountMinor, split["driverTotal"]!.amountMinor, split["movera"]!.amountMinor]).toEqual([F - COMMISSION, PAY, 0]);
   });
 
-  it("a smaller promotion (10 % = 20) than the commission (40): the driver owes the rest (20) and still ends with 160", async () => {
+  it("a 10 % promotion (20) under the commission (40): the rider pays 180, the driver owes Movera 20 and ends with 160; Movera keeps 20", async () => {
     const driverId = await insertDriver(database.db);
     const r = await ride(driverId, 2_000);
     expect(r.preview.cashDue.amountMinor).toBe(18_000);
     expect((await netByDriver(database.db, [driverId], "SEK")).get(driverId)).toBe(2_000 - COMMISSION);
+    expect(await statement(driverId)).toEqual({
+      driver: [F, COMMISSION, PAY, 18_000, 2_000], dac7: [F, COMMISSION, PAY, 18_000, 2_000],
+      payout: 2_000 - COMMISSION, lines: { trips: PAY, cash_collected: -F, movera_credit: 2_000 }, driverGets: PAY, moveraGets: COMMISSION - 2_000,
+    });
+    // The cash he took + the settlement = the full fare less the commission.
     expect(18_000 + (2_000 - COMMISSION)).toBe(F - COMMISSION);
+  });
+
+  it("the contract's commissionCap cases through board → preview → complete", async () => {
+    for (const c of fixture.commissionCap) {
+      const driverId = await insertDriver(database.db);
+      const t = await trip({ driverId, fare: c.total, earnings: c.total - c.commission, discount: c.discount });
+      await board(t);
+      const { preview, done } = await finish(t);
+      const owes = (await netByDriver(database.db, [driverId], "SEK")).get(driverId) ?? 0;
+      expect({ moveraCredit: Number(done.movera_credit_minor), cashDue: preview.cashDue.amountMinor, settlement: owes, driverEndsWith: preview.cashDue.amountMinor + owes, moveraNetCommission: c.commission - Number(done.movera_credit_minor) }, c.name).toEqual(c.expect);
+    }
+  });
+
+  it("credit ≤ commission on every trip: a ride with no commission gets no credit, and Movera's net commission is never below 0", async () => {
+    for (const [promo, earnings] of [[6_000, 20_000], [6_000, 19_000], [500, 16_000], [20_000, 16_000]] as const) {
+      const t = await trip({ fare: F, earnings, discount: promo });
+      await board(t);
+      const { done } = await finish(t);
+      const commission = F - earnings;
+      const credit = Number(done.movera_credit_minor);
+      expect(credit, `${promo}/${earnings}`).toBe(Math.min(promo, commission));
+      expect(commission - credit, `${promo}/${earnings}`).toBeGreaterThanOrEqual(0);
+      expect(Number(done.cash_collected_minor) + credit, `${promo}/${earnings}`).toBe(F);
+    }
   });
 });
 

@@ -165,7 +165,7 @@ export async function driverCancel(trx: Trx, driverId: string, tripId: string, b
     const { money, debt } = await priceWithDebt(trx, trip, { fare_minor: Number(trip.fare_minor), ...priced.money } as FrozenMoney & { fare_minor: number }, true, now);
     const wallet = await spendWallet(trx, trip, money.fare_minor, now);
     // v0.18.209 (contract.json#moveraCredit.cashDue): Movera pays its discount; the rider pays the rest in the car.
-    const { moveraCredit, set: creditSet } = await creditEndSet(trx, trip, money.fare_minor, wallet, (money as { fare_lines?: string }).fare_lines, now);
+    const { moveraCredit, set: creditSet } = await creditEndSet(trx, trip, money.fare_minor, wallet, (money as { fare_lines?: string }).fare_lines, now, (money as { commission_minor?: number }).commission_minor);
     const info: EndInfo = { ...priced.info, reasonCode: body.reasonCode };
     const ended = await applyCommand(trx, trip, {
       command: "cancel",

@@ -30150,7 +30150,9 @@ components:
           allOf:
           - $ref: '#/components/schemas/Money'
           description: 'v0.18.209 (contract.json#moveraCredit): GET /driver/earnings: EarningsPeriod.moveraCredit (optional
-            Money) = Σ movera_credit entries of the period; net includes it.'
+            Money) = Σ movera_credit entries of the period, as its own field. It is NOT added to net (settlement): net stays
+            the earnings on the full fare (fare − commission, once), and EarningsPeriod.cashCollected is the cash really taken
+            in the car (the entries'' full-price cash − the credits), so net − cashCollected is what the settlement pays.'
     EarningsReport:
       type: object
       required:
@@ -46886,8 +46888,8 @@ components:
           - $ref: '#/components/schemas/Money'
           description: 'v0.18.153 What the payee earned: Σ the entries of the kinds trip, pickup_pay, fee_share, tip, adjustment
             and bonus. netEarnings = GET /driver/earnings net for the same period (the same entries, by the same entry time).
-            This is the DAC7 consideration. v0.18.209 (contract.json#moveraCredit.dac7): also the movera_credit entries (credited
-            by Movera).'
+            This is the DAC7 consideration. v0.18.209 (contract.json#moveraCredit.dac7 / settlement): the movera_credit entries
+            are NOT added (a part of the fare paid for the rider, already in the trip''s earnings); they are DriverIncomeTotals.moveraCredit.'
         cashCollectedByDriver:
           allOf:
           - $ref: '#/components/schemas/Money'
@@ -46903,8 +46905,10 @@ components:
         moveraCredit:
           allOf:
           - $ref: '#/components/schemas/Money'
-          description: 'v0.18.209 (contract.json#moveraCredit): driverIncomeYear.money.netEarnings adds the kind movera_credit
-            (driver income credited by Movera); DriverIncomeTotals.moveraCredit (optional) = Σ movera_credit entries.'
+          description: 'v0.18.209 (contract.json#moveraCredit): driverIncomeYear.money.netEarnings does NOT add the kind movera_credit
+            (settlement: the credit is a part of the fare paid for the rider, already inside the trip''s earnings on the full
+            fare); DriverIncomeTotals.moveraCredit (optional) = Σ movera_credit entries, its own line; cashCollectedByDriver
+            = the cash really taken (the entries'' cash − the credits).'
     DriverIncomeTripLine:
       allOf:
       - $ref: '#/components/schemas/DriverIncomeTotals'
