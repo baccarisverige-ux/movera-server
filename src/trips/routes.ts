@@ -11,7 +11,11 @@ import { ApiError, badRequest } from "../http/errors.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { hasStoredAnswer, readIdempotencyKey, runIdempotent } from "../http/idempotency.js";
 import { parseBody } from "../http/validate.js";
-import { NearbyCache, nearbyVehicles } from "../riders/nearby.js";
+import { NearbyCache, nearbyVehicles, noNearbyVehicles } from "../riders/nearby.js";
+import { sweepCell } from "../riders/nearbyRoads/limits.js";
+import { NearbyRoads } from "../riders/nearbyRoads/engine.js";
+import { riderIsNew } from "../riders/nearbyRoads/newAccount.js";
+import { zoneAt } from "../config/zoneLookup.js";
 import { PickupEtaCache, pickupEta, SessionMinuteLimit } from "../riders/pickupEta.js";
 import { getRiderProfile, updateRiderProfile } from "../riders/service.js";
 import { requestAccountDeletion } from "../accounts/deletion.js";
@@ -39,7 +43,7 @@ const NearbyQuery = z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.c
 const RouteChangeBody = z.object({ expectedVersion: z.number().int().min(1), routeQuoteId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
 const RouteChangeAnswer = z.object({ expectedVersion: z.number().int().min(1), changeId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
 
-export type TripDeps = { db: Db; router?: Router; traffic?: Router; jwtSecret: string; paymentMethods: readonly string[]; currency: string; hub?: NotificationHub; clock?: () => Date; telephony?: TelephonyProvider; nearbyCacheMs?: number };
+export type TripDeps = { db: Db; router?: Router; traffic?: Router; jwtSecret: string; paymentMethods: readonly string[]; currency: string; hub?: NotificationHub; clock?: () => Date; telephony?: TelephonyProvider; nearbyCacheMs?: number; nearbyRoads?: NearbyRoads };
 
 const ID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const CancelBody = z.object({ expectedVersion: z.number().int().min(1), reasonCode: z.string().min(1), note: z.string().max(1000).optional() });
@@ -280,12 +284,30 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
   // contract v0.5.2 §13: the free cars around the rider's map, with nothing that tells who drives.
   // v0.18.145 (contract.json#loadCut.nearbyCache): kept per grid cell for NEARBY_CACHE_MS on this copy.
   const nearbyCache = new NearbyCache(deps.nearbyCacheMs ?? 0);
-  app.get(`${API_PREFIX}/rider/nearby-vehicles`, async (request) => {
+  // Map cars on roads (owner 2026-12-10; docs/contract-notes/map-cars-roads.md): the cars sit on a road, and the
+  // route has read limits, a sweep budget, a zone check and no-store answers. Nothing here is written to the database.
+  const nearbyRoads = deps.nearbyRoads ?? new NearbyRoads();
+  app.get(`${API_PREFIX}/rider/nearby-vehicles`, async (request, reply) => {
     const who = await authenticate(request, guard, ["rider"]);
     const point = parseBody(NearbyQuery, request.query);
+    const at = now();
+    reply.header("cache-control", "private, no-store");
+    const zone = await zoneAt(deps.db, point);
+    const country = zone === null ? null : await nearbyRoads.settings.country(deps.db, zone.zoneId);
+    const settings = await nearbyRoads.settings.for(deps.db, country, at);
+    // Before any write or driver read: 429 over the session's or the address's minute budget.
+    nearbyRoads.limits.takeCall(who.sessionId, request.ip, settings, at);
     // v0.18.4 (G3-R4): the open map makes the rider "online" in its zone for the admin's Dashboard.
-    await markRiderSeen(deps.db, who.subjectId, point, now());
-    return nearbyVehicles(deps.db, point, deps.jwtSecret, now(), nearbyCache);
+    await markRiderSeen(deps.db, who.subjectId, point, at);
+    // Outside every open zone: an empty list; no car is read and no engine runs.
+    if (zone === null || !zone.open || country === null) return noNearbyVehicles();
+    // The sweep budget: an account that asks about too many distinct map cells gets an empty list, and is flagged.
+    const allowed = await nearbyRoads.limits.allowCell(who.subjectId, sweepCell(point), settings, at, () => riderIsNew(deps.db, who.subjectId, settings.newAccountHours, at));
+    if (!allowed) {
+      request.log.warn({ event: "nearby_sweep_budget", riderId: who.subjectId }, "nearby cars: sweep budget reached, empty answer");
+      return noNearbyVehicles();
+    }
+    return nearbyVehicles(deps.db, point, deps.jwtSecret, at, nearbyCache, { roads: nearbyRoads, settings, country });
   });
 
   // v0.18.204 (contract.json#livePickupEta): the live pickup ETA per category for Choose your ride; the zone's free drivers
