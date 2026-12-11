@@ -133,6 +133,29 @@ export async function boardDiscount(trx: Trx, trip: { trip_id: string; driver_id
   return JSON.stringify(line ? [...lines, line] : lines);
 }
 
+/**
+ * Before boarding, a change that rebuilds the trip's fare lines (a route change, an upgrade, an added stop) would lose
+ * the discount memo line until boarding puts it back, and the rider would see the full fare in between. Called by the
+ * two writers of a trip (commands.ts applyCommand and touchTrip) with what they are about to write: when new fare lines
+ * are written on a trip that is not boarded and holds a discount, the SAME % and cap are applied to the new ride part
+ * (never above the budget left or Movera's commission on the new price) and the line is put on the new lines. Nothing
+ * is read or changed when no fare lines are written, after boarding, on an end, or when the lines carry the line already.
+ */
+export async function keepTripDiscount(
+  trx: Trx,
+  trip: { trip_id: string; boarded_at: Date | null; commission_minor?: string | number | null },
+  set: { fare_lines?: unknown; commission_minor?: unknown } | undefined,
+  now: Date,
+): Promise<void> {
+  if (set === undefined || set.fare_lines === undefined || trip.boarded_at !== null) return;
+  const lines = linesOf(set.fare_lines);
+  if (lines.some((l) => l.code === "discount" && l.paidBy === "movera")) return;
+  if (!(await hasOpenHold(trx, trip.trip_id))) return;
+  const base = discountableMinor(lines.map((l) => ({ code: l.code, amountMinor: l.amount.amountMinor })));
+  const line = await repriceHold(trx, { tripId: trip.trip_id, newBaseMinor: base, commissionMinor: Number(set.commission_minor ?? trip.commission_minor ?? 0), now });
+  if (line !== null) set.fare_lines = JSON.stringify([...lines, line]);
+}
+
 /** One promotions step in a savepoint: an error rolls back only the step, never the trip end (the sweep settles it later). */
 async function safely(trx: Trx, what: string, tripId: string, run: () => Promise<void>): Promise<void> {
   await sql`SAVEPOINT promotion_step`.execute(trx);

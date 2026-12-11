@@ -9,7 +9,7 @@ import type { Updateable } from "kysely";
 import { momentOf, pushTripMoment } from "../notifications/tripPush.js";
 import { driverMomentOf, pushDriverTripMoment } from "../notifications/driverTripPush.js";
 import { FREE_END_COLUMNS } from "./ride/money.js";
-import { releaseTripDiscount } from "../promotions/wire.js";
+import { keepTripDiscount, releaseTripDiscount } from "../promotions/wire.js";
 
 /**
  * Every lifecycle change goes through here (contract §3): the transition table decides (else 409
@@ -51,6 +51,8 @@ export async function applyCommand(
     });
   }
   const version = trip.version + 1;
+  // v0.18.213 (contract.json#promotions.counting): new fare lines before boarding keep the held promotion discount.
+  if (!TERMINAL.has(to) && input.command !== "board") await keepTripDiscount(trx, trip, input.set, input.now);
   await trx
     .updateTable("trips")
     .set({ ...(FREE_SYSTEM_ENDS.has(to) ? FREE_END_COLUMNS : {}), ...(input.set ?? {}), status: to, version, updated_at: input.now })
@@ -128,6 +130,8 @@ async function expireStaleRouteChange(trx: Trx, before: TripRow, now: Date): Pro
 
 export async function touchTrip(trx: Trx, trip: TripRow, set: Updateable<TripsTable>, now: Date): Promise<TripRow> {
   const version = trip.version + 1;
+  // v0.18.213 (contract.json#promotions.counting): as applyCommand, for a change that is not a lifecycle step.
+  if (isTripStatus(trip.status) && !TERMINAL.has(trip.status)) await keepTripDiscount(trx, trip, set, now);
   await trx.updateTable("trips").set({ ...set, version, updated_at: now }).where("trip_id", "=", trip.trip_id).execute();
   if (set.status !== undefined || set.driver_id !== undefined) await expireStaleRouteChange(trx, trip, now);
   const updated = await trx.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();

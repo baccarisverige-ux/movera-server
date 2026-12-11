@@ -392,3 +392,37 @@ describe("owner rule 2026-12-11: the discount is never more than Movera's commis
     expect(await holds(tripId)).toEqual([{ state: "counted", amount_minor: String(credit), release_reason: null }]);
   });
 });
+
+describe("the discount line stays on the trip through changes before boarding", () => {
+  it("upgrade_while_searching_keeps_discount: same % and cap on the new price, hold and budget follow; the answer carries the line", async () => {
+    await setSwitches(true, true);
+    // No driver of the new category is asked for: the trip stays searching through the test.
+    const fresh = await sim.rider(2);
+    const p = await started({ percentOff: 10, capMinor: 100_000, budgetMinor: 100_000_000, audience: "picked", pickedRiderIds: [fresh.id], names: { sv: "Tio", en: "Ten", fr: "Dix" }, endsLocal: "2026-11-29T00:00" });
+    // Only this 10 % promotion may win for the rider: the 100 % one of the block above is ended.
+    for (const old of (await owner.get("/admin/promotions?country=SE&status=running&limit=200")).body["promotions"] as Json[]) {
+      if (old["promotionId"] !== p["promotionId"]) await owner.post(`/admin/promotions/${old["promotionId"]}/end`, { expectedVersion: old["version"] });
+    }
+    const { tripId, quote } = await fresh.book({ categoryId: "economy" });
+    const first = quote["appliedDiscount"]["amount"]["amountMinor"] as number;
+    expect(quote["appliedDiscount"]["id"]).toBe(p["promotionId"]);
+    await sim.advance(121);
+    const up = await fresh.post(`/trips/${tripId}/upgrade-quote`, {});
+    expect(up.status, JSON.stringify(up.body)).toBe(200);
+    const res = await fresh.command(tripId, "upgrade", { upgradeQuoteId: up.body["upgradeQuoteId"] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body["fare"]).toEqual(up.body["fare"]);
+    const line = discountOf(res.body);
+    expect(line).toHaveLength(1);
+    const now = -(line[0]!["amount"]["amountMinor"] as number);
+    expect(now).toBeGreaterThan(first);
+    const ridePart = (res.body["fareLines"] as Json[]).filter((l) => ["base", "distance", "time", "minimum_adjust", "surge"].includes(l["code"])).reduce((a, l) => a + l["amount"]["amountMinor"], 0);
+    expect(now).toBe(Math.floor((ridePart * 10 + 50) / 100));
+    expect(await holds(tripId)).toEqual([{ state: "held", amount_minor: String(now), release_reason: null }]);
+    expect((await row(p["promotionId"])).held_minor).toBe(String(now));
+    const cancel = await fresh.command(tripId, "cancel", { reasonCode: "plans_changed" });
+    expect(cancel.status).toBe(200);
+    expect(discountOf(cancel.body).length).toBeLessThanOrEqual(1);
+    expect((await row(p["promotionId"])).held_minor).toBe("0");
+  });
+});
