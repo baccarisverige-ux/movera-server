@@ -26,7 +26,7 @@ import { onDriverPosition } from "../airportQueue/service.js";
 import { etaOnPosition } from "../trips/etaNow.js";
 import { countFixes } from "../bonuses/counting.js";
 import { preferredAreasView } from "../areas/service.js";
-import { POSITION_FRESH_SECONDS, resentOf, staleFixMinutesOf, staleUntilOf } from "./fixAge.js";
+import { POSITION_FRESH_SECONDS, notSilentRow, resentOf, staleFixMinutesOf, staleUntilOf } from "./fixAge.js";
 import { AUTO_OFFLINE_OF_DRIVER_SQL, silentSecondsOf } from "./silent.js";
 
 /**
@@ -843,7 +843,7 @@ export async function liveDrivers(ex: Executor, zoneId: string | undefined, zone
     .leftJoin("vehicles", "vehicles.vehicle_id", "drivers.vehicle_id")
     .select([
       "drivers.driver_id", "drivers.first_name", "drivers.online_status", "drivers.vehicle_id", "drivers.zone_ids", "drivers.offline_after_trip", "drivers.next_trips_off",
-      "driver_locations.lat", "driver_locations.lng", "driver_locations.accuracy", "driver_locations.heading", "driver_locations.speed_mps", "driver_locations.moving", "driver_locations.measured_at", "driver_locations.received_at", "driver_locations.zone_id", "driver_locations.resent_at",
+      "driver_locations.lat", "driver_locations.lng", "driver_locations.accuracy", "driver_locations.heading", "driver_locations.speed_mps", "driver_locations.moving", "driver_locations.measured_at", "driver_locations.received_at", "driver_locations.zone_id", "driver_locations.resent_at", "driver_locations.silent_after",
       "vehicles.plate",
     ])
     .orderBy("drivers.driver_id");
@@ -869,7 +869,9 @@ export async function liveDrivers(ex: Executor, zoneId: string | undefined, zone
       ...(hasFix ? { location: { ...fixView({ lat: r.lat!, lng: r.lng!, accuracy: r.accuracy!, heading: r.heading, speed_mps: r.speed_mps, moving: r.moving ?? false, measured_at: r.measured_at! }), ...(r.resent_at ? { resentAt: r.resent_at.toISOString() } : {}) }, lastFixAt: r.received_at!.toISOString() } : {}),
       // v0.18.218 (contract.json#staleFix.admin): how old the shown point is; over 300 s the map says "Old position · measured X min ago".
       ...(hasFix ? { positionAgeSeconds: Math.max(0, Math.floor((now.getTime() - r.measured_at!.getTime()) / 1000)), oldPosition: now.getTime() - r.measured_at!.getTime() > POSITION_FRESH_SECONDS * 1000 } : {}),
-      stale: !hasFix || now.getTime() - r.received_at!.getTime() > STALE_AFTER_SECONDS * 1000,
+      // v0.18.220 (contract.json#silentWhileOnline.liveMap): stale = silent, by the zone's silentExcludeSeconds (default 35), so the
+      // map never shows a driver as live who is left out of offers. A row from before the migration keeps 120 s.
+      stale: !hasFix || !notSilentRow({ received_at: r.received_at!, silent_after: r.silent_after }, now),
       ...(active ? { activeTripId: active.trip_id, tripStatus: active.status } : {}),
       ...(r.vehicle_id ? { vehicleId: r.vehicle_id } : {}),
       ...(r.plate ? { plate: r.plate } : {}),

@@ -18,8 +18,8 @@ const NEW = ["0155_notification_groups.sql", "0156_notification_groups_backfill.
   "0160_trip_guest_name.sql",
   // v0.18.218 (old position of a still phone): 0161 also comes after the live 0154.
   "0161_driver_location_resent.sql",
-  // v0.18.220 (silent while online): 0162 also comes after the live 0154.
-  "0162_driver_location_silent.sql"];
+  // v0.18.220 (silent while online): 0169 also comes after the live 0154.
+  "0169_driver_location_silent.sql"];
 let database: TestDatabase;
 let live: string;
 afterAll(async () => {

@@ -1,3 +1,4 @@
+-- Numbered 0169 on purpose: 0162-0168 are taken by other open drafts (0162 Movera credit #376 ... 0168 #374).
 -- v0.18.220 (contract.json#silentWhileOnline): a driver who closes the app while online stops sending positions. Three
 -- nullable columns on driver_locations, written with every stored position (the zone's settings are read then, so no
 -- read of them is needed where drivers are looked up):

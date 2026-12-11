@@ -86,7 +86,7 @@ export interface DriverLocationsTable {
   resent_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** v0.18.218: until when a re-sent position of a car that stands still counts (drivers/fixAge.ts); NULL = the 300 s rule only. */
   stale_until: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
-  /** v0.18.220 (contract.json#silentWhileOnline, migration 0162): from this moment he is silent (left out) until the next position; NULL = the 120 s rule of before. */
+  /** v0.18.220 (contract.json#silentWhileOnline, migration 0169): from this moment he is silent (left out) until the next position; NULL = the 120 s rule of before. */
   silent_after: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** v0.18.220: when the one "still online" push of this silence is due. */
   silent_push_due: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;

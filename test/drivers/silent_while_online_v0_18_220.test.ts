@@ -195,6 +195,10 @@ describe("a driver closes the app while online", () => {
     later(1);
     expect(await nearbyCount(), "35 s").toBe(1);
     expect(await onlineStatus("A")).toBe("online");
+    // The admin live map: stale follows the same moment, so a silent driver is never shown as live.
+    const live = (await call(app, "GET", "/admin/live/drivers?zoneIds=Z001", admin)).json().items as Array<{ driverId: string; stale: boolean; onlineStatus: string }>;
+    expect(live.find((d) => d.driverId === drivers.A.id)).toMatchObject({ stale: true, onlineStatus: "online" });
+    expect(live.find((d) => d.driverId === drivers.B.id)).toMatchObject({ stale: false });
     const row = await database.db.selectFrom("driver_locations").select(["received_at", "silent_after", "silent_push_due", "silent_push_at"]).where("driver_id", "=", drivers.A.id).executeTakeFirstOrThrow();
     expect(row.silent_after!.getTime() - row.received_at.getTime()).toBe(35_000);
     expect(row.silent_push_due!.getTime() - row.received_at.getTime()).toBe(75_000);
