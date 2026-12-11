@@ -3,6 +3,7 @@ import { ensurePayoutTimer, payoutHandlers } from "./payouts.js";
 import { summarize } from "../admin/kpis.js";
 import { purgeOldMessages } from "../trips/messages.js";
 import { NO_FIX_OFFLINE, NO_FIX_SWEEP, ensureNoFixTimer, noFixOfflineHandler, noFixSweepHandler } from "../drivers/presence.js";
+import { SILENT_PUSH, ensureSilentPushTimer, silentPushHandler } from "../drivers/silent.js";
 import type { TimerHandler } from "./timers.js";
 import { ensureHousekeepingTimers, housekeepingHandlers } from "./housekeeping.js";
 import { ensurePayRequestTimer, payRequestHandlers } from "../drivers/payRequest.js";
@@ -80,6 +81,8 @@ export async function ensureMaintenanceTimers(ex: Executor, now: Date = new Date
   await ensurePayRequestTimer(ex, now);
   // contract v0.18.4 §29 (G3-R1): online drivers with no position for noFixMinutes go offline (every 30 s).
   await ensureNoFixTimer(ex, now);
+  // v0.18.220 (contract.json#silentWhileOnline.push): one "still online" push per silence (every 15 s).
+  await ensureSilentPushTimer(ex, now);
 }
 
 export const maintenanceHandlers: Record<string, TimerHandler> = {
@@ -87,6 +90,7 @@ export const maintenanceHandlers: Record<string, TimerHandler> = {
   [NIGHTLY]: nightlyHandler,
   [NO_FIX_OFFLINE]: noFixOfflineHandler,
   [NO_FIX_SWEEP]: noFixSweepHandler,
+  [SILENT_PUSH]: silentPushHandler,
   ...housekeepingHandlers,
   ...payoutHandlers,
   ...payRequestHandlers,

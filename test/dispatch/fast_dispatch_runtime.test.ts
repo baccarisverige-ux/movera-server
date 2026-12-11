@@ -10,6 +10,7 @@ import { TimerWorker } from "../../src/jobs/timers.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { call, NORRMALM, SODERMALM, signIn, testWorld } from "../support/world.js";
+import { keepOldSilenceRule } from "../support/silence.js";
 
 /** Job 1 "Fast dispatch" (fix plan R9, R10, L17, stress M1, M5): each test fails on main before the job. */
 let database: TestDatabase;
@@ -18,6 +19,8 @@ let worker: TimerWorker;
 const clock = { now: new Date("2026-10-24T12:00:00Z") };
 const advance = async (seconds: number) => {
   clock.now = new Date(clock.now.getTime() + seconds * 1000);
+  // v0.18.220: these tests watch the rounds over minutes with drivers placed once (test/support/silence.ts).
+  await keepOldSilenceRule(database.db);
   await worker.runDue();
 };
 const sample = (name: string) => JSON.parse(readFileSync(`${CONTRACTS_DIR}/fixtures/config/${name}.json`, "utf8"));

@@ -9,7 +9,7 @@ import { newId } from "../../ids.js";
 import { scheduleTimer } from "../../jobs/timers.js";
 import { liveDocument } from "../../config/service.js";
 import { DISPATCH_FIX_MAX_AGE_SECONDS, STALE_AFTER_SECONDS } from "../../drivers/service.js";
-import { positionCountsRow } from "../../drivers/fixAge.js";
+import { notSilentRow, positionCountsRow } from "../../drivers/fixAge.js";
 import { pickupPayMinor, type PickupPayRate } from "../../rules/pickupPay.js";
 import { dispatchKm, type DispatchDoc } from "../engine.js";
 import { ROUND, type Place, PICKUP_KMH } from "./shared.js";
@@ -82,9 +82,9 @@ export async function sendAdminOffers(trx: Trx, trip: TripRow, driverIds: string
       continue;
     }
     const busy = await currentTripOf(trx, driverId);
-    const fix = await trx.selectFrom("driver_locations").select(["lat", "lng", "received_at", "measured_at", "stale_until"]).where("driver_id", "=", driverId).executeTakeFirst();
+    const fix = await trx.selectFrom("driver_locations").select(["lat", "lng", "received_at", "measured_at", "stale_until", "silent_after"]).where("driver_id", "=", driverId).executeTakeFirst();
     // v0.18.218 (contract.json#staleFix): measured in the last 300 s, or a re-sent point of a still car (drivers/fixAge.ts).
-    const fresh = fix && now.getTime() - fix.received_at.getTime() <= STALE_AFTER_SECONDS * 1000 && (now.getTime() - fix.measured_at.getTime() <= DISPATCH_FIX_MAX_AGE_SECONDS * 1000 || positionCountsRow(fix, now));
+    const fresh = fix && now.getTime() - fix.received_at.getTime() <= STALE_AFTER_SECONDS * 1000 && (now.getTime() - fix.measured_at.getTime() <= DISPATCH_FIX_MAX_AGE_SECONDS * 1000 || positionCountsRow(fix, now)) && notSilentRow(fix, now); // v0.18.220: and not silent
     const already = await trx.selectFrom("offers").select("offer_id").where("trip_id", "=", trip.trip_id).where("driver_id", "=", driverId).where("status", "=", "open").where("expires_at", ">", now).executeTakeFirst();
     if (already && kind === "radar" && d.account_status === "active" && d.online_status === "online" && !busy) {
       let mine = (await loadOffer(trx, already.offer_id))!;

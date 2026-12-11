@@ -28,18 +28,35 @@ export const STALE_FIX_RANGE: readonly [number, number] = [5, 60];
 export const RESENT_AHEAD_MS = 60 * 1000;
 export const RESENT_MAX_AGE_MS = 10 * 60 * 1000;
 
+/**
+ * v0.18.220 (contract.json#silentWhileOnline): the driver is not silent. silent_after is written with every stored
+ * position (received_at + the zone's silentExcludeSeconds, default 35), so this is decided at the read and a new position
+ * brings him back at once. A row from before the column (NULL) keeps the RECEIVED_WITHIN_SECONDS rule of before.
+ */
+export function notSilent(now: Date): RawBuilder<boolean> {
+  const receivedAfter = new Date(now.getTime() - RECEIVED_WITHIN_SECONDS * 1000);
+  return sql<boolean>`(CASE WHEN driver_locations.silent_after IS NULL THEN driver_locations.received_at > ${receivedAfter} ELSE driver_locations.silent_after > ${now} END)`;
+}
+/** The same for one row already read. */
+export function notSilentRow(fix: { received_at: Date; silent_after?: Date | null }, now: Date): boolean {
+  if (fix.silent_after === null || fix.silent_after === undefined) return now.getTime() - fix.received_at.getTime() < RECEIVED_WITHIN_SECONDS * 1000;
+  return fix.silent_after.getTime() > now.getTime();
+}
+
 /** The SQL condition on `driver_locations` (the table must be in the query under that name). */
 export function positionCounts(now: Date): RawBuilder<boolean> {
   const measuredAfter = new Date(now.getTime() - POSITION_FRESH_SECONDS * 1000);
   const receivedAfter = new Date(now.getTime() - RECEIVED_WITHIN_SECONDS * 1000);
-  return sql<boolean>`(driver_locations.measured_at > ${measuredAfter} OR (driver_locations.stale_until > ${now} AND driver_locations.received_at > ${receivedAfter}))`;
+  // v0.18.220 (contract.json#silentWhileOnline.exclude): and the driver is not silent, at every place this rule is read.
+  return sql<boolean>`(${notSilent(now)} AND (driver_locations.measured_at > ${measuredAfter} OR (driver_locations.stale_until > ${now} AND driver_locations.received_at > ${receivedAfter})))`;
 }
 
 /** v0.18.219 (contract.json#oldPositionOffers.oldPosition): a position that counts only by rule (b): measured more than 300 s ago. */
 export const isOldPosition = (measuredAt: Date, now: Date): boolean => now.getTime() - measuredAt.getTime() >= POSITION_FRESH_SECONDS * 1000;
 
 /** The same rule for one row already read. */
-export function positionCountsRow(fix: { measured_at: Date; received_at: Date; stale_until?: Date | null }, now: Date): boolean {
+export function positionCountsRow(fix: { measured_at: Date; received_at: Date; stale_until?: Date | null; silent_after?: Date | null }, now: Date): boolean {
+  if (!notSilentRow(fix, now)) return false;
   if (now.getTime() - fix.measured_at.getTime() < POSITION_FRESH_SECONDS * 1000) return true;
   return fix.stale_until !== null && fix.stale_until !== undefined && fix.stale_until.getTime() > now.getTime() && now.getTime() - fix.received_at.getTime() < RECEIVED_WITHIN_SECONDS * 1000;
 }

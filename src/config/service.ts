@@ -10,6 +10,7 @@ import { livePickupEtaProblem } from "./livePickupEta.js";
 import { mapCarsProblem } from "../riders/nearbyRoads/settings.js";
 import { staleFixProblem } from "../drivers/fixAge.js";
 import { oldPositionSecondsProblem } from "../dispatch/oldPosition.js";
+import { silentSettingsProblem } from "../drivers/silent.js";
 import { appUpdateProblem } from "./appUpdate.js";
 import { reservationSettings } from "../reservations/plan.js";
 import { rideCheckSettingsOf } from "../trips/onTripSettings.js";
@@ -188,6 +189,11 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "dispatch") {
     const eta = livePickupEtaProblem(document);
     if (eta !== null) throw badRequest(`The dispatch document is not valid: ${eta}.`, "invalid_document");
+  }
+  // v0.18.220 (contract.json#silentWhileOnline.settings): offers.autoOffline.silentExcludeSeconds / silentPushSeconds.
+  if (doc === "driver_app_config") {
+    const silent = silentSettingsProblem(document);
+    if (silent !== null) throw badRequest(`The driver_app_config document is not valid: ${silent}.`, "invalid_document");
   }
   // v0.18.219 (contract.json#oldPositionOffers.setting): exclusive.oldPositionSeconds is a whole number from 5 to 30.
   if (doc === "dispatch") {

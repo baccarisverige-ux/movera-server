@@ -27,6 +27,7 @@ import { etaOnPosition } from "../trips/etaNow.js";
 import { countFixes } from "../bonuses/counting.js";
 import { preferredAreasView } from "../areas/service.js";
 import { POSITION_FRESH_SECONDS, resentOf, staleFixMinutesOf, staleUntilOf } from "./fixAge.js";
+import { AUTO_OFFLINE_OF_DRIVER_SQL, silentSecondsOf } from "./silent.js";
 
 /**
  * Drivers: profile, going online and offline, and location (contract §2 Driver, §3.3, §4, §12). A driver can be
@@ -457,6 +458,8 @@ type LocationFacts = {
   has_open_entry: boolean;
   /** v0.18.218 (contract.json#staleFix): his country's CountryRules.staleFixMaxMinutes (default 20; also for a driver without a country). */
   stale_fix_minutes: number;
+  /** v0.18.220 (contract.json#silentWhileOnline): his zone's silentExcludeSeconds / silentPushSeconds (defaults 35 / 75). */
+  silent: { excludeSeconds: number; pushSeconds: number };
   /** v0.18.93 (contract.json#autoArrive): + the trip's kept distances and whether its waiting clock stands still. */
   /** v0.18.108 (contract.json#autoArrive.stops): + the trip's stops and stop visits (the geofence job at middle stops). */
   active: (NonNullable<Awaited<ReturnType<typeof activeTripOf>>> & { arrive_m: number | null; leave_m: number | null; away: boolean | null; next_scan_at: string | null; stops: unknown; stop_visits: unknown }) | undefined;
@@ -495,6 +498,8 @@ async function locationFacts(trx: Trx, driverId: string, lockLimitMs?: number): 
     // v0.18.218 (contract.json#staleFix.setting): his country's CountryRules.staleFixMaxMinutes, read in this same first
     // statement (no extra statement on the GPS path, test/drivers/location_statements.test.ts). NULL = the default.
     .select(sql<string | null>`(SELECT c.document->>'staleFixMaxMinutes' FROM config_live c WHERE c.doc = 'country_rules' AND c.zone_id = 'standard-' || d.country)`.as("stale_fix_minutes"))
+    // v0.18.220 (contract.json#silentWhileOnline.settings): his zone's offers.autoOffline block, in this same statement.
+    .select(AUTO_OFFLINE_OF_DRIVER_SQL.as("auto_offline"))
     // S7 B3.1 (Q112): SET LOCAL lock_timeout for this transaction (is_local = true), set by this first statement so the
     // GPS path keeps its statement budget (test/drivers/location_statements.test.ts). This read takes no lock; every
     // write of the batch comes after it. No driver row = no value set, and nothing is written then.
@@ -512,7 +517,7 @@ async function locationFacts(trx: Trx, driverId: string, lockLimitMs?: number): 
   if (row === undefined) return undefined;
   const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
   const active = row.trip_id === null ? undefined : { trip_id: row.trip_id, status: row.status!, version: row.version!, driver_silent_alert: row.driver_silent_alert!, pickup: row.pickup!, dropoff: row.dropoff!, eta: row.eta!, arrive_m: num(row.arrive_m), leave_m: num(row.leave_m), away: row.away ?? null, next_scan_at: row.next_scan_at ?? null, stops: row.stops ?? [], stop_visits: row.stop_visits ?? [] };
-  return { driver_id: row.driver_id, zone_ids: row.zone_ids, language: row.language, online_status: row.online_status, online_since: row.online_since, account_status: row.account_status, has_open_entry: row.has_open_entry, stale_fix_minutes: staleFixMinutesOf(row.stale_fix_minutes), active: active as LocationFacts["active"] };
+  return { driver_id: row.driver_id, zone_ids: row.zone_ids, language: row.language, online_status: row.online_status, online_since: row.online_since, account_status: row.account_status, has_open_entry: row.has_open_entry, stale_fix_minutes: staleFixMinutesOf(row.stale_fix_minutes), silent: silentSecondsOf(row.auto_offline), active: active as LocationFacts["active"] };
 }
 
 async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: string | undefined, now: Date, facts: LocationFacts): Promise<{ accepted: number; position?: { lat: number; lng: number } }> {
@@ -545,6 +550,10 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
     // A newly measured fix (or an app that does not send resentAt) writes NULL in both: the 300 s rule of before.
     resent_at: latest.resentAt,
     stale_until: latest.staleUntil,
+    // v0.18.220 (contract.json#silentWhileOnline): from when he counts as silent if nothing more arrives, and when the
+    // one "still online" push of that silence is due. Every stored position moves both forward (silent.ts).
+    silent_after: new Date(now.getTime() + facts.silent.excludeSeconds * 1000),
+    silent_push_due: new Date(now.getTime() + facts.silent.pushSeconds * 1000),
   };
   // Only a newer fix replaces the stored one (batches can arrive out of order on a bad connection).
   // G5 live re-test: the same fix sent again (a phone standing still re-sends its last OS fix with the OS's own
