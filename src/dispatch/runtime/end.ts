@@ -38,7 +38,7 @@ async function showStep(trx: Trx, trip: TripRow, step: Step, now: Date) {
   await trx.updateTable("trips").set({ search_step: JSON.stringify(searchStep) }).where("trip_id", "=", trip.trip_id).execute();
   const updated = await trx.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
   const sequence = Number(updated.sequence) + 1;
-  await appendTripEvent(trx, { tripId: trip.trip_id, kind: "trip_projection", version: updated.version, occurredAt: now, projection: { ...tripProjection(updated, "admin", { sequence }), searchStep } });
+  await appendTripEvent(trx, { tripId: trip.trip_id, kind: "trip_projection", version: updated.version, occurredAt: now, projection: { ...tripProjection(updated, "admin", { forEvent: true, sequence }), searchStep } });
 }
 
 export const stepHandler: TimerHandler = async (trx, timer) => {

@@ -44,6 +44,6 @@ export function waitingAlertHandler(kind: WaitingAlert["kind"]): TimerHandler {
     const next: Waiting = { ...waiting, alerts: [...(waiting.alerts ?? []), { kind, at: timer.firedAt.toISOString() }] };
     await trx.updateTable("trips").set({ waiting: JSON.stringify(next) }).where("trip_id", "=", trip.trip_id).execute();
     const updated = await trx.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
-    await appendTripEvent(trx, { tripId: trip.trip_id, kind: "trip_projection", version: updated.version, occurredAt: timer.firedAt, projection: tripProjection(updated, "admin", { sequence: Number(updated.sequence) + 1, now: timer.firedAt }) });
+    await appendTripEvent(trx, { tripId: trip.trip_id, kind: "trip_projection", version: updated.version, occurredAt: timer.firedAt, projection: tripProjection(updated, "admin", { forEvent: true, sequence: Number(updated.sequence) + 1, now: timer.firedAt }) });
   };
 }

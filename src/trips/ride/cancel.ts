@@ -22,6 +22,7 @@ import { newPin } from "./steps.js";
 import { creditTrip, earlyEndPrice, keptChange, type FrozenMoney } from "./finish.js";
 import { noticeLanguage, tripZoneId } from "../../notifications/noticeLanguage.js";
 import { creditEndSet } from "../../finance/moveraCredit.js";
+import { receiptNumberSet } from "../../finance/taximeter.js";
 
 /* ---------------------------------------------------------------- no-show */
 
@@ -171,7 +172,7 @@ export async function driverCancel(trx: Trx, driverId: string, tripId: string, b
       command: "cancel",
       actor: "driver",
       now,
-      set: { ...money, ...keptChange(trip, money), cancellation: JSON.stringify(cancellation), end_info: JSON.stringify(info), ended_by_command: "cancel", ended_at: now, payment_status: "captured", cash_collected_minor: cashPart(trip, money.fare_minor - wallet - moveraCredit), wallet_applied_minor: wallet, ...creditSet },
+      set: { ...money, ...keptChange(trip, money), cancellation: JSON.stringify(cancellation), end_info: JSON.stringify(info), ended_by_command: "cancel", ended_at: now, payment_status: "captured", cash_collected_minor: cashPart(trip, money.fare_minor - wallet - moveraCredit), wallet_applied_minor: wallet, ...creditSet, ...(await receiptNumberSet(trx, trip, now)) },
     });
     await creditTrip(trx, ended, now);
     // S5 J6 (contract.json#moneyBase.adminFare): the admin's change to the driver's pay is paid with the trip.

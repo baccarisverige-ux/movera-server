@@ -10,6 +10,7 @@ import { cursorOf, readCursor, zonesOf } from "./lists.js";
 import { firstPageTotal, totalAfterPage, withTotal } from "./listTotal.js";
 import { standardKey } from "../config/service.js";
 import { freezePayoutSummary, payoutSummaries, type PayoutSummary } from "./payoutSummary.js";
+import { frozenPartsOf, moveraPartsOf, type MoveraPart } from "./payoutParts.js";
 import { notify } from "../notifications/service.js";
 import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 import { moneyShown } from "../rules/money.js";
@@ -103,7 +104,7 @@ type PayoutRow = {
 };
 
 /** The Payout an admin sees (with the lines), or the driver (totals only); v0.18.89 §90: both with summary (two amounts). */
-export function payoutView(row: PayoutRow, viewer: "admin" | "driver", summary?: PayoutSummary) {
+export function payoutView(row: PayoutRow, viewer: "admin" | "driver", summary?: PayoutSummary, moveraParts?: readonly MoveraPart[]) {
   const money = (minor: number | string) => ({ amountMinor: Number(minor), currency: row.currency });
   const lines = (row.lines as { code: string; amountMinor: number; count?: number }[]).map((line) => ({ code: line.code, amount: money(line.amountMinor), ...(line.count !== undefined ? { count: line.count } : {}) }));
   return {
@@ -120,6 +121,8 @@ export function payoutView(row: PayoutRow, viewer: "admin" | "driver", summary?:
     tripCount: row.trip_count,
     // v0.18.89 §90 BQ-M22 (contract.json#priceDisplay.payoutSummary): Driver gets / Movera gets, amounts only.
     ...(summary ? { summary } : {}),
+    // v0.18.209 (contract.json#moveraCredit.payoutParts): each Movera part (driver and admin), only with movera_credit entries.
+    ...(moveraParts?.length ? { moveraParts } : {}),
     ...(viewer === "admin"
       ? {
           lines,
@@ -247,7 +250,9 @@ async function paidAfterPeriod(trx: Trx, driverId: string, currency: string, per
 /** payoutView for a page of payouts, each with its summary (one batched read for the page). */
 export async function payoutViews(ex: Executor, rows: readonly PayoutRow[], viewer: "admin" | "driver") {
   const summaries = await payoutSummaries(ex, rows, viewer);
-  return rows.map((row) => payoutView(row, viewer, summaries.get(row.payout_id)));
+  // v0.18.209 (moveraCredit.payoutParts.frozen): a paid payout's frozen rows, else read live (entries never move).
+  const live = await moveraPartsOf(ex, rows.filter((r) => frozenPartsOf(r) === undefined).map((r) => r.payout_id));
+  return rows.map((row) => payoutView(row, viewer, summaries.get(row.payout_id), frozenPartsOf(row) ?? live.get(row.payout_id)));
 }
 
 /** The first payout of makePayouts (kept for callers that make one period of one currency). */
