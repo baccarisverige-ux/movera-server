@@ -1184,106 +1184,353 @@
     }
   },
   "onePerRider": {
-    "note": "contract.json#promotions.onePerRider: the 409 promotion_overlap details, one block per other promotion; at most 20 rider lines per promotion. Dates are not looked at (owner 2026-12-11, stricter reading): laterDates is refused although the dates do not overlap; afterEnd starts.",
-    "refusal": {
-      "status": 409,
-      "body": {
-        "code": "conflict",
-        "reason": "promotion_overlap",
-        "details": [
-          "promotion:prm_A",
-          "name:prm_A:Alpha",
-          "riders:prm_A:1",
-          "rider:prm_A:rdr_7"
-        ]
-      }
-    },
-    "everyone": {
-      "status": 409,
-      "body": {
-        "code": "conflict",
-        "reason": "promotion_overlap",
-        "details": [
-          "promotion:prm_E",
-          "name:prm_E:Everyone December",
-          "riders:prm_E:all"
-        ]
-      }
-    },
-    "twoOthers": {
-      "status": 409,
-      "body": {
-        "code": "conflict",
-        "reason": "promotion_overlap",
-        "details": [
-          "promotion:prm_A",
-          "name:prm_A:Alpha",
-          "riders:prm_A:25",
-          "rider:prm_A:rdr_1",
-          "rider:prm_A:rdr_2",
-          "rider:prm_A:rdr_3",
-          "rider:prm_A:rdr_4",
-          "rider:prm_A:rdr_5",
-          "rider:prm_A:rdr_6",
-          "rider:prm_A:rdr_7",
-          "rider:prm_A:rdr_8",
-          "rider:prm_A:rdr_9",
-          "rider:prm_A:rdr_10",
-          "rider:prm_A:rdr_11",
-          "rider:prm_A:rdr_12",
-          "rider:prm_A:rdr_13",
-          "rider:prm_A:rdr_14",
-          "rider:prm_A:rdr_15",
-          "rider:prm_A:rdr_16",
-          "rider:prm_A:rdr_17",
-          "rider:prm_A:rdr_18",
-          "rider:prm_A:rdr_19",
-          "rider:prm_A:rdr_20",
-          "promotion:prm_B",
-          "name:prm_B:Beta",
-          "riders:prm_B:2",
-          "rider:prm_B:rdr_3",
-          "rider:prm_B:rdr_9"
-        ]
-      }
-    },
-    "laterDates": {
-      "why": "prm_L starts 2027-01-10, after prm_A ends 2026-12-31; rdr_7 is held by prm_A (running), so prm_L is refused: dates are not looked at",
-      "held": {
-        "promotionId": "prm_A",
-        "status": "running",
-        "startsAt": "2026-12-01T00:00:00Z",
-        "endsAt": "2026-12-31T22:59:00Z",
-        "riders": [
-          "rdr_7"
-        ]
+    "note": "contract.json#promotions.onePerRider, owner 2026-12-11 FINAL form: nothing is refused for shared riders; a rider holds one open slot per country until that promotion ENDS; at the end he moves to the oldest running promotion whose audience has him (if it has room), else he is free. at = the moment of the step; expect.slot = the promotion holding the rider after the step (null = free). verify_v0_18_213.py replays them with a reference.",
+    "cases": [
+      {
+        "name": "hold_second_started_but_not_applied",
+        "promotions": [
+          {
+            "id": "prm_A",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          },
+          {
+            "id": "prm_B",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-05T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7",
+              "rdr_8"
+            ]
+          }
+        ],
+        "slots": {
+          "rdr_7": "prm_A"
+        },
+        "step": {
+          "kind": "start",
+          "promotion": "prm_B",
+          "status": 200
+        },
+        "expect": {
+          "slot": {
+            "rdr_7": "prm_A",
+            "rdr_8": "prm_B"
+          },
+          "quoteDiscountFrom": {
+            "rdr_7": "prm_A",
+            "rdr_8": "prm_B"
+          }
+        }
       },
-      "attempt": {
-        "promotionId": "prm_L",
-        "action": "start",
-        "startsAt": "2027-01-10T00:00:00Z",
-        "endsAt": "2027-01-31T22:59:00Z",
-        "riders": [
-          "rdr_7",
-          "rdr_8"
-        ]
+      {
+        "name": "handover_on_admin_end",
+        "promotions": [
+          {
+            "id": "prm_A",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          },
+          {
+            "id": "prm_B",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-05T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          }
+        ],
+        "slots": {
+          "rdr_7": "prm_A"
+        },
+        "step": {
+          "kind": "end",
+          "promotion": "prm_A"
+        },
+        "expect": {
+          "slot": {
+            "rdr_7": "prm_B"
+          },
+          "quoteDiscountFrom": {
+            "rdr_7": "prm_B"
+          }
+        }
       },
-      "status": 409,
-      "body": {
-        "code": "conflict",
-        "reason": "promotion_overlap",
-        "details": [
-          "promotion:prm_A",
-          "name:prm_A:Alpha",
-          "riders:prm_A:1",
-          "rider:prm_A:rdr_7"
-        ]
+      {
+        "name": "handover_skips_paused",
+        "promotions": [
+          {
+            "id": "prm_A",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          },
+          {
+            "id": "prm_B",
+            "status": "paused",
+            "audience": "picked",
+            "createdAt": "2026-12-05T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          }
+        ],
+        "slots": {
+          "rdr_7": "prm_A"
+        },
+        "step": {
+          "kind": "end",
+          "promotion": "prm_A"
+        },
+        "expect": {
+          "slot": {
+            "rdr_7": null
+          }
+        }
+      },
+      {
+        "name": "handover_not_in_audience",
+        "promotions": [
+          {
+            "id": "prm_A",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          },
+          {
+            "id": "prm_B",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-05T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_8"
+            ]
+          }
+        ],
+        "slots": {
+          "rdr_7": "prm_A"
+        },
+        "step": {
+          "kind": "end",
+          "promotion": "prm_A"
+        },
+        "expect": {
+          "slot": {
+            "rdr_7": null
+          }
+        }
+      },
+      {
+        "name": "handover_oldest_takes_him",
+        "promotions": [
+          {
+            "id": "prm_A",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          },
+          {
+            "id": "prm_C",
+            "status": "running",
+            "audience": "everyone",
+            "createdAt": "2026-12-08T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z"
+          },
+          {
+            "id": "prm_B",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-05T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          }
+        ],
+        "slots": {
+          "rdr_7": "prm_A"
+        },
+        "step": {
+          "kind": "end",
+          "promotion": "prm_A"
+        },
+        "expect": {
+          "slot": {
+            "rdr_7": "prm_B"
+          }
+        }
+      },
+      {
+        "name": "handover_full_waits_there",
+        "promotions": [
+          {
+            "id": "prm_A",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          },
+          {
+            "id": "prm_B",
+            "status": "running",
+            "audience": "everyone",
+            "createdAt": "2026-12-05T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "maxRiders": 1
+          }
+        ],
+        "slots": {
+          "rdr_7": "prm_A",
+          "rdr_9": "prm_B"
+        },
+        "step": {
+          "kind": "end",
+          "promotion": "prm_A"
+        },
+        "expect": {
+          "slot": {
+            "rdr_7": null,
+            "rdr_9": "prm_B"
+          },
+          "waitingOn": {
+            "rdr_7": "prm_B"
+          }
+        }
       }
-    },
-    "afterEnd": {
-      "why": "the same start once prm_A has ENDED: the slot is closed, prm_L starts",
-      "heldStatus": "ended",
-      "status": 200
+    ],
+    "heldRiders": {
+      "valid": [
+        {
+          "promotionId": "prm_B",
+          "heldBy": [
+            {
+              "promotionId": "prm_A",
+              "name": "Alpha",
+              "riders": 1,
+              "riderIds": [
+                "rdr_7"
+              ]
+            }
+          ]
+        },
+        {
+          "promotionId": "prm_E2",
+          "heldBy": [
+            {
+              "promotionId": "prm_E1",
+              "name": "Everyone December",
+              "riders": "all",
+              "riderIds": []
+            }
+          ]
+        },
+        {
+          "promotionId": "prm_X",
+          "heldBy": []
+        }
+      ],
+      "rejected": [
+        {
+          "why": "21 rider ids",
+          "value": {
+            "promotionId": "prm_B",
+            "heldBy": [
+              {
+                "promotionId": "prm_A",
+                "name": "Alpha",
+                "riders": 25,
+                "riderIds": [
+                  "rdr_0",
+                  "rdr_1",
+                  "rdr_2",
+                  "rdr_3",
+                  "rdr_4",
+                  "rdr_5",
+                  "rdr_6",
+                  "rdr_7",
+                  "rdr_8",
+                  "rdr_9",
+                  "rdr_10",
+                  "rdr_11",
+                  "rdr_12",
+                  "rdr_13",
+                  "rdr_14",
+                  "rdr_15",
+                  "rdr_16",
+                  "rdr_17",
+                  "rdr_18",
+                  "rdr_19",
+                  "rdr_20"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "why": "riders as an unknown word",
+          "value": {
+            "promotionId": "prm_B",
+            "heldBy": [
+              {
+                "promotionId": "prm_A",
+                "name": "Alpha",
+                "riders": "some",
+                "riderIds": []
+              }
+            ]
+          }
+        },
+        {
+          "why": "no heldBy",
+          "value": {
+            "promotionId": "prm_B"
+          }
+        }
+      ]
     }
   }
 }

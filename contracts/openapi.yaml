@@ -24650,19 +24650,20 @@ paths:
         may choose everyone; the category editor (riders.promotions.look) sets non-default colours. super has all. Every save,
         start, pause, end and budget change is audited (promotion.create, promotion.start, promotion.pause, promotion.end,
         promotion.budget, voucher.create; voucher.redeem by a rider, with no admin). v0.18.213 (contract.json#promotions.wiring):
-        OWNER HARD RULE 2026-12-11 (server movera-server#388, src/promotions/{slots,overlap,wire}.ts, migration 0167): A rider
-        can NEVER be in two promotions at the same time. One promotion per rider per country at any time. Owner 2026-12-11,
-        the STRICTER reading (server #388, src/promotions/{slots,overlap}.ts): a rider can join a new promotion only after
-        his current one has ENDED. (2) Admin: any other promotion that includes a rider who holds an open slot is refused:
-        POST /admin/promotions, PUT /admin/promotions/{promotionId} and POST /admin/promotions/{promotionId}/start answer
-        409 conflict reason promotion_overlap when the promotion shares riders with another promotion of the same country
-        that has not ended (status running or paused, which includes started-for-later). The DATES ARE NOT LOOKED AT. ''everyone''
-        overlaps every promotion of the country that has not ended; picked riders and groups overlap by the riders they share
-        now (a group''s members as of its last recount); the same group on both always overlaps. Zones are not looked at.
-        Nothing is saved or changed on a refusal. The server''s message ends "Change the riders, or end that promotion first."
-        Error details (strings), one block per other promotion: "promotion:<promotionId>", "name:<promotionId>:<name>", "riders:<promotionId>:<count
-        | all>", then up to 20 "rider:<promotionId>:<riderId>". "all" = an ''everyone'' promotion on both sides. Example:
-        ["promotion:prm_A","name:prm_A:Alpha","riders:prm_A:1","rider:prm_A:rdr_7"].'
+        Owner 2026-12-11, FINAL form (replaces the earlier refuse versions; server movera-server#388 "one promotion per rider,
+        final form", src/promotions/{slots,handover,overlap,routes}.ts, jobs/housekeeping.ts, migration 0167): (1) A rider
+        is never in two promotions at once: one open slot per rider and country (server table promotion_rider_slots, database
+        unique index), kept until the promotion ENDS; closed, never deleted. (2) NOTHING IS REFUSED for shared riders. A promotion
+        that includes riders another promotion holds may be saved AND started (POST /admin/promotions, PUT /admin/promotions/{promotionId},
+        POST .../start). Those riders stay on the first promotion only: the new one does not apply to them while the first
+        holds them (no slot, no enrolment, no discount, not in GET /rider/promotions/active). Dates are not looked at; there
+        is no enrolment ahead. (3) HANDOVER: when the first promotion ENDS (its end date, or an admin''s End), each rider
+        it held moves AUTOMATICALLY to another promotion, if that one is running then (status running and inside its dates)
+        and the rider is in its audience (everyone / a picked rider / a member of its group now). The oldest such promotion
+        takes him; with its max riders full he waits there. A rider no promotion wants is free. At once on an admin''s End
+        (the first 500 riders in the same transaction), within 5 minutes for an end date and for the rest of a big promotion
+        (server job sweep_promotions, every 5 minutes), and in any case at the rider''s own next quote / Home look. A paused
+        promotion takes nobody at the handover; when it runs again the rider joins at his next look.'
       tags:
       - Admin · Promotions
       x-actor:
@@ -24785,19 +24786,20 @@ paths:
         } and PUT .../budget { expectedVersion, budgetMinor > 0 }: no route permission; the senior permission riders.promotions.start
         is checked per action (403 forbidden reason promotion_role). start refusals: 409 promotions_off (country switch off),
         400 card_required, 400 three_languages_required, 409 budget_used, 409 promotion_ended. v0.18.213 (contract.json#promotions.wiring):
-        OWNER HARD RULE 2026-12-11 (server movera-server#388, src/promotions/{slots,overlap,wire}.ts, migration 0167): A rider
-        can NEVER be in two promotions at the same time. One promotion per rider per country at any time. Owner 2026-12-11,
-        the STRICTER reading (server #388, src/promotions/{slots,overlap}.ts): a rider can join a new promotion only after
-        his current one has ENDED. (2) Admin: any other promotion that includes a rider who holds an open slot is refused:
-        POST /admin/promotions, PUT /admin/promotions/{promotionId} and POST /admin/promotions/{promotionId}/start answer
-        409 conflict reason promotion_overlap when the promotion shares riders with another promotion of the same country
-        that has not ended (status running or paused, which includes started-for-later). The DATES ARE NOT LOOKED AT. ''everyone''
-        overlaps every promotion of the country that has not ended; picked riders and groups overlap by the riders they share
-        now (a group''s members as of its last recount); the same group on both always overlaps. Zones are not looked at.
-        Nothing is saved or changed on a refusal. The server''s message ends "Change the riders, or end that promotion first."
-        Error details (strings), one block per other promotion: "promotion:<promotionId>", "name:<promotionId>:<name>", "riders:<promotionId>:<count
-        | all>", then up to 20 "rider:<promotionId>:<riderId>". "all" = an ''everyone'' promotion on both sides. Example:
-        ["promotion:prm_A","name:prm_A:Alpha","riders:prm_A:1","rider:prm_A:rdr_7"].'
+        Owner 2026-12-11, FINAL form (replaces the earlier refuse versions; server movera-server#388 "one promotion per rider,
+        final form", src/promotions/{slots,handover,overlap,routes}.ts, jobs/housekeeping.ts, migration 0167): (1) A rider
+        is never in two promotions at once: one open slot per rider and country (server table promotion_rider_slots, database
+        unique index), kept until the promotion ENDS; closed, never deleted. (2) NOTHING IS REFUSED for shared riders. A promotion
+        that includes riders another promotion holds may be saved AND started (POST /admin/promotions, PUT /admin/promotions/{promotionId},
+        POST .../start). Those riders stay on the first promotion only: the new one does not apply to them while the first
+        holds them (no slot, no enrolment, no discount, not in GET /rider/promotions/active). Dates are not looked at; there
+        is no enrolment ahead. (3) HANDOVER: when the first promotion ENDS (its end date, or an admin''s End), each rider
+        it held moves AUTOMATICALLY to another promotion, if that one is running then (status running and inside its dates)
+        and the rider is in its audience (everyone / a picked rider / a member of its group now). The oldest such promotion
+        takes him; with its max riders full he waits there. A rider no promotion wants is free. At once on an admin''s End
+        (the first 500 riders in the same transaction), within 5 minutes for an end date and for the rest of a big promotion
+        (server job sweep_promotions, every 5 minutes), and in any case at the rider''s own next quote / Home look. A paused
+        promotion takes nobody at the handover; when it runs again the rider joins at his next look.'
       tags:
       - Admin · Promotions
       x-actor:
@@ -24913,7 +24915,21 @@ paths:
         claude/promotions-wire-s, 2026-12-11): POST /admin/promotions/{promotionId}/start | pause | end { expectedVersion
         } and PUT .../budget { expectedVersion, budgetMinor > 0 }: no route permission; the senior permission riders.promotions.start
         is checked per action (403 forbidden reason promotion_role). start refusals: 409 promotions_off (country switch off),
-        400 card_required, 400 three_languages_required, 409 budget_used, 409 promotion_ended.'
+        400 card_required, 400 three_languages_required, 409 budget_used, 409 promotion_ended. v0.18.213 (contract.json#promotions.wiring):
+        Owner 2026-12-11, FINAL form (replaces the earlier refuse versions; server movera-server#388 "one promotion per rider,
+        final form", src/promotions/{slots,handover,overlap,routes}.ts, jobs/housekeeping.ts, migration 0167): (1) A rider
+        is never in two promotions at once: one open slot per rider and country (server table promotion_rider_slots, database
+        unique index), kept until the promotion ENDS; closed, never deleted. (2) NOTHING IS REFUSED for shared riders. A promotion
+        that includes riders another promotion holds may be saved AND started (POST /admin/promotions, PUT /admin/promotions/{promotionId},
+        POST .../start). Those riders stay on the first promotion only: the new one does not apply to them while the first
+        holds them (no slot, no enrolment, no discount, not in GET /rider/promotions/active). Dates are not looked at; there
+        is no enrolment ahead. (3) HANDOVER: when the first promotion ENDS (its end date, or an admin''s End), each rider
+        it held moves AUTOMATICALLY to another promotion, if that one is running then (status running and inside its dates)
+        and the rider is in its audience (everyone / a picked rider / a member of its group now). The oldest such promotion
+        takes him; with its max riders full he waits there. A rider no promotion wants is free. At once on an admin''s End
+        (the first 500 riders in the same transaction), within 5 minutes for an end date and for the rest of a big promotion
+        (server job sweep_promotions, every 5 minutes), and in any case at the rider''s own next quote / Home look. A paused
+        promotion takes nobody at the handover; when it runs again the rider joins at his next look.'
       tags:
       - Admin · Promotions
       x-actor:
@@ -25410,19 +25426,20 @@ paths:
         Running / paused: only names, texts, endsLocal, bandColour, tagColour, showOnHome, cardId, designs; any other changed
         field is 409 conflict reason promotion_locked_field (details "field:<name>"). Ended: 409 promotion_ended. Wrong version:
         409 version_mismatch reason promotion_changed. A started promotion must keep a card (400 card_required). v0.18.213
-        (contract.json#promotions.wiring): OWNER HARD RULE 2026-12-11 (server movera-server#388, src/promotions/{slots,overlap,wire}.ts,
-        migration 0167): A rider can NEVER be in two promotions at the same time. One promotion per rider per country at any
-        time. Owner 2026-12-11, the STRICTER reading (server #388, src/promotions/{slots,overlap}.ts): a rider can join a
-        new promotion only after his current one has ENDED. (2) Admin: any other promotion that includes a rider who holds
-        an open slot is refused: POST /admin/promotions, PUT /admin/promotions/{promotionId} and POST /admin/promotions/{promotionId}/start
-        answer 409 conflict reason promotion_overlap when the promotion shares riders with another promotion of the same country
-        that has not ended (status running or paused, which includes started-for-later). The DATES ARE NOT LOOKED AT. ''everyone''
-        overlaps every promotion of the country that has not ended; picked riders and groups overlap by the riders they share
-        now (a group''s members as of its last recount); the same group on both always overlaps. Zones are not looked at.
-        Nothing is saved or changed on a refusal. The server''s message ends "Change the riders, or end that promotion first."
-        Error details (strings), one block per other promotion: "promotion:<promotionId>", "name:<promotionId>:<name>", "riders:<promotionId>:<count
-        | all>", then up to 20 "rider:<promotionId>:<riderId>". "all" = an ''everyone'' promotion on both sides. Example:
-        ["promotion:prm_A","name:prm_A:Alpha","riders:prm_A:1","rider:prm_A:rdr_7"].'
+        (contract.json#promotions.wiring): Owner 2026-12-11, FINAL form (replaces the earlier refuse versions; server movera-server#388
+        "one promotion per rider, final form", src/promotions/{slots,handover,overlap,routes}.ts, jobs/housekeeping.ts, migration
+        0167): (1) A rider is never in two promotions at once: one open slot per rider and country (server table promotion_rider_slots,
+        database unique index), kept until the promotion ENDS; closed, never deleted. (2) NOTHING IS REFUSED for shared riders.
+        A promotion that includes riders another promotion holds may be saved AND started (POST /admin/promotions, PUT /admin/promotions/{promotionId},
+        POST .../start). Those riders stay on the first promotion only: the new one does not apply to them while the first
+        holds them (no slot, no enrolment, no discount, not in GET /rider/promotions/active). Dates are not looked at; there
+        is no enrolment ahead. (3) HANDOVER: when the first promotion ENDS (its end date, or an admin''s End), each rider
+        it held moves AUTOMATICALLY to another promotion, if that one is running then (status running and inside its dates)
+        and the rider is in its audience (everyone / a picked rider / a member of its group now). The oldest such promotion
+        takes him; with its max riders full he waits there. A rider no promotion wants is free. At once on an admin''s End
+        (the first 500 riders in the same transaction), within 5 minutes for an end date and for the rest of a big promotion
+        (server job sweep_promotions, every 5 minutes), and in any case at the rider''s own next quote / Home look. A paused
+        promotion takes nobody at the handover; when it runs again the rider joins at his next look.'
       tags:
       - Admin · Promotions
       x-actor:
@@ -25713,6 +25730,54 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ActivePromotionAnswer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/promotions/{promotionId}/held-riders:
+    get:
+      operationId: adminPromotionHeldRiders
+      summary: Riders this promotion shares with another not-ended promotion (warning)
+      description: 'v0.18.213 (contract.json#promotions.wiring): (5) Admin WARNING ("X riders are already in promotion A.
+        They''ll join this one when A ends."): GET /admin/promotions/{promotionId}/held-riders (riders.read) -> 200 HeldRiders
+        { promotionId, heldBy: [{ promotionId, name, riders: integer | "all", riderIds (at most 20) }] }; 404 promotion_not_found.
+        heldBy lists the other not-ended promotions of the country (running or paused, incl. started for later) that share
+        riders with this one: ''everyone'' on either side shares all of the other''s riders ("all" when both are everyone);
+        picked / group by the riders they share now; [] for an ended promotion. Information only.'
+      tags:
+      - Admin · Promotions
+      x-actor:
+      - admin
+      x-permission: riders.read
+      x-read-only: true
+      parameters:
+      - name: promotionId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldRiders'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -37314,12 +37379,11 @@ components:
             promotion_changed 409 version_mismatch; promotion_role 403 forbidden; promotion_not_found 404). v0.18.213 wiring
             reasons: promotions_need_movera_credit, discount_not_available, promotion_locked_field, card_required, promotions_off,
             card_image_bad_type, card_image_wrong_size, card_image_too_big, card_alt_required, card_name_required, card_not_found
-            (contract.json#promotions.wiring). v0.18.213 reason: promotion_overlap (409 conflict, POST /admin/promotions,
-            PUT /admin/promotions/{promotionId}, POST /admin/promotions/{promotionId}/start; contract.json#promotions.onePerRider).
-            v0.18.109 reason: fleet_other_country (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
-            v0.18.174 (contract.json#priceChangeAsk): price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule
-            with agreedQuoteId): 409 conflict: the fresh price is higher than the agreed one and the rider has not accepted
-            it; ask with the fresh quote''s price, then send again with priceAccepted true.'
+            (contract.json#promotions.wiring). v0.18.109 reason: fleet_other_country (409 conflict, the driver''s country
+            is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry). v0.18.174 (contract.json#priceChangeAsk):
+            price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule with agreedQuoteId): 409 conflict:
+            the fresh price is higher than the agreed one and the rider has not accepted it; ask with the fresh quote''s price,
+            then send again with priceAccepted true.'
         details:
           type: array
           items:
@@ -51759,10 +51823,9 @@ components:
         commission = Quote total − driver earnings), again at board before the Movera credit is fixed (the trip''s commission
         as it is then), and at every paid end (the credit is never above the commission of the ride as it is paid). So the
         driver always gets the full fare minus commission, and Movera''s net commission on a discounted ride is never below
-        0. A ride with no commission gets no discount. v0.18.213 (contract.json#promotions.wiring): (3) At the quote and in
-        GET /rider/promotions/active a rider held by one promotion gets nothing from another, also for a ride booked for a
-        day inside the other one''s dates: only the promotion that holds him (the first he qualified for) is used, so Quote.appliedDiscount
-        never comes from two promotions.'
+        0. A ride with no commission gets no discount. v0.18.213 (contract.json#promotions.wiring): At the quote and in GET
+        /rider/promotions/active only the promotion that holds the rider is used, so Quote.appliedDiscount never comes from
+        two promotions.'
       required:
       - source
       - id
@@ -53004,10 +53067,8 @@ components:
         2026-12-11): GET /rider/promotions/active -> { promotion: ActivePromotion | null }. null while the switch is off,
         the rider has no known zone, or no running promotion is theirs (audience checked on the server; the first qualifying
         look enrols). title in the rider''s language, falling back en, sv, fr. The price is never worked out from it; it comes
-        only from Quote.appliedDiscount. v0.18.213 (contract.json#promotions.wiring): (3) At the quote and in GET /rider/promotions/active
-        a rider held by one promotion gets nothing from another, also for a ride booked for a day inside the other one''s
-        dates: only the promotion that holds him (the first he qualified for) is used, so Quote.appliedDiscount never comes
-        from two promotions.'
+        only from Quote.appliedDiscount. v0.18.213 (contract.json#promotions.wiring): At the quote and in GET /rider/promotions/active
+        only the promotion that holds the rider is used, so Quote.appliedDiscount never comes from two promotions.'
       required:
       - promotion
       properties:
@@ -53015,4 +53076,48 @@ components:
           oneOf:
           - $ref: '#/components/schemas/ActivePromotion'
           - type: 'null'
+      additionalProperties: false
+    HeldRiders:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions.wiring): (5) Admin WARNING ("X riders are already in promotion A.
+        They''ll join this one when A ends."): GET /admin/promotions/{promotionId}/held-riders (riders.read) -> 200 HeldRiders
+        { promotionId, heldBy: [{ promotionId, name, riders: integer | "all", riderIds (at most 20) }] }; 404 promotion_not_found.
+        heldBy lists the other not-ended promotions of the country (running or paused, incl. started for later) that share
+        riders with this one: ''everyone'' on either side shares all of the other''s riders ("all" when both are everyone);
+        picked / group by the riders they share now; [] for an ended promotion. Information only.'
+      required:
+      - promotionId
+      - heldBy
+      properties:
+        promotionId:
+          $ref: '#/components/schemas/Id'
+        heldBy:
+          type: array
+          items:
+            type: object
+            required:
+            - promotionId
+            - name
+            - riders
+            - riderIds
+            properties:
+              promotionId:
+                $ref: '#/components/schemas/Id'
+              name:
+                type: string
+              riders:
+                oneOf:
+                - type: integer
+                  minimum: 1
+                - type: string
+                  enum:
+                  - all
+                description: Shared riders now; "all" when both promotions are everyone.
+              riderIds:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Id'
+                maxItems: 20
+            additionalProperties: false
+          description: '[] for an ended promotion.'
       additionalProperties: false

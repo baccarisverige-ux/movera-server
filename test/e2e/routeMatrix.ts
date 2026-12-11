@@ -5,14 +5,6 @@ import type { Json, Sim } from "./harness.js";
 /** Who may call one contract operation (`x-actor`, `x-permission`, `security`). Shared by the route matrix tests. */
 export type Op = { actors: string[]; permission?: string; public?: boolean; optionalAuth?: boolean };
 
-/**
- * Routes the server serves whose contract text (movera-contracts 0.18.213 draft) is not synced into contracts/ yet, with
- * who may call them. REMOVE an entry when the copy has it.
- */
-export const NOT_YET_IN_CONTRACT: Record<string, Op> = {
-  "GET /admin/promotions/:promotionId/held-riders": { actors: ["admin"], permission: "riders.read" },
-};
-
 /** Every contract operation, keyed "METHOD /path/:param" like Fastify; `extra` adds routes the contract does not list. */
 export function contractOps(extra: Record<string, Op> = {}): Map<string, Op> {
   const doc = parse(readFileSync(new URL("../../contracts/openapi.yaml", import.meta.url), "utf8")) as Json;
@@ -30,7 +22,7 @@ export function contractOps(extra: Record<string, Op> = {}): Map<string, Op> {
       });
     }
   }
-  for (const [key, op] of Object.entries({ ...NOT_YET_IN_CONTRACT, ...extra })) if (!ops.has(key)) ops.set(key, op);
+  for (const [key, op] of Object.entries(extra)) if (!ops.has(key)) ops.set(key, op);
   return ops;
 }
 
