@@ -6,9 +6,10 @@ import type { PromotionRow } from "./store.js";
 
 /**
  * v0.18.213 draft (contract.json#promotions.onePerRider; owner HARD rule 2026-12-11, STRICT): a promotion may not be
- * saved or started when its riders are already in another promotion of the same country that has not ENDED (running,
- * paused, or started for a later date). The dates do not matter: a rider joins a new promotion only after his current
- * one has ended. Refused with 409 promotion_overlap, naming each other promotion and how many riders are in both (and
+ * STARTED when its riders are already in another promotion of the same country that has not ENDED (running, paused, or
+ * started for a later date). The dates do not matter: a rider joins a new promotion only after his current one has
+ * ended. A DRAFT may be saved meanwhile (owner's third answer): it enrols nobody and takes no slot. The start is
+ * refused with 409 promotion_overlap, naming each other promotion and how many riders are in both (and
  * up to 20 of them), so the admin sees what to change.
  * - "everyone" overlaps every other promotion of the country that has not ended (riders: all of the other one's).
  * - picked riders / groups overlap by the riders they share now (a group's members as of its last recount).
@@ -60,7 +61,7 @@ export async function refuseOverlap(ex: Executor, candidate: Audience, selfId: s
   const found = await overlapsOf(ex, candidate, selfId);
   if (found.length === 0) return;
   const words = found.map((o) => `${o.name} (${o.riders === "all" ? "all its riders" : `${o.riders} rider${o.riders === 1 ? "" : "s"}`})`).join(", ");
-  throw new ApiError("conflict", `A rider can be in one promotion at a time. These riders are already in: ${words}. Change the riders, or end that promotion first.`, {
+  throw new ApiError("conflict", `A rider can be in one promotion at a time. These riders are already in: ${words}. Change the riders, or end that promotion first; the draft stays saved.`, {
     reason: "promotion_overlap",
     details: found.flatMap((o) => [`promotion:${o.promotionId}`, `name:${o.promotionId}:${o.name}`, `riders:${o.promotionId}:${o.riders}`, ...o.riderIds.map((id) => `rider:${o.promotionId}:${id}`)]),
   });

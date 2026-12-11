@@ -111,8 +111,10 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
   const write = async <T>(request: FastifyRequest, who: Principal, status: number, run: (trx: Trx) => Promise<T>) =>
     runIdempotent(deps.db, idem(request, who), async (trx) => ({ status, body: await run(trx) }));
 
-  // Owner HARD rule 2026-12-11 (overlap.ts): a save or a start that would put a rider in two promotions at the same time
-  // is refused (409 promotion_overlap); the write above it is undone with the transaction.
+  // Owner HARD rule 2026-12-11 (overlap.ts; third answer: drafts may be saved): a START that would put a rider in two
+  // promotions is refused (409 promotion_overlap) until the other one has ended; the start is undone with the
+  // transaction. A draft enrols nobody and takes no slot, so creating and editing one is never refused for this (a
+  // started promotion's riders cannot be edited at all: promotion_locked_field).
   const checked = async (trx: Trx, row: PromotionRow): Promise<PromotionRow> => {
     await refuseOverlap(trx, row, row.promotion_id);
     return row;
@@ -121,7 +123,7 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
   app.post(`${API_PREFIX}/admin/promotions`, async (request, reply) => {
     const who = await authenticateAdmin(request, guard, "riders.promotions");
     const body = parseBody(PromotionSchema, request.body) as PromotionInput;
-    const result = await write(request, who, 201, async (trx) => promotionView(trx, await checked(trx, await createPromotion(trx, who, body, now()))));
+    const result = await write(request, who, 201, async (trx) => promotionView(trx, await createPromotion(trx, who, body, now())));
     return reply.status(result.status).send(result.body);
   });
 
@@ -140,7 +142,7 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
     const who = await authenticateAdmin(request, guard, "riders.promotions");
     const { promotionId } = parseBody(Params, request.params);
     const body = parseBody(Edit, request.body);
-    return (await write(request, who, 200, async (trx) => promotionView(trx, await checked(trx, await updatePromotion(trx, who, promotionId, body.promotion as PromotionInput, body.expectedVersion, now()))))).body;
+    return (await write(request, who, 200, async (trx) => promotionView(trx, await updatePromotion(trx, who, promotionId, body.promotion as PromotionInput, body.expectedVersion, now())))).body;
   });
 
   for (const command of ["start", "pause", "end"] as const) {
