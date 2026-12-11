@@ -37,7 +37,7 @@ const EARNINGS = 12_000; // commission 3 000
 const Z = { zone: "Z001", currency: "SEK" };
 
 type Money = { amountMinor: number; currency: string };
-type TaxCase = { name: string; boarded: boolean; settingOn: boolean; total: number; discount: number; commission: number; wallet: number; storedCredit: number | null; expect: { fixedPrice: number; collectFromRider: number; moveraPart: number; final: boolean } | null };
+type TaxCase = { name: string; boarded: boolean; settingOn: boolean; total: number; discount: number; discountAtAccept?: number; commission: number; wallet: number; storedCredit: number | null; expect: { fixedPrice: number; collectFromRider: number; moveraPart: number; final: boolean } | null };
 const fixture = JSON.parse(readFileSync(`${CONTRACTS_DIR}/fixtures/movera_credit.json`, "utf8")) as { taximeter: TaxCase[]; receiptNumber: { valid: string[]; invalid: string[] } };
 const contract = JSON.parse(readFileSync(`${CONTRACTS_DIR}/contract.json`, "utf8")) as { moveraCredit: { receiptNumber: { pattern: string } } };
 
@@ -63,7 +63,7 @@ async function trip(o: { driverId?: string; discount?: number; status?: string; 
   await database.db.updateTable("trips").set({
     zone_id: Z.zone, category_id: "economy", currency: Z.currency, fare_minor: FARE, booked_fare_minor: FARE, fare_lines: JSON.stringify(lines), driver_earnings_minor: EARNINGS, pickup_pay_minor: 0, driver_bonus_minor: 0,
     commission_minor: commissionOf(FARE, lines as never, EARNINGS, 0, 0), payment_method: method, accepted_at: new Date(NOW.getTime() - 30 * 60_000),
-    taximeter_line: await taximeterLineAtAccept(database.db, { zone_id: Z.zone, payment_method: method }),
+    taximeter_line: await taximeterLineAtAccept(database.db, { zone_id: Z.zone, payment_method: method, fare_lines: o.discount === 0 ? [{ code: "base", amount: sek(FARE) }] : lines }),
   }).where("trip_id", "=", id).execute();
   return { id, riderId, driverId };
 }
@@ -96,7 +96,7 @@ describe("taximeterOf: the contract's taximeter cases (before / after boarding, 
   it("every fixture case, and collectFromRider + moveraPart + walletPart = fixedPrice", () => {
     for (const c of fixture.taximeter) {
       const r = {
-        taximeter_line: c.settingOn ? true : null, payment_method: "cash", accepted_at: NOW, driver_id: "drv_x", ended_at: null, status: c.boarded ? "on_trip" : "arrived", payment_status: null,
+        taximeter_line: c.settingOn && (c.discountAtAccept ?? c.discount) > 0 ? true : null, payment_method: "cash", accepted_at: NOW, driver_id: "drv_x", ended_at: null, status: c.boarded ? "on_trip" : "arrived", payment_status: null,
         fare_minor: String(c.total), wallet_applied_minor: String(c.wallet), boarded_at: c.boarded ? NOW : null, movera_credit_minor: c.storedCredit === null ? null : String(c.storedCredit),
         fare_lines: discountLines(c.discount, c.total), commission_minor: String(c.commission), currency: "SEK",
       } as unknown as TripRow;
@@ -141,7 +141,7 @@ describe("the setting CountryRules.moveraCredit.taximeterLine", () => {
   });
 
   it("read at accept: true only with the credit AND the line on, on a pay-in-car trip; else null", async () => {
-    const at = (method: string) => taximeterLineAtAccept(database.db, { zone_id: Z.zone, payment_method: method });
+    const at = (method: string, discount = 1_500) => taximeterLineAtAccept(database.db, { zone_id: Z.zone, payment_method: method, fare_lines: discount ? discountLines(discount) : [{ code: "base", amount: sek(FARE) }] });
     await setRules("SE", undefined);
     expect(await at("cash")).toBeNull();
     await setRules("SE", { enabled: false, taximeterLine: { enabled: true } });
@@ -151,6 +151,8 @@ describe("the setting CountryRules.moveraCredit.taximeterLine", () => {
     await setRules("SE", { enabled: true, taximeterLine: { enabled: true } });
     expect(await at("cash")).toBe(true);
     expect(await at("card")).toBeNull();
+    // No Movera discount at accept: never shown.
+    expect(await at("cash", 0)).toBeNull();
   });
 });
 
@@ -184,7 +186,7 @@ describe("TripProjection.taximeter and CompletePreview.taximeter (line ON)", () 
     expect(plain(tripProjection(await row(t.id), "driver")["taximeter"] as Tx)).toEqual({ fixedPrice: FARE, collectFromRider: FARE - 3_000, moveraPart: 3_000, final: false });
   });
 
-  it("weekly cap: the stored credit is the Movera part from boarding; a cap leaving 0 removes the field", async () => {
+  it("weekly cap: the stored credit is the Movera part from boarding; a cap leaving 0 keeps the field with part 0 and the full collect", async () => {
     await setRules("SE", { enabled: true, weeklyCapPerDriver: sek(2_000), taximeterLine: { enabled: true } });
     const driverId = await insertDriver(database.db);
     const one = await trip({ driverId, discount: 1_500 });
@@ -195,7 +197,35 @@ describe("TripProjection.taximeter and CompletePreview.taximeter (line ON)", () 
     await finish(two);
     const three = await trip({ driverId, discount: 1_500 });
     expect(tripProjection(await row(three.id), "driver")).toHaveProperty("taximeter"); // expected before boarding
-    expect(tripProjection(await board(three), "driver")).not.toHaveProperty("taximeter"); // cap used up: the full fare
+    // Fable review point 1: the line never disappears at boarding; the cap used up = part 0, collect the full fare.
+    const onBoard = tripProjection(await board(three), "driver");
+    expect(plain(onBoard["taximeter"] as Tx)).toEqual({ fixedPrice: FARE, collectFromRider: FARE, moveraPart: 0, final: true });
+    expect((onBoard["taximeter"] as Tx).collectFromRider).toEqual(onBoard["cashToCollect"]);
+    const { preview, done } = await finish(three);
+    expect(plain(preview["taximeter"] as Tx)).toEqual({ fixedPrice: FARE, collectFromRider: FARE, moveraPart: 0, final: true });
+    expect(preview.cashDue.amountMinor).toBe(FARE);
+    expect(Number(done.cash_collected_minor)).toBe(FARE);
+  });
+
+  it("the discount line removed at boarding: the field stays, part 0, the full fare to collect before the trip can end", async () => {
+    await setRules("SE", { enabled: true, weeklyCapPerDriver: null, taximeterLine: { enabled: true } });
+    const t = await trip({ discount: 1_500 });
+    expect(plain(tripProjection(await row(t.id), "driver")["taximeter"] as Tx)).toEqual({ fixedPrice: FARE, collectFromRider: FARE - 1_500, moveraPart: 1_500, final: false });
+    // The promotion is refused at boarding (e.g. a shared account): the line goes before the credit is fixed.
+    await database.db.updateTable("trips").set({ fare_lines: JSON.stringify([{ code: "base", amount: sek(FARE) }]) }).where("trip_id", "=", t.id).execute();
+    const boarded = await board(t);
+    expect(Number(boarded.movera_credit_minor)).toBe(0);
+    expect(plain(tripProjection(boarded, "driver")["taximeter"] as Tx)).toEqual({ fixedPrice: FARE, collectFromRider: FARE, moveraPart: 0, final: true });
+    const { preview } = await finish(t);
+    expect(plain(preview["taximeter"] as Tx)).toEqual({ fixedPrice: FARE, collectFromRider: FARE, moveraPart: 0, final: true });
+    expect(preview.cashDue.amountMinor).toBe(FARE);
+  });
+
+  it("no Movera discount at accept: never shown (also with the line on)", async () => {
+    await setRules("SE", { enabled: true, weeklyCapPerDriver: null, taximeterLine: { enabled: true } });
+    const t = await trip({ discount: 0 });
+    expect((await row(t.id)).taximeter_line).toBeNull();
+    expect(tripProjection(await board(t), "driver")).not.toHaveProperty("taximeter");
   });
 
   it("a route change gives the new fare: fixedPrice and collectFromRider follow, the Movera part stays", async () => {
@@ -205,6 +235,8 @@ describe("TripProjection.taximeter and CompletePreview.taximeter (line ON)", () 
     await database.db.updateTable("trips").set({ fare_minor: 19_000 }).where("trip_id", "=", t.id).execute();
     const p = tripProjection(await row(t.id), "driver");
     expect(plain(p["taximeter"] as Tx)).toEqual({ fixedPrice: 19_000, collectFromRider: 17_500, moveraPart: 1_500, final: true });
+    // Review point 2: the fixed price keyed at boarding is the server's (an app restart keeps the re-key line).
+    expect((p["taximeter"] as { keyedPrice?: Money }).keyedPrice).toEqual(sek(FARE));
   });
 
   it("wallet first: the wallet part is taken first and the invariant holds with walletApplied", async () => {

@@ -93,6 +93,8 @@ export interface TripsTable {
   receipt_number: ColumnType<string | null, string | null | undefined, string | null>;
   /** v0.18.209 (contract.json#moveraCredit.taximeter.setting; migration 0170): the taximeter line setting read at accept. */
   taximeter_line: ColumnType<boolean | null, boolean | null | undefined, boolean | null>;
+  /** v0.18.209 (contract.json#moveraCredit.taximeter.routeChange; migration 0170): the fixed price keyed at boarding. */
+  taximeter_keyed_minor: ColumnType<string | null, number | string | null | undefined, number | string | null>;
   /** v0.18.7 (Q1): RiderSummary for the driver and admin, set at accept. */
   rider_summary: ColumnType<unknown, string | null | undefined, string | null>;
   /** v0.18.7 (Q4): TripEta, the server's road-route ETA, refreshed by the eta timer (trips/eta.ts). */
