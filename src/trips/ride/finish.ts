@@ -170,7 +170,7 @@ function previewBody(trip: TripRow, row: { previewId: string; expiresAt: Date; e
     ...(moveraCredit > 0 ? { moveraCredit: sum(moveraCredit) } : {}),
     // v0.18.209 (contract.json#moveraCredit.taximeter.completePreview): the full fare as the taximeter's fixed price and the
     // split, final (driver only; absent with the taximeter line off at accept: today's preview byte for byte).
-    ...withTaximeter(previewTaximeter(trip, row.fare, row.wallet, moveraCredit, cashDue)),
+    ...withTaximeter(previewTaximeter(trip, row.fare, moveraCredit, cashDue, lines)),
     driverEarnings: sum(earnings),
     driverTotal: sum(driverTotalOf(asEnded)),
     earningsBreakdown: earningsLinesOf(asEnded).map((l) => ({ code: l.code, amount: sum(l.amountMinor) })),
@@ -322,7 +322,7 @@ export async function rateTrip(trx: Trx, who: { actor: "rider" | "driver"; subje
   }
   // Not a lifecycle change: no new version; rating_updated passes the terminal gate (§4).
   const updated = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
-  await appendTripEvent(trx, { tripId, kind: "rating_updated", version: updated.version, occurredAt: now, projection: tripProjection(updated, "admin", { sequence: Number(updated.sequence) + 1 }) });
+  await appendTripEvent(trx, { tripId, kind: "rating_updated", version: updated.version, occurredAt: now, projection: tripProjection(updated, "admin", { forEvent: true, sequence: Number(updated.sequence) + 1 }) });
   return answer === null ? { status: 204, body: null } : { status: 201, body: answer };
 }
 
