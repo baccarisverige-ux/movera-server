@@ -202,6 +202,8 @@ export async function previewGroup(db: Db, who: Principal, body: PreviewBody, no
   try {
     return await db.transaction().execute(async (trx) => {
       await sql`SELECT set_config('statement_timeout', ${String(timeoutMs)}, true)`.execute(trx);
+      // Query plans (PR #377, 50k riders / 200k trips): JIT compiling took 0.68 s of a 1.09 s preview; this short query never gains from it.
+      await sql`SELECT set_config('jit', 'off', true)`.execute(trx);
       const m = sql`(SELECT r.rider_id, r.first_name, r.rating_sum, r.rating_count,
           (SELECT count(*) FROM trips t WHERE t.rider_id = r.rider_id AND t.status = 'completed' AND t.ended_at >= ${since30} AND t.ended_at <= ${now}) AS rides30,
           (SELECT coalesce(sum(t.fare_minor), 0) FROM trips t WHERE t.rider_id = r.rider_id AND t.status = 'completed' AND t.ended_at >= ${since30} AND t.ended_at <= ${now} AND t.currency = ${currency ?? ""}) AS spent30

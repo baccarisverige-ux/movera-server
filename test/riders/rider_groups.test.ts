@@ -6,15 +6,15 @@ import { eraseDueAccounts } from "../../src/accounts/deletion.js";
 import { CONTRACTS_DIR } from "../../src/contract/contract.js";
 import { housekeepingHandlers, HOUSEKEEPING_KINDS } from "../../src/jobs/housekeeping.js";
 import { RIDER_GROUP_RECOUNT, runRecount, riderGroupRecountTick } from "../../src/riders/groups/recount.js";
-import { riderGroupRoutes } from "../../src/riders/groups/routes.js";
+import { permissionsOf, ADMIN_ROLES } from "../../src/admin/permissions.js";
 import { ruleProblem, RULE_KEYS } from "../../src/riders/groups/rules.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
-import { call, testWorld, WORLD_JWT_SECRET } from "../support/world.js";
+import { call, signIn, testWorld } from "../support/world.js";
 
 /**
- * v0.18.210 (contract.json#riderGroups; Lane C job 1 step S-2 with the Fable round 3 fixes): rider groups. The routes are
- * registered here on the test world; src/app.ts gets its one registration line after server #374 merges.
+ * v0.18.210 (contract.json#riderGroups; Lane C job 1 step S-2 with the Fable round 3 fixes): rider groups. The routes come
+ * from buildApp (src/app.ts registers riderGroupRoutes), so these tests go through the real app.
  */
 
 let database: TestDatabase;
@@ -63,7 +63,6 @@ async function create(body: Record<string, unknown>, h = superH) {
 beforeAll(async () => {
   database = await freshDatabase();
   app = await testWorld(database.db, database.url, clock);
-  await riderGroupRoutes(app, { db: database.db, jwtSecret: WORLD_JWT_SECRET, clock: () => clock.now });
   await sql`INSERT INTO zones (zone_id, name, country, currency, time_zone, kind, center_lat, center_lng, open, south, west, north, east, names, polygon) VALUES
     ('zon_sthlm', 'Stockholm', 'SE', 'SEK', 'Europe/Stockholm', 'operating', 59.33, 18.06, true, 59.2, 17.8, 59.5, 18.3, '{"sv":"Stockholm","en":"Stockholm","fr":"Stockholm"}', '[[59.2,17.8],[59.2,18.3],[59.5,18.3],[59.5,17.8]]'),
     ('zon_upps', 'Uppsala', 'SE', 'SEK', 'Europe/Stockholm', 'operating', 59.86, 17.64, true, 59.8, 17.5, 59.95, 17.8, '{"sv":"Uppsala","en":"Uppsala","fr":"Uppsala"}', '[[59.8,17.5],[59.8,17.8],[59.95,17.8],[59.95,17.5]]')
@@ -272,5 +271,73 @@ describe("rider groups (contract.json#riderGroups)", () => {
     await database.db.insertInto("config_live").values({ doc: "country_rules", zone_id: "standard-SE", version: 9, document: JSON.stringify({ country: "SE", accountDeletion: { eraseEnabled: true, eraseAfterDays: 30 } }), published_at: clock.now, published_by: null }).execute();
     await eraseDueAccounts(database.db, clock.now);
     expect((await sql`SELECT 1 FROM rider_group_members WHERE rider_id = 'rdr_e001'`.execute(database.db)).rows).toHaveLength(0);
+  });
+  it("buildApp mounts the routes: 401 with no token, 403 with a rider token, 403 without the permission, 200 for super", async () => {
+    const noRead = ADMIN_ROLES.find((r) => !permissionsOf(r).includes("riders.read"))!;
+    const noPromo = ADMIN_ROLES.find((r) => permissionsOf(r).includes("riders.read") && !permissionsOf(r).includes("riders.promotions"))!;
+    expect(noRead).toBeDefined();
+    expect(noPromo).toBeDefined();
+    const riderH = (await signIn(app, "+46701740605", "rider")).headers;
+    const noReadH = (await adminSession(app, database.db, noRead, { now: clock.now })).headers;
+    const noPromoH = (await adminSession(app, database.db, noPromo, { now: clock.now })).headers;
+    expect((await call(app, "GET", "/admin/rider-groups?country=SE", {})).statusCode).toBe(401);
+    expect((await call(app, "GET", "/admin/rider-groups?country=SE", riderH)).statusCode).toBe(403);
+    expect((await call(app, "GET", "/admin/rider-groups?country=SE", noReadH)).statusCode).toBe(403);
+    expect((await call(app, "GET", "/admin/rider-groups/settings", noReadH)).statusCode).toBe(403);
+    // riders.read is enough to read, never to write.
+    expect((await call(app, "GET", "/admin/rider-groups?country=SE", noPromoH)).statusCode).toBe(200);
+    expect((await create({ name: "No promo" }, noPromoH)).statusCode).toBe(403);
+    expect((await call(app, "POST", "/admin/rider-groups/preview", noPromoH, { country: "SE", rules: GOLD })).statusCode).toBe(403);
+    expect((await call(app, "PUT", "/admin/rider-groups/settings", noPromoH, { expectedVersion: 1, nightlyRecountOn: false })).statusCode).toBe(403);
+    expect((await call(app, "GET", "/admin/rider-groups?country=SE", superH)).statusCode).toBe(200);
+  });
+
+  it("recount_state 'requested' set from outside (another server copy, a promotion start) is picked up by the rider_group_recount tick", async () => {
+    const g = (await create({ name: "Outside ask", rules: [{ key: "joined_days_ago", op: "gte", value: 0 }] })).json();
+    await riderGroupRecountTick(database.db, clock.now, 5000);
+    const before = await groupRow(g.groupId);
+    expect(before.recount_state).toBe("idle");
+    await rider("rdr_o001");
+    clock.now = new Date(clock.now.getTime() + 60_000);
+    await sql`UPDATE rider_groups SET recount_state = 'requested' WHERE group_id = ${g.groupId}`.execute(database.db);
+    expect(await riderGroupRecountTick(database.db, clock.now, 5000)).toBe(0);
+    const after = await groupRow(g.groupId);
+    expect(after.recount_state).toBe("idle");
+    expect(after.last_counted_at?.toISOString()).toBe(clock.now.toISOString());
+    expect((await membersOf(g.groupId)).map((m) => m.rider_id)).toContain("rdr_o001");
+  });
+
+  it("promotions_used counts a {code: discount, source.type: promotion} line on a completed ride; a discount line without a source counts 0", async () => {
+    const { checkRules, matchSql } = await import("../../src/riders/groups/rules.js");
+    await rider("rdr_u001");
+    await rider("rdr_u002");
+    await ride("rdr_u001", { daysAgo: 1 });
+    await ride("rdr_u002", { daysAgo: 1 });
+    await sql`UPDATE trips SET fare_lines = ${JSON.stringify([{ code: "base", amountMinor: 20000 }, { code: "discount", paidBy: "movera", amountMinor: -2000, source: { type: "promotion", id: "prm_1" } }])}::jsonb WHERE rider_id = 'rdr_u001'`.execute(database.db);
+    await sql`UPDATE trips SET fare_lines = ${JSON.stringify([{ code: "base", amountMinor: 20000 }, { code: "discount", paidBy: "movera", amountMinor: -2000 }])}::jsonb WHERE rider_id = 'rdr_u002'`.execute(database.db);
+    const used = async (riderId: string, op: "eq", value: number) => {
+      const where = matchSql("SE", checkRules([{ key: "promotions_used", op, value, periodDays: 30 }], true), { now: clock.now, currency: "SEK" });
+      return (await sql<{ n: number }>`SELECT count(*)::int AS n FROM riders r WHERE r.rider_id = ${riderId} AND ${where}`.execute(database.db)).rows[0]!.n;
+    };
+    expect(await used("rdr_u001", "eq", 1)).toBe(1);
+    expect(await used("rdr_u002", "eq", 0)).toBe(1);
+    expect(await used("rdr_u002", "eq", 1)).toBe(0);
+  });
+
+  it("rider_group_uses: active=true blocks rule edits, maxRiders and archive (409 group_in_use with names); active=false blocks nothing", async () => {
+    const g = (await create({ name: "Uses", rules: [{ key: "rides", op: "gte", value: 1 }] })).json();
+    await sql`INSERT INTO rider_group_uses (group_id, promotion_id, promotion_name, active) VALUES (${g.groupId}, 'prm_a', 'Spring 10%', true), (${g.groupId}, 'prm_b', 'Old one', false)`.execute(database.db);
+    for (const body of [{ rules: [{ key: "rides", op: "gte", value: 2 }] }, { maxRiders: 10 }]) {
+      const res = await call(app, "PUT", `/admin/rider-groups/${g.groupId}`, superH, { expectedVersion: 1, ...body });
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ reason: "group_in_use", details: ["Spring 10%"] });
+    }
+    const del = await call(app, "DELETE", `/admin/rider-groups/${g.groupId}?expectedVersion=1`, superH);
+    expect(del.json()).toMatchObject({ reason: "group_in_use", details: ["Spring 10%"] });
+    await sql`UPDATE rider_group_uses SET active = false WHERE group_id = ${g.groupId}`.execute(database.db);
+    const edit = await call(app, "PUT", `/admin/rider-groups/${g.groupId}`, superH, { expectedVersion: 1, rules: [{ key: "rides", op: "gte", value: 2 }], maxRiders: 10 });
+    expect(edit.statusCode).toBe(200);
+    expect(edit.json()).toMatchObject({ version: 2, maxRiders: 10 });
+    expect((await call(app, "DELETE", `/admin/rider-groups/${g.groupId}?expectedVersion=2`, superH)).statusCode).toBe(200);
   });
 });
