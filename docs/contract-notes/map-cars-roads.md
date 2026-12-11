@@ -102,7 +102,7 @@ out-of-range value reads as the default. These are the owner's defaults of 2026-
 | `newAccountHours` | `24` | 0–720 | |
 
 `PUT /admin/config/country_rules` and its publish refuse a `mapCars` that is not valid with `400 invalid_document`.
-`mapCars` is a **kept key** of `country_rules` (`configDocs.keptKeys.country_rules`): a whole-document save from another screen that leaves it out keeps the stored value, so the kill switch and the limits are never reset by accident.
+`mapCars` is a **kept key** of `country_rules` (`configDocs.keptKeys.country_rules`): a whole-document save from another screen that leaves it out keeps the stored value, so the kill switch and the limits are never reset by accident. A Restore or Undo last publish of `country_rules` keeps the `mapCars` that is live now (`pricingHistory.restoreKeeps`).
 
 ## 5. Admin API (server side only; the admin UI is a separate job)
 
