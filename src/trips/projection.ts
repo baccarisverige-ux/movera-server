@@ -204,7 +204,10 @@ const unpaidEndShareOf = (row: Pick<TripRow, "cancellation" | "commission_minor"
  * v0.18.209 (contract.json#moveraCredit.cashDue): Movera's credit on a pay-in-car trip (0 otherwise); every cash to
  * collect is fare − wallet − this, never below 0.
  */
-const creditOf = (row: Pick<TripRow, "payment_method" | "movera_credit_minor">): number => (row.payment_method === "cash" ? Math.max(0, Number(row.movera_credit_minor ?? 0)) : 0);
+// Owner D4 (moveraCredit.order, wallet first): while the trip runs the stored credit is shown as it will be paid, never
+// above fare − wallet part, so cashToCollect + moveraCredit + walletApplied = the fare on every view.
+const creditOf = (row: Pick<TripRow, "payment_method" | "movera_credit_minor" | "fare_minor" | "wallet_applied_minor">): number =>
+  row.payment_method === "cash" ? Math.max(0, Math.min(Number(row.movera_credit_minor ?? 0), Number(row.fare_minor ?? 0) - Number(row.wallet_applied_minor ?? 0))) : 0;
 
 /** An ended trip with a fare the driver collected or the rider paid (complete, the rider's early end, a driver cancel on board). */
 const FINISH_COMMANDS = new Set(["complete", "end_early"]);

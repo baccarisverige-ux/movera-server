@@ -258,7 +258,9 @@ describe("D4 wallet first (switch ON, no cap)", () => {
     await setRules("SE", { enabled: true, weeklyCapPerDriver: null });
     for (const c of fixture.walletFirst) {
       const t = await trip({ fare: c.total, discount: c.credit, wallet: c.wallet });
-      await board(t);
+      const onBoard = tripProjection(await board(t), "driver") as Record<string, { amountMinor: number } | undefined>;
+      // While the trip runs the three parts already add up to the fare (the offline driver sheet reads them).
+      expect((onBoard["cashToCollect"]?.amountMinor ?? 0) + (onBoard["moveraCredit"]?.amountMinor ?? 0) + (onBoard["walletApplied"]?.amountMinor ?? 0), c.name).toBe(c.total);
       const { preview, done } = await finish(t);
       const got = { walletPart: Number(done.wallet_applied_minor), moveraCredit: Number(done.movera_credit_minor), cashDue: preview.cashDue.amountMinor };
       expect(got, c.name).toEqual(c.expect);
