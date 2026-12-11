@@ -6,6 +6,8 @@ import { DISPATCH_FIX_MAX_AGE_SECONDS } from "../drivers/service.js";
 import { contract } from "../contract/contract.js";
 import { haversineKm } from "../maps/routing.js";
 import { DRIVER_ASSIGNED } from "../rules/transitions.js";
+import type { NearbyRoads } from "./nearbyRoads/engine.js";
+import type { MapCarsSettings } from "./nearbyRoads/settings.js";
 
 /**
  * The free cars near the rider, for its map while it chooses a ride (contract v0.5.2 §13, contract.json#riderNearby).
@@ -50,7 +52,7 @@ const round = (value: number) => {
 };
 
 /** One car as the rider's map gets it: the opaque key, the blurred and rounded position, the heading. */
-export type NearbyCar = { key: string; lat: number; lng: number; heading?: number };
+export type NearbyCar = { key: string; lat: number; lng: number; heading?: number; trail?: string };
 
 /** v0.18.145 (contract.json#loadCut.nearbyCache): the grid cell the cache keeps cars for. */
 export const NEARBY_CELL_DEGREES = 0.005;
@@ -96,7 +98,7 @@ export class NearbyCache {
   }
 }
 
-type DriverRow = { driver_id: string; lat: number; lng: number; heading: number | null };
+type DriverRow = { driver_id: string; lat: number; lng: number; heading: number | null; moving: boolean | null };
 
 /** The free cars within `radius` m of `point` (true positions), at most `limit`, nearest first. */
 async function freeCarsAround(ex: Executor, point: { lat: number; lng: number }, radius: number, limit: number, now: Date): Promise<DriverRow[]> {
@@ -105,7 +107,7 @@ async function freeCarsAround(ex: Executor, point: { lat: number; lng: number },
   return ex
     .selectFrom("drivers")
     .innerJoin("driver_locations", "driver_locations.driver_id", "drivers.driver_id")
-    .select(["drivers.driver_id", "driver_locations.lat", "driver_locations.lng", "driver_locations.heading"])
+    .select(["drivers.driver_id", "driver_locations.lat", "driver_locations.lng", "driver_locations.heading", "driver_locations.moving"])
     .where("drivers.account_status", "=", "active")
     .where("drivers.online_status", "=", "online")
     .where("driver_locations.received_at", ">", new Date(now.getTime() - RULES.freshSeconds * 1000))
@@ -135,7 +137,60 @@ function shownCar(secret: string, r: DriverRow, now: Date): NearbyCar {
   };
 }
 
-export async function nearbyVehicles(ex: Executor, point: { lat: number; lng: number }, secret: string, now: Date, cache?: NearbyCache) {
+/** The empty answer (outside every open zone, or over the sweep budget): the same shape as any other. */
+export const noNearbyVehicles = () => ({ items: [] as NearbyCar[], refreshSeconds: RULES.refreshSeconds, radiusMeters: RULES.radiusMeters });
+
+/** Map cars on roads: which country's rules apply, and the engine that holds the road files and the memory. */
+export type OnRoads = { roads: NearbyRoads; settings: MapCarsSettings; country: string };
+
+/**
+ * Map cars on roads (owner 2026-12-10; docs/contract-notes/map-cars-roads.md): the cars of the point's grid cell as
+ * the engine shows them (on a road, standing cars frozen, seeded delays, small-count rule), then the nearest
+ * maxVehicles within radiusMeters of the rider. Always per cell, so every rider of a cell gets the same cars; with
+ * the cache on, one read per cell per NEARBY_CACHE_MS.
+ */
+async function nearbyVehiclesOnRoads(ex: Executor, point: { lat: number; lng: number }, secret: string, now: Date, cache: NearbyCache | undefined, on: OnRoads) {
+  const cell = nearbyCell(point);
+  const centre = { lat: (Math.floor(point.lat / NEARBY_CELL_DEGREES) + 0.5) * NEARBY_CELL_DEGREES, lng: (Math.floor(point.lng / NEARBY_CELL_DEGREES) + 0.5) * NEARBY_CELL_DEGREES };
+  const halfDiagonal = (NEARBY_CELL_DEGREES * METERS_PER_DEGREE * Math.SQRT2) / 2;
+  const sparse = on.settings.sparseMinCars > 0;
+  const placeRadius = RULES.radiusMeters + halfDiagonal + Math.max(BLUR.maxMeters, sparse ? on.settings.sparseWalkMaxMeters : 0);
+  // With the small-count rule on, the read also covers every neighbour within the nearby radius of a shown car.
+  const sparseRadius = RULES.radiusMeters;
+  const rowLimit = RULES.maxVehicles * 8;
+  const read = async (): Promise<NearbyCar[]> =>
+    on.roads.cellCars({
+      cell,
+      rows: await freeCarsAround(ex, centre, placeRadius + (sparse ? sparseRadius : 0), rowLimit, now),
+      rowLimit,
+      centre,
+      placeRadius,
+      sparseRadius,
+      secret,
+      now,
+      settings: on.settings,
+      country: on.country,
+      band: { min: BLUR.minMeters, max: BLUR.maxMeters },
+      stableMinutes: BLUR.stableMinutes,
+      keyOf: (driverId) => vehicleKey(secret, driverId, now),
+    });
+  const cars = cache?.on ? await cache.cars(cell, now, read) : await read();
+  const items = cars
+    .map((car) => ({ car, meters: haversineKm(point, car) * 1000 }))
+    .filter((x) => x.meters <= RULES.radiusMeters)
+    .sort((a, b) => a.meters - b.meters || (a.car.key < b.car.key ? -1 : 1))
+    .slice(0, RULES.maxVehicles)
+    .map(({ car }) => car);
+  const covered = on.settings.engines.includes("osm") && on.roads.roads.at(point) !== null;
+  return { items, refreshSeconds: RULES.refreshSeconds, radiusMeters: RULES.radiusMeters, ...(covered ? { road: { hopFadeMeters: ROAD_HOP_FADE_METERS, attribution: on.roads.load.attribution } } : {}) };
+}
+
+/** docs/contract-notes/map-cars-roads.md §3 (riderNearby.road.hopFadeMeters, until the contract carries it). */
+export const ROAD_HOP_FADE_METERS = 250;
+
+export async function nearbyVehicles(ex: Executor, point: { lat: number; lng: number }, secret: string, now: Date, cache?: NearbyCache, on?: OnRoads) {
+  // The country's kill switch (CountryRules.mapCars.enabled false) and callers without the engine: the answer as before.
+  if (on !== undefined && on.settings.enabled) return nearbyVehiclesOnRoads(ex, point, secret, now, cache, on);
   if (cache?.on) {
     // The whole cell: every car whose shown position can be within radiusMeters of any point of the cell (half the
     // cell's diagonal plus the largest blur further out), more of them than one rider is shown.

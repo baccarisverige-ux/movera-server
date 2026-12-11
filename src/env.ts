@@ -276,6 +276,19 @@ const schema = z.object({
    * 0.005° grid cell this many ms per server copy (0: off, every rider reads the database).
    */
   NEARBY_CACHE_MS: z.coerce.number().int().min(0).max(60_000).default(2500),
+  /**
+   * Map cars on roads (owner 2026-12-10; docs/contract-notes/map-cars-roads.md): the directory that holds the road files
+   * built by `npm run roads:build` (OpenStreetMap). Only files named in data/roads/manifest.json with the right sha256
+   * are loaded (src/maps/roads/load.ts). Unset, or a file missing or wrong: cars there keep the plain blur; the boot never fails.
+   */
+  ROADS_DIR: z.string().min(1).max(500).optional(),
+  /**
+   * Map cars on roads: the key of the Google Roads FALLBACK (nearestRoads), its own key, restricted in Google's console
+   * to the Roads API and this server's addresses; never the Places / Routes key. Unset (the default): Google is never
+   * called. Set, it is still off until an admin lists the engine and sets both caps for a country (defaults 0).
+   * Sent in a header only; never logged.
+   */
+  GOOGLE_ROADS_API_KEY: z.string().min(10).max(200).optional(),
   SHED_LOOP_DELAY_MS: z.coerce.number().int().min(0).max(60_000).default(1000),
   /**
    * B1.9 (owner W1 Q73, 2026-11-11): a failed stream read (trip, offer, settings, admin live, dispatch, incident

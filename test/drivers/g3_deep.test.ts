@@ -8,6 +8,7 @@ import { newId } from "../../src/ids.js";
 import { blurred } from "../../src/riders/nearby.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
+import { setMapCars } from "../support/mapCars.js";
 import { insertRider, insertTrip } from "../support/seed.js";
 import { call, signIn, testWorld, WORLD_JWT_SECRET } from "../support/world.js";
 
@@ -34,6 +35,9 @@ let riderId = "";
 beforeAll(async () => {
   database = await freshDatabase();
   app = await testWorld(database.db, database.url, clock);
+  // Map cars on roads (owner 2026-12-10): G3-D4 below is the plain blur, re-drawn every slot. That is now what the
+  // country's kill switch gives (CountryRules.mapCars.enabled false); the default behaviour is in test/riders/nearby_roads*.
+  for (const country of ["SE", "FR"]) await setMapCars(database.db, country, { enabled: false }, clock.now);
   for (const [who, plate] of [[SE, "GTD001"], [FR, "GTD002"]] as const) {
     const made = await database.db.transaction().execute((trx) =>
       seedDriver(trx, { phone: who.phone, firstName: `Driver ${who.country}`, make: "Volvo", model: "V60", year: 2021, color: "Black", plate, categoryIds: ["economy"], zoneIds: [who.zone] }, clock.now),
