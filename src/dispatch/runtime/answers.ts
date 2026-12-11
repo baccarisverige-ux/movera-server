@@ -17,6 +17,7 @@ import { endSearchTimers } from "./end.js";
 import { chainLateFreeCancelMin, onTripFits } from "./candidates.js";
 import { leaveOnAccept } from "../../airportQueue/service.js";
 import { overOwesLimit, owesDetails, owesLimitOf } from "../../drivers/owes.js";
+import { taximeterLineAtAccept } from "../../finance/taximeter.js";
 
 /* ---------------------------------------------------------------- driver answers */
 
@@ -118,6 +119,8 @@ export async function acceptOffer(trx: Trx, driverId: string, offerId: string, e
       search_step: null,
       // Where the driver started from: the rider cancel "came closer" check measures against it.
       accept_pickup_meters: offer.pickup_meters,
+      // v0.18.209 (contract.json#moveraCredit.taximeter.setting.fixedAtAccept): the taximeter line as it is at accept.
+      taximeter_line: await taximeterLineAtAccept(trx, trip),
       // v0.18.33 (owner Q7): held in the same change, so it never counts as a second current trip (trips_one_active_per_driver).
       // v0.18.152 (bookedRideSeen.searchSeen): every booked accept writes listHeld (see listHeldOf).
       ...(trip.kind === "scheduled" ? { reservation: JSON.stringify({ ...((trip.reservation as Record<string, unknown> | null) ?? {}), ...(next && !queuedLive ? { held: true } : {}), listHeld }) } : {}),

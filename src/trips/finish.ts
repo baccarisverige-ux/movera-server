@@ -210,6 +210,8 @@ export async function receiptOf(ex: Executor, trip: TripRow, viewer: ReceiptView
     ...(trip.distance_meters !== null ? { distanceMeters: trip.distance_meters } : {}),
     // v0.18.205 (contract.json#guestBooking.receipt): the guest booked for, beside the account holder.
     ...(trip.guest_name ? { guestName: trip.guest_name } : {}),
+    // v0.18.209 (contract.json#moveraCredit.receiptNumber): the running number of the country and year (absent before 0170).
+    ...(trip.receipt_number ? { receiptNumber: trip.receipt_number } : {}),
   };
 }
 

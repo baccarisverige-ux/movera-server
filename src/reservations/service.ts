@@ -49,6 +49,7 @@ import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 import { checkPriceChange } from "../quotes/priceChangeAsk.js";
 import { heardAgainAt, outageGraceMinutes } from "../drivers/presence.js";
 import { preferredMatcher } from "../areas/service.js";
+import { taximeterLineAtAccept } from "../finance/taximeter.js";
 export { TIMER, RESERVATION_TIMER_KINDS };
 
 /** What the trip keeps (trips.reservation). */
@@ -519,7 +520,8 @@ export async function acceptReservation(trx: Trx, driverId: string, tripId: stri
     command: "accept",
     actor: "driver",
     now,
-    set: { driver_id: driverId, vehicle_id: driver.vehicle_id, accepted_at: now, driver_summary: JSON.stringify(summary), rider_summary: JSON.stringify({ firstName: rider.first_name || "Rider" }), search_step: null },
+    // v0.18.209 (contract.json#moveraCredit.taximeter.setting.fixedAtAccept): the taximeter line as it is at accept.
+    set: { driver_id: driverId, vehicle_id: driver.vehicle_id, accepted_at: now, driver_summary: JSON.stringify(summary), rider_summary: JSON.stringify({ firstName: rider.first_name || "Rider" }), search_step: null, taximeter_line: await taximeterLineAtAccept(trx, trip) },
   });
   for (const [index, at] of times.reminders.entries()) await scheduleTimer(trx, { kind: TIMER.driverReminder, refId: `${tripId}:${index}`, dueAt: at, payload: { tripId, driverId } });
   await scheduleTimer(trx, { kind: TIMER.goOnline, refId: tripId, dueAt: times.goOnlineAt, payload: { driverId } });
