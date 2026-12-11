@@ -9,7 +9,7 @@ import type { Executor, Trx } from "../../db/db.js";
 import type { TripRow } from "../../db/tripLog.js";
 import { liveDocument } from "../../config/service.js";
 import { STALE_AFTER_SECONDS } from "../../drivers/service.js";
-import { positionCounts } from "../../drivers/fixAge.js";
+import { isOldPosition, positionCounts } from "../../drivers/fixAge.js";
 
 import { zoneChecker } from "../../drivers/presence.js";
 import { dispatchKm, type Candidate, type DispatchDoc } from "../engine.js";
@@ -21,7 +21,7 @@ import { blockedDriversFor } from "../../blockedPairs/service.js";
 
 /* ---------------------------------------------------------------- candidates */
 
-type Pool = { candidates: Candidate[]; meta: Map<string, { km: number; etaSeconds: number; meters: number }>; bookedNext: Set<string> };
+type Pool = { candidates: Candidate[]; meta: Map<string, { km: number; etaSeconds: number; meters: number; oldPosition?: boolean }>; bookedNext: Set<string> };
 
 /* ---------------------------------------------------------------- v0.18.33 booked ride next (owner Q7) */
 
@@ -160,7 +160,7 @@ export async function poolRows(trx: Trx, trip: TripRow, doc: DispatchDoc | null,
     .selectFrom("drivers")
     .innerJoin("driver_locations", "driver_locations.driver_id", "drivers.driver_id")
     .leftJoin("vehicles", "vehicles.vehicle_id", "drivers.vehicle_id")
-    .select(["drivers.driver_id", "drivers.online_status", "drivers.category_ids", "drivers.zone_ids", "drivers.rating_sum", "drivers.rating_count", "drivers.last_free_at", "drivers.driving_since", "driver_locations.lat", "driver_locations.lng", "vehicles.category_ids as vehicle_category_ids", "vehicles.status as vehicle_status", "drivers.country", "drivers.account_type", "drivers.vehicle_id"])
+    .select(["drivers.driver_id", "drivers.online_status", "drivers.category_ids", "drivers.zone_ids", "drivers.rating_sum", "drivers.rating_count", "drivers.last_free_at", "drivers.driving_since", "driver_locations.lat", "driver_locations.lng", "driver_locations.measured_at", "vehicles.category_ids as vehicle_category_ids", "vehicles.status as vehicle_status", "drivers.country", "drivers.account_type", "drivers.vehicle_id"])
     .where("drivers.account_status", "=", "active")
     // Next trips (an offer to a driver who still has a rider) are a later round (owner decision 10): only free
     // (online) drivers get live offers. v0.18.33 (owner Q7): a booked ride within bookedNext.withinMin also reads the
@@ -280,9 +280,11 @@ export async function candidatesFrom(trx: Trx, trip: TripRow, now: Date, base: P
       // v0.18.4 (G3-D2): the driver's real numbers (contract.json#driverHome.performance); a null one is left out
       // and the engine uses the §3.6 default.
       ...facts.score(d.driver_id, d.rating_sum, d.rating_count),
+      // v0.18.219 (contract.json#oldPositionOffers.oldPosition): in the pool only by the re-send rule; never a driver on a trip.
+      ...(!next && isOldPosition(d.measured_at, now) ? { oldPosition: true } : {}),
     };
     pool.candidates.push(candidate);
-    pool.meta.set(d.driver_id, metaOf(d.km));
+    pool.meta.set(d.driver_id, { ...metaOf(d.km), ...(candidate.oldPosition ? { oldPosition: true } : {}) });
     if (next) pool.bookedNext.add(d.driver_id);
   }
   return pool;

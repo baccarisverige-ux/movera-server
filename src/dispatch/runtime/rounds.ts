@@ -13,6 +13,7 @@ import { exclusiveOnlyDoc } from "./start.js";
 import { loadOffer, offerView, riderRatingForOffer, FeedQueue } from "./offers.js";
 import { positiveSeconds } from "./adminOffers.js";
 import { QUEUE_REASON, queueMayPick, queuePick } from "../../airportQueue/service.js";
+import { oldPositionSecondsOf } from "../oldPosition.js";
 
 /* ---------------------------------------------------------------- rounds */
 
@@ -160,8 +161,14 @@ export async function runRound(trx: Trx, tripId: string, now: Date, queue: FeedQ
     { kind: round.kind, driverIds: round.driverIds, reasonCode: round.reasonCode ?? null, expiresAt, groupId: round.kind === "radar" ? newId("grp", now.getTime()) : null },
   ];
   if (round.alsoRadar) sends.push({ kind: "radar", driverIds: round.alsoRadar.driverIds, reasonCode: null, expiresAt: expiryOf("radar"), groupId: newId("grp", now.getTime()) });
+  // v0.18.219 (contract.json#oldPositionOffers.timeout): an automatic Exclusive offer to a driver with an old position
+  // lives exclusive.oldPositionSeconds (never longer than the offer would anyway); not the airport queue's offer.
+  const oldSeconds = oldPositionSecondsOf(doc);
+  const expiries: number[] = [];
   for (const send of sends) for (const driverId of send.driverIds) {
     const meta = pool.meta.get(driverId)!;
+    const offerExpiresAt = send.kind === "exclusive" && !queueOk && meta.oldPosition ? new Date(Math.min(send.expiresAt.getTime(), now.getTime() + oldSeconds * 1000)) : send.expiresAt;
+    expiries.push(offerExpiresAt.getTime());
     const pickupPay = rate ? pickupPayMinor(rate, kinds, send.kind, meta.km, meta.etaSeconds / 60) : 0;
     const offer = {
       offer_id: newId("ofr", now.getTime()),
@@ -179,7 +186,7 @@ export async function runRound(trx: Trx, tripId: string, now: Date, queue: FeedQ
       pickup_meters: meta.meters,
       pickup_eta_seconds: meta.etaSeconds,
       sent_at: now,
-      expires_at: send.expiresAt,
+      expires_at: offerExpiresAt,
       answered_at: null,
       decline_reason: null,
       rider_rating: riderRating,
@@ -192,5 +199,5 @@ export async function runRound(trx: Trx, tripId: string, now: Date, queue: FeedQ
     queue.push(driverId, "offer_created", offerView(row, trip));
   }
   trip = await applyCommand(trx, trip, { command: "send_offer", actor: "system", now });
-  await scheduleTimer(trx, { kind: ROUND, refId: tripId, dueAt: new Date(Math.min(...sends.map((x) => x.expiresAt.getTime()))), payload: {} });
+  await scheduleTimer(trx, { kind: ROUND, refId: tripId, dueAt: new Date(Math.min(...expiries)), payload: {} });
 }

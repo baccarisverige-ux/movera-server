@@ -9,6 +9,7 @@ import { busyLabelProblem } from "./busyLabel.js";
 import { livePickupEtaProblem } from "./livePickupEta.js";
 import { mapCarsProblem } from "../riders/nearbyRoads/settings.js";
 import { staleFixProblem } from "../drivers/fixAge.js";
+import { oldPositionSecondsProblem } from "../dispatch/oldPosition.js";
 import { appUpdateProblem } from "./appUpdate.js";
 import { reservationSettings } from "../reservations/plan.js";
 import { rideCheckSettingsOf } from "../trips/onTripSettings.js";
@@ -187,6 +188,11 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "dispatch") {
     const eta = livePickupEtaProblem(document);
     if (eta !== null) throw badRequest(`The dispatch document is not valid: ${eta}.`, "invalid_document");
+  }
+  // v0.18.219 (contract.json#oldPositionOffers.setting): exclusive.oldPositionSeconds is a whole number from 5 to 30.
+  if (doc === "dispatch") {
+    const old = oldPositionSecondsProblem(document);
+    if (old !== null) throw badRequest(`The dispatch document is not valid: ${old}.`, "invalid_document");
   }
   // Map cars on roads (docs/contract-notes/map-cars-roads.md §4): CountryRules.mapCars is checked here (the contract copy does not carry it yet).
   if (doc === "country_rules") {

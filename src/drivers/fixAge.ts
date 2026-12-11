@@ -35,6 +35,9 @@ export function positionCounts(now: Date): RawBuilder<boolean> {
   return sql<boolean>`(driver_locations.measured_at > ${measuredAfter} OR (driver_locations.stale_until > ${now} AND driver_locations.received_at > ${receivedAfter}))`;
 }
 
+/** v0.18.219 (contract.json#oldPositionOffers.oldPosition): a position that counts only by rule (b): measured more than 300 s ago. */
+export const isOldPosition = (measuredAt: Date, now: Date): boolean => now.getTime() - measuredAt.getTime() >= POSITION_FRESH_SECONDS * 1000;
+
 /** The same rule for one row already read. */
 export function positionCountsRow(fix: { measured_at: Date; received_at: Date; stale_until?: Date | null }, now: Date): boolean {
   if (now.getTime() - fix.measured_at.getTime() < POSITION_FRESH_SECONDS * 1000) return true;
