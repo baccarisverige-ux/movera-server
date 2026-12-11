@@ -1184,7 +1184,7 @@
     }
   },
   "onePerRider": {
-    "note": "contract.json#promotions.onePerRider: the 409 promotion_overlap details, one block per other promotion; at most 20 rider lines per promotion.",
+    "note": "contract.json#promotions.onePerRider: the 409 promotion_overlap details, one block per other promotion; at most 20 rider lines per promotion. Dates are not looked at (owner 2026-12-11, stricter reading): laterDates is refused although the dates do not overlap; afterEnd starts.",
     "refusal": {
       "status": 409,
       "body": {
@@ -1246,6 +1246,44 @@
           "rider:prm_B:rdr_9"
         ]
       }
+    },
+    "laterDates": {
+      "why": "prm_L starts 2027-01-10, after prm_A ends 2026-12-31; rdr_7 is held by prm_A (running), so prm_L is refused: dates are not looked at",
+      "held": {
+        "promotionId": "prm_A",
+        "status": "running",
+        "startsAt": "2026-12-01T00:00:00Z",
+        "endsAt": "2026-12-31T22:59:00Z",
+        "riders": [
+          "rdr_7"
+        ]
+      },
+      "attempt": {
+        "promotionId": "prm_L",
+        "action": "start",
+        "startsAt": "2027-01-10T00:00:00Z",
+        "endsAt": "2027-01-31T22:59:00Z",
+        "riders": [
+          "rdr_7",
+          "rdr_8"
+        ]
+      },
+      "status": 409,
+      "body": {
+        "code": "conflict",
+        "reason": "promotion_overlap",
+        "details": [
+          "promotion:prm_A",
+          "name:prm_A:Alpha",
+          "riders:prm_A:1",
+          "rider:prm_A:rdr_7"
+        ]
+      }
+    },
+    "afterEnd": {
+      "why": "the same start once prm_A has ENDED: the slot is closed, prm_L starts",
+      "heldStatus": "ended",
+      "status": 200
     }
   }
 }

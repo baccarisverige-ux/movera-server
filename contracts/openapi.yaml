@@ -24650,14 +24650,17 @@ paths:
         may choose everyone; the category editor (riders.promotions.look) sets non-default colours. super has all. Every save,
         start, pause, end and budget change is audited (promotion.create, promotion.start, promotion.pause, promotion.end,
         promotion.budget, voucher.create; voucher.redeem by a rider, with no admin). v0.18.213 (contract.json#promotions.wiring):
-        OWNER HARD RULE 2026-12-11 (server movera-server#388 @af86680, src/promotions/{slots,overlap,wire}.ts, migration 0167):
-        A rider can NEVER be in two promotions at the same time. One promotion per rider per country at any time. (2) Admin:
-        POST /admin/promotions, PUT /admin/promotions/{promotionId} and POST /admin/promotions/{promotionId}/start are refused
-        with 409 conflict reason promotion_overlap when the promotion shares riders AND dates with another promotion of the
-        same country that is running, paused or started for a later date (scheduled). ''everyone'' overlaps every such promotion;
-        picked riders and groups overlap by the riders they share now (a group''s members as of its last recount; the same
-        group on both always overlaps). Zones are not looked at. Nothing is saved or changed on a refusal. Error details (strings),
-        one block per other promotion: "promotion:<promotionId>", "name:<promotionId>:<name>", "riders:<promotionId>:<count
+        OWNER HARD RULE 2026-12-11 (server movera-server#388, src/promotions/{slots,overlap,wire}.ts, migration 0167): A rider
+        can NEVER be in two promotions at the same time. One promotion per rider per country at any time. Owner 2026-12-11,
+        the STRICTER reading (server #388, src/promotions/{slots,overlap}.ts): a rider can join a new promotion only after
+        his current one has ENDED. (2) Admin: any other promotion that includes a rider who holds an open slot is refused:
+        POST /admin/promotions, PUT /admin/promotions/{promotionId} and POST /admin/promotions/{promotionId}/start answer
+        409 conflict reason promotion_overlap when the promotion shares riders with another promotion of the same country
+        that has not ended (status running or paused, which includes started-for-later). The DATES ARE NOT LOOKED AT. ''everyone''
+        overlaps every promotion of the country that has not ended; picked riders and groups overlap by the riders they share
+        now (a group''s members as of its last recount); the same group on both always overlaps. Zones are not looked at.
+        Nothing is saved or changed on a refusal. The server''s message ends "Change the riders, or end that promotion first."
+        Error details (strings), one block per other promotion: "promotion:<promotionId>", "name:<promotionId>:<name>", "riders:<promotionId>:<count
         | all>", then up to 20 "rider:<promotionId>:<riderId>". "all" = an ''everyone'' promotion on both sides. Example:
         ["promotion:prm_A","name:prm_A:Alpha","riders:prm_A:1","rider:prm_A:rdr_7"].'
       tags:
@@ -24782,14 +24785,17 @@ paths:
         } and PUT .../budget { expectedVersion, budgetMinor > 0 }: no route permission; the senior permission riders.promotions.start
         is checked per action (403 forbidden reason promotion_role). start refusals: 409 promotions_off (country switch off),
         400 card_required, 400 three_languages_required, 409 budget_used, 409 promotion_ended. v0.18.213 (contract.json#promotions.wiring):
-        OWNER HARD RULE 2026-12-11 (server movera-server#388 @af86680, src/promotions/{slots,overlap,wire}.ts, migration 0167):
-        A rider can NEVER be in two promotions at the same time. One promotion per rider per country at any time. (2) Admin:
-        POST /admin/promotions, PUT /admin/promotions/{promotionId} and POST /admin/promotions/{promotionId}/start are refused
-        with 409 conflict reason promotion_overlap when the promotion shares riders AND dates with another promotion of the
-        same country that is running, paused or started for a later date (scheduled). ''everyone'' overlaps every such promotion;
-        picked riders and groups overlap by the riders they share now (a group''s members as of its last recount; the same
-        group on both always overlaps). Zones are not looked at. Nothing is saved or changed on a refusal. Error details (strings),
-        one block per other promotion: "promotion:<promotionId>", "name:<promotionId>:<name>", "riders:<promotionId>:<count
+        OWNER HARD RULE 2026-12-11 (server movera-server#388, src/promotions/{slots,overlap,wire}.ts, migration 0167): A rider
+        can NEVER be in two promotions at the same time. One promotion per rider per country at any time. Owner 2026-12-11,
+        the STRICTER reading (server #388, src/promotions/{slots,overlap}.ts): a rider can join a new promotion only after
+        his current one has ENDED. (2) Admin: any other promotion that includes a rider who holds an open slot is refused:
+        POST /admin/promotions, PUT /admin/promotions/{promotionId} and POST /admin/promotions/{promotionId}/start answer
+        409 conflict reason promotion_overlap when the promotion shares riders with another promotion of the same country
+        that has not ended (status running or paused, which includes started-for-later). The DATES ARE NOT LOOKED AT. ''everyone''
+        overlaps every promotion of the country that has not ended; picked riders and groups overlap by the riders they share
+        now (a group''s members as of its last recount); the same group on both always overlaps. Zones are not looked at.
+        Nothing is saved or changed on a refusal. The server''s message ends "Change the riders, or end that promotion first."
+        Error details (strings), one block per other promotion: "promotion:<promotionId>", "name:<promotionId>:<name>", "riders:<promotionId>:<count
         | all>", then up to 20 "rider:<promotionId>:<riderId>". "all" = an ''everyone'' promotion on both sides. Example:
         ["promotion:prm_A","name:prm_A:Alpha","riders:prm_A:1","rider:prm_A:rdr_7"].'
       tags:
@@ -25404,14 +25410,17 @@ paths:
         Running / paused: only names, texts, endsLocal, bandColour, tagColour, showOnHome, cardId, designs; any other changed
         field is 409 conflict reason promotion_locked_field (details "field:<name>"). Ended: 409 promotion_ended. Wrong version:
         409 version_mismatch reason promotion_changed. A started promotion must keep a card (400 card_required). v0.18.213
-        (contract.json#promotions.wiring): OWNER HARD RULE 2026-12-11 (server movera-server#388 @af86680, src/promotions/{slots,overlap,wire}.ts,
+        (contract.json#promotions.wiring): OWNER HARD RULE 2026-12-11 (server movera-server#388, src/promotions/{slots,overlap,wire}.ts,
         migration 0167): A rider can NEVER be in two promotions at the same time. One promotion per rider per country at any
-        time. (2) Admin: POST /admin/promotions, PUT /admin/promotions/{promotionId} and POST /admin/promotions/{promotionId}/start
-        are refused with 409 conflict reason promotion_overlap when the promotion shares riders AND dates with another promotion
-        of the same country that is running, paused or started for a later date (scheduled). ''everyone'' overlaps every such
-        promotion; picked riders and groups overlap by the riders they share now (a group''s members as of its last recount;
-        the same group on both always overlaps). Zones are not looked at. Nothing is saved or changed on a refusal. Error
-        details (strings), one block per other promotion: "promotion:<promotionId>", "name:<promotionId>:<name>", "riders:<promotionId>:<count
+        time. Owner 2026-12-11, the STRICTER reading (server #388, src/promotions/{slots,overlap}.ts): a rider can join a
+        new promotion only after his current one has ENDED. (2) Admin: any other promotion that includes a rider who holds
+        an open slot is refused: POST /admin/promotions, PUT /admin/promotions/{promotionId} and POST /admin/promotions/{promotionId}/start
+        answer 409 conflict reason promotion_overlap when the promotion shares riders with another promotion of the same country
+        that has not ended (status running or paused, which includes started-for-later). The DATES ARE NOT LOOKED AT. ''everyone''
+        overlaps every promotion of the country that has not ended; picked riders and groups overlap by the riders they share
+        now (a group''s members as of its last recount); the same group on both always overlaps. Zones are not looked at.
+        Nothing is saved or changed on a refusal. The server''s message ends "Change the riders, or end that promotion first."
+        Error details (strings), one block per other promotion: "promotion:<promotionId>", "name:<promotionId>:<name>", "riders:<promotionId>:<count
         | all>", then up to 20 "rider:<promotionId>:<riderId>". "all" = an ''everyone'' promotion on both sides. Example:
         ["promotion:prm_A","name:prm_A:Alpha","riders:prm_A:1","rider:prm_A:rdr_7"].'
       tags:
@@ -51750,10 +51759,10 @@ components:
         commission = Quote total − driver earnings), again at board before the Movera credit is fixed (the trip''s commission
         as it is then), and at every paid end (the credit is never above the commission of the ride as it is paid). So the
         driver always gets the full fare minus commission, and Movera''s net commission on a discounted ride is never below
-        0. A ride with no commission gets no discount. v0.18.213 (contract.json#promotions.wiring): (3) The quote and GET
-        /rider/promotions/active only ever use the one promotion that holds the rider (the first he qualified for), so Quote.appliedDiscount
-        never comes from two promotions. Adding a rider to a group that would put him in a second promotion: the rider is
-        not enrolled in the second one while the first holds him (the group-side refusal belongs to rider groups 0.18.210).'
+        0. A ride with no commission gets no discount. v0.18.213 (contract.json#promotions.wiring): (3) At the quote and in
+        GET /rider/promotions/active a rider held by one promotion gets nothing from another, also for a ride booked for a
+        day inside the other one''s dates: only the promotion that holds him (the first he qualified for) is used, so Quote.appliedDiscount
+        never comes from two promotions.'
       required:
       - source
       - id
@@ -52995,10 +53004,10 @@ components:
         2026-12-11): GET /rider/promotions/active -> { promotion: ActivePromotion | null }. null while the switch is off,
         the rider has no known zone, or no running promotion is theirs (audience checked on the server; the first qualifying
         look enrols). title in the rider''s language, falling back en, sv, fr. The price is never worked out from it; it comes
-        only from Quote.appliedDiscount. v0.18.213 (contract.json#promotions.wiring): (3) The quote and GET /rider/promotions/active
-        only ever use the one promotion that holds the rider (the first he qualified for), so Quote.appliedDiscount never
-        comes from two promotions. Adding a rider to a group that would put him in a second promotion: the rider is not enrolled
-        in the second one while the first holds him (the group-side refusal belongs to rider groups 0.18.210).'
+        only from Quote.appliedDiscount. v0.18.213 (contract.json#promotions.wiring): (3) At the quote and in GET /rider/promotions/active
+        a rider held by one promotion gets nothing from another, also for a ride booked for a day inside the other one''s
+        dates: only the promotion that holds him (the first he qualified for) is used, so Quote.appliedDiscount never comes
+        from two promotions.'
       required:
       - promotion
       properties:
