@@ -9,6 +9,16 @@ import type { GroupMembership } from "./ports.js";
  * exist: then nobody is a group member (a group promotion discounts nobody) and marking / recount are no-ops. Once the
  * tables exist the same code reads them, with no change here.
  */
+/** The riders in an active group now (members, not waiting); [] while Lane C's tables do not exist. For the overlap check. */
+export async function groupMembers(ex: Executor, groupId: string): Promise<string[]> {
+  const t = await sql<{ t: string | null }>`SELECT to_regclass('rider_group_members')::text AS t`.execute(ex);
+  if (t.rows[0]?.t == null) return [];
+  const r = await sql<{ rider_id: string }>`
+    SELECT m.rider_id FROM rider_group_members m JOIN rider_groups g ON g.group_id = m.group_id
+    WHERE m.group_id = ${groupId} AND m.state = 'member' AND g.status = 'active' ORDER BY m.rider_id`.execute(ex);
+  return r.rows.map((x) => x.rider_id);
+}
+
 export function sqlGroups(ex: Executor): GroupMembership {
   let known: boolean | null = null;
   const ready = async (): Promise<boolean> => {

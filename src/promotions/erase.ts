@@ -1,6 +1,7 @@
 import { sql } from "kysely";
 import type { Trx } from "../db/db.js";
 import { releaseHold } from "./holds.js";
+import { eraseSlots } from "./slots.js";
 
 /**
  * v0.18.213 draft (contract.json#promotions.deletion; Fable fix "smaller"): a rider's enrolments and holds go with the
@@ -13,6 +14,7 @@ export async function erasePromotionRows(trx: Trx, riderId: string, now: Date): 
   for (const { quote_id } of open.rows) await releaseHold(trx, { quoteId: quote_id }, "account_erased", now);
   const n = async (q: ReturnType<typeof sql>) => Number((await q.execute(trx)).numAffectedRows ?? 0n);
   return {
+    promotion_rider_slots: await eraseSlots(trx, riderId, now),
     promotion_enrolments: await n(sql`DELETE FROM promotion_enrolments WHERE rider_id = ${riderId}`),
     voucher_redemptions_kept: await n(sql`UPDATE voucher_redemptions SET rider_id = NULL WHERE rider_id = ${riderId}`),
     promotion_holds: await n(sql`DELETE FROM promotion_holds WHERE rider_id = ${riderId} AND state <> 'counted'`),

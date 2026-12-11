@@ -6,7 +6,7 @@ import { attachTrip, checkAtBoard, countHold, releaseHold, repriceHold, sweepHol
 import { costReport, results } from "../../src/promotions/report.js";
 import { erasePromotionRows } from "../../src/promotions/erase.js";
 import type { AppliedDiscount } from "../../src/promotions/engine.js";
-import { NOW, book, groups, promotionRow, quote, setSwitch, startedPromotion } from "./fixtures/world.js";
+import { NOW, book, endRunning, groups, promotionRow, quote, setSwitch, startedPromotion } from "./fixtures/world.js";
 
 /** v0.18.213 draft (Rules plan/PROMOTIONS-STEPS-S2.md a1 + Fable fix 5): hold at booking, count at completion, row locks. */
 let database: TestDatabase;
@@ -46,6 +46,7 @@ describe("holds", () => {
   });
 
   it("fare_change_reapplies_pct_and_cap at the re-price; completion counts what Lane B credited (board value, never more)", async () => {
+    await endRunning(database.db);
     const id = await startedPromotion(database.db, { percentOff: 20, capMinor: 3000 });
     const rider = await insertRider(database.db);
     const q = await quote(database.db, groups(), rider, { fareLines: [{ code: "base", amountMinor: 10000 }] });

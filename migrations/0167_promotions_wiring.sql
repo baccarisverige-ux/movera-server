@@ -1,5 +1,5 @@
 -- v0.18.213 draft (contract.json#promotions.quote, #promotions.cards; Lane B job 2 step b2, the wiring). Additive only
--- (Rule 21, Rule 46): two new nullable columns (ADD COLUMN without a default takes no table rewrite) and one new table.
+-- (Rule 21, Rule 46): two new nullable columns (ADD COLUMN without a default takes no table rewrite) and two new tables.
 -- 1. quotes.applied_discount: the discount a quote was given. NULL = none (every quote today, and every quote while
 --    CountryRules.promotions.enabled is off). The value is the engine's answer { source, id, amountMinor, percentOff,
 --    capMinor, paidBy }: the price lock a booking holds.
@@ -28,8 +28,24 @@ CREATE TABLE IF NOT EXISTS promotion_cards (
 
 ALTER TABLE promotions ADD COLUMN IF NOT EXISTS card_id text;
 
+-- 4. promotion_rider_slots (owner HARD rule 2026-12-11: a rider is never in two promotions at the same time). One open
+--    row per rider and country: the promotion the rider is in. The unique index IS the rule: a second promotion cannot
+--    take the rider while the first holds the slot. A slot is closed (released_at), never deleted, when its promotion
+--    ends; an erased account's slots are closed and lose the rider id.
+CREATE TABLE IF NOT EXISTS promotion_rider_slots (
+  slot_id      text PRIMARY KEY,
+  country      text NOT NULL,
+  rider_id     text,
+  promotion_id text NOT NULL REFERENCES promotions (promotion_id),
+  taken_at     timestamptz NOT NULL DEFAULT now(),
+  released_at  timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS promotion_rider_slots_one_open ON promotion_rider_slots (country, rider_id) WHERE released_at IS NULL;
+CREATE INDEX IF NOT EXISTS promotion_rider_slots_promotion ON promotion_rider_slots (promotion_id) WHERE released_at IS NULL;
+
 -- Run by hand only; drops the stored discounts of open quotes and the card pictures, never money records.
 -- undo:
+-- DROP TABLE IF EXISTS promotion_rider_slots;
 -- ALTER TABLE promotions DROP COLUMN IF EXISTS card_id;
 -- DROP TABLE IF EXISTS promotion_cards;
 -- ALTER TABLE quotes DROP COLUMN IF EXISTS applied_discount;

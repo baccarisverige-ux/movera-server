@@ -1,6 +1,7 @@
 import { sql } from "kysely";
 import type { Executor } from "../db/db.js";
 import type { GroupMembership } from "./ports.js";
+import { takeSlot } from "./slots.js";
 import { promotionById, ridesTaken, type PromotionRow } from "./store.js";
 
 /**
@@ -42,6 +43,9 @@ export async function ensureEnrolment(ex: Executor, groups: GroupMembership, p: 
   if (locked === null) return "not_qualified";
   const since = p.audience === "group" && p.group_id !== null ? await groups.firstMatchedAt(riderId, p.group_id) : null;
   const full = locked.max_riders !== null && (await enrolledCount(ex, p.promotion_id)) >= locked.max_riders;
+  // Owner HARD rule 2026-12-11 (slots.ts): never in two promotions at once. A rider another promotion holds is not
+  // enrolled here (and gets nothing here) until that one ends.
+  if (!full && !(await takeSlot(ex, p, riderId, at))) return "not_qualified";
   const state = full ? "waiting" : "enrolled";
   await sql`
     INSERT INTO promotion_enrolments (promotion_id, rider_id, state, matched_at, enrolled_at)
@@ -64,6 +68,7 @@ export async function recount(ex: Executor, groups: GroupMembership, promotionId
   for (const { rider_id } of waiting.rows) {
     if (room <= 0) break;
     if (!(await qualifies(groups, p, rider_id))) continue;
+    if (!(await takeSlot(ex, p, rider_id, at))) continue;
     await sql`UPDATE promotion_enrolments SET state = 'enrolled', enrolled_at = ${at} WHERE promotion_id = ${promotionId} AND rider_id = ${rider_id}`.execute(ex);
     entered.push(rider_id);
     room -= 1;

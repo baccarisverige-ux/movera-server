@@ -9,6 +9,7 @@ import { discountableMinor, discountLine, pickDiscount, type AppliedDiscount, ty
 import { sqlGroups } from "./groupsAdapter.js";
 import { checkAtBoard, countHold, placeHold, releaseHold, repriceHold } from "./holds.js";
 import { judgedAt } from "./lock.js";
+import { releaseSlots } from "./slots.js";
 import { promotionOffer, runningPromotions } from "./store.js";
 import { promotionsEnabled } from "./switch.js";
 
@@ -206,10 +207,12 @@ const TERMINAL_SQL = sql`(${sql.join([...TERMINAL])})`;
  */
 export async function sweepPromotions(ex: Executor, now: Date, limit = 500): Promise<number> {
   const trx = ex as Trx;
-  const ended = await sql`
+  const ended = await sql<{ promotion_id: string }>`
     UPDATE promotions SET status = 'ended', paused_reason = NULL, version = version + 1, updated_at = ${now}
-    WHERE promotion_id IN (SELECT promotion_id FROM promotions WHERE status IN ('running', 'paused') AND ends_at <= ${now} LIMIT ${limit})`.execute(trx);
-  let changed = Number(ended.numAffectedRows ?? 0n);
+    WHERE promotion_id IN (SELECT promotion_id FROM promotions WHERE status IN ('running', 'paused') AND ends_at <= ${now} LIMIT ${limit})
+    RETURNING promotion_id`.execute(trx);
+  for (const { promotion_id } of ended.rows) await releaseSlots(trx, promotion_id, now);
+  let changed = ended.rows.length;
   const stale = await sql<{ quote_id: string }>`SELECT quote_id FROM promotion_holds WHERE state = 'held' AND trip_id IS NULL AND expires_at < ${now} LIMIT ${limit}`.execute(trx);
   for (const { quote_id } of stale.rows) if (await releaseHold(trx, { quoteId: quote_id }, "expired", now)) changed += 1;
   const open = await sql<{ trip_id: string; credited: string | null }>`

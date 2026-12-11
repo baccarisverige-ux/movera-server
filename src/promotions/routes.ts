@@ -12,6 +12,8 @@ import { commandPromotion, createPromotion, setBudget, type PromotionInput } fro
 import { CARD, cardFile, listCards, updateCard, uploadCard, type CardUpload } from "./cards.js";
 import { updatePromotion } from "./edit.js";
 import { sqlGroups } from "./groupsAdapter.js";
+import { refuseOverlap } from "./overlap.js";
+import type { PromotionRow } from "./store.js";
 import { promotionsEnabled } from "./switch.js";
 import { listPromotions, promotionView, readPromotion } from "./view.js";
 import type { GroupMembership } from "./ports.js";
@@ -109,10 +111,17 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
   const write = async <T>(request: FastifyRequest, who: Principal, status: number, run: (trx: Trx) => Promise<T>) =>
     runIdempotent(deps.db, idem(request, who), async (trx) => ({ status, body: await run(trx) }));
 
+  // Owner HARD rule 2026-12-11 (overlap.ts): a save or a start that would put a rider in two promotions at the same time
+  // is refused (409 promotion_overlap); the write above it is undone with the transaction.
+  const checked = async (trx: Trx, row: PromotionRow): Promise<PromotionRow> => {
+    await refuseOverlap(trx, row, row.promotion_id);
+    return row;
+  };
+
   app.post(`${API_PREFIX}/admin/promotions`, async (request, reply) => {
     const who = await authenticateAdmin(request, guard, "riders.promotions");
     const body = parseBody(PromotionSchema, request.body) as PromotionInput;
-    const result = await write(request, who, 201, async (trx) => promotionView(trx, await createPromotion(trx, who, body, now())));
+    const result = await write(request, who, 201, async (trx) => promotionView(trx, await checked(trx, await createPromotion(trx, who, body, now()))));
     return reply.status(result.status).send(result.body);
   });
 
@@ -131,7 +140,7 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
     const who = await authenticateAdmin(request, guard, "riders.promotions");
     const { promotionId } = parseBody(Params, request.params);
     const body = parseBody(Edit, request.body);
-    return (await write(request, who, 200, async (trx) => promotionView(trx, await updatePromotion(trx, who, promotionId, body.promotion as PromotionInput, body.expectedVersion, now())))).body;
+    return (await write(request, who, 200, async (trx) => promotionView(trx, await checked(trx, await updatePromotion(trx, who, promotionId, body.promotion as PromotionInput, body.expectedVersion, now()))))).body;
   });
 
   for (const command of ["start", "pause", "end"] as const) {
@@ -147,7 +156,8 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
           if (cardId === null) throw badRequest("Pick a Home card before the start.", "card_required");
           if (!(await promotionsEnabled(trx, country))) throw off();
         }
-        return promotionView(trx, await commandPromotion(trx, who, deps.groups ?? sqlGroups(trx), promotionId, command, expectedVersion, now()));
+        const row = await commandPromotion(trx, who, deps.groups ?? sqlGroups(trx), promotionId, command, expectedVersion, now());
+        return promotionView(trx, command === "start" ? await checked(trx, row) : row);
       })).body;
     });
   }

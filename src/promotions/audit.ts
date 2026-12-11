@@ -8,6 +8,6 @@ export async function auditPromotion(ex: Executor, adminId: string | null, actio
 }
 
 /** Ids of the promotion tables (prm_, pds_, vch_, vrd_, phd_): the shared newId body under the promotions' own prefix. */
-export function promoId(prefix: "prm" | "pds" | "vch" | "vrd" | "phd" | "pcd"): string {
+export function promoId(prefix: "prm" | "pds" | "vch" | "vrd" | "phd" | "pcd" | "psl"): string {
   return `${prefix}_${newId("evt").slice(4)}`;
 }

@@ -56,3 +56,12 @@ export async function book(ex: Db | Trx, applied: AppliedDiscount, riderId: stri
 export async function promotionRow(db: Db, id: string) {
   return (await sql<{ status: string; paused_reason: string | null; paid_minor: string; held_minor: string; budget_minor: string }>`SELECT * FROM promotions WHERE promotion_id = ${id}`.execute(db)).rows[0]!;
 }
+
+/**
+ * Owner HARD rule 2026-12-11 (a rider is never in two promotions at the same time): tests that share one database take
+ * turns. Ends every running or paused promotion of the country, as the admin's End does (their riders are free again).
+ */
+export async function endRunning(db: Db, country = "SE"): Promise<void> {
+  const rows = await sql<{ promotion_id: string; version: number }>`SELECT promotion_id, version FROM promotions WHERE country = ${country} AND status IN ('running', 'paused')`.execute(db);
+  for (const r of rows.rows) await db.transaction().execute((trx) => commandPromotion(trx, SUPER, new FixtureGroups(), r.promotion_id, "end", r.version, NOW));
+}

@@ -5,6 +5,7 @@ import { auditPromotion, promoId } from "./audit.js";
 import { usableCard } from "./cards.js";
 import type { GroupMembership } from "./ports.js";
 import { requireMay } from "./roles.js";
+import { releaseSlots } from "./slots.js";
 import { promotionById, type Names, type PromotionRow } from "./store.js";
 import { windowOf } from "./time.js";
 
@@ -141,6 +142,8 @@ export async function commandPromotion(trx: Trx, who: Who, groups: GroupMembersh
   const reason = command === "pause" ? "admin" : null;
   await sql`UPDATE promotions SET status = ${status}, paused_reason = ${reason}, version = version + 1, updated_at = ${now} WHERE promotion_id = ${promotionId}`.execute(trx);
   await auditPromotion(trx, who.subjectId, `promotion.${command}`, "promotion", promotionId, { from: p.status, to: status });
+  // Owner HARD rule 2026-12-11 (slots.ts): an ended promotion frees its riders for another one.
+  if (command === "end") await releaseSlots(trx, promotionId, now);
   if (p.audience === "group" && p.group_id !== null) {
     await groups.markUse(p.group_id, promotionId, p.names.en || p.names.sv || p.names.fr, command !== "end");
     if (command === "start") await groups.requestRecount(p.group_id);
