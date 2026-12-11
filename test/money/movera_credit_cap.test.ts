@@ -107,6 +107,7 @@ describe("switch OFF = exactly today (also with a cap and a pairs threshold stor
     expect(done.fare_lines).toEqual(linesBefore);
     expect(await entriesOf(t.id)).toEqual([{ kind: "trip", amount: EARNINGS, cash: FARE, gross: FARE }]);
     for (const viewer of ["rider", "driver", "admin"] as const) expect(tripProjection(done, viewer)).not.toHaveProperty("moveraCredit");
+    expect(tripProjection(boarded, "rider")).not.toHaveProperty("cashToCollect");
     expect(await weekCreditUsed(database.db, t.driverId, null, NOW, "Europe/Stockholm")).toBe(0);
   });
 
@@ -197,6 +198,7 @@ describe("D6 weekly cap per driver (switch ON)", () => {
     const boarded = await board(two);
     expect(Number(boarded.movera_credit_minor)).toBe(500);
     expect(tripProjection(boarded, "rider")["moveraCredit"]).toEqual(sek(500));
+    expect(tripProjection(boarded, "rider")["cashToCollect"]).toEqual(sek(FARE - 500));
     expect(tripProjection(boarded, "driver")["cashToCollect"]).toEqual(sek(FARE - 500));
     const second = await finish(two);
     expect(second.preview.cashDue.amountMinor).toBe(FARE - 500);

@@ -506,6 +506,9 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
     // v0.18.99 BQ-M25b (contract.json#priceDisplay.nonCashZero): 0 on a trip not paid in the car.
     projection["cashToCollect"] = money(row.payment_method === "cash" ? Math.max(0, Number(row.fare_minor) - wallet - creditOf(row)) : 0, currency);
   }
+  // v0.18.209 (contract.json#moveraCredit.weeklyCap.apply, "the rider's trip view shows the price before the trip is
+  // completed"): with a Movera credit every viewer gets the cash to collect, so no app subtracts it itself.
+  if (wallet <= 0 && creditOf(row) > 0) projection["cashToCollect"] = money(Math.max(0, Number(row.fare_minor) - creditOf(row)), currency);
   // v0.18.89 §90 (contract.json#priceDisplay.tripCashToCollect): the driver and the admin get it on every pay-in-car trip
   // from accept, also when the wallet paid nothing (fare − walletApplied); the rider's view is unchanged.
   if (viewer !== "rider" && row.payment_method === "cash" && row.driver_id && row.accepted_at) {
