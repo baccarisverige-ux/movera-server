@@ -4,6 +4,7 @@ import { liveDocument, standardKey } from "../config/service.js";
 import type { Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { zoneCountry } from "../notifications/noticeLanguage.js";
+import { debtOf } from "../rules/commission.js";
 import { commissionCapOf, creditSetting, moveraDiscountOf } from "./moveraCredit.js";
 
 /**
@@ -18,7 +19,7 @@ import { commissionCapOf, creditSetting, moveraDiscountOf } from "./moveraCredit
  */
 
 type Money = { amountMinor: number; currency: string };
-export type Taximeter = { fixedPrice: Money; collectFromRider: Money; moveraPart: Money; final: boolean; keyedPrice?: Money };
+export type Taximeter = { fixedPrice: Money; collectFromRider: Money; moveraPart: Money; final: boolean; keyedPrice?: Money; earlierFee?: Money };
 
 const DEFAULT = (contract as unknown as { configDefaults: { moveraCredit: { taximeterLine: { enabled: boolean } } } }).configDefaults.moveraCredit.taximeterLine;
 
@@ -62,22 +63,32 @@ export function taximeterOf(row: TripRow, paidEnd: boolean): Taximeter | null {
   const moveraPart = boarded
     ? Math.max(0, Math.min(Number(row.movera_credit_minor ?? 0) || 0, fare - wallet))
     : Math.max(0, Math.min(moveraDiscountOf(row.fare_lines), commissionCapOf(row.commission_minor), fare - wallet));
-  return { ...splitOf(fare, wallet, moveraPart, boarded, row.currency), ...keyedOf(row) };
+  return { ...splitOf(fare, debtOf(row.fare_lines), fare - wallet - moveraPart, moveraPart, boarded, row.currency), ...keyedOf(row) };
 }
 
-const splitOf = (fare: number, wallet: number, moveraPart: number, final: boolean, currency: string): Taximeter =>
-  ({ fixedPrice: money(fare, currency), collectFromRider: money(fare - wallet - moveraPart, currency), moveraPart: money(moveraPart, currency), final });
+/**
+ * contract.json#moveraCredit.taximeter.earlierFee: an earlier trip's unpaid fee is never in the taximeter. fixedPrice =
+ * this ride's fare (total − the outstanding_fee lines); of the cash to collect, the fee's part (min(fee, cash), as
+ * completePreview.cashDueSplit) is its own line earlierFee and collectFromRider is the ride's part.
+ */
+const splitOf = (total: number, debt: number, cash: number, moveraPart: number, final: boolean, currency: string): Taximeter => {
+  const feeCash = Math.max(0, Math.min(debt, cash));
+  return { fixedPrice: money(total - debt, currency), collectFromRider: money(cash - feeCash, currency), moveraPart: money(moveraPart, currency), final, ...(feeCash > 0 ? { earlierFee: money(feeCash, currency) } : {}) };
+};
 
 /** Taximeter.keyedPrice: the fixed price keyed at boarding (absent before boarding or on a trip boarded before 0170). */
 const keyedOf = (row: Pick<TripRow, "taximeter_keyed_minor" | "currency">): { keyedPrice?: Money } =>
   row.taximeter_keyed_minor === null || row.taximeter_keyed_minor === undefined ? {} : { keyedPrice: money(Number(row.taximeter_keyed_minor), row.currency) };
 
 /** CompletePreview.taximeter (final): from the frozen price; null unless the trip showed the split (credit 0 allowed). */
-export function previewTaximeter(trip: Pick<TripRow, "taximeter_line" | "payment_method" | "currency" | "taximeter_keyed_minor">, fare: number, wallet: number, moveraCredit: number, cashDue: number): Taximeter | null {
+export function previewTaximeter(trip: Pick<TripRow, "taximeter_line" | "payment_method" | "currency" | "taximeter_keyed_minor">, fare: number, moveraCredit: number, cashDue: number, fareLines: unknown): Taximeter | null {
   if (trip.taximeter_line !== true || trip.payment_method !== "cash") return null;
-  // The invariant holds on the frozen numbers: cashDue = fare − wallet − credit (cashPart on a pay-in-car trip).
-  return { fixedPrice: money(fare, trip.currency), collectFromRider: money(cashDue, trip.currency), moveraPart: money(Math.max(0, moveraCredit), trip.currency), final: true, ...keyedOf(trip) };
+  // The frozen numbers: cashDue = fare − wallet − credit (cashPart on a pay-in-car trip); fare holds an earlier fee.
+  return { ...splitOf(fare, debtOf(fareLines), cashDue, Math.max(0, moveraCredit), true, trip.currency), ...keyedOf(trip) };
 }
+
+/** Taximeter.keyedPrice: this ride's fare as shown just before boarding (what the driver keyed before the trip). */
+export const keyedPriceAtBoarding = (trip: Pick<TripRow, "fare_minor" | "fare_lines">): number => Number(trip.fare_minor ?? 0) - debtOf(trip.fare_lines);
 
 /* ------------------------------------------------------------------------------------------------ receipt number */
 

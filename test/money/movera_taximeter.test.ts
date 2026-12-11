@@ -19,7 +19,9 @@ import { driverStep } from "../../src/trips/ride/steps.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { insertDriver, insertRider, insertTrip } from "../support/seed.js";
-import { call, testWorld } from "../support/world.js";
+import { call, signIn, testWorld } from "../support/world.js";
+import { TEST_PHONES } from "../../src/auth/testPhones.js";
+import { previewTaximeter } from "../../src/finance/taximeter.js";
 
 /**
  * v0.18.209 owner 2026-12-11 (contract.json#moveraCredit.taximeter / receiptNumber / payoutParts; Fable build order B):
@@ -37,7 +39,7 @@ const EARNINGS = 12_000; // commission 3 000
 const Z = { zone: "Z001", currency: "SEK" };
 
 type Money = { amountMinor: number; currency: string };
-type TaxCase = { name: string; boarded: boolean; settingOn: boolean; total: number; discount: number; discountAtAccept?: number; commission: number; wallet: number; storedCredit: number | null; expect: { fixedPrice: number; collectFromRider: number; moveraPart: number; final: boolean } | null };
+type TaxCase = { name: string; boarded: boolean; settingOn: boolean; total: number; earlierFee?: number; discount: number; discountAtAccept?: number; commission: number; wallet: number; storedCredit: number | null; expect: { fixedPrice: number; collectFromRider: number; moveraPart: number; final: boolean; earlierFee?: number } | null };
 const fixture = JSON.parse(readFileSync(`${CONTRACTS_DIR}/fixtures/movera_credit.json`, "utf8")) as { taximeter: TaxCase[]; receiptNumber: { valid: string[]; invalid: string[] } };
 const contract = JSON.parse(readFileSync(`${CONTRACTS_DIR}/contract.json`, "utf8")) as { moveraCredit: { receiptNumber: { pattern: string } } };
 
@@ -79,8 +81,8 @@ async function finish(t: { id: string; driverId: string }) {
   const done = await database.db.transaction().execute((trx) => completeTrip(trx, { actor: "driver", subjectId: t.driverId }, t.id, { expectedVersion: before.version, previewId: preview.previewId, cashCollected: preview.cashDue } as never, NOW));
   return { preview: preview as Record<string, unknown> & { cashDue: Money }, done };
 }
-type Tx = { fixedPrice: Money; collectFromRider: Money; moveraPart: Money; final: boolean };
-const plain = (t: Tx | undefined | null) => (t ? { fixedPrice: t.fixedPrice.amountMinor, collectFromRider: t.collectFromRider.amountMinor, moveraPart: t.moveraPart.amountMinor, final: t.final } : null);
+type Tx = { fixedPrice: Money; collectFromRider: Money; moveraPart: Money; final: boolean; keyedPrice?: Money; earlierFee?: Money };
+const plain = (t: Tx | undefined | null) => (t ? { fixedPrice: t.fixedPrice.amountMinor, collectFromRider: t.collectFromRider.amountMinor, moveraPart: t.moveraPart.amountMinor, final: t.final, ...(t.earlierFee ? { earlierFee: t.earlierFee.amountMinor } : {}) } : null);
 const walletOf = (p: Record<string, unknown>) => ((p["walletApplied"] as Money | undefined)?.amountMinor ?? 0);
 
 beforeAll(async () => {
@@ -98,11 +100,11 @@ describe("taximeterOf: the contract's taximeter cases (before / after boarding, 
       const r = {
         taximeter_line: c.settingOn && (c.discountAtAccept ?? c.discount) > 0 ? true : null, payment_method: "cash", accepted_at: NOW, driver_id: "drv_x", ended_at: null, status: c.boarded ? "on_trip" : "arrived", payment_status: null,
         fare_minor: String(c.total), wallet_applied_minor: String(c.wallet), boarded_at: c.boarded ? NOW : null, movera_credit_minor: c.storedCredit === null ? null : String(c.storedCredit),
-        fare_lines: discountLines(c.discount, c.total), commission_minor: String(c.commission), currency: "SEK",
+        fare_lines: [...discountLines(c.discount, c.total - (c.earlierFee ?? 0)), ...(c.earlierFee ? [{ code: "outstanding_fee", amount: sek(c.earlierFee) }] : [])], commission_minor: String(c.commission), currency: "SEK",
       } as unknown as TripRow;
       const got = taximeterOf(r, false);
       expect(plain(got), c.name).toEqual(c.expect);
-      if (got) expect(got.collectFromRider.amountMinor + got.moveraPart.amountMinor + Math.min(c.wallet, c.total), c.name).toBe(got.fixedPrice.amountMinor);
+      if (got) expect(got.collectFromRider.amountMinor + (got.earlierFee?.amountMinor ?? 0) + got.moveraPart.amountMinor + Math.min(c.wallet, c.total), c.name).toBe(got.fixedPrice.amountMinor + (c.earlierFee ?? 0));
     }
   });
 
@@ -173,7 +175,7 @@ describe("TripProjection.taximeter and CompletePreview.taximeter (line ON)", () 
     const end = tripProjection(done, "driver");
     expect(plain(end["taximeter"] as Tx)).toEqual({ fixedPrice: FARE, collectFromRider: FARE - 1_500, moveraPart: 1_500, final: true });
     // The stored event carries it for the driver's stream; the admin and the rider streams never get it.
-    const stored = tripProjection(done, "admin", { sequence: 1 });
+    const stored = tripProjection(done, "admin", { forEvent: true, sequence: 1 });
     expect(stored).toHaveProperty("taximeter");
     expect(redactProjection(stored, "driver")).toHaveProperty("taximeter");
     expect(redactProjection(stored, "admin")).not.toHaveProperty("taximeter");
@@ -353,3 +355,58 @@ describe("Payout.moveraParts (driver and admin; signed rows summing to the mover
     expect(Object.keys(paid.paid_summary as object).sort()).toEqual(["admin", "driver"]);
   });
 });
+
+describe("second review: an earlier unpaid fee, waiting charged at boarding, no taximeter in admin / rider payloads", () => {
+  it("S1: an earlier trip's unpaid fee is never in the taximeter: fixedPrice = this ride, earlierFee its own collect line", async () => {
+    await setRules("SE", { enabled: true, weeklyCapPerDriver: null, taximeterLine: { enabled: true } });
+    const t = await trip({ discount: 1_500 });
+    // The rider owes 20 kr from an earlier cancel: read and added at the paid end (priceWithDebt).
+    const earlier = await insertTrip(database.db, t.riderId, { status: "cancelled_by_rider" });
+    await database.db.insertInto("rider_fees").values({ trip_id: earlier, rider_id: t.riderId, kind: "cancel", currency: "SEK", amount_minor: 2_000, status: "owed", carried_by: null, created_at: NOW, settled_at: null }).execute();
+    await board(t);
+    const { preview, done } = await finish(t);
+    expect(preview["cashDueOutstandingFee"]).toEqual(sek(2_000));
+    const tx = preview["taximeter"] as Tx;
+    expect(plain(tx)).toEqual({ fixedPrice: FARE, collectFromRider: FARE - 1_500, moveraPart: 1_500, earlierFee: 2_000, final: true });
+    expect(tx.collectFromRider.amountMinor + tx.earlierFee!.amountMinor).toBe(preview.cashDue.amountMinor);
+    expect(plain(tripProjection(done, "driver")["taximeter"] as Tx)).toEqual({ fixedPrice: FARE, collectFromRider: FARE - 1_500, moveraPart: 1_500, earlierFee: 2_000, final: true });
+    // previewTaximeter on its own: a fee larger than the cash is capped (as cashDueSplit).
+    expect(plain(previewTaximeter({ taximeter_line: true, payment_method: "cash", currency: "SEK", taximeter_keyed_minor: null }, 10_000, 0, 500, [{ code: "outstanding_fee", amount: sek(2_000) }]))).toEqual({ fixedPrice: 8_000, collectFromRider: 0, moveraPart: 0, earlierFee: 500, final: true });
+  });
+
+  it("S2: waiting charged at boarding changes the fare: keyedPrice is the price shown before boarding, so the app re-keys", async () => {
+    await setRules("SE", { enabled: true, weeklyCapPerDriver: null, taximeterLine: { enabled: true } });
+    const t = await trip({ discount: 1_500 });
+    const arrivedAt = new Date(NOW.getTime() - 20 * 60_000), freeUntil = new Date(NOW.getTime() - 10 * 60_000);
+    await database.db.updateTable("trips").set({ arrived_at: arrivedAt, waiting: JSON.stringify({ arrivedAt: arrivedAt.toISOString(), freeUntil: freeUntil.toISOString(), noShowAt: NOW.toISOString(), chargedSeconds: 0, perMin: sek(500) }) }).where("trip_id", "=", t.id).execute();
+    const shownBefore = plain(tripProjection(await row(t.id), "driver")["taximeter"] as Tx)!.fixedPrice;
+    expect(shownBefore).toBe(FARE);
+    const boarded = await board(t);
+    const tx = tripProjection(boarded, "driver")["taximeter"] as Tx;
+    expect(Number(boarded.fare_minor)).not.toBe(FARE); // the fare was priced again with the waiting at boarding
+    expect(tx.fixedPrice.amountMinor).toBe(Number(boarded.fare_minor));
+    expect(tx.keyedPrice).toEqual(sek(shownBefore)); // ≠ fixedPrice: the driver app shows the re-key line
+    const { preview } = await finish(t);
+    expect((preview["taximeter"] as Tx).keyedPrice).toEqual(sek(shownBefore));
+  });
+
+  it("S6: no admin or rider REST answer or event (GET /trips/{id}, /admin/trips/{id}, /trips/{id}/events) holds taximeter; the driver's does", async () => {
+    await setRules("SE", { enabled: true, weeklyCapPerDriver: null, taximeterLine: { enabled: true } });
+    const rider = await signIn(app, TEST_PHONES[0]!, "rider");
+    const riderId = (await database.db.selectFrom("riders").select("rider_id").where("phone", "=", TEST_PHONES[0]!).executeTakeFirstOrThrow()).rider_id;
+    const t = await trip({ discount: 1_500 });
+    await database.db.updateTable("trips").set({ rider_id: riderId }).where("trip_id", "=", t.id).execute();
+    await board({ id: t.id, driverId: t.driverId }); // writes a stored trip event (forEvent: true) with the taximeter
+    const stored = await database.db.selectFrom("trip_events").select("projection").where("trip_id", "=", t.id).orderBy("sequence", "desc").executeTakeFirstOrThrow();
+    expect(JSON.stringify(stored.projection)).toContain("taximeter");
+    const admin = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
+    for (const [who, headers, url] of [["rider", rider.headers, `/trips/${t.id}`], ["rider", rider.headers, `/trips/${t.id}/events?after=0`], ["admin", admin, `/admin/trips/${t.id}`], ["admin", admin, `/trips/${t.id}/events?after=0`]] as const) {
+      const res = await call(app, "GET", url, headers);
+      expect(res.statusCode, `${who} ${url} ${res.body.slice(0, 200)}`).toBe(200);
+      expect(res.body, `${who} ${url}`).not.toContain("taximeter");
+    }
+    expect(JSON.stringify(tripProjection(await row(t.id), "driver"))).toContain("taximeter");
+    expect(JSON.stringify(tripProjection(await row(t.id), "admin"))).not.toContain("taximeter");
+  });
+});
+

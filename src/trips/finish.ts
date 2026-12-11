@@ -153,7 +153,7 @@ export async function giveTip(trx: Trx, riderId: string, tripId: string, body: u
   await credit(trx, { driverId: trip.driver_id, tripId, kind: "tip", currency: trip.currency, amount: tip.amount.amountMinor, cash: tip.method === "cash" ? tip.amount.amountMinor : 0 }, now);
   // No version change (the trip ended): a payment_updated event, so both apps see the tip at once.
   const updated = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
-  await appendTripEvent(trx, { tripId, kind: "payment_updated", version: updated.version, occurredAt: now, projection: tripProjection(updated, "admin", { sequence: Number(updated.sequence) + 1 }) });
+  await appendTripEvent(trx, { tripId, kind: "payment_updated", version: updated.version, occurredAt: now, projection: tripProjection(updated, "admin", { forEvent: true, sequence: Number(updated.sequence) + 1 }) });
   return value;
 }
 

@@ -339,7 +339,7 @@ export const tripLegVersion = (row: Pick<TripRow, "eta_route">): number => {
  * `routeLine` (v0.18.169, contract.json#riderTripRouteLine): set only by the rider's own trip reads (GET /rides/{id},
  * GET /rider/trips/active); the rider view then carries the trip's stored Google route while the trip has not ended.
  */
-export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequence?: number; now?: Date; routeLine?: boolean; leg?: boolean } = {}): Record<string, unknown> {
+export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequence?: number; now?: Date; routeLine?: boolean; leg?: boolean; forEvent?: boolean } = {}): Record<string, unknown> {
   const currency = row.currency;
   const lines = (row.fare_lines as Array<{ code: string; amount: Money }>) ?? [];
   const terms = tripTerms(row);
@@ -447,9 +447,9 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
   if (moveraCredit > 0 && row.movera_credit_reversed_at) projection["moveraCreditReversed"] = true;
   // v0.18.209 (contract.json#moveraCredit.taximeter): the full fare as the taximeter's fixed price and the split rider +
   // "faktura/kredit Movera", driver view only; absent unless the taximeter line was ON at accept (byte-identical off).
-  // The stored trip event (the admin projection with its `sequence`) carries it too, so the driver's stream has it;
-  // realtime/events.ts redactProjection takes it out for the admin and the rider streams.
-  if (viewer === "driver" || (viewer === "admin" && overrides.sequence !== undefined)) {
+  // The stored trip event (built with forEvent: true) carries it too, so the driver's stream has it;
+  // realtime/events.ts redactProjection takes it out for the admin and the rider streams (and their replays).
+  if (viewer === "driver" || (viewer === "admin" && overrides.forEvent === true)) {
     const taximeter = taximeterOf(row, isPaidEnd(row));
     if (taximeter) projection["taximeter"] = taximeter;
   }

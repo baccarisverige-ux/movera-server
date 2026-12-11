@@ -32,7 +32,7 @@ export async function releaseDriver(trx: Trx, driverId: string | null, now: Date
   const queued = await trx.selectFrom("trips").selectAll().where("driver_id", "=", driverId).where("status", "=", "accepted").where("next_after_trip_id", "is not", null).orderBy("accepted_at").forUpdate().executeTakeFirst();
   if (queued) {
     const started = await trx.updateTable("trips").set({ next_after_trip_id: null, version: sql`version + 1`, updated_at: now }).where("trip_id", "=", queued.trip_id).returningAll().executeTakeFirstOrThrow();
-    await appendTripEvent(trx, { tripId: started.trip_id, kind: "trip_projection", version: started.version, occurredAt: now, projection: tripProjection(started, "admin", { sequence: Number(started.sequence) + 1 }) });
+    await appendTripEvent(trx, { tripId: started.trip_id, kind: "trip_projection", version: started.version, occurredAt: now, projection: tripProjection(started, "admin", { forEvent: true, sequence: Number(started.sequence) + 1 }) });
     await scheduleTimer(trx, { kind: "trip_eta", refId: started.trip_id, dueAt: now, payload: {} });
     await trx.updateTable("drivers").set({ online_status: "on_trip", updated_at: now }).where("driver_id", "=", driverId).execute();
     return;
