@@ -78,6 +78,8 @@ export async function driverStep(trx: Trx, driverId: string, tripId: string, com
     const fixed = await fixCreditAtStart(trx, { ...trip, fare_lines: set.fare_lines ?? trip.fare_lines, commission_minor: set.commission_minor ?? trip.commission_minor } as TripRow, now);
     set.movera_credit_minor = fixed.creditMinor;
     if (fixed.fareLines !== null) set.fare_lines = fixed.fareLines;
+    // v0.18.209 (contract.json#moveraCredit.taximeter.routeChange): the fixed price keyed now (a later fare = re-key).
+    if (trip.taximeter_line === true) set.taximeter_keyed_minor = Number(set.fare_minor ?? trip.fare_minor);
     const boarded = await applyCommand(trx, trip, { command, actor: "driver", now, set });
     await etaNowLocked(trx, tripId, now);
     // From now on the server watches for the driver going silent (owner decision 2026-10-26).

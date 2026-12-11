@@ -18,7 +18,7 @@ import { commissionCapOf, creditSetting, moveraDiscountOf } from "./moveraCredit
  */
 
 type Money = { amountMinor: number; currency: string };
-export type Taximeter = { fixedPrice: Money; collectFromRider: Money; moveraPart: Money; final: boolean };
+export type Taximeter = { fixedPrice: Money; collectFromRider: Money; moveraPart: Money; final: boolean; keyedPrice?: Money };
 
 const DEFAULT = (contract as unknown as { configDefaults: { moveraCredit: { taximeterLine: { enabled: boolean } } } }).configDefaults.moveraCredit.taximeterLine;
 
@@ -30,12 +30,13 @@ export async function taximeterLineSetting(ex: Executor, country: string): Promi
 }
 
 /**
- * contract.json#moveraCredit.taximeter.setting.fixedAtAccept: the value kept on the trip when a driver accepts it —
- * true only for a pay-in-car trip whose country has the credit switch AND the taximeter line ON; null otherwise (off,
- * the column as before: every answer byte-identical).
+ * contract.json#moveraCredit.taximeter.setting.fixedAtAccept / .field: the value kept on the trip when a driver accepts
+ * it — true only for a pay-in-car trip whose country has the credit switch AND the taximeter line ON and whose fare has
+ * a Movera discount line then (the split is shown from accept and stays to the end); null otherwise (never shown: the
+ * column as before, every answer byte-identical).
  */
-export async function taximeterLineAtAccept(ex: Executor, trip: Pick<TripRow, "zone_id" | "payment_method">): Promise<true | null> {
-  if (trip.payment_method !== "cash") return null;
+export async function taximeterLineAtAccept(ex: Executor, trip: Pick<TripRow, "zone_id" | "payment_method" | "fare_lines">): Promise<true | null> {
+  if (trip.payment_method !== "cash" || !(moveraDiscountOf(trip.fare_lines) > 0)) return null;
   const country = await zoneCountry(ex, trip.zone_id);
   if (!country || !(await creditSetting(ex, country)).enabled) return null;
   return (await taximeterLineSetting(ex, country)) ? true : null;
@@ -45,9 +46,10 @@ const money = (amountMinor: number, currency: string): Money => ({ amountMinor, 
 
 /**
  * TripProjection.taximeter (driver view only; contract.json#moveraCredit.taximeter.field / final): from accepted, on a
- * pay-in-car trip whose taximeter line was ON at accept, with a Movera discount (before boarding a discount line paidBy
- * movera, from boarding a stored credit above 0). Not on a trip cancelled without a paid end. `paidEnd` = the projection's
- * isPaidEnd. collectFromRider + moveraPart + walletApplied = fixedPrice.
+ * pay-in-car trip that showed the split (trips.taximeter_line, set at accept). Once shown it stays to the end: from
+ * boarding the Movera part is the stored credit, 0 when the weekly cap used it up or the discount was removed at
+ * boarding (then the driver collects the full fare). Not on a trip cancelled without a paid end. `paidEnd` = the
+ * projection's isPaidEnd. collectFromRider + moveraPart + walletApplied = fixedPrice; keyedPrice from boarding.
  */
 export function taximeterOf(row: TripRow, paidEnd: boolean): Taximeter | null {
   if (row.taximeter_line !== true || row.payment_method !== "cash" || row.accepted_at === null || row.driver_id === null) return null;
@@ -55,26 +57,26 @@ export function taximeterOf(row: TripRow, paidEnd: boolean): Taximeter | null {
   const fare = Number(row.fare_minor ?? 0);
   const wallet = Math.min(fare, Math.max(0, Number(row.wallet_applied_minor ?? 0)));
   const boarded = row.boarded_at !== null && row.boarded_at !== undefined;
-  let moveraPart: number;
-  if (boarded) {
-    // final: the stored credit (fixed at boarding with the weekly cap), wallet first, as TripProjection.moveraCredit.
-    const stored = Number(row.movera_credit_minor ?? 0);
-    if (!(stored > 0)) return null;
-    moveraPart = Math.max(0, Math.min(stored, fare - wallet));
-  } else {
-    // expected: min(the Movera discount, Movera's commission on the ride, fare − the wallet part known now).
-    const discount = moveraDiscountOf(row.fare_lines);
-    if (!(discount > 0)) return null;
-    moveraPart = Math.max(0, Math.min(discount, commissionCapOf(row.commission_minor), fare - wallet));
-  }
-  return { fixedPrice: money(fare, row.currency), collectFromRider: money(fare - wallet - moveraPart, row.currency), moveraPart: money(moveraPart, row.currency), final: boarded };
+  // final: the stored credit (fixed at boarding with the weekly cap; 0 = none), wallet first, as TripProjection.moveraCredit.
+  // expected: min(the Movera discount, Movera's commission on the ride, fare − the wallet part known now).
+  const moveraPart = boarded
+    ? Math.max(0, Math.min(Number(row.movera_credit_minor ?? 0) || 0, fare - wallet))
+    : Math.max(0, Math.min(moveraDiscountOf(row.fare_lines), commissionCapOf(row.commission_minor), fare - wallet));
+  return { ...splitOf(fare, wallet, moveraPart, boarded, row.currency), ...keyedOf(row) };
 }
 
-/** CompletePreview.taximeter (final): from the frozen price; null unless the trip's line is on and the credit above 0. */
-export function previewTaximeter(trip: Pick<TripRow, "taximeter_line" | "payment_method" | "currency">, fare: number, wallet: number, moveraCredit: number, cashDue: number): Taximeter | null {
-  if (trip.taximeter_line !== true || trip.payment_method !== "cash" || !(moveraCredit > 0)) return null;
+const splitOf = (fare: number, wallet: number, moveraPart: number, final: boolean, currency: string): Taximeter =>
+  ({ fixedPrice: money(fare, currency), collectFromRider: money(fare - wallet - moveraPart, currency), moveraPart: money(moveraPart, currency), final });
+
+/** Taximeter.keyedPrice: the fixed price keyed at boarding (absent before boarding or on a trip boarded before 0170). */
+const keyedOf = (row: Pick<TripRow, "taximeter_keyed_minor" | "currency">): { keyedPrice?: Money } =>
+  row.taximeter_keyed_minor === null || row.taximeter_keyed_minor === undefined ? {} : { keyedPrice: money(Number(row.taximeter_keyed_minor), row.currency) };
+
+/** CompletePreview.taximeter (final): from the frozen price; null unless the trip showed the split (credit 0 allowed). */
+export function previewTaximeter(trip: Pick<TripRow, "taximeter_line" | "payment_method" | "currency" | "taximeter_keyed_minor">, fare: number, wallet: number, moveraCredit: number, cashDue: number): Taximeter | null {
+  if (trip.taximeter_line !== true || trip.payment_method !== "cash") return null;
   // The invariant holds on the frozen numbers: cashDue = fare − wallet − credit (cashPart on a pay-in-car trip).
-  return { fixedPrice: money(fare, trip.currency), collectFromRider: money(cashDue, trip.currency), moveraPart: money(moveraCredit, trip.currency), final: true };
+  return { fixedPrice: money(fare, trip.currency), collectFromRider: money(cashDue, trip.currency), moveraPart: money(Math.max(0, moveraCredit), trip.currency), final: true, ...keyedOf(trip) };
 }
 
 /* ------------------------------------------------------------------------------------------------ receipt number */
