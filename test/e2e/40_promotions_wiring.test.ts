@@ -645,3 +645,53 @@ describe("owner HARD rule 2026-12-11: a rider is never in two promotions at the 
     expect(await slotOf(other.id)).toEqual([]);
   });
 });
+
+describe("Fable (taximeter x promotions): a promotion discount is the Movera part of the taximeter split, end to end", () => {
+  /** Both switches and the taximeter line ON in SE (the country standard), as the taximeter tests write them. */
+  async function taximeterLine(on: boolean) {
+    const document = JSON.stringify({ promotions: { enabled: true }, moveraCredit: { enabled: true, ...(on ? { taximeterLine: { enabled: true } } : {}) } });
+    await sql`
+      INSERT INTO config_live (doc, zone_id, version, document, published_at, published_by) VALUES ('country_rules', 'standard-SE', 1, ${document}, now(), NULL)
+      ON CONFLICT (doc, zone_id) DO UPDATE SET document = config_live.document || ${document}::jsonb`.execute(sim.db);
+    forgetLiveDocuments();
+  }
+
+  it("promotion_discount_taximeter_split: discount held at booking → taximeter line kept at accept → collect + Movera part = fare at the paid end", async () => {
+    await taximeterLine(true);
+    try {
+      const who = await sim.rider(2);
+      const p = await started({ audience: "picked", pickedRiderIds: [who.id], percentOff: 20, names: { sv: "T", en: "Taxi", fr: "T" } });
+      // Booking: the promotion's discount is held and put on the trip as a Movera discount line.
+      const { tripId, quote } = await bookAndAccept(sim, who, driver);
+      const discount = (quote["appliedDiscount"] as Json)["amount"]["amountMinor"] as number;
+      expect(quote["appliedDiscount"]).toMatchObject({ source: "promotion", id: p["promotionId"], paidBy: "movera" });
+      expect(discount).toBeGreaterThan(0);
+      expect(await holds(tripId)).toEqual([{ state: "held", amount_minor: String(discount), release_reason: null }]);
+      // Accept: the taximeter line is read once and kept on the trip; the driver sees the split from now on.
+      const accepted = await sim.db.selectFrom("trips").select(["taximeter_line", "fare_minor"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+      expect(accepted.taximeter_line).toBe(true);
+      const fare = Number(accepted.fare_minor);
+      expect((await driver.trip(tripId))["taximeter"]).toMatchObject({ fixedPrice: { amountMinor: fare, currency: "SEK" }, collectFromRider: { amountMinor: fare - discount }, moveraPart: { amountMinor: discount }, final: false });
+      // The rider's view never carries it (driver view only).
+      expect(await who.trip(tripId)).not.toHaveProperty("taximeter");
+      // Board and ride: the Movera part is what Movera credits; at the paid end the split is final and adds up.
+      await drive(driver, tripId, "rider_onboard");
+      await drive(driver, tripId, "in_trip");
+      const done = await finish(tripId);
+      const credit = (done["moveraCredit"] as Json)["amountMinor"] as number;
+      expect(credit).toBeGreaterThan(0);
+      expect(credit).toBeLessThanOrEqual(discount);
+      const end = await sim.db.selectFrom("trips").select(["fare_minor", "cash_collected_minor", "movera_credit_minor", "wallet_applied_minor"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+      const tax = (await driver.trip(tripId))["taximeter"] as Json;
+      expect(tax).toMatchObject({ final: true, fixedPrice: { amountMinor: Number(end.fare_minor) }, moveraPart: { amountMinor: credit }, collectFromRider: { amountMinor: Number(end.cash_collected_minor) } });
+      expect(tax["collectFromRider"]["amountMinor"] + tax["moveraPart"]["amountMinor"] + Number(end.wallet_applied_minor ?? 0)).toBe(tax["fixedPrice"]["amountMinor"]);
+      expect(Number(end.movera_credit_minor)).toBe(credit);
+      // The promotion counts exactly the credit Movera wrote (budget = what was paid).
+      expect(await credits(tripId)).toEqual([credit]);
+      expect(await holds(tripId)).toEqual([{ state: "counted", amount_minor: String(credit), release_reason: null }]);
+      expect((await row(p["promotionId"])).paid_minor).toBe(String(credit));
+    } finally {
+      await taximeterLine(false);
+    }
+  });
+});
