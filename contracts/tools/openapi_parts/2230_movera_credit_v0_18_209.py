@@ -55,3 +55,39 @@ op("get", "/admin/finance/credit-pairs", "adminGetCreditPairs", "Rider-driver pa
            q("minTrips", i("Threshold; default CountryRules.moveraCredit.pairTripsPerWeek.", minimum=_PR["min"], maximum=_PR["max"])),
            pref("Cursor"), pref("Limit")],
    ok=(200, "CreditPairPage"), permission="finance.read", read_only=True, desc=_V209D + _PR["report"])
+# Owner 2026-12-11 (taximeter + receipt number; Fable build order A): the full fare keyed as a fixed price in the taximeter,
+# split rider-in-car + "faktura/kredit Movera" (TripProjection / CompletePreview.taximeter, CountryRules.moveraCredit
+# .taximeterLine); a running receipt number per country and year (Receipt / TripFinish / PayoutMoveraPart.receiptNumber);
+# the Movera parts of a payout (Payout.moveraParts).
+_TX = _MC["taximeter"]
+_RN = _MC["receiptNumber"]
+_PP = _MC["payoutParts"]
+_V209T = "v0.18.209 (contract.json#moveraCredit.taximeter, owner 2026-12-11): "
+_V209R = "v0.18.209 (contract.json#moveraCredit.receiptNumber, owner 2026-12-11): "
+assert "Taximeter" not in S and "PayoutMoveraPart" not in S and "taximeterLine" not in _CRM["properties"]
+for _n in ("TripProjection", "CompletePreview"):
+    assert "taximeter" not in S[_n]["properties"], _n
+for _n in ("Receipt", "TripFinish"):
+    assert "receiptNumber" not in S[_n]["properties"], _n
+assert "moveraParts" not in S["Payout"]["properties"]
+_CRM["properties"]["taximeterLine"] = obj(OrderedDict([
+    ("enabled", {**b(_V209T + _TX["setting"]["off"]), "default": C["configDefaults"]["moveraCredit"]["taximeterLine"]["enabled"]}),
+]), ["enabled"], _V209T + "settings key " + _TX["setting"]["key"] + ". " + _TX["setting"]["where"] + " " + _TX["setting"]["needsCredit"] + " " + _TX["setting"]["fixedAtAccept"], addl=False)
+S["Taximeter"] = obj(OrderedDict([
+    ("fixedPrice", money("The full fare keyed in the taximeter as a fixed price (the trip's total).")),
+    ("collectFromRider", money("What the rider pays in the car.")),
+    ("moveraPart", money("The Movera part: \"faktura/kredit Movera\" (the Movera credit).")),
+    ("final", b("false before boarding (the expected split, may still change), true from boarding.")),
+]), ["fixedPrice", "collectFromRider", "moveraPart", "final"], _V209T + _TX["rule"] + " " + _TX["invariant"] + " " + _TX["final"] + " " + _TX["routeChange"], addl=False)
+S["TripProjection"]["properties"]["taximeter"] = {"allOf": [ref("Taximeter")], "description": _V209T + _TX["field"] + " " + _TX["setting"]["off"]}
+S["CompletePreview"]["properties"]["taximeter"] = {"allOf": [ref("Taximeter")], "description": _V209T + _TX["completePreview"]}
+_RNS = s(_V209R + _RN["format"] + " " + _RN["when"] + " " + _RN["gapFree"] + " " + _RN["older"], pattern=_RN["pattern"], maxLength=32)
+S["Receipt"]["properties"]["receiptNumber"] = dict(_RNS)
+S["TripFinish"]["properties"]["receiptNumber"] = dict(_RNS)
+S["PayoutMoveraPart"] = obj(OrderedDict([
+    ("tripId", ref("Id")),
+    ("endedAt", ref("Timestamp")),
+    ("receiptNumber", dict(_RNS)),
+    ("amount", money("Signed: the credit (+) or its reversal (−).")),
+]), ["tripId", "endedAt", "amount"], "v0.18.209 (contract.json#moveraCredit.payoutParts): one movera_credit entry of the payout.", addl=False)
+S["Payout"]["properties"]["moveraParts"] = {**arr(ref("PayoutMoveraPart")), "description": "v0.18.209 (contract.json#moveraCredit.payoutParts): " + _PP["rule"] + " " + _PP["frozen"] + " " + _PP["csv"]}

@@ -86,3 +86,10 @@ export interface RefundsTable {
   created_by: string;
   created_at: Timestamp;
 }
+
+/** v0.18.209 (contract.json#moveraCredit.receiptNumber; migration 0170): the running receipt number per country and year. */
+export interface ReceiptSequencesTable {
+  country: string;
+  year: number;
+  last_number: ColumnType<string, number | string | undefined, number | string>;
+}

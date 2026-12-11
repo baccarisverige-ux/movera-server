@@ -112,5 +112,32 @@
     {"name": "owner_example_promo_above_commission", "total": 20000, "discount": 6000, "commission": 4000, "expect": {"moveraCredit": 4000, "cashDue": 16000, "settlement": 0, "driverEndsWith": 16000, "moveraNetCommission": 0}},
     {"name": "promo_below_commission", "total": 20000, "discount": 2000, "commission": 4000, "expect": {"moveraCredit": 2000, "cashDue": 18000, "settlement": -2000, "driverEndsWith": 16000, "moveraNetCommission": 2000}},
     {"name": "no_commission_no_credit", "total": 20000, "discount": 6000, "commission": 0, "expect": {"moveraCredit": 0, "cashDue": 20000, "settlement": 0, "driverEndsWith": 20000, "moveraNetCommission": 0}}
-  ]
+  ],
+  "taximeter": [
+    {"name": "before_boarding_expected", "boarded": false, "settingOn": true, "total": 20000, "discount": 3000, "commission": 4000, "wallet": 0, "storedCredit": null, "expect": {"fixedPrice": 20000, "collectFromRider": 17000, "moveraPart": 3000, "final": false}},
+    {"name": "before_boarding_commission_caps", "boarded": false, "settingOn": true, "total": 20000, "discount": 6000, "commission": 4000, "wallet": 0, "storedCredit": null, "expect": {"fixedPrice": 20000, "collectFromRider": 16000, "moveraPart": 4000, "final": false}},
+    {"name": "after_boarding_final", "boarded": true, "settingOn": true, "total": 20000, "discount": 3000, "commission": 4000, "wallet": 0, "storedCredit": 3000, "expect": {"fixedPrice": 20000, "collectFromRider": 17000, "moveraPart": 3000, "final": true}},
+    {"name": "wallet_first", "boarded": true, "settingOn": true, "total": 10000, "discount": 3000, "commission": 4000, "wallet": 8000, "storedCredit": 3000, "expect": {"fixedPrice": 10000, "collectFromRider": 0, "moveraPart": 2000, "final": true}},
+    {"name": "weekly_cap_lowered", "boarded": true, "settingOn": true, "total": 20000, "discount": 3000, "commission": 4000, "wallet": 0, "storedCredit": 1000, "expect": {"fixedPrice": 20000, "collectFromRider": 19000, "moveraPart": 1000, "final": true}},
+    {"name": "route_change_new_fare", "boarded": true, "settingOn": true, "total": 26000, "discount": 3000, "commission": 5200, "wallet": 0, "storedCredit": 3000, "expect": {"fixedPrice": 26000, "collectFromRider": 23000, "moveraPart": 3000, "final": true}},
+    {"name": "weekly_cap_left_zero_absent", "boarded": true, "settingOn": true, "total": 20000, "discount": 3000, "commission": 4000, "wallet": 0, "storedCredit": 0, "expect": null},
+    {"name": "setting_off_absent", "boarded": true, "settingOn": false, "total": 20000, "discount": 3000, "commission": 4000, "wallet": 0, "storedCredit": 3000, "expect": null}
+  ],
+  "receiptNumber": {
+    "valid": ["SE-2027-000123", "FR-2026-000001", "TN-2027-1000000"],
+    "invalid": ["SE-2027-123", "se-2027-000123", "SE-27-000123", "SE-2027-00012A", "SWE-2027-000123", ""],
+    "sequence": [
+      {"country": "SE", "year": 2027, "paidEnds": ["trp_a", "trp_b", "trp_c"], "rolledBack": ["trp_b"], "expect": {"trp_a": "SE-2027-000001", "trp_c": "SE-2027-000002"}},
+      {"country": "FR", "year": 2027, "paidEnds": ["trp_d"], "rolledBack": [], "expect": {"trp_d": "FR-2027-000001"}}
+    ]
+  },
+  "payoutParts": {
+    "currency": "SEK",
+    "lines": [{"code": "movera_credit", "amountMinor": 4000}],
+    "moveraParts": [
+      {"tripId": "trp_0", "endedAt": "2026-12-30T21:05:00Z", "receiptNumber": "SE-2026-000990", "amount": {"amountMinor": -1500, "currency": "SEK"}},
+      {"tripId": "trp_1", "endedAt": "2027-01-04T09:12:00Z", "receiptNumber": "SE-2027-000041", "amount": {"amountMinor": 3000, "currency": "SEK"}},
+      {"tripId": "trp_2", "endedAt": "2027-01-05T17:40:00Z", "receiptNumber": "SE-2027-000057", "amount": {"amountMinor": 2500, "currency": "SEK"}}
+    ]
+  }
 }

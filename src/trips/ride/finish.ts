@@ -22,6 +22,7 @@ import { releaseDriver, credit, walletPart, spendWallet, priceWithDebt, settleDe
 import { walletBalance } from "../../riders/wallet.js";
 import { countTrip } from "../../bonuses/counting.js";
 import { creditAtEnd, creditEndSet, lowerMoveraLines, writeMoveraCredit } from "../../finance/moveraCredit.js";
+import { previewTaximeter, receiptNumberSet } from "../../finance/taximeter.js";
 
 /* ---------------------------------------------------------------- the rider ends early */
 
@@ -49,7 +50,7 @@ export async function endEarly(trx: Trx, riderId: string, tripId: string, body: 
     actor: "rider",
     now,
     // v0.18.10 (owner G8 Q1): the driver gets the normal finish (TripProjection.finish) and rates the rider.
-    set: { ...money, ...keptChange(trip, money), cancellation: JSON.stringify(cancellation), end_info: JSON.stringify(info), ended_by_command: "end_early", ended_at: now, payment_status: "captured", cash_collected_minor: cashPart(trip, money.fare_minor - wallet - moveraCredit), wallet_applied_minor: wallet, ...creditSet, rating_status: "pending", driver_rating_status: "pending" },
+    set: { ...money, ...keptChange(trip, money), cancellation: JSON.stringify(cancellation), end_info: JSON.stringify(info), ended_by_command: "end_early", ended_at: now, payment_status: "captured", cash_collected_minor: cashPart(trip, money.fare_minor - wallet - moveraCredit), wallet_applied_minor: wallet, ...creditSet, ...(await receiptNumberSet(trx, trip, now)), rating_status: "pending", driver_rating_status: "pending" },
   });
   await creditTrip(trx, ended, now);
   // S5 J6 (contract.json#moneyBase.adminFare): the admin's change to the driver's pay is paid with the trip.
@@ -144,6 +145,8 @@ export function cashDueSplit(cashDueMinor: number, lines: ReadonlyArray<{ code: 
   return feeMinor > 0 ? { rideMinor: cashDueMinor - feeMinor, feeMinor } : null;
 }
 
+const withTaximeter = (t: ReturnType<typeof previewTaximeter>) => (t ? { taximeter: t } : {});
+
 /** The CompletePreview body of a frozen price. */
 function previewBody(trip: TripRow, row: { previewId: string; expiresAt: Date; early: boolean; fare: number; wallet: number; moveraCredit?: number; money: FrozenMoney; near: { arrivedLimitMeters: number; distanceToDropoffMeters?: number } | null }) {
   const lines = row.money.fare_lines !== undefined ? (JSON.parse(row.money.fare_lines) as FareLine[]) : ((trip.fare_lines as FareLine[]) ?? []);
@@ -168,6 +171,9 @@ function previewBody(trip: TripRow, row: { previewId: string; expiresAt: Date; e
     // v0.18.140 M3 (contract.json#completePreview.cashDueSplit): the ride and the earlier fee in cashDue, only with a fee.
     ...(split ? { cashDueRide: sum(split.rideMinor), cashDueOutstandingFee: sum(split.feeMinor) } : {}),
     ...(moveraCredit > 0 ? { moveraCredit: sum(moveraCredit) } : {}),
+    // v0.18.209 (contract.json#moveraCredit.taximeter.completePreview): the full fare as the taximeter's fixed price and the
+    // split, final (driver only; absent with the taximeter line off at accept: today's preview byte for byte).
+    ...withTaximeter(previewTaximeter(trip, row.fare, row.wallet, moveraCredit, cashDue)),
     driverEarnings: sum(earnings),
     driverTotal: sum(driverTotalOf(asEnded)),
     earningsBreakdown: earningsLinesOf(asEnded).map((l) => ({ code: l.code, amount: sum(l.amountMinor) })),
@@ -248,7 +254,7 @@ export async function completeTrip(trx: Trx, who: { actor: "driver" | "admin"; s
     command: "complete",
     actor: who.actor,
     now,
-    set: { ...money, ...keptChange(trip, money), ended_by_command: "complete", ended_at: now, payment_status: "captured", cash_collected_minor: cash, wallet_applied_minor: wallet, ...creditSet, rating_status: "pending", driver_rating_status: "pending" },
+    set: { ...money, ...keptChange(trip, money), ended_by_command: "complete", ended_at: now, payment_status: "captured", cash_collected_minor: cash, wallet_applied_minor: wallet, ...creditSet, ...(await receiptNumberSet(trx, trip, now)), rating_status: "pending", driver_rating_status: "pending" },
   });
   await creditTrip(trx, done, now);
   // S5 J6 (contract.json#moneyBase.adminFare): the admin's change to the driver's pay is paid with the trip.
