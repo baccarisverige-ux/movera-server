@@ -87,7 +87,8 @@ export function hideDriverMoney(projection: Record<string, unknown>): Record<str
   // v0.18.87: what Movera keeps now (moneyBase.commissionRow) is driver and admin only.
   for (const key of ["driverTotal", "earningsBreakdown", "driverAdjustments", "debtCollected", "moneySplit", "moveraKeepsNow"]) delete out[key];
   // v0.18.89 §90 (priceDisplay.tripCashToCollect): the rider's view is unchanged — the cash part only once the wallet paid part.
-  if (out["walletApplied"] === undefined) delete out["cashToCollect"];
+  // v0.18.209 (moveraCredit.weeklyCap.apply): kept with a Movera credit, so the rider sees what he pays in the car.
+  if (out["walletApplied"] === undefined && out["moveraCredit"] === undefined) delete out["cashToCollect"];
   // v0.18.92 (moneyBase.lostDriverPaid.tripField): another driver's money, admin only.
   delete out["lostDriverPaid"];
   // Owner bug 2026-11-01 (TripProjection.driverBonusByKind "Admin view only"): the stored event is the admin projection.
