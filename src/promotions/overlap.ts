@@ -11,10 +11,13 @@ import type { PromotionRow } from "./store.js";
  * /admin/promotions/{promotionId}/held-riders).
  * - "everyone" shares riders with every other promotion of the country that has not ended (all of the other one's).
  * - picked riders / groups overlap by the riders they share now (a group's members as of its last recount).
+ * - Only promotions OLDER than this one are listed (created before it; Fable finding 1): those are the ones that hold
+ *   the shared riders (the oldest takes a rider, the same order as a quote and the handover). An older promotion is never
+ *   told that a newer one holds its riders. A promotion not saved yet (no created_at) is newer than all.
  * Dates and zones are not looked at: a rider stays on his promotion until it ends. Up to 20 riders are listed.
  */
 
-export type Audience = Pick<PromotionRow, "country" | "audience" | "group_id" | "picked_rider_ids">;
+export type Audience = Pick<PromotionRow, "country" | "audience" | "group_id" | "picked_rider_ids"> & { created_at?: Date | null };
 export type Overlap = { promotionId: string; name: string; riders: number | "all"; riderIds: string[] };
 
 const SAMPLE = 20;
@@ -27,11 +30,13 @@ async function ridersOf(ex: Executor, a: Pick<PromotionRow, "audience" | "group_
   return cache.get(a.group_id)!;
 }
 
-/** The other promotions of the country (running or paused) this one shares at least one rider with. Dates are not looked at. */
+/** The OLDER promotions of the country (running or paused) this one shares at least one rider with. Dates are not looked at. */
 export async function overlapsOf(ex: Executor, candidate: Audience, selfId: string | null): Promise<Overlap[]> {
+  const createdAt = candidate.created_at ?? null;
   const others = await sql<PromotionRow>`
     SELECT * FROM promotions
     WHERE country = ${candidate.country} AND status IN ('running', 'paused') AND promotion_id <> ${selfId ?? ""}
+      AND (${createdAt}::timestamptz IS NULL OR created_at < ${createdAt} OR (created_at = ${createdAt} AND promotion_id < ${selfId ?? ""}))
     ORDER BY created_at, promotion_id`.execute(ex);
   const cache = new Map<string, string[]>();
   const mine = await ridersOf(ex, candidate, cache);

@@ -5,6 +5,7 @@ import { sharedIdentity, type SharedReason } from "./fraud.js";
 import { lockedAmount } from "./lock.js";
 import { discountFareLine, type DiscountFareLine } from "./ports.js";
 import { promoId } from "./audit.js";
+import { freeIfRidesUsed } from "./handover.js";
 
 /**
  * v0.18.213 draft (contract.json#promotions.counting; P8, Fable fix 5): a discount is HELD at booking, checked at board
@@ -136,6 +137,8 @@ export async function countHold(trx: Trx, input: { tripId: string; creditedMinor
   const amountMinor = Math.max(0, Math.min(held, input.creditedMinor ?? held));
   await sql`UPDATE promotion_holds SET state = 'counted', amount_minor = ${amountMinor}, settled_at = ${input.now} WHERE hold_id = ${hold.hold_id}`.execute(trx);
   await moveMoney(trx, hold.source_id, -held, amountMinor, input.now);
+  // Owner decision 2026-12-11: the paid end that uses his LAST ride frees his slot and hands him over at that moment.
+  if (hold.rider_id !== null) await freeIfRidesUsed(trx, hold.source_id, hold.rider_id, input.now);
   return discountFareLine(amountMinor, hold.currency, { type: "promotion", id: hold.source_id });
 }
 

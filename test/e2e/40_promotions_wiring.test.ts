@@ -582,4 +582,66 @@ describe("owner HARD rule 2026-12-11: a rider is never in two promotions at the 
     const next = (await rider.quote({ categoryIds: ["economy"] })).body["quotes"][0] as Json;
     expect(next["appliedDiscount"]).toMatchObject({ id: ids[1], percentOff: 30 });
   });
+
+  it("rides_used_up_hands_over: the paid end of his LAST ride frees his slot at once; the oldest running promotion with him takes him (and the sweep does it too)", async () => {
+    await setSwitches(true, true);
+    const used = await sim.rider(2);
+    const a = await started({ audience: "picked", pickedRiderIds: [used.id], ridesPerRider: 1, percentOff: 10, names: { sv: "U", en: "Used", fr: "U" } });
+    expect(await discountOfQuote(used)).toMatchObject({ id: a["promotionId"] });
+    const draft = await owner.post("/admin/promotions", promotion({ cardId: PLACEHOLDER_CARD_ID, audience: "picked", pickedRiderIds: [used.id], percentOff: 30, names: { sv: "N", en: "Next", fr: "N" } }));
+    const b = await startOf(draft.body);
+    expect(b.status, JSON.stringify(b.body)).toBe(200);
+    expect(await slotOf(used.id)).toEqual([a["promotionId"]]);
+    // His one ride of Used, paid: Used is done for him (still running for others) and Next takes him at that moment.
+    const { tripId } = await bookAndAccept(sim, used, driver);
+    await drive(driver, tripId, "rider_onboard");
+    await drive(driver, tripId, "in_trip");
+    await finish(tripId);
+    expect(await holds(tripId)).toMatchObject([{ state: "counted" }]);
+    expect((await row(a["promotionId"])).status).toBe("running");
+    expect(await slotOf(used.id)).toEqual([b.body["promotionId"]]);
+    expect(await enrolledIn(used.id, b.body["promotionId"])).toBe(true);
+    expect(await discountOfQuote(used)).toMatchObject({ id: b.body["promotionId"], percentOff: 30 });
+    // The sweep is the safety net: a used-up slot left open (a missed hand-over) is freed and handed over by the job.
+    await sql`UPDATE promotion_rider_slots SET released_at = ${sim.clock.now}, handed_at = ${sim.clock.now} WHERE promotion_id = ${b.body["promotionId"]} AND rider_id = ${used.id} AND released_at IS NULL`.execute(sim.db);
+    await sql`DELETE FROM promotion_enrolments WHERE promotion_id = ${b.body["promotionId"]} AND rider_id = ${used.id}`.execute(sim.db);
+    await sql`UPDATE promotion_rider_slots SET released_at = NULL, handed_at = NULL WHERE slot_id = (SELECT slot_id FROM promotion_rider_slots WHERE promotion_id = ${a["promotionId"]} AND rider_id = ${used.id} ORDER BY taken_at DESC LIMIT 1)`.execute(sim.db);
+    expect(await slotOf(used.id)).toEqual([a["promotionId"]]);
+    await sim.db.transaction().execute((trx) => sweepPromotions(trx, sim.clock.now));
+    expect(await slotOf(used.id)).toEqual([b.body["promotionId"]]);
+    expect(await enrolledIn(used.id, b.body["promotionId"])).toBe(true);
+  });
+
+  it("held_riders_lists_only_older: the newer promotion is told the older one holds the shared rider, never the other way round", async () => {
+    await setSwitches(true, true);
+    const a = await started({ audience: "picked", pickedRiderIds: [rider.id], names: { sv: "Ä", en: "Older", fr: "A" } });
+    const draft = await owner.post("/admin/promotions", promotion({ cardId: PLACEHOLDER_CARD_ID, audience: "picked", pickedRiderIds: [rider.id], names: { sv: "Y", en: "Newer", fr: "N" } }));
+    const b = await startOf(draft.body);
+    expect(b.status, JSON.stringify(b.body)).toBe(200);
+    const heldOf = async (id: string) => (await owner.get(`/admin/promotions/${id}/held-riders`)).body;
+    expect(await heldOf(b.body["promotionId"])).toEqual({ promotionId: b.body["promotionId"], heldBy: [{ promotionId: a["promotionId"], name: "Older", riders: 1, riderIds: [rider.id] }] });
+    expect(await heldOf(a["promotionId"])).toEqual({ promotionId: a["promotionId"], heldBy: [] });
+  });
+
+  it("handover_full_waits_there: the oldest running promotion with him is full, so he waits on ITS list and no newer promotion takes him", async () => {
+    await setSwitches(true, true);
+    const third = await sim.rider(2);
+    const a = await started({ audience: "picked", pickedRiderIds: [other.id], names: { sv: "A", en: "Alpha", fr: "A" } });
+    expect(await discountOfQuote(other)).toMatchObject({ id: a["promotionId"] });
+    const full = await startOf((await owner.post("/admin/promotions", promotion({ cardId: PLACEHOLDER_CARD_ID, audience: "everyone", maxRiders: 1, names: { sv: "F", en: "Full", fr: "F" } }))).body);
+    expect(full.status, JSON.stringify(full.body)).toBe(200);
+    const roomy = await startOf((await owner.post("/admin/promotions", promotion({ cardId: PLACEHOLDER_CARD_ID, audience: "everyone", names: { sv: "R", en: "Roomy", fr: "R" } }))).body);
+    expect(roomy.status, JSON.stringify(roomy.body)).toBe(200);
+    // `third` takes Full's only place.
+    expect(await discountOfQuote(third)).toMatchObject({ id: full.body["promotionId"] });
+    await endOf(a["promotionId"]);
+    // Full (the oldest running one with him) is full: he waits there; Roomy (newer, with room) does not take him.
+    expect(await slotOf(other.id)).toEqual([]);
+    const waiting = await sql<{ promotion_id: string }>`SELECT promotion_id FROM promotion_enrolments WHERE rider_id = ${other.id} AND state = 'waiting'`.execute(sim.db);
+    expect(waiting.rows.map((r) => r.promotion_id)).toEqual([full.body["promotionId"]]);
+    expect(await enrolledIn(other.id, roomy.body["promotionId"])).toBe(false);
+    // Also at his own look: no discount from Roomy while he waits on Full.
+    expect(await discountOfQuote(other)).toBeUndefined();
+    expect(await slotOf(other.id)).toEqual([]);
+  });
 });

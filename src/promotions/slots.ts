@@ -8,8 +8,9 @@ import { promoId } from "./audit.js";
  * promotion_rider_slots_one_open): the database itself refuses a second one, whatever the code above it does.
  * - A promotion that includes riders another promotion holds may be saved and started: those riders stay on the first
  *   one only, and the new one does not apply to them while the first holds them (no slot, no enrolment, no discount).
- * - The slot is kept until the promotion ENDS (also while it is paused, started for a later date, or the rider's rides
- *   are used); then it is closed, never deleted.
+ * - The slot is kept until the promotion ENDS (also while it is paused or started for a later date), or until the rider
+ *   has used ALL his rides of it (owner decision 2026-12-11: counted at the paid end of his last ride); then it is
+ *   closed, never deleted.
  * - THE HANDOVER: when the first promotion ends (its end date, or an admin's End), each of its riders moves by himself
  *   to another promotion that is running then, if he is in its audience (handover.ts): at once for an admin's End, within
  *   five minutes for an end date, and in any case at the rider's own next look.
@@ -25,12 +26,14 @@ type Holder = { promotion_id: string; country: string };
  * The unique index refuses a second open slot in every case, also for two requests at the same instant.
  */
 export async function takeSlot(ex: Executor, p: Holder, riderId: string, at: Date): Promise<boolean> {
-  // A slot left open by a promotion that has ended (belt and braces: End and the sweep close them) is closed first.
+  // A slot left open by a promotion that has ended, or whose rides he has all used (belt and braces: End, the paid end
+  // of his last ride and the sweep close them), is closed first.
   await sql`
     UPDATE promotion_rider_slots s SET released_at = ${at}
     FROM promotions o
     WHERE s.country = ${p.country} AND s.rider_id = ${riderId} AND s.released_at IS NULL AND o.promotion_id = s.promotion_id
-      AND o.promotion_id <> ${p.promotion_id} AND o.status = 'ended'`.execute(ex);
+      AND o.promotion_id <> ${p.promotion_id}
+      AND (o.status = 'ended' OR (SELECT count(*) FROM promotion_holds h WHERE h.source_id = o.promotion_id AND h.rider_id = s.rider_id AND h.state = 'counted') >= o.rides_per_rider)`.execute(ex);
   await sql`
     INSERT INTO promotion_rider_slots (slot_id, country, rider_id, promotion_id, taken_at)
     VALUES (${promoId("psl")}, ${p.country}, ${riderId}, ${p.promotion_id}, ${at})

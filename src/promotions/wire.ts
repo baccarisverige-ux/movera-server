@@ -9,7 +9,7 @@ import { discountableMinor, discountLine, pickDiscount, type AppliedDiscount, ty
 import { sqlGroups } from "./groupsAdapter.js";
 import { checkAtBoard, countHold, placeHold, releaseHold, repriceHold } from "./holds.js";
 import { judgedAt } from "./lock.js";
-import { handOver } from "./handover.js";
+import { freeUsedUpSlots, handOver } from "./handover.js";
 import { releaseSlots } from "./slots.js";
 import { promotionOffer, runningPromotions } from "./store.js";
 import { promotionsEnabled } from "./switch.js";
@@ -214,8 +214,10 @@ export async function sweepPromotions(ex: Executor, now: Date, limit = 500): Pro
     WHERE promotion_id IN (SELECT promotion_id FROM promotions WHERE status IN ('running', 'paused') AND ends_at <= ${now} LIMIT ${limit})
     RETURNING promotion_id`.execute(trx);
   for (const { promotion_id } of ended.rows) await releaseSlots(trx, promotion_id, now);
+  // Riders who have used all their rides of a promotion are done with it: freed and handed over (owner decision 2026-12-11).
+  let changed = ended.rows.length + (await freeUsedUpSlots(trx, now, limit));
   // The handover (handover.ts): riders freed by an ended promotion move to another running one they are in the audience of.
-  let changed = ended.rows.length + (await handOver(trx, now, limit));
+  changed += await handOver(trx, now, limit);
   const stale = await sql<{ quote_id: string }>`SELECT quote_id FROM promotion_holds WHERE state = 'held' AND trip_id IS NULL AND expires_at < ${now} LIMIT ${limit}`.execute(trx);
   for (const { quote_id } of stale.rows) if (await releaseHold(trx, { quoteId: quote_id }, "expired", now)) changed += 1;
   const open = await sql<{ trip_id: string; credited: string | null }>`

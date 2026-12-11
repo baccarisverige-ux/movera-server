@@ -25,6 +25,18 @@ async function enrolmentOf(ex: Executor, promotionId: string, riderId: string): 
   return r.rows[0] ?? null;
 }
 
+/**
+ * Contract fixture onePerRider handover_full_waits_there (Fable finding 2): a rider on the waiting list of another
+ * promotion that has not ended (max riders full there) waits THERE; no other promotion takes him meanwhile.
+ */
+async function waitingElsewhere(ex: Executor, p: PromotionRow, riderId: string): Promise<boolean> {
+  const r = await sql`
+    SELECT 1 FROM promotion_enrolments e JOIN promotions o ON o.promotion_id = e.promotion_id
+    WHERE e.rider_id = ${riderId} AND e.state = 'waiting' AND o.country = ${p.country} AND o.promotion_id <> ${p.promotion_id}
+      AND o.status IN ('running', 'paused') LIMIT 1`.execute(ex);
+  return r.rows.length > 0;
+}
+
 async function enrolledCount(ex: Executor, promotionId: string): Promise<number> {
   const r = await sql<{ n: string }>`SELECT count(*) AS n FROM promotion_enrolments WHERE promotion_id = ${promotionId} AND state = 'enrolled'`.execute(ex);
   return Number(r.rows[0]!.n);
@@ -41,6 +53,7 @@ export async function ensureEnrolment(ex: Executor, groups: GroupMembership, p: 
   if (known?.state === "waiting") return "waiting";
   const locked = await promotionById(ex, p.promotion_id, true);
   if (locked === null) return "not_qualified";
+  if (await waitingElsewhere(ex, p, riderId)) return "not_qualified";
   const since = p.audience === "group" && p.group_id !== null ? await groups.firstMatchedAt(riderId, p.group_id) : null;
   const full = locked.max_riders !== null && (await enrolledCount(ex, p.promotion_id)) >= locked.max_riders;
   // Owner HARD rule 2026-12-11 (slots.ts): never in two promotions at once. A rider another promotion holds is not

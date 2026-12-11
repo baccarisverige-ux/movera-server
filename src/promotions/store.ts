@@ -78,6 +78,16 @@ export async function runningPromotions(ex: Executor, country: string, zoneId: s
   return r.rows;
 }
 
+/**
+ * Owner decision 2026-12-11: the rider has used ALL his rides of this promotion (paid ends counted, not held ones): the
+ * promotion is done for him, his slot is freed and he hands over (handover.ts).
+ */
+export async function ridesUsedUp(ex: Executor, p: Pick<PromotionRow, "promotion_id" | "rides_per_rider">, riderId: string): Promise<boolean> {
+  const r = await sql<{ n: string }>`
+    SELECT count(*) AS n FROM promotion_holds WHERE source_id = ${p.promotion_id} AND rider_id = ${riderId} AND state = 'counted'`.execute(ex);
+  return Number(r.rows[0]!.n) >= p.rides_per_rider;
+}
+
 /** The rider's discounted rides of a promotion that are held or counted (released ones give the ride back). */
 export async function ridesTaken(ex: Executor, promotionId: string, riderId: string): Promise<number> {
   const r = await sql<{ n: string }>`
