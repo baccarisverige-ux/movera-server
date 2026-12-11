@@ -50714,7 +50714,9 @@ components:
         as shown just before boarding (before the waiting charged at boarding). The driver app shows texts.rekey with the
         new fixedPrice whenever fixedPrice differs from the last fixed price it showed, before and after boarding: from boarding
         it compares with keyedPrice (an app restart keeps it), before boarding with the first fixed price it showed on this
-        trip. CompletePreview.taximeter is the final word.'
+        trip. CompletePreview.taximeter is the final word. The re-key line has a button texts.rekeyDone; once the driver taps
+        it, the app keeps that fixed price as keyed for the trip (it wins over keyedPrice) and the line goes away until the
+        fixed price changes again.'
       required:
       - fixedPrice
       - collectFromRider
