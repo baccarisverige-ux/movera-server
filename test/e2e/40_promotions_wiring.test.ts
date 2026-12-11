@@ -516,6 +516,24 @@ describe("owner HARD rule 2026-12-11: a rider is never in two promotions at the 
     expect(await slotOf(rider.id)).toEqual([paused.body["promotionId"]]);
   });
 
+  it("held_riders_never_lists_zero: a promotion that shares nobody (an empty group, no common rider) gives no line, never \"0 riders\"", async () => {
+    const a = await started({ audience: "picked", pickedRiderIds: [rider.id], names: { sv: "Z", en: "Zero", fr: "Z" } });
+    const everyone = await owner.post("/admin/promotions", promotion({ cardId: PLACEHOLDER_CARD_ID, audience: "everyone", names: { sv: "Alla", en: "All", fr: "Tous" } }));
+    expect(everyone.status, JSON.stringify(everyone.body)).toBe(201);
+    const heldOf = async () => (await owner.get(`/admin/promotions/${everyone.body["promotionId"]}/held-riders`)).body;
+    // Everyone against a picked promotion with one rider: one line.
+    expect(await heldOf()).toEqual({ promotionId: everyone.body["promotionId"], heldBy: [{ promotionId: a["promotionId"], name: "Zero", riders: 1, riderIds: [rider.id] }] });
+    // The running one becomes a group with no members yet: everyone shares nobody with it, so no line.
+    await sql`UPDATE promotions SET audience = 'group', group_id = 'grp_empty', picked_rider_ids = '{}' WHERE promotion_id = ${a["promotionId"]}`.execute(sim.db);
+    expect(await heldOf()).toEqual({ promotionId: everyone.body["promotionId"], heldBy: [] });
+    // The same empty group on both sides: no line either.
+    const { overlapsOf } = await import("../../src/promotions/overlap.js");
+    expect(await overlapsOf(sim.db, { country: "SE", audience: "group", group_id: "grp_empty", picked_rider_ids: [] }, null)).toEqual([]);
+    // Picked riders with no rider in common: no line.
+    await sql`UPDATE promotions SET audience = 'picked', group_id = NULL, picked_rider_ids = ${[rider.id]} WHERE promotion_id = ${a["promotionId"]}`.execute(sim.db);
+    expect(await overlapsOf(sim.db, { country: "SE", audience: "picked", group_id: null, picked_rider_ids: [other.id] }, null)).toEqual([]);
+  });
+
   it("database_rule_one_open_slot_per_rider: two running promotions that share a rider (made past the admin check) give him ONE", async () => {
     await endOthers();
     const { createPromotion, commandPromotion } = await import("../../src/promotions/admin.js");

@@ -27,7 +27,7 @@ async function ridersOf(ex: Executor, a: Pick<PromotionRow, "audience" | "group_
   return cache.get(a.group_id)!;
 }
 
-/** The other promotions of the country this one shares riders and dates with. */
+/** The other promotions of the country (running or paused) this one shares at least one rider with. Dates are not looked at. */
 export async function overlapsOf(ex: Executor, candidate: Audience, selfId: string | null): Promise<Overlap[]> {
   const others = await sql<PromotionRow>`
     SELECT * FROM promotions
@@ -39,16 +39,15 @@ export async function overlapsOf(ex: Executor, candidate: Audience, selfId: stri
   for (const o of others.rows) {
     const theirs = await ridersOf(ex, o, cache);
     const name = o.names.en || o.names.sv || o.names.fr || o.promotion_id;
-    // The same group on both: every member, also the ones it gets later.
-    const sameGroup = candidate.audience === "group" && o.audience === "group" && candidate.group_id !== null && candidate.group_id === o.group_id;
-    if (mine === "all" || theirs === "all") {
-      const shared = mine === "all" ? theirs : mine;
-      found.push({ promotionId: o.promotion_id, name, riders: shared === "all" ? "all" : shared.length, riderIds: shared === "all" ? [] : shared.slice(0, SAMPLE) });
-      continue;
+    let shared: string[] | "all";
+    if (mine === "all" || theirs === "all") shared = mine === "all" ? theirs : mine;
+    else {
+      const set = new Set(theirs);
+      shared = mine.filter((id) => set.has(id));
     }
-    const set = new Set(theirs);
-    const shared = mine.filter((id) => set.has(id));
-    if (shared.length > 0 || sameGroup) found.push({ promotionId: o.promotion_id, name, riders: shared.length, riderIds: shared.slice(0, SAMPLE) });
+    // Nobody in both (an empty picked list, a group with no members yet, or no common rider): no line, never "0 riders".
+    if (shared !== "all" && shared.length === 0) continue;
+    found.push({ promotionId: o.promotion_id, name, riders: shared === "all" ? "all" : shared.length, riderIds: shared === "all" ? [] : shared.slice(0, SAMPLE) });
   }
   return found;
 }
