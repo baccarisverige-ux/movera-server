@@ -20,7 +20,7 @@ import { drivenFare, driven, drivenColumns, earlyEndOf, endedBeforeDropoff, scal
 import { releaseDriver, credit, walletPart, spendWallet, priceWithDebt, settleDebt, cashPart } from "./money.js";
 import { walletBalance } from "../../riders/wallet.js";
 import { countTrip } from "../../bonuses/counting.js";
-import { creditAtEnd, writeMoveraCredit } from "../../finance/moveraCredit.js";
+import { creditAtEnd, creditEndSet, lowerMoveraLines, writeMoveraCredit } from "../../finance/moveraCredit.js";
 
 /* ---------------------------------------------------------------- the rider ends early */
 
@@ -38,7 +38,8 @@ export async function endEarly(trx: Trx, riderId: string, tripId: string, body: 
   const { money, debt } = await priceWithDebt(trx, trip, await drivenColumns(trx, trip, await drivenFare(trx, trip, now), now), true, now);
   const wallet = await spendWallet(trx, trip, money.fare_minor, now);
   // v0.18.209 (contract.json#moveraCredit.cashDue): Movera pays its discount; the rider pays the rest in the car.
-  const moveraCredit = await creditAtEnd(trx, trip, money.fare_minor, wallet);
+  // Owner D4 (moveraCredit.order): the wallet first (above), then the credit = min(stored, fare − wallet part).
+  const { moveraCredit, set: creditSet } = await creditEndSet(trx, trip, money.fare_minor, wallet, money.fare_lines, now);
   const reasonCode = body.reasonCode ?? "something_else";
   const cancellation = { actor: "rider", reasonCode, at: now.toISOString(), fee: null, ...(body.note ? { note: body.note } : {}) };
   const info: EndInfo = { endedEarly: true, endedBy: "rider", reasonCode };
@@ -47,7 +48,7 @@ export async function endEarly(trx: Trx, riderId: string, tripId: string, body: 
     actor: "rider",
     now,
     // v0.18.10 (owner G8 Q1): the driver gets the normal finish (TripProjection.finish) and rates the rider.
-    set: { ...money, ...keptChange(trip, money), cancellation: JSON.stringify(cancellation), end_info: JSON.stringify(info), ended_by_command: "end_early", ended_at: now, payment_status: "captured", cash_collected_minor: cashPart(trip, money.fare_minor - wallet - moveraCredit), wallet_applied_minor: wallet, movera_credit_minor: moveraCredit, rating_status: "pending", driver_rating_status: "pending" },
+    set: { ...money, ...keptChange(trip, money), cancellation: JSON.stringify(cancellation), end_info: JSON.stringify(info), ended_by_command: "end_early", ended_at: now, payment_status: "captured", cash_collected_minor: cashPart(trip, money.fare_minor - wallet - moveraCredit), wallet_applied_minor: wallet, ...creditSet, rating_status: "pending", driver_rating_status: "pending" },
   });
   await creditTrip(trx, ended, now);
   // S5 J6 (contract.json#moneyBase.adminFare): the admin's change to the driver's pay is paid with the trip.
@@ -148,6 +149,8 @@ function previewBody(trip: TripRow, row: { previewId: string; expiresAt: Date; e
   const info = row.money.end_info !== undefined ? (JSON.parse(row.money.end_info) as EndInfo) : null;
   // v0.18.209 (contract.json#moveraCredit.cashDue): cashDue = total − moveraCredit − wallet part (pay in the car only).
   const moveraCredit = row.moveraCredit ?? 0;
+  // Owner D4 / D6: the preview's discount line is the credit too (the wallet first, then the credit; never above it).
+  const shownLines = (moveraCredit > 0 || Number(trip.movera_credit_minor ?? 0) > 0 ? (lowerMoveraLines(lines, moveraCredit) as FareLine[] | null) : null) ?? lines;
   const cashDue = cashPart(trip, row.fare - row.wallet - moveraCredit);
   const split = cashDueSplit(cashDue, lines);
   // v0.18.10 (owner G8 Q3): the same one number the finished screen shows (incl. pickup pay, bonus, Movera's changes).
@@ -169,7 +172,7 @@ function previewBody(trip: TripRow, row: { previewId: string; expiresAt: Date; e
     ...(info?.endedEarly ? { repriced: info.repriced === true, shortKm: info.shortKm ?? 0, shortMin: info.shortMin ?? 0 } : {}),
     // v0.18.58 §80: the limit used and the distance from the latest fix (absent with no fix).
     ...(row.near ? { arrivedLimitMeters: row.near.arrivedLimitMeters, ...(row.near.distanceToDropoffMeters !== undefined ? { distanceToDropoffMeters: row.near.distanceToDropoffMeters } : {}) } : {}),
-    fareLines: lines,
+    fareLines: shownLines,
   };
 }
 
@@ -193,7 +196,7 @@ export async function completePreview(ex: Executor, driverId: string, tripId: st
   const expiresAt = new Date(now.getTime() + PREVIEW_FREEZE_SECONDS * 1000);
   const row = { preview_id: previewId, driver_id: driverId, expires_at: expiresAt, early_end: early, fare_minor: fare, wallet_minor: wallet, money: JSON.stringify(money), created_at: now };
   await ex.insertInto("complete_previews").values({ trip_id: tripId, ...row }).onConflict((c) => c.column("trip_id").doUpdateSet(row)).execute();
-  const moveraCredit = await creditAtEnd(ex, trip, fare, wallet);
+  const moveraCredit = await creditAtEnd(ex, trip, fare, wallet, now);
   return previewBody(trip, { previewId, expiresAt, early, fare, wallet, moveraCredit, money, near });
 }
 
@@ -223,7 +226,8 @@ export async function completeTrip(trx: Trx, who: { actor: "driver" | "admin"; s
   const { fare, money, debt } = await priceWithDebt(trx, trip, { ...before.money, fare_minor: before.fare }, true, now);
   const wallet = await spendWallet(trx, trip, fare, now);
   // v0.18.209 (contract.json#moveraCredit.cashDue): the rider owes fare − wallet − Movera's credit in the car.
-  const moveraCredit = await creditAtEnd(trx, trip, fare, wallet);
+  // Owner D4 (moveraCredit.order): the wallet first (above), then the credit = min(stored, fare − wallet part).
+  const { moveraCredit, set: creditSet } = await creditEndSet(trx, trip, fare, wallet, money.fare_lines, now);
   const owed = fare - wallet - moveraCredit;
   // With a previewId the cash shown must be the cash part of this price; if not, nothing is completed and the app
   // gets a fresh price to show (409 price_changed, never a 400 that leaves the driver stuck).
@@ -241,7 +245,7 @@ export async function completeTrip(trx: Trx, who: { actor: "driver" | "admin"; s
     command: "complete",
     actor: who.actor,
     now,
-    set: { ...money, ...keptChange(trip, money), ended_by_command: "complete", ended_at: now, payment_status: "captured", cash_collected_minor: cash, wallet_applied_minor: wallet, movera_credit_minor: moveraCredit, rating_status: "pending", driver_rating_status: "pending" },
+    set: { ...money, ...keptChange(trip, money), ended_by_command: "complete", ended_at: now, payment_status: "captured", cash_collected_minor: cash, wallet_applied_minor: wallet, ...creditSet, rating_status: "pending", driver_rating_status: "pending" },
   });
   await creditTrip(trx, done, now);
   // S5 J6 (contract.json#moneyBase.adminFare): the admin's change to the driver's pay is paid with the trip.

@@ -1391,7 +1391,8 @@
         "calls.phoneProvider",
         "driverPayRequest",
         "riderFeeStripe",
-        "smsSignInOtherCountries"
+        "smsSignInOtherCountries",
+        "mapCars"
       ],
       "dispatch": [
         "radar.reaskAfterSeconds",
@@ -1793,7 +1794,17 @@
     "roundDecimals": 4,
     "keyRotation": "daily, Europe/Stockholm",
     "who": "drivers online and free (not on a trip, no accepted trip), with a fix not older than freshSeconds",
-    "blur": "driverHome.nearbyBlur"
+    "blur": "driverHome.nearbyBlur",
+    "road": {
+      "note": "v0.18.208 (contract.json#mapCars): Cars on roads. Per country: CountryRules.mapCars. Road data: OpenStreetMap (ODbL), built offline per zone.",
+      "enabled": true,
+      "snapMaxMeters": 40,
+      "trailMeters": 120,
+      "trailMaxPoints": 12,
+      "roundDecimals": 5,
+      "hopFadeMeters": 250,
+      "attribution": "© OpenStreetMap contributors"
+    }
   },
   "driverOnboarding": {
     "note": "v0.5.3 (CONTRACT.md §14), owner decisions of 2026-10-25: the driver app signs in with the phone and the code (§8) and then sends its details once (POST /driver/onboarding); the account waits on hold until Movera approves it. Two account types: a driver who works for a fleet, and a fleet (a company with cars and drivers; its owner may drive too). Documents are listed per country and account type and uploaded to the server for review in the admin panel. Tunisia is shown but not open yet.",
@@ -4382,8 +4393,51 @@
     "guestBooking": {
       "on": true
     },
+    "mapCars": {
+      "enabled": true,
+      "engines": [
+        "osm"
+      ],
+      "googleDailyCap": 0,
+      "googleMonthlyCap": 0,
+      "junctionMode": "straightest",
+      "snapMaxMeters": 40,
+      "trailMeters": 120,
+      "whenNoRoad": "hide",
+      "standRadiusMeters": 25,
+      "standAfterSeconds": 90,
+      "sparseMinCars": 3,
+      "sparseWalkMinMeters": 200,
+      "sparseWalkMaxMeters": 400,
+      "hideStandingAfterMinutes": 30,
+      "delayMaxSeconds": 20,
+      "midnightGapMinMinutes": 5,
+      "midnightGapMaxMinutes": 20,
+      "perSessionPerMinute": 30,
+      "perAddressPerMinute": 600,
+      "cellsPerMinute": 6,
+      "cellsPerHour": 40,
+      "newAccountCellsPerMinute": 3,
+      "newAccountCellsPerHour": 15,
+      "newAccountHours": 24
+    },
     "moveraCredit": {
-      "enabled": false
+      "enabled": false,
+      "weeklyCapPerDriver": {
+        "SE": {
+          "amountMinor": 100000,
+          "currency": "SEK"
+        },
+        "FR": {
+          "amountMinor": 10000,
+          "currency": "EUR"
+        },
+        "TN": {
+          "amountMinor": 100000,
+          "currency": "TND"
+        }
+      },
+      "pairTripsPerWeek": 5
     }
   },
   "realtime": {
@@ -4565,7 +4619,7 @@
       "internal",
       "upgrade_required"
     ],
-    "reason": "optional machine-readable detail under a code (snake_case), e.g. invalid_request + invalid_phone, invalid_otp_code, invalid_otp_session; never shown to users as is. v0.15.0: the sign-in reasons are listed in auth.signInErrors. v0.18.5 reasons: invalid_file_content, categories_required, note_required, expiry_too_far, driver_photo_unavailable, legal_country_unknown. v0.18.7 reasons: pickup_move_too_far, pickup_fixed_after_arrival, route_change_not_available. v0.18.8 reasons: pin_required, pin_wrong, pin_locked, pin_not_required, pin_not_now, pin_blocked, pin_trip_over, not_a_no_show. v0.18.24 reason: too_many_requests (429 rate_limited, contract.json#rateLimit). v0.18.30 reasons: invalid_ticket_category, invalid_ticket_body (contract.json#smallFixes.ticketReasons). v0.18.44 reason: dropoff_too_close (400 invalid_request, contract.json#sameAddress). v0.18.49 reason: sign_out_on_trip (409 conflict, contract.json#auth.signOutOnTrip). v0.18.56 reasons: message_too_long, unknown_quick_reply, translate_target_not_allowed (400 invalid_request), translation_off (403 forbidden), coming_soon (503 unavailable) (contract.json#chat, §78). v0.18.64 reason: auto_translate_off (403 forbidden, contract.json#chat.autoTranslate, §85). v0.18.76 reasons: email_needs_code (400 invalid_request), email_not_verified (409 invalid_transition) (contract.json#emailVerified). v0.18.82 reason: fare_is_driver_pay (400 invalid_request, admin adjust / complete sent the old fare field; contract.json#moneyBase.adminFare). v0.18.84 reasons (contract.json#debtModel): rider_debt_above_max (409 conflict, POST /trips pay in car), driver_owes_movera (409 conflict, admin assign of a cash trip to a driver at or over the owes-limit), owed_changed (409 conflict, paid-movera), paid_above_owed and owes_limit_needs_amount (400 invalid_request). v0.18.86 reason: commission_steps_invalid (400 invalid_request, PUT /admin/config/pricing and its publish; details [\"step:<index>\", \"problem:<code>\"], contract.json#commissionSteps.validation). v0.18.93 reasons: driver_away_from_pickup (409, the driver's no-show while the waiting clock is stopped), invalid_auto_arrive_distance (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the driver's stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back). v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking).",
+    "reason": "optional machine-readable detail under a code (snake_case), e.g. invalid_request + invalid_phone, invalid_otp_code, invalid_otp_session; never shown to users as is. v0.15.0: the sign-in reasons are listed in auth.signInErrors. v0.18.5 reasons: invalid_file_content, categories_required, note_required, expiry_too_far, driver_photo_unavailable, legal_country_unknown. v0.18.7 reasons: pickup_move_too_far, pickup_fixed_after_arrival, route_change_not_available. v0.18.8 reasons: pin_required, pin_wrong, pin_locked, pin_not_required, pin_not_now, pin_blocked, pin_trip_over, not_a_no_show. v0.18.24 reason: too_many_requests (429 rate_limited, contract.json#rateLimit). v0.18.30 reasons: invalid_ticket_category, invalid_ticket_body (contract.json#smallFixes.ticketReasons). v0.18.44 reason: dropoff_too_close (400 invalid_request, contract.json#sameAddress). v0.18.49 reason: sign_out_on_trip (409 conflict, contract.json#auth.signOutOnTrip). v0.18.56 reasons: message_too_long, unknown_quick_reply, translate_target_not_allowed (400 invalid_request), translation_off (403 forbidden), coming_soon (503 unavailable) (contract.json#chat, §78). v0.18.64 reason: auto_translate_off (403 forbidden, contract.json#chat.autoTranslate, §85). v0.18.76 reasons: email_needs_code (400 invalid_request), email_not_verified (409 invalid_transition) (contract.json#emailVerified). v0.18.82 reason: fare_is_driver_pay (400 invalid_request, admin adjust / complete sent the old fare field; contract.json#moneyBase.adminFare). v0.18.84 reasons (contract.json#debtModel): rider_debt_above_max (409 conflict, POST /trips pay in car), driver_owes_movera (409 conflict, admin assign of a cash trip to a driver at or over the owes-limit), owed_changed (409 conflict, paid-movera), paid_above_owed and owes_limit_needs_amount (400 invalid_request). v0.18.86 reason: commission_steps_invalid (400 invalid_request, PUT /admin/config/pricing and its publish; details [\"step:<index>\", \"problem:<code>\"], contract.json#commissionSteps.validation). v0.18.93 reasons: driver_away_from_pickup (409, the driver's no-show while the waiting clock is stopped), invalid_auto_arrive_distance (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the driver's stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back). v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.208 reasons: invalid_map_cars (400 invalid_request, PUT /admin/maps/cars-on-roads, contract.json#mapCars.admin), country_rules_not_published (409 conflict, the same PUT when the country has no published country_rules), too_many_requests (429 rate_limited on GET /rider/nearby-vehicles over CountryRules.mapCars.perSessionPerMinute / perAddressPerMinute, contract.json#mapCars.limits). v0.18.209 reasons: invalid_credit_cap (400 invalid_request, CountryRules.moveraCredit.weeklyCapPerDriver, contract.json#moveraCredit.weeklyCap), invalid_period (400 invalid_request, GET /admin/finance/credit-pairs over 26 weeks or from after to, contract.json#moveraCredit.pairs).",
     "upgradeRequired": "v0.18.154 (P16c minimum app version; owner 2026-11-21 20:30 \"Yes, build it now (Recommended)\", Rules plan/NUMBERS.md P16c; Rule 0; X-Api-Version stays 0.5; additive; no migration; follows v0.18.153): upgrade_required is HTTP 426, never retryable; reason app_update_required (contract.json#appUpdate.server)."
   },
   "headers": {
@@ -4820,7 +4874,7 @@
     "list": "GET /admin/config/{doc}/history?zoneId&cursor&limit (settings.read): newest first, ConfigHistoryEntry { version, publishedAt, publishedBy, note?, action: publish | restore, restoredFrom?, document } v0.18.118 (Rules audits/impact/country-undo.md; server branch claude/rules-email-key-browserstack-f5y0p3-cfgundo fad59d5 src/config/scope.ts scopeKey, src/pricing/routes.ts HistoryQuery / RestoreBody, src/config/service.ts configHistory): History names exactly one of zoneId or country (ISO alpha-2: the country's standard), as GET, PUT and publish (configDocs.scope: both or neither → 400 invalid_request, reason scope_required; a country the admin has no zone in → 403 zone_out_of_scope; a country with no zone → 404 country_not_found). An entry of a country's standard carries country instead of zoneId.",
     "restore": "POST /admin/config/{doc}/restore { zoneId, version, expectedVersion, note? } (the publish permission): publishes that version's document again as the next version (action restore, restoredFrom), with every effect of a publish (§6.2 app documents for pricing). Undo last publish = restore the version before the live one. A version not in the history: 404; the live version: 409 invalid_transition (already_live). v0.18.118 (Rules audits/impact/country-undo.md; server branch claude/rules-email-key-browserstack-f5y0p3-cfgundo fad59d5 src/config/scope.ts scopeKey, src/pricing/routes.ts HistoryQuery / RestoreBody, src/config/service.ts configHistory): { zoneId | country, version, expectedVersion, note? }: exactly one of zoneId or country (configDocs.scope, the same reasons as History), so a country's standard is restored (Undo last publish) like a zone's own document.",
     "audit": "one audit row per pricing publish or restore: action config.publish, details { doc, zoneId, version, restoredFrom?, appDocuments: [{ doc, version }] } (the app documents the publish rewrote)",
-    "restoreKeeps": "v0.18.123 (SF-F1-3 safe config saves; owner 2026-11-17 Q-SCS-1 \"Keep values, save rest (Rec.)\", 2026-11-16 Q-SCS-2 \"No, keep current (Rec.)\", Rules audits/impact/safe-config-saves.md §3, decisions/session-2026-11-06.md): a Restore or Undo last publish of country_rules does not bring back the old payoutMode, payoutSchedule, maxRiderDebt or driverOwesLimit (MONEY), nor the old calls.adminCallRoles or calls.phoneProvider (owner 2026-11-17: Undo/Restore keeps the current call settings, the same rule as payout/debt): each takes the value the scope's live document has now, and one the live document lacks is left out of the restored document (calls.on and the other calls fields are restored as before). The four payout/debt keys are changed in Finance › Payouts settings only. Every other field, and every other document, is restored as before. The restored document is saved through the same draft path, so configDocs.keptKeys applies to it too. v0.18.139 (driverPayRequest.setting): CountryRules.driverPayRequest is kept the same way (the switch, the day, the payment link and the minimum amount stay as they are live now). v0.18.136 (stripeFees): CountryRules.riderFeeStripe (the switch for paying a rider fee with Stripe in the app) is kept the same way. v0.18.157 (smsSignIn.otherCountries.setting): CountryRules.smsSignInOtherCountries (SMS sign-in for numbers from other countries, super admins only) is kept the same way, so a Restore by any admin never changes it; a save without an admin role (Restore, the seed) may not change it either."
+    "restoreKeeps": "v0.18.123 (SF-F1-3 safe config saves; owner 2026-11-17 Q-SCS-1 \"Keep values, save rest (Rec.)\", 2026-11-16 Q-SCS-2 \"No, keep current (Rec.)\", Rules audits/impact/safe-config-saves.md §3, decisions/session-2026-11-06.md): a Restore or Undo last publish of country_rules does not bring back the old payoutMode, payoutSchedule, maxRiderDebt or driverOwesLimit (MONEY), nor the old calls.adminCallRoles or calls.phoneProvider (owner 2026-11-17: Undo/Restore keeps the current call settings, the same rule as payout/debt): each takes the value the scope's live document has now, and one the live document lacks is left out of the restored document (calls.on and the other calls fields are restored as before). The four payout/debt keys are changed in Finance › Payouts settings only. Every other field, and every other document, is restored as before. The restored document is saved through the same draft path, so configDocs.keptKeys applies to it too. v0.18.139 (driverPayRequest.setting): CountryRules.driverPayRequest is kept the same way (the switch, the day, the payment link and the minimum amount stay as they are live now). v0.18.136 (stripeFees): CountryRules.riderFeeStripe (the switch for paying a rider fee with Stripe in the app) is kept the same way. v0.18.157 (smsSignIn.otherCountries.setting): CountryRules.smsSignInOtherCountries (SMS sign-in for numbers from other countries, super admins only) is kept the same way, so a Restore by any admin never changes it; a save without an admin role (Restore, the seed) may not change it either. v0.18.208 (mapCars.restore): CountryRules.mapCars (cars on roads: the kill switch, the engines, the Google caps and the read limits) is kept the same way: a Restore or Undo last publish of country_rules keeps the mapCars that is live now."
   },
   "categoryCatalog": {
     "note": "v0.7.1 (owner 2026-10-27): one catalog of car types for every country and zone (admin Pricing › Manage categories); each zone switches a category on or off in its pricing document.",
@@ -6488,7 +6542,8 @@
       "note": "G3-D4 (owner 2026-10-30, 'Slightly moved'). GET /rider/nearby-vehicles never gives a driver's exact position: each car is moved by an offset of minMeters..maxMeters in a direction, both taken from an HMAC of the driver id and the time slot of stableMinutes (server clock), so a car does not jump between answers inside a slot; the offset changes at the next slot. The answer still carries no identity (opaque key, contract.json#riderNearby). The exact position is shown only to the rider of a trip a driver accepted, through the existing trip views (TripProjection driver location).",
       "minMeters": 100,
       "maxMeters": 200,
-      "stableMinutes": 10
+      "stableMinutes": 10,
+      "road": "v0.18.208 (contract.json#mapCars): the car is moved along the road; the straight-line distance from the real position is still minMeters..maxMeters. A car that stands still keeps one shown point until it drives off."
     },
     "zoneSupply": {
       "note": "G3-D5 (owner 2026-10-30, 'Fix it'). LiveDriverList.zoneSupply on GET /admin/live/drivers: one row per zone of the answer, the Dashboard's supply/demand rows AND its shortage alert use these same numbers. Every driver online or on_trip counts in his zone (LiveDriver.zoneId: the zone of his latest position, else his first own zone), stale position included. online = those drivers; free = online drivers with onlineStatus online and no active trip; busy = online − free; waiting = trips of the zone in status requested, searching or offered with no driver yet (live rides only, not reservations before their search starts). level: ok when waiting = 0; tight when 0 < waiting <= free; short when waiting > free. shortage = level short. The panel shows the shortage alert only when at least one row has shortage true and names those rows.",
@@ -13808,6 +13863,214 @@
     "rider": "Rider app: a Guest pill on Plan your ride while features.guestBooking is true; the name field validates with nameRules before sending; trip cards, history and receipt show it.",
     "server": "Server: validate and normalise (nameRules), store on the trip, return it in every read listed, keep it through every change, clear it with the account."
   },
+  "mapCars": {
+    "since": "0.18.208",
+    "note": "v0.18.208 (map cars on roads; owner decisions 2026-12-10 \"Fable do this job\", \"make max security\", \"use OpenStreetMap and if it fails use Google, make both systems\"; source: movera-server docs/contract-notes/map-cars-roads.md (server PR #385); Rule 0; X-Api-Version stays `0.5`; additive, optional; no migration; openapi part 2200; follows v0.18.205 (0.18.206 and 0.18.207 are open drafts)): every free car on the rider's map (GET /rider/nearby-vehicles) is drawn on a road, on the same street as the real car or the one it leads to, 100-200 m straight-line from the real position, never closer. The assigned driver (waiting for pickup, and the trip) is not blurred: the trip views already send the exact position; the server side is unchanged and the app projects each position onto legRoute (app.assigned).",
+    "path": "GET /rider/nearby-vehicles",
+    "item": "NearbyVehicle { key, lat, lng, heading?, trail? }: exactly these keys, nothing else.",
+    "fields": {
+      "key": "As today: opaque, 12 characters, changes at Stockholm midnight.",
+      "latLng": "The shown point, 5 decimals (riderNearby.road.roundDecimals), on a road or (no road file for the place) the plain blur. With the country's switch off (CountryRules.mapCars.enabled false): 4 decimals as before.",
+      "heading": "Whole degrees 0-359: the bearing of the road at the shown point. Every car on a road has it (owner 2026-12-10: no car across the street). A moving car is turned the way it drives; a standing car, or one whose driving direction is not known, takes one of the road's two directions by a seeded coin that does not depend on where the real car is. Never the phone's GPS heading. Left out only when the point is not on a road (no road file for the place, or a Google-placed point).",
+      "trail": "Encoded polyline (precision 5), 2-12 points (riderNearby.road.trailMaxPoints), at most trailMeters long: the road just behind the shown point, ending at lat/lng. Junction and curve points are kept (road shape within about 2 m), so the app can round corners and roundabouts. It is worked out from the shown point, the heading and the road file only (never from the driver's track), so it tells nothing the map does not. Only for a car that drives."
+    },
+    "trail": {
+      "encoding": "polyline",
+      "precision": 5,
+      "minPoints": 2,
+      "maxPoints": 12,
+      "endsAtShownPoint": true
+    },
+    "road": "NearbyVehicleList.road { hopFadeMeters, attribution } (from riderNearby.road) is present when the answer's point is covered by a road file (old apps ignore it).",
+    "noRoadFile": "Until a zone has its road file, its cars are shown with the plain blur and without heading (the phone's heading is no longer sent). The app keeps the car's last rotation, or none.",
+    "limits": "More than CountryRules.mapCars.perSessionPerMinute calls in a minute from one session, or perAddressPerMinute from one client address: 429 rate_limited, reason too_many_requests, with Retry-After. 0 = no limit. The limits are per server copy.",
+    "sweep": "More distinct map cells (about 500 m square) than the sweep budget (CountryRules.mapCars.cellsPerMinute / cellsPerHour; newAccountCellsPerMinute / newAccountCellsPerHour for an account younger than newAccountHours with no completed trip): 200 with items [] (not an error, so it cannot be probed). Going over the hourly budget also flags the account for the admin (sweepFlags); a minute's burst (a rider on a bus or in a car) does not.",
+    "sweepCellMeters": 500,
+    "outsideZone": "Point outside every open zone: 200 with items []; no car is read.",
+    "emptyList": "An empty items list is normal and is never an error: no free car near, the sweep budget used up, or a point outside every open zone all answer 200 with items [] and the same shape. The app draws no car and asks again after refreshSeconds.",
+    "badPoint": "lat / lng missing, not a number, out of range: 400 as today.",
+    "headers": "Cache-Control: private, no-store on every answer of GET /rider/nearby-vehicles.",
+    "settings": "CountryRules.mapCars, stored in the country's standard country_rules document (key mapCars). Every field is optional; a missing or out-of-range stored value reads as the default (configDefaults.mapCars, ranges settingRanges). These are the owner's defaults of 2026-12-10; the owner may tune them.",
+    "settingRanges": {
+      "enabled": {
+        "type": "boolean",
+        "default": true
+      },
+      "engines": {
+        "type": "list",
+        "of": [
+          "osm",
+          "google"
+        ],
+        "unique": true,
+        "default": [
+          "osm"
+        ]
+      },
+      "googleDailyCap": {
+        "min": 0,
+        "max": 10000,
+        "default": 0
+      },
+      "googleMonthlyCap": {
+        "min": 0,
+        "max": 100000,
+        "default": 0
+      },
+      "junctionMode": {
+        "enum": [
+          "straightest",
+          "seeded"
+        ],
+        "default": "straightest"
+      },
+      "snapMaxMeters": {
+        "min": 20,
+        "max": 80,
+        "default": 40
+      },
+      "trailMeters": {
+        "min": 0,
+        "max": 300,
+        "default": 120
+      },
+      "whenNoRoad": {
+        "enum": [
+          "hide",
+          "blur"
+        ],
+        "default": "hide"
+      },
+      "standRadiusMeters": {
+        "min": 10,
+        "max": 30,
+        "default": 25
+      },
+      "standAfterSeconds": {
+        "min": 30,
+        "max": 600,
+        "default": 90
+      },
+      "sparseMinCars": {
+        "min": 0,
+        "max": 20,
+        "default": 3
+      },
+      "sparseWalkMinMeters": {
+        "min": 100,
+        "max": 1000,
+        "default": 200
+      },
+      "sparseWalkMaxMeters": {
+        "min": 100,
+        "max": 1000,
+        "default": 400
+      },
+      "hideStandingAfterMinutes": {
+        "min": 0,
+        "max": 1440,
+        "default": 30
+      },
+      "delayMaxSeconds": {
+        "min": 0,
+        "max": 60,
+        "default": 20
+      },
+      "midnightGapMinMinutes": {
+        "min": 0,
+        "max": 120,
+        "default": 5
+      },
+      "midnightGapMaxMinutes": {
+        "min": 0,
+        "max": 120,
+        "default": 20
+      },
+      "perSessionPerMinute": {
+        "min": 0,
+        "max": 600,
+        "default": 30
+      },
+      "perAddressPerMinute": {
+        "min": 0,
+        "max": 6000,
+        "default": 600
+      },
+      "cellsPerMinute": {
+        "min": 0,
+        "max": 600,
+        "default": 6
+      },
+      "cellsPerHour": {
+        "min": 0,
+        "max": 6000,
+        "default": 40
+      },
+      "newAccountCellsPerMinute": {
+        "min": 0,
+        "max": 600,
+        "default": 3
+      },
+      "newAccountCellsPerHour": {
+        "min": 0,
+        "max": 6000,
+        "default": 15
+      },
+      "newAccountHours": {
+        "min": 0,
+        "max": 720,
+        "default": 24
+      }
+    },
+    "settingMeaning": {
+      "enabled": "Kill switch. false: the cars are shown exactly as before this change (plain blur re-drawn every 10 minutes, GPS heading, 4 decimals); the read limits, the sweep budget, the zone check and no-store stay.",
+      "engines": "Order of the road engines, osm and google, no repeats. [\"osm\"] = never Google (the default: Google is built but OFF, owner 2026-12-10 \"make sure it cost nothing\"). [\"osm\",\"google\"] turns the fallback on. [] = no road engine (plain blur with the privacy rules).",
+      "googleDailyCap": "Google Roads requests per day (America/Los_Angeles day), for this country. 0 = never call (the default). At the cap nothing is paid: the car is shown by whenNoRoad.",
+      "googleMonthlyCap": "The same per calendar month. 0 = never call.",
+      "junctionMode": "At a junction the walk takes the straightest road (owner's choice), or a seeded branch (stronger privacy, more hops).",
+      "snapMaxMeters": "A car further than this from every road is not \"on\" one.",
+      "trailMeters": "Length of trail. 0 = no trail.",
+      "whenNoRoad": "A car in a covered area that no engine can put on a road: left out (hide, always on a road), or shown with the plain blur (blur).",
+      "standRadiusMeters": "A car that stays within this of where it stopped is standing ...",
+      "standAfterSeconds": "... after this long.",
+      "sparseMinCars": "Small-count rule: fewer free cars than this within riderNearby.radiusMeters of a car = a sparse area. 0 = rule off.",
+      "sparseWalkMeters": "sparseWalkMinMeters / sparseWalkMaxMeters: in a sparse area the car is moved this far instead of 100-200 m; max > min.",
+      "hideStandingAfterMinutes": "In a sparse area a car standing longer than this is not shown. 0 = never hide.",
+      "delayMaxSeconds": "A car appears / disappears a seeded 0..N s late, so the answer does not tell when a driver went online, offline or took a trip.",
+      "midnightGap": "midnightGapMinMinutes / midnightGapMaxMinutes: after the key changes at Stockholm midnight a standing car is left out for a seeded time in this range; max >= min.",
+      "perSessionPerMinute": "Calls per session per minute (the app needs 12 on Choose a ride plus the Home poll). 0 = no limit.",
+      "perAddressPerMinute": "Calls per client address per minute (many riders share one mobile-operator address). 0 = no limit.",
+      "cells": "cellsPerMinute / cellsPerHour: distinct map cells (about 500 m square) one account may ask about. 0 = no limit.",
+      "newAccountCells": "newAccountCellsPerMinute / newAccountCellsPerHour: the same for an account younger than newAccountHours with no completed trip."
+    },
+    "crossField": [
+      "sparseWalkMaxMeters > sparseWalkMinMeters",
+      "midnightGapMaxMinutes >= midnightGapMinMinutes",
+      "engines has no repeats"
+    ],
+    "validation": "PUT /admin/config/country_rules and its publish refuse a mapCars that is not valid (a field of the wrong type or out of settingRanges, an unknown engine or a repeat, an unknown key, a crossField rule broken) with 400 invalid_document.",
+    "kept": "mapCars is a kept key of country_rules (configDocs.keptKeys.country_rules): a whole-document save from another screen that leaves it out keeps the stored value, so the kill switch and the limits are never reset by accident.",
+    "admin": {
+      "get": "GET /admin/maps/cars-on-roads?country=XX (settings.read) answers MapCarsStatus { country, settings, defaults, ranges, roads: { on, attribution, files: [{ file, zones, sourceDate, nodes, segments, bytes }], problems: [] }, google: { keySet, on, dailyCap, monthlyCap, day, requestsToday, requestsThisMonth, errorsToday, estimatedUsdThisMonth }, placedLastHour: { osm, osmNearby, google, blur, hidden }, sweepFlags: [{ riderId, at, cellsMinute, cellsHour, newAccount }] }. Counts and account ids only; never a position. The counters are the answering server copy's own (memory).",
+      "put": "PUT /admin/maps/cars-on-roads?country=XX (settings.publish, country in the admin's scope) with the fields of settingRanges writes mapCars into the country's live country_rules (a new version with history); 400 invalid_request reason invalid_map_cars; 409 conflict reason country_rules_not_published when the country has no published rules yet. The body replaces the stored mapCars (a field left out goes back to its default). Answer: MapCarsStatus.",
+      "ui": "Admin › Settings › Maps (a separate UI job): \"Cars on roads\" on/off, engine order, Google daily cap, junction mode, the distances and limits above; read-only: road data date, zones covered, cars placed per engine in the last hour, Google calls today, flagged accounts."
+    },
+    "app": {
+      "nearby": "Nearby cars, by key: a drawn position within 30 m of trail moves along the trail to its end over refreshSeconds, turning to each piece's bearing. Otherwise a hop up to road.hopFadeMeters glides in a straight line; a longer hop fades out and in. A car missing from the answer fades out. Never extrapolate. No heading (not on a road): keep the last drawn rotation.",
+      "attribution": "Show road.attribution on the legal / about screen (ODbL).",
+      "assigned": "Assigned car (no server change, no blur): decode TripProjection.legRoute / TripEta.legRoute (already sent) and project each location event onto it. Within 50 m of the route (OFF_ROUTE_METERS): animate along the route between events, heading from the route piece; ignore a backward step under 15 m. Off the route: the raw position and GPS heading until the new legRoute arrives.",
+      "noRoadService": "The app never calls Google Roads or any road service; it has no key."
+    },
+    "engines": {
+      "osm": "OpenStreetMap (main): Geofabrik extracts, cut to each zone's box plus 3 km, built offline into one binary file per area; the server loads the files named in its manifest after checking their sha256; a missing or wrong file leaves that area on the plain blur.",
+      "google": "Google Roads nearestRoads (fallback): only when OpenStreetMap has no road within snapMaxMeters of a standing car, only with the already-blurred point (never a real position), never awaited inside the request (the result serves the next read), up to 100 points per request, kept in memory for 10 minutes, checked before use, capped per country per day and per month. Off by default (engines without google, both caps 0). Its own server key GOOGLE_ROADS_API_KEY, never logged."
+    },
+    "privacy": "Side of the street fixed per driver (HMAC axis); distance per driver and 10-minute slot inside 100-200 m for a moving car; one shown point per driver and parking place (an 11 m grid) for a standing car; last check on every car: the shown point is 100-200 m (or the sparse band) from the real position, else the car is left out. With several server copies each keeps its own memory and counters; the limits are per copy.",
+    "storage": "No snapped point, anchor or Google answer is written to the database or a log: memory only, gone at restart. driver_locations keeps only the latest fix, as today. No new table, no migration. Metrics are counts.",
+    "cost": "OpenStreetMap engine: no request price, no new server or service. Google fallback: off by default with caps 0, so 0 requests; turned on, bounded by the daily and monthly caps. No other paid API.",
+    "fixture": "fixtures/map_cars.json: answers that must pass / fail NearbyVehicleList, mapCars settings that must pass / fail the PUT, the reads of out-of-range stored values, the 429 and the empty-list answers.",
+    "restore": "A Restore or Undo last publish of country_rules keeps the mapCars that is live now (pricingHistory.restoreKeeps), the same as the other kept settings."
+  },
   "moveraCredit": {
     "since": "0.18.209",
     "note": "v0.18.209 (Lane B job 1, pay-in-car Movera credit ledger; owner 2026-12-08 \"Movera pays (Recommended)\" (Rules decisions/session-2026-12-08-answers.md:219), Fable plan round 2 condition 4 and round 3 fixes (Rules plan/LANE-B-JOB1-STEPS-S2.md); Rule 0; X-Api-Version stays `0.5`; additive, optional; server migration 0162; openapi part 2230; ships OFF in every country). This job builds only the money base: there is no discount source yet (promotions, badge discounts and vouchers come in later jobs); it is tested with an injected discount line.",
@@ -13839,9 +14102,9 @@
     "payoutLine": "payouts.lines gains movera_credit: Σ movera_credit entries of the payout (signed; a reversal is negative). The payout amount = … + movera_credit. A week with only credits gives a positive payout.",
     "texts": {
       "line": {
-        "sv": "Kredit från Movera (rabatt)",
-        "en": "Credit from Movera (discount)",
-        "fr": "Crédit de Movera (remise)"
+        "sv": "Movera-kampanj",
+        "en": "Movera promotion",
+        "fr": "Promotion Movera"
       },
       "promotionCost": {
         "sv": "Kampanjkostnad (Movera betalar)",
@@ -13849,14 +14112,76 @@
         "fr": "Coût des promotions (Movera paie)"
       },
       "driverCollect": {
-        "sv": "Ta betalt {cash}. Movera krediterar dig {credit}.",
-        "en": "Collect {cash}. Movera credits you {credit}.",
-        "fr": "Encaissez {cash}. Movera vous crédite {credit}."
+        "sv": "Ta betalt {cash}. Movera betalar {credit} av priset åt resenären.",
+        "en": "Collect {cash}. Movera pays {credit} of the fare for the rider.",
+        "fr": "Encaissez {cash}. Movera paie {credit} du prix pour le passager."
+      },
+      "ledgerLine": {
+        "sv": "Kampanj betald av Movera för resenärens räkning, del av priset för resa {trip}",
+        "en": "Promotion paid by Movera on behalf of the rider, part of the fare for trip {trip}",
+        "fr": "Promotion payée par Movera pour le compte du passager, partie du prix de la course {trip}"
+      },
+      "receiptFare": {
+        "sv": "Pris inkl. moms",
+        "en": "Fare incl. VAT",
+        "fr": "Prix TTC"
+      },
+      "receiptPaidToDriver": {
+        "sv": "Betalt till föraren",
+        "en": "Paid to driver",
+        "fr": "Payé au chauffeur"
       }
     },
     "earnings": "GET /driver/earnings: EarningsPeriod.moveraCredit (optional Money) = Σ movera_credit entries of the period; net includes it.",
     "dac7": "driverIncomeYear.money.netEarnings adds the kind movera_credit (driver income credited by Movera); DriverIncomeTotals.moveraCredit (optional) = Σ movera_credit entries.",
     "kpi": "KpiDay.moveraEarnings − Σ movera_credit entries of the day's trips (Movera pays the discount); KpiDay.promotionCost (optional Money) = Σ movera_credit entries of the day's trips (\"Promotion cost (Movera pays)\").",
-    "views": "CompletePreview.moveraCredit and TripProjection.moveraCredit (driver, rider and admin views of a trip with a credit; absent = none) are the same number to the minor unit as the movera_credit entry and the Receipt discount line; with a reversal TripProjection.moveraCreditReversed is true."
+    "views": "CompletePreview.moveraCredit and TripProjection.moveraCredit (driver, rider and admin views of a trip with a credit; absent = none) are the same number to the minor unit as the movera_credit entry and the Receipt discount line; with a reversal TripProjection.moveraCreditReversed is true.",
+    "order": "v0.18.209 owner decision D4 (wallet first): when the discount and the wallet part together are more than the fare, the WALLET is used FIRST. Order at the paid end of a pay-in-car trip: 1. the wallet part = min(wallet balance, total); 2. the Movera credit = min(stored credit, total − wallet part); 3. cashDue = total − wallet part − credit (never below 0). The part of the discount that no longer fits is not credited and is not kept for later. Every later discount source (promotions, badge discounts, vouchers; v0.18.214) uses this same order.",
+    "weeklyCap": {
+      "setting": "CountryRules.moveraCredit.weeklyCapPerDriver (Money in the country currency, country standard only; null = no cap; 0 = no Movera credit at all): the most Movera credits one driver in one week.",
+      "week": "The payout week (payouts.weekStartsOn monday): Monday 00:00 to the next Monday 00:00 in the local time of the driver's first zone (his country's time zone without a zone).",
+      "counts": "Used this week = Σ the credits fixed on his trips that started this week (completed or still running; a cancelled trip frees its amount; a reversal does not free it).",
+      "apply": "When a trip starts, its credit is fixed as min(the discount, weeklyCapPerDriver − used this week), never below 0, then the D4 order applies at the paid end. Over the cap the rest of the Movera discount is not given on that trip: the discount line paidBy movera is lowered to the credit, so the rider pays the difference in the car; the driver app shows it in CompletePreview (cashDue, moveraCredit) and the rider's trip view shows the price before the trip is completed. The driver never pays it (owner-confirmed 2026-12-11).",
+      "defaults": {
+        "SE": {
+          "amountMinor": 100000,
+          "currency": "SEK"
+        },
+        "FR": {
+          "amountMinor": 10000,
+          "currency": "EUR"
+        },
+        "TN": {
+          "amountMinor": 100000,
+          "currency": "TND"
+        }
+      },
+      "ranges": {
+        "SE": {
+          "minMinor": 0,
+          "maxMinor": 1000000
+        },
+        "FR": {
+          "minMinor": 0,
+          "maxMinor": 100000
+        },
+        "TN": {
+          "minMinor": 0,
+          "maxMinor": 1000000
+        }
+      },
+      "defaultsNote": "Owner-confirmed 2026-12-11: 1 000 kr, 100 €, 100 DT per driver per week, range 0 to 10x the default. Out of range: PUT /admin/config/country_rules answers 400 invalid_document; a stored value out of range reads as the default.",
+      "error": "400 invalid_request reason invalid_credit_cap: a weeklyCapPerDriver in another currency than the country's, or out of ranges."
+    },
+    "pairs": {
+      "setting": "CountryRules.moveraCredit.pairTripsPerWeek (integer, default 5, range 2-50): a rider and a driver who finish this many trips together or more in one payout week are a pair that rides together too often.",
+      "default": 5,
+      "min": 2,
+      "max": 50,
+      "report": "GET /admin/finance/credit-pairs?country=XX[&from&to][&minTrips] (finance.read, country in the admin's scope) answers CreditPairPage { country, from, to, threshold, items: [{ riderId, driverId, trips, creditTrips, credit, weeksOver, firstAt, lastAt }], nextCursor }: every rider-driver pair with at least threshold (minTrips, default pairTripsPerWeek) completed trips together in one payout week of the period, most trips first. Default period: the last 4 payout weeks; at most 26 weeks (400 invalid_request reason invalid_period). Account ids, counts and Money only: no name, phone or position. Counts all completed trips of the pair, with or without a credit (creditTrips and credit say how much Movera paid). The report only shows; it does not block a trip or a credit (the weekly cap does).",
+      "csv": "No CSV in this version."
+    },
+    "later": "v0.18.214 (later, not built here): owner D3/D7 — vouchers come after launch and are a fixed wallet credit only (an amount put on the rider wallet; never a percentage, never a fare line, never a Movera credit to the driver). They then pay as the wallet part, first in the D4 order.",
+    "labels": "v0.18.209 tax labels (promotions batch 1, research 2026-12-11): the driver's VAT base is the FULL fare; the commission is on the full fare. Movera's part is always labelled as texts.ledgerLine (\"Promotion paid by Movera on behalf of the rider, part of the fare for trip X\"; short form texts.line \"Movera promotion\"), never as a bonus, a gift or driver pay: no screen, export or entry text uses the word bonus for it. The receipt is in the driver's name and shows three rows: texts.receiptFare = the full fare incl. VAT, texts.line = −moveraCredit, texts.receiptPaidToDriver = cashDue (+ the wallet part on its own row as today) (example: Fare 200 incl. VAT · Movera promotion −50 · Paid to driver 150). The VAT on the receipt is computed on the full fare. The earlier wording \"Credit from Movera (discount)\" / \"Movera credits you\" is replaced by these texts everywhere."
   }
 }

@@ -1,5 +1,5 @@
 {
-  "note": "v0.18.209 (contract.json#moveraCredit): reference cases for the pay-in-car Movera credit. Amounts in minor units of SEK. total = the full fare (a discount line paidBy movera is a memo line outside the total). expect = { cashDue, moveraCredit, driverEarnings }. scripts/verify_v0_18_209.py and the server test test/money/movera_credit.test.ts read this file.",
+  "note": "v0.18.209 (contract.json#moveraCredit): reference cases for the pay-in-car Movera credit. Amounts in minor units of SEK. total = the full fare (a discount line paidBy movera is a memo line outside the total). expect = { cashDue, moveraCredit, driverEarnings }. scripts/verify_v0_18_209.py and the server test test/money/movera_credit.test.ts read this file. Owner D4 (wallet first): walletFirst cases; owner D6: weeklyCap cases (weekUsed = credits already fixed this payout week; expect.discountPaidByMovera = the lowered discount line) and pairs (completed trips per payout week; expect = the pairs the report lists at the threshold).",
   "trips": [
     {
       "name": "switch_off_full_fare",
@@ -80,5 +80,32 @@
       "expect": { "cashDue": 13500, "moveraCredit": 0, "driverEarnings": 10800 }
     }
   ],
-  "rounding": { "discountMajor": "33.335", "creditMinor": 3334 }
+  "rounding": { "discountMajor": "33.335", "creditMinor": 3334 },
+  "walletFirst": [
+    { "name": "discount_plus_wallet_over_fare", "total": 10000, "wallet": 9000, "credit": 2000, "expect": { "walletPart": 9000, "moveraCredit": 1000, "cashDue": 0 } },
+    { "name": "wallet_covers_all", "total": 10000, "wallet": 12000, "credit": 2000, "expect": { "walletPart": 10000, "moveraCredit": 0, "cashDue": 0 } },
+    { "name": "both_fit", "total": 10000, "wallet": 3000, "credit": 2000, "expect": { "walletPart": 3000, "moveraCredit": 2000, "cashDue": 5000 } },
+    { "name": "no_wallet", "total": 10000, "wallet": 0, "credit": 2000, "expect": { "walletPart": 0, "moveraCredit": 2000, "cashDue": 8000 } }
+  ],
+  "weeklyCap": [
+    { "name": "under_cap", "cap": 100000, "weekUsed": 20000, "discount": 1500, "expect": { "moveraCredit": 1500, "discountPaidByMovera": 1500 } },
+    { "name": "reaches_cap_partly", "cap": 100000, "weekUsed": 99000, "discount": 1500, "expect": { "moveraCredit": 1000, "discountPaidByMovera": 1000 } },
+    { "name": "cap_used_up", "cap": 100000, "weekUsed": 100000, "discount": 1500, "expect": { "moveraCredit": 0, "discountPaidByMovera": 0 } },
+    { "name": "cap_zero_no_credit", "cap": 0, "weekUsed": 0, "discount": 1500, "expect": { "moveraCredit": 0, "discountPaidByMovera": 0 } },
+    { "name": "no_cap", "cap": null, "weekUsed": 5000000, "discount": 1500, "expect": { "moveraCredit": 1500, "discountPaidByMovera": 1500 } }
+  ],
+  "pairs": {
+    "threshold": 5,
+    "trips": [
+      { "riderId": "rid_a", "driverId": "drv_1", "week": "2026-12-07", "count": 5, "credits": 3 },
+      { "riderId": "rid_a", "driverId": "drv_1", "week": "2026-11-30", "count": 6, "credits": 0 },
+      { "riderId": "rid_b", "driverId": "drv_1", "week": "2026-12-07", "count": 4, "credits": 4 },
+      { "riderId": "rid_b", "driverId": "drv_1", "week": "2026-11-30", "count": 4, "credits": 4 },
+      { "riderId": "rid_c", "driverId": "drv_2", "week": "2026-12-07", "count": 7, "credits": 7 }
+    ],
+    "expect": [
+      { "riderId": "rid_a", "driverId": "drv_1", "trips": 11, "creditTrips": 3, "weeksOver": 2 },
+      { "riderId": "rid_c", "driverId": "drv_2", "trips": 7, "creditTrips": 7, "weeksOver": 1 }
+    ]
+  }
 }

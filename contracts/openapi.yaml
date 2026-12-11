@@ -1548,7 +1548,18 @@ paths:
         /rider/nearby-vehicles: each server copy keeps the answer''s cars per grid cell (0.005 degrees) for at most NEARBY_CACHE_MS
         (server env, default 2500, 0 = off). Only the already blurred, rounded positions, keys and headings are kept (never
         a driver id or a true position); each rider still gets only the cars within radiusMeters of his own point, nearest
-        first, at most maxVehicles. A car may show up to that long late.'
+        first, at most maxVehicles. A car may show up to that long late. v0.18.208 (contract.json#mapCars): More than CountryRules.mapCars.perSessionPerMinute
+        calls in a minute from one session, or perAddressPerMinute from one client address: 429 rate_limited, reason too_many_requests,
+        with Retry-After. 0 = no limit. The limits are per server copy. More distinct map cells (about 500 m square) than
+        the sweep budget (CountryRules.mapCars.cellsPerMinute / cellsPerHour; newAccountCellsPerMinute / newAccountCellsPerHour
+        for an account younger than newAccountHours with no completed trip): 200 with items [] (not an error, so it cannot
+        be probed). Going over the hourly budget also flags the account for the admin (sweepFlags); a minute''s burst (a rider
+        on a bus or in a car) does not. Point outside every open zone: 200 with items []; no car is read. An empty items list
+        is normal and is never an error: no free car near, the sweep budget used up, or a point outside every open zone all
+        answer 200 with items [] and the same shape. The app draws no car and asks again after refreshSeconds. lat / lng missing,
+        not a number, out of range: 400 as today. Cache-Control: private, no-store on every answer of GET /rider/nearby-vehicles.
+        Until a zone has its road file, its cars are shown with the plain blur and without heading (the phone''s heading is
+        no longer sent). The app keeps the car''s last rotation, or none.'
       tags:
       - Rider · Booking
       x-actor:
@@ -1579,6 +1590,12 @@ paths:
               description: Echo of the request id (server-generated if absent).
               schema:
                 type: string
+            Cache-Control:
+              description: private, no-store
+              schema:
+                type: string
+                enum:
+                - private, no-store
           content:
             application/json:
               schema:
@@ -9741,7 +9758,7 @@ paths:
         "problem:<code>"] (not_a_list, too_many_steps, pct_or_amount, up_to_missing, pct_out_of_range, amount_out_of_range,
         above_not_last, last_not_above, up_to_out_of_range, up_to_not_increasing); nothing is saved. v0.18.123 (configDocs.keptKeys;
         country_rules: payoutMode, payoutSchedule, maxRiderDebt, driverOwesLimit, calls.adminCallRoles, calls.phoneProvider,
-        driverPayRequest, riderFeeStripe, smsSignInOtherCountries; dispatch: radar.reaskAfterSeconds, exclusive.reaskAfterSeconds):
+        driverPayRequest, riderFeeStripe, smsSignInOtherCountries, mapCars; dispatch: radar.reaskAfterSeconds, exclusive.reaskAfterSeconds):
         v0.18.123 (SF-F1-3 safe config saves; owner 2026-11-17 Q-SCS-1 "Keep values, save rest (Rec.)", 2026-11-16 Q-SCS-2
         "No, keep current (Rec.)", Rules audits/impact/safe-config-saves.md §3, decisions/session-2026-11-06.md): PUT /admin/config/{doc}
         replaces the draft, except the kept keys of the document listed here (dotted paths). A kept key that the stored document
@@ -12596,8 +12613,11 @@ paths:
         (the switch for paying a rider fee with Stripe in the app) is kept the same way. v0.18.157 (smsSignIn.otherCountries.setting):
         CountryRules.smsSignInOtherCountries (SMS sign-in for numbers from other countries, super admins only) is kept the
         same way, so a Restore by any admin never changes it; a save without an admin role (Restore, the seed) may not change
-        it either. v0.18.139 (driverPayRequest): Restore keeps driverPayRequest (pricingHistory.restoreKeeps). v0.18.136 (stripeFees):
-        Restore keeps riderFeeStripe (pricingHistory.restoreKeeps).'
+        it either. v0.18.208 (mapCars.restore): CountryRules.mapCars (cars on roads: the kill switch, the engines, the Google
+        caps and the read limits) is kept the same way: a Restore or Undo last publish of country_rules keeps the mapCars
+        that is live now. v0.18.139 (driverPayRequest): Restore keeps driverPayRequest (pricingHistory.restoreKeeps). v0.18.136
+        (stripeFees): Restore keeps riderFeeStripe (pricingHistory.restoreKeeps). v0.18.208 (contract.json#mapCars): Restore
+        keeps mapCars (pricingHistory.restoreKeeps).'
       tags:
       - Admin · Config
       x-actor:
@@ -24442,6 +24462,177 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /admin/maps/cars-on-roads:
+    get:
+      operationId: adminGetMapCarsOnRoads
+      summary: 'Cars on roads: the country''s settings, road files, Google use and sweep flags'
+      description: 'v0.18.208 (contract.json#mapCars): GET /admin/maps/cars-on-roads?country=XX (settings.read) answers MapCarsStatus
+        { country, settings, defaults, ranges, roads: { on, attribution, files: [{ file, zones, sourceDate, nodes, segments,
+        bytes }], problems: [] }, google: { keySet, on, dailyCap, monthlyCap, day, requestsToday, requestsThisMonth, errorsToday,
+        estimatedUsdThisMonth }, placedLastHour: { osm, osmNearby, google, blur, hidden }, sweepFlags: [{ riderId, at, cellsMinute,
+        cellsHour, newAccount }] }. Counts and account ids only; never a position. The counters are the answering server copy''s
+        own (memory).'
+      tags:
+      - Admin · Config
+      x-actor:
+      - admin
+      x-permission: settings.read
+      x-read-only: true
+      parameters:
+      - name: country
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/CountryCode'
+        description: The country whose CountryRules.mapCars is read or written (in the admin's scope).
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MapCarsStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: adminPutMapCarsOnRoads
+      summary: 'Cars on roads: replace the country''s mapCars settings'
+      description: 'v0.18.208 (contract.json#mapCars): PUT /admin/maps/cars-on-roads?country=XX (settings.publish, country
+        in the admin''s scope) with the fields of settingRanges writes mapCars into the country''s live country_rules (a new
+        version with history); 400 invalid_request reason invalid_map_cars; 409 conflict reason country_rules_not_published
+        when the country has no published rules yet. The body replaces the stored mapCars (a field left out goes back to its
+        default). Answer: MapCarsStatus. PUT /admin/config/country_rules and its publish refuse a mapCars that is not valid
+        (a field of the wrong type or out of settingRanges, an unknown engine or a repeat, an unknown key, a crossField rule
+        broken) with 400 invalid_document. mapCars is a kept key of country_rules (configDocs.keptKeys.country_rules): a whole-document
+        save from another screen that leaves it out keeps the stored value, so the kill switch and the limits are never reset
+        by accident.'
+      tags:
+      - Admin · Config
+      x-actor:
+      - admin
+      x-permission: settings.publish
+      parameters:
+      - name: country
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/CountryCode'
+        description: The country whose CountryRules.mapCars is read or written (in the admin's scope).
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MapCarsSettings'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MapCarsStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/finance/credit-pairs:
+    get:
+      operationId: adminGetCreditPairs
+      summary: Rider-driver pairs that ride together too often
+      description: 'v0.18.209 (contract.json#moveraCredit, owner D4 / D6): GET /admin/finance/credit-pairs?country=XX[&from&to][&minTrips]
+        (finance.read, country in the admin''s scope) answers CreditPairPage { country, from, to, threshold, items: [{ riderId,
+        driverId, trips, creditTrips, credit, weeksOver, firstAt, lastAt }], nextCursor }: every rider-driver pair with at
+        least threshold (minTrips, default pairTripsPerWeek) completed trips together in one payout week of the period, most
+        trips first. Default period: the last 4 payout weeks; at most 26 weeks (400 invalid_request reason invalid_period).
+        Account ids, counts and Money only: no name, phone or position. Counts all completed trips of the pair, with or without
+        a credit (creditTrips and credit say how much Movera paid). The report only shows; it does not block a trip or a credit
+        (the weekly cap does).'
+      tags:
+      - Admin · Finance
+      x-actor:
+      - admin
+      x-permission: finance.read
+      x-read-only: true
+      parameters:
+      - name: country
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/CountryCode'
+        description: The country (in the admin's scope).
+      - $ref: '#/components/parameters/From'
+      - $ref: '#/components/parameters/To'
+      - name: minTrips
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 2
+          maximum: 50
+          description: Threshold; default CountryRules.moveraCredit.pairTripsPerWeek.
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditPairPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -30946,11 +31137,17 @@ components:
               description: 'A plain sign-out keeps the phone''s Face ID (false: a sign-out revokes it, the v0.18.195 rule).'
               default: true
           additionalProperties: false
+        mapCars:
+          $ref: '#/components/schemas/MapCarsSettings'
         moveraCredit:
           type: object
           description: 'v0.18.209 (contract.json#moveraCredit): settings key money.moveraCredit.enabled. CountryRules.moveraCredit.enabled
             of the country standard (country_rules ?country=); a zone''s own value is ignored. Stays OFF in a country until
-            the owner''s accountant answers there (what goes in the taximeter, VAT on a Movera-paid discount; Rules plan/REMINDERS.md).'
+            the owner''s accountant answers there (what goes in the taximeter, VAT on a Movera-paid discount; Rules plan/REMINDERS.md).
+            v0.18.209 (contract.json#moveraCredit, owner D4 / D6): CountryRules.moveraCredit.weeklyCapPerDriver (Money in
+            the country currency, country standard only; null = no cap; 0 = no Movera credit at all): the most Movera credits
+            one driver in one week. CountryRules.moveraCredit.pairTripsPerWeek (integer, default 5, range 2-50): a rider and
+            a driver who finish this many trips together or more in one payout week are a pair that rides together too often.'
           required:
           - enabled
           properties:
@@ -30960,6 +31157,33 @@ components:
                 the car never depends on it. OFF: a trip never gets a credit entry, the rider pays and the driver collects
                 the full fare (today''s behaviour exactly), and a discount line paidBy movera is ignored for money.'
               default: false
+            weeklyCapPerDriver:
+              description: 'v0.18.209 (contract.json#moveraCredit, owner D4 / D6): CountryRules.moveraCredit.weeklyCapPerDriver
+                (Money in the country currency, country standard only; null = no cap; 0 = no Movera credit at all): the most
+                Movera credits one driver in one week. The payout week (payouts.weekStartsOn monday): Monday 00:00 to the
+                next Monday 00:00 in the local time of the driver''s first zone (his country''s time zone without a zone).
+                Used this week = Σ the credits fixed on his trips that started this week (completed or still running; a cancelled
+                trip frees its amount; a reversal does not free it). When a trip starts, its credit is fixed as min(the discount,
+                weeklyCapPerDriver − used this week), never below 0, then the D4 order applies at the paid end. Over the cap
+                the rest of the Movera discount is not given on that trip: the discount line paidBy movera is lowered to the
+                credit, so the rider pays the difference in the car; the driver app shows it in CompletePreview (cashDue,
+                moveraCredit) and the rider''s trip view shows the price before the trip is completed. The driver never pays
+                it (owner-confirmed 2026-12-11). Defaults SE 100000 SEK minor, FR 10000 EUR minor, TN 100000 TND minor; ranges
+                SE 0-1000000, FR 0-100000, TN 0-1000000 (minor units). Owner-confirmed 2026-12-11: 1 000 kr, 100 €, 100 DT
+                per driver per week, range 0 to 10x the default. Out of range: PUT /admin/config/country_rules answers 400
+                invalid_document; a stored value out of range reads as the default. 400 invalid_request reason invalid_credit_cap:
+                a weeklyCapPerDriver in another currency than the country''s, or out of ranges.'
+              oneOf:
+              - $ref: '#/components/schemas/Money'
+              - type: 'null'
+            pairTripsPerWeek:
+              type: integer
+              minimum: 2
+              maximum: 50
+              description: 'v0.18.209 (contract.json#moveraCredit, owner D4 / D6): CountryRules.moveraCredit.pairTripsPerWeek
+                (integer, default 5, range 2-50): a rider and a driver who finish this many trips together or more in one
+                payout week are a pair that rides together too often.'
+              default: 5
           additionalProperties: false
       x-server-only: true
     FeeRule:
@@ -35008,7 +35232,17 @@ components:
             currency) is fixed and stored on the trip when the trip starts (trips.movera_credit_minor), with the switch as
             it is then; a later promotion change or switch change does not move it. A route change makes a new fare version
             and a new amount, which is shown in the driver app (CompletePreview) before the trip can be completed. At the
-            paid end the credit is min(stored credit, fare − wallet part): the cash to collect is never below 0.'
+            paid end the credit is min(stored credit, fare − wallet part): the cash to collect is never below 0. v0.18.209
+            (contract.json#moveraCredit, owner D4 / D6): v0.18.209 owner decision D4 (wallet first): when the discount and
+            the wallet part together are more than the fare, the WALLET is used FIRST. Order at the paid end of a pay-in-car
+            trip: 1. the wallet part = min(wallet balance, total); 2. the Movera credit = min(stored credit, total − wallet
+            part); 3. cashDue = total − wallet part − credit (never below 0). The part of the discount that no longer fits
+            is not credited and is not kept for later. Every later discount source (promotions, badge discounts, vouchers;
+            v0.18.214) uses this same order. When a trip starts, its credit is fixed as min(the discount, weeklyCapPerDriver
+            − used this week), never below 0, then the D4 order applies at the paid end. Over the cap the rest of the Movera
+            discount is not given on that trip: the discount line paidBy movera is lowered to the credit, so the rider pays
+            the difference in the car; the driver app shows it in CompletePreview (cashDue, moveraCredit) and the rider''s
+            trip view shows the price before the trip is completed. The driver never pays it (owner-confirmed 2026-12-11).'
       additionalProperties: false
     RouteRequest:
       type: object
@@ -35606,7 +35840,8 @@ components:
           $ref: '#/components/schemas/Timestamp'
     NearbyVehicle:
       type: object
-      description: A free car near the rider (v0.5.2). Nothing that tells who drives it.
+      description: 'A free car near the rider (v0.5.2). Nothing that tells who drives it. v0.18.208 (contract.json#mapCars):
+        NearbyVehicle { key, lat, lng, heading?, trail? }: exactly these keys, nothing else.'
       required:
       - key
       - lat
@@ -35622,17 +35857,36 @@ components:
           type: number
           minimum: -90
           maximum: 90
-          description: Moved 100–200 m (v0.18.4, G3-D4), then rounded to 4 decimals.
+          description: 'Moved 100–200 m (v0.18.4, G3-D4), then rounded to 4 decimals. v0.18.208 (contract.json#mapCars): The
+            shown point, 5 decimals (riderNearby.road.roundDecimals), on a road or (no road file for the place) the plain
+            blur. With the country''s switch off (CountryRules.mapCars.enabled false): 4 decimals as before.'
         lng:
           type: number
           minimum: -180
           maximum: 180
-          description: Moved 100–200 m (v0.18.4, G3-D4), then rounded to 4 decimals.
+          description: 'Moved 100–200 m (v0.18.4, G3-D4), then rounded to 4 decimals. v0.18.208 (contract.json#mapCars): The
+            shown point, 5 decimals (riderNearby.road.roundDecimals), on a road or (no road file for the place) the plain
+            blur. With the country''s switch off (CountryRules.mapCars.enabled false): 4 decimals as before.'
         heading:
           type: number
           minimum: 0
           maximum: 360
-          description: Degrees clockwise from north, from the latest fix; absent when unknown.
+          description: 'Degrees clockwise from north, from the latest fix; absent when unknown. v0.18.208 (contract.json#mapCars):
+            Whole degrees 0-359: the bearing of the road at the shown point. Every car on a road has it (owner 2026-12-10:
+            no car across the street). A moving car is turned the way it drives; a standing car, or one whose driving direction
+            is not known, takes one of the road''s two directions by a seeded coin that does not depend on where the real
+            car is. Never the phone''s GPS heading. Left out only when the point is not on a road (no road file for the place,
+            or a Google-placed point).'
+        trail:
+          type: string
+          minLength: 1
+          pattern: ^[?-~]+$
+          description: 'v0.18.208 (contract.json#mapCars): Encoded polyline (precision 5), 2-12 points (riderNearby.road.trailMaxPoints),
+            at most trailMeters long: the road just behind the shown point, ending at lat/lng. Junction and curve points are
+            kept (road shape within about 2 m), so the app can round corners and roundabouts. It is worked out from the shown
+            point, the heading and the road file only (never from the driver''s track), so it tells nothing the map does not.
+            Only for a car that drives.'
+      additionalProperties: false
     NearbyVehicleList:
       type: object
       description: 'CONTRACT.md §13: v0.5.2 (CONTRACT.md §13): the free cars near the rider, drawn on the rider''s map while
@@ -35642,7 +35896,9 @@ components:
         in a direction, both taken from an HMAC of the driver id and the time slot of stableMinutes (server clock), so a car
         does not jump between answers inside a slot; the offset changes at the next slot. The answer still carries no identity
         (opaque key, contract.json#riderNearby). The exact position is shown only to the rider of a trip a driver accepted,
-        through the existing trip views (TripProjection driver location).'
+        through the existing trip views (TripProjection driver location). v0.18.208 (contract.json#mapCars): An empty items
+        list is normal and is never an error: no free car near, the sweep budget used up, or a point outside every open zone
+        all answer 200 with items [] and the same shape. The app draws no car and asks again after refreshSeconds.'
       required:
       - items
       - refreshSeconds
@@ -35661,6 +35917,26 @@ components:
           type: integer
           minimum: 1
           default: 3000
+        road:
+          type: object
+          description: 'v0.18.208 (contract.json#mapCars): NearbyVehicleList.road { hopFadeMeters, attribution } (from riderNearby.road)
+            is present when the answer''s point is covered by a road file (old apps ignore it).'
+          required:
+          - hopFadeMeters
+          - attribution
+          properties:
+            hopFadeMeters:
+              type: integer
+              minimum: 0
+              default: 250
+              description: A hop up to this glides in a straight line; a longer hop fades out and in (contract.json#mapCars.app.nearby).
+            attribution:
+              type: string
+              minLength: 1
+              examples:
+              - © OpenStreetMap contributors
+              description: Shown on the rider app's legal / about screen (ODbL).
+          additionalProperties: false
     AccountDeletion:
       type: object
       description: 'v0.5.1: POST /account/deletion (rider) answers 202 { status: requested }; the server erases the account
@@ -35900,8 +36176,13 @@ components:
             v0.18.93 reasons: driver_away_from_pickup (409, the driver''s no-show while the waiting clock is stopped), invalid_auto_arrive_distance
             (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the
             driver''s stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back).
-            v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.109 reason: fleet_other_country
-            (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
+            v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.208 reasons: invalid_map_cars
+            (400 invalid_request, PUT /admin/maps/cars-on-roads, contract.json#mapCars.admin), country_rules_not_published
+            (409 conflict, the same PUT when the country has no published country_rules), too_many_requests (429 rate_limited
+            on GET /rider/nearby-vehicles over CountryRules.mapCars.perSessionPerMinute / perAddressPerMinute, contract.json#mapCars.limits).
+            v0.18.209 reasons: invalid_credit_cap (400 invalid_request, CountryRules.moveraCredit.weeklyCapPerDriver, contract.json#moveraCredit.weeklyCap),
+            invalid_period (400 invalid_request, GET /admin/finance/credit-pairs over 26 weeks or from after to, contract.json#moveraCredit.pairs).
+            v0.18.109 reason: fleet_other_country (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
             v0.18.174 (contract.json#priceChangeAsk): price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule
             with agreedQuoteId): 409 conflict: the fresh price is higher than the agreed one and the rider has not accepted
             it; ask with the fresh quote''s price, then send again with priceAccepted true.'
@@ -37934,6 +38215,7 @@ components:
             - driverOwesLimit
             - driverPayRequest
             - exclusive.reaskAfterSeconds
+            - mapCars
             - maxRiderDebt
             - payoutMode
             - payoutSchedule
@@ -37942,7 +38224,7 @@ components:
             - realtime.oneStreamFallback
             - riderFeeStripe
             - smsSignInOtherCountries
-          maxItems: 15
+          maxItems: 16
           description: 'v0.18.123 (configDocs.keptKeys.removeKeys): ConfigDraftUpdate.removeKeys (optional, array of dotted
             paths): each must be a kept key of that document, else 400 invalid_request, reason unknown_kept_key, details ["key:<path>"],
             nothing saved. A named key that the sent document carries is saved as sent (removeKeys only stops the keep).'
@@ -49882,6 +50164,360 @@ components:
             - $ref: '#/components/schemas/PickupEtaEstimate'
           description: One entry per category of the zone.
       additionalProperties: false
+    MapCarsSettings:
+      type: object
+      description: 'v0.18.208 (contract.json#mapCars): CountryRules.mapCars, stored in the country''s standard country_rules
+        document (key mapCars). Every field is optional; a missing or out-of-range stored value reads as the default (configDefaults.mapCars,
+        ranges settingRanges). These are the owner''s defaults of 2026-12-10; the owner may tune them. Also: sparseWalkMaxMeters
+        > sparseWalkMinMeters; midnightGapMaxMinutes >= midnightGapMinMinutes; engines has no repeats. sparseWalkMinMeters
+        / sparseWalkMaxMeters: in a sparse area the car is moved this far instead of 100-200 m; max > min. midnightGapMinMinutes
+        / midnightGapMaxMinutes: after the key changes at Stockholm midnight a standing car is left out for a seeded time
+        in this range; max >= min. cellsPerMinute / cellsPerHour: distinct map cells (about 500 m square) one account may
+        ask about. 0 = no limit. newAccountCellsPerMinute / newAccountCellsPerHour: the same for an account younger than newAccountHours
+        with no completed trip. PUT /admin/config/country_rules and its publish refuse a mapCars that is not valid (a field
+        of the wrong type or out of settingRanges, an unknown engine or a repeat, an unknown key, a crossField rule broken)
+        with 400 invalid_document. mapCars is a kept key of country_rules (configDocs.keptKeys.country_rules): a whole-document
+        save from another screen that leaves it out keeps the stored value, so the kill switch and the limits are never reset
+        by accident.'
+      properties:
+        enabled:
+          type: boolean
+          description: 'v0.18.208 (contract.json#mapCars): Kill switch. false: the cars are shown exactly as before this change
+            (plain blur re-drawn every 10 minutes, GPS heading, 4 decimals); the read limits, the sweep budget, the zone check
+            and no-store stay.'
+          default: true
+        engines:
+          type: array
+          items:
+            type: string
+            enum:
+            - osm
+            - google
+          uniqueItems: true
+          maxItems: 2
+          description: 'v0.18.208 (contract.json#mapCars): Order of the road engines, osm and google, no repeats. ["osm"]
+            = never Google (the default: Google is built but OFF, owner 2026-12-10 "make sure it cost nothing"). ["osm","google"]
+            turns the fallback on. [] = no road engine (plain blur with the privacy rules).'
+          default:
+          - osm
+        googleDailyCap:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: 'v0.18.208 (contract.json#mapCars): Google Roads requests per day (America/Los_Angeles day), for this
+            country. 0 = never call (the default). At the cap nothing is paid: the car is shown by whenNoRoad. 0 to 10000,
+            default 0.'
+          default: 0
+        googleMonthlyCap:
+          type: integer
+          minimum: 0
+          maximum: 100000
+          description: 'v0.18.208 (contract.json#mapCars): The same per calendar month. 0 = never call. 0 to 100000, default
+            0.'
+          default: 0
+        junctionMode:
+          type: string
+          enum:
+          - straightest
+          - seeded
+          description: 'v0.18.208 (contract.json#mapCars): At a junction the walk takes the straightest road (owner''s choice),
+            or a seeded branch (stronger privacy, more hops).'
+          default: straightest
+        snapMaxMeters:
+          type: integer
+          minimum: 20
+          maximum: 80
+          description: 'v0.18.208 (contract.json#mapCars): A car further than this from every road is not "on" one. 20 to
+            80, default 40.'
+          default: 40
+        trailMeters:
+          type: integer
+          minimum: 0
+          maximum: 300
+          description: 'v0.18.208 (contract.json#mapCars): Length of trail. 0 = no trail. 0 to 300, default 120.'
+          default: 120
+        whenNoRoad:
+          type: string
+          enum:
+          - hide
+          - blur
+          description: 'v0.18.208 (contract.json#mapCars): A car in a covered area that no engine can put on a road: left
+            out (hide, always on a road), or shown with the plain blur (blur).'
+          default: hide
+        standRadiusMeters:
+          type: integer
+          minimum: 10
+          maximum: 30
+          description: 'v0.18.208 (contract.json#mapCars): A car that stays within this of where it stopped is standing ...
+            10 to 30, default 25.'
+          default: 25
+        standAfterSeconds:
+          type: integer
+          minimum: 30
+          maximum: 600
+          description: 'v0.18.208 (contract.json#mapCars): ... after this long. 30 to 600, default 90.'
+          default: 90
+        sparseMinCars:
+          type: integer
+          minimum: 0
+          maximum: 20
+          description: 'v0.18.208 (contract.json#mapCars): Small-count rule: fewer free cars than this within riderNearby.radiusMeters
+            of a car = a sparse area. 0 = rule off. 0 to 20, default 3.'
+          default: 3
+        sparseWalkMinMeters:
+          type: integer
+          minimum: 100
+          maximum: 1000
+          description: 'v0.18.208 (contract.json#mapCars):  100 to 1000, default 200.'
+          default: 200
+        sparseWalkMaxMeters:
+          type: integer
+          minimum: 100
+          maximum: 1000
+          description: 'v0.18.208 (contract.json#mapCars):  100 to 1000, default 400.'
+          default: 400
+        hideStandingAfterMinutes:
+          type: integer
+          minimum: 0
+          maximum: 1440
+          description: 'v0.18.208 (contract.json#mapCars): In a sparse area a car standing longer than this is not shown.
+            0 = never hide. 0 to 1440, default 30.'
+          default: 30
+        delayMaxSeconds:
+          type: integer
+          minimum: 0
+          maximum: 60
+          description: 'v0.18.208 (contract.json#mapCars): A car appears / disappears a seeded 0..N s late, so the answer
+            does not tell when a driver went online, offline or took a trip. 0 to 60, default 20.'
+          default: 20
+        midnightGapMinMinutes:
+          type: integer
+          minimum: 0
+          maximum: 120
+          description: 'v0.18.208 (contract.json#mapCars):  0 to 120, default 5.'
+          default: 5
+        midnightGapMaxMinutes:
+          type: integer
+          minimum: 0
+          maximum: 120
+          description: 'v0.18.208 (contract.json#mapCars):  0 to 120, default 20.'
+          default: 20
+        perSessionPerMinute:
+          type: integer
+          minimum: 0
+          maximum: 600
+          description: 'v0.18.208 (contract.json#mapCars): Calls per session per minute (the app needs 12 on Choose a ride
+            plus the Home poll). 0 = no limit. 0 to 600, default 30.'
+          default: 30
+        perAddressPerMinute:
+          type: integer
+          minimum: 0
+          maximum: 6000
+          description: 'v0.18.208 (contract.json#mapCars): Calls per client address per minute (many riders share one mobile-operator
+            address). 0 = no limit. 0 to 6000, default 600.'
+          default: 600
+        cellsPerMinute:
+          type: integer
+          minimum: 0
+          maximum: 600
+          description: 'v0.18.208 (contract.json#mapCars):  0 to 600, default 6.'
+          default: 6
+        cellsPerHour:
+          type: integer
+          minimum: 0
+          maximum: 6000
+          description: 'v0.18.208 (contract.json#mapCars):  0 to 6000, default 40.'
+          default: 40
+        newAccountCellsPerMinute:
+          type: integer
+          minimum: 0
+          maximum: 600
+          description: 'v0.18.208 (contract.json#mapCars):  0 to 600, default 3.'
+          default: 3
+        newAccountCellsPerHour:
+          type: integer
+          minimum: 0
+          maximum: 6000
+          description: 'v0.18.208 (contract.json#mapCars):  0 to 6000, default 15.'
+          default: 15
+        newAccountHours:
+          type: integer
+          minimum: 0
+          maximum: 720
+          description: 'v0.18.208 (contract.json#mapCars):  0 to 720, default 24.'
+          default: 24
+      additionalProperties: false
+    MapCarsRoadFile:
+      type: object
+      required:
+      - file
+      - zones
+      - sourceDate
+      - nodes
+      - segments
+      - bytes
+      properties:
+        file:
+          type: string
+          minLength: 1
+        zones:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+        sourceDate:
+          type: string
+          format: date
+        nodes:
+          type: integer
+          minimum: 0
+        segments:
+          type: integer
+          minimum: 0
+        bytes:
+          type: integer
+          minimum: 0
+      additionalProperties: false
+    MapCarsStatus:
+      type: object
+      description: 'v0.18.208 (contract.json#mapCars): GET /admin/maps/cars-on-roads?country=XX (settings.read) answers MapCarsStatus
+        { country, settings, defaults, ranges, roads: { on, attribution, files: [{ file, zones, sourceDate, nodes, segments,
+        bytes }], problems: [] }, google: { keySet, on, dailyCap, monthlyCap, day, requestsToday, requestsThisMonth, errorsToday,
+        estimatedUsdThisMonth }, placedLastHour: { osm, osmNearby, google, blur, hidden }, sweepFlags: [{ riderId, at, cellsMinute,
+        cellsHour, newAccount }] }. Counts and account ids only; never a position. The counters are the answering server copy''s
+        own (memory).'
+      required:
+      - country
+      - settings
+      - defaults
+      - ranges
+      - roads
+      - google
+      - placedLastHour
+      - sweepFlags
+      properties:
+        country:
+          $ref: '#/components/schemas/CountryCode'
+        settings:
+          $ref: '#/components/schemas/MapCarsSettings'
+        defaults:
+          $ref: '#/components/schemas/MapCarsSettings'
+        ranges:
+          type: object
+          description: contract.json#mapCars.settingRanges as the server reads it.
+          additionalProperties:
+            type: object
+        roads:
+          type: object
+          required:
+          - 'on'
+          - attribution
+          - files
+          - problems
+          properties:
+            'on':
+              type: boolean
+            attribution:
+              type: string
+            files:
+              type: array
+              items:
+                $ref: '#/components/schemas/MapCarsRoadFile'
+            problems:
+              type: array
+              items:
+                type: string
+          additionalProperties: false
+        google:
+          type: object
+          required:
+          - keySet
+          - 'on'
+          - dailyCap
+          - monthlyCap
+          - day
+          - requestsToday
+          - requestsThisMonth
+          - errorsToday
+          - estimatedUsdThisMonth
+          properties:
+            keySet:
+              type: boolean
+              description: The server has GOOGLE_ROADS_API_KEY; never the key itself.
+            'on':
+              type: boolean
+            dailyCap:
+              type: integer
+              minimum: 0
+            monthlyCap:
+              type: integer
+              minimum: 0
+            day:
+              type: string
+              format: date
+              description: America/Los_Angeles day.
+            requestsToday:
+              type: integer
+              minimum: 0
+            requestsThisMonth:
+              type: integer
+              minimum: 0
+            errorsToday:
+              type: integer
+              minimum: 0
+            estimatedUsdThisMonth:
+              type: number
+              minimum: 0
+          additionalProperties: false
+        placedLastHour:
+          type: object
+          required:
+          - osm
+          - osmNearby
+          - google
+          - blur
+          - hidden
+          properties:
+            osm:
+              type: integer
+              minimum: 0
+            osmNearby:
+              type: integer
+              minimum: 0
+            google:
+              type: integer
+              minimum: 0
+            blur:
+              type: integer
+              minimum: 0
+            hidden:
+              type: integer
+              minimum: 0
+          additionalProperties: false
+        sweepFlags:
+          type: array
+          items:
+            type: object
+            required:
+            - riderId
+            - at
+            - cellsMinute
+            - cellsHour
+            - newAccount
+            properties:
+              riderId:
+                $ref: '#/components/schemas/Id'
+              at:
+                $ref: '#/components/schemas/Timestamp'
+              cellsMinute:
+                type: integer
+                minimum: 0
+              cellsHour:
+                type: integer
+                minimum: 0
+              newAccount:
+                type: boolean
+            additionalProperties: false
+      additionalProperties: false
     EarningsEntryKind:
       type: string
       enum:
@@ -49897,3 +50533,76 @@ components:
         The movera_credit entry is written in the SAME database transaction as the trip''s paid end (complete, the rider''s
         early end, the driver''s end on board, admin complete); at most one positive credit per trip (unique per trip; a retried
         completion writes nothing more); a rolled-back completion leaves none.'
+    CreditPairRow:
+      type: object
+      description: 'v0.18.209 (contract.json#moveraCredit, owner D4 / D6): one rider-driver pair; ids, counts and Money only.'
+      required:
+      - riderId
+      - driverId
+      - trips
+      - creditTrips
+      - credit
+      - weeksOver
+      - firstAt
+      - lastAt
+      properties:
+        riderId:
+          $ref: '#/components/schemas/Id'
+        driverId:
+          $ref: '#/components/schemas/Id'
+        trips:
+          type: integer
+          minimum: 0
+          description: Completed trips of the pair in the period.
+        creditTrips:
+          type: integer
+          minimum: 0
+          description: Of them, trips with a Movera credit.
+        credit:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Σ movera_credit entries of those trips (signed; reversals included).
+        weeksOver:
+          type: integer
+          minimum: 1
+          description: Payout weeks of the period with at least threshold trips together.
+        firstAt:
+          $ref: '#/components/schemas/Timestamp'
+        lastAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    CreditPairPage:
+      type: object
+      description: 'v0.18.209 (contract.json#moveraCredit, owner D4 / D6): GET /admin/finance/credit-pairs?country=XX[&from&to][&minTrips]
+        (finance.read, country in the admin''s scope) answers CreditPairPage { country, from, to, threshold, items: [{ riderId,
+        driverId, trips, creditTrips, credit, weeksOver, firstAt, lastAt }], nextCursor }: every rider-driver pair with at
+        least threshold (minTrips, default pairTripsPerWeek) completed trips together in one payout week of the period, most
+        trips first. Default period: the last 4 payout weeks; at most 26 weeks (400 invalid_request reason invalid_period).
+        Account ids, counts and Money only: no name, phone or position. Counts all completed trips of the pair, with or without
+        a credit (creditTrips and credit say how much Movera paid). The report only shows; it does not block a trip or a credit
+        (the weekly cap does).'
+      required:
+      - country
+      - from
+      - to
+      - threshold
+      - items
+      properties:
+        country:
+          $ref: '#/components/schemas/CountryCode'
+        from:
+          $ref: '#/components/schemas/Timestamp'
+        to:
+          $ref: '#/components/schemas/Timestamp'
+        threshold:
+          type: integer
+          minimum: 2
+          maximum: 50
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreditPairRow'
+        nextCursor:
+          type: string
+          maxLength: 512
+      additionalProperties: false
