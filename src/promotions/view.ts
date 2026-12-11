@@ -1,6 +1,7 @@
 import { sql } from "kysely";
 import type { Executor } from "../db/db.js";
 import { notFound } from "../http/errors.js";
+import { cardOf, type CardView } from "./cards.js";
 import { promotionById, type Names, type PromotionRow } from "./store.js";
 
 /**
@@ -38,6 +39,9 @@ export type PromotionView = {
   endsAt: string;
   look: { bandColour: string; tagColour: string };
   showOnHome: boolean;
+  /** The Home tab card (cards.ts). */
+  cardId: string | null;
+  card: CardView | null;
   designs: Array<{ designId: string; mediaId: string; enabled: boolean; descriptions: Partial<Names> }>;
   status: PromotionRow["status"];
   pausedReason: PromotionRow["paused_reason"];
@@ -63,7 +67,7 @@ async function designsOf(ex: Executor, promotionIds: readonly string[]): Promise
   return map;
 }
 
-export function viewOf(p: PromotionRow, designs: PromotionView["designs"]): PromotionView {
+export function viewOf(p: PromotionRow, designs: PromotionView["designs"], card: CardView | null = null): PromotionView {
   const money = (minor: string | number): Money => ({ amountMinor: Number(minor), currency: p.currency });
   return {
     promotionId: p.promotion_id,
@@ -93,6 +97,8 @@ export function viewOf(p: PromotionRow, designs: PromotionView["designs"]): Prom
     endsAt: p.ends_at.toISOString(),
     look: { bandColour: p.band_colour, tagColour: p.tag_colour },
     showOnHome: p.show_on_home,
+    cardId: p.card_id,
+    card,
     designs,
     status: p.status,
     pausedReason: p.paused_reason,
@@ -105,7 +111,7 @@ export function viewOf(p: PromotionRow, designs: PromotionView["designs"]): Prom
 
 /** One promotion as the admin sees it (after a write: the row the write returned). */
 export async function promotionView(ex: Executor, row: PromotionRow): Promise<PromotionView> {
-  return viewOf(row, (await designsOf(ex, [row.promotion_id])).get(row.promotion_id) ?? []);
+  return viewOf(row, (await designsOf(ex, [row.promotion_id])).get(row.promotion_id) ?? [], await cardOf(ex, row.card_id));
 }
 
 export async function readPromotion(ex: Executor, promotionId: string): Promise<PromotionView> {
@@ -139,8 +145,10 @@ export async function listPromotions(ex: Executor, q: PromotionListQuery): Promi
     ORDER BY created_at DESC, promotion_id DESC LIMIT ${q.limit + 1}`.execute(ex);
   const page = rows.rows.slice(0, q.limit);
   const designs = await designsOf(ex, page.map((p) => p.promotion_id));
+  const cards = new Map<string, CardView | null>();
+  for (const p of page) if (p.card_id && !cards.has(p.card_id)) cards.set(p.card_id, await cardOf(ex, p.card_id));
   return {
-    promotions: page.map((p) => viewOf(p, designs.get(p.promotion_id) ?? [])),
+    promotions: page.map((p) => viewOf(p, designs.get(p.promotion_id) ?? [], p.card_id ? (cards.get(p.card_id) ?? null) : null)),
     nextCursor: rows.rows.length > q.limit ? encode(page[page.length - 1]!) : null,
   };
 }

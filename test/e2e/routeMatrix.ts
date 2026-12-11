@@ -5,6 +5,34 @@ import type { Json, Sim } from "./harness.js";
 /** Who may call one contract operation (`x-actor`, `x-permission`, `security`). Shared by the route matrix tests. */
 export type Op = { actors: string[]; permission?: string; public?: boolean; optionalAuth?: boolean };
 
+/**
+ * v0.18.213 draft (promotions wiring): routes the server serves whose contract (movera-contracts 0.18.213) is not synced
+ * into contracts/ yet, with who may call them. REMOVE this list at the contract sync: the same answers then come from
+ * openapi.yaml (x-actor, x-permission). Start / pause / end / budget check the senior permission per action after the
+ * body is read (roles.ts, 403 promotion_role), so they carry no x-permission here.
+ */
+export const PROMOTIONS_NOT_YET_IN_CONTRACT: Record<string, Op> = {
+  "POST /admin/promotions": { actors: ["admin"], permission: "riders.promotions" },
+  "GET /admin/promotions": { actors: ["admin"], permission: "riders.read" },
+  "GET /admin/promotions/:promotionId": { actors: ["admin"], permission: "riders.read" },
+  "PUT /admin/promotions/:promotionId": { actors: ["admin"], permission: "riders.promotions" },
+  "POST /admin/promotions/:promotionId/start": { actors: ["admin"] },
+  "POST /admin/promotions/:promotionId/pause": { actors: ["admin"] },
+  "POST /admin/promotions/:promotionId/end": { actors: ["admin"] },
+  "PUT /admin/promotions/:promotionId/budget": { actors: ["admin"] },
+  "GET /admin/promotions/:promotionId/results": { actors: ["admin"], permission: "riders.read" },
+  "GET /admin/promotions/cost": { actors: ["admin"], permission: "finance.read" },
+  "GET /admin/promotions/cards": { actors: ["admin"], permission: "riders.read" },
+  "POST /admin/promotions/cards": { actors: ["admin"], permission: "riders.promotions" },
+  "PUT /admin/promotions/cards/:cardId": { actors: ["admin"], permission: "riders.promotions" },
+  "GET /promotions/cards/:cardId/:file": { actors: [], public: true },
+  "GET /admin/vouchers": { actors: ["admin"], permission: "riders.read" },
+  "POST /admin/vouchers": { actors: ["admin"], permission: "riders.promotions" },
+  "GET /promotions/mine": { actors: ["rider"] },
+  "GET /rider/promotions/active": { actors: ["rider"] },
+  "POST /rider/vouchers/redeem": { actors: ["rider"] },
+};
+
 /** Every contract operation, keyed "METHOD /path/:param" like Fastify; `extra` adds routes the contract does not list. */
 export function contractOps(extra: Record<string, Op> = {}): Map<string, Op> {
   const doc = parse(readFileSync(new URL("../../contracts/openapi.yaml", import.meta.url), "utf8")) as Json;
@@ -22,7 +50,7 @@ export function contractOps(extra: Record<string, Op> = {}): Map<string, Op> {
       });
     }
   }
-  for (const [key, op] of Object.entries(extra)) ops.set(key, op);
+  for (const [key, op] of Object.entries({ ...PROMOTIONS_NOT_YET_IN_CONTRACT, ...extra })) ops.set(key, op);
   return ops;
 }
 

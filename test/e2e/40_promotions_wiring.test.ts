@@ -1,6 +1,7 @@
 import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { forgetLiveDocuments } from "../../src/config/service.js";
+import { PLACEHOLDER_CARD_ID, placeholderPng } from "../../src/promotions/cards.js";
 import { sweepPromotions, wireHooks } from "../../src/promotions/wire.js";
 import { bookAndAccept, drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "./harness.js";
 
@@ -34,7 +35,7 @@ async function setSwitches(promotions: boolean, moveraCredit: boolean) {
 
 /** A started promotion, made through the admin API with the switch on (start is refused while it is off). */
 async function started(o: Json = {}): Promise<Json> {
-  const made = await owner.post("/admin/promotions", promotion(o));
+  const made = await owner.post("/admin/promotions", promotion({ cardId: PLACEHOLDER_CARD_ID, ...o }));
   expect(made.status, JSON.stringify(made.body)).toBe(201);
   const start = await owner.post(`/admin/promotions/${made.body["promotionId"]}/start`, { expectedVersion: made.body["version"] });
   expect(start.status, JSON.stringify(start.body)).toBe(200);
@@ -66,6 +67,8 @@ beforeAll(async () => {
   other = await sim.rider(1);
   driver = await sim.driver(1, PLACES.nearSergels);
   owner = await sim.owner();
+  // The first look at the library makes the ready-made placeholder card.
+  expect((await owner.get("/admin/promotions/cards")).body["cards"]).toMatchObject([{ cardId: PLACEHOLDER_CARD_ID, builtIn: true, archived: false }]);
 });
 afterAll(async () => {
   await sim.stop();
@@ -115,7 +118,7 @@ describe("switch OFF = today", () => {
     const active = await rider.get("/rider/promotions/active");
     expect(active.status).toBe(200);
     expect(active.body["promotion"]).toBeNull();
-    const draft = await owner.post("/admin/promotions", promotion());
+    const draft = await owner.post("/admin/promotions", promotion({ cardId: PLACEHOLDER_CARD_ID }));
     const start = await owner.post(`/admin/promotions/${draft.body["promotionId"]}/start`, { expectedVersion: draft.body["version"] });
     expect(start.status).toBe(409);
     expect(start.body["reason"]).toBe("promotions_off");
@@ -147,7 +150,14 @@ describe("switch ON: one ride, quote to paid end", () => {
     await sql`UPDATE riders SET last_seen_zone_id = 'Z001', language = 'sv' WHERE rider_id = ${rider.id}`.execute(sim.db);
     const active = await rider.get("/rider/promotions/active");
     expect(active.status).toBe(200);
-    expect(active.body["promotion"]).toMatchObject({ id: promo["promotionId"], title: "Höst", text: "20 % rabatt", percentOff: 20, ridesLeft: 2, ridesTotal: 2, maxDiscountMinor: 5000, currency: "SEK", rideTypes: [], look: { bandColour: "#000000", tagColour: "#2563EB" } });
+    expect(active.body["promotion"]).toMatchObject({ id: promo["promotionId"], title: "Höst", text: "20 % rabatt", percentOff: 20, ridesLeft: 2, ridesTotal: 2, maxDiscountMinor: 5000, currency: "SEK", rideTypes: [], look: { bandColour: "#000000", tagColour: "#2563EB" }, card: { id: PLACEHOLDER_CARD_ID, alt: "Erbjudande från Movera", width: 360, height: 300 } });
+    // The picture itself: public by its unguessable address, the stored bytes, cached for good.
+    const url = active.body["promotion"]["card"]["urls"]["3x"] as string;
+    const picture = await fetch(`${sim.base.replace(/\/api\/v1$/, "")}${url}`);
+    expect(picture.status).toBe(200);
+    expect(picture.headers.get("content-type")).toBe("image/png");
+    expect(picture.headers.get("cache-control")).toContain("immutable");
+    expect(Buffer.from(await picture.arrayBuffer()).equals(placeholderPng())).toBe(true);
   });
 
   it("hold_at_booking → board_fixes_credit → finish_counts: cash + credit = fare, budget counts what was paid", async () => {
@@ -255,9 +265,14 @@ describe("admin: read, edit, budget, sweep", () => {
     expect(edited.status, JSON.stringify(edited.body)).toBe(200);
     expect(edited.body).toMatchObject({ percentOff: 30, version: made.body["version"] + 1, pickedRiderIds: [rider.id, other.id], designs: [{ mediaId: "med_1", enabled: true }] });
     expect((await owner.put(`/admin/promotions/${id}`, { expectedVersion: made.body["version"], promotion: promotion() })).status).toBe(409);
-    const start = await owner.post(`/admin/promotions/${id}/start`, { expectedVersion: edited.body["version"] });
+    const noCard = await owner.post(`/admin/promotions/${id}/start`, { expectedVersion: edited.body["version"] });
+    expect(noCard.status).toBe(400);
+    expect(noCard.body["reason"]).toBe("card_required");
+    const live = promotion({ audience: "picked", pickedRiderIds: [rider.id, other.id], percentOff: 30, cardId: PLACEHOLDER_CARD_ID });
+    const carded = await owner.put(`/admin/promotions/${id}`, { expectedVersion: edited.body["version"], promotion: { ...live, designs: [{ mediaId: "med_1", descriptions: { en: "One" } }] } });
+    expect(carded.body).toMatchObject({ cardId: PLACEHOLDER_CARD_ID, card: { cardId: PLACEHOLDER_CARD_ID, name: "Placeholder" } });
+    const start = await owner.post(`/admin/promotions/${id}/start`, { expectedVersion: carded.body["version"] });
     expect(start.status).toBe(200);
-    const live = promotion({ audience: "picked", pickedRiderIds: [rider.id, other.id], percentOff: 30 });
     const locked = await owner.put(`/admin/promotions/${id}`, { expectedVersion: start.body["version"], promotion: { ...live, percentOff: 50, capMinor: 9000 } });
     expect(locked.status).toBe(409);
     expect(locked.body["reason"]).toBe("promotion_locked_field");
@@ -302,5 +317,49 @@ describe("the country switch is saved with its rule", () => {
     expect(String(refused)).toContain("promotions_need_movera_credit");
     const shape = await sim.publish(owner, "country_rules", "FR", (d) => ({ ...d, promotions: { enabled: true, extra: 1 }, moveraCredit: { enabled: true } })).catch((e: Error) => e.message);
     expect(String(shape)).toContain("promotions_setting_invalid");
+  });
+});
+
+describe("the Home card library", () => {
+  const upload = (bytes: Buffer, fields: Record<string, string>, type = "image/png") => {
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
+    form.append("file", new Blob([new Uint8Array(bytes)], { type }), "card.png");
+    return fetch(`${sim.base}/admin/promotions/cards`, { method: "POST", headers: { authorization: `Bearer ${owner.token}`, "idempotency-key": `card-key-${Math.random().toString(36).slice(2).padEnd(12, "0")}` }, body: form });
+  };
+  const words = { name: "Winter", altSv: "Vinterkort", altEn: "Winter card", altFr: "Carte d'hiver" };
+
+  it("upload_checks_bytes_size_and_words; a good card is listed, used and archived (never deleted)", async () => {
+    const good = placeholderPng();
+    const wrongSize = Buffer.from(good);
+    wrongSize.writeUInt32BE(400, 16);
+    for (const [bytes, fields, reason] of [
+      [Buffer.from("not a picture at all, just text bytes ....."), words, "card_image_bad_type"],
+      [wrongSize, words, "card_image_wrong_size"],
+      [Buffer.concat([good, Buffer.alloc(401 * 1024)]), words, "card_image_too_big"],
+      [good, { ...words, altFr: "" }, "card_alt_required"],
+      [good, { ...words, name: " " }, "card_name_required"],
+    ] as const) {
+      const res = await upload(bytes, fields);
+      expect(res.status, reason).toBe(400);
+      expect(((await res.json()) as Json)["reason"]).toBe(reason);
+    }
+    const made = await upload(good, words);
+    expect(made.status).toBe(201);
+    const card = (await made.json()) as Json;
+    expect(card).toMatchObject({ name: "Winter", alt: { sv: "Vinterkort", en: "Winter card", fr: "Carte d'hiver" }, image: { width: 360, height: 300, mediaType: "image/png", byteSize: good.length }, builtIn: false, archived: false });
+    expect(card["image"]["urls"]["3x"]).toMatch(/^\/api\/v1\/promotions\/cards\/pcd_[A-Za-z0-9]+\/[0-9a-f]{16}\.png$/);
+    expect((await owner.get("/admin/promotions/cards")).body["cards"].map((c: Json) => c["cardId"])).toEqual([PLACEHOLDER_CARD_ID, card["cardId"]]);
+    const archived = await owner.put(`/admin/promotions/cards/${card["cardId"]}`, { archived: true });
+    expect(archived.body).toMatchObject({ archived: true, name: "Winter" });
+    expect((await owner.get("/admin/promotions/cards")).body["cards"]).toHaveLength(1);
+    expect((await owner.get("/admin/promotions/cards?includeArchived=true")).body["cards"]).toHaveLength(2);
+    // An archived or unknown card cannot be put on a promotion.
+    for (const cardId of [card["cardId"], "pcd_none"]) {
+      const res = await owner.post("/admin/promotions", promotion({ cardId }));
+      expect(res.status).toBe(400);
+      expect(res.body["reason"]).toBe("card_not_found");
+    }
+    expect((await fetch(`${sim.base}/promotions/cards/${card["cardId"]}/0000000000000000.png`)).status).toBe(404);
   });
 });

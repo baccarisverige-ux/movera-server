@@ -9,6 +9,7 @@ import { sql } from "kysely";
 import { ApiError, badRequest } from "../http/errors.js";
 import { activePromotion } from "./active.js";
 import { commandPromotion, createPromotion, setBudget, type PromotionInput } from "./admin.js";
+import { CARD, cardFile, listCards, updateCard, uploadCard, type CardUpload } from "./cards.js";
 import { updatePromotion } from "./edit.js";
 import { sqlGroups } from "./groupsAdapter.js";
 import { promotionsEnabled } from "./switch.js";
@@ -57,6 +58,7 @@ const PromotionSchema = z.object({
   bandColour: z.string().optional(),
   tagColour: z.string().optional(),
   showOnHome: z.boolean().optional(),
+  cardId: ID.nullable().optional(),
   designs: z.array(z.object({ mediaId: z.string(), enabled: z.boolean().optional(), descriptions: Names.optional() }).passthrough()).max(10).optional(),
 }).strict();
 const VoucherSchema = z.object({
@@ -85,6 +87,10 @@ const ListQuery = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
 }).strict();
 const Edit = z.object({ expectedVersion: z.number().int().min(1), promotion: PromotionSchema }).strict();
+const CardParams = z.object({ cardId: ID });
+const CardFile = z.object({ cardId: ID, file: z.string().regex(/^[0-9a-f]{16}\.(png|webp)$/) });
+const CardList = z.object({ includeArchived: z.enum(["true", "false"]).default("false") }).strict();
+const CardEdit = z.object({ name: z.string().max(200).optional(), alt: Names.optional(), archived: z.boolean().optional() }).strict();
 const Version = z.object({ expectedVersion: z.number().int().min(1) }).strict();
 const Budget = z.object({ expectedVersion: z.number().int().min(1), budgetMinor: Minor }).strict();
 const CostQuery = z.object({ from: z.string().datetime(), to: z.string().datetime() }).strict();
@@ -136,7 +142,9 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
       return (await write(request, who, 200, async (trx) => {
         // Owner D1: a promotion starts only where the country's switch is on (pause and end always work).
         if (command === "start") {
-          const country = (await readPromotion(trx, promotionId)).country;
+          const { country, cardId } = await readPromotion(trx, promotionId);
+          // Owner 2026-12-11: every promotion shows a Home card; none, no start.
+          if (cardId === null) throw badRequest("Pick a Home card before the start.", "card_required");
           if (!(await promotionsEnabled(trx, country))) throw off();
         }
         return promotionView(trx, await commandPromotion(trx, who, deps.groups ?? sqlGroups(trx), promotionId, command, expectedVersion, now()));
@@ -161,6 +169,43 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
     await authenticateAdmin(request, guard, "finance.read");
     const q = parseBody(CostQuery, request.query);
     return { rows: await costReport(deps.db, new Date(q.from), new Date(q.to)) };
+  });
+
+  /* The Home card library (cards.ts). */
+  app.get(`${API_PREFIX}/admin/promotions/cards`, async (request) => {
+    await authenticateAdmin(request, guard, "riders.read");
+    const { includeArchived } = parseBody(CardList, request.query);
+    return listCards(deps.db, includeArchived === "true", now());
+  });
+
+  app.post(`${API_PREFIX}/admin/promotions/cards`, { bodyLimit: CARD.maxBytes + 64 * 1024 }, async (request, reply) => {
+    const who = await authenticateAdmin(request, guard, "riders.promotions");
+    if (!request.isMultipart()) throw new ApiError("invalid_request", "Send multipart/form-data with a file.", { reason: "unsupported_media_type" });
+    const fields: Record<string, string> = {};
+    let file: { bytes: Buffer; truncated: boolean } | undefined;
+    for await (const part of request.parts({ limits: { fileSize: CARD.maxBytes + 1, files: 1, fields: 8 } })) {
+      if (part.type === "file") file = { bytes: await part.toBuffer(), truncated: part.file.truncated };
+      else if (typeof part.value === "string") fields[part.fieldname] = part.value;
+    }
+    if (!file) throw new ApiError("invalid_request", "file is required.", { reason: "invalid_body" });
+    const upload = { ...file, name: fields["name"], alt: { sv: fields["altSv"], en: fields["altEn"], fr: fields["altFr"] } } as CardUpload;
+    const summary = { name: upload.name ?? null, size: file.bytes.length };
+    const result = await runIdempotent(deps.db, { ...idem(request, who), body: summary }, async (trx) => ({ status: 201, body: await uploadCard(trx, who, upload, now()) }));
+    return reply.status(result.status).send(result.body);
+  });
+
+  app.put(`${API_PREFIX}/admin/promotions/cards/:cardId`, async (request) => {
+    const who = await authenticateAdmin(request, guard, "riders.promotions");
+    const { cardId } = parseBody(CardParams, request.params);
+    const body = parseBody(CardEdit, request.body) as { name?: string; alt?: Partial<Record<"sv" | "en" | "fr", string>>; archived?: boolean };
+    return (await write(request, who, 200, (trx) => updateCard(trx, who, cardId, body, now()))).body;
+  });
+
+  // Public on purpose (marketing pictures; the apps' image widgets send no token): an unguessable id + the content hash.
+  app.get(`${API_PREFIX}/promotions/cards/:cardId/:file`, async (request, reply) => {
+    const { cardId, file } = parseBody(CardFile, request.params);
+    const found = await cardFile(deps.db, cardId, file);
+    return reply.header("Content-Type", found.mediaType).header("X-Content-Type-Options", "nosniff").header("Cache-Control", "public, max-age=31536000, immutable").send(found.bytes);
   });
 
   app.get(`${API_PREFIX}/admin/vouchers`, async (request) => {

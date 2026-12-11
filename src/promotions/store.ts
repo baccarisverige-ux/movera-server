@@ -36,6 +36,8 @@ export type PromotionRow = {
   band_colour: string;
   tag_colour: string;
   show_on_home: boolean;
+  /** The Home tab card (cards.ts); null on a promotion saved without one. */
+  card_id: string | null;
   status: "draft" | "running" | "paused" | "ended";
   paused_reason: "admin" | "budget" | null;
   paid_minor: string;

@@ -2,6 +2,7 @@ import { sql } from "kysely";
 import type { Trx } from "../db/db.js";
 import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { auditPromotion, promoId } from "./audit.js";
+import { usableCard } from "./cards.js";
 import type { GroupMembership } from "./ports.js";
 import { requireMay } from "./roles.js";
 import { promotionById, type Names, type PromotionRow } from "./store.js";
@@ -46,6 +47,8 @@ export type PromotionInput = {
   tagColour?: string;
   showOnHome?: boolean;
   designs?: DesignInput[];
+  /** The Home tab card (cards.ts); a start needs one. */
+  cardId?: string | null;
 };
 
 type Who = { subjectId: string; role?: string; perms?: readonly string[] };
@@ -93,17 +96,18 @@ export async function createPromotion(trx: Trx, who: Who, input: PromotionInput,
   const problem = promotionProblem(input);
   if (problem !== null) throw badRequest(`The promotion cannot be saved: ${problem}.`, problem);
   checkRoles(who, input);
+  if (input.cardId) await usableCard(trx, input.cardId);
   const { startsAt, endsAt } = await windowOf(trx, input.startsLocal, input.endsLocal, input.timeZone);
   const id = promoId("prm");
   await sql`
     INSERT INTO promotions (promotion_id, country, zone_ids, names, texts, audience, group_id, picked_rider_ids, percent_off, cap_minor, min_fare_minor,
       category_ids, rides_per_rider, budget_minor, max_riders, min_distance_meters, currency, time_zone, starts_local, ends_local, starts_at, ends_at,
-      band_colour, tag_colour, show_on_home, created_by, created_at, updated_at)
+      band_colour, tag_colour, show_on_home, card_id, created_by, created_at, updated_at)
     VALUES (${id}, ${input.country}, ${input.zoneIds ?? []}, ${JSON.stringify(input.names)}, ${JSON.stringify(input.texts ?? {})}, ${input.audience},
       ${input.groupId ?? null}, ${input.pickedRiderIds ?? []}, ${input.percentOff}, ${input.capMinor}, ${input.minFareMinor ?? 0}, ${input.categoryIds ?? []},
       ${input.ridesPerRider}, ${input.budgetMinor}, ${input.maxRiders ?? null}, ${input.minDistanceMeters ?? 0}, ${input.currency}, ${input.timeZone},
       ${input.startsLocal}, ${input.endsLocal}, ${startsAt}, ${endsAt}, ${input.bandColour ?? LOOK_DEFAULTS.bandColour}, ${input.tagColour ?? LOOK_DEFAULTS.tagColour},
-      ${input.showOnHome ?? false}, ${who.subjectId}, ${now}, ${now})`.execute(trx);
+      ${input.showOnHome ?? false}, ${input.cardId ?? null}, ${who.subjectId}, ${now}, ${now})`.execute(trx);
   await writeDesigns(trx, id, input.designs ?? [], now);
   await auditPromotion(trx, who.subjectId, "promotion.create", "promotion", id, { audience: input.audience, percentOff: input.percentOff, budgetMinor: input.budgetMinor });
   return (await promotionById(trx, id))!;

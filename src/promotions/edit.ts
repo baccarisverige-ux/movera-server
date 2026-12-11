@@ -3,14 +3,15 @@ import type { Trx } from "../db/db.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { LOOK_DEFAULTS, checkRoles, lockedFor, promotionProblem, type DesignInput, type PromotionInput } from "./admin.js";
 import { auditPromotion, promoId } from "./audit.js";
+import { usableCard } from "./cards.js";
 import { promotionById, type PromotionRow } from "./store.js";
 import { windowOf } from "./time.js";
 
 /**
  * v0.18.213 draft (contract.json#promotions.admin.edit): PUT /admin/promotions/{promotionId}.
  * - A draft: every field may change (the same save rules as a new promotion).
- * - Running or paused: riders already saw the offer and money is held on its rules, so only the words, the end, the look
- *   and the Home designs may change (EDITABLE_LIVE); any other changed field is refused with 409 promotion_locked_field
+ * - Running or paused: riders already saw the offer and money is held on its rules, so only the words, the end, the look,
+ *   the Home card and the Home designs may change (EDITABLE_LIVE); any other changed field is refused with 409 promotion_locked_field
  *   and the fields named. The budget has its own call (senior admin, audited apart).
  * - Ended: nothing (409 promotion_ended).
  * Home designs are never deleted (Rule 21: their views / taps are results): a design left out of the save is switched off.
@@ -75,6 +76,9 @@ export async function updatePromotion(trx: Trx, who: Who, promotionId: string, i
       throw new ApiError("conflict", `These cannot change once a promotion has started: ${locked.join(", ")}.`, { reason: "promotion_locked_field", details: locked.map((f) => `field:${f}`) });
     }
   }
+  // A card already on the promotion may stay even when it was archived since; a new one must be in the library.
+  if (input.cardId && input.cardId !== p.card_id) await usableCard(trx, input.cardId);
+  if (p.status !== "draft" && !input.cardId) throw badRequest("A started promotion keeps a Home card.", "card_required");
   const { startsAt, endsAt } = await windowOf(trx, input.startsLocal, input.endsLocal, input.timeZone);
   if (p.status !== "draft" && endsAt.getTime() <= now.getTime()) throw badRequest("The new end is in the past; use End instead.", "promotion_dates_invalid");
   await sql`
@@ -83,7 +87,7 @@ export async function updatePromotion(trx: Trx, who: Who, promotionId: string, i
       cap_minor = ${input.capMinor}, min_fare_minor = ${input.minFareMinor ?? 0}, category_ids = ${input.categoryIds ?? []}, rides_per_rider = ${input.ridesPerRider},
       budget_minor = ${input.budgetMinor}, max_riders = ${input.maxRiders ?? null}, min_distance_meters = ${input.minDistanceMeters ?? 0}, currency = ${input.currency},
       time_zone = ${input.timeZone}, starts_local = ${input.startsLocal}, ends_local = ${input.endsLocal}, starts_at = ${startsAt}, ends_at = ${endsAt},
-      band_colour = ${input.bandColour ?? LOOK_DEFAULTS.bandColour}, tag_colour = ${input.tagColour ?? LOOK_DEFAULTS.tagColour}, show_on_home = ${input.showOnHome ?? false},
+      band_colour = ${input.bandColour ?? LOOK_DEFAULTS.bandColour}, tag_colour = ${input.tagColour ?? LOOK_DEFAULTS.tagColour}, show_on_home = ${input.showOnHome ?? false}, card_id = ${input.cardId ?? null},
       version = version + 1, updated_at = ${now}
     WHERE promotion_id = ${promotionId}`.execute(trx);
   if (input.designs !== undefined) await saveDesigns(trx, promotionId, input.designs, now);

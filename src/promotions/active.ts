@@ -1,4 +1,5 @@
 import type { Trx } from "../db/db.js";
+import { cardOf } from "./cards.js";
 import { canUse } from "./enrol.js";
 import { sqlGroups } from "./groupsAdapter.js";
 import { promotionOffer, ridesTaken, runningPromotions, type Names, type PromotionRow } from "./store.js";
@@ -27,6 +28,8 @@ export type ActivePromotion = {
   rideTypes: string[];
   rules: string[];
   look: { bandColour: string; tagColour: string };
+  /** The picture inside the Home promotion tab (cards.ts), its spoken label in the rider's language; null: none. */
+  card: { id: string; urls: { "3x": string }; alt: string; width: number; height: number } | null;
 };
 
 const LANGS = ["sv", "en", "fr"] as const;
@@ -70,6 +73,7 @@ export async function activePromotion(trx: Trx, riderId: string, now: Date): Pro
   if (title === "") return { promotion: null };
   const text = inLanguage(best.texts, rider.language);
   const offer = promotionOffer(best);
+  const card = await cardOf(trx, best.card_id);
   return {
     promotion: {
       id: best.promotion_id,
@@ -85,6 +89,7 @@ export async function activePromotion(trx: Trx, riderId: string, now: Date): Pro
       rideTypes: [...offer.categoryIds],
       rules: [],
       look: { bandColour: best.band_colour, tagColour: best.tag_colour },
+      card: card === null ? null : { id: card.cardId, urls: card.image.urls, alt: inLanguage(card.alt, rider.language), width: card.image.width, height: card.image.height },
     },
   };
 }
