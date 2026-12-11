@@ -14365,7 +14365,11 @@
       },
       "groupHeldByPromotions": {
         "read": "GET /admin/rider-groups/{groupId} only (RiderGroupDetail.heldByPromotions: always present there, [] when the group is no promotion's audience or no member is held); the list GET does not include it.",
-        "note": "heldByPromotions (0.18.213, contract.json#promotions.onePerRider): for each OTHER promotion that holds members of this group while a promotion using this group (rider_group_uses active) wants them, its id, name and how many of this group's members it holds. Nothing is refused: those riders stay on that promotion and join the group's promotion when it ends or its rides are used. The admin shows one line per entry: \"{riders} riders are already in promotion {name}. They'll join when {name} ends.\" Counts only, never rider ids."
+        "note": "heldByPromotions (0.18.213, contract.json#promotions.onePerRider): for each OTHER promotion that holds members of this group while a promotion using this group (rider_group_uses active) wants them, its id, name and how many of this group's members it holds. Nothing is refused: those riders stay on that promotion and join the group's promotion when it ends or its rides are used. The admin shows one line per entry with the SAME words as the promotion warning (warningText.many, and warningText.one for one rider), with A = {name}: \"{riders} riders are already in promotion {name}. They'll join this one when {name} ends or their rides on {name} are used.\" / \"1 rider is already in promotion {name}. They'll join this one when {name} ends or their rides on {name} are used.\" Counts only, never rider ids.",
+        "wording": {
+          "many": "warningText.many",
+          "one": "warningText.one"
+        }
       }
     }
   },
