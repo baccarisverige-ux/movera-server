@@ -82,7 +82,7 @@ export async function rebookWaitingAlerts(trx: Trx, tripId: string, waiting: Wai
 async function writeWaiting(trx: Trx, trip: TripRow, waiting: Waiting, now: Date): Promise<void> {
   await trx.updateTable("trips").set({ waiting: JSON.stringify(waiting) }).where("trip_id", "=", trip.trip_id).execute();
   const updated = await trx.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
-  await appendTripEvent(trx, { tripId: trip.trip_id, kind: "trip_projection", version: updated.version, occurredAt: now, projection: tripProjection(updated, "admin", { sequence: Number(updated.sequence) + 1, now }) });
+  await appendTripEvent(trx, { tripId: trip.trip_id, kind: "trip_projection", version: updated.version, occurredAt: now, projection: tripProjection(updated, "admin", { forEvent: true, sequence: Number(updated.sequence) + 1, now }) });
 }
 
 /* ---------------------------------------------------------------- from the driver's positions */
@@ -128,7 +128,7 @@ export async function maybePickupGeofence(trx: Trx, active: GeofenceFacts, fix: 
 async function writeStopVisits(trx: Trx, trip: TripRow, visits: StopVisit[], now: Date): Promise<void> {
   await trx.updateTable("trips").set({ stop_visits: JSON.stringify(visits) }).where("trip_id", "=", trip.trip_id).execute();
   const updated = await trx.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
-  await appendTripEvent(trx, { tripId: trip.trip_id, kind: "trip_projection", version: updated.version, occurredAt: now, projection: tripProjection(updated, "admin", { sequence: Number(updated.sequence) + 1, now }) });
+  await appendTripEvent(trx, { tripId: trip.trip_id, kind: "trip_projection", version: updated.version, occurredAt: now, projection: tripProjection(updated, "admin", { forEvent: true, sequence: Number(updated.sequence) + 1, now }) });
 }
 
 /** The arrive step the server runs for the driver (steps.ts autoArrive), given here so this module does not import steps.ts. */

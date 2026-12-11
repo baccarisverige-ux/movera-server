@@ -26,6 +26,7 @@ import { writeAutoMessage } from "../messages.js";
 import { backAt, chargedSecondsAt, rebookWaitingAlerts, tripGeofence } from "./geofence.js";
 import { fixCreditAtStart, lowerMoveraLines } from "../../finance/moveraCredit.js";
 import { boardDiscount } from "../../promotions/wire.js";
+import { keyedPriceAtBoarding } from "../../finance/taximeter.js";
 
 /* ---------------------------------------------------------------- the driver's steps */
 
@@ -83,6 +84,9 @@ export async function driverStep(trx: Trx, driverId: string, tripId: string, com
     const fixed = await fixCreditAtStart(trx, { ...trip, fare_lines: set.fare_lines ?? trip.fare_lines, commission_minor: set.commission_minor ?? trip.commission_minor } as TripRow, now);
     set.movera_credit_minor = fixed.creditMinor;
     if (fixed.fareLines !== null) set.fare_lines = fixed.fareLines;
+    // v0.18.209 (contract.json#moveraCredit.taximeter.routeChange): the fixed price the driver keyed BEFORE the trip (the
+    // fare as shown before boarding, before the waiting charged now), so a waiting charge here is a re-key too.
+    if (trip.taximeter_line === true) set.taximeter_keyed_minor = keyedPriceAtBoarding(trip);
     const boarded = await applyCommand(trx, trip, { command, actor: "driver", now, set });
     await etaNowLocked(trx, tripId, now);
     // From now on the server watches for the driver going silent (owner decision 2026-10-26).
@@ -232,7 +236,7 @@ async function showSilentAlert(trx: Trx, trip: TripRow, alert: SilentAlert | nul
   else if (!trip.driver_silent_alert) await openDriverSilent(trx, trip, now);
   await trx.updateTable("trips").set({ driver_silent_alert: alert === null ? null : JSON.stringify(alert) }).where("trip_id", "=", trip.trip_id).execute();
   const updated = await trx.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
-  await appendTripEvent(trx, { tripId: trip.trip_id, kind: "trip_projection", version: updated.version, occurredAt: now, projection: tripProjection(updated, "admin", { sequence: Number(updated.sequence) + 1 }) });
+  await appendTripEvent(trx, { tripId: trip.trip_id, kind: "trip_projection", version: updated.version, occurredAt: now, projection: tripProjection(updated, "admin", { forEvent: true, sequence: Number(updated.sequence) + 1 }) });
 }
 
 /**

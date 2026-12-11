@@ -49,6 +49,7 @@ import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 import { checkPriceChange } from "../quotes/priceChangeAsk.js";
 import { heardAgainAt, outageGraceMinutes } from "../drivers/presence.js";
 import { preferredMatcher } from "../areas/service.js";
+import { taximeterLineAtAccept } from "../finance/taximeter.js";
 export { TIMER, RESERVATION_TIMER_KINDS };
 
 /** What the trip keeps (trips.reservation). */
@@ -519,7 +520,8 @@ export async function acceptReservation(trx: Trx, driverId: string, tripId: stri
     command: "accept",
     actor: "driver",
     now,
-    set: { driver_id: driverId, vehicle_id: driver.vehicle_id, accepted_at: now, driver_summary: JSON.stringify(summary), rider_summary: JSON.stringify({ firstName: rider.first_name || "Rider" }), search_step: null },
+    // v0.18.209 (contract.json#moveraCredit.taximeter.setting.fixedAtAccept): the taximeter line as it is at accept.
+    set: { driver_id: driverId, vehicle_id: driver.vehicle_id, accepted_at: now, driver_summary: JSON.stringify(summary), rider_summary: JSON.stringify({ firstName: rider.first_name || "Rider" }), search_step: null, taximeter_line: await taximeterLineAtAccept(trx, trip) },
   });
   for (const [index, at] of times.reminders.entries()) await scheduleTimer(trx, { kind: TIMER.driverReminder, refId: `${tripId}:${index}`, dueAt: at, payload: { tripId, driverId } });
   await scheduleTimer(trx, { kind: TIMER.goOnline, refId: tripId, dueAt: times.goOnlineAt, payload: { driverId } });
@@ -624,7 +626,7 @@ export async function rescheduleTrip(trx: Trx, riderId: string, tripId: string, 
     await saveState(trx, tripId, { ...stateOf(changed)!, mode: plan.mode, dispatchAt: plan.dispatchAt.toISOString(), freeChangeUntil: plan.freeChangeUntil.toISOString(), noDriver: false, overdue: false, changeAsk: { until: until.toISOString(), previousAt: trip.scheduled_at.toISOString() } });
     changed = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
     // v0.18.51 §73: a held ride rescheduled is a list change (the driver's row shows "Keep it at the new time?").
-    await appendTripEvent(trx, { tripId, kind: "trip_projection", version: changed.version, occurredAt: now, projection: tripProjection(changed, "admin", { sequence: Number(changed.sequence) + 1 }), reservations: true });
+    await appendTripEvent(trx, { tripId, kind: "trip_projection", version: changed.version, occurredAt: now, projection: tripProjection(changed, "admin", { forEvent: true, sequence: Number(changed.sequence) + 1 }), reservations: true });
     await scheduleTimer(trx, { kind: TIMER.changeAsk, refId: tripId, dueAt: until, payload: { driverId: trip.driver_id } });
     await push(trx, changed, { audience: "driver", id: trip.driver_id }, "reservation_change_ask", now);
     return changed;
@@ -738,7 +740,7 @@ export async function reservationTimer(trx: Trx, timer: Timer): Promise<void> {
       await saveState(trx, tripId, { ...state, noDriver: true });
       const marked = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
       const sequence = Number(marked.sequence) + 1;
-      await appendTripEvent(trx, { tripId, kind: "trip_projection", version: marked.version, occurredAt: now, projection: tripProjection(marked, "admin", { sequence }) });
+      await appendTripEvent(trx, { tripId, kind: "trip_projection", version: marked.version, occurredAt: now, projection: tripProjection(marked, "admin", { forEvent: true, sequence }) });
       await push(trx, marked, { audience: "rider", id: marked.rider_id }, "reservation_no_driver", now);
       await startSearchNow(trx, marked, now);
       return;
@@ -764,7 +766,7 @@ export async function reservationTimer(trx: Trx, timer: Timer): Promise<void> {
         // Checker M5: the driver holds it but has not started at the pickup time: the admin is alerted, the driver told.
         await saveState(trx, tripId, { ...state, notStarted: true });
         const marked = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
-        await appendTripEvent(trx, { tripId, kind: "trip_projection", version: marked.version, occurredAt: now, projection: tripProjection(marked, "admin", { sequence: Number(marked.sequence) + 1 }) });
+        await appendTripEvent(trx, { tripId, kind: "trip_projection", version: marked.version, occurredAt: now, projection: tripProjection(marked, "admin", { forEvent: true, sequence: Number(marked.sequence) + 1 }) });
         await push(trx, marked, { audience: "driver", id: trip.driver_id }, "reservation_not_started", now);
         await pokeAlerts(trx, now);
         return;
@@ -775,7 +777,7 @@ export async function reservationTimer(trx: Trx, timer: Timer): Promise<void> {
       // v0.18.23: the admin alert "pickup time passed, no driver" at once.
       await pokeAlerts(trx, now);
       const marked = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
-      await appendTripEvent(trx, { tripId, kind: "trip_projection", version: marked.version, occurredAt: now, projection: tripProjection(marked, "admin", { sequence: Number(marked.sequence) + 1 }) });
+      await appendTripEvent(trx, { tripId, kind: "trip_projection", version: marked.version, occurredAt: now, projection: tripProjection(marked, "admin", { forEvent: true, sequence: Number(marked.sequence) + 1 }) });
       await startSearchNow(trx, marked, now);
       return;
     }
@@ -1016,7 +1018,7 @@ async function leaveCheck(trx: Trx, trip: TripRow, state: ReservationState, s: R
   await saveState(trx, trip.trip_id, next);
   if (next.atRisk !== state.atRisk || next.leaveAt !== state.leaveAt) {
     const marked = await trx.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
-    await appendTripEvent(trx, { tripId: trip.trip_id, kind: "trip_projection", version: marked.version, occurredAt: now, projection: tripProjection(marked, "admin", { sequence: Number(marked.sequence) + 1 }) });
+    await appendTripEvent(trx, { tripId: trip.trip_id, kind: "trip_projection", version: marked.version, occurredAt: now, projection: tripProjection(marked, "admin", { forEvent: true, sequence: Number(marked.sequence) + 1 }) });
   }
   if (now.getTime() < at.getTime()) await scheduleTimer(trx, { kind: TIMER.leaveCheck, refId: trip.trip_id, dueAt: new Date(now.getTime() + 2 * 60_000), payload: { driverId: trip.driver_id } });
 }

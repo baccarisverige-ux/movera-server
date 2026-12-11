@@ -6,12 +6,20 @@ import { hideDriverMoney, hidePinFromDriver, type Viewer } from "../trips/projec
 /** The realtime envelope (contract §4, RealtimeEvent) for one stored event, as one viewer may see it. */
 
 // Driver money and Movera money never reach the rider (the stored event is the admin projection).
-const RIDER_HIDDEN = new Set(["driverEarnings", "commission", "pickupPay", "driverBonus"]);
+const RIDER_HIDDEN = new Set(["driverEarnings", "commission", "pickupPay", "driverBonus", "taximeter"]);
 const SOS = (contract as unknown as { safety: { sos: { riderStatuses: string[]; driverStatuses: string[] } } }).safety.sos;
 const DRIVER_ONLY_LINES = new Set(["pickup_pay", "driver_bonus"]);
 
+// v0.18.209 (contract.json#moveraCredit.taximeter.field): the taximeter split is the driver's only; the stored event has it.
+const DRIVER_ONLY = "taximeter";
+
 export function redactProjection(projection: Record<string, unknown>, viewer: Viewer): Record<string, unknown> {
-  if (viewer === "admin") return projection;
+  if (viewer === "admin") {
+    if (!(DRIVER_ONLY in projection)) return projection;
+    const { [DRIVER_ONLY]: _t, ...admin } = projection;
+    void _t;
+    return admin;
+  }
   if (viewer === "driver") {
     const { searchStep: _s, driverSilentAlert: _a, driverRatingStatus, ...rest } = projection;
     // (the rider summary, v0.18.7 Q1, is the driver's to see)

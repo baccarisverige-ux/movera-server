@@ -10,6 +10,7 @@ import { busyLabelProblem } from "./busyLabel.js";
 import { livePickupEtaProblem } from "./livePickupEta.js";
 import { mapCarsProblem } from "../riders/nearbyRoads/settings.js";
 import { capProblem } from "../finance/moveraCreditCap.js";
+import { taximeterLineProblem } from "../finance/taximeterSetting.js";
 import { appUpdateProblem } from "./appUpdate.js";
 import { reservationSettings } from "../reservations/plan.js";
 import { rideCheckSettingsOf } from "../trips/onTripSettings.js";
@@ -148,6 +149,12 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "country_rules") {
     const cap = capProblem(zone.country, zone.currency, (document as { moveraCredit?: { weeklyCapPerDriver?: unknown } } | null)?.moveraCredit?.weeklyCapPerDriver);
     if (cap !== null) throw badRequest(`The Movera credit cap is not valid: ${cap}.`, "invalid_credit_cap");
+  }
+  // v0.18.209 (contract.json#moveraCredit.taximeter.setting): taximeterLine is { enabled: boolean }, on only with the credit
+  // switch on (400 invalid_request reason taximeter_needs_credit); country standard only (a zone's value is never read).
+  if (doc === "country_rules") {
+    const line = taximeterLineProblem(document);
+    if (line !== null) throw badRequest(line.message, line.reason);
   }
   // v0.18.139 (contract.json#driverPayRequest.setting): the monthly pay request — a valid day and https link; switched
   // on it needs the link and a minimum amount in the country's currency.
