@@ -132,14 +132,14 @@ describe("switch OFF = today", () => {
     const active = await rider.get("/rider/promotions/active");
     expect(active.status).toBe(200);
     expect(active.body["promotion"]).toBeNull();
+    // The first promotion is ended first (one promotion per rider: nothing else can be saved while "everyone" runs).
+    const p = await owner.get(`/admin/promotions/${promotionId}`);
+    expect((await owner.post(`/admin/promotions/${promotionId}/end`, { expectedVersion: p.body["version"] })).status).toBe(200);
     const draft = await owner.post("/admin/promotions", promotion({ cardId: PLACEHOLDER_CARD_ID, ...LATER }));
     expect(draft.status, JSON.stringify(draft.body)).toBe(201);
     const start = await owner.post(`/admin/promotions/${draft.body["promotionId"]}/start`, { expectedVersion: draft.body["version"] });
     expect(start.status).toBe(409);
     expect(start.body["reason"]).toBe("promotions_off");
-    // The first promotion is ended so the blocks below start clean.
-    const p = await owner.get(`/admin/promotions/${promotionId}`);
-    expect((await owner.post(`/admin/promotions/${promotionId}/end`, { expectedVersion: p.body["version"] })).status).toBe(200);
   });
 });
 
@@ -452,22 +452,31 @@ describe("owner HARD rule 2026-12-11: a rider is never in two promotions at the 
     const everyone = await owner.post("/admin/promotions", promotion({ cardId: PLACEHOLDER_CARD_ID }));
     expect(everyone.status).toBe(409);
     expect(everyone.body["details"]).toContain(`riders:${a["promotionId"]}:2`);
-    // Other riders, or other dates: saved.
+    // STRICT: other dates do not help. A promotion for next spring with a shared rider is refused while Alpha has not ended.
+    const later = await owner.post("/admin/promotions", promotion({ cardId: PLACEHOLDER_CARD_ID, audience: "picked", pickedRiderIds: [rider.id], ...LATER }));
+    expect(later.status).toBe(409);
+    expect(later.body["reason"]).toBe("promotion_overlap");
+    expect(later.body["details"]).toContain(`rider:${a["promotionId"]}:${rider.id}`);
+    // Other riders: saved, and may run beside Alpha.
     const apart = await owner.post("/admin/promotions", promotion({ cardId: PLACEHOLDER_CARD_ID, audience: "picked", pickedRiderIds: ["rdr_someone_else"] }));
     expect(apart.status, JSON.stringify(apart.body)).toBe(201);
-    const later = await owner.post("/admin/promotions", promotion({ cardId: PLACEHOLDER_CARD_ID, ...LATER }));
-    expect(later.status, JSON.stringify(later.body)).toBe(201);
     // An edit that brings a shared rider in is refused and nothing is changed.
     const edit = await owner.put(`/admin/promotions/${apart.body["promotionId"]}`, { expectedVersion: apart.body["version"], promotion: promotion({ cardId: PLACEHOLDER_CARD_ID, audience: "picked", pickedRiderIds: ["rdr_someone_else", rider.id] }) });
     expect(edit.status).toBe(409);
     expect(edit.body["reason"]).toBe("promotion_overlap");
     expect((await owner.get(`/admin/promotions/${apart.body["promotionId"]}`)).body).toMatchObject({ version: apart.body["version"], pickedRiderIds: ["rdr_someone_else"] });
-    // Moving the later one's dates onto the running one, then a start: refused at the start too ("scheduled" counts).
-    const startLater = await owner.post(`/admin/promotions/${later.body["promotionId"]}/start`, { expectedVersion: later.body["version"] });
-    expect(startLater.status, JSON.stringify(startLater.body)).toBe(200);
-    const clash = await owner.post("/admin/promotions", promotion({ cardId: PLACEHOLDER_CARD_ID, audience: "picked", pickedRiderIds: [rider.id], startsLocal: "2027-03-15T00:00", endsLocal: "2027-04-15T00:00" }));
+    // A promotion started for a later date ("scheduled") holds its riders from the start on: a third one for them is refused.
+    const scheduled = await owner.post("/admin/promotions", promotion({ cardId: PLACEHOLDER_CARD_ID, audience: "picked", pickedRiderIds: ["rdr_third"], ...LATER }));
+    const startScheduled = await owner.post(`/admin/promotions/${scheduled.body["promotionId"]}/start`, { expectedVersion: scheduled.body["version"] });
+    expect(startScheduled.status, JSON.stringify(startScheduled.body)).toBe(200);
+    const clash = await owner.post("/admin/promotions", promotion({ cardId: PLACEHOLDER_CARD_ID, audience: "picked", pickedRiderIds: ["rdr_third"] }));
     expect(clash.status).toBe(409);
-    expect(clash.body["details"]).toContain(`promotion:${later.body["promotionId"]}`);
+    expect(clash.body["details"]).toContain(`promotion:${scheduled.body["promotionId"]}`);
+    // Once Alpha has ENDED its riders are free: the same save is accepted.
+    const alpha = await owner.get(`/admin/promotions/${a["promotionId"]}`);
+    expect((await owner.post(`/admin/promotions/${a["promotionId"]}/end`, { expectedVersion: alpha.body["version"] })).status).toBe(200);
+    const after = await owner.post("/admin/promotions", promotion({ cardId: PLACEHOLDER_CARD_ID, audience: "picked", pickedRiderIds: [rider.id], ...LATER }));
+    expect(after.status, JSON.stringify(after.body)).toBe(201);
   });
 
   it("database_rule_one_open_slot_per_rider: two running promotions that share a rider (made past the admin check) give him ONE", async () => {
@@ -478,6 +487,13 @@ describe("owner HARD rule 2026-12-11: a rider is never in two promotions at the 
     const input = (percentOff: number) => ({ ...(promotion({ cardId: PLACEHOLDER_CARD_ID, audience: "picked", pickedRiderIds: [rider.id], percentOff }) as object) }) as never;
     const ids: string[] = [];
     // The engine's own functions, without the route's overlap check: what the database must still stop.
+    // The second one is for LATER dates on purpose: STRICT means no enrolment ahead either.
+    const nextInput = { ...(promotion({ cardId: PLACEHOLDER_CARD_ID, audience: "picked", pickedRiderIds: [rider.id], percentOff: 50, startsLocal: "2026-10-28T00:00", endsLocal: "2026-11-30T00:00" }) as object) } as never;
+    const nextId = await sim.db.transaction().execute(async (trx) => {
+      const p = await createPromotion(trx, who, nextInput, sim.clock.now);
+      await commandPromotion(trx, who, sqlGroups(trx), p.promotion_id, "start", p.version, sim.clock.now);
+      return p.promotion_id;
+    });
     for (const percent of [10, 30]) {
       ids.push(await sim.db.transaction().execute(async (trx) => {
         const p = await createPromotion(trx, who, input(percent), sim.clock.now);
@@ -495,6 +511,16 @@ describe("owner HARD rule 2026-12-11: a rider is never in two promotions at the 
     // The unique index itself: a second open slot for the same rider and country is refused by the database.
     await expect(sql`INSERT INTO promotion_rider_slots (slot_id, country, rider_id, promotion_id) VALUES ('psl_test_second', 'SE', ${rider.id}, ${ids[1]})`.execute(sim.db)).rejects.toMatchObject({ constraint: "promotion_rider_slots_one_open" });
     expect((await rider.get("/rider/promotions/active")).body["promotion"]).toMatchObject({ id: ids[0] });
+    // A ride booked for a day inside the LATER promotion's dates: he is still in the first one, so no enrolment ahead.
+    const booked = await rider.quote({ categoryIds: ["economy"], kind: "scheduled", scheduledAt: "2026-10-29T10:00:00Z" });
+    expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+    expect(booked.body["quotes"][0]["appliedDiscount"]?.["id"]).not.toBe(nextId);
+    expect((await sql<{ n: string }>`SELECT count(*) AS n FROM promotion_enrolments WHERE rider_id = ${rider.id} AND promotion_id = ${nextId}`.execute(sim.db)).rows[0]!.n).toBe("0");
+    // The hook for rider groups (#377): a group whose promotion is running may not take a rider another promotion holds.
+    const { ridersHeldByAnotherPromotion } = await import("../../src/promotions/overlap.js");
+    await sql`UPDATE promotions SET audience = 'group', group_id = 'grp_hook' WHERE promotion_id = ${ids[1]}`.execute(sim.db);
+    expect(await ridersHeldByAnotherPromotion(sim.db, "grp_hook", [rider.id, "rdr_free"])).toEqual([{ riderId: rider.id, promotionId: ids[0], groupPromotionId: ids[1] }]);
+    await sql`UPDATE promotions SET audience = 'picked', group_id = NULL WHERE promotion_id = ${ids[1]}`.execute(sim.db);
     // The first one ends: the rider is free, and the other promotion takes him at his next look.
     const first = await owner.get(`/admin/promotions/${ids[0]}`);
     expect((await owner.post(`/admin/promotions/${ids[0]}/end`, { expectedVersion: first.body["version"] })).status).toBe(200);

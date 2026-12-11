@@ -54,8 +54,13 @@ describe("promotions at quote time", () => {
     expect((await quote(database.db, groups(), rider, { ...pt, pickupAt: new Date("2026-12-20T00:10:00Z") })).appliedDiscount).toBeNull();
     // scheduled_promo_must_run_at_pickup: booked before the start for a pickup after it.
     const later = await startedPromotion(database.db, { country: "PT", currency: "EUR", timeZone: "Europe/Lisbon", startsLocal: "2026-12-22T00:00", endsLocal: "2026-12-23T00:00", percentOff: 50 });
-    expect((await quote(database.db, groups(), rider, { ...pt, pickupAt: new Date("2026-12-22T08:00:00Z") })).appliedDiscount?.id).toBe(later);
+    // Owner HARD rule 2026-12-11 (strict): the rider is in `id` until it ENDS, so the later promotion cannot take him
+    // ahead, even though its dates come after. A rider who is in none is judged at the pickup time, as before.
+    expect((await quote(database.db, groups(), rider, { ...pt, pickupAt: new Date("2026-12-22T08:00:00Z") })).appliedDiscount).toBeNull();
     expect((await quote(database.db, groups(), rider, { ...pt })).appliedDiscount?.id).toBe(id);
+    const free = await insertRider(database.db);
+    expect((await quote(database.db, groups(), free, { ...pt, pickupAt: new Date("2026-12-22T08:00:00Z") })).appliedDiscount?.id).toBe(later);
+    expect((await quote(database.db, groups(), free, { ...pt })).appliedDiscount).toBeNull();
   });
 });
 

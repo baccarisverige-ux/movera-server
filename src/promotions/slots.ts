@@ -6,42 +6,33 @@ import { promoId } from "./audit.js";
  * v0.18.213 draft (contract.json#promotions.onePerRider; owner HARD rule 2026-12-11): a rider can NEVER be in two
  * promotions at the same time. One open slot per rider and country (promotion_rider_slots, unique index
  * promotion_rider_slots_one_open): the database itself refuses a second one, whatever the code above it does.
- * A rider takes the slot when enrolled in a promotion and keeps it until that promotion ends (also while it is paused
- * or his rides are used: he is still "in" it); then the slot is closed, never deleted.
+ * A rider takes the slot when enrolled in a promotion and keeps it until that promotion ENDS (also while it is paused,
+ * started for a later date, or his rides are used: he is still "in" it); then the slot is closed, never deleted.
  */
 
-type Window = { promotion_id: string; country: string; starts_at: Date; ends_at: Date };
+type Holder = { promotion_id: string; country: string };
 
 /**
- * Takes the rider's place in this promotion. True: he may be enrolled; false: another promotion holds him at the same
- * time. "At the same time" is about the promotions' dates: a rider may be enrolled now in a promotion that starts after
- * his current one has ended (a booked ride is judged at its pickup time), never in two whose dates overlap.
- * 1. Enrolled in another running or paused promotion of the country whose dates overlap this one's: refused.
- * 2. The open slot belongs to a promotion that is over before this one starts: that slot is closed and this one takes it.
- * 3. The open slot belongs to a promotion that starts after this one ends: he is enrolled here without a second slot.
+ * Takes the rider's place in this promotion. True: it is his (now or already); false: another promotion holds him.
+ * STRICT (owner 2026-12-11, second answer): a rider joins a new promotion only after his current one has ENDED. No
+ * enrolment ahead, also not in a promotion whose dates come after the current one's: while the current one is running,
+ * paused or started for a later date, its slot stays open and every other promotion is refused.
  * The unique index refuses a second open slot in every case, also for two requests at the same instant.
  */
-export async function takeSlot(ex: Executor, p: Window, riderId: string, at: Date): Promise<boolean> {
-  const clash = await sql`
-    SELECT 1 FROM promotion_enrolments e JOIN promotions o ON o.promotion_id = e.promotion_id
-    WHERE e.rider_id = ${riderId} AND e.state = 'enrolled' AND o.promotion_id <> ${p.promotion_id} AND o.country = ${p.country}
-      AND o.status IN ('running', 'paused') AND o.starts_at < ${p.ends_at} AND ${p.starts_at} < o.ends_at LIMIT 1`.execute(ex);
-  if (clash.rows.length > 0) return false;
+export async function takeSlot(ex: Executor, p: Holder, riderId: string, at: Date): Promise<boolean> {
+  // A slot left open by a promotion that has ended (belt and braces: End and the sweep close them) is closed first.
   await sql`
     UPDATE promotion_rider_slots s SET released_at = ${at}
     FROM promotions o
     WHERE s.country = ${p.country} AND s.rider_id = ${riderId} AND s.released_at IS NULL AND o.promotion_id = s.promotion_id
-      AND o.promotion_id <> ${p.promotion_id} AND (o.ends_at <= ${p.starts_at} OR o.status = 'ended')`.execute(ex);
+      AND o.promotion_id <> ${p.promotion_id} AND o.status = 'ended'`.execute(ex);
   await sql`
     INSERT INTO promotion_rider_slots (slot_id, country, rider_id, promotion_id, taken_at)
     VALUES (${promoId("psl")}, ${p.country}, ${riderId}, ${p.promotion_id}, ${at})
     ON CONFLICT (country, rider_id) WHERE released_at IS NULL DO NOTHING`.execute(ex);
-  const held = await sql<{ promotion_id: string; starts_at: Date }>`
-    SELECT s.promotion_id, o.starts_at FROM promotion_rider_slots s JOIN promotions o ON o.promotion_id = s.promotion_id
-    WHERE s.country = ${p.country} AND s.rider_id = ${riderId} AND s.released_at IS NULL`.execute(ex);
-  const holder = held.rows[0];
-  if (holder === undefined) return false;
-  return holder.promotion_id === p.promotion_id || holder.starts_at.getTime() >= p.ends_at.getTime();
+  const held = await sql<{ promotion_id: string }>`
+    SELECT promotion_id FROM promotion_rider_slots WHERE country = ${p.country} AND rider_id = ${riderId} AND released_at IS NULL`.execute(ex);
+  return held.rows[0]?.promotion_id === p.promotion_id;
 }
 
 /** The promotion ended: its riders are free for another one. */
