@@ -4,25 +4,25 @@
     "valid": [
       {
         "items": [
-          { "key": "a1b2c3d4e5f6", "lat": 59.33312, "lng": 18.06721, "heading": 90, "trail": "_ociJ_mgmB?_D?aD" },
-          { "key": "f6e5d4c3b2a1", "lat": 59.3319, "lng": 18.0704, "heading": 17, "trail": "_cciJcihmBkC{@" },
-          { "key": "0a0b0c0d0e0f", "lat": 59.33401, "lng": 18.06012, "heading": 271 },
-          { "key": "1a1b1c1d1e1f", "lat": 59.3352, "lng": 18.0588 }
+          { "key": "car_demo_001", "lat": 59.33312, "lng": 18.06721, "heading": 90, "trail": "_ociJ_mgmB?_D?aD" },
+          { "key": "car_demo_002", "lat": 59.3319, "lng": 18.0704, "heading": 17, "trail": "_cciJcihmBkC{@" },
+          { "key": "car_demo_003", "lat": 59.33401, "lng": 18.06012, "heading": 271 },
+          { "key": "car_demo_004", "lat": 59.3352, "lng": 18.0588 }
         ],
         "refreshSeconds": 5,
         "radiusMeters": 3000,
         "road": { "hopFadeMeters": 250, "attribution": "© OpenStreetMap contributors" }
       },
-      { "items": [ { "key": "a1b2c3d4e5f6", "lat": 59.3331, "lng": 18.0672, "heading": 92.5 } ], "refreshSeconds": 5, "radiusMeters": 3000 },
+      { "items": [ { "key": "car_demo_001", "lat": 59.3331, "lng": 18.0672, "heading": 92.5 } ], "refreshSeconds": 5, "radiusMeters": 3000 },
       { "items": [], "refreshSeconds": 5, "radiusMeters": 3000 }
     ],
     "rejected": [
-      { "why": "a driver id in an item", "answer": { "items": [ { "key": "a1b2c3d4e5f6", "lat": 59.33312, "lng": 18.06721, "driverId": "drv_1" } ], "refreshSeconds": 5 } },
-      { "why": "a speed in an item", "answer": { "items": [ { "key": "a1b2c3d4e5f6", "lat": 59.33312, "lng": 18.06721, "speedMps": 8.2 } ], "refreshSeconds": 5 } },
-      { "why": "trail with one point", "answer": { "items": [ { "key": "a1b2c3d4e5f6", "lat": 59.33312, "lng": 18.06721, "heading": 90, "trail": "_ociJawgmB" } ], "refreshSeconds": 5 } },
-      { "why": "trail with 13 points", "answer": { "items": [ { "key": "a1b2c3d4e5f6", "lat": 48.8572, "lng": 2.3532, "heading": 45, "trail": "_eeiH_kjMSSSSSSSSSSSSSSSSSSSSSSSS" } ], "refreshSeconds": 5 } },
-      { "why": "trail not ending at the shown point", "answer": { "items": [ { "key": "a1b2c3d4e5f6", "lat": 59.334, "lng": 18.06, "heading": 90, "trail": "_ociJ_mgmB?_D?aD" } ], "refreshSeconds": 5 } },
-      { "why": "trail with a character outside the polyline alphabet", "answer": { "items": [ { "key": "a1b2c3d4e5f6", "lat": 59.33312, "lng": 18.06721, "heading": 90, "trail": "_ociJ _mgmB" } ], "refreshSeconds": 5 } },
+      { "why": "a driver id in an item", "answer": { "items": [ { "key": "car_demo_001", "lat": 59.33312, "lng": 18.06721, "driverId": "drv_1" } ], "refreshSeconds": 5 } },
+      { "why": "a speed in an item", "answer": { "items": [ { "key": "car_demo_001", "lat": 59.33312, "lng": 18.06721, "speedMps": 8.2 } ], "refreshSeconds": 5 } },
+      { "why": "trail with one point", "answer": { "items": [ { "key": "car_demo_001", "lat": 59.33312, "lng": 18.06721, "heading": 90, "trail": "_ociJawgmB" } ], "refreshSeconds": 5 } },
+      { "why": "trail with 13 points", "answer": { "items": [ { "key": "car_demo_001", "lat": 48.8572, "lng": 2.3532, "heading": 45, "trail": "_eeiH_kjMSSSSSSSSSSSSSSSSSSSSSSSS" } ], "refreshSeconds": 5 } },
+      { "why": "trail not ending at the shown point", "answer": { "items": [ { "key": "car_demo_001", "lat": 59.334, "lng": 18.06, "heading": 90, "trail": "_ociJ_mgmB?_D?aD" } ], "refreshSeconds": 5 } },
+      { "why": "trail with a character outside the polyline alphabet", "answer": { "items": [ { "key": "car_demo_001", "lat": 59.33312, "lng": 18.06721, "heading": 90, "trail": "_ociJ _mgmB" } ], "refreshSeconds": 5 } },
       { "why": "road without attribution", "answer": { "items": [], "refreshSeconds": 5, "road": { "hopFadeMeters": 250 } } },
       { "why": "road with an extra key", "answer": { "items": [], "refreshSeconds": 5, "road": { "hopFadeMeters": 250, "attribution": "© OpenStreetMap contributors", "engine": "osm" } } },
       { "why": "missing refreshSeconds", "answer": { "items": [] } }
