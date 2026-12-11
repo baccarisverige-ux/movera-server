@@ -24649,7 +24649,17 @@ paths:
         groups, drafts and vouchers; a senior admin (riders.promotions.start) starts, pauses, ends, changes the budget and
         may choose everyone; the category editor (riders.promotions.look) sets non-default colours. super has all. Every save,
         start, pause, end and budget change is audited (promotion.create, promotion.start, promotion.pause, promotion.end,
-        promotion.budget, voucher.create; voucher.redeem by a rider, with no admin).'
+        promotion.budget, voucher.create; voucher.redeem by a rider, with no admin). v0.18.213 (contract.json#promotions.wiring):
+        OWNER HARD RULE 2026-12-11 (server movera-server#388 @af86680, src/promotions/{slots,overlap,wire}.ts, migration 0167):
+        A rider can NEVER be in two promotions at the same time. One promotion per rider per country at any time. (2) Admin:
+        POST /admin/promotions, PUT /admin/promotions/{promotionId} and POST /admin/promotions/{promotionId}/start are refused
+        with 409 conflict reason promotion_overlap when the promotion shares riders AND dates with another promotion of the
+        same country that is running, paused or started for a later date (scheduled). ''everyone'' overlaps every such promotion;
+        picked riders and groups overlap by the riders they share now (a group''s members as of its last recount; the same
+        group on both always overlaps). Zones are not looked at. Nothing is saved or changed on a refusal. Error details (strings),
+        one block per other promotion: "promotion:<promotionId>", "name:<promotionId>:<name>", "riders:<promotionId>:<count
+        | all>", then up to 20 "rider:<promotionId>:<riderId>". "all" = an ''everyone'' promotion on both sides. Example:
+        ["promotion:prm_A","name:prm_A:Alpha","riders:prm_A:1","rider:prm_A:rdr_7"].'
       tags:
       - Admin · Promotions
       x-actor:
@@ -24771,7 +24781,17 @@ paths:
         claude/promotions-wire-s, 2026-12-11): POST /admin/promotions/{promotionId}/start | pause | end { expectedVersion
         } and PUT .../budget { expectedVersion, budgetMinor > 0 }: no route permission; the senior permission riders.promotions.start
         is checked per action (403 forbidden reason promotion_role). start refusals: 409 promotions_off (country switch off),
-        400 card_required, 400 three_languages_required, 409 budget_used, 409 promotion_ended.'
+        400 card_required, 400 three_languages_required, 409 budget_used, 409 promotion_ended. v0.18.213 (contract.json#promotions.wiring):
+        OWNER HARD RULE 2026-12-11 (server movera-server#388 @af86680, src/promotions/{slots,overlap,wire}.ts, migration 0167):
+        A rider can NEVER be in two promotions at the same time. One promotion per rider per country at any time. (2) Admin:
+        POST /admin/promotions, PUT /admin/promotions/{promotionId} and POST /admin/promotions/{promotionId}/start are refused
+        with 409 conflict reason promotion_overlap when the promotion shares riders AND dates with another promotion of the
+        same country that is running, paused or started for a later date (scheduled). ''everyone'' overlaps every such promotion;
+        picked riders and groups overlap by the riders they share now (a group''s members as of its last recount; the same
+        group on both always overlaps). Zones are not looked at. Nothing is saved or changed on a refusal. Error details (strings),
+        one block per other promotion: "promotion:<promotionId>", "name:<promotionId>:<name>", "riders:<promotionId>:<count
+        | all>", then up to 20 "rider:<promotionId>:<riderId>". "all" = an ''everyone'' promotion on both sides. Example:
+        ["promotion:prm_A","name:prm_A:Alpha","riders:prm_A:1","rider:prm_A:rdr_7"].'
       tags:
       - Admin · Promotions
       x-actor:
@@ -24942,11 +24962,14 @@ paths:
         paid. A promotion or voucher pauses itself (pausedReason budget) when paid + held reaches its budget and runs again
         when a release frees room. Budget, a rider''s rides and a voucher''s uses are taken under one row lock: two parallel
         bookings never both take the last place. The amount counted is never above the ride''s commission (engine.neverOwnPocket).
-        v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
-        2026-12-11): POST /admin/promotions/{promotionId}/start | pause | end { expectedVersion } and PUT .../budget { expectedVersion,
-        budgetMinor > 0 }: no route permission; the senior permission riders.promotions.start is checked per action (403 forbidden
-        reason promotion_role). start refusals: 409 promotions_off (country switch off), 400 card_required, 400 three_languages_required,
-        409 budget_used, 409 promotion_ended.'
+        Before boarding the discount line stays on the trip (server #388 @af86680): a change that rebuilds the trip''s fare
+        lines before boarding (a route change, an upgrade while searching) keeps the discount: the same % and cap are applied
+        to the new ride part (never above the budget left or Movera''s commission on the new price) and the discount FareLine
+        is in the answer''s fareLines, so the rider''s trip view never shows the full fare in between. v0.18.213 (contract.json#promotions.wiring):
+        v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): POST /admin/promotions/{promotionId}/start
+        | pause | end { expectedVersion } and PUT .../budget { expectedVersion, budgetMinor > 0 }: no route permission; the
+        senior permission riders.promotions.start is checked per action (403 forbidden reason promotion_role). start refusals:
+        409 promotions_off (country switch off), 400 card_required, 400 three_languages_required, 409 budget_used, 409 promotion_ended.'
       tags:
       - Admin · Promotions
       x-actor:
@@ -25380,7 +25403,17 @@ paths:
         2026-12-11): PUT /admin/promotions/{promotionId} { expectedVersion, promotion: PromotionInput }. Draft: every field.
         Running / paused: only names, texts, endsLocal, bandColour, tagColour, showOnHome, cardId, designs; any other changed
         field is 409 conflict reason promotion_locked_field (details "field:<name>"). Ended: 409 promotion_ended. Wrong version:
-        409 version_mismatch reason promotion_changed. A started promotion must keep a card (400 card_required).'
+        409 version_mismatch reason promotion_changed. A started promotion must keep a card (400 card_required). v0.18.213
+        (contract.json#promotions.wiring): OWNER HARD RULE 2026-12-11 (server movera-server#388 @af86680, src/promotions/{slots,overlap,wire}.ts,
+        migration 0167): A rider can NEVER be in two promotions at the same time. One promotion per rider per country at any
+        time. (2) Admin: POST /admin/promotions, PUT /admin/promotions/{promotionId} and POST /admin/promotions/{promotionId}/start
+        are refused with 409 conflict reason promotion_overlap when the promotion shares riders AND dates with another promotion
+        of the same country that is running, paused or started for a later date (scheduled). ''everyone'' overlaps every such
+        promotion; picked riders and groups overlap by the riders they share now (a group''s members as of its last recount;
+        the same group on both always overlaps). Zones are not looked at. Nothing is saved or changed on a refusal. Error
+        details (strings), one block per other promotion: "promotion:<promotionId>", "name:<promotionId>:<name>", "riders:<promotionId>:<count
+        | all>", then up to 20 "rider:<promotionId>:<riderId>". "all" = an ''everyone'' promotion on both sides. Example:
+        ["promotion:prm_A","name:prm_A:Alpha","riders:prm_A:1","rider:prm_A:rdr_7"].'
       tags:
       - Admin · Promotions
       x-actor:
@@ -37272,11 +37305,12 @@ components:
             promotion_changed 409 version_mismatch; promotion_role 403 forbidden; promotion_not_found 404). v0.18.213 wiring
             reasons: promotions_need_movera_credit, discount_not_available, promotion_locked_field, card_required, promotions_off,
             card_image_bad_type, card_image_wrong_size, card_image_too_big, card_alt_required, card_name_required, card_not_found
-            (contract.json#promotions.wiring). v0.18.109 reason: fleet_other_country (409 conflict, the driver''s country
-            is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry). v0.18.174 (contract.json#priceChangeAsk):
-            price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule with agreedQuoteId): 409 conflict:
-            the fresh price is higher than the agreed one and the rider has not accepted it; ask with the fresh quote''s price,
-            then send again with priceAccepted true.'
+            (contract.json#promotions.wiring). v0.18.213 reason: promotion_overlap (409 conflict, POST /admin/promotions,
+            PUT /admin/promotions/{promotionId}, POST /admin/promotions/{promotionId}/start; contract.json#promotions.onePerRider).
+            v0.18.109 reason: fleet_other_country (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
+            v0.18.174 (contract.json#priceChangeAsk): price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule
+            with agreedQuoteId): 409 conflict: the fresh price is higher than the agreed one and the rider has not accepted
+            it; ask with the fresh quote''s price, then send again with priceAccepted true.'
         details:
           type: array
           items:
@@ -51716,7 +51750,10 @@ components:
         commission = Quote total − driver earnings), again at board before the Movera credit is fixed (the trip''s commission
         as it is then), and at every paid end (the credit is never above the commission of the ride as it is paid). So the
         driver always gets the full fare minus commission, and Movera''s net commission on a discounted ride is never below
-        0. A ride with no commission gets no discount.'
+        0. A ride with no commission gets no discount. v0.18.213 (contract.json#promotions.wiring): (3) The quote and GET
+        /rider/promotions/active only ever use the one promotion that holds the rider (the first he qualified for), so Quote.appliedDiscount
+        never comes from two promotions. Adding a rider to a group that would put him in a second promotion: the rider is
+        not enrolled in the second one while the first holds him (the group-side refusal belongs to rider groups 0.18.210).'
       required:
       - source
       - id
@@ -51966,10 +52003,14 @@ components:
         movera_credit written (wallet first, then the discount: min(discount, fare - wallet); D4). Released on any end without
         a credit. An hourly job ends promotions past their end and settles holds nobody settled. Open: a refund''s credit
         reversal does not lower the promotion''s paid amount. Each step (quote, board, paid end) also takes min with the ride''s
-        commission as it is then (engine.neverOwnPocket). v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
-        2026-12-11): PUT /admin/promotions/{promotionId} { expectedVersion, promotion: PromotionInput }. Draft: every field.
-        Running / paused: only names, texts, endsLocal, bandColour, tagColour, showOnHome, cardId, designs; any other changed
-        field is 409 conflict reason promotion_locked_field (details "field:<name>"). Ended: 409 promotion_ended. Wrong version:
+        commission as it is then (engine.neverOwnPocket). Before boarding the discount line stays on the trip (server #388
+        @af86680): a change that rebuilds the trip''s fare lines before boarding (a route change, an upgrade while searching)
+        keeps the discount: the same % and cap are applied to the new ride part (never above the budget left or Movera''s
+        commission on the new price) and the discount FareLine is in the answer''s fareLines, so the rider''s trip view never
+        shows the full fare in between. v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11):
+        PUT /admin/promotions/{promotionId} { expectedVersion, promotion: PromotionInput }. Draft: every field. Running /
+        paused: only names, texts, endsLocal, bandColour, tagColour, showOnHome, cardId, designs; any other changed field
+        is 409 conflict reason promotion_locked_field (details "field:<name>"). Ended: 409 promotion_ended. Wrong version:
         409 version_mismatch reason promotion_changed. A started promotion must keep a card (400 card_required).'
       required:
       - promotionId
@@ -52954,7 +52995,10 @@ components:
         2026-12-11): GET /rider/promotions/active -> { promotion: ActivePromotion | null }. null while the switch is off,
         the rider has no known zone, or no running promotion is theirs (audience checked on the server; the first qualifying
         look enrols). title in the rider''s language, falling back en, sv, fr. The price is never worked out from it; it comes
-        only from Quote.appliedDiscount.'
+        only from Quote.appliedDiscount. v0.18.213 (contract.json#promotions.wiring): (3) The quote and GET /rider/promotions/active
+        only ever use the one promotion that holds the rider (the first he qualified for), so Quote.appliedDiscount never
+        comes from two promotions. Adding a rider to a group that would put him in a second promotion: the rider is not enrolled
+        in the second one while the first holds him (the group-side refusal belongs to rider groups 0.18.210).'
       required:
       - promotion
       properties:

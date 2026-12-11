@@ -1182,5 +1182,70 @@
         }
       ]
     }
+  },
+  "onePerRider": {
+    "note": "contract.json#promotions.onePerRider: the 409 promotion_overlap details, one block per other promotion; at most 20 rider lines per promotion.",
+    "refusal": {
+      "status": 409,
+      "body": {
+        "code": "conflict",
+        "reason": "promotion_overlap",
+        "details": [
+          "promotion:prm_A",
+          "name:prm_A:Alpha",
+          "riders:prm_A:1",
+          "rider:prm_A:rdr_7"
+        ]
+      }
+    },
+    "everyone": {
+      "status": 409,
+      "body": {
+        "code": "conflict",
+        "reason": "promotion_overlap",
+        "details": [
+          "promotion:prm_E",
+          "name:prm_E:Everyone December",
+          "riders:prm_E:all"
+        ]
+      }
+    },
+    "twoOthers": {
+      "status": 409,
+      "body": {
+        "code": "conflict",
+        "reason": "promotion_overlap",
+        "details": [
+          "promotion:prm_A",
+          "name:prm_A:Alpha",
+          "riders:prm_A:25",
+          "rider:prm_A:rdr_1",
+          "rider:prm_A:rdr_2",
+          "rider:prm_A:rdr_3",
+          "rider:prm_A:rdr_4",
+          "rider:prm_A:rdr_5",
+          "rider:prm_A:rdr_6",
+          "rider:prm_A:rdr_7",
+          "rider:prm_A:rdr_8",
+          "rider:prm_A:rdr_9",
+          "rider:prm_A:rdr_10",
+          "rider:prm_A:rdr_11",
+          "rider:prm_A:rdr_12",
+          "rider:prm_A:rdr_13",
+          "rider:prm_A:rdr_14",
+          "rider:prm_A:rdr_15",
+          "rider:prm_A:rdr_16",
+          "rider:prm_A:rdr_17",
+          "rider:prm_A:rdr_18",
+          "rider:prm_A:rdr_19",
+          "rider:prm_A:rdr_20",
+          "promotion:prm_B",
+          "name:prm_B:Beta",
+          "riders:prm_B:2",
+          "rider:prm_B:rdr_3",
+          "rider:prm_B:rdr_9"
+        ]
+      }
+    }
   }
 }

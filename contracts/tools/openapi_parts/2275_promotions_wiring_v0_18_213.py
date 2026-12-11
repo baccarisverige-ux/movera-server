@@ -119,3 +119,10 @@ S["AppliedDiscount"]["description"] += " " + _VW + _NOP
 S["AppliedDiscount"]["properties"]["amount"]["description"] += " Never above Movera's commission on the ride (engine.neverOwnPocket)."
 _CAP = S["PromotionCreate"]["properties"]["capMinor"]
 _CAP["description"] += " " + _VW + C["promotions"]["engine"]["adminFormText"] + " " + _NOP
+# Owner hard rule 2026-12-11: one promotion per rider per country (contract.json#promotions.onePerRider).
+_OPR = C["promotions"]["onePerRider"]
+_OPRD = _VW + _OPR["rule"] + " " + _OPR["admin"] + " " + _OPR["details"]
+for _p, _m in (("/admin/promotions", "post"), ("/admin/promotions/{promotionId}", "put"), ("/admin/promotions/{promotionId}/start", "post")):
+    PATHS[_p][_m]["description"] += " " + _OPRD
+S["AppliedDiscount"]["description"] += " " + _VW + _OPR["quote"]
+S["ActivePromotionAnswer"]["description"] += " " + _VW + _OPR["quote"]
