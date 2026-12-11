@@ -3,20 +3,25 @@ import type { Executor } from "../db/db.js";
 import { promoId } from "./audit.js";
 
 /**
- * v0.18.213 draft (contract.json#promotions.onePerRider; owner HARD rule 2026-12-11): a rider can NEVER be in two
- * promotions at the same time. One open slot per rider and country (promotion_rider_slots, unique index
+ * v0.18.213 draft (contract.json#promotions.onePerRider; owner HARD rule 2026-12-11, final form): a rider is NEVER in
+ * two promotions at once. One open slot per rider and country (promotion_rider_slots, unique index
  * promotion_rider_slots_one_open): the database itself refuses a second one, whatever the code above it does.
- * A rider takes the slot when enrolled in a promotion and keeps it until that promotion ENDS (also while it is paused,
- * started for a later date, or his rides are used: he is still "in" it); then the slot is closed, never deleted.
+ * - A promotion that includes riders another promotion holds may be saved and started: those riders stay on the first
+ *   one only, and the new one does not apply to them while the first holds them (no slot, no enrolment, no discount).
+ * - The slot is kept until the promotion ENDS (also while it is paused, started for a later date, or the rider's rides
+ *   are used); then it is closed, never deleted.
+ * - THE HANDOVER: when the first promotion ends (its end date, or an admin's End), each of its riders moves by himself
+ *   to another promotion that is running then, if he is in its audience (handover.ts): at once for an admin's End, within
+ *   five minutes for an end date, and in any case at the rider's own next look.
  */
 
 type Holder = { promotion_id: string; country: string };
 
 /**
  * Takes the rider's place in this promotion. True: it is his (now or already); false: another promotion holds him.
- * STRICT (owner 2026-12-11, second answer): a rider joins a new promotion only after his current one has ENDED. No
- * enrolment ahead, also not in a promotion whose dates come after the current one's: while the current one is running,
- * paused or started for a later date, its slot stays open and every other promotion is refused.
+ * A rider joins another promotion only after his current one has ENDED. No enrolment ahead, also not in a promotion
+ * whose dates come after the current one's: while the current one is running, paused or started for a later date, its
+ * slot stays open and no other promotion gets him.
  * The unique index refuses a second open slot in every case, also for two requests at the same instant.
  */
 export async function takeSlot(ex: Executor, p: Holder, riderId: string, at: Date): Promise<boolean> {
@@ -35,9 +40,10 @@ export async function takeSlot(ex: Executor, p: Holder, riderId: string, at: Dat
   return held.rows[0]?.promotion_id === p.promotion_id;
 }
 
-/** The promotion ended: its riders are free for another one. */
-export async function releaseSlots(ex: Executor, promotionId: string, at: Date): Promise<void> {
-  await sql`UPDATE promotion_rider_slots SET released_at = ${at} WHERE promotion_id = ${promotionId} AND released_at IS NULL`.execute(ex);
+/** The promotion ended: its riders are free for another one (the handover then looks at each of them once). */
+export async function releaseSlots(ex: Executor, promotionId: string, at: Date): Promise<number> {
+  const r = await sql`UPDATE promotion_rider_slots SET released_at = ${at} WHERE promotion_id = ${promotionId} AND released_at IS NULL`.execute(ex);
+  return Number(r.numAffectedRows ?? 0n);
 }
 
 /** Account erase: the rider's slots are closed and lose the rider id. */

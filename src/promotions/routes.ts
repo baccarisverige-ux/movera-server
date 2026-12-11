@@ -12,8 +12,8 @@ import { commandPromotion, createPromotion, setBudget, type PromotionInput } fro
 import { CARD, cardFile, listCards, updateCard, uploadCard, type CardUpload } from "./cards.js";
 import { updatePromotion } from "./edit.js";
 import { sqlGroups } from "./groupsAdapter.js";
-import { refuseOverlap } from "./overlap.js";
-import type { PromotionRow } from "./store.js";
+import { overlapsOf } from "./overlap.js";
+import { promotionById } from "./store.js";
 import { promotionsEnabled } from "./switch.js";
 import { listPromotions, promotionView, readPromotion } from "./view.js";
 import type { GroupMembership } from "./ports.js";
@@ -111,15 +111,6 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
   const write = async <T>(request: FastifyRequest, who: Principal, status: number, run: (trx: Trx) => Promise<T>) =>
     runIdempotent(deps.db, idem(request, who), async (trx) => ({ status, body: await run(trx) }));
 
-  // Owner HARD rule 2026-12-11 (overlap.ts; third answer: drafts may be saved): a START that would put a rider in two
-  // promotions is refused (409 promotion_overlap) until the other one has ended; the start is undone with the
-  // transaction. A draft enrols nobody and takes no slot, so creating and editing one is never refused for this (a
-  // started promotion's riders cannot be edited at all: promotion_locked_field).
-  const checked = async (trx: Trx, row: PromotionRow): Promise<PromotionRow> => {
-    await refuseOverlap(trx, row, row.promotion_id);
-    return row;
-  };
-
   app.post(`${API_PREFIX}/admin/promotions`, async (request, reply) => {
     const who = await authenticateAdmin(request, guard, "riders.promotions");
     const body = parseBody(PromotionSchema, request.body) as PromotionInput;
@@ -158,8 +149,7 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
           if (cardId === null) throw badRequest("Pick a Home card before the start.", "card_required");
           if (!(await promotionsEnabled(trx, country))) throw off();
         }
-        const row = await commandPromotion(trx, who, deps.groups ?? sqlGroups(trx), promotionId, command, expectedVersion, now());
-        return promotionView(trx, command === "start" ? await checked(trx, row) : row);
+        return promotionView(trx, await commandPromotion(trx, who, deps.groups ?? sqlGroups(trx), promotionId, command, expectedVersion, now()));
       })).body;
     });
   }
@@ -169,6 +159,16 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
     const { promotionId } = parseBody(Params, request.params);
     const { expectedVersion, budgetMinor } = parseBody(Budget, request.body);
     return (await write(request, who, 200, async (trx) => promotionView(trx, await setBudget(trx, who, promotionId, budgetMinor, expectedVersion, now())))).body;
+  });
+
+  // Owner 2026-12-11 (final form): nothing is refused for shared riders; the admin is WARNED. The other promotions that
+  // hold riders of this one now ("X riders are already in promotion A. They'll join this one when A ends.").
+  app.get(`${API_PREFIX}/admin/promotions/:promotionId/held-riders`, async (request) => {
+    await authenticateAdmin(request, guard, "riders.read");
+    const { promotionId } = parseBody(Params, request.params);
+    const row = await promotionById(deps.db, promotionId);
+    if (row === null) throw new ApiError("not_found", "No such promotion.", { reason: "promotion_not_found" });
+    return { promotionId, heldBy: row.status === "ended" ? [] : await overlapsOf(deps.db, row, promotionId) };
   });
 
   app.get(`${API_PREFIX}/admin/promotions/:promotionId/results`, async (request) => {

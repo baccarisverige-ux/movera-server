@@ -1,20 +1,17 @@
 import { sql } from "kysely";
 import type { Executor } from "../db/db.js";
-import { ApiError } from "../http/errors.js";
 import { groupMembers } from "./groupsAdapter.js";
 import type { PromotionRow } from "./store.js";
 
 /**
- * v0.18.213 draft (contract.json#promotions.onePerRider; owner HARD rule 2026-12-11, STRICT): a promotion may not be
- * STARTED when its riders are already in another promotion of the same country that has not ENDED (running, paused, or
- * started for a later date). The dates do not matter: a rider joins a new promotion only after his current one has
- * ended. A DRAFT may be saved meanwhile (owner's third answer): it enrols nobody and takes no slot. The start is
- * refused with 409 promotion_overlap, naming each other promotion and how many riders are in both (and
- * up to 20 of them), so the admin sees what to change.
- * - "everyone" overlaps every other promotion of the country that has not ended (riders: all of the other one's).
+ * v0.18.213 draft (contract.json#promotions.onePerRider.warning; owner HARD rule 2026-12-11, final form): which other
+ * promotions of the country hold riders of this one. NOTHING IS REFUSED for it: the promotion may be saved and started;
+ * those riders stay on the other promotion and join this one when that one ends (handover.ts). The admin panel shows it
+ * as a warning ("X riders are already in promotion A. They'll join this one when A ends.", GET
+ * /admin/promotions/{promotionId}/held-riders).
+ * - "everyone" shares riders with every other promotion of the country that has not ended (all of the other one's).
  * - picked riders / groups overlap by the riders they share now (a group's members as of its last recount).
- * Zones are not looked at: a rider rides in every zone of the country. The database rule (slots.ts) is the last guard
- * for what this check cannot see (a rider who joins a group later).
+ * Dates and zones are not looked at: a rider stays on his promotion until it ends. Up to 20 riders are listed.
  */
 
 export type Audience = Pick<PromotionRow, "country" | "audience" | "group_id" | "picked_rider_ids">;
@@ -56,26 +53,12 @@ export async function overlapsOf(ex: Executor, candidate: Audience, selfId: stri
   return found;
 }
 
-/** 409 promotion_overlap when the promotion shares riders and dates with another one. */
-export async function refuseOverlap(ex: Executor, candidate: Audience, selfId: string | null): Promise<void> {
-  const found = await overlapsOf(ex, candidate, selfId);
-  if (found.length === 0) return;
-  const words = found.map((o) => `${o.name} (${o.riders === "all" ? "all its riders" : `${o.riders} rider${o.riders === 1 ? "" : "s"}`})`).join(", ");
-  throw new ApiError("conflict", `A rider can be in one promotion at a time. These riders are already in: ${words}. Change the riders, or end that promotion first; the draft stays saved.`, {
-    reason: "promotion_overlap",
-    details: found.flatMap((o) => [`promotion:${o.promotionId}`, `name:${o.promotionId}:${o.name}`, `riders:${o.promotionId}:${o.riders}`, ...o.riderIds.map((id) => `rider:${o.promotionId}:${id}`)]),
-  });
-}
-
 /**
- * THE GROUP-SIDE HOOK (a note for rider groups, contract 0.18.210, server PR #377; not called from this branch, where
- * the group tables do not exist). "Adding a rider to a group that would put him in two promotions is refused": when a
- * rider is about to become a MEMBER of `groupId` (an admin adds him, or a recount finds him), call this with the rider
- * ids, in the same transaction. It answers the riders who may NOT be added: the group is the audience of a promotion
- * that has not ended, and the rider holds an open slot of ANOTHER promotion of that country (he is in a promotion
- * already). Refuse those riders (409 promotion_overlap with the same details format) or leave them out of the recount.
- * Without the hook the rule still holds: such a rider becomes a member but is never enrolled in the group's promotion
- * while the other one holds him (slots.ts).
+ * FOR RIDER GROUPS (contract 0.18.210, server PR #377; not called from this branch, where the group tables do not
+ * exist). With the final rule NOTHING is refused on the group side either: a rider may always be added to a group. If
+ * the group is the audience of a promotion that has not ended and another promotion holds the rider, he becomes a member
+ * but stays on his promotion, and joins the group's promotion when his ends (handover.ts). This answers those riders,
+ * for the same warning in the Groups screen ("X riders are already in promotion A. They'll join when A ends.").
  */
 export async function ridersHeldByAnotherPromotion(ex: Executor, groupId: string, riderIds: readonly string[]): Promise<Array<{ riderId: string; promotionId: string; groupPromotionId: string }>> {
   if (riderIds.length === 0) return [];

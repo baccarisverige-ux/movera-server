@@ -31,17 +31,21 @@ ALTER TABLE promotions ADD COLUMN IF NOT EXISTS card_id text;
 -- 4. promotion_rider_slots (owner HARD rule 2026-12-11: a rider is never in two promotions at the same time). One open
 --    row per rider and country: the promotion the rider is in. The unique index IS the rule: a second promotion cannot
 --    take the rider while the first holds the slot. A slot is closed (released_at), never deleted, when its promotion
---    ends; an erased account's slots are closed and lose the rider id.
+--    ends; an erased account's slots are closed and lose the rider id. A rider freed by an ended promotion moves to
+--    another running promotion he is in the audience of (the handover; handed_at marks that he was looked at).
 CREATE TABLE IF NOT EXISTS promotion_rider_slots (
   slot_id      text PRIMARY KEY,
   country      text NOT NULL,
   rider_id     text,
   promotion_id text NOT NULL REFERENCES promotions (promotion_id),
   taken_at     timestamptz NOT NULL DEFAULT now(),
-  released_at  timestamptz
+  released_at  timestamptz,
+  -- Set when the rider freed by an ended promotion was looked at for the handover to another running promotion.
+  handed_at    timestamptz
 );
 CREATE UNIQUE INDEX IF NOT EXISTS promotion_rider_slots_one_open ON promotion_rider_slots (country, rider_id) WHERE released_at IS NULL;
 CREATE INDEX IF NOT EXISTS promotion_rider_slots_promotion ON promotion_rider_slots (promotion_id) WHERE released_at IS NULL;
+CREATE INDEX IF NOT EXISTS promotion_rider_slots_handover ON promotion_rider_slots (released_at) WHERE released_at IS NOT NULL AND handed_at IS NULL;
 
 -- Run by hand only; drops the stored discounts of open quotes and the card pictures, never money records.
 -- undo:

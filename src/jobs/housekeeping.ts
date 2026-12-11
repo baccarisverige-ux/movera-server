@@ -49,7 +49,7 @@ export const BOOK_SILENCE_CHECKS = "book_silence_checks";
 export const DOCUMENT_EXPIRY = "document_expiry";
 export const SIGN_UP_REMINDERS = "sign_up_reminders";
 export const LIFT_ENDED_PAUSES = "lift_ended_pauses";
-/** v0.18.213 (contract.json#promotions.counting): promotions past their end, and held discounts nobody settled. */
+/** v0.18.213 (contract.json#promotions.counting, #promotions.onePerRider.handover): promotions past their end (their riders handed over), and held discounts nobody settled; every 5 minutes. */
 export const SWEEP_PROMOTIONS = "sweep_promotions";
 
 /** A delete clean-up: removes at most `limit` rows, returns how many it removed. */
@@ -112,7 +112,7 @@ const JOBS: Record<string, (ex: Executor, now: Date) => Promise<unknown>> = {
   [LIFT_ENDED_PAUSES]: liftEndedPauses,
   // v0.18.134 (contract.json#accountDeletion.job): erase accounts 30 days after the request (dry-run while the switch is off).
   [ACCOUNT_ERASE]: eraseDueAccounts,
-  // v0.18.213 (contract.json#promotions.counting): the hourly safety net; nothing to do while no promotion exists.
+  // v0.18.213 (contract.json#promotions.counting): every 5 minutes (JOB_EVERY_MS); nothing to do while no promotion exists.
   [SWEEP_PROMOTIONS]: sweepPromotions,
 };
 
@@ -136,10 +136,16 @@ function cleanupHandler(kind: string, cleanup: Cleanup): TimerHandler {
   };
 }
 
+/**
+ * v0.18.213 (contract.json#promotions.onePerRider.handover, owner 2026-12-11 "promptly, not just hourly"): the jobs that
+ * come back sooner than hourly. sweep_promotions every 5 minutes: with no promotion it is two empty reads.
+ */
+export const JOB_EVERY_MS: Record<string, number> = { [SWEEP_PROMOTIONS]: 5 * 60 * 1000 };
+
 function jobHandler(kind: string, job: (ex: Executor, now: Date) => Promise<unknown>): TimerHandler {
   return async (trx, timer) => {
     await job(trx, timer.firedAt);
-    await bookNext(trx, kind, new Date(timer.firedAt.getTime() + HOUR_MS));
+    await bookNext(trx, kind, new Date(timer.firedAt.getTime() + (JOB_EVERY_MS[kind] ?? HOUR_MS)));
   };
 }
 

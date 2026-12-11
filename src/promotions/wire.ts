@@ -9,6 +9,7 @@ import { discountableMinor, discountLine, pickDiscount, type AppliedDiscount, ty
 import { sqlGroups } from "./groupsAdapter.js";
 import { checkAtBoard, countHold, placeHold, releaseHold, repriceHold } from "./holds.js";
 import { judgedAt } from "./lock.js";
+import { handOver } from "./handover.js";
 import { releaseSlots } from "./slots.js";
 import { promotionOffer, runningPromotions } from "./store.js";
 import { promotionsEnabled } from "./switch.js";
@@ -198,8 +199,9 @@ export async function releaseTripDiscount(trx: Trx, tripId: string, reason: stri
 const TERMINAL_SQL = sql`(${sql.join([...TERMINAL])})`;
 
 /**
- * The hourly safety net (jobs/housekeeping.ts), at most `limit` rows a run:
- * 1. a promotion past its end (running or paused) becomes ended (the list shows the truth; it gave nothing any more);
+ * The 5-minute job (jobs/housekeeping.ts sweep_promotions), at most `limit` rows a run:
+ * 1. a promotion past its end (running or paused) becomes ended, its riders are freed and handed over to another
+ *    running promotion they are in the audience of (handover.ts);
  * 2. a hold of a quote that never became a trip, past the quote's expiry, is released;
  * 3. a hold still open on a trip that ended (a step that failed in its savepoint) is settled from the ledger: counted
  *    with the trip's movera_credit entry when there is one, released when there is none.
@@ -212,7 +214,8 @@ export async function sweepPromotions(ex: Executor, now: Date, limit = 500): Pro
     WHERE promotion_id IN (SELECT promotion_id FROM promotions WHERE status IN ('running', 'paused') AND ends_at <= ${now} LIMIT ${limit})
     RETURNING promotion_id`.execute(trx);
   for (const { promotion_id } of ended.rows) await releaseSlots(trx, promotion_id, now);
-  let changed = ended.rows.length;
+  // The handover (handover.ts): riders freed by an ended promotion move to another running one they are in the audience of.
+  let changed = ended.rows.length + (await handOver(trx, now, limit));
   const stale = await sql<{ quote_id: string }>`SELECT quote_id FROM promotion_holds WHERE state = 'held' AND trip_id IS NULL AND expires_at < ${now} LIMIT ${limit}`.execute(trx);
   for (const { quote_id } of stale.rows) if (await releaseHold(trx, { quoteId: quote_id }, "expired", now)) changed += 1;
   const open = await sql<{ trip_id: string; credited: string | null }>`
