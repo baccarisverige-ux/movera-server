@@ -24903,7 +24903,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/RiderGroup'
+                $ref: '#/components/schemas/RiderGroupDetail'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -24924,6 +24924,7 @@ paths:
         promotion uses it is 409 conflict reason group_in_use, details = their names (the error details list). An unused group:
         the admin shows a warning and asks to confirm before archiving. With promotions 0.18.213 nothing is refused for shared
         riders: a member another promotion holds stays on it and joins the group''s promotion when his own ends (contract.json#promotions.onePerRider).
+        A promotion start writes rider_group_uses (active true) and asks the group for a recount; End writes active false.
         Every create, edit, archive, recount request and settings change is written to the admin audit (rider_group.create,
         rider_group.update, rider_group.archive, rider_group.recount, rider_group.settings) with the rules, never rider ids.'
       tags:
@@ -24977,7 +24978,8 @@ paths:
         a group, or changing its rules or maxRiders, while an active promotion uses it is 409 conflict reason group_in_use,
         details = their names (the error details list). An unused group: the admin shows a warning and asks to confirm before
         archiving. With promotions 0.18.213 nothing is refused for shared riders: a member another promotion holds stays on
-        it and joins the group''s promotion when his own ends (contract.json#promotions.onePerRider). expectedVersion is required
+        it and joins the group''s promotion when his own ends (contract.json#promotions.onePerRider). A promotion start writes
+        rider_group_uses (active true) and asks the group for a recount; End writes active false. expectedVersion is required
         (409 version_mismatch).'
       tags:
       - Admin · People
@@ -37871,9 +37873,7 @@ components:
             on GET /rider/nearby-vehicles over CountryRules.mapCars.perSessionPerMinute / perAddressPerMinute, contract.json#mapCars.limits).
             v0.18.209 reasons: invalid_credit_cap (400 invalid_request, CountryRules.moveraCredit.weeklyCapPerDriver, contract.json#moveraCredit.weeklyCap),
             invalid_period (400 invalid_request, GET /admin/finance/credit-pairs over 26 weeks or from after to, contract.json#moveraCredit.pairs).
-            v0.18.210 reasons (contract.json#riderGroups.errors): filter_not_allowed, invalid_group_rule, group_too_broad
-            (400), group_not_found (404), built_in_group, group_in_use, group_archived (409), preview_rate_limited (429).
-            3 reasons (contract.json#promotions): fraud_limits_required, everyone_needs_budget, percent_invalid, limits_invalid,
+            v0.18.213 reasons (contract.json#promotions): fraud_limits_required, everyone_needs_budget, percent_invalid, limits_invalid,
             group_required, riders_required, name_required, colour_invalid, design_media_id_only, promotion_dates_invalid,
             three_languages_required, budget_used, promotion_ended, promotion_changed, promotion_not_found, promotion_role,
             voucher_code_invalid, voucher_code_taken, voucher_invalid, voucher_used, voucher_expired, promotions_setting_invalid
@@ -37881,11 +37881,12 @@ components:
             promotion_changed 409 version_mismatch; promotion_role 403 forbidden; promotion_not_found 404). v0.18.213 wiring
             reasons: promotions_need_movera_credit, discount_not_available, promotion_locked_field, card_required, promotions_off,
             card_image_bad_type, card_image_wrong_size, card_image_too_big, card_alt_required, card_name_required, card_not_found
-            (contract.json#promotions.wiring). v0.18.109 reason: fleet_other_country (409 conflict, the driver''s country
-            is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry). v0.18.174 (contract.json#priceChangeAsk):
-            price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule with agreedQuoteId): 409 conflict:
-            the fresh price is higher than the agreed one and the rider has not accepted it; ask with the fresh quote''s price,
-            then send again with priceAccepted true.'
+            (contract.json#promotions.wiring). v0.18.210 reasons (contract.json#riderGroups.errors): filter_not_allowed, invalid_group_rule,
+            group_too_broad (400), group_not_found (404), built_in_group, group_in_use, group_archived (409), preview_rate_limited
+            (429). v0.18.109 reason: fleet_other_country (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
+            v0.18.174 (contract.json#priceChangeAsk): price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule
+            with agreedQuoteId): 409 conflict: the fresh price is higher than the agreed one and the rider has not accepted
+            it; ask with the fresh quote''s price, then send again with priceAccepted true.'
         details:
           type: array
           items:
@@ -52406,7 +52407,8 @@ components:
         written by the promotion job; empty today). Archiving a group, or changing its rules or maxRiders, while an active
         promotion uses it is 409 conflict reason group_in_use, details = their names (the error details list). An unused group:
         the admin shows a warning and asks to confirm before archiving. With promotions 0.18.213 nothing is refused for shared
-        riders: a member another promotion holds stays on it and joins the group''s promotion when his own ends (contract.json#promotions.onePerRider).'
+        riders: a member another promotion holds stays on it and joins the group''s promotion when his own ends (contract.json#promotions.onePerRider).
+        A promotion start writes rider_group_uses (active true) and asks the group for a recount; End writes active false.'
       required:
       - promotionId
       - name
@@ -54157,4 +54159,143 @@ components:
                 maxItems: 20
             additionalProperties: false
           description: '[] for an ended promotion.'
+      additionalProperties: false
+    RiderGroupDetail:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): v0.18.210 (rider groups; Lane C job 1, Rules plan/LANE-C-JOB1-STEPS-S2.md
+        with the Fable round 3 fixes; owner decisions 2026-12-08 :236-248; Rule 0; X-Api-Version stays `0.5`; additive, optional;
+        server migration 0163 (rider_groups, rider_group_members, rider_group_uses, rider_group_settings); openapi part 2240;
+        follows v0.18.209): Admin > Riders > Promotions > Groups. A group is a name, rules that must all match, an optional
+        max riders with a wait list. A group has NO promotion and NO dates (promotions pick a group later). Admin-only: no
+        rider or driver app reads groups; nothing changes for a rider until a promotion uses a group. Reads: riders.read.
+        Writes (create, edit, archive, recount, preview, settings): riders.promotions. Rider names (preview examples, the
+        member list) only with riders.viewSensitive; without it the member list carries riderId, state and position only.
+        v0.18.213 (contract.json#promotions.wiring): the single-group read: RiderGroup plus heldByPromotions.'
+      required:
+      - groupId
+      - name
+      - country
+      - builtIn
+      - rules
+      - maxRiders
+      - whenFull
+      - members
+      - waiting
+      - lastCountedAt
+      - recount
+      - status
+      - usedBy
+      - version
+      - createdAt
+      - updatedAt
+      - heldByPromotions
+      properties:
+        groupId:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        country:
+          description: 'The group''s country (money rules use its currency); null = a built-in for all countries. A group
+            of a country holds only riders of that country: the country of the zone of the rider''s newest trip, else the
+            phone prefix (+46 SE, +33 FR, +216 TN), the server''s person-country rule (support desk). Built-ins (country null)
+            hold riders of every country. Erased accounts are never in a group.'
+          oneOf:
+          - $ref: '#/components/schemas/CountryCode'
+          - type: 'null'
+        builtIn:
+          type: boolean
+          description: 'One definition, on the server (Fable round 3 fix 1): the built-in segments move from the admin app
+            to the server as read-only groups (builtIn true, builtInKey). The admin reads them from GET /admin/rider-groups
+            and holds no segment rule of its own for groups. Any write to a built-in is 409 conflict reason built_in_group.
+            A built-in has no country (all countries) and no max riders.'
+        builtInKey:
+          type: string
+          enum:
+          - new
+          - loyal
+          - inactive
+          description: Built-ins only.
+        hint:
+          type: string
+          description: 'Built-ins only: the one-line hint.'
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderGroupRule'
+          maxItems: 10
+        maxRiders:
+          description: 'maxRiders set: riders enter in the order they first matched (first_matched_at, then riderId); the
+            first maxRiders are members, the rest wait (state waiting, whenFull wait_list: first in, first served). first_matched_at
+            is kept across recounts while the rider keeps matching, so a full group keeps the same riders. A rider who stops
+            matching leaves at the next recount (member or waiting) and the next waiting rider enters. Left out or null =
+            no limit (everyone who matches is a member, waiting 0).'
+          oneOf:
+          - type: integer
+            minimum: 1
+            maximum: 1000000
+          - type: 'null'
+        whenFull:
+          type: string
+          enum:
+          - wait_list
+          description: 'wait_list: first in, first served (the only value).'
+        members:
+          type: integer
+          minimum: 0
+          description: Members at the last recount.
+        waiting:
+          type: integer
+          minimum: 0
+          description: On the wait list at the last recount.
+        lastCountedAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+          description: The last finished recount; null = never counted.
+        recount:
+          $ref: '#/components/schemas/RiderGroupRecount'
+        status:
+          type: string
+          enum:
+          - active
+          - archived
+          description: 'DELETE archives (Rule 21: nothing is deleted): status archived, its member rows are removed, it leaves
+            the default list (includeArchived=true shows it) and cannot be edited again.'
+        usedBy:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderGroupUse'
+        version:
+          type: integer
+          minimum: 1
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        updatedAt:
+          $ref: '#/components/schemas/Timestamp'
+        heldByPromotions:
+          type: array
+          items:
+            type: object
+            required:
+            - promotionId
+            - name
+            - riders
+            properties:
+              promotionId:
+                $ref: '#/components/schemas/Id'
+              name:
+                type: string
+              riders:
+                type: integer
+                minimum: 1
+            additionalProperties: false
+          description: 'v0.18.213 (contract.json#promotions.wiring): heldByPromotions (0.18.213, contract.json#promotions.onePerRider):
+            for each OTHER promotion that holds members of this group while a promotion using this group (rider_group_uses
+            active) wants them, its id, name and how many of this group''s members it holds. Nothing is refused: those riders
+            stay on that promotion and join the group''s promotion when it ends or its rides are used. The admin shows one
+            line per entry: "{riders} riders are already in promotion {name}. They''ll join when {name} ends." Counts only,
+            never rider ids. GET /admin/rider-groups/{groupId} only (RiderGroupDetail.heldByPromotions: always present there,
+            [] when the group is no promotion''s audience or no member is held); the list GET does not include it.'
       additionalProperties: false

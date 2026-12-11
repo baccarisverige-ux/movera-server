@@ -137,3 +137,14 @@ S["HeldRiders"] = obj(OrderedDict([
 ]), ["promotionId", "heldBy"], _VW + _OPR["heldRiders"], addl=False)
 op("get", "/admin/promotions/{promotionId}/held-riders", "adminPromotionHeldRiders", "Riders this promotion shares with another not-ended promotion (warning)", ["admin"], "Admin · Promotions",
    params=[_PIDP], ok=(200, "HeldRiders"), permission="riders.read", read_only=True, desc=_VW + _OPR["heldRiders"])
+# Rider groups (0.18.210) read: which other promotions hold this group's members (contract.json#promotions.onePerRider.groupHeldByPromotions).
+import copy as _copy
+_GHP = C["promotions"]["onePerRider"]["groupHeldByPromotions"]
+assert "RiderGroup" in S and "RiderGroupDetail" not in S
+S["RiderGroupDetail"] = _copy.deepcopy(S["RiderGroup"])
+S["RiderGroupDetail"]["properties"]["heldByPromotions"] = arr(obj(OrderedDict([
+    ("promotionId", ref("Id")), ("name", s()), ("riders", i(minimum=1)),
+]), ["promotionId", "name", "riders"], addl=False), description=_VW + _GHP["note"] + " " + _GHP["read"])
+S["RiderGroupDetail"]["required"] = list(S["RiderGroupDetail"].get("required", [])) + ["heldByPromotions"]
+S["RiderGroupDetail"]["description"] = (S["RiderGroup"].get("description", "") + " " + _VW + "the single-group read: RiderGroup plus heldByPromotions.").strip()
+PATHS["/admin/rider-groups/{groupId}"]["get"]["responses"]["200"]["content"]["application/json"]["schema"] = ref("RiderGroupDetail")
