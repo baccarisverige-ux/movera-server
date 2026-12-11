@@ -189,9 +189,9 @@ describe("who may ask, and with what", () => {
 });
 
 describe("read limits and the sweep budget", () => {
-  it("the 21st call of a session in a minute is 429 with Retry-After; another rider is not touched", async () => {
+  it("the 31st call of a session in a minute is 429 with Retry-After; another rider is not touched", async () => {
     await place(ids[0]!, SPOTS[0]!);
-    for (let i = 0; i < 20; i++) expect((await nearby()).statusCode).toBe(200);
+    for (let i = 0; i < 30; i++) expect((await nearby()).statusCode).toBe(200);
     const refused = await nearby();
     expect(refused.statusCode).toBe(429);
     expect(refused.json()).toMatchObject({ code: "rate_limited", reason: "too_many_requests" });
@@ -217,9 +217,9 @@ describe("read limits and the sweep budget", () => {
     }
   });
 
-  it("an account that sweeps the map gets empty lists past its budget, is flagged, and keeps the cells it had", async () => {
+  it("an account that sweeps the map gets empty lists past its budget, keeps the cells it had, and is flagged at the hourly limit", async () => {
     for (let i = 0; i < 3; i++) await place(ids[i]!, SPOTS[i]!);
-    // A new account (no completed trip): 3 distinct cells a minute. The cells are 0.005° apart; the cars are within 3 km of each.
+    // A new account (no completed trip): 3 distinct cells a minute. The points are 556 m apart (cells of about 500 m); the cars are within 3 km of each.
     const cellAt = (i: number) => `lat=${NORRMALM.lat + i * 0.005}&lng=${NORRMALM.lng}`;
     for (let i = 0; i < 3; i++) expect((await nearby(cellAt(i))).json().items.length).toBeGreaterThan(0);
     const over = await nearby(cellAt(3));
@@ -229,9 +229,17 @@ describe("read limits and the sweep budget", () => {
     expect((await nearby(cellAt(0))).json().items.length).toBeGreaterThan(0);
     const other = (await signIn(app, TEST_PHONES[2]!, "rider")).headers;
     expect((await nearby(cellAt(3), other)).json().items.length).toBeGreaterThan(0);
+    // A minute's burst is not flagged (a rider on a bus does that); the hourly limit is. A stricter country
+    // setting stands in for an hour of sweeping: 4 distinct cells an hour for a new account.
+    expect(roads.limits.flags()).toEqual([]);
+    await setMapCars(database.db, "SE", { newAccountCellsPerMinute: 0, newAccountCellsPerHour: 3 }, clock.now);
+    roads.settings.forget();
+    expect((await nearby(cellAt(4))).json().items).toEqual([]);
+    await setMapCars(database.db, "SE", {}, clock.now);
+    roads.settings.forget();
     const flags = roads.limits.flags();
     expect(flags).toHaveLength(1);
-    expect(flags[0]).toMatchObject({ newAccount: true, cellsMinute: 3, cellsHour: 3 });
+    expect(flags[0]).toMatchObject({ newAccount: true, cellsHour: 3 });
     expect(Object.keys(flags[0]!).sort()).toEqual(["at", "cellsHour", "cellsMinute", "newAccount", "riderId"]);
     // The admin sees the flag, with counts only.
     const admin = await adminSession(app, database.db, "config", { now: clock.now });

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "../../src/http/errors.js";
 import { vehicleKey } from "../../src/riders/nearby.js";
 import { GOOGLE_ROADS_BATCH, GoogleRoadsFallback } from "../../src/riders/nearbyRoads/googleRoads.js";
-import { NearbyLimits } from "../../src/riders/nearbyRoads/limits.js";
+import { checkRemoveKeys, KEPT_KEYS, withKeptKeys } from "../../src/config/keptKeys.js";
+import { NearbyLimits, SWEEP_CELL_METERS, sweepCell } from "../../src/riders/nearbyRoads/limits.js";
 import { MAP_CARS_DEFAULTS, MAP_CARS_RANGES, mapCarsOf, mapCarsProblem, mapCarsValueProblem } from "../../src/riders/nearbyRoads/settings.js";
 import { scrubLogError, scrubText } from "../../src/telemetry/scrub.js";
 import { town } from "../support/roadFixture.js";
@@ -367,9 +368,9 @@ describe("read limits", () => {
   const S = MAP_CARS_DEFAULTS;
   const never = async () => false;
 
-  it("20 calls a minute per session, then 429 with the wait; another session is not touched", () => {
+  it("30 calls a minute per session, then 429 with the wait; another session is not touched", () => {
     const limits = new NearbyLimits();
-    for (let i = 0; i < 20; i++) limits.takeCall("ses_a", `10.0.0.${i}`, S, later(NOON, i));
+    for (let i = 0; i < 30; i++) limits.takeCall("ses_a", `10.0.0.${i}`, S, later(NOON, i / 2));
     let refused: ApiError | null = null;
     try {
       limits.takeCall("ses_a", "10.0.0.99", S, later(NOON, 30));
@@ -383,27 +384,30 @@ describe("read limits", () => {
     expect(() => limits.takeCall("ses_a", "10.0.0.99", S, later(NOON, 60))).not.toThrow();
   });
 
-  it("120 calls a minute per address, then 429; another address is not touched; 0 turns a limit off", () => {
+  it("600 calls a minute per address, then 429; another address is not touched; 0 turns a limit off", () => {
     const limits = new NearbyLimits();
-    for (let i = 0; i < 120; i++) limits.takeCall(`ses_${i}`, "192.0.2.7", S, NOON);
+    for (let i = 0; i < 600; i++) limits.takeCall(`ses_${i}`, "192.0.2.7", S, NOON);
     expect(() => limits.takeCall("ses_new", "192.0.2.7", S, later(NOON, 10))).toThrow(ApiError);
     expect(() => limits.takeCall("ses_other", "192.0.2.8", S, later(NOON, 10))).not.toThrow();
     const off = new NearbyLimits();
-    for (let i = 0; i < 500; i++) off.takeCall("ses_a", "192.0.2.7", { ...S, perSessionPerMinute: 0, perAddressPerMinute: 0 }, NOON);
+    for (let i = 0; i < 2000; i++) off.takeCall("ses_a", "192.0.2.7", { ...S, perSessionPerMinute: 0, perAddressPerMinute: 0 }, NOON);
   });
 
-  it("the sweep budget: 6 distinct cells a minute and 40 an hour; a known cell stays free; the account is flagged", async () => {
+  it("the sweep budget: 6 distinct cells a minute and 40 an hour; a known cell stays free; only the hourly limit flags the account", async () => {
     const limits = new NearbyLimits();
     for (let i = 0; i < 6; i++) expect(await limits.allowCell("rid_a", `c${i}`, S, later(NOON, i), never)).toBe(true);
     expect(await limits.allowCell("rid_a", "c6", S, later(NOON, 10), never)).toBe(false);
     expect(await limits.allowCell("rid_a", "c0", S, later(NOON, 11), never)).toBe(true);
     expect(await limits.allowCell("rid_b", "c6", S, later(NOON, 11), never)).toBe(true);
-    expect(limits.flags()).toEqual([{ riderId: "rid_a", at: later(NOON, 10).toISOString(), cellsMinute: 6, cellsHour: 6, newAccount: false }]);
+    // A minute's burst (a rider on a bus, in a car) gets an empty list but no flag.
+    expect(limits.flags()).toEqual([]);
     // A minute later there is room again, up to 40 in the hour.
     let allowed = 6;
     for (let minute = 1; minute < 20; minute++) for (let i = 0; i < 6; i++) if (await limits.allowCell("rid_a", `m${minute}c${i}`, S, later(NOON, minute * 61 + i), never)) allowed += 1;
     expect(allowed).toBe(40);
+    // Going over the hourly budget is what flags the account.
     expect(await limits.allowCell("rid_a", "late", S, later(NOON, 3500), never)).toBe(false);
+    expect(limits.flags()).toEqual([{ riderId: "rid_a", at: later(NOON, 3500).toISOString(), cellsMinute: 0, cellsHour: 40, newAccount: false }]);
     expect(await limits.allowCell("rid_a", "late", S, later(NOON, 3600 + 20 * 61), never)).toBe(true);
     expect(JSON.stringify(limits.flags())).not.toMatch(/lat|lng|c6|late/);
   });
@@ -419,7 +423,12 @@ describe("read limits", () => {
     expect(asked).toBe(0);
     expect(await limits.allowCell("rid_new", "c3", S, later(NOON, 5), isNew)).toBe(false);
     expect(asked).toBe(1);
-    expect(limits.flags()[0]).toMatchObject({ riderId: "rid_new", newAccount: true, cellsMinute: 3 });
+    expect(limits.flags()).toEqual([]);
+    // 15 distinct cells in the hour, then the hourly limit of a new account: refused and flagged.
+    let got = 3;
+    for (let minute = 1; got < 15; minute++) for (let i = 0; i < 3; i++) if (await limits.allowCell("rid_new", `m${minute}c${i}`, S, later(NOON, minute * 61 + i), isNew)) got += 1;
+    expect(await limits.allowCell("rid_new", "one-more", S, later(NOON, 1800), isNew)).toBe(false);
+    expect(limits.flags()[0]).toMatchObject({ riderId: "rid_new", newAccount: true, cellsHour: 15 });
     // An old account passes the same point.
     for (let i = 0; i < 6; i++) expect(await limits.allowCell("rid_old", `c${i}`, S, later(NOON, i), never)).toBe(true);
     // Limits set to 0 are off.
@@ -428,11 +437,43 @@ describe("read limits", () => {
   });
 });
 
+describe("the sweep budget's map cells", () => {
+  it("are about 500 m square at every latitude (Stockholm, Paris, Tunis), not a fixed part of a degree", () => {
+    for (const lat of [59.33, 48.86, 36.8]) {
+      const here = { lat, lng: 10.2 };
+      const step = (dLat: number, dLng: number) => ({ lat: lat + dLat / 111_320, lng: 10.2 + dLng / (111_320 * Math.cos((lat * Math.PI) / 180)) });
+      // 1 km in any direction is another cell; within one cell's row, about 2 cells per km east-west.
+      for (const [n, e] of [[1000, 0], [-1000, 0], [0, 1000], [0, -1000]] as const) expect(sweepCell(step(n, e))).not.toBe(sweepCell(here));
+      const columns = new Set(Array.from({ length: 101 }, (_v, i) => sweepCell(step(0, i * 100)).split(":")[1]));
+      expect(columns.size).toBeGreaterThanOrEqual(20);
+      expect(columns.size).toBeLessThanOrEqual(22);
+      const rows = new Set(Array.from({ length: 101 }, (_v, i) => sweepCell(step(i * 100, 0)).split(":")[0]));
+      expect(rows.size).toBeGreaterThanOrEqual(20);
+      expect(rows.size).toBeLessThanOrEqual(22);
+    }
+    expect(SWEEP_CELL_METERS).toBe(500);
+  });
+});
+
+describe("mapCars is a kept key of country_rules", () => {
+  it("a whole-document save that leaves mapCars out keeps the stored one (the kill switch is not reset)", () => {
+    expect(KEPT_KEYS.country_rules).toContain("mapCars");
+    const stored = { tips: [1], mapCars: { enabled: false, perAddressPerMinute: 900 } };
+    const saved = withKeptKeys("country_rules", stored, { tips: [2] }, []);
+    expect(saved.document).toEqual({ tips: [2], mapCars: { enabled: false, perAddressPerMinute: 900 } });
+    expect(saved.kept).toContain("mapCars");
+    // A save that sends mapCars changes it; removeKeys really removes it.
+    expect(withKeptKeys("country_rules", stored, { tips: [2], mapCars: { enabled: true } }, []).document).toEqual({ tips: [2], mapCars: { enabled: true } });
+    expect(withKeptKeys("country_rules", stored, { tips: [2] }, ["mapCars"]).document).toEqual({ tips: [2] });
+    expect(() => checkRemoveKeys("country_rules", ["mapCars"])).not.toThrow();
+  });
+});
+
 describe("the per-country settings (CountryRules.mapCars)", () => {
   it("defaults are the owner's: on, OpenStreetMap only, straightest junctions, Google caps 0", () => {
     expect(mapCarsOf(null)).toEqual(MAP_CARS_DEFAULTS);
     expect(mapCarsOf({ mapCars: {} })).toEqual(MAP_CARS_DEFAULTS);
-    expect(MAP_CARS_DEFAULTS).toMatchObject({ enabled: true, engines: ["osm"], googleDailyCap: 0, googleMonthlyCap: 0, junctionMode: "straightest", snapMaxMeters: 40, whenNoRoad: "hide", sparseMinCars: 3, sparseWalkMinMeters: 200, sparseWalkMaxMeters: 400, hideStandingAfterMinutes: 30, delayMaxSeconds: 20, perSessionPerMinute: 20, perAddressPerMinute: 120, cellsPerMinute: 6, cellsPerHour: 40 });
+    expect(MAP_CARS_DEFAULTS).toMatchObject({ enabled: true, engines: ["osm"], googleDailyCap: 0, googleMonthlyCap: 0, junctionMode: "straightest", snapMaxMeters: 40, whenNoRoad: "hide", sparseMinCars: 3, sparseWalkMinMeters: 200, sparseWalkMaxMeters: 400, hideStandingAfterMinutes: 30, delayMaxSeconds: 20, perSessionPerMinute: 30, perAddressPerMinute: 600, cellsPerMinute: 6, cellsPerHour: 40 });
     for (const [key, [lo, hi]] of Object.entries(MAP_CARS_RANGES)) {
       const value = (MAP_CARS_DEFAULTS as unknown as Record<string, number>)[key]!;
       expect(value).toBeGreaterThanOrEqual(lo);

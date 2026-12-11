@@ -11,7 +11,8 @@ import { ApiError, badRequest } from "../http/errors.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { hasStoredAnswer, readIdempotencyKey, runIdempotent } from "../http/idempotency.js";
 import { parseBody } from "../http/validate.js";
-import { NearbyCache, nearbyCell, nearbyVehicles, noNearbyVehicles } from "../riders/nearby.js";
+import { NearbyCache, nearbyVehicles, noNearbyVehicles } from "../riders/nearby.js";
+import { sweepCell } from "../riders/nearbyRoads/limits.js";
 import { NearbyRoads } from "../riders/nearbyRoads/engine.js";
 import { riderIsNew } from "../riders/nearbyRoads/newAccount.js";
 import { zoneAt } from "../config/zoneLookup.js";
@@ -301,7 +302,7 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     // Outside every open zone: an empty list; no car is read and no engine runs.
     if (zone === null || !zone.open || country === null) return noNearbyVehicles();
     // The sweep budget: an account that asks about too many distinct map cells gets an empty list, and is flagged.
-    const allowed = await nearbyRoads.limits.allowCell(who.subjectId, nearbyCell(point), settings, at, () => riderIsNew(deps.db, who.subjectId, settings.newAccountHours, at));
+    const allowed = await nearbyRoads.limits.allowCell(who.subjectId, sweepCell(point), settings, at, () => riderIsNew(deps.db, who.subjectId, settings.newAccountHours, at));
     if (!allowed) {
       request.log.warn({ event: "nearby_sweep_budget", riderId: who.subjectId }, "nearby cars: sweep budget reached, empty answer");
       return noNearbyVehicles();

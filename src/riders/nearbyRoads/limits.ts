@@ -5,10 +5,22 @@ import type { MapCarsSettings } from "./settings.js";
  * Map cars on roads, security (docs/contract-notes/map-cars-roads.md §2): the read limits of GET
  * /rider/nearby-vehicles. In memory per server copy; nothing is written anywhere.
  *  - per session and per client address: a fixed one-minute window, over it 429 rate_limited;
- *  - the sweep budget: the distinct map cells one account asks about per minute and per hour. A rider moves the pickup
- *    pin a few times; a scraper tiles the city. A cell already counted is free. Over the budget the answer is an
- *    empty list (never an error, so the limit cannot be probed) and the account is flagged for the admin.
+ *  - the sweep budget: the distinct map cells (about 500 m square, sweepCell) one account asks about per minute and
+ *    per hour. A rider moves the pickup pin a few times; a scraper tiles the city. A cell already counted is free.
+ *    Over the budget the answer is an empty list (never an error, so the limit cannot be probed). Only going over
+ *    the HOURLY budget flags the account for the admin: a minute's burst is what a rider on a bus or in a car does.
  */
+const M_PER_DEG = 111_320;
+export const SWEEP_CELL_METERS = 500;
+const SWEEP_LAT = SWEEP_CELL_METERS / M_PER_DEG;
+
+/** The sweep budget's map cell of a point: about 500 m x 500 m at every latitude (the width follows the row's latitude). */
+export function sweepCell(p: { lat: number; lng: number }): string {
+  const row = Math.floor(p.lat / SWEEP_LAT);
+  const cos = Math.max(0.01, Math.cos(((row + 0.5) * SWEEP_LAT * Math.PI) / 180));
+  return `${row}:${Math.floor(p.lng / (SWEEP_LAT / cos))}`;
+}
+
 class MinuteWindows {
   private readonly windows = new Map<string, { start: number; count: number }>();
   constructor(private readonly windowMs = 60_000) {}
@@ -61,17 +73,22 @@ export class NearbyLimits {
     let minute = 0;
     for (const t of seen.values()) if (at - t < MINUTE_MS) minute += 1;
     const hour = seen.size;
-    const over = (perMinute: number, perHour: number): boolean => (perMinute > 0 && minute >= perMinute) || (perHour > 0 && hour >= perHour);
+    const overMinute = (limit: number): boolean => limit > 0 && minute >= limit;
+    const overHour = (limit: number): boolean => limit > 0 && hour >= limit;
     let newAccount = false;
-    let refused = over(settings.cellsPerMinute, settings.cellsPerHour);
-    if (!refused && over(settings.newAccountCellsPerMinute, settings.newAccountCellsPerHour)) {
+    let refused = overMinute(settings.cellsPerMinute) || overHour(settings.cellsPerHour);
+    let hourly = overHour(settings.cellsPerHour);
+    if (!refused && (overMinute(settings.newAccountCellsPerMinute) || overHour(settings.newAccountCellsPerHour))) {
       newAccount = await isNew();
       refused = newAccount;
+      hourly = newAccount && overHour(settings.newAccountCellsPerHour);
     }
     if (refused) {
-      this.flagged.delete(riderId);
-      this.flagged.set(riderId, { riderId, at: now.toISOString(), cellsMinute: minute, cellsHour: hour, newAccount });
-      if (this.flagged.size > MAX_FLAGS) this.flagged.delete(this.flagged.keys().next().value as string);
+      if (hourly) {
+        this.flagged.delete(riderId);
+        this.flagged.set(riderId, { riderId, at: now.toISOString(), cellsMinute: minute, cellsHour: hour, newAccount });
+        if (this.flagged.size > MAX_FLAGS) this.flagged.delete(this.flagged.keys().next().value as string);
+      }
       return false;
     }
     seen.set(cell, at);

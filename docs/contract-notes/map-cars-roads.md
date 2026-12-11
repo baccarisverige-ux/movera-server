@@ -46,7 +46,7 @@ Errors and limits (new):
 | Case | Answer |
 |---|---|
 | More than `perSessionPerMinute` calls in a minute from one session, or `perAddressPerMinute` from one address | `429 rate_limited`, reason `too_many_requests`, `Retry-After` |
-| More distinct map cells than the sweep budget (`cellsPerMinute` / `cellsPerHour`; lower for new accounts) | `200` with `items: []` (not an error, so it cannot be probed); the account is flagged for the admin |
+| More distinct map cells (about 500 m square) than the sweep budget (`cellsPerMinute` / `cellsPerHour`; lower for new accounts) | `200` with `items: []` (not an error, so it cannot be probed). Going over the **hourly** budget also flags the account for the admin; a minute's burst (a rider on a bus or in a car) does not |
 | Point outside every open zone | `200` with `items: []`; no car is read |
 | `lat`/`lng` missing, not a number, out of range | `400` as today |
 
@@ -95,13 +95,14 @@ out-of-range value reads as the default. These are the owner's defaults of 2026-
 | `hideStandingAfterMinutes` | `30` | 0–1440 | In a sparse area a car standing longer than this is not shown. `0` = never hide. |
 | `delayMaxSeconds` | `20` | 0–60 | A car appears / disappears a seeded 0..N s late, so the answer does not tell when a driver went online, offline or took a trip. |
 | `midnightGapMinMinutes` / `midnightGapMaxMinutes` | `5` / `20` | 0–120, max ≥ min | After the key changes at Stockholm midnight a standing car is left out for a seeded time in this range. |
-| `perSessionPerMinute` | `20` | 0–600 | Calls per session per minute (the app needs 12). `0` = no limit. |
-| `perAddressPerMinute` | `120` | 0–6000 | Calls per client address per minute. `0` = no limit. |
+| `perSessionPerMinute` | `30` | 0–600 | Calls per session per minute (the app needs 12 on Choose a ride plus the Home poll). `0` = no limit. |
+| `perAddressPerMinute` | `600` | 0–6000 | Calls per client address per minute (many riders share one mobile-operator address). `0` = no limit. |
 | `cellsPerMinute` / `cellsPerHour` | `6` / `40` | 0–600 / 0–6000 | Distinct map cells one account may ask about. `0` = no limit. |
 | `newAccountCellsPerMinute` / `newAccountCellsPerHour` | `3` / `15` | as above | The same for an account younger than `newAccountHours` with no completed trip. |
 | `newAccountHours` | `24` | 0–720 | |
 
 `PUT /admin/config/country_rules` and its publish refuse a `mapCars` that is not valid with `400 invalid_document`.
+`mapCars` is a **kept key** of `country_rules` (`configDocs.keptKeys.country_rules`): a whole-document save from another screen that leaves it out keeps the stored value, so the kill switch and the limits are never reset by accident.
 
 ## 5. Admin API (server side only; the admin UI is a separate job)
 

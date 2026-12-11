@@ -11,7 +11,10 @@ const listed = (contract as unknown as { configDocs: { keptKeys: Record<string, 
 // v0.18.150: and realtime.oneStreamFallback (the two backup numbers under the switch), from the same contract list.
 // v0.18.154 P16c (configDocs.keptKeys.appUpdateNote): both app documents keep appUpdate.minVersion and appUpdate.storeUrls.
 export const KEPT_KEYS: Partial<Record<ConfigDoc, readonly string[]>> = {
-  country_rules: listed["country_rules"] as string[],
+  // Map cars on roads (review of #385, 2026-12-11): CountryRules.mapCars is changed by its own API only (PUT
+  // /admin/maps/cars-on-roads), so a whole-document save from another screen that leaves it out must not reset the
+  // kill switch or the limits. Listed here until the contract copy's configDocs.keptKeys.country_rules carries it.
+  country_rules: [...new Set([...(listed["country_rules"] as string[]), "mapCars"])],
   dispatch: listed["dispatch"] as string[],
   driver_app_config: listed["driver_app_config"] as string[],
   rider_app_config: listed["rider_app_config"] as string[],
