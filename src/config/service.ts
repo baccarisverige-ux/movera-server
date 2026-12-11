@@ -7,6 +7,8 @@ import { liveLocationProblem } from "../trips/liveLocation.js";
 import { searchingSheetProblem } from "./searchingSheet.js";
 import { busyLabelProblem } from "./busyLabel.js";
 import { livePickupEtaProblem } from "./livePickupEta.js";
+import { mapCarsProblem } from "../riders/nearbyRoads/settings.js";
+import { capProblem } from "../finance/moveraCreditCap.js";
 import { appUpdateProblem } from "./appUpdate.js";
 import { reservationSettings } from "../reservations/plan.js";
 import { rideCheckSettingsOf } from "../trips/onTripSettings.js";
@@ -138,6 +140,12 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
       throw badRequest(`Set an amount above 0 in ${zone.currency} to switch the owes-limit on.`, "owes_limit_needs_amount");
     }
   }
+  // v0.18.209 owner D6 (contract.json#moveraCredit.weeklyCap.error): the weekly Movera-credit cap per driver is an amount
+  // in the country's currency inside the country's range, or null (400 invalid_request reason invalid_credit_cap).
+  if (doc === "country_rules") {
+    const cap = capProblem(zone.country, zone.currency, (document as { moveraCredit?: { weeklyCapPerDriver?: unknown } } | null)?.moveraCredit?.weeklyCapPerDriver);
+    if (cap !== null) throw badRequest(`The Movera credit cap is not valid: ${cap}.`, "invalid_credit_cap");
+  }
   // v0.18.139 (contract.json#driverPayRequest.setting): the monthly pay request — a valid day and https link; switched
   // on it needs the link and a minimum amount in the country's currency.
   if (doc === "country_rules") checkPayRequestSetting(zone.currency, document);
@@ -185,6 +193,11 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "dispatch") {
     const eta = livePickupEtaProblem(document);
     if (eta !== null) throw badRequest(`The dispatch document is not valid: ${eta}.`, "invalid_document");
+  }
+  // Map cars on roads (docs/contract-notes/map-cars-roads.md §4): CountryRules.mapCars is checked here (the contract copy does not carry it yet).
+  if (doc === "country_rules") {
+    const cars = mapCarsProblem(document);
+    if (cars !== null) throw badRequest(`The country_rules document is not valid: ${cars}.`, "invalid_document");
   }
   const problem = schemaProblem(SCHEMA[doc], document);
   if (problem !== null) throw badRequest(`The ${doc} document is not valid: ${problem}.`, "invalid_document");
@@ -648,7 +661,9 @@ export async function configHistory(ex: Executor, doc: ConfigDoc, zoneId: string
 export const KEPT_ON_RESTORE: Partial<Record<ConfigDoc, readonly string[]>> = {
   // Owner 2026-11-17: the current call settings stay too (calls.adminCallRoles, calls.phoneProvider; dotted paths).
   // v0.18.139 (pricingHistory.restoreKeeps): the monthly pay request (switch, day, payment link, minimum) stays too.
-  country_rules: ["payoutMode", "payoutSchedule", "maxRiderDebt", "driverOwesLimit", "calls.adminCallRoles", "calls.phoneProvider", "driverPayRequest", "riderFeeStripe", "smsSignInOtherCountries"],
+  // Map cars on roads (review of #385, 2026-12-11): mapCars stays too, so a Restore or Undo never brings back an old
+  // kill-switch state or old limits; it is changed by PUT /admin/maps/cars-on-roads only.
+  country_rules: ["payoutMode", "payoutSchedule", "maxRiderDebt", "driverOwesLimit", "calls.adminCallRoles", "calls.phoneProvider", "driverPayRequest", "riderFeeStripe", "smsSignInOtherCountries", "mapCars"],
   // v0.18.157 (pricingHistory.restoreKeeps): the SMS sign-in for other countries stays too (super admins only change it).
   // v0.18.136 (pricingHistory.restoreKeeps): the Stripe rider fee switch stays too.
 };

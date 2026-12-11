@@ -85,6 +85,10 @@ export interface TripsTable {
   driver_summary: ColumnType<unknown, string | null | undefined, string | null>;
   /** v0.18.205 (contract.json#guestBooking; migration 0160): the guest the rider booked for (normalised), set once at booking. */
   guest_name: ColumnType<string | null, string | null | undefined, string | null>;
+  /** v0.18.209 (contract.json#moveraCredit.fixedAtStart; migration 0162): the Movera credit fixed when the trip starts (NULL = not fixed, 0 = none). */
+  movera_credit_minor: ColumnType<string | null, number | string | null | undefined, number | string | null>;
+  /** v0.18.209 (contract.json#moveraCredit.reversal; migration 0162): when the one opposite entry was written. */
+  movera_credit_reversed_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** v0.18.7 (Q1): RiderSummary for the driver and admin, set at accept. */
   rider_summary: ColumnType<unknown, string | null | undefined, string | null>;
   /** v0.18.7 (Q4): TripEta, the server's road-route ETA, refreshed by the eta timer (trips/eta.ts). */

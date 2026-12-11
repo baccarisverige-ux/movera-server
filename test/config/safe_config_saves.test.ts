@@ -51,7 +51,8 @@ describe("kept keys of a config save (v0.18.123, SF-F1-3)", () => {
   it("the server's list is the contract's list", () => {
     const kk = (contract as unknown as { configDocs: { keptKeys: Record<string, unknown> } }).configDocs.keptKeys;
     // v0.18.154 P16c adds rider_app_config (appUpdate.minVersion, appUpdate.storeUrls; test/config/app_update_p16c.test.ts).
-    expect(KEPT_KEYS).toEqual({ country_rules: kk["country_rules"], dispatch: kk["dispatch"], driver_app_config: kk["driver_app_config"], rider_app_config: kk["rider_app_config"] });
+    // Map cars on roads (2026-12-11): the server also keeps mapCars, until the contract copy's list carries it.
+    expect(KEPT_KEYS).toEqual({ country_rules: [...new Set([...(kk["country_rules"] as string[]), "mapCars"])], dispatch: kk["dispatch"], driver_app_config: kk["driver_app_config"], rider_app_config: kk["rider_app_config"] });
   });
 
   it("an old tab's country_rules save keeps payout mode, schedule, debt limits and call settings; the answer and the audit say so", async () => {
@@ -61,8 +62,8 @@ describe("kept keys of a config save (v0.18.123, SF-F1-3)", () => {
     const stale = await put("country_rules", { expectedVersion: first.json().version, country: "SE", document: { ...base(), tips: [], calls: { on: false } } });
     expect(stale.statusCode).toBe(200);
     expect(stale.json().document).toMatchObject({ ...money, tips: [], calls: { on: false, adminCallRoles: ["super", "ops"], phoneProvider: "twilio" } });
-    // v0.18.157: smsSignInOtherCountries is a kept key too, but this stored document never had it.
-    expect([...stale.json().keptKeys].sort()).toEqual([...KEPT_KEYS.country_rules!].filter((k) => k !== "smsSignInOtherCountries").sort());
+    // v0.18.157: smsSignInOtherCountries is a kept key too, but this stored document never had it (nor mapCars).
+    expect([...stale.json().keptKeys].sort()).toEqual([...KEPT_KEYS.country_rules!].filter((k) => k !== "smsSignInOtherCountries" && k !== "mapCars").sort());
     expect((await get("country_rules", "country=SE")).document).toMatchObject(money);
     expect((await lastAudit("config.draft"))["kept"]).toEqual(stale.json().keptKeys);
   });

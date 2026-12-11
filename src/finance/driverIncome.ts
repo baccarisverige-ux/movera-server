@@ -26,7 +26,7 @@ const COUNTRY_TZ = (contract as unknown as { payouts: { schedule: { countryTimeZ
 export type IncomeDetail = "quarter" | "month" | "day" | "trips";
 export const MONEY_FIELDS = ["grossFares", "tips", "bonuses", "adjustments", "pickupPay", "feeShare", "moveraCommission", "moveraFees", "netEarnings", "cashCollectedByDriver", "paidOutByMovera"] as const;
 type MoneyField = (typeof MONEY_FIELDS)[number];
-type Sums = { rides: number } & Record<MoneyField, number>;
+type Sums = { rides: number; moveraCredit: number } & Record<MoneyField, number>;
 type Money = { amountMinor: number; currency: string };
 
 export type IncomeScope = {
@@ -123,26 +123,32 @@ const SUMS = sql`
   coalesce(sum(amount) FILTER (WHERE kind = 'fee_share'), 0) AS "feeShare",
   coalesce(sum(commission) FILTER (WHERE kind = 'trip'), 0) AS "moveraCommission",
   coalesce(sum(movera_fee), 0) AS "moveraFees",
-  coalesce(sum(amount) FILTER (WHERE kind <> 'payout'), 0) AS "netEarnings",
-  coalesce(sum(cash) FILTER (WHERE kind IN ('trip', 'tip')), 0) AS "cashCollectedByDriver",
+  coalesce(sum(amount) FILTER (WHERE kind NOT IN ('payout', 'movera_credit')), 0) AS "netEarnings",
+  coalesce(sum(amount) FILTER (WHERE kind = 'movera_credit'), 0) AS "moveraCredit",
+  coalesce(sum(cash) FILTER (WHERE kind IN ('trip', 'tip')), 0) - coalesce(sum(amount) FILTER (WHERE kind = 'movera_credit'), 0) AS "cashCollectedByDriver",
   coalesce(sum(paid_out), 0) AS "paidOutByMovera"`;
 
 type Group = { payee_id: string; payee_kind: "company" | "driver"; currency: string; period: string; drivers: string[]; line_key?: string | null; trip_id?: string | null; zone_id?: string | null; payment_method?: string | null; local_time?: string; has_trip?: boolean; is_payout?: boolean } & Record<string, unknown>;
 
-const zero = (): Sums => ({ rides: 0, grossFares: 0, tips: 0, bonuses: 0, adjustments: 0, pickupPay: 0, feeShare: 0, moveraCommission: 0, moveraFees: 0, netEarnings: 0, cashCollectedByDriver: 0, paidOutByMovera: 0 });
+const zero = (): Sums => ({ rides: 0, grossFares: 0, tips: 0, bonuses: 0, adjustments: 0, pickupPay: 0, feeShare: 0, moveraCommission: 0, moveraFees: 0, netEarnings: 0, cashCollectedByDriver: 0, paidOutByMovera: 0, moveraCredit: 0 });
 const sumsOf = (g: Record<string, unknown>): Sums => {
   const s = zero();
   s.rides = Number(g["rides"] ?? 0);
   for (const f of MONEY_FIELDS) s[f] = Number(g[f] ?? 0);
+  s.moveraCredit = Number(g["moveraCredit"] ?? 0);
   return s;
 };
 const add = (into: Sums, s: Sums) => {
   into.rides += s.rides;
   for (const f of MONEY_FIELDS) into[f] += s[f];
+  into.moveraCredit += s.moveraCredit;
 };
 const view = (s: Sums, currency: string) => {
   const out: Record<string, number | Money> = { rides: s.rides };
   for (const f of MONEY_FIELDS) out[f] = { amountMinor: s[f], currency };
+  // v0.18.209 (contract.json#moveraCredit.dac7): DriverIncomeTotals.moveraCredit, only when there is one (already inside
+  // netEarnings: the entries of every kind but payout). Not a CSV column (the CSV keeps its columns).
+  if (s.moveraCredit !== 0) out["moveraCredit"] = { amountMinor: s.moveraCredit, currency };
   return out;
 };
 

@@ -20,7 +20,7 @@ import { moneyShown } from "../rules/money.js";
  * paid once. amount = trips + waiting + pickup pay + bonus + tips + fees − cash collected, and may be negative.
  */
 
-export type PayoutLineCode = "trips" | "waiting" | "pickup_pay" | "bonus" | "tips" | "cash_collected" | "fees" | "paid_to_movera";
+export type PayoutLineCode = "trips" | "waiting" | "pickup_pay" | "bonus" | "tips" | "cash_collected" | "fees" | "paid_to_movera" | "movera_credit";
 export const PAYOUT_LINES = (contract as unknown as { payouts: { lines: PayoutLineCode[] } }).payouts.lines;
 
 export type PayoutEntry = { kind: string; amountMinor: number; cashMinor: number; waitingMinor: number };
@@ -69,6 +69,10 @@ export function payoutLines(entries: readonly PayoutEntry[]): { lines: { code: P
       // S5 J8 (contract v0.18.84 debtModel.driverOwes.paidMovera): money he paid Movera another way (Swish, bank).
       case "paid_to_movera":
         sums.paid_to_movera += entry.amountMinor;
+        break;
+      // v0.18.209 (contract.json#moveraCredit.payoutLine): Movera's credit for its discounts (a reversal is negative).
+      case "movera_credit":
+        sums.movera_credit += entry.amountMinor;
         break;
     }
   }

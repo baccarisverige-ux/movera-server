@@ -7,6 +7,7 @@ import { API_PREFIX } from "../http/prefix.js";
 import { audit } from "../admin/audit.js";
 import { zonesOf } from "../admin/lists.js";
 import { narrowToZones, parseQuery, ZoneFilterQuery } from "../admin/zoneFilter.js";
+import { creditPairs } from "./creditPairs.js";
 import { checkCountry, checkIncomeQuery, checkTripLines, CSV_COLUMNS, csvLines, incomeAllPages, incomePage, ownPayee, type IncomeDetail, type IncomeScope } from "./driverIncome.js";
 
 /**
@@ -20,6 +21,7 @@ const Base = { year: z.string().max(10), month: z.string().max(10).optional(), p
 const AdminQuery = { ...Base, ...ZoneFilterQuery, detail: z.enum(["quarter", "month", "day", "trips"]).default("quarter") };
 const PageQuery = { ...AdminQuery, cursor: z.string().max(400).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) };
 const CSV_BATCH = 200;
+const PairsQuery = { country: z.string().regex(/^[A-Z]{2}$/), from: z.string().max(40).optional(), to: z.string().max(40).optional(), minTrips: z.coerce.number().int().optional(), cursor: z.string().max(400).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) };
 const DriverQuery = { year: Base.year, month: Base.month, detail: z.enum(["month", "day", "trips"]).default("month") };
 
 export async function financeRoutes(app: FastifyInstance, deps: FinanceDeps): Promise<void> {
@@ -65,6 +67,15 @@ export async function financeRoutes(app: FastifyInstance, deps: FinanceDeps): Pr
     }
     const name = `movera-driver-income-${scope.year}${scope.month ? `-${scope.month.slice(5)}` : ""}-${scope.detail}.csv`;
     return reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", `attachment; filename="${name}"`).header("cache-control", "no-store").send(Readable.from(lines()));
+  });
+
+  // v0.18.209 owner D6 (contract.json#moveraCredit.pairs.report): rider-driver pairs that ride together too often.
+  app.get(`${API_PREFIX}/admin/finance/credit-pairs`, async (request) => {
+    const who = await authenticateAdmin(request, guard, "finance.read");
+    const query = parseQuery(PairsQuery, request.query);
+    const page = await creditPairs(deps.db, who, query, now());
+    await audit(deps.db, { adminId: who.subjectId, action: "finance.credit_pairs.read", targetType: "credit_pairs", targetId: query.country, detail: { country: query.country, from: page.from, to: page.to, threshold: page.threshold, rows: page.items.length }, at: now() });
+    return page;
   });
 
   app.get(`${API_PREFIX}/driver/income-statement`, async (request) => {

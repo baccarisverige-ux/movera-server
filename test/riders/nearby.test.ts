@@ -6,6 +6,7 @@ import { seedDriver } from "../../src/drivers/service.js";
 import { readEnv } from "../../src/env.js";
 import { NearbyCache, nearbyCell, nearbyVehicles } from "../../src/riders/nearby.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
+import { setMapCars } from "../support/mapCars.js";
 import { call, NORRMALM, SODERMALM, signIn, testWorld } from "../support/world.js";
 
 /** contract v0.5.2 §13: GET /rider/nearby-vehicles, the free cars around the rider's map. */
@@ -37,6 +38,10 @@ const nearby = async (query = `lat=${NORRMALM.lat}&lng=${NORRMALM.lng}`, headers
 beforeAll(async () => {
   database = await freshDatabase();
   app = await testWorld(database.db, database.url, clock);
+  // Map cars on roads (owner 2026-12-10): this file keeps the answers of before the change (plain blur re-drawn every
+  // slot, GPS heading, 4 decimals), which is what the country's kill switch gives. The read limits and the zone check
+  // apply here too. The default behaviour is tested in test/riders/nearby_roads*.test.ts.
+  await setMapCars(database.db, "SE", { enabled: false }, clock.now);
   for (let i = 0; i < 18; i++) {
     const made = await database.db.transaction().execute((trx) =>
       seedDriver(trx, { phone: `+467000010${String(i).padStart(2, "0")}`, firstName: `Driver${i}`, make: "Volvo", model: "V60", year: 2021, color: "White", plate: `NRB ${String(100 + i)}`, categoryIds: ["economy"], zoneIds: ["Z001"] }, clock.now),

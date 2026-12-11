@@ -86,6 +86,10 @@ export async function payoutSummaries(ex: Executor, all: readonly PayoutKey[], v
       // ("Driver paid Movera", kind paid_to_movera) is not earnings and not Movera's commission: in neither number,
       // in the payout it closes or in the next one. The payout's own amount and lines still count it.
       if (e.kind === "paid_to_movera") continue;
+      // v0.18.209 (contract.json#moveraCredit.settlement, owner 2026-12-11): Movera's credit is a part of the fare paid for
+      // the rider, already inside the trip's earnings: it is not counted again in "Driver gets" (the trip's "Movera gets"
+      // is already lowered by it). The payout's own amount and lines still count it.
+      if (e.kind === "movera_credit") continue;
       const amount = Number(e.amount_minor);
       driverGets += amount;
       // v0.18.110 BQ-V44 (priceDisplay.payoutSummary.campaignBonus, supervisor MF4): a bonus campaign is Movera's money
