@@ -82,6 +82,10 @@ export interface DriverLocationsTable {
   measured_at: Timestamp;
   received_at: Timestamp;
   zone_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** v0.18.218 (contract.json#staleFix, migration 0161): the phone's clock when it sent this position again; NULL = newly measured. */
+  resent_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** v0.18.218: until when a re-sent position of a car that stands still counts (drivers/fixAge.ts); NULL = the 300 s rule only. */
+  stale_until: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 export interface VehiclesTable {

@@ -8,6 +8,7 @@ import { searchingSheetProblem } from "./searchingSheet.js";
 import { busyLabelProblem } from "./busyLabel.js";
 import { livePickupEtaProblem } from "./livePickupEta.js";
 import { mapCarsProblem } from "../riders/nearbyRoads/settings.js";
+import { staleFixProblem } from "../drivers/fixAge.js";
 import { appUpdateProblem } from "./appUpdate.js";
 import { reservationSettings } from "../reservations/plan.js";
 import { rideCheckSettingsOf } from "../trips/onTripSettings.js";
@@ -191,6 +192,12 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "country_rules") {
     const cars = mapCarsProblem(document);
     if (cars !== null) throw badRequest(`The country_rules document is not valid: ${cars}.`, "invalid_document");
+  }
+  // v0.18.218 (contract.json#staleFix.setting): CountryRules.staleFixMaxMinutes is a whole number from 5 to 60 (checked
+  // here, so the rule holds whatever contract copy the schema check reads).
+  if (doc === "country_rules") {
+    const stale = staleFixProblem(document);
+    if (stale !== null) throw badRequest(`The country_rules document is not valid: ${stale}.`, "invalid_document");
   }
   const problem = schemaProblem(SCHEMA[doc], document);
   if (problem !== null) throw badRequest(`The ${doc} document is not valid: ${problem}.`, "invalid_document");

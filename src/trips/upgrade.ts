@@ -3,7 +3,8 @@ import { contract } from "../contract/contract.js";
 import { liveDocument } from "../config/service.js";
 import type { Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
-import { DISPATCH_FIX_MAX_AGE_SECONDS } from "../drivers/service.js";
+import { positionCounts } from "../drivers/fixAge.js";
+
 import { dispatchKm } from "../dispatch/engine.js";
 import { startSearch, stopSearch } from "../dispatch/runtime.js";
 import { ApiError, badRequest } from "../http/errors.js";
@@ -148,7 +149,7 @@ export async function freeDriverRows(ex: Executor, zoneId: string, now: Date, ca
   if (categoryId !== undefined) query = query.where(sql<boolean>`${categoryId} = ANY(drivers.category_ids)`);
   return (await query
     .where(sql<boolean>`${zoneId} = ANY(drivers.zone_ids)`)
-    .where("driver_locations.measured_at", ">", new Date(now.getTime() - DISPATCH_FIX_MAX_AGE_SECONDS * 1000))
+    .where(positionCounts(now))
     .where(({ not, exists, selectFrom }) => not(exists(selectFrom("trips").select(sql`1`.as("one")).whereRef("trips.driver_id", "=", "drivers.driver_id").where("trips.status", "in", [...DRIVER_ASSIGNED]).where(NOT_HELD))))
     .execute()) as unknown as FreeDriverRow[];
 }

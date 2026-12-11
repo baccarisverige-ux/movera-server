@@ -3,7 +3,9 @@ import type { Executor, Trx } from "../../db/db.js";
 import type { TripRow } from "../../db/tripLog.js";
 import { cancelTimer, scheduleTimer } from "../../jobs/timers.js";
 import { liveDocument } from "../../config/service.js";
-import { DISPATCH_FIX_MAX_AGE_SECONDS, STALE_AFTER_SECONDS } from "../../drivers/service.js";
+import { STALE_AFTER_SECONDS } from "../../drivers/service.js";
+import { positionCounts } from "../../drivers/fixAge.js";
+
 import { busyOf, newSearch, noDriverNearbyOf, searchEndSec, startOf, waitingSteps, type DispatchDoc, type SearchState } from "../engine.js";
 import { ROUND, STEP, END, NO_END, NO_DRIVER_NEARBY_STEP, type Step, localTime, controlOf } from "./shared.js";
 
@@ -79,7 +81,7 @@ async function freeDriversInZone(ex: Executor, zoneId: string, now: Date): Promi
     .where("drivers.online_status", "=", "online")
     .where("driver_locations.zone_id", "=", zoneId)
     .where("driver_locations.received_at", ">", new Date(now.getTime() - STALE_AFTER_SECONDS * 1000))
-    .where("driver_locations.measured_at", ">", new Date(now.getTime() - DISPATCH_FIX_MAX_AGE_SECONDS * 1000))
+    .where(positionCounts(now))
     .executeTakeFirstOrThrow();
   return Number(row.n);
 }

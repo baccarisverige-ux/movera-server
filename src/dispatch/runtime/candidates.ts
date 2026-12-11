@@ -8,7 +8,9 @@ import { documentsExpiredFor } from "../../drivers/reminders.js";
 import type { Executor, Trx } from "../../db/db.js";
 import type { TripRow } from "../../db/tripLog.js";
 import { liveDocument } from "../../config/service.js";
-import { DISPATCH_FIX_MAX_AGE_SECONDS, STALE_AFTER_SECONDS } from "../../drivers/service.js";
+import { STALE_AFTER_SECONDS } from "../../drivers/service.js";
+import { positionCounts } from "../../drivers/fixAge.js";
+
 import { zoneChecker } from "../../drivers/presence.js";
 import { dispatchKm, type Candidate, type DispatchDoc } from "../engine.js";
 import { type Place, PICKUP_KMH, RADAR_LIST_MAX } from "./shared.js";
@@ -170,7 +172,7 @@ export async function poolRows(trx: Trx, trip: TripRow, doc: DispatchDoc | null,
     .where(sql<boolean>`NOT (drivers.online_status = 'on_trip' AND drivers.next_trips_off)`)
     .where(inZones)
     .where("driver_locations.received_at", ">", new Date(now.getTime() - STALE_AFTER_SECONDS * 1000))
-    .where("driver_locations.measured_at", ">", new Date(now.getTime() - DISPATCH_FIX_MAX_AGE_SECONDS * 1000));
+    .where(positionCounts(now));
   let rows: Awaited<ReturnType<ReturnType<typeof read>["execute"]>>;
   if (options.reachKm !== undefined && Number.isFinite(options.reachKm)) {
     // dispatchKm = straight line × roadFactor (≥ 1), so a box of reachKm straight-line km holds every point in reach.
