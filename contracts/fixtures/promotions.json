@@ -1184,7 +1184,7 @@
     }
   },
   "onePerRider": {
-    "note": "contract.json#promotions.onePerRider, owner 2026-12-11 FINAL form: nothing is refused for shared riders; a rider holds one open slot per country until that promotion ENDS; at the end he moves to the oldest running promotion whose audience has him (if it has room), else he is free. at = the moment of the step; expect.slot = the promotion holding the rider after the step (null = free). verify_v0_18_213.py replays them with a reference.",
+    "note": "contract.json#promotions.onePerRider, owner 2026-12-11 FINAL form: nothing is refused for shared riders; a rider holds one open slot per country until that promotion ENDS; at the end he moves to the oldest running promotion whose audience has him (if it has room), else he is free. at = the moment of the step; expect.slot = the promotion holding the rider after the step (null = free). verify_v0_18_213.py replays them with a reference. Owner 2026-12-11: the slot also closes when the rider has used ALL his rides (paid ends; step kind paid_end), and a rider waiting on a full promotion does not try the next one (waiting_blocks_the_next).",
     "cases": [
       {
         "name": "hold_second_started_but_not_applied",
@@ -1421,6 +1421,103 @@
             "startsAt": "2026-12-01T00:00:00Z",
             "endsAt": "2026-12-31T22:59:00Z",
             "maxRiders": 1
+          }
+        ],
+        "slots": {
+          "rdr_7": "prm_A",
+          "rdr_9": "prm_B"
+        },
+        "step": {
+          "kind": "end",
+          "promotion": "prm_A"
+        },
+        "expect": {
+          "slot": {
+            "rdr_7": null,
+            "rdr_9": "prm_B"
+          },
+          "waitingOn": {
+            "rdr_7": "prm_B"
+          }
+        }
+      },
+      {
+        "name": "handover_rides_used",
+        "promotions": [
+          {
+            "id": "prm_A",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ],
+            "ridesPerRider": 1
+          },
+          {
+            "id": "prm_B",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-05T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          }
+        ],
+        "slots": {
+          "rdr_7": "prm_A"
+        },
+        "step": {
+          "kind": "paid_end",
+          "promotion": "prm_A",
+          "rider": "rdr_7"
+        },
+        "expect": {
+          "slot": {
+            "rdr_7": "prm_B"
+          },
+          "quoteDiscountFrom": {
+            "rdr_7": "prm_B"
+          },
+          "promotionStatus": {
+            "prm_A": "running"
+          }
+        }
+      },
+      {
+        "name": "waiting_blocks_the_next",
+        "promotions": [
+          {
+            "id": "prm_A",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          },
+          {
+            "id": "prm_B",
+            "status": "running",
+            "audience": "everyone",
+            "createdAt": "2026-12-05T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "maxRiders": 1
+          },
+          {
+            "id": "prm_C",
+            "status": "running",
+            "audience": "everyone",
+            "createdAt": "2026-12-08T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z"
           }
         ],
         "slots": {

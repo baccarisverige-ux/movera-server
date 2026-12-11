@@ -24653,14 +24653,18 @@ paths:
         Owner 2026-12-11, FINAL form (replaces the earlier refuse versions; server movera-server#388 "one promotion per rider,
         final form", src/promotions/{slots,handover,overlap,routes}.ts, jobs/housekeeping.ts, migration 0167): (1) A rider
         is never in two promotions at once: one open slot per rider and country (server table promotion_rider_slots, database
-        unique index), kept until the promotion ENDS; closed, never deleted. (2) NOTHING IS REFUSED for shared riders. A promotion
-        that includes riders another promotion holds may be saved AND started (POST /admin/promotions, PUT /admin/promotions/{promotionId},
-        POST .../start). Those riders stay on the first promotion only: the new one does not apply to them while the first
-        holds them (no slot, no enrolment, no discount, not in GET /rider/promotions/active). Dates are not looked at; there
-        is no enrolment ahead. (3) HANDOVER: when the first promotion ENDS (its end date, or an admin''s End), each rider
-        it held moves AUTOMATICALLY to another promotion, if that one is running then (status running and inside its dates)
-        and the rider is in its audience (everyone / a picked rider / a member of its group now). The oldest such promotion
-        takes him; with its max riders full he waits there. A rider no promotion wants is free. At once on an admin''s End
+        unique index), kept until the promotion ENDS, or until the rider has used ALL his rides per rider of it (owner decision
+        2026-12-11: counted rides = paid ends; held ones do not count); then it is closed, never deleted. (2) NOTHING IS REFUSED
+        for shared riders. A promotion that includes riders another promotion holds may be saved AND started (POST /admin/promotions,
+        PUT /admin/promotions/{promotionId}, POST .../start). Those riders stay on the first promotion only: the new one does
+        not apply to them while the first holds them (no slot, no enrolment, no discount, not in GET /rider/promotions/active).
+        Dates are not looked at; there is no enrolment ahead. (3) HANDOVER: when the first promotion ENDS (its end date, or
+        an admin''s End), OR when the rider has used ALL his rides of it (at the paid end that uses his last ride, and in
+        sweep_promotions as a safety net), the rider moves AUTOMATICALLY to another promotion, if that one is running then
+        (status running and inside its dates) and he is in its audience (everyone / a picked rider / a member of its group
+        now) and has rides left in it. The OLDEST such promotion (created first, then promotionId) takes him. If its maxRiders
+        is full he waits on ITS waiting list and does NOT try the next promotion; while he waits there no other promotion
+        takes him (also not at his own quote / Home look). A rider no promotion wants is free. At once on an admin''s End
         (the first 500 riders in the same transaction), within 5 minutes for an end date and for the rest of a big promotion
         (server job sweep_promotions, every 5 minutes), and in any case at the rider''s own next quote / Home look. A paused
         promotion takes nobody at the handover; when it runs again the rider joins at his next look.'
@@ -24789,14 +24793,18 @@ paths:
         Owner 2026-12-11, FINAL form (replaces the earlier refuse versions; server movera-server#388 "one promotion per rider,
         final form", src/promotions/{slots,handover,overlap,routes}.ts, jobs/housekeeping.ts, migration 0167): (1) A rider
         is never in two promotions at once: one open slot per rider and country (server table promotion_rider_slots, database
-        unique index), kept until the promotion ENDS; closed, never deleted. (2) NOTHING IS REFUSED for shared riders. A promotion
-        that includes riders another promotion holds may be saved AND started (POST /admin/promotions, PUT /admin/promotions/{promotionId},
-        POST .../start). Those riders stay on the first promotion only: the new one does not apply to them while the first
-        holds them (no slot, no enrolment, no discount, not in GET /rider/promotions/active). Dates are not looked at; there
-        is no enrolment ahead. (3) HANDOVER: when the first promotion ENDS (its end date, or an admin''s End), each rider
-        it held moves AUTOMATICALLY to another promotion, if that one is running then (status running and inside its dates)
-        and the rider is in its audience (everyone / a picked rider / a member of its group now). The oldest such promotion
-        takes him; with its max riders full he waits there. A rider no promotion wants is free. At once on an admin''s End
+        unique index), kept until the promotion ENDS, or until the rider has used ALL his rides per rider of it (owner decision
+        2026-12-11: counted rides = paid ends; held ones do not count); then it is closed, never deleted. (2) NOTHING IS REFUSED
+        for shared riders. A promotion that includes riders another promotion holds may be saved AND started (POST /admin/promotions,
+        PUT /admin/promotions/{promotionId}, POST .../start). Those riders stay on the first promotion only: the new one does
+        not apply to them while the first holds them (no slot, no enrolment, no discount, not in GET /rider/promotions/active).
+        Dates are not looked at; there is no enrolment ahead. (3) HANDOVER: when the first promotion ENDS (its end date, or
+        an admin''s End), OR when the rider has used ALL his rides of it (at the paid end that uses his last ride, and in
+        sweep_promotions as a safety net), the rider moves AUTOMATICALLY to another promotion, if that one is running then
+        (status running and inside its dates) and he is in its audience (everyone / a picked rider / a member of its group
+        now) and has rides left in it. The OLDEST such promotion (created first, then promotionId) takes him. If its maxRiders
+        is full he waits on ITS waiting list and does NOT try the next promotion; while he waits there no other promotion
+        takes him (also not at his own quote / Home look). A rider no promotion wants is free. At once on an admin''s End
         (the first 500 riders in the same transaction), within 5 minutes for an end date and for the rest of a big promotion
         (server job sweep_promotions, every 5 minutes), and in any case at the rider''s own next quote / Home look. A paused
         promotion takes nobody at the handover; when it runs again the rider joins at his next look.'
@@ -24919,14 +24927,18 @@ paths:
         Owner 2026-12-11, FINAL form (replaces the earlier refuse versions; server movera-server#388 "one promotion per rider,
         final form", src/promotions/{slots,handover,overlap,routes}.ts, jobs/housekeeping.ts, migration 0167): (1) A rider
         is never in two promotions at once: one open slot per rider and country (server table promotion_rider_slots, database
-        unique index), kept until the promotion ENDS; closed, never deleted. (2) NOTHING IS REFUSED for shared riders. A promotion
-        that includes riders another promotion holds may be saved AND started (POST /admin/promotions, PUT /admin/promotions/{promotionId},
-        POST .../start). Those riders stay on the first promotion only: the new one does not apply to them while the first
-        holds them (no slot, no enrolment, no discount, not in GET /rider/promotions/active). Dates are not looked at; there
-        is no enrolment ahead. (3) HANDOVER: when the first promotion ENDS (its end date, or an admin''s End), each rider
-        it held moves AUTOMATICALLY to another promotion, if that one is running then (status running and inside its dates)
-        and the rider is in its audience (everyone / a picked rider / a member of its group now). The oldest such promotion
-        takes him; with its max riders full he waits there. A rider no promotion wants is free. At once on an admin''s End
+        unique index), kept until the promotion ENDS, or until the rider has used ALL his rides per rider of it (owner decision
+        2026-12-11: counted rides = paid ends; held ones do not count); then it is closed, never deleted. (2) NOTHING IS REFUSED
+        for shared riders. A promotion that includes riders another promotion holds may be saved AND started (POST /admin/promotions,
+        PUT /admin/promotions/{promotionId}, POST .../start). Those riders stay on the first promotion only: the new one does
+        not apply to them while the first holds them (no slot, no enrolment, no discount, not in GET /rider/promotions/active).
+        Dates are not looked at; there is no enrolment ahead. (3) HANDOVER: when the first promotion ENDS (its end date, or
+        an admin''s End), OR when the rider has used ALL his rides of it (at the paid end that uses his last ride, and in
+        sweep_promotions as a safety net), the rider moves AUTOMATICALLY to another promotion, if that one is running then
+        (status running and inside its dates) and he is in its audience (everyone / a picked rider / a member of its group
+        now) and has rides left in it. The OLDEST such promotion (created first, then promotionId) takes him. If its maxRiders
+        is full he waits on ITS waiting list and does NOT try the next promotion; while he waits there no other promotion
+        takes him (also not at his own quote / Home look). A rider no promotion wants is free. At once on an admin''s End
         (the first 500 riders in the same transaction), within 5 minutes for an end date and for the rest of a big promotion
         (server job sweep_promotions, every 5 minutes), and in any case at the rider''s own next quote / Home look. A paused
         promotion takes nobody at the handover; when it runs again the rider joins at his next look.'
@@ -25429,17 +25441,21 @@ paths:
         (contract.json#promotions.wiring): Owner 2026-12-11, FINAL form (replaces the earlier refuse versions; server movera-server#388
         "one promotion per rider, final form", src/promotions/{slots,handover,overlap,routes}.ts, jobs/housekeeping.ts, migration
         0167): (1) A rider is never in two promotions at once: one open slot per rider and country (server table promotion_rider_slots,
-        database unique index), kept until the promotion ENDS; closed, never deleted. (2) NOTHING IS REFUSED for shared riders.
-        A promotion that includes riders another promotion holds may be saved AND started (POST /admin/promotions, PUT /admin/promotions/{promotionId},
-        POST .../start). Those riders stay on the first promotion only: the new one does not apply to them while the first
-        holds them (no slot, no enrolment, no discount, not in GET /rider/promotions/active). Dates are not looked at; there
-        is no enrolment ahead. (3) HANDOVER: when the first promotion ENDS (its end date, or an admin''s End), each rider
-        it held moves AUTOMATICALLY to another promotion, if that one is running then (status running and inside its dates)
-        and the rider is in its audience (everyone / a picked rider / a member of its group now). The oldest such promotion
-        takes him; with its max riders full he waits there. A rider no promotion wants is free. At once on an admin''s End
-        (the first 500 riders in the same transaction), within 5 minutes for an end date and for the rest of a big promotion
-        (server job sweep_promotions, every 5 minutes), and in any case at the rider''s own next quote / Home look. A paused
-        promotion takes nobody at the handover; when it runs again the rider joins at his next look.'
+        database unique index), kept until the promotion ENDS, or until the rider has used ALL his rides per rider of it (owner
+        decision 2026-12-11: counted rides = paid ends; held ones do not count); then it is closed, never deleted. (2) NOTHING
+        IS REFUSED for shared riders. A promotion that includes riders another promotion holds may be saved AND started (POST
+        /admin/promotions, PUT /admin/promotions/{promotionId}, POST .../start). Those riders stay on the first promotion
+        only: the new one does not apply to them while the first holds them (no slot, no enrolment, no discount, not in GET
+        /rider/promotions/active). Dates are not looked at; there is no enrolment ahead. (3) HANDOVER: when the first promotion
+        ENDS (its end date, or an admin''s End), OR when the rider has used ALL his rides of it (at the paid end that uses
+        his last ride, and in sweep_promotions as a safety net), the rider moves AUTOMATICALLY to another promotion, if that
+        one is running then (status running and inside its dates) and he is in its audience (everyone / a picked rider / a
+        member of its group now) and has rides left in it. The OLDEST such promotion (created first, then promotionId) takes
+        him. If its maxRiders is full he waits on ITS waiting list and does NOT try the next promotion; while he waits there
+        no other promotion takes him (also not at his own quote / Home look). A rider no promotion wants is free. At once
+        on an admin''s End (the first 500 riders in the same transaction), within 5 minutes for an end date and for the rest
+        of a big promotion (server job sweep_promotions, every 5 minutes), and in any case at the rider''s own next quote
+        / Home look. A paused promotion takes nobody at the handover; when it runs again the rider joins at his next look.'
       tags:
       - Admin · Promotions
       x-actor:
@@ -25749,9 +25765,11 @@ paths:
       description: 'v0.18.213 (contract.json#promotions.wiring): (5) Admin WARNING ("X riders are already in promotion A.
         They''ll join this one when A ends."): GET /admin/promotions/{promotionId}/held-riders (riders.read) -> 200 HeldRiders
         { promotionId, heldBy: [{ promotionId, name, riders: integer | "all", riderIds (at most 20) }] }; 404 promotion_not_found.
-        heldBy lists the other not-ended promotions of the country (running or paused, incl. started for later) that share
-        riders with this one: ''everyone'' on either side shares all of the other''s riders ("all" when both are everyone);
-        picked / group by the riders they share now; [] for an ended promotion. Information only.'
+        heldBy lists the OLDER not-ended promotions of the country (running or paused, incl. started for later; created before
+        this one, then by promotionId) that share riders with this one — those are the ones that hold the shared riders, so
+        an older promotion is never told that a newer one holds its riders: ''everyone'' on either side shares all of the
+        other''s riders ("all" when both are everyone); picked / group by the riders they share now; [] for an ended promotion.
+        Information only. heldBy never has an entry with riders 0: a promotion sharing nobody is left out.'
       tags:
       - Admin · Promotions
       x-actor:
@@ -52682,7 +52700,8 @@ components:
         Old app versions ignore the new quote fields. A rider is enrolled when first qualifying while the promotion runs (everyone,
         a member of its group, or picked) and stays enrolled until it ends or the rides per rider are used, even after leaving
         the group. With maxRiders full a qualifying rider waits; waiting riders enter in the order they first matched (group
-        member-since) on Recount. Only enrolled riders get the discount and see the cards.'
+        member-since) on Recount. Only enrolled riders get the discount and see the cards. A rider on the waiting list of
+        a promotion that has not ended is not enrolled in any other promotion meanwhile (he waits there).'
       required:
       - promotions
       - home
@@ -53082,9 +53101,11 @@ components:
       description: 'v0.18.213 (contract.json#promotions.wiring): (5) Admin WARNING ("X riders are already in promotion A.
         They''ll join this one when A ends."): GET /admin/promotions/{promotionId}/held-riders (riders.read) -> 200 HeldRiders
         { promotionId, heldBy: [{ promotionId, name, riders: integer | "all", riderIds (at most 20) }] }; 404 promotion_not_found.
-        heldBy lists the other not-ended promotions of the country (running or paused, incl. started for later) that share
-        riders with this one: ''everyone'' on either side shares all of the other''s riders ("all" when both are everyone);
-        picked / group by the riders they share now; [] for an ended promotion. Information only.'
+        heldBy lists the OLDER not-ended promotions of the country (running or paused, incl. started for later; created before
+        this one, then by promotionId) that share riders with this one — those are the ones that hold the shared riders, so
+        an older promotion is never told that a newer one holds its riders: ''everyone'' on either side shares all of the
+        other''s riders ("all" when both are everyone); picked / group by the riders they share now; [] for an ended promotion.
+        Information only. heldBy never has an entry with riders 0: a promotion sharing nobody is left out.'
       required:
       - promotionId
       - heldBy
