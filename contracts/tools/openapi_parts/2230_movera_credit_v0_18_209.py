@@ -78,8 +78,9 @@ S["Taximeter"] = obj(OrderedDict([
     ("collectFromRider", money("What the rider pays in the car.")),
     ("moveraPart", money("The Movera part: \"faktura/kredit Movera\" (the Movera credit).")),
     ("final", b("false before boarding (the expected split, may still change), true from boarding.")),
-    ("keyedPrice", money("From boarding: the fixed price the driver keyed at boarding (stored on the trip); fixedPrice other than this = re-key (texts.rekey).")),
-]), ["fixedPrice", "collectFromRider", "moveraPart", "final"], _V209T + _TX["rule"] + " " + _TX["invariant"] + " " + _TX["final"] + " " + _TX["routeChange"], addl=False)
+    ("keyedPrice", money("From boarding: the fixed price the driver keyed before the trip (this ride's fare as shown just before boarding, stored on the trip); fixedPrice other than this = re-key (texts.rekey).")),
+    ("earlierFee", money("An earlier trip's unpaid fee collected in cash OUTSIDE the taximeter (= CompletePreview.cashDueOutstandingFee); absent when 0.")),
+]), ["fixedPrice", "collectFromRider", "moveraPart", "final"], _V209T + _TX["rule"] + " " + _TX["invariant"] + " " + _TX["earlierFee"] + " " + _TX["final"] + " " + _TX["routeChange"], addl=False)
 S["TripProjection"]["properties"]["taximeter"] = {"allOf": [ref("Taximeter")], "description": _V209T + _TX["field"] + " " + _TX["setting"]["off"]}
 S["CompletePreview"]["properties"]["taximeter"] = {"allOf": [ref("Taximeter")], "description": _V209T + _TX["completePreview"]}
 _RNS = s(_V209R + _RN["format"] + " " + _RN["when"] + " " + _RN["gapFree"] + " " + _RN["older"], pattern=_RN["pattern"], maxLength=32)
