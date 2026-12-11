@@ -113,3 +113,9 @@ for _code in ("401", "403"):
 _cf["responses"]["200"]["headers"] = dict(_cf["responses"]["200"]["headers"], **{"Cache-Control": {"schema": s(enum=["public, max-age=31536000, immutable"])}})
 op("get", "/rider/promotions/active", "getRiderActivePromotion", "The rider's active promotion for Home and Choose your ride", ["rider"], "Rider · Booking",
    ok=(200, "ActivePromotionAnswer"), read_only=True, desc=_VW + _PW["active"])
+# Owner money rule 2026-12-11: never above Movera's commission (contract.json#promotions.engine.neverOwnPocket).
+_NOP = C["promotions"]["engine"]["neverOwnPocket"]
+S["AppliedDiscount"]["description"] += " " + _VW + _NOP
+S["AppliedDiscount"]["properties"]["amount"]["description"] += " Never above Movera's commission on the ride (engine.neverOwnPocket)."
+_CAP = S["PromotionCreate"]["properties"]["capMinor"]
+_CAP["description"] += " " + _VW + C["promotions"]["engine"]["adminFormText"] + " " + _NOP

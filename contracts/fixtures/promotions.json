@@ -1,5 +1,5 @@
 {
-  "note": "v0.18.213 DRAFT (contract.json#promotions): automatic quote cases (one applied discount, tie-break, fees, limits, rounding, switch), a locked trip whose fare changed on the way, a promotion paused by its budget, the per-country switch, and wallet voucher redeem cases. scripts/verify_v0_18_213.py replays them.",
+  "note": "v0.18.213 DRAFT (contract.json#promotions): automatic quote cases (one applied discount, tie-break, fees, limits, rounding, switch), a locked trip whose fare changed on the way, a promotion paused by its budget, the per-country switch, and wallet voucher redeem cases. scripts/verify_v0_18_213.py replays them. Owner money rule 2026-12-11: the commission_rule_* quotes carry commissionMinor (Quote total - driver earnings); the discount is never above it, and a ride with no commission gets none.",
   "quotes": [
     {
       "name": "best_promotion",
@@ -213,6 +213,122 @@
           "id": "prm_a",
           "amountMinor": 126
         }
+      }
+    },
+    {
+      "name": "commission_rule_10pct_capped_100kr",
+      "quote": {
+        "categoryId": "standard",
+        "distanceMeters": 5000,
+        "fareLines": [
+          {
+            "code": "base",
+            "amountMinor": 100000
+          }
+        ],
+        "commissionMinor": 20000
+      },
+      "promotions": [
+        {
+          "id": "prm_c",
+          "percentOff": 10,
+          "capMinor": 10000,
+          "endsAt": "2026-12-31T00:00:00Z",
+          "createdAt": "2026-11-01T00:00:00Z"
+        }
+      ],
+      "expect": {
+        "appliedDiscount": {
+          "source": "promotion",
+          "id": "prm_c",
+          "amountMinor": 10000
+        }
+      }
+    },
+    {
+      "name": "commission_rule_30pct_capped_100kr",
+      "quote": {
+        "categoryId": "standard",
+        "distanceMeters": 5000,
+        "fareLines": [
+          {
+            "code": "base",
+            "amountMinor": 100000
+          }
+        ],
+        "commissionMinor": 20000
+      },
+      "promotions": [
+        {
+          "id": "prm_c",
+          "percentOff": 30,
+          "capMinor": 10000,
+          "endsAt": "2026-12-31T00:00:00Z",
+          "createdAt": "2026-11-01T00:00:00Z"
+        }
+      ],
+      "expect": {
+        "appliedDiscount": {
+          "source": "promotion",
+          "id": "prm_c",
+          "amountMinor": 10000
+        }
+      }
+    },
+    {
+      "name": "commission_rule_small_fare_capped_at_commission",
+      "quote": {
+        "categoryId": "standard",
+        "distanceMeters": 5000,
+        "fareLines": [
+          {
+            "code": "base",
+            "amountMinor": 20000
+          }
+        ],
+        "commissionMinor": 4000
+      },
+      "promotions": [
+        {
+          "id": "prm_c",
+          "percentOff": 30,
+          "capMinor": 10000,
+          "endsAt": "2026-12-31T00:00:00Z",
+          "createdAt": "2026-11-01T00:00:00Z"
+        }
+      ],
+      "expect": {
+        "appliedDiscount": {
+          "source": "promotion",
+          "id": "prm_c",
+          "amountMinor": 4000
+        }
+      }
+    },
+    {
+      "name": "commission_rule_no_commission_no_discount",
+      "quote": {
+        "categoryId": "standard",
+        "distanceMeters": 5000,
+        "fareLines": [
+          {
+            "code": "base",
+            "amountMinor": 20000
+          }
+        ],
+        "commissionMinor": 0
+      },
+      "promotions": [
+        {
+          "id": "prm_c",
+          "percentOff": 30,
+          "capMinor": 10000,
+          "endsAt": "2026-12-31T00:00:00Z",
+          "createdAt": "2026-11-01T00:00:00Z"
+        }
+      ],
+      "expect": {
+        "appliedDiscount": null
       }
     }
   ],

@@ -24941,11 +24941,12 @@ paths:
         the quote expires before a booking or when the booking never became a trip. The budget counts the discount really
         paid. A promotion or voucher pauses itself (pausedReason budget) when paid + held reaches its budget and runs again
         when a release frees room. Budget, a rider''s rides and a voucher''s uses are taken under one row lock: two parallel
-        bookings never both take the last place. v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388,
-        claude/promotions-wire-s, 2026-12-11): POST /admin/promotions/{promotionId}/start | pause | end { expectedVersion
-        } and PUT .../budget { expectedVersion, budgetMinor > 0 }: no route permission; the senior permission riders.promotions.start
-        is checked per action (403 forbidden reason promotion_role). start refusals: 409 promotions_off (country switch off),
-        400 card_required, 400 three_languages_required, 409 budget_used, 409 promotion_ended.'
+        bookings never both take the last place. The amount counted is never above the ride''s commission (engine.neverOwnPocket).
+        v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
+        2026-12-11): POST /admin/promotions/{promotionId}/start | pause | end { expectedVersion } and PUT .../budget { expectedVersion,
+        budgetMinor > 0 }: no route permission; the senior permission riders.promotions.start is checked per action (403 forbidden
+        reason promotion_role). start refusals: 409 promotions_off (country switch off), 400 card_required, 400 three_languages_required,
+        409 budget_used, 409 promotion_ended.'
       tags:
       - Admin · Promotions
       x-actor:
@@ -31223,7 +31224,9 @@ components:
           allOf:
           - $ref: '#/components/schemas/Money'
           description: 'v0.18.209 (contract.json#moveraCredit): GET /driver/earnings: EarningsPeriod.moveraCredit (optional
-            Money) = Σ movera_credit entries of the period; net includes it.'
+            Money) = Σ movera_credit entries of the period, as its own field. It is NOT added to net (settlement): net stays
+            the earnings on the full fare (fare − commission, once), and EarningsPeriod.cashCollected is the cash really taken
+            in the car (the entries'' full-price cash − the credits), so net − cashCollected is what the settlement pays.'
     EarningsReport:
       type: object
       required:
@@ -47974,8 +47977,8 @@ components:
           - $ref: '#/components/schemas/Money'
           description: 'v0.18.153 What the payee earned: Σ the entries of the kinds trip, pickup_pay, fee_share, tip, adjustment
             and bonus. netEarnings = GET /driver/earnings net for the same period (the same entries, by the same entry time).
-            This is the DAC7 consideration. v0.18.209 (contract.json#moveraCredit.dac7): also the movera_credit entries (credited
-            by Movera).'
+            This is the DAC7 consideration. v0.18.209 (contract.json#moveraCredit.dac7 / settlement): the movera_credit entries
+            are NOT added (a part of the fare paid for the rider, already in the trip''s earnings); they are DriverIncomeTotals.moveraCredit.'
         cashCollectedByDriver:
           allOf:
           - $ref: '#/components/schemas/Money'
@@ -47991,8 +47994,10 @@ components:
         moveraCredit:
           allOf:
           - $ref: '#/components/schemas/Money'
-          description: 'v0.18.209 (contract.json#moveraCredit): driverIncomeYear.money.netEarnings adds the kind movera_credit
-            (driver income credited by Movera); DriverIncomeTotals.moveraCredit (optional) = Σ movera_credit entries.'
+          description: 'v0.18.209 (contract.json#moveraCredit): driverIncomeYear.money.netEarnings does NOT add the kind movera_credit
+            (settlement: the credit is a part of the fare paid for the rider, already inside the trip''s earnings on the full
+            fare); DriverIncomeTotals.moveraCredit (optional) = Σ movera_credit entries, its own line; cashCollectedByDriver
+            = the cash really taken (the entries'' cash − the credits).'
     DriverIncomeTripLine:
       allOf:
       - $ref: '#/components/schemas/DriverIncomeTotals'
@@ -51704,7 +51709,14 @@ components:
         v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): Quote.appliedDiscount { source
         promotion | invite, id, amount, percentOff, paidBy movera } (cap optional). Quote.total stays the FULL price; the
         rider pays total - amount in the car. Absent = no discount. Not given when the quote request names a paymentMethod
-        other than cash.'
+        other than cash. v0.18.213 (contract.json#promotions.wiring): Owner money rule 2026-12-11 (server movera-server#388):
+        Movera never pays from its own pocket. Per ride, discount = min(percentOff × the ride part of the fare, the promotion''s
+        max discount per ride (capMinor, a fixed amount in the promotion''s currency, REQUIRED and above 0), Movera''s commission
+        on that ride). The server applies this min at the quote (Quote.appliedDiscount.amount is the real, capped amount;
+        commission = Quote total − driver earnings), again at board before the Movera credit is fixed (the trip''s commission
+        as it is then), and at every paid end (the credit is never above the commission of the ride as it is paid). So the
+        driver always gets the full fare minus commission, and Movera''s net commission on a discounted ride is never below
+        0. A ride with no commission gets no discount.'
       required:
       - source
       - id
@@ -51725,9 +51737,10 @@ components:
           allOf:
           - $ref: '#/components/schemas/Money'
           description: 'The discount: amount = min(cap, floor((ridePart × percent + 50) / 100), ridePart) in minor units:
-            the lines are summed first, then ONE half-up rounding. The percent and the min fare are taken of the ride part
-            only: the sum of these fare lines. Never on tips (rider_raise), fees (pickup_fee, app_fee, cancel_fee, reservation_fee),
-            extras, airport, debts (outstanding_fee) or rounding.'
+            the lines are summed first, then ONE half-up rounding. Then the commission rule (neverOwnPocket): amount = min(that,
+            the ride''s commission); 0 = no discount. The percent and the min fare are taken of the ride part only: the sum
+            of these fare lines. Never on tips (rider_raise), fees (pickup_fee, app_fee, cancel_fee, reservation_fee), extras,
+            airport, debts (outstanding_fee) or rounding. Never above Movera''s commission on the ride (engine.neverOwnPocket).'
         percentOff:
           type: integer
           minimum: 1
@@ -51877,7 +51890,16 @@ components:
         capMinor:
           type: integer
           minimum: 1
-          description: Max discount per ride (required). Minor units of the promotion's currency.
+          description: 'Max discount per ride (required). Minor units of the promotion''s currency. v0.18.213 (contract.json#promotions.wiring):
+            Admin form text for capMinor: "Never more than X per ride, and never more than Movera''s commission on the ride".
+            Owner money rule 2026-12-11 (server movera-server#388): Movera never pays from its own pocket. Per ride, discount
+            = min(percentOff × the ride part of the fare, the promotion''s max discount per ride (capMinor, a fixed amount
+            in the promotion''s currency, REQUIRED and above 0), Movera''s commission on that ride). The server applies this
+            min at the quote (Quote.appliedDiscount.amount is the real, capped amount; commission = Quote total − driver earnings),
+            again at board before the Movera credit is fixed (the trip''s commission as it is then), and at every paid end
+            (the credit is never above the commission of the ride as it is paid). So the driver always gets the full fare
+            minus commission, and Movera''s net commission on a discounted ride is never below 0. A ride with no commission
+            gets no discount.'
         minFareMinor:
           type: integer
           minimum: 0
@@ -51943,7 +51965,8 @@ components:
         percent and cap are applied again to the ride part as it is then. At the paid end the promotion counts exactly the
         movera_credit written (wallet first, then the discount: min(discount, fare - wallet); D4). Released on any end without
         a credit. An hourly job ends promotions past their end and settles holds nobody settled. Open: a refund''s credit
-        reversal does not lower the promotion''s paid amount. v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
+        reversal does not lower the promotion''s paid amount. Each step (quote, board, paid end) also takes min with the ride''s
+        commission as it is then (engine.neverOwnPocket). v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
         2026-12-11): PUT /admin/promotions/{promotionId} { expectedVersion, promotion: PromotionInput }. Draft: every field.
         Running / paused: only names, texts, endsLocal, bandColour, tagColour, showOnHome, cardId, designs; any other changed
         field is 409 conflict reason promotion_locked_field (details "field:<name>"). Ended: 409 promotion_ended. Wrong version:

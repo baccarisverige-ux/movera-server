@@ -107,5 +107,10 @@
       { "riderId": "rid_a", "driverId": "drv_1", "trips": 11, "creditTrips": 3, "weeksOver": 2 },
       { "riderId": "rid_c", "driverId": "drv_2", "trips": 7, "creditTrips": 7, "weeksOver": 1 }
     ]
-  }
+  },
+  "commissionCap": [
+    {"name": "owner_example_promo_above_commission", "total": 20000, "discount": 6000, "commission": 4000, "expect": {"moveraCredit": 4000, "cashDue": 16000, "settlement": 0, "driverEndsWith": 16000, "moveraNetCommission": 0}},
+    {"name": "promo_below_commission", "total": 20000, "discount": 2000, "commission": 4000, "expect": {"moveraCredit": 2000, "cashDue": 18000, "settlement": -2000, "driverEndsWith": 16000, "moveraNetCommission": 2000}},
+    {"name": "no_commission_no_credit", "total": 20000, "discount": 6000, "commission": 0, "expect": {"moveraCredit": 0, "cashDue": 20000, "settlement": 0, "driverEndsWith": 20000, "moveraNetCommission": 0}}
+  ]
 }
