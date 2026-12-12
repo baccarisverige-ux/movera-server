@@ -1,11 +1,11 @@
-# Movera API v0.18.209 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.210 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.209
+  version: 0.18.210
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.209 in this folder; this file must agree with them.
+    v0.18.210 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.209
+  version: 0.18.210
   source: contract.json
 paths:
   /auth/otp/request:
@@ -24633,6 +24633,487 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /admin/rider-groups:
+    get:
+      operationId: adminListRiderGroups
+      summary: Rider groups
+      description: 'v0.18.210 (contract.json#riderGroups): One definition, on the server (Fable round 3 fix 1): the built-in
+        segments move from the admin app to the server as read-only groups (builtIn true, builtInKey). The admin reads them
+        from GET /admin/rider-groups and holds no segment rule of its own for groups. Any write to a built-in is 409 conflict
+        reason built_in_group. A built-in has no country (all countries) and no max riders.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.read
+      parameters:
+      - name: country
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/CountryCode'
+      - name: includeArchived
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroupList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      operationId: adminCreateRiderGroup
+      summary: Create a rider group
+      description: 'v0.18.210 (contract.json#riderGroups): Owner rule: NO age, gender or other private-data filter, and no
+        saved Home / Work address or pickup coordinates. ruleKeys is the full allowed list: any other key (a forbiddenKeys
+        one or an unknown one) is 400 invalid_request reason filter_not_allowed. Place filters read only the zone of the rider''s
+        past rides (a rider whose saved Home is in Stockholm but who rides only in Uppsala matches Uppsala, not Stockholm).
+        Membership rows are deleted with the account (account erasure), are part of a rider data export when one exists (none
+        today), and rider ids from groups are never written to logs. Every create, edit, archive, recount request and settings
+        change is written to the admin audit (rider_group.create, rider_group.update, rider_group.archive, rider_group.recount,
+        rider_group.settings) with the rules, never rider ids.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.promotions
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RiderGroupCreate'
+      responses:
+        '201':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroup'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/rider-groups/preview:
+    post:
+      operationId: adminPreviewRiderGroup
+      summary: 'Live preview: how many riders match'
+      description: 'v0.18.210 (contract.json#riderGroups): POST /admin/rider-groups/preview: the live "N riders match" while
+        the admin edits, computed now (not stored). Server time limit 3 s; over it, or rules that leave no limit on who is
+        in (no rules), is 400 invalid_request reason group_too_broad ("Too broad: add a rule"). At most 5 previews a minute
+        per admin: the 6th is 429 rate_limited reason preview_rate_limited (Retry-After). examples (at most 3 riders: first
+        name and initial, rides in 30 days, rating) only for admins with riders.viewSensitive; others get the counts only.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.promotions
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RiderGroupPreviewRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroupPreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/rider-groups/settings:
+    get:
+      operationId: adminGetRiderGroupSettings
+      summary: Rider group recount settings
+      description: 'v0.18.210 (contract.json#riderGroups): Counts change only on a recount: nightly at recountHourLocal (Europe/Stockholm,
+        off-peak) when nightlyRecountOn (default false: ships OFF), or POST /admin/rider-groups/{groupId}/recount ("Recount
+        now", works with the switch off), and later when a promotion starts. A recount reads riders in batches of 1000 by
+        riderId and stops at runSeconds; the next run goes on from where it stopped (recount.state partial), so a big country
+        never holds the database. Members and waiting change only when every batch of the run is done. Saving new rules asks
+        for a recount.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.read
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroupSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: adminUpdateRiderGroupSettings
+      summary: Change the rider group recount settings
+      description: 'v0.18.210 (contract.json#riderGroups): Counts change only on a recount: nightly at recountHourLocal (Europe/Stockholm,
+        off-peak) when nightlyRecountOn (default false: ships OFF), or POST /admin/rider-groups/{groupId}/recount ("Recount
+        now", works with the switch off), and later when a promotion starts. A recount reads riders in batches of 1000 by
+        riderId and stops at runSeconds; the next run goes on from where it stopped (recount.state partial), so a big country
+        never holds the database. Members and waiting change only when every batch of the run is done. Saving new rules asks
+        for a recount. Every create, edit, archive, recount request and settings change is written to the admin audit (rider_group.create,
+        rider_group.update, rider_group.archive, rider_group.recount, rider_group.settings) with the rules, never rider ids.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.promotions
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RiderGroupSettingsUpdate'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroupSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/rider-groups/{groupId}:
+    get:
+      operationId: adminGetRiderGroup
+      summary: One rider group
+      description: 'v0.18.210 (contract.json#riderGroups): 404 not_found reason group_not_found.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.read
+      parameters:
+      - $ref: '#/components/parameters/GroupId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroup'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: adminUpdateRiderGroup
+      summary: Edit a rider group
+      description: 'v0.18.210 (contract.json#riderGroups): usedBy lists the promotions that use the group (rider_group_uses,
+        written by the promotion job; empty today). Archiving a group, or changing its rules or maxRiders, while an active
+        promotion uses it is 409 conflict reason group_in_use, details = their names (the error details list). An unused group:
+        the admin shows a warning and asks to confirm before archiving. With promotions 0.18.213 nothing is refused for shared
+        riders: a member another promotion holds stays on it and joins the group''s promotion when his own ends (contract.json#promotions.onePerRider).
+        Every create, edit, archive, recount request and settings change is written to the admin audit (rider_group.create,
+        rider_group.update, rider_group.archive, rider_group.recount, rider_group.settings) with the rules, never rider ids.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.promotions
+      parameters:
+      - $ref: '#/components/parameters/GroupId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RiderGroupUpdate'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroup'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    delete:
+      operationId: adminArchiveRiderGroup
+      summary: Archive a rider group
+      description: 'v0.18.210 (contract.json#riderGroups): DELETE archives (Rule 21: nothing is deleted): status archived,
+        its member rows are removed, it leaves the default list (includeArchived=true shows it) and cannot be edited again.
+        usedBy lists the promotions that use the group (rider_group_uses, written by the promotion job; empty today). Archiving
+        a group, or changing its rules or maxRiders, while an active promotion uses it is 409 conflict reason group_in_use,
+        details = their names (the error details list). An unused group: the admin shows a warning and asks to confirm before
+        archiving. With promotions 0.18.213 nothing is refused for shared riders: a member another promotion holds stays on
+        it and joins the group''s promotion when his own ends (contract.json#promotions.onePerRider). expectedVersion is required
+        (409 version_mismatch).'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.promotions
+      parameters:
+      - $ref: '#/components/parameters/GroupId'
+      - name: expectedVersion
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroup'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/rider-groups/{groupId}/recount:
+    post:
+      operationId: adminRecountRiderGroup
+      summary: Recount now
+      description: 'v0.18.210 (contract.json#riderGroups): Counts change only on a recount: nightly at recountHourLocal (Europe/Stockholm,
+        off-peak) when nightlyRecountOn (default false: ships OFF), or POST /admin/rider-groups/{groupId}/recount ("Recount
+        now", works with the switch off), and later when a promotion starts. A recount reads riders in batches of 1000 by
+        riderId and stops at runSeconds; the next run goes on from where it stopped (recount.state partial), so a big country
+        never holds the database. Members and waiting change only when every batch of the run is done. Saving new rules asks
+        for a recount.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.promotions
+      parameters:
+      - $ref: '#/components/parameters/GroupId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '202':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroup'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/rider-groups/{groupId}/riders:
+    get:
+      operationId: adminListRiderGroupRiders
+      summary: Members or wait list of a rider group
+      description: 'v0.18.210 (contract.json#riderGroups): Reads: riders.read. Writes (create, edit, archive, recount, preview,
+        settings): riders.promotions. Rider names (preview examples, the member list) only with riders.viewSensitive; without
+        it the member list carries riderId, state and position only.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.read
+      parameters:
+      - $ref: '#/components/parameters/GroupId'
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - member
+          - waiting
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroupMemberPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -36235,6 +36716,8 @@ components:
             on GET /rider/nearby-vehicles over CountryRules.mapCars.perSessionPerMinute / perAddressPerMinute, contract.json#mapCars.limits).
             v0.18.209 reasons: invalid_credit_cap (400 invalid_request, CountryRules.moveraCredit.weeklyCapPerDriver, contract.json#moveraCredit.weeklyCap),
             invalid_period (400 invalid_request, GET /admin/finance/credit-pairs over 26 weeks or from after to, contract.json#moveraCredit.pairs).
+            v0.18.210 reasons (contract.json#riderGroups.errors): filter_not_allowed, invalid_group_rule, group_too_broad
+            (400), group_not_found (404), built_in_group, group_in_use, group_archived (409), preview_rate_limited (429).
             v0.18.209 reason: taximeter_needs_credit (400 invalid_request, CountryRules.moveraCredit.taximeterLine.enabled
             true while moveraCredit.enabled is not true, contract.json#moveraCredit.taximeter.setting). v0.18.109 reason:
             fleet_other_country (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
@@ -50779,4 +51262,535 @@ components:
           allOf:
           - $ref: '#/components/schemas/Money'
           description: 'Signed: the credit (+) or its reversal (−).'
+      additionalProperties: false
+    RiderGroupRuleKey:
+      type: string
+      enum:
+      - rides
+      - rides_category
+      - airport_rides
+      - night_rides
+      - booked_ahead_rides
+      - rides_with_stops
+      - money_spent
+      - avg_price
+      - promotions_used
+      - tips_given
+      - unpaid_balance
+      - joined_days_ago
+      - last_ride_days_ago
+      - days_without_ride
+      - rides_per_week
+      - rating
+      - cancellations
+      - no_shows
+      - complaints
+      - zone
+      - top_pickup_zone
+      - top_dropoff_zone
+      - language
+      - platform
+      - app_version
+      - notifications_on
+      description: 'v0.18.210 (contract.json#riderGroups): the allowed filters only (Owner rule: NO age, gender or other private-data
+        filter, and no saved Home / Work address or pickup coordinates. ruleKeys is the full allowed list: any other key (a
+        forbiddenKeys one or an unknown one) is 400 invalid_request reason filter_not_allowed. Place filters read only the
+        zone of the rider''s past rides (a rider whose saved Home is in Stockholm but who rides only in Uppsala matches Uppsala,
+        not Stockholm). Membership rows are deleted with the account (account erasure), are part of a rider data export when
+        one exists (none today), and rider ids from groups are never written to logs.)'
+    RiderGroupRule:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): one rule; a group''s rules must all match.'
+      required:
+      - key
+      - op
+      - value
+      properties:
+        key:
+          $ref: '#/components/schemas/RiderGroupRuleKey'
+        op:
+          type: string
+          enum:
+          - gte
+          - lte
+          - eq
+          - in
+          description: 'gte: value >= the rule value; lte: value <= the rule value; eq: value == the rule value; in: value
+            is one of the rule values (an array). Each key lists its ops in contract.json#riderGroups.ruleKeys.'
+        value:
+          description: 'By the key''s valueType: count: a whole number >= 0; money: a whole number >= 0 in minor units of
+            the group country currency (1500 kr = 150000); days: a whole number of days >= 0; number: a number >= 0, at most
+            2 decimals; rating: a number 1-5, at most 2 decimals; zoneIds: 1-50 zone ids of the group country; languages:
+            1-3 of the contract languages (contract.json#languages: en, fr, sv); platform: ios | android (in: an array of
+            them); version: a dotted version 1-4 numbers, e.g. 2.10.0; boolean: true or false.'
+          oneOf:
+          - type: number
+            minimum: 0
+          - type: string
+            maxLength: 20
+          - type: boolean
+          - type: array
+            items:
+              type: string
+              maxLength: 64
+            minItems: 1
+            maxItems: 50
+            uniqueItems: true
+        periodDays:
+          description: periodDays 7 | 30 | 90 = the last N days up to now; left out (or null) = all time. Only keys with period
+            true take it; another key with periodDays is 400 invalid_request reason invalid_group_rule.
+          oneOf:
+          - type: integer
+            enum:
+            - 7
+            - 30
+            - 90
+          - type: 'null'
+        categoryIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/CategoryId'
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+          description: rides_category only (required there, refused elsewhere).
+      additionalProperties: false
+    RiderGroupUse:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): usedBy lists the promotions that use the group (rider_group_uses,
+        written by the promotion job; empty today). Archiving a group, or changing its rules or maxRiders, while an active
+        promotion uses it is 409 conflict reason group_in_use, details = their names (the error details list). An unused group:
+        the admin shows a warning and asks to confirm before archiving. With promotions 0.18.213 nothing is refused for shared
+        riders: a member another promotion holds stays on it and joins the group''s promotion when his own ends (contract.json#promotions.onePerRider).'
+      required:
+      - promotionId
+      - name
+      - active
+      properties:
+        promotionId:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+        active:
+          type: boolean
+      additionalProperties: false
+    RiderGroupRecount:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): Counts change only on a recount: nightly at recountHourLocal (Europe/Stockholm,
+        off-peak) when nightlyRecountOn (default false: ships OFF), or POST /admin/rider-groups/{groupId}/recount ("Recount
+        now", works with the switch off), and later when a promotion starts. A recount reads riders in batches of 1000 by
+        riderId and stops at runSeconds; the next run goes on from where it stopped (recount.state partial), so a big country
+        never holds the database. Members and waiting change only when every batch of the run is done. Saving new rules asks
+        for a recount.'
+      required:
+      - state
+      properties:
+        state:
+          type: string
+          enum:
+          - idle
+          - requested
+          - running
+          - partial
+          description: idle = nothing to do; requested = waits for the next run; running; partial = stopped at runSeconds,
+            goes on at the next run.
+        startedAt:
+          $ref: '#/components/schemas/Timestamp'
+        ridersRead:
+          type: integer
+          minimum: 0
+          description: Riders read so far in this run.
+      additionalProperties: false
+    RiderGroup:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): v0.18.210 (rider groups; Lane C job 1, Rules plan/LANE-C-JOB1-STEPS-S2.md
+        with the Fable round 3 fixes; owner decisions 2026-12-08 :236-248; Rule 0; X-Api-Version stays `0.5`; additive, optional;
+        server migration 0163 (rider_groups, rider_group_members, rider_group_uses, rider_group_settings); openapi part 2240;
+        follows v0.18.209): Admin > Riders > Promotions > Groups. A group is a name, rules that must all match, an optional
+        max riders with a wait list. A group has NO promotion and NO dates (promotions pick a group later). Admin-only: no
+        rider or driver app reads groups; nothing changes for a rider until a promotion uses a group. Reads: riders.read.
+        Writes (create, edit, archive, recount, preview, settings): riders.promotions. Rider names (preview examples, the
+        member list) only with riders.viewSensitive; without it the member list carries riderId, state and position only.'
+      required:
+      - groupId
+      - name
+      - country
+      - builtIn
+      - rules
+      - maxRiders
+      - whenFull
+      - members
+      - waiting
+      - lastCountedAt
+      - recount
+      - status
+      - usedBy
+      - version
+      - createdAt
+      - updatedAt
+      properties:
+        groupId:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        country:
+          description: 'The group''s country (money rules use its currency); null = a built-in for all countries. A group
+            of a country holds only riders of that country: the country of the zone of the rider''s newest trip, else the
+            phone prefix (+46 SE, +33 FR, +216 TN), the server''s person-country rule (support desk). Built-ins (country null)
+            hold riders of every country. Erased accounts are never in a group.'
+          oneOf:
+          - $ref: '#/components/schemas/CountryCode'
+          - type: 'null'
+        builtIn:
+          type: boolean
+          description: 'One definition, on the server (Fable round 3 fix 1): the built-in segments move from the admin app
+            to the server as read-only groups (builtIn true, builtInKey). The admin reads them from GET /admin/rider-groups
+            and holds no segment rule of its own for groups. Any write to a built-in is 409 conflict reason built_in_group.
+            A built-in has no country (all countries) and no max riders.'
+        builtInKey:
+          type: string
+          enum:
+          - new
+          - loyal
+          - inactive
+          description: Built-ins only.
+        hint:
+          type: string
+          description: 'Built-ins only: the one-line hint.'
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderGroupRule'
+          maxItems: 10
+        maxRiders:
+          description: 'maxRiders set: riders enter in the order they first matched (first_matched_at, then riderId); the
+            first maxRiders are members, the rest wait (state waiting, whenFull wait_list: first in, first served). first_matched_at
+            is kept across recounts while the rider keeps matching, so a full group keeps the same riders. A rider who stops
+            matching leaves at the next recount (member or waiting) and the next waiting rider enters. Left out or null =
+            no limit (everyone who matches is a member, waiting 0).'
+          oneOf:
+          - type: integer
+            minimum: 1
+            maximum: 1000000
+          - type: 'null'
+        whenFull:
+          type: string
+          enum:
+          - wait_list
+          description: 'wait_list: first in, first served (the only value).'
+        members:
+          type: integer
+          minimum: 0
+          description: Members at the last recount.
+        waiting:
+          type: integer
+          minimum: 0
+          description: On the wait list at the last recount.
+        lastCountedAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+          description: The last finished recount; null = never counted.
+        recount:
+          $ref: '#/components/schemas/RiderGroupRecount'
+        status:
+          type: string
+          enum:
+          - active
+          - archived
+          description: 'DELETE archives (Rule 21: nothing is deleted): status archived, its member rows are removed, it leaves
+            the default list (includeArchived=true shows it) and cannot be edited again.'
+        usedBy:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderGroupUse'
+        version:
+          type: integer
+          minimum: 1
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        updatedAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    RiderGroupList:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): built-ins first (new, loyal, inactive), then the country''s groups
+        by name. Not paged (a country has few groups).'
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderGroup'
+    RiderGroupCreate:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): Errors: 400 filter_not_allowed, invalid_group_rule, group_too_broad.'
+      required:
+      - name
+      - country
+      - rules
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        country:
+          $ref: '#/components/schemas/CountryCode'
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderGroupRule'
+          minItems: 1
+          maxItems: 10
+        maxRiders:
+          description: 'maxRiders set: riders enter in the order they first matched (first_matched_at, then riderId); the
+            first maxRiders are members, the rest wait (state waiting, whenFull wait_list: first in, first served). first_matched_at
+            is kept across recounts while the rider keeps matching, so a full group keeps the same riders. A rider who stops
+            matching leaves at the next recount (member or waiting) and the next waiting rider enters. Left out or null =
+            no limit (everyone who matches is a member, waiting 0).'
+          oneOf:
+          - type: integer
+            minimum: 1
+            maximum: 1000000
+          - type: 'null'
+      additionalProperties: false
+    RiderGroupUpdate:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): Built-in: 409 built_in_group. Archived: 409 group_archived. New
+        rules or maxRiders while an active promotion uses it: 409 group_in_use. New rules ask for a recount.'
+      required:
+      - expectedVersion
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+          description: Version the caller last saw; stale → 409 version_mismatch.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderGroupRule'
+          minItems: 1
+          maxItems: 10
+        maxRiders:
+          description: 'maxRiders set: riders enter in the order they first matched (first_matched_at, then riderId); the
+            first maxRiders are members, the rest wait (state waiting, whenFull wait_list: first in, first served). first_matched_at
+            is kept across recounts while the rider keeps matching, so a full group keeps the same riders. A rider who stops
+            matching leaves at the next recount (member or waiting) and the next waiting rider enters. Left out or null =
+            no limit (everyone who matches is a member, waiting 0).'
+          oneOf:
+          - type: integer
+            minimum: 1
+            maximum: 1000000
+          - type: 'null'
+      additionalProperties: false
+    RiderGroupPreviewRequest:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): POST /admin/rider-groups/preview: the live "N riders match" while
+        the admin edits, computed now (not stored). Server time limit 3 s; over it, or rules that leave no limit on who is
+        in (no rules), is 400 invalid_request reason group_too_broad ("Too broad: add a rule"). At most 5 previews a minute
+        per admin: the 6th is 429 rate_limited reason preview_rate_limited (Retry-After). examples (at most 3 riders: first
+        name and initial, rides in 30 days, rating) only for admins with riders.viewSensitive; others get the counts only.'
+      required:
+      - country
+      - rules
+      properties:
+        country:
+          $ref: '#/components/schemas/CountryCode'
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderGroupRule'
+          maxItems: 10
+        maxRiders:
+          description: 'maxRiders set: riders enter in the order they first matched (first_matched_at, then riderId); the
+            first maxRiders are members, the rest wait (state waiting, whenFull wait_list: first in, first served). first_matched_at
+            is kept across recounts while the rider keeps matching, so a full group keeps the same riders. A rider who stops
+            matching leaves at the next recount (member or waiting) and the next waiting rider enters. Left out or null =
+            no limit (everyone who matches is a member, waiting 0).'
+          oneOf:
+          - type: integer
+            minimum: 1
+            maximum: 1000000
+          - type: 'null'
+      additionalProperties: false
+    RiderGroupExample:
+      type: object
+      required:
+      - riderId
+      - name
+      - rides30
+      - rating
+      properties:
+        riderId:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+          description: First name and the initial of the last word, e.g. Anna K.
+        rides30:
+          type: integer
+          minimum: 0
+        rating:
+          oneOf:
+          - type: number
+            minimum: 1
+            maximum: 5
+          - type: 'null'
+      additionalProperties: false
+    RiderGroupPreview:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): POST /admin/rider-groups/preview: the live "N riders match" while
+        the admin edits, computed now (not stored). Server time limit 3 s; over it, or rules that leave no limit on who is
+        in (no rules), is 400 invalid_request reason group_too_broad ("Too broad: add a rule"). At most 5 previews a minute
+        per admin: the 6th is 429 rate_limited reason preview_rate_limited (Retry-After). examples (at most 3 riders: first
+        name and initial, rides in 30 days, rating) only for admins with riders.viewSensitive; others get the counts only.'
+      required:
+      - matches
+      - placesLeft
+      - waiting
+      - avgRidesPerMonth
+      - avgSpentPerMonth
+      - avgRating
+      - countedAt
+      properties:
+        matches:
+          type: integer
+          minimum: 0
+          description: Riders who match now.
+        placesLeft:
+          oneOf:
+          - type: integer
+            minimum: 0
+          - type: 'null'
+          description: maxRiders - matches when maxRiders is set and not reached; 0 when full; null without maxRiders.
+        waiting:
+          type: integer
+          minimum: 0
+          description: matches over maxRiders (they would wait); 0 without maxRiders.
+        avgRidesPerMonth:
+          oneOf:
+          - type: number
+            minimum: 0
+          - type: 'null'
+          description: Over the matching riders, rides in the last 30 days; null when nobody matches.
+        avgSpentPerMonth:
+          oneOf:
+          - $ref: '#/components/schemas/Money'
+          - type: 'null'
+          description: Over the matching riders, money spent in the last 30 days in the country currency.
+        avgRating:
+          oneOf:
+          - type: number
+            minimum: 1
+            maximum: 5
+          - type: 'null'
+        examples:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderGroupExample'
+          maxItems: 3
+          description: Only for admins with riders.viewSensitive; absent otherwise.
+        countedAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    RiderGroupMember:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): maxRiders set: riders enter in the order they first matched (first_matched_at,
+        then riderId); the first maxRiders are members, the rest wait (state waiting, whenFull wait_list: first in, first
+        served). first_matched_at is kept across recounts while the rider keeps matching, so a full group keeps the same riders.
+        A rider who stops matching leaves at the next recount (member or waiting) and the next waiting rider enters. Left
+        out or null = no limit (everyone who matches is a member, waiting 0).'
+      required:
+      - riderId
+      - state
+      - position
+      - firstMatchedAt
+      properties:
+        riderId:
+          $ref: '#/components/schemas/Id'
+        state:
+          type: string
+          enum:
+          - member
+          - waiting
+        position:
+          type: integer
+          minimum: 1
+          description: 1-based place in the first-matched order.
+        firstMatchedAt:
+          $ref: '#/components/schemas/Timestamp'
+        name:
+          type: string
+          description: Only with riders.viewSensitive.
+      additionalProperties: false
+    RiderGroupMemberPage:
+      allOf:
+      - $ref: '#/components/schemas/Page'
+      - type: object
+        properties:
+          items:
+            type: array
+            items:
+              $ref: '#/components/schemas/RiderGroupMember'
+      description: 'v0.18.210 (contract.json#riderGroups): Page<RiderGroupMember>, by position.'
+    RiderGroupSettings:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): Counts change only on a recount: nightly at recountHourLocal (Europe/Stockholm,
+        off-peak) when nightlyRecountOn (default false: ships OFF), or POST /admin/rider-groups/{groupId}/recount ("Recount
+        now", works with the switch off), and later when a promotion starts. A recount reads riders in batches of 1000 by
+        riderId and stops at runSeconds; the next run goes on from where it stopped (recount.state partial), so a big country
+        never holds the database. Members and waiting change only when every batch of the run is done. Saving new rules asks
+        for a recount.'
+      required:
+      - nightlyRecountOn
+      - recountHourLocal
+      - runSeconds
+      - version
+      properties:
+        nightlyRecountOn:
+          type: boolean
+          description: The nightly recount (ships OFF).
+          default: false
+        recountHourLocal:
+          type: integer
+          minimum: 0
+          maximum: 23
+          description: Hour (Europe/Stockholm) the nightly run starts.
+          default: 3
+        runSeconds:
+          type: integer
+          minimum: 5
+          maximum: 600
+          description: A run stops after this and goes on at the next run.
+          default: 60
+        version:
+          type: integer
+          minimum: 1
+      additionalProperties: false
+    RiderGroupSettingsUpdate:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): riders.promotions.'
+      required:
+      - expectedVersion
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+          description: Version the caller last saw; stale → 409 version_mismatch.
+        nightlyRecountOn:
+          type: boolean
+        recountHourLocal:
+          type: integer
+          minimum: 0
+          maximum: 23
+        runSeconds:
+          type: integer
+          minimum: 5
+          maximum: 600
       additionalProperties: false

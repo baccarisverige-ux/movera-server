@@ -1,6 +1,6 @@
 /** The Kysely Database interface: every table name to its row type. */
 import type { ColumnType, Generated } from "kysely";
-import type { RidersTable } from "./riders.js";
+import type { RiderGroupMembersTable, RiderGroupPreviewHitsTable, RiderGroupRecountHitsTable, RiderGroupSettingsTable, RiderGroupsTable, RiderGroupUsesTable, RidersTable } from "./riders.js";
 import type { DriversTable, DriverLocationsTable, VehiclesTable, DriverCancelsTable, DriverPublicProfilesTable, DriverComplimentCountsTable, DriverReviewsTable } from "./drivers.js";
 import type { FleetsTable, FleetJoinAttemptsTable, FleetInvitationsTable } from "./fleets.js";
 import type { DocumentUploadAttemptsTable, DocumentsTable, DocumentFilesTable, DocumentRenewalsTable, LegalTextsTable, LegalAcceptancesTable, DocumentNoticesTable, SignUpRemindersTable, TermsAcceptancesTable } from "./documents.js";
@@ -26,6 +26,12 @@ export interface Database {
   smart_surge_state: SmartSurgeStateTable;
   categories: CategoriesTable;
   riders: RidersTable;
+  rider_groups: RiderGroupsTable;
+  rider_group_members: RiderGroupMembersTable;
+  rider_group_recount_hits: RiderGroupRecountHitsTable;
+  rider_group_uses: RiderGroupUsesTable;
+  rider_group_settings: RiderGroupSettingsTable;
+  rider_group_preview_hits: RiderGroupPreviewHitsTable;
   drivers: DriversTable;
   driver_locations: DriverLocationsTable;
   driver_public_profiles: DriverPublicProfilesTable;

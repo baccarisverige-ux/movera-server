@@ -15,7 +15,9 @@ const NEW = ["0155_notification_groups.sql", "0156_notification_groups_backfill.
   // v0.18.204 (Sentry fix-forward): 0159 also comes after the live 0154.
   "0159_sentry_test_hits.sql",
   // v0.18.205 (guest booking): 0160 also comes after the live 0154.
-  "0160_trip_guest_name.sql", "0162_movera_credit.sql", "0170_receipt_numbers.sql"];
+  "0160_trip_guest_name.sql", "0162_movera_credit.sql",
+  // v0.18.210 (rider groups, Lane C job 1): 0163 also comes after the live 0154 (0161 is another open job).
+  "0163_rider_groups.sql", "0170_receipt_numbers.sql"];
 let database: TestDatabase;
 let live: string;
 afterAll(async () => {

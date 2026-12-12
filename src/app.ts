@@ -74,6 +74,7 @@ import { dispatchToolRoutes } from "./dispatch/toolRoutes.js";
 import { shareRoutes, SHARE_LIMITS } from "./safety/shareRoutes.js";
 import { isSharePath, registerLoadShedding, setShareHeaders, type ShedOptions } from "./http/shed.js";
 import { safetyRoutes } from "./safety/routes.js";
+import { riderGroupRoutes } from "./riders/groups/routes.js";
 import type { NotificationHub } from "./realtime/hub.js";
 import { closeAllStreams } from "./realtime/sse.js";
 import { watchStreamSessions } from "./realtime/sessionWatch.js";
@@ -463,6 +464,7 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     // v0.18.171 (contract.json#googleRoadLines): the driver's road line may ask Google (trafficRoads); POST /routes stays on `roads`.
     await mapsRoutes(app, { db, jwtSecret, places: search, router: roads, ...(trafficRoads ? { traffic: trafficRoads } : {}), ...(clock ? { clock } : {}) });
     await googleBudgetRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
+    await riderGroupRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) }); // v0.18.210 rider groups (admin only)
   }
 
   // Live outage 2026-11-17 (#268 post-mortem): the load-shedding hooks are part of EVERY built app, last (as main.ts
