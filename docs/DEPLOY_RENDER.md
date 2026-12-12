@@ -90,3 +90,36 @@ closed. Address search suggests places in Sweden and France.
 Render applies new entries of `render.yaml` on a Blueprint sync (Dashboard → Blueprints → movera-server → **Manual
 Sync**), or add them by hand under the service's **Environment**: `OSRM_URL` = `https://router.project-osrm.org`
 (road routes on the maps; without it distances are estimated and the rider's map draws a straight line).
+
+## 5. The test database (since 2026-12-12)
+
+The test service `movera-server` uses the database **`movera-db-test-2`** (PostgreSQL 16, Frankfurt, `basic-256mb`)
+since 2026-12-12. Its `DATABASE_URL` is set **by hand** in Render (movera-server → Environment), not by the Blueprint.
+
+**Why.** From 2026-12-05 the test service could not start: "Migration 0134_driver_profile.sql changed after it was
+applied". Its old database `movera-db` had once run a draft of 0134, and the server refuses to start when an applied
+migration differs from the file. On 2026-12-12 (owner-approved) a new empty database `movera-db-test-2` was created,
+the service's `DATABASE_URL` was set to it, and main was deployed: every migration 0001–0170 ran on the empty
+database, `/healthz` answers `env: staging`.
+
+**`movera-db` is kept, unused.** It is not deleted (Rule 21) and stays declared in `render.yaml` exactly as it is in
+Render, so a Blueprint sync changes nothing on it. Do not remove or change its lines: Render does not delete a
+resource whose definition is removed ("removing a definition from a Blueprint file does not delete the corresponding
+resource"), but it recreates a declared resource that was deleted by hand, and its region, PostgreSQL version,
+database name and user "can't [be modified] after creation".
+
+**Why `DATABASE_URL` is `sync: false` in `render.yaml`.** The Blueprint `movera` (auto-sync on, branch `main`) syncs on
+every push that changes `render.yaml`. With `fromDatabase: movera-db` each sync would set `DATABASE_URL` back to the old
+database ("These environment variables update to match the current value of the referenced property on each Blueprint
+sync"). With `sync: false` a sync leaves it alone ("When you update an existing Blueprint, Render ignores any
+environment variables with `sync: false`"). Sources: render.com/docs/blueprint-spec (sections "Referencing service
+properties" and "Prompting for secret values") and render.com/docs/infrastructure-as-code ("Deleting resources",
+"Disabling automatic sync").
+
+**Production is not in this Blueprint.** `movera-server-prod` and `movera-db-prod` were created by hand and are not
+Blueprint resources (the Blueprint manages only `movera-server` and `movera-db`). Do not add them to `render.yaml`.
+
+**If `DATABASE_URL` ever points at the wrong database** (the service fails with the 0134 message again), set it back by
+hand: Render → movera-server → Environment → `DATABASE_URL` = the **Internal Database URL** of `movera-db-test-2`
+(Render → movera-db-test-2 → Connect), Save; or through the API, `PUT /v1/services/{serviceId}/env-vars/DATABASE_URL`
+with that value, then a deploy. Check `/healthz` afterwards.

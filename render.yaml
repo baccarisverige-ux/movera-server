@@ -15,10 +15,14 @@ services:
     envVars:
       - key: MOVERA_ENV
         value: staging
+      # 2026-12-12 (owner-approved): the test service uses the database movera-db-test-2, set BY HAND in the dashboard
+      # (docs/DEPLOY_RENDER.md, "The test database"). sync: false, because "When you update an existing Blueprint,
+      # Render ignores any environment variables with sync: false" (render.com/docs/blueprint-spec#prompting-for-secret-values).
+      # It was fromDatabase movera-db, which "update[s] to match the current value of the referenced property on each
+      # Blueprint sync" (render.com/docs/blueprint-spec#referencing-service-properties) and would point the service back
+      # at the old database. Never put it back to fromDatabase.
       - key: DATABASE_URL
-        fromDatabase:
-          name: movera-db
-          property: connectionString
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       # Render's load balancer sits in front of the server.
@@ -74,6 +78,12 @@ services:
       - key: OSRM_URL
         value: https://router.project-osrm.org
 
+# movera-db is KEPT, unused since 2026-12-12 (Rule 21: never delete). It stays declared exactly as it is in Render
+# (plan basic-1gb, Frankfurt, PostgreSQL 16, database and user movera), so a sync changes nothing on it. Do not change
+# or remove these lines: region, postgresMajorVersion, databaseName and user "can't [be modified] after creation", and
+# a resource deleted by hand while still declared is recreated on the next sync (render.com/docs/infrastructure-as-code).
+# movera-db-test-2 (the test service's database) and production (movera-server-prod, movera-db-prod) are NOT in this
+# Blueprint and must not be added.
 databases:
   - name: movera-db
     region: frankfurt
