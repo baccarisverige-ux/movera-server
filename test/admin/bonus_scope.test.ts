@@ -10,6 +10,7 @@ import { rideHandlers } from "../../src/trips/ride.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { call, NORRMALM, SODERMALM, signIn, testWorld } from "../support/world.js";
+import { keepOldSilenceRule } from "../support/silence.js";
 
 /**
  * Owner bug 2026-11-01 (live admin FR, Stockholm): "Ajouter de l'argent", Appliquer à: Exclusif, 200 kr → the driver
@@ -171,6 +172,8 @@ describe.each(Object.entries(CASES))("admin money per kind of offer, sent at onc
     // The automatic dispatch still picks it up when a driver comes online, with the money and no Priority badge.
     await placeDrivers(c);
     clock.now = new Date(clock.now.getTime() + 60_000);
+    // v0.18.220: the drivers were placed once, a minute ago (test/support/silence.ts).
+    await keepOldSilenceRule(database.db);
     await worker.runDue();
     const [next] = await offersOf("A").then((items: unknown[]) => items.length ? items : offersOf("B"));
     expect(next).toMatchObject({ tripId, driverBonus: money(800), priority: false });

@@ -11,6 +11,7 @@ import { buildWorkerConfig } from "../../src/jobs/workerConfig.js";
 import { EstimateRouter } from "../../src/maps/routing.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { call, NORRMALM, SODERMALM, signIn, testWorld } from "../support/world.js";
+import { keepOldSilenceRule } from "../support/silence.js";
 
 /**
  * B1.14 (stage S4 wave B1; owner W1 Q75 "A stopped dispatch round restarts once after 1 min, with an alert?" = Yes).
@@ -109,6 +110,8 @@ describe("B1.14: a parked dispatch round restarts once after 1 min, with an aler
     expect(await offersOf(tripId)).toEqual([]);
     // After 60 s it runs once more and this time works: the driver gets the offer.
     clock.now = at(parkedAt, RESTART_ONCE_AFTER_MS);
+    // v0.18.220: the driver was placed once, a minute ago (test/support/silence.ts).
+    await keepOldSilenceRule(database.db);
     await w.runDue();
     expect(broken.runs).toBe(runs + 1);
     expect(await offersOf(tripId)).toEqual([{ driver_id: driver.id, status: "open" }]);

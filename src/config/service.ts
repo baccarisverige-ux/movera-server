@@ -9,6 +9,9 @@ import { searchingSheetProblem } from "./searchingSheet.js";
 import { busyLabelProblem } from "./busyLabel.js";
 import { livePickupEtaProblem } from "./livePickupEta.js";
 import { mapCarsProblem } from "../riders/nearbyRoads/settings.js";
+import { staleFixProblem } from "../drivers/fixAge.js";
+import { oldPositionSecondsProblem } from "../dispatch/oldPosition.js";
+import { silentSettingsProblem } from "../drivers/silent.js";
 import { capProblem } from "../finance/moveraCreditCap.js";
 import { taximeterLineProblem } from "../finance/taximeterSetting.js";
 import { appUpdateProblem } from "./appUpdate.js";
@@ -204,10 +207,26 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
     const eta = livePickupEtaProblem(document);
     if (eta !== null) throw badRequest(`The dispatch document is not valid: ${eta}.`, "invalid_document");
   }
+  // v0.18.220 (contract.json#silentWhileOnline.settings): offers.autoOffline.silentExcludeSeconds / silentPushSeconds.
+  if (doc === "driver_app_config") {
+    const silent = silentSettingsProblem(document);
+    if (silent !== null) throw badRequest(`The driver_app_config document is not valid: ${silent}.`, "invalid_document");
+  }
+  // v0.18.219 (contract.json#oldPositionOffers.setting): exclusive.oldPositionSeconds is a whole number from 5 to 30.
+  if (doc === "dispatch") {
+    const old = oldPositionSecondsProblem(document);
+    if (old !== null) throw badRequest(`The dispatch document is not valid: ${old}.`, "invalid_document");
+  }
   // Map cars on roads (docs/contract-notes/map-cars-roads.md §4): CountryRules.mapCars is checked here (the contract copy does not carry it yet).
   if (doc === "country_rules") {
     const cars = mapCarsProblem(document);
     if (cars !== null) throw badRequest(`The country_rules document is not valid: ${cars}.`, "invalid_document");
+  }
+  // v0.18.218 (contract.json#staleFix.setting): CountryRules.staleFixMaxMinutes is a whole number from 5 to 60 (checked
+  // here, so the rule holds whatever contract copy the schema check reads).
+  if (doc === "country_rules") {
+    const stale = staleFixProblem(document);
+    if (stale !== null) throw badRequest(`The country_rules document is not valid: ${stale}.`, "invalid_document");
   }
   const problem = schemaProblem(SCHEMA[doc], document);
   if (problem !== null) throw badRequest(`The ${doc} document is not valid: ${problem}.`, "invalid_document");

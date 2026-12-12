@@ -15,7 +15,9 @@ import { lockTrip, type TripRow } from "../db/tripLog.js";
 import { addMoneyReachKm, dispatchKm, type DispatchDoc } from "../dispatch/engine.js";
 import { addBonus, bonusFor, scopeCovers, sideOfKind, type BonusScope } from "../dispatch/bonusScope.js";
 import { freeCandidatesDetailed, refreshOpenOffers, sendAdminOffers, stopSearch, offerView } from "../dispatch/runtime.js";
-import { DISPATCH_FIX_MAX_AGE_SECONDS, STALE_AFTER_SECONDS } from "../drivers/service.js";
+import { STALE_AFTER_SECONDS } from "../drivers/service.js";
+import { positionCounts } from "../drivers/fixAge.js";
+
 import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { TERMINAL, isTripStatus } from "../rules/transitions.js";
@@ -673,7 +675,7 @@ export async function nearbyDrivers(ex: Executor, trip: TripRow, input: { scope:
     .where("drivers.account_status", "=", "active")
     .where("drivers.online_status", "in", ["online", "on_trip"])
     .where("driver_locations.received_at", ">", new Date(now.getTime() - STALE_AFTER_SECONDS * 1000))
-    .where("driver_locations.measured_at", ">", new Date(now.getTime() - DISPATCH_FIX_MAX_AGE_SECONDS * 1000))
+    .where(positionCounts(now))
     .execute();
   const open = await ex.selectFrom("offers").select(["driver_id", "offer_id"]).where("trip_id", "=", trip.trip_id).where("status", "=", "open").execute();
   const items = rows

@@ -27,7 +27,8 @@ const DRIVER_BELL_KINDS = [
   "signed_in_elsewhere", "phone_changed", "email_changed", "review_warning", "ride_check", "movera_message",
 ];
 /** Push only (bell false): never in the list or the counts, so they need no group. */
-const PUSH_ONLY = ["new_offer", "call_ringing", "biometric_invite"];
+// v0.18.220 (contract.json#silentWhileOnline.push): + still_online, the one push to a driver who went silent while online.
+const PUSH_ONLY = ["new_offer", "call_ringing", "biometric_invite", "still_online"];
 /** Rider-only kinds (rider notices never get a group). */
 const RIDER_ONLY = ["refund", "receipt", "wallet_credit"];
 

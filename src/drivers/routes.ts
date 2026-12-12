@@ -41,7 +41,9 @@ export type DriverDeps = { db: Db; jwtSecret: string; documentKey: DocumentKey; 
 export const UPLOADS_PER_HOUR = 30;
 
 const ID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
-const FixSchema = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), accuracy: z.number().min(0), heading: z.number().min(0).lt(360).optional(), speedMps: z.number().min(0).optional(), moving: z.boolean().optional(), measuredAt: z.string().datetime() });
+const FixSchema = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), accuracy: z.number().min(0), heading: z.number().min(0).lt(360).optional(), speedMps: z.number().min(0).optional(), moving: z.boolean().optional(), measuredAt: z.string().datetime(),
+  // v0.18.218 (contract.json#staleFix.field): the phone sent its last position again (optional; an older app never sends it).
+  resentAt: z.string().datetime().optional() });
 // v0.18.65 §86 (contract.json#nextTripsSwitch): the trip sheet's radar, stop / start next trips.
 const NextTripsBody = z.object({ on: z.boolean() });
 const AvailabilityBody = z.object({ expectedVersion: z.number().int().min(1), onlineStatus: z.enum(["online", "offline"]), location: FixSchema.optional() });

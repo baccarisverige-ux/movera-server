@@ -16,7 +16,9 @@ export const KEPT_KEYS: Partial<Record<ConfigDoc, readonly string[]>> = {
   // kill switch or the limits. Listed here until the contract copy's configDocs.keptKeys.country_rules carries it.
   country_rules: [...new Set([...(listed["country_rules"] as string[]), "mapCars"])],
   dispatch: listed["dispatch"] as string[],
-  driver_app_config: listed["driver_app_config"] as string[],
+  // v0.18.220 (contract.json#silentWhileOnline.settings): the two silence settings are kept keys. Listed here until the
+  // contract copy's configDocs.keptKeys.driver_app_config carries them.
+  driver_app_config: [...new Set([...(listed["driver_app_config"] as string[]), "offers.autoOffline.silentExcludeSeconds", "offers.autoOffline.silentPushSeconds"])],
   rider_app_config: listed["rider_app_config"] as string[],
 };
 

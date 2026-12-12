@@ -7,7 +7,9 @@ import type { Principal } from "../auth/guard.js";
 import { CONFIG_CHANNEL } from "../config/service.js";
 import { contract } from "../contract/contract.js";
 import { schemaProblem } from "../contract/schemas.js";
-import { DISPATCH_FIX_MAX_AGE_SECONDS, STALE_AFTER_SECONDS } from "../drivers/service.js";
+import { STALE_AFTER_SECONDS } from "../drivers/service.js";
+import { positionCounts } from "../drivers/fixAge.js";
+
 import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { cancelTimer, scheduleTimer, type TimerHandler } from "../jobs/timers.js";
@@ -198,7 +200,7 @@ export async function freeDriversFor(ex: Executor, trip: Pick<TripRow, "trip_id"
     .where("drivers.account_status", "=", "active")
     .where("drivers.online_status", "=", "online")
     .where("driver_locations.received_at", ">", new Date(opts.now.getTime() - STALE_AFTER_SECONDS * 1000))
-    .where("driver_locations.measured_at", ">", new Date(opts.now.getTime() - DISPATCH_FIX_MAX_AGE_SECONDS * 1000))
+    .where(positionCounts(opts.now))
     .where(sql<boolean>`${trip.category_id} = ANY(drivers.category_ids)`)
     // v0.18.26 (owner "Yes, respect it"): not a driver who switched this category off.
     .where(sql<boolean>`NOT EXISTS (SELECT 1 FROM driver_phone_data p WHERE p.driver_id = drivers.driver_id AND ${trip.category_id} = ANY(p.categories_off))`)
@@ -334,7 +336,7 @@ export async function radarZoneFree(ex: Executor, who: Principal, radarZoneId: s
     .where("drivers.account_status", "=", "active")
     .where("drivers.online_status", "=", "online")
     .where("driver_locations.received_at", ">", new Date(now.getTime() - STALE_AFTER_SECONDS * 1000))
-    .where("driver_locations.measured_at", ">", new Date(now.getTime() - DISPATCH_FIX_MAX_AGE_SECONDS * 1000))
+    .where(positionCounts(now))
     .where((eb) => eb.not(eb.exists(eb.selectFrom("trips").select("trips.trip_id").whereRef("trips.driver_id", "=", "drivers.driver_id").where("trips.status", "in", [...DRIVER_ASSIGNED]).where(NOT_HELD))));
   if (categoryId !== undefined) q = q.where(sql<boolean>`${categoryId} = ANY(drivers.category_ids)`);
   const free = (await q.execute()).filter((r) => inPolygon(r.lat, r.lng, zone.polygon as Polygon)).length;

@@ -2,7 +2,9 @@ import { sql, type ExpressionBuilder } from "kysely";
 import { GEOMETRY_TTL_MS } from "../config/geometryCache.js";
 import type { Executor } from "../db/db.js";
 import type { Database } from "../db/schema.js";
-import { DISPATCH_FIX_MAX_AGE_SECONDS, STALE_AFTER_SECONDS } from "../drivers/service.js";
+import { STALE_AFTER_SECONDS } from "../drivers/service.js";
+import { positionCounts } from "../drivers/fixAge.js";
+
 import type { Bounds } from "../zones/geometry.js";
 
 /**
@@ -49,10 +51,11 @@ export type Near = { zoneId: string } | { box: Bounds };
  */
 function nearCondition(ex: Executor, where: Near, now: Date) {
   const freshAfter = new Date(now.getTime() - STALE_AFTER_SECONDS * 1000);
-  const measuredAfter = new Date(now.getTime() - DISPATCH_FIX_MAX_AGE_SECONDS * 1000);
+  // v0.18.218 (contract.json#staleFix): measured in the last DISPATCH_FIX_MAX_AGE_SECONDS, or a re-sent point of a still car.
+  const counts = positionCounts(now);
   if ("zoneId" in where) {
     const zoneId = where.zoneId;
-    return (eb: ExpressionBuilder<Database, "driver_locations">) => eb.and([eb("driver_locations.zone_id", "=", zoneId), eb("driver_locations.received_at", ">", freshAfter), eb("driver_locations.measured_at", ">", measuredAfter)]);
+    return (eb: ExpressionBuilder<Database, "driver_locations">) => eb.and([eb("driver_locations.zone_id", "=", zoneId), eb("driver_locations.received_at", ">", freshAfter), counts]);
   }
   const box = where.box;
   // One statement: the zones list is an InitPlan, evaluated once, then the index reads only these zones.
@@ -69,7 +72,7 @@ function nearCondition(ex: Executor, where: Near, now: Date) {
       eb.and([eb(sql.ref("driver_locations.zone_id"), "=", sql<string>`ANY(ARRAY(${zones}))`), eb("driver_locations.received_at", ">", freshAfter)]),
       eb.and([eb("driver_locations.zone_id", "is", null), eb("driver_locations.received_at", ">", freshAfter)]),
     ]),
-    eb("driver_locations.measured_at", ">", measuredAfter),
+    counts,
     eb("driver_locations.lat", ">=", box.south), eb("driver_locations.lat", "<=", box.north),
     eb("driver_locations.lng", ">=", box.west), eb("driver_locations.lng", "<=", box.east),
   ]);

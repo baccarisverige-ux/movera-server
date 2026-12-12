@@ -26,6 +26,8 @@ import { onDriverPosition } from "../airportQueue/service.js";
 import { etaOnPosition } from "../trips/etaNow.js";
 import { countFixes } from "../bonuses/counting.js";
 import { preferredAreasView } from "../areas/service.js";
+import { POSITION_FRESH_SECONDS, notSilentRow, resentOf, staleFixMinutesOf, staleUntilOf } from "./fixAge.js";
+import { AUTO_OFFLINE_OF_DRIVER_SQL, silentSecondsOf } from "./silent.js";
 
 /**
  * Drivers: profile, going online and offline, and location (contract §2 Driver, §3.3, §4, §12). A driver can be
@@ -112,7 +114,7 @@ export type DriverRow = {
   driving_since?: Date | null;
 };
 
-type Fix = { lat: number; lng: number; accuracy: number; heading?: number; speedMps?: number; moving?: boolean; measuredAt: string };
+type Fix = { lat: number; lng: number; accuracy: number; heading?: number; speedMps?: number; moving?: boolean; measuredAt: string; resentAt?: string | undefined };
 
 export async function loadDriver(ex: Executor, driverId: string, lock = false): Promise<DriverRow> {
   let query = ex.selectFrom("drivers").selectAll().where("driver_id", "=", driverId);
@@ -454,6 +456,10 @@ type LocationFacts = {
   /** v0.18.110 BQ-V44 (bonusCampaigns.counting.who): only an active account counts toward a campaign. */
   account_status: string;
   has_open_entry: boolean;
+  /** v0.18.218 (contract.json#staleFix): his country's CountryRules.staleFixMaxMinutes (default 20; also for a driver without a country). */
+  stale_fix_minutes: number;
+  /** v0.18.220 (contract.json#silentWhileOnline): his zone's silentExcludeSeconds / silentPushSeconds (defaults 35 / 75). */
+  silent: { excludeSeconds: number; pushSeconds: number };
   /** v0.18.93 (contract.json#autoArrive): + the trip's kept distances and whether its waiting clock stands still. */
   /** v0.18.108 (contract.json#autoArrive.stops): + the trip's stops and stop visits (the geofence job at middle stops). */
   active: (NonNullable<Awaited<ReturnType<typeof activeTripOf>>> & { arrive_m: number | null; leave_m: number | null; away: boolean | null; next_scan_at: string | null; stops: unknown; stop_visits: unknown }) | undefined;
@@ -489,6 +495,11 @@ async function locationFacts(trx: Trx, driverId: string, lockLimitMs?: number): 
     )
     .select(["d.driver_id", "d.zone_ids", "d.language", "d.online_status", "d.online_since", "d.account_status", "t.trip_id", "t.status", "t.version", "t.driver_silent_alert", "t.pickup", "t.dropoff", "t.eta", "t.arrive_m", "t.leave_m", "t.away", "t.next_scan_at", "t.stops", "t.stop_visits"])
     .select(sql<boolean>`EXISTS (SELECT 1 FROM airport_queue_entries e WHERE e.driver_id = d.driver_id AND e.left_at IS NULL)`.as("has_open_entry"))
+    // v0.18.218 (contract.json#staleFix.setting): his country's CountryRules.staleFixMaxMinutes, read in this same first
+    // statement (no extra statement on the GPS path, test/drivers/location_statements.test.ts). NULL = the default.
+    .select(sql<string | null>`(SELECT c.document->>'staleFixMaxMinutes' FROM config_live c WHERE c.doc = 'country_rules' AND c.zone_id = 'standard-' || d.country)`.as("stale_fix_minutes"))
+    // v0.18.220 (contract.json#silentWhileOnline.settings): his zone's offers.autoOffline block, in this same statement.
+    .select(AUTO_OFFLINE_OF_DRIVER_SQL.as("auto_offline"))
     // S7 B3.1 (Q112): SET LOCAL lock_timeout for this transaction (is_local = true), set by this first statement so the
     // GPS path keeps its statement budget (test/drivers/location_statements.test.ts). This read takes no lock; every
     // write of the batch comes after it. No driver row = no value set, and nothing is written then.
@@ -506,13 +517,18 @@ async function locationFacts(trx: Trx, driverId: string, lockLimitMs?: number): 
   if (row === undefined) return undefined;
   const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
   const active = row.trip_id === null ? undefined : { trip_id: row.trip_id, status: row.status!, version: row.version!, driver_silent_alert: row.driver_silent_alert!, pickup: row.pickup!, dropoff: row.dropoff!, eta: row.eta!, arrive_m: num(row.arrive_m), leave_m: num(row.leave_m), away: row.away ?? null, next_scan_at: row.next_scan_at ?? null, stops: row.stops ?? [], stop_visits: row.stop_visits ?? [] };
-  return { driver_id: row.driver_id, zone_ids: row.zone_ids, language: row.language, online_status: row.online_status, online_since: row.online_since, account_status: row.account_status, has_open_entry: row.has_open_entry, active: active as LocationFacts["active"] };
+  return { driver_id: row.driver_id, zone_ids: row.zone_ids, language: row.language, online_status: row.online_status, online_since: row.online_since, account_status: row.account_status, has_open_entry: row.has_open_entry, stale_fix_minutes: staleFixMinutesOf(row.stale_fix_minutes), silent: silentSecondsOf(row.auto_offline), active: active as LocationFacts["active"] };
 }
 
 async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: string | undefined, now: Date, facts: LocationFacts): Promise<{ accepted: number; position?: { lat: number; lng: number } }> {
+  // v0.18.218 (contract.json#staleFix.server): a fix the phone sent again (resentAt) from a car that stands still is kept
+  // while it was measured within the country's staleFixMaxMinutes (never less than the 10 minutes of before); every other
+  // fix keeps the 10 minutes. Older is dropped, so the unchanged no-position rule then sets the driver offline.
+  const staleMs = Math.max(MAX_FIX_AGE_MS, facts.stale_fix_minutes * 60_000);
   const fresh = fixes
     .map((fix) => ({ fix, at: new Date(fix.measuredAt) }))
-    .filter(({ at }) => !Number.isNaN(at.getTime()) && now.getTime() - at.getTime() <= MAX_FIX_AGE_MS && at.getTime() - now.getTime() <= MAX_FIX_AHEAD_MS)
+    .map(({ fix, at }) => ({ fix, at, staleUntil: staleUntilOf(fix, at, resentOf(fix, at, now), facts.stale_fix_minutes), resentAt: resentOf(fix, at, now) }))
+    .filter(({ at, staleUntil }) => !Number.isNaN(at.getTime()) && now.getTime() - at.getTime() <= (staleUntil === null ? MAX_FIX_AGE_MS : staleMs) && at.getTime() - now.getTime() <= MAX_FIX_AHEAD_MS)
     .sort((a, b) => a.at.getTime() - b.at.getTime());
   if (fresh.length === 0) return { accepted: 0 };
   // S4 B1.23: the first fix stored after an outage marks it (before it is written).
@@ -530,6 +546,14 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
     measured_at: latest.at,
     received_at: now,
     zone_id: zone?.zoneId ?? null,
+    // v0.18.218 (contract.json#staleFix): the re-send mark, and until when this point of a still car counts (fixAge.ts).
+    // A newly measured fix (or an app that does not send resentAt) writes NULL in both: the 300 s rule of before.
+    resent_at: latest.resentAt,
+    stale_until: latest.staleUntil,
+    // v0.18.220 (contract.json#silentWhileOnline): from when he counts as silent if nothing more arrives, and when the
+    // one "still online" push of that silence is due. Every stored position moves both forward (silent.ts).
+    silent_after: new Date(now.getTime() + facts.silent.excludeSeconds * 1000),
+    silent_push_due: new Date(now.getTime() + facts.silent.pushSeconds * 1000),
   };
   // Only a newer fix replaces the stored one (batches can arrive out of order on a bad connection).
   // G5 live re-test: the same fix sent again (a phone standing still re-sends its last OS fix with the OS's own
@@ -819,7 +843,7 @@ export async function liveDrivers(ex: Executor, zoneId: string | undefined, zone
     .leftJoin("vehicles", "vehicles.vehicle_id", "drivers.vehicle_id")
     .select([
       "drivers.driver_id", "drivers.first_name", "drivers.online_status", "drivers.vehicle_id", "drivers.zone_ids", "drivers.offline_after_trip", "drivers.next_trips_off",
-      "driver_locations.lat", "driver_locations.lng", "driver_locations.accuracy", "driver_locations.heading", "driver_locations.speed_mps", "driver_locations.moving", "driver_locations.measured_at", "driver_locations.received_at", "driver_locations.zone_id",
+      "driver_locations.lat", "driver_locations.lng", "driver_locations.accuracy", "driver_locations.heading", "driver_locations.speed_mps", "driver_locations.moving", "driver_locations.measured_at", "driver_locations.received_at", "driver_locations.zone_id", "driver_locations.resent_at", "driver_locations.silent_after",
       "vehicles.plate",
     ])
     .orderBy("drivers.driver_id");
@@ -842,8 +866,12 @@ export async function liveDrivers(ex: Executor, zoneId: string | undefined, zone
       ...(r.offline_after_trip ? { offlineAfterTrip: true } : {}),
       ...(r.next_trips_off ? { nextTripsOff: true } : {}),
       ...(r.moving !== null ? { moving: r.moving } : {}),
-      ...(hasFix ? { location: fixView({ lat: r.lat!, lng: r.lng!, accuracy: r.accuracy!, heading: r.heading, speed_mps: r.speed_mps, moving: r.moving ?? false, measured_at: r.measured_at! }), lastFixAt: r.received_at!.toISOString() } : {}),
-      stale: !hasFix || now.getTime() - r.received_at!.getTime() > STALE_AFTER_SECONDS * 1000,
+      ...(hasFix ? { location: { ...fixView({ lat: r.lat!, lng: r.lng!, accuracy: r.accuracy!, heading: r.heading, speed_mps: r.speed_mps, moving: r.moving ?? false, measured_at: r.measured_at! }), ...(r.resent_at ? { resentAt: r.resent_at.toISOString() } : {}) }, lastFixAt: r.received_at!.toISOString() } : {}),
+      // v0.18.218 (contract.json#staleFix.admin): how old the shown point is; over 300 s the map says "Old position · measured X min ago".
+      ...(hasFix ? { positionAgeSeconds: Math.max(0, Math.floor((now.getTime() - r.measured_at!.getTime()) / 1000)), oldPosition: now.getTime() - r.measured_at!.getTime() > POSITION_FRESH_SECONDS * 1000 } : {}),
+      // v0.18.220 (contract.json#silentWhileOnline.liveMap): stale = silent, by the zone's silentExcludeSeconds (default 35), so the
+      // map never shows a driver as live who is left out of offers. A row from before the migration keeps 120 s.
+      stale: !hasFix || !notSilentRow({ received_at: r.received_at!, silent_after: r.silent_after }, now),
       ...(active ? { activeTripId: active.trip_id, tripStatus: active.status } : {}),
       ...(r.vehicle_id ? { vehicleId: r.vehicle_id } : {}),
       ...(r.plate ? { plate: r.plate } : {}),
