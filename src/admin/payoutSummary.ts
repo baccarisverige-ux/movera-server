@@ -1,6 +1,7 @@
 import type { Executor } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { isPaidEnd, tripProjection } from "../trips/projection.js";
+import { moveraPartsOf, type MoveraPart } from "./payoutParts.js";
 
 /**
  * v0.18.89 §90 BQ-M22 (contract.json#priceDisplay.payoutSummary; owner 2026-11-14 "It's very simple ! U show how much driver
@@ -40,7 +41,7 @@ type Money = { amountMinor: number; currency: string };
 export type PayoutSummary = { driverGets: Money; moveraGets: Money };
 type PayoutKey = { payout_id: string; currency: string; status?: string; paid_summary?: unknown };
 /** payouts.paid_summary (0109): both views, frozen when the payout was marked paid. */
-export type FrozenSummary = { admin: PayoutSummary; driver: PayoutSummary };
+export type FrozenSummary = { admin: PayoutSummary; driver: PayoutSummary; moveraParts?: MoveraPart[] };
 
 const frozenOf = (p: PayoutKey, viewer: "admin" | "driver"): PayoutSummary | undefined =>
   p.status === "paid" && p.paid_summary !== null && typeof p.paid_summary === "object" ? (p.paid_summary as Partial<FrozenSummary>)[viewer] : undefined;
@@ -86,6 +87,10 @@ export async function payoutSummaries(ex: Executor, all: readonly PayoutKey[], v
       // ("Driver paid Movera", kind paid_to_movera) is not earnings and not Movera's commission: in neither number,
       // in the payout it closes or in the next one. The payout's own amount and lines still count it.
       if (e.kind === "paid_to_movera") continue;
+      // v0.18.209 (contract.json#moveraCredit.settlement, owner 2026-12-11): Movera's credit is a part of the fare paid for
+      // the rider, already inside the trip's earnings: it is not counted again in "Driver gets" (the trip's "Movera gets"
+      // is already lowered by it). The payout's own amount and lines still count it.
+      if (e.kind === "movera_credit") continue;
       const amount = Number(e.amount_minor);
       driverGets += amount;
       // v0.18.110 BQ-V44 (priceDisplay.payoutSummary.campaignBonus, supervisor MF4): a bonus campaign is Movera's money
@@ -123,7 +128,13 @@ export async function frozenSummaries(ex: Executor, payouts: readonly PayoutKey[
   const live = payouts.map((p) => ({ payout_id: p.payout_id, currency: p.currency }));
   const [admin, driver] = [await payoutSummaries(ex, live, "admin"), await payoutSummaries(ex, live, "driver")];
   const out = new Map<string, FrozenSummary>();
-  for (const p of payouts) out.set(p.payout_id, { admin: admin.get(p.payout_id)!, driver: driver.get(p.payout_id)! });
+  // v0.18.209 (contract.json#moveraCredit.payoutParts.frozen): the Movera parts too, only when the payout has some (a
+  // payout without credits keeps today's frozen summary byte for byte).
+  const parts = await moveraPartsOf(ex, payouts.map((p) => p.payout_id));
+  for (const p of payouts) {
+    const own = parts.get(p.payout_id);
+    out.set(p.payout_id, { admin: admin.get(p.payout_id)!, driver: driver.get(p.payout_id)!, ...(own?.length ? { moveraParts: own } : {}) });
+  }
   return out;
 }
 

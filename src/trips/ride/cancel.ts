@@ -21,6 +21,8 @@ import { releaseDriver, credit, chargeRiderFee, feeSplit, feeColumns, spendWalle
 import { newPin } from "./steps.js";
 import { creditTrip, earlyEndPrice, keptChange, type FrozenMoney } from "./finish.js";
 import { noticeLanguage, tripZoneId } from "../../notifications/noticeLanguage.js";
+import { creditEndSet } from "../../finance/moveraCredit.js";
+import { receiptNumberSet } from "../../finance/taximeter.js";
 
 /* ---------------------------------------------------------------- no-show */
 
@@ -163,12 +165,14 @@ export async function driverCancel(trx: Trx, driverId: string, tripId: string, b
     // S5 J8 (contract v0.18.84 debtModel.readAtPayment): ended with the rider on board is paid: the debt is read now.
     const { money, debt } = await priceWithDebt(trx, trip, { fare_minor: Number(trip.fare_minor), ...priced.money } as FrozenMoney & { fare_minor: number }, true, now);
     const wallet = await spendWallet(trx, trip, money.fare_minor, now);
+    // v0.18.209 (contract.json#moveraCredit.cashDue): Movera pays its discount; the rider pays the rest in the car.
+    const { moveraCredit, set: creditSet } = await creditEndSet(trx, trip, money.fare_minor, wallet, (money as { fare_lines?: string }).fare_lines, now, (money as { commission_minor?: number }).commission_minor);
     const info: EndInfo = { ...priced.info, reasonCode: body.reasonCode };
     const ended = await applyCommand(trx, trip, {
       command: "cancel",
       actor: "driver",
       now,
-      set: { ...money, ...keptChange(trip, money), cancellation: JSON.stringify(cancellation), end_info: JSON.stringify(info), ended_by_command: "cancel", ended_at: now, payment_status: "captured", cash_collected_minor: cashPart(trip, money.fare_minor - wallet), wallet_applied_minor: wallet },
+      set: { ...money, ...keptChange(trip, money), cancellation: JSON.stringify(cancellation), end_info: JSON.stringify(info), ended_by_command: "cancel", ended_at: now, payment_status: "captured", cash_collected_minor: cashPart(trip, money.fare_minor - wallet - moveraCredit), wallet_applied_minor: wallet, ...creditSet, ...(await receiptNumberSet(trx, trip, now)) },
     });
     await creditTrip(trx, ended, now);
     // S5 J6 (contract.json#moneyBase.adminFare): the admin's change to the driver's pay is paid with the trip.

@@ -34,6 +34,7 @@ import { resumTripDay } from "./kpis.js";
 import { reassignHeldBooked } from "../reservations/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
 import { noticeDriverRefund } from "../notifications/refundDriverNotice.js";
+import { reverseMoveraCredit } from "../finance/moveraCredit.js";
 
 /**
  * The admin's trip tools (contract §3, §3.1; owner decisions 30–34): cancel, reassign, direct assign, radar
@@ -607,9 +608,12 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
     }
   }
   await trx.updateTable("trips").set({ refunded_minor: sql`refunded_minor + ${p.amount.amountMinor}` }).where("trip_id", "=", trip.trip_id).execute();
+  const all = p.amount.amountMinor === left;
+  // v0.18.209 (contract.json#moveraCredit.reversal): a full refund reverses Movera's credit with one opposite entry
+  // (none when the trip has no credit), before the day is re-summed so the KPI promotion cost moves with it.
+  if (all) await reverseMoveraCredit(trx, trip.trip_id, "refund", now);
   // v0.10.3: refunds count on the trip's day; an earlier day's summary is re-summed now.
   await resumTripDay(trx, trip.trip_id, now);
-  const all = p.amount.amountMinor === left;
   // touchTrip re-reads the row, so the projection event carries the new refunded / adjustments numbers.
   await touchTrip(trx, trip, { payment_status: all ? "refunded" : "partially_refunded" }, now);
   const row = await trx.selectFrom("refunds").selectAll().where("refund_id", "=", refundId).executeTakeFirstOrThrow();

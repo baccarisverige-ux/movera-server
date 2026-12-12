@@ -1,6 +1,6 @@
 /** The Kysely Database interface: every table name to its row type. */
 import type { ColumnType, Generated } from "kysely";
-import type { RidersTable } from "./riders.js";
+import type { RiderGroupMembersTable, RiderGroupPreviewHitsTable, RiderGroupRecountHitsTable, RiderGroupSettingsTable, RiderGroupsTable, RiderGroupUsesTable, RidersTable } from "./riders.js";
 import type { DriversTable, DriverLocationsTable, VehiclesTable, DriverCancelsTable, DriverPublicProfilesTable, DriverComplimentCountsTable, DriverReviewsTable } from "./drivers.js";
 import type { FleetsTable, FleetJoinAttemptsTable, FleetInvitationsTable } from "./fleets.js";
 import type { DocumentUploadAttemptsTable, DocumentsTable, DocumentFilesTable, DocumentRenewalsTable, LegalTextsTable, LegalAcceptancesTable, DocumentNoticesTable, SignUpRemindersTable, TermsAcceptancesTable } from "./documents.js";
@@ -14,7 +14,7 @@ import type { AreasTable, AreaSeedRunsTable } from "./areas.js";
 import type { CarCatalogueSeedRunsTable, CarMakesTable, CarModelsTable } from "./carCatalogue.js";
 import type { BiometricDevicesTable, BiometricStatusTable, BiometricTokenHistoryTable } from "./biometric.js";
 import type { BonusCampaignsTable, BonusProgressTable, BonusTripsCountedTable, BonusRiderDaysTable } from "./bonuses.js";
-import type { RiderFeesTable, EarningsEntriesTable, PayoutsTable, WalletEntriesTable, RefundsTable } from "./payments.js";
+import type { RiderFeesTable, EarningsEntriesTable, PayoutsTable, WalletEntriesTable, RefundsTable, ReceiptSequencesTable } from "./payments.js";
 import type { MoveraSendsTable, SupportTicketsTable, SupportSettingsTable, AdminAlertBookTable, AdminAlertRecordsTable, AdminAlertQuietTable, AdminIncidentSettingsTable, ReviewRulesTable, ReviewPeopleTable, TicketMessagesTable, IncidentsTable, IncidentEventsTable } from "./support.js";
 
 export interface Database {
@@ -26,6 +26,12 @@ export interface Database {
   smart_surge_state: SmartSurgeStateTable;
   categories: CategoriesTable;
   riders: RidersTable;
+  rider_groups: RiderGroupsTable;
+  rider_group_members: RiderGroupMembersTable;
+  rider_group_recount_hits: RiderGroupRecountHitsTable;
+  rider_group_uses: RiderGroupUsesTable;
+  rider_group_settings: RiderGroupSettingsTable;
+  rider_group_preview_hits: RiderGroupPreviewHitsTable;
   drivers: DriversTable;
   driver_locations: DriverLocationsTable;
   driver_public_profiles: DriverPublicProfilesTable;
@@ -108,6 +114,7 @@ export interface Database {
   driver_cancels: DriverCancelsTable;
   rider_fees: RiderFeesTable;
   earnings_entries: EarningsEntriesTable;
+  receipt_sequences: ReceiptSequencesTable;
   ratings: RatingsTable;
   wallet_entries: WalletEntriesTable;
   refunds: RefundsTable;

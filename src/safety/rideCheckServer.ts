@@ -233,7 +233,7 @@ export function measuredFields(trigger: string, measured: number | undefined): {
 export async function sendRideCheckEvent(trx: Trx, tripId: string, now: Date): Promise<void> {
   const updated = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
   const ended = isTripStatus(updated.status) && TERMINAL.has(updated.status);
-  await appendTripEvent(trx, { tripId, kind: ended ? "payment_updated" : "trip_projection", version: updated.version, occurredAt: now, projection: tripProjection(updated, "admin", { sequence: Number(updated.sequence) + 1, now }) });
+  await appendTripEvent(trx, { tripId, kind: ended ? "payment_updated" : "trip_projection", version: updated.version, occurredAt: now, projection: tripProjection(updated, "admin", { forEvent: true, sequence: Number(updated.sequence) + 1, now }) });
 }
 
 const recentlyAsked = (trip: TripRow, trigger: string, settings: RideCheckSettings, now: Date) => {

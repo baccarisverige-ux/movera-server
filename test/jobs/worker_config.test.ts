@@ -70,10 +70,12 @@ describe("buildWorkerConfig", () => {
 
   // B1.7 (owner W1 Q71): housekeeping on its own lane; SOS escalation and the alert sweep on lanes it never uses.
   const takes = (lane: TimerLane, kind: string) => (lane.kinds !== undefined ? lane.kinds.includes(kind) : !(lane.exclude ?? []).includes(kind));
-  it("B1.7: housekeeping (17 jobs, v0.18.134 account_erase, v0.18.193 cleanup_app_traces, v0.18.196 cleanup_sentry_views, hourly sweep, nightly run, S4 0.14a payout timer + driver steps) runs only on the housekeeping lane", () => {
+  it("B1.7: housekeeping (18 jobs, v0.18.210 rider_group_recount, v0.18.134 account_erase, v0.18.193 cleanup_app_traces, v0.18.196 cleanup_sentry_views, hourly sweep, nightly run, S4 0.14a payout timer + driver steps) runs only on the housekeeping lane", () => {
     // v0.18.116 §94: + cleanup_trip_shares (share-my-trip rows after 30 days).
     // Face ID (Fable round 2): + cleanup_biometric_token_history (superseded token hashes after 90 days).
-    expect(HOUSEKEEPING_KINDS).toHaveLength(17);
+    // v0.18.213 (promotions wiring): + sweep_promotions (promotions past their end, held discounts nobody settled).
+    // v0.18.210 (contract.json#riderGroups.recount): + rider_group_recount (bounded, nightly request off by default).
+    expect(HOUSEKEEPING_KINDS).toHaveLength(19);
     expect([...HOUSEKEEPING_LANE_KINDS].sort()).toEqual([...HOUSEKEEPING_KINDS, SWEEP_IDEMPOTENCY_KEYS, NIGHTLY, PAYOUT_CLOSE, PAYOUT_DRIVER, PAY_REQUEST_SCAN, MOVERA_SEND].sort());
     // v0.18.202 (moveraSend.all): the bulk Movera message batches run on the housekeeping lane too.
     const housekeeping = lanes.filter((lane) => lane.name === "housekeeping");

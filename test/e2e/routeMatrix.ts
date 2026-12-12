@@ -22,7 +22,7 @@ export function contractOps(extra: Record<string, Op> = {}): Map<string, Op> {
       });
     }
   }
-  for (const [key, op] of Object.entries(extra)) ops.set(key, op);
+  for (const [key, op] of Object.entries(extra)) if (!ops.has(key)) ops.set(key, op);
   return ops;
 }
 

@@ -36,3 +36,38 @@ export interface RidersTable {
   created_at: Timestamp;
   updated_at: Timestamp;
 }
+
+/** v0.18.210 (migration 0163, contract.json#riderGroups): a rider group (no promotion, no dates); built-ins have built_in_key. */
+export interface RiderGroupsTable {
+  group_id: string;
+  name: string;
+  country: string | null;
+  built_in_key: "new" | "loyal" | "inactive" | null;
+  hint: string | null;
+  rules: JsonDefault<unknown[]>;
+  max_riders: number | null;
+  status: Generated<"active" | "archived">;
+  members: Generated<number>;
+  waiting: Generated<number>;
+  last_counted_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  recount_state: Generated<"idle" | "requested" | "running" | "partial">;
+  recount_cursor: string | null;
+  recount_started_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  recount_riders_read: Generated<number>;
+  version: Generated<number>;
+  created_by: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+  archived_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+}
+
+/** v0.18.210: members and the wait list; first_matched_at kept while the rider keeps matching. */
+export interface RiderGroupMembersTable { group_id: string; rider_id: string; state: "member" | "waiting"; first_matched_at: Timestamp }
+/** v0.18.210: a running recount's matches. */
+export interface RiderGroupRecountHitsTable { group_id: string; rider_id: string }
+/** v0.18.210: promotions that use a group (written by the promotion job). */
+export interface RiderGroupUsesTable { group_id: string; promotion_id: string; promotion_name: string; active: Generated<boolean> }
+/** v0.18.210: one row, the nightly recount switch (default off). */
+export interface RiderGroupSettingsTable { id: number; nightly_recount_on: Generated<boolean>; recount_hour_local: Generated<number>; run_seconds: Generated<number>; version: Generated<number>; updated_at: Timestamp; updated_by: string | null }
+/** v0.18.210: preview limit per admin and minute. */
+export interface RiderGroupPreviewHitsTable { admin_id: string; minute: Timestamp; hits: Generated<number> }

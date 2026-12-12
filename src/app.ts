@@ -1,3 +1,4 @@
+import { promotionRoutes } from "./promotions/routes.js";
 import { GoogleRoutesRouter, setLiveTrafficConfigured } from "./maps/googleRoutes.js";
 import { noteSilentFallback, setSilentFallbackLog } from "./maps/liveTraffic.js";
 import { configureSessionCache } from "./auth/sessionCache.js";
@@ -74,6 +75,7 @@ import { dispatchToolRoutes } from "./dispatch/toolRoutes.js";
 import { shareRoutes, SHARE_LIMITS } from "./safety/shareRoutes.js";
 import { isSharePath, registerLoadShedding, setShareHeaders, type ShedOptions } from "./http/shed.js";
 import { safetyRoutes } from "./safety/routes.js";
+import { riderGroupRoutes } from "./riders/groups/routes.js";
 import type { NotificationHub } from "./realtime/hub.js";
 import { closeAllStreams } from "./realtime/sse.js";
 import { watchStreamSessions } from "./realtime/sessionWatch.js";
@@ -374,6 +376,8 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     await blockedPairRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     // v0.18.110 BQ-V44 (contract.json#bonusCampaigns): Admin › Drivers › Bonuses and the driver's Campaigns.
     await bonusRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
+    // v0.18.213 (contract.json#promotions): rider promotions + vouchers; OFF until CountryRules.promotions.enabled.
+    await promotionRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     await configRoutes(app, { db, jwtSecret, defaultZoneId: env.DEFAULT_ZONE_ID, smsConnected: sosSms !== undefined, paymentMethods: supportedPaymentMethods(env.PAYMENT_METHODS_PAUSED), ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
     // v0.18.163 (owner 2026-11-25 "We cannot use data for open street map"): no OSRM any more, whatever OSRM_URL says
     // (the variable is left as it is; OsrmRouter stays in maps/routing.ts, unused, Rule 21). Roads = the straight-line
@@ -463,6 +467,7 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     // v0.18.171 (contract.json#googleRoadLines): the driver's road line may ask Google (trafficRoads); POST /routes stays on `roads`.
     await mapsRoutes(app, { db, jwtSecret, places: search, router: roads, ...(trafficRoads ? { traffic: trafficRoads } : {}), ...(clock ? { clock } : {}) });
     await googleBudgetRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
+    await riderGroupRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) }); // v0.18.210 rider groups (admin only)
   }
 
   // Live outage 2026-11-17 (#268 post-mortem): the load-shedding hooks are part of EVERY built app, last (as main.ts

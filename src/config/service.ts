@@ -1,3 +1,4 @@
+import { checkPromotionsNeedCredit } from "../promotions/switch.js";
 import { followFloor } from "../riders/debtFloor.js";
 import { checkCountryCashOffers } from "../drivers/owes.js";
 import { pickupSpotsProblem } from "./pickupSpots.js";
@@ -11,6 +12,8 @@ import { mapCarsProblem } from "../riders/nearbyRoads/settings.js";
 import { staleFixProblem } from "../drivers/fixAge.js";
 import { oldPositionSecondsProblem } from "../dispatch/oldPosition.js";
 import { silentSettingsProblem } from "../drivers/silent.js";
+import { capProblem } from "../finance/moveraCreditCap.js";
+import { taximeterLineProblem } from "../finance/taximeterSetting.js";
 import { appUpdateProblem } from "./appUpdate.js";
 import { reservationSettings } from "../reservations/plan.js";
 import { rideCheckSettingsOf } from "../trips/onTripSettings.js";
@@ -123,6 +126,8 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "country_rules") checkSmsSignIn(zone.kind, document);
   // v0.18.157 (contract.json#smsSignIn.otherCountries.setting): CountryRules.smsSignInOtherCountries (home standard only).
   if (doc === "country_rules") checkSmsSignInOther(zone.kind, zone.country, document);
+  // v0.18.213 (contract.json#promotions.setting): CountryRules.promotions { enabled }; ON needs moveraCredit ON.
+  if (doc === "country_rules") checkPromotionsNeedCredit(document);
   // v0.18.189 (contract.json#biometricSignIn.setting): CountryRules.biometricSignIn (country standard only; enabled, maxAgeDays).
   if (doc === "country_rules") checkBiometricSignIn(zone.kind, document);
   // v0.18.86 J5b (contract.json#commissionSteps.validation): the steps have their own reason and details, so they are
@@ -141,6 +146,18 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
     if (owes?.enabled === true && !(owes.max && typeof owes.max.amountMinor === "number" && owes.max.amountMinor > 0 && owes.max.currency === zone.currency)) {
       throw badRequest(`Set an amount above 0 in ${zone.currency} to switch the owes-limit on.`, "owes_limit_needs_amount");
     }
+  }
+  // v0.18.209 owner D6 (contract.json#moveraCredit.weeklyCap.error): the weekly Movera-credit cap per driver is an amount
+  // in the country's currency inside the country's range, or null (400 invalid_request reason invalid_credit_cap).
+  if (doc === "country_rules") {
+    const cap = capProblem(zone.country, zone.currency, (document as { moveraCredit?: { weeklyCapPerDriver?: unknown } } | null)?.moveraCredit?.weeklyCapPerDriver);
+    if (cap !== null) throw badRequest(`The Movera credit cap is not valid: ${cap}.`, "invalid_credit_cap");
+  }
+  // v0.18.209 (contract.json#moveraCredit.taximeter.setting): taximeterLine is { enabled: boolean }, on only with the credit
+  // switch on (400 invalid_request reason taximeter_needs_credit); country standard only (a zone's value is never read).
+  if (doc === "country_rules") {
+    const line = taximeterLineProblem(document);
+    if (line !== null) throw badRequest(line.message, line.reason);
   }
   // v0.18.139 (contract.json#driverPayRequest.setting): the monthly pay request — a valid day and https link; switched
   // on it needs the link and a minimum amount in the country's currency.

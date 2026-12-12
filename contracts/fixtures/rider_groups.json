@@ -1,0 +1,86 @@
+{
+  "note": "v0.18.210 (contract.json#riderGroups): reference cases. metrics = each rider's value per rule key (and period) as the server computes it now; null = no value (never matches, except last_ride_days_ago with gte). firstMatchedAt = when the rider first matched the group (kept across recounts). scripts/verify_v0_18_210.py and the server and admin tests read this file.",
+  "now": "2026-12-09T12:00:00Z",
+  "riders": [
+    { "riderId": "rdr_anna", "firstMatchedAt": "2026-11-01T08:00:00Z", "metrics": { "rides@30": 31, "money_spent@30": 310000, "rating": 4.9, "joined_days_ago": 400, "last_ride_days_ago": 1, "zone@30": ["zon_sthlm"], "platform": "ios" } },
+    { "riderId": "rdr_mohamed", "firstMatchedAt": "2026-11-01T08:00:00Z", "metrics": { "rides@30": 24, "money_spent@30": 220000, "rating": 4.7, "joined_days_ago": 200, "last_ride_days_ago": 2, "zone@30": ["zon_sthlm"], "platform": "android" } },
+    { "riderId": "rdr_erik", "firstMatchedAt": "2026-11-03T08:00:00Z", "metrics": { "rides@30": 22, "money_spent@30": 160000, "rating": 5.0, "joined_days_ago": 95, "last_ride_days_ago": 0, "zone@30": ["zon_sthlm", "zon_upps"], "platform": "ios" } },
+    { "riderId": "rdr_lina", "firstMatchedAt": "2026-11-05T08:00:00Z", "metrics": { "rides@30": 20, "money_spent@30": 150000, "rating": 4.5, "joined_days_ago": 60, "last_ride_days_ago": 3, "zone@30": ["zon_sthlm"], "platform": "android" } },
+    { "riderId": "rdr_low", "firstMatchedAt": null, "metrics": { "rides@30": 3, "money_spent@30": 30000, "rating": 4.1, "joined_days_ago": 3, "last_ride_days_ago": 2, "zone@30": ["zon_sthlm"], "platform": "ios" } },
+    { "riderId": "rdr_never", "firstMatchedAt": null, "metrics": { "rides@30": 0, "money_spent@30": 0, "rating": null, "joined_days_ago": 45, "last_ride_days_ago": null, "zone@30": [], "platform": null } },
+    { "riderId": "rdr_home_sthlm_rides_upps", "firstMatchedAt": null, "metrics": { "rides@30": 6, "money_spent@30": 50000, "rating": 4.8, "joined_days_ago": 120, "last_ride_days_ago": 5, "zone@30": ["zon_upps"], "platform": "ios", "savedHomeZone": "zon_sthlm" } }
+  ],
+  "groups": [
+    {
+      "name": "Gold riders",
+      "rules": [
+        { "key": "rides", "op": "gte", "value": 20, "periodDays": 30 },
+        { "key": "money_spent", "op": "gte", "value": 150000, "periodDays": 30 },
+        { "key": "rating", "op": "gte", "value": 4.5 }
+      ],
+      "maxRiders": 3,
+      "expect": { "members": ["rdr_anna", "rdr_mohamed", "rdr_erik"], "waiting": ["rdr_lina"] },
+      "why": "4 match; max 3; order first_matched_at then riderId (anna and mohamed tie on time: rdr_anna < rdr_mohamed)."
+    },
+    {
+      "name": "Gold riders after Mohamed stops matching",
+      "rules": [
+        { "key": "rides", "op": "gte", "value": 20, "periodDays": 30 },
+        { "key": "money_spent", "op": "gte", "value": 150000, "periodDays": 30 },
+        { "key": "rating", "op": "gte", "value": 4.5 }
+      ],
+      "maxRiders": 3,
+      "changed": { "rdr_mohamed": { "rating": 4.4 } },
+      "expect": { "members": ["rdr_anna", "rdr_erik", "rdr_lina"], "waiting": [] },
+      "why": "a member stops matching; the first waiting rider (rdr_lina) enters."
+    },
+    {
+      "name": "Uppsala riders",
+      "rules": [ { "key": "zone", "op": "in", "value": ["zon_upps"], "periodDays": 30 } ],
+      "maxRiders": null,
+      "expect": { "members": ["rdr_erik", "rdr_home_sthlm_rides_upps"], "waiting": [] },
+      "why": "place = the zone of past rides only: saved Home in Stockholm does not count."
+    },
+    {
+      "name": "Stockholm riders",
+      "rules": [ { "key": "zone", "op": "in", "value": ["zon_sthlm"], "periodDays": 30 } ],
+      "maxRiders": null,
+      "expect": { "members": ["rdr_anna", "rdr_mohamed", "rdr_erik", "rdr_lina", "rdr_low"], "waiting": [] },
+      "why": "rdr_home_sthlm_rides_upps is NOT in: Home is never read."
+    },
+    {
+      "name": "built-in new",
+      "builtInKey": "new",
+      "expect": { "members": ["rdr_low"], "waiting": [] }
+    },
+    {
+      "name": "built-in inactive",
+      "builtInKey": "inactive",
+      "expect": { "members": ["rdr_never"], "waiting": [] },
+      "why": "never rode: last_ride_days_ago gte matches a rider with no ride."
+    }
+  ],
+  "rejected": [
+    { "rule": { "key": "age", "op": "gte", "value": 18 }, "reason": "filter_not_allowed" },
+    { "rule": { "key": "gender", "op": "eq", "value": "f" }, "reason": "filter_not_allowed" },
+    { "rule": { "key": "home", "op": "in", "value": ["zon_sthlm"] }, "reason": "filter_not_allowed" },
+    { "rule": { "key": "birthDate", "op": "lte", "value": 2000 }, "reason": "filter_not_allowed" },
+    { "rule": { "key": "whatever", "op": "eq", "value": 1 }, "reason": "filter_not_allowed" },
+    { "rule": { "key": "rating", "op": "gte", "value": 4, "periodDays": 30 }, "reason": "invalid_group_rule" },
+    { "rule": { "key": "rides", "op": "in", "value": [1, 2] }, "reason": "invalid_group_rule" },
+    { "rule": { "key": "rides", "op": "gte", "value": 5, "periodDays": 14 }, "reason": "invalid_group_rule" },
+    { "rule": { "key": "rides_category", "op": "gte", "value": 2, "periodDays": 30 }, "reason": "invalid_group_rule" },
+    { "rule": { "key": "rides", "op": "gte", "value": -1 }, "reason": "invalid_group_rule" },
+    { "rule": { "key": "rating", "op": "gte", "value": 6 }, "reason": "invalid_group_rule" },
+    { "rule": { "key": "platform", "op": "eq", "value": "windows" }, "reason": "invalid_group_rule" }
+  ],
+  "accepted": [
+    { "key": "rides_category", "op": "gte", "value": 2, "periodDays": 90, "categoryIds": ["comfort", "xl"] },
+    { "key": "app_version", "op": "gte", "value": "2.10.0" },
+    { "key": "notifications_on", "op": "eq", "value": true },
+    { "key": "language", "op": "in", "value": ["sv", "en"] },
+    { "key": "platform", "op": "in", "value": ["ios", "android"] },
+    { "key": "rides_per_week", "op": "gte", "value": 1.5, "periodDays": 30 },
+    { "key": "last_ride_days_ago", "op": "lte", "value": 7 }
+  ]
+}

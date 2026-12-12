@@ -1,0 +1,1633 @@
+{
+  "note": "v0.18.213 DRAFT (contract.json#promotions): automatic quote cases (one applied discount, tie-break, fees, limits, rounding, switch), a locked trip whose fare changed on the way, a promotion paused by its budget, the per-country switch, and wallet voucher redeem cases. scripts/verify_v0_18_213.py replays them. Owner money rule 2026-12-11: the commission_rule_* quotes carry commissionMinor (Quote total - driver earnings); the discount is never above it, and a ride with no commission gets none.",
+  "quotes": [
+    {
+      "name": "best_promotion",
+      "quote": {
+        "categoryId": "standard",
+        "distanceMeters": 5000,
+        "fareLines": [
+          {
+            "code": "base",
+            "amountMinor": 20000
+          }
+        ]
+      },
+      "promotions": [
+        {
+          "id": "prm_a",
+          "percentOff": 10,
+          "capMinor": 5000,
+          "endsAt": "2026-12-31T00:00:00Z",
+          "createdAt": "2026-11-01T00:00:00Z"
+        },
+        {
+          "id": "prm_b",
+          "percentOff": 25,
+          "capMinor": 3000,
+          "endsAt": "2026-12-31T00:00:00Z",
+          "createdAt": "2026-11-01T00:00:00Z"
+        }
+      ],
+      "expect": {
+        "appliedDiscount": {
+          "source": "promotion",
+          "id": "prm_b",
+          "amountMinor": 3000
+        }
+      }
+    },
+    {
+      "name": "switch_off_country",
+      "enabled": false,
+      "country": "SE",
+      "quote": {
+        "categoryId": "standard",
+        "distanceMeters": 5000,
+        "fareLines": [
+          {
+            "code": "base",
+            "amountMinor": 20000
+          }
+        ]
+      },
+      "promotions": [
+        {
+          "id": "prm_a",
+          "percentOff": 10,
+          "capMinor": 10000,
+          "endsAt": "2026-12-31T00:00:00Z",
+          "createdAt": "2026-11-01T00:00:00Z"
+        }
+      ],
+      "expect": {
+        "appliedDiscount": null
+      }
+    },
+    {
+      "name": "tie_soonest_then_oldest",
+      "quote": {
+        "categoryId": "standard",
+        "distanceMeters": 5000,
+        "fareLines": [
+          {
+            "code": "base",
+            "amountMinor": 10000
+          }
+        ]
+      },
+      "promotions": [
+        {
+          "id": "prm_late",
+          "percentOff": 20,
+          "capMinor": 5000,
+          "endsAt": "2026-12-30T00:00:00Z",
+          "createdAt": "2026-11-01T00:00:00Z"
+        },
+        {
+          "id": "prm_new",
+          "percentOff": 20,
+          "capMinor": 5000,
+          "endsAt": "2026-12-20T00:00:00Z",
+          "createdAt": "2026-11-10T00:00:00Z"
+        },
+        {
+          "id": "prm_old",
+          "percentOff": 20,
+          "capMinor": 5000,
+          "endsAt": "2026-12-20T00:00:00Z",
+          "createdAt": "2026-11-02T00:00:00Z"
+        }
+      ],
+      "expect": {
+        "appliedDiscount": {
+          "source": "promotion",
+          "id": "prm_old",
+          "amountMinor": 2000
+        }
+      }
+    },
+    {
+      "name": "never_on_fees",
+      "quote": {
+        "categoryId": "standard",
+        "distanceMeters": 5000,
+        "fareLines": [
+          {
+            "code": "base",
+            "amountMinor": 10000
+          },
+          {
+            "code": "pickup_fee",
+            "amountMinor": 2000
+          },
+          {
+            "code": "rider_raise",
+            "amountMinor": 3000
+          },
+          {
+            "code": "app_fee",
+            "amountMinor": 500
+          },
+          {
+            "code": "surge",
+            "amountMinor": 2000
+          }
+        ]
+      },
+      "promotions": [
+        {
+          "id": "prm_a",
+          "percentOff": 10,
+          "capMinor": 10000,
+          "endsAt": "2026-12-31T00:00:00Z",
+          "createdAt": "2026-11-01T00:00:00Z"
+        }
+      ],
+      "expect": {
+        "appliedDiscount": {
+          "source": "promotion",
+          "id": "prm_a",
+          "amountMinor": 1200
+        }
+      }
+    },
+    {
+      "name": "min_fare_and_distance",
+      "quote": {
+        "categoryId": "standard",
+        "distanceMeters": 900,
+        "fareLines": [
+          {
+            "code": "base",
+            "amountMinor": 7999
+          }
+        ]
+      },
+      "promotions": [
+        {
+          "id": "prm_minfare",
+          "percentOff": 50,
+          "capMinor": 3000,
+          "endsAt": "2026-12-31T00:00:00Z",
+          "createdAt": "2026-11-01T00:00:00Z",
+          "minFareMinor": 8000
+        },
+        {
+          "id": "prm_mindist",
+          "percentOff": 50,
+          "capMinor": 3000,
+          "endsAt": "2026-12-31T00:00:00Z",
+          "createdAt": "2026-11-01T00:00:00Z",
+          "minDistanceMeters": 1000
+        }
+      ],
+      "expect": {
+        "appliedDiscount": null
+      }
+    },
+    {
+      "name": "rounding_half_up_once",
+      "quote": {
+        "categoryId": "standard",
+        "distanceMeters": 5000,
+        "fareLines": [
+          {
+            "code": "base",
+            "amountMinor": 1255
+          }
+        ]
+      },
+      "promotions": [
+        {
+          "id": "prm_a",
+          "percentOff": 10,
+          "capMinor": 10000,
+          "endsAt": "2026-12-31T00:00:00Z",
+          "createdAt": "2026-11-01T00:00:00Z"
+        }
+      ],
+      "expect": {
+        "appliedDiscount": {
+          "source": "promotion",
+          "id": "prm_a",
+          "amountMinor": 126
+        }
+      }
+    },
+    {
+      "name": "commission_rule_10pct_capped_100kr",
+      "quote": {
+        "categoryId": "standard",
+        "distanceMeters": 5000,
+        "fareLines": [
+          {
+            "code": "base",
+            "amountMinor": 100000
+          }
+        ],
+        "commissionMinor": 20000
+      },
+      "promotions": [
+        {
+          "id": "prm_c",
+          "percentOff": 10,
+          "capMinor": 10000,
+          "endsAt": "2026-12-31T00:00:00Z",
+          "createdAt": "2026-11-01T00:00:00Z"
+        }
+      ],
+      "expect": {
+        "appliedDiscount": {
+          "source": "promotion",
+          "id": "prm_c",
+          "amountMinor": 10000
+        }
+      }
+    },
+    {
+      "name": "commission_rule_30pct_capped_100kr",
+      "quote": {
+        "categoryId": "standard",
+        "distanceMeters": 5000,
+        "fareLines": [
+          {
+            "code": "base",
+            "amountMinor": 100000
+          }
+        ],
+        "commissionMinor": 20000
+      },
+      "promotions": [
+        {
+          "id": "prm_c",
+          "percentOff": 30,
+          "capMinor": 10000,
+          "endsAt": "2026-12-31T00:00:00Z",
+          "createdAt": "2026-11-01T00:00:00Z"
+        }
+      ],
+      "expect": {
+        "appliedDiscount": {
+          "source": "promotion",
+          "id": "prm_c",
+          "amountMinor": 10000
+        }
+      }
+    },
+    {
+      "name": "commission_rule_small_fare_capped_at_commission",
+      "quote": {
+        "categoryId": "standard",
+        "distanceMeters": 5000,
+        "fareLines": [
+          {
+            "code": "base",
+            "amountMinor": 20000
+          }
+        ],
+        "commissionMinor": 4000
+      },
+      "promotions": [
+        {
+          "id": "prm_c",
+          "percentOff": 30,
+          "capMinor": 10000,
+          "endsAt": "2026-12-31T00:00:00Z",
+          "createdAt": "2026-11-01T00:00:00Z"
+        }
+      ],
+      "expect": {
+        "appliedDiscount": {
+          "source": "promotion",
+          "id": "prm_c",
+          "amountMinor": 4000
+        }
+      }
+    },
+    {
+      "name": "commission_rule_no_commission_no_discount",
+      "quote": {
+        "categoryId": "standard",
+        "distanceMeters": 5000,
+        "fareLines": [
+          {
+            "code": "base",
+            "amountMinor": 20000
+          }
+        ],
+        "commissionMinor": 0
+      },
+      "promotions": [
+        {
+          "id": "prm_c",
+          "percentOff": 30,
+          "capMinor": 10000,
+          "endsAt": "2026-12-31T00:00:00Z",
+          "createdAt": "2026-11-01T00:00:00Z"
+        }
+      ],
+      "expect": {
+        "appliedDiscount": null
+      }
+    }
+  ],
+  "lockedTrip": {
+    "note": "Booked at 20 % cap 3000 on a ride part of 10000 (discount 2000); the admin later changed the promotion; the fare became 25000 on the way: the SAME 20 % and cap apply.",
+    "lock": {
+      "percentOff": 20,
+      "capMinor": 3000,
+      "amountMinor": 2000
+    },
+    "promotionNow": {
+      "percentOff": 5,
+      "capMinor": 100
+    },
+    "changedBaseMinor": 25000,
+    "expectCountedMinor": 3000
+  },
+  "pausedPromotion": {
+    "note": "Two parallel bookings of 500 took the last of a 1000 budget: paused (pausedReason budget); a third booking is refused (budget).",
+    "budgetMinor": 1000,
+    "paidMinor": 0,
+    "heldMinor": 1000,
+    "status": "paused",
+    "pausedReason": "budget"
+  },
+  "perCountrySwitch": {
+    "SE": false,
+    "FR": true
+  },
+  "voucherRedeem": {
+    "note": "One voucher: amountMinor 5000 SEK, maxUsesTotal 2, budgetMinor 10000. Steps in order; each answer is the redeem result or the error reason.",
+    "voucher": {
+      "code": "GIFT-50",
+      "amountMinor": 5000,
+      "currency": "SEK",
+      "maxUsesTotal": 2,
+      "budgetMinor": 10000,
+      "endsAt": "2026-12-31T00:00:00Z"
+    },
+    "steps": [
+      {
+        "rider": "a",
+        "code": " gift-50 ",
+        "at": "2026-12-15T12:00:00Z",
+        "expect": {
+          "creditedMinor": 5000,
+          "alreadyRedeemed": false,
+          "balanceMinor": 5000
+        }
+      },
+      {
+        "rider": "a",
+        "code": "GIFT-50",
+        "at": "2026-12-15T12:01:00Z",
+        "expect": {
+          "creditedMinor": 5000,
+          "alreadyRedeemed": true,
+          "balanceMinor": 5000
+        }
+      },
+      {
+        "rider": "b",
+        "code": "GIFT-50",
+        "at": "2026-12-15T12:02:00Z",
+        "expect": {
+          "creditedMinor": 5000,
+          "alreadyRedeemed": false,
+          "balanceMinor": 5000
+        }
+      },
+      {
+        "rider": "c",
+        "code": "GIFT-50",
+        "at": "2026-12-15T12:03:00Z",
+        "expect": {
+          "error": "voucher_used"
+        }
+      },
+      {
+        "rider": "c",
+        "code": "NOPE-0000",
+        "at": "2026-12-15T12:03:00Z",
+        "expect": {
+          "error": "voucher_invalid"
+        }
+      },
+      {
+        "rider": "d",
+        "code": "GIFT-50",
+        "at": "2026-12-31T00:00:00Z",
+        "expect": {
+          "error": "voucher_expired"
+        }
+      }
+    ]
+  },
+  "wiring": {
+    "note": "v0.18.213 wiring (contract.json#promotions.wiring, server PR #388): values as the server serves them. Each 'valid' must pass its schema, each 'rejected' must fail it. scripts/verify_v0_18_213.py checks them.",
+    "appliedDiscount": {
+      "schema": "AppliedDiscount",
+      "valid": [
+        {
+          "source": "promotion",
+          "id": "prm_1",
+          "amount": {
+            "amountMinor": 3000,
+            "currency": "SEK"
+          },
+          "percentOff": 20,
+          "paidBy": "movera"
+        }
+      ],
+      "rejected": [
+        {
+          "why": "paid by the rider",
+          "value": {
+            "source": "promotion",
+            "id": "prm_1",
+            "amount": {
+              "amountMinor": 3000,
+              "currency": "SEK"
+            },
+            "percentOff": 20,
+            "paidBy": "rider"
+          }
+        },
+        {
+          "why": "unknown source",
+          "value": {
+            "source": "voucher",
+            "id": "prm_1",
+            "amount": {
+              "amountMinor": 3000,
+              "currency": "SEK"
+            },
+            "percentOff": 20,
+            "paidBy": "movera"
+          }
+        },
+        {
+          "why": "no amount",
+          "value": {
+            "source": "promotion",
+            "id": "prm_1",
+            "percentOff": 20,
+            "paidBy": "movera"
+          }
+        }
+      ]
+    },
+    "tripFareLines": {
+      "schema": "FareLine",
+      "total": {
+        "amountMinor": 15000,
+        "currency": "SEK"
+      },
+      "valid": [
+        {
+          "code": "base",
+          "amount": {
+            "amountMinor": 15000,
+            "currency": "SEK"
+          }
+        },
+        {
+          "code": "discount",
+          "amount": {
+            "amountMinor": -3000,
+            "currency": "SEK"
+          },
+          "paidBy": "movera",
+          "source": {
+            "type": "promotion",
+            "id": "prm_1"
+          }
+        }
+      ],
+      "rejected": [
+        {
+          "why": "source of unknown type",
+          "value": {
+            "code": "discount",
+            "amount": {
+              "amountMinor": -3000,
+              "currency": "SEK"
+            },
+            "paidBy": "movera",
+            "source": {
+              "type": "voucher",
+              "id": "v1"
+            }
+          }
+        }
+      ]
+    },
+    "activePromotion": {
+      "schema": "ActivePromotionAnswer",
+      "valid": [
+        {
+          "promotion": {
+            "id": "prm_1",
+            "title": "20% off three rides",
+            "percentOff": 20,
+            "ridesLeft": 2,
+            "ridesTotal": 3,
+            "endsAt": "2026-12-31T22:59:00Z",
+            "maxDiscountMinor": 5000,
+            "minFareMinor": 0,
+            "currency": "SEK",
+            "rideTypes": [],
+            "rules": [],
+            "look": {
+              "bandColour": "#000000",
+              "tagColour": "#2563EB"
+            },
+            "card": {
+              "id": "pcd_placeholder",
+              "urls": {
+                "3x": "/api/v1/promotions/cards/pcd_placeholder/0123456789abcdef.png"
+              },
+              "alt": "Movera promotion",
+              "width": 360,
+              "height": 300
+            }
+          }
+        },
+        {
+          "promotion": null
+        }
+      ],
+      "rejected": [
+        {
+          "why": "no promotion key",
+          "value": {}
+        },
+        {
+          "why": "a price in the card answer",
+          "value": {
+            "promotion": {
+              "id": "prm_1",
+              "title": "20% off three rides",
+              "percentOff": 20,
+              "ridesLeft": 2,
+              "ridesTotal": 3,
+              "endsAt": "2026-12-31T22:59:00Z",
+              "maxDiscountMinor": 5000,
+              "minFareMinor": 0,
+              "currency": "SEK",
+              "rideTypes": [],
+              "rules": [],
+              "look": {
+                "bandColour": "#000000",
+                "tagColour": "#2563EB"
+              },
+              "card": {
+                "id": "pcd_placeholder",
+                "urls": {
+                  "3x": "/api/v1/promotions/cards/pcd_placeholder/0123456789abcdef.png"
+                },
+                "alt": "Movera promotion",
+                "width": 360,
+                "height": 300
+              },
+              "price": {
+                "amountMinor": 12000,
+                "currency": "SEK"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "promotion": {
+      "schema": "Promotion",
+      "valid": [
+        {
+          "promotionId": "prm_1",
+          "country": "SE",
+          "zoneIds": [],
+          "currency": "SEK",
+          "timeZone": "Europe/Stockholm",
+          "names": {
+            "sv": "20 % på tre resor",
+            "en": "20% off three rides",
+            "fr": "20 % sur trois courses"
+          },
+          "texts": {},
+          "audience": "everyone",
+          "groupId": null,
+          "pickedRiderIds": [],
+          "percentOff": 20,
+          "cap": {
+            "amountMinor": 5000,
+            "currency": "SEK"
+          },
+          "minFare": {
+            "amountMinor": 0,
+            "currency": "SEK"
+          },
+          "categoryIds": [],
+          "ridesPerRider": 3,
+          "budget": {
+            "amountMinor": 1000000,
+            "currency": "SEK"
+          },
+          "budgetUsed": {
+            "amountMinor": 12000,
+            "currency": "SEK"
+          },
+          "paid": {
+            "amountMinor": 9000,
+            "currency": "SEK"
+          },
+          "held": {
+            "amountMinor": 3000,
+            "currency": "SEK"
+          },
+          "maxRiders": null,
+          "minDistanceMeters": 0,
+          "startsLocal": "2026-12-15T00:00",
+          "endsLocal": "2026-12-31T23:59",
+          "startsAt": "2026-12-14T23:00:00Z",
+          "endsAt": "2026-12-31T22:59:00Z",
+          "look": {
+            "bandColour": "#000000",
+            "tagColour": "#2563EB"
+          },
+          "showOnHome": true,
+          "cardId": "pcd_placeholder",
+          "card": {
+            "cardId": "pcd_placeholder",
+            "name": "Movera",
+            "alt": {
+              "sv": "Movera-kampanj",
+              "en": "Movera promotion",
+              "fr": "Promotion Movera"
+            },
+            "image": {
+              "urls": {
+                "3x": "/api/v1/promotions/cards/pcd_placeholder/0123456789abcdef.png"
+              },
+              "width": 360,
+              "height": 300,
+              "mediaType": "image/png",
+              "byteSize": 48211
+            },
+            "builtIn": true,
+            "archived": false,
+            "createdAt": "2026-12-11T09:00:00Z"
+          },
+          "designs": [],
+          "status": "running",
+          "pausedReason": null,
+          "version": 3,
+          "createdBy": "adm_1",
+          "createdAt": "2026-12-11T09:00:00Z",
+          "updatedAt": "2026-12-11T10:00:00Z"
+        },
+        {
+          "promotionId": "prm_1",
+          "country": "SE",
+          "zoneIds": [],
+          "currency": "SEK",
+          "timeZone": "Europe/Stockholm",
+          "names": {
+            "sv": "20 % på tre resor",
+            "en": "20% off three rides",
+            "fr": "20 % sur trois courses"
+          },
+          "texts": {},
+          "audience": "everyone",
+          "groupId": null,
+          "pickedRiderIds": [],
+          "percentOff": 20,
+          "cap": {
+            "amountMinor": 5000,
+            "currency": "SEK"
+          },
+          "minFare": {
+            "amountMinor": 0,
+            "currency": "SEK"
+          },
+          "categoryIds": [],
+          "ridesPerRider": 3,
+          "budget": {
+            "amountMinor": 1000000,
+            "currency": "SEK"
+          },
+          "budgetUsed": {
+            "amountMinor": 12000,
+            "currency": "SEK"
+          },
+          "paid": {
+            "amountMinor": 9000,
+            "currency": "SEK"
+          },
+          "held": {
+            "amountMinor": 3000,
+            "currency": "SEK"
+          },
+          "maxRiders": null,
+          "minDistanceMeters": 0,
+          "startsLocal": "2026-12-15T00:00",
+          "endsLocal": "2026-12-31T23:59",
+          "startsAt": "2026-12-14T23:00:00Z",
+          "endsAt": "2026-12-31T22:59:00Z",
+          "look": {
+            "bandColour": "#000000",
+            "tagColour": "#2563EB"
+          },
+          "showOnHome": true,
+          "cardId": null,
+          "card": null,
+          "designs": [],
+          "status": "draft",
+          "pausedReason": null,
+          "version": 1,
+          "createdBy": "adm_1",
+          "createdAt": "2026-12-11T09:00:00Z",
+          "updatedAt": "2026-12-11T10:00:00Z"
+        }
+      ],
+      "rejected": [
+        {
+          "why": "capMinor instead of cap (old draft shape)",
+          "value": {
+            "promotionId": "prm_1",
+            "country": "SE",
+            "zoneIds": [],
+            "currency": "SEK",
+            "timeZone": "Europe/Stockholm",
+            "names": {
+              "sv": "20 % på tre resor",
+              "en": "20% off three rides",
+              "fr": "20 % sur trois courses"
+            },
+            "texts": {},
+            "audience": "everyone",
+            "groupId": null,
+            "pickedRiderIds": [],
+            "percentOff": 20,
+            "cap": {
+              "amountMinor": 5000,
+              "currency": "SEK"
+            },
+            "minFare": {
+              "amountMinor": 0,
+              "currency": "SEK"
+            },
+            "categoryIds": [],
+            "ridesPerRider": 3,
+            "budget": {
+              "amountMinor": 1000000,
+              "currency": "SEK"
+            },
+            "budgetUsed": {
+              "amountMinor": 12000,
+              "currency": "SEK"
+            },
+            "paid": {
+              "amountMinor": 9000,
+              "currency": "SEK"
+            },
+            "held": {
+              "amountMinor": 3000,
+              "currency": "SEK"
+            },
+            "maxRiders": null,
+            "minDistanceMeters": 0,
+            "startsLocal": "2026-12-15T00:00",
+            "endsLocal": "2026-12-31T23:59",
+            "startsAt": "2026-12-14T23:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "look": {
+              "bandColour": "#000000",
+              "tagColour": "#2563EB"
+            },
+            "showOnHome": true,
+            "cardId": "pcd_placeholder",
+            "card": {
+              "cardId": "pcd_placeholder",
+              "name": "Movera",
+              "alt": {
+                "sv": "Movera-kampanj",
+                "en": "Movera promotion",
+                "fr": "Promotion Movera"
+              },
+              "image": {
+                "urls": {
+                  "3x": "/api/v1/promotions/cards/pcd_placeholder/0123456789abcdef.png"
+                },
+                "width": 360,
+                "height": 300,
+                "mediaType": "image/png",
+                "byteSize": 48211
+              },
+              "builtIn": true,
+              "archived": false,
+              "createdAt": "2026-12-11T09:00:00Z"
+            },
+            "designs": [],
+            "status": "running",
+            "pausedReason": null,
+            "version": 3,
+            "createdBy": "adm_1",
+            "createdAt": "2026-12-11T09:00:00Z",
+            "updatedAt": "2026-12-11T10:00:00Z",
+            "capMinor": 5000
+          }
+        },
+        {
+          "why": "no look",
+          "value": {
+            "promotionId": "prm_1",
+            "country": "SE",
+            "zoneIds": [],
+            "currency": "SEK",
+            "timeZone": "Europe/Stockholm",
+            "names": {
+              "sv": "20 % på tre resor",
+              "en": "20% off three rides",
+              "fr": "20 % sur trois courses"
+            },
+            "texts": {},
+            "audience": "everyone",
+            "groupId": null,
+            "pickedRiderIds": [],
+            "percentOff": 20,
+            "cap": {
+              "amountMinor": 5000,
+              "currency": "SEK"
+            },
+            "minFare": {
+              "amountMinor": 0,
+              "currency": "SEK"
+            },
+            "categoryIds": [],
+            "ridesPerRider": 3,
+            "budget": {
+              "amountMinor": 1000000,
+              "currency": "SEK"
+            },
+            "budgetUsed": {
+              "amountMinor": 12000,
+              "currency": "SEK"
+            },
+            "paid": {
+              "amountMinor": 9000,
+              "currency": "SEK"
+            },
+            "held": {
+              "amountMinor": 3000,
+              "currency": "SEK"
+            },
+            "maxRiders": null,
+            "minDistanceMeters": 0,
+            "startsLocal": "2026-12-15T00:00",
+            "endsLocal": "2026-12-31T23:59",
+            "startsAt": "2026-12-14T23:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "showOnHome": true,
+            "cardId": "pcd_placeholder",
+            "card": {
+              "cardId": "pcd_placeholder",
+              "name": "Movera",
+              "alt": {
+                "sv": "Movera-kampanj",
+                "en": "Movera promotion",
+                "fr": "Promotion Movera"
+              },
+              "image": {
+                "urls": {
+                  "3x": "/api/v1/promotions/cards/pcd_placeholder/0123456789abcdef.png"
+                },
+                "width": 360,
+                "height": 300,
+                "mediaType": "image/png",
+                "byteSize": 48211
+              },
+              "builtIn": true,
+              "archived": false,
+              "createdAt": "2026-12-11T09:00:00Z"
+            },
+            "designs": [],
+            "status": "running",
+            "pausedReason": null,
+            "version": 3,
+            "createdBy": "adm_1",
+            "createdAt": "2026-12-11T09:00:00Z",
+            "updatedAt": "2026-12-11T10:00:00Z"
+          }
+        },
+        {
+          "why": "bad status",
+          "value": {
+            "promotionId": "prm_1",
+            "country": "SE",
+            "zoneIds": [],
+            "currency": "SEK",
+            "timeZone": "Europe/Stockholm",
+            "names": {
+              "sv": "20 % på tre resor",
+              "en": "20% off three rides",
+              "fr": "20 % sur trois courses"
+            },
+            "texts": {},
+            "audience": "everyone",
+            "groupId": null,
+            "pickedRiderIds": [],
+            "percentOff": 20,
+            "cap": {
+              "amountMinor": 5000,
+              "currency": "SEK"
+            },
+            "minFare": {
+              "amountMinor": 0,
+              "currency": "SEK"
+            },
+            "categoryIds": [],
+            "ridesPerRider": 3,
+            "budget": {
+              "amountMinor": 1000000,
+              "currency": "SEK"
+            },
+            "budgetUsed": {
+              "amountMinor": 12000,
+              "currency": "SEK"
+            },
+            "paid": {
+              "amountMinor": 9000,
+              "currency": "SEK"
+            },
+            "held": {
+              "amountMinor": 3000,
+              "currency": "SEK"
+            },
+            "maxRiders": null,
+            "minDistanceMeters": 0,
+            "startsLocal": "2026-12-15T00:00",
+            "endsLocal": "2026-12-31T23:59",
+            "startsAt": "2026-12-14T23:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "look": {
+              "bandColour": "#000000",
+              "tagColour": "#2563EB"
+            },
+            "showOnHome": true,
+            "cardId": "pcd_placeholder",
+            "card": {
+              "cardId": "pcd_placeholder",
+              "name": "Movera",
+              "alt": {
+                "sv": "Movera-kampanj",
+                "en": "Movera promotion",
+                "fr": "Promotion Movera"
+              },
+              "image": {
+                "urls": {
+                  "3x": "/api/v1/promotions/cards/pcd_placeholder/0123456789abcdef.png"
+                },
+                "width": 360,
+                "height": 300,
+                "mediaType": "image/png",
+                "byteSize": 48211
+              },
+              "builtIn": true,
+              "archived": false,
+              "createdAt": "2026-12-11T09:00:00Z"
+            },
+            "designs": [],
+            "status": "live",
+            "pausedReason": null,
+            "version": 3,
+            "createdBy": "adm_1",
+            "createdAt": "2026-12-11T09:00:00Z",
+            "updatedAt": "2026-12-11T10:00:00Z"
+          }
+        }
+      ]
+    },
+    "results": {
+      "schema": "PromotionResults",
+      "valid": [
+        {
+          "promotionId": "prm_1",
+          "status": "running",
+          "pausedReason": null,
+          "ridersReached": 40,
+          "ridersWaiting": 12,
+          "rides": 5,
+          "riders": 4,
+          "discountPaid": {
+            "amountMinor": 9000,
+            "currency": "SEK"
+          },
+          "discountGiven": {
+            "amountMinor": 9000,
+            "currency": "SEK"
+          },
+          "creditPaid": {
+            "amountMinor": 9000,
+            "currency": "SEK"
+          },
+          "budget": {
+            "amountMinor": 1000000,
+            "currency": "SEK"
+          },
+          "held": {
+            "amountMinor": 3000,
+            "currency": "SEK"
+          },
+          "budgetLeft": {
+            "amountMinor": 988000,
+            "currency": "SEK"
+          },
+          "designs": []
+        }
+      ],
+      "rejected": [
+        {
+          "why": "no creditPaid",
+          "value": {
+            "promotionId": "prm_1",
+            "status": "running",
+            "pausedReason": null,
+            "ridersReached": 40,
+            "ridersWaiting": 12,
+            "rides": 5,
+            "riders": 4,
+            "discountPaid": {
+              "amountMinor": 9000,
+              "currency": "SEK"
+            },
+            "discountGiven": {
+              "amountMinor": 9000,
+              "currency": "SEK"
+            },
+            "budget": {
+              "amountMinor": 1000000,
+              "currency": "SEK"
+            },
+            "held": {
+              "amountMinor": 3000,
+              "currency": "SEK"
+            },
+            "budgetLeft": {
+              "amountMinor": 988000,
+              "currency": "SEK"
+            },
+            "designs": []
+          }
+        }
+      ]
+    },
+    "card": {
+      "schema": "PromotionCard",
+      "valid": [
+        {
+          "cardId": "pcd_placeholder",
+          "name": "Movera",
+          "alt": {
+            "sv": "Movera-kampanj",
+            "en": "Movera promotion",
+            "fr": "Promotion Movera"
+          },
+          "image": {
+            "urls": {
+              "3x": "/api/v1/promotions/cards/pcd_placeholder/0123456789abcdef.png"
+            },
+            "width": 360,
+            "height": 300,
+            "mediaType": "image/png",
+            "byteSize": 48211
+          },
+          "builtIn": true,
+          "archived": false,
+          "createdAt": "2026-12-11T09:00:00Z"
+        }
+      ],
+      "rejected": [
+        {
+          "why": "wrong size",
+          "value": {
+            "cardId": "pcd_placeholder",
+            "name": "Movera",
+            "alt": {
+              "sv": "Movera-kampanj",
+              "en": "Movera promotion",
+              "fr": "Promotion Movera"
+            },
+            "image": {
+              "urls": {
+                "3x": "/api/v1/promotions/cards/pcd_placeholder/0123456789abcdef.png"
+              },
+              "width": 720,
+              "height": 300,
+              "mediaType": "image/png",
+              "byteSize": 48211
+            },
+            "builtIn": true,
+            "archived": false,
+            "createdAt": "2026-12-11T09:00:00Z"
+          }
+        },
+        {
+          "why": "no French alt",
+          "value": {
+            "cardId": "pcd_placeholder",
+            "name": "Movera",
+            "alt": {
+              "sv": "a",
+              "en": "b"
+            },
+            "image": {
+              "urls": {
+                "3x": "/api/v1/promotions/cards/pcd_placeholder/0123456789abcdef.png"
+              },
+              "width": 360,
+              "height": 300,
+              "mediaType": "image/png",
+              "byteSize": 48211
+            },
+            "builtIn": true,
+            "archived": false,
+            "createdAt": "2026-12-11T09:00:00Z"
+          }
+        },
+        {
+          "why": "too big",
+          "value": {
+            "cardId": "pcd_placeholder",
+            "name": "Movera",
+            "alt": {
+              "sv": "Movera-kampanj",
+              "en": "Movera promotion",
+              "fr": "Promotion Movera"
+            },
+            "image": {
+              "urls": {
+                "3x": "/api/v1/promotions/cards/pcd_placeholder/0123456789abcdef.png"
+              },
+              "width": 360,
+              "height": 300,
+              "mediaType": "image/png",
+              "byteSize": 409601
+            },
+            "builtIn": true,
+            "archived": false,
+            "createdAt": "2026-12-11T09:00:00Z"
+          }
+        }
+      ]
+    }
+  },
+  "onePerRider": {
+    "note": "contract.json#promotions.onePerRider, owner 2026-12-11 FINAL form: nothing is refused for shared riders; a rider holds one open slot per country until that promotion ENDS; at the end he moves to the oldest running promotion whose audience has him (if it has room), else he is free. at = the moment of the step; expect.slot = the promotion holding the rider after the step (null = free). verify_v0_18_213.py replays them with a reference. Owner 2026-12-11: the slot also closes when the rider has used ALL his rides (paid ends; step kind paid_end), and a rider waiting on a full promotion does not try the next one (waiting_blocks_the_next).",
+    "cases": [
+      {
+        "name": "hold_second_started_but_not_applied",
+        "promotions": [
+          {
+            "id": "prm_A",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          },
+          {
+            "id": "prm_B",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-05T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7",
+              "rdr_8"
+            ]
+          }
+        ],
+        "slots": {
+          "rdr_7": "prm_A"
+        },
+        "step": {
+          "kind": "start",
+          "promotion": "prm_B",
+          "status": 200
+        },
+        "expect": {
+          "slot": {
+            "rdr_7": "prm_A",
+            "rdr_8": "prm_B"
+          },
+          "quoteDiscountFrom": {
+            "rdr_7": "prm_A",
+            "rdr_8": "prm_B"
+          }
+        }
+      },
+      {
+        "name": "handover_on_admin_end",
+        "promotions": [
+          {
+            "id": "prm_A",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          },
+          {
+            "id": "prm_B",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-05T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          }
+        ],
+        "slots": {
+          "rdr_7": "prm_A"
+        },
+        "step": {
+          "kind": "end",
+          "promotion": "prm_A"
+        },
+        "expect": {
+          "slot": {
+            "rdr_7": "prm_B"
+          },
+          "quoteDiscountFrom": {
+            "rdr_7": "prm_B"
+          }
+        }
+      },
+      {
+        "name": "handover_skips_paused",
+        "promotions": [
+          {
+            "id": "prm_A",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          },
+          {
+            "id": "prm_B",
+            "status": "paused",
+            "audience": "picked",
+            "createdAt": "2026-12-05T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          }
+        ],
+        "slots": {
+          "rdr_7": "prm_A"
+        },
+        "step": {
+          "kind": "end",
+          "promotion": "prm_A"
+        },
+        "expect": {
+          "slot": {
+            "rdr_7": null
+          }
+        }
+      },
+      {
+        "name": "handover_not_in_audience",
+        "promotions": [
+          {
+            "id": "prm_A",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          },
+          {
+            "id": "prm_B",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-05T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_8"
+            ]
+          }
+        ],
+        "slots": {
+          "rdr_7": "prm_A"
+        },
+        "step": {
+          "kind": "end",
+          "promotion": "prm_A"
+        },
+        "expect": {
+          "slot": {
+            "rdr_7": null
+          }
+        }
+      },
+      {
+        "name": "handover_oldest_takes_him",
+        "promotions": [
+          {
+            "id": "prm_A",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          },
+          {
+            "id": "prm_C",
+            "status": "running",
+            "audience": "everyone",
+            "createdAt": "2026-12-08T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z"
+          },
+          {
+            "id": "prm_B",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-05T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          }
+        ],
+        "slots": {
+          "rdr_7": "prm_A"
+        },
+        "step": {
+          "kind": "end",
+          "promotion": "prm_A"
+        },
+        "expect": {
+          "slot": {
+            "rdr_7": "prm_B"
+          }
+        }
+      },
+      {
+        "name": "handover_full_waits_there",
+        "promotions": [
+          {
+            "id": "prm_A",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          },
+          {
+            "id": "prm_B",
+            "status": "running",
+            "audience": "everyone",
+            "createdAt": "2026-12-05T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "maxRiders": 1
+          }
+        ],
+        "slots": {
+          "rdr_7": "prm_A",
+          "rdr_9": "prm_B"
+        },
+        "step": {
+          "kind": "end",
+          "promotion": "prm_A"
+        },
+        "expect": {
+          "slot": {
+            "rdr_7": null,
+            "rdr_9": "prm_B"
+          },
+          "waitingOn": {
+            "rdr_7": "prm_B"
+          }
+        }
+      },
+      {
+        "name": "handover_rides_used",
+        "promotions": [
+          {
+            "id": "prm_A",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ],
+            "ridesPerRider": 1
+          },
+          {
+            "id": "prm_B",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-05T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          }
+        ],
+        "slots": {
+          "rdr_7": "prm_A"
+        },
+        "step": {
+          "kind": "paid_end",
+          "promotion": "prm_A",
+          "rider": "rdr_7"
+        },
+        "expect": {
+          "slot": {
+            "rdr_7": "prm_B"
+          },
+          "quoteDiscountFrom": {
+            "rdr_7": "prm_B"
+          },
+          "promotionStatus": {
+            "prm_A": "running"
+          }
+        }
+      },
+      {
+        "name": "waiting_blocks_the_next",
+        "promotions": [
+          {
+            "id": "prm_A",
+            "status": "running",
+            "audience": "picked",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "riders": [
+              "rdr_7"
+            ]
+          },
+          {
+            "id": "prm_B",
+            "status": "running",
+            "audience": "everyone",
+            "createdAt": "2026-12-05T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z",
+            "maxRiders": 1
+          },
+          {
+            "id": "prm_C",
+            "status": "running",
+            "audience": "everyone",
+            "createdAt": "2026-12-08T00:00:00Z",
+            "startsAt": "2026-12-01T00:00:00Z",
+            "endsAt": "2026-12-31T22:59:00Z"
+          }
+        ],
+        "slots": {
+          "rdr_7": "prm_A",
+          "rdr_9": "prm_B"
+        },
+        "step": {
+          "kind": "end",
+          "promotion": "prm_A"
+        },
+        "expect": {
+          "slot": {
+            "rdr_7": null,
+            "rdr_9": "prm_B"
+          },
+          "waitingOn": {
+            "rdr_7": "prm_B"
+          }
+        }
+      }
+    ],
+    "heldRiders": {
+      "valid": [
+        {
+          "promotionId": "prm_B",
+          "heldBy": [
+            {
+              "promotionId": "prm_A",
+              "name": "Alpha",
+              "riders": 1,
+              "riderIds": [
+                "rdr_7"
+              ]
+            }
+          ]
+        },
+        {
+          "promotionId": "prm_E2",
+          "heldBy": [
+            {
+              "promotionId": "prm_E1",
+              "name": "Everyone December",
+              "riders": "all",
+              "riderIds": []
+            }
+          ]
+        },
+        {
+          "promotionId": "prm_X",
+          "heldBy": []
+        }
+      ],
+      "rejected": [
+        {
+          "why": "21 rider ids",
+          "value": {
+            "promotionId": "prm_B",
+            "heldBy": [
+              {
+                "promotionId": "prm_A",
+                "name": "Alpha",
+                "riders": 25,
+                "riderIds": [
+                  "rdr_0",
+                  "rdr_1",
+                  "rdr_2",
+                  "rdr_3",
+                  "rdr_4",
+                  "rdr_5",
+                  "rdr_6",
+                  "rdr_7",
+                  "rdr_8",
+                  "rdr_9",
+                  "rdr_10",
+                  "rdr_11",
+                  "rdr_12",
+                  "rdr_13",
+                  "rdr_14",
+                  "rdr_15",
+                  "rdr_16",
+                  "rdr_17",
+                  "rdr_18",
+                  "rdr_19",
+                  "rdr_20"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "why": "riders as an unknown word",
+          "value": {
+            "promotionId": "prm_B",
+            "heldBy": [
+              {
+                "promotionId": "prm_A",
+                "name": "Alpha",
+                "riders": "some",
+                "riderIds": []
+              }
+            ]
+          }
+        },
+        {
+          "why": "no heldBy",
+          "value": {
+            "promotionId": "prm_B"
+          }
+        }
+      ]
+    }
+  }
+}
