@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.209",
+  "version": "0.18.213",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -1274,6 +1274,8 @@
         "safety.edit",
         "riders.block",
         "riders.promotions",
+        "riders.promotions.start",
+        "riders.promotions.look",
         "drivers.activate",
         "drivers.bonuses",
         "drivers.broadcast",
@@ -1314,6 +1316,8 @@
       "safety.edit",
       "riders.block",
       "riders.promotions",
+      "riders.promotions.start",
+      "riders.promotions.look",
       "drivers.activate",
       "drivers.bonuses",
       "documents.approve",
@@ -4441,6 +4445,14 @@
       "taximeterLine": {
         "enabled": false
       }
+    },
+    "promotions": {
+      "enabled": false
+    },
+    "riderGroups": {
+      "nightlyRecountOn": false,
+      "recountHourLocal": 3,
+      "runSeconds": 60
     }
   },
   "realtime": {
@@ -4622,7 +4634,7 @@
       "internal",
       "upgrade_required"
     ],
-    "reason": "optional machine-readable detail under a code (snake_case), e.g. invalid_request + invalid_phone, invalid_otp_code, invalid_otp_session; never shown to users as is. v0.15.0: the sign-in reasons are listed in auth.signInErrors. v0.18.5 reasons: invalid_file_content, categories_required, note_required, expiry_too_far, driver_photo_unavailable, legal_country_unknown. v0.18.7 reasons: pickup_move_too_far, pickup_fixed_after_arrival, route_change_not_available. v0.18.8 reasons: pin_required, pin_wrong, pin_locked, pin_not_required, pin_not_now, pin_blocked, pin_trip_over, not_a_no_show. v0.18.24 reason: too_many_requests (429 rate_limited, contract.json#rateLimit). v0.18.30 reasons: invalid_ticket_category, invalid_ticket_body (contract.json#smallFixes.ticketReasons). v0.18.44 reason: dropoff_too_close (400 invalid_request, contract.json#sameAddress). v0.18.49 reason: sign_out_on_trip (409 conflict, contract.json#auth.signOutOnTrip). v0.18.56 reasons: message_too_long, unknown_quick_reply, translate_target_not_allowed (400 invalid_request), translation_off (403 forbidden), coming_soon (503 unavailable) (contract.json#chat, §78). v0.18.64 reason: auto_translate_off (403 forbidden, contract.json#chat.autoTranslate, §85). v0.18.76 reasons: email_needs_code (400 invalid_request), email_not_verified (409 invalid_transition) (contract.json#emailVerified). v0.18.82 reason: fare_is_driver_pay (400 invalid_request, admin adjust / complete sent the old fare field; contract.json#moneyBase.adminFare). v0.18.84 reasons (contract.json#debtModel): rider_debt_above_max (409 conflict, POST /trips pay in car), driver_owes_movera (409 conflict, admin assign of a cash trip to a driver at or over the owes-limit), owed_changed (409 conflict, paid-movera), paid_above_owed and owes_limit_needs_amount (400 invalid_request). v0.18.86 reason: commission_steps_invalid (400 invalid_request, PUT /admin/config/pricing and its publish; details [\"step:<index>\", \"problem:<code>\"], contract.json#commissionSteps.validation). v0.18.93 reasons: driver_away_from_pickup (409, the driver's no-show while the waiting clock is stopped), invalid_auto_arrive_distance (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the driver's stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back). v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.208 reasons: invalid_map_cars (400 invalid_request, PUT /admin/maps/cars-on-roads, contract.json#mapCars.admin), country_rules_not_published (409 conflict, the same PUT when the country has no published country_rules), too_many_requests (429 rate_limited on GET /rider/nearby-vehicles over CountryRules.mapCars.perSessionPerMinute / perAddressPerMinute, contract.json#mapCars.limits). v0.18.209 reasons: invalid_credit_cap (400 invalid_request, CountryRules.moveraCredit.weeklyCapPerDriver, contract.json#moveraCredit.weeklyCap), invalid_period (400 invalid_request, GET /admin/finance/credit-pairs over 26 weeks or from after to, contract.json#moveraCredit.pairs). v0.18.209 reason: taximeter_needs_credit (400 invalid_request, CountryRules.moveraCredit.taximeterLine.enabled true while moveraCredit.enabled is not true, contract.json#moveraCredit.taximeter.setting).",
+    "reason": "optional machine-readable detail under a code (snake_case), e.g. invalid_request + invalid_phone, invalid_otp_code, invalid_otp_session; never shown to users as is. v0.15.0: the sign-in reasons are listed in auth.signInErrors. v0.18.5 reasons: invalid_file_content, categories_required, note_required, expiry_too_far, driver_photo_unavailable, legal_country_unknown. v0.18.7 reasons: pickup_move_too_far, pickup_fixed_after_arrival, route_change_not_available. v0.18.8 reasons: pin_required, pin_wrong, pin_locked, pin_not_required, pin_not_now, pin_blocked, pin_trip_over, not_a_no_show. v0.18.24 reason: too_many_requests (429 rate_limited, contract.json#rateLimit). v0.18.30 reasons: invalid_ticket_category, invalid_ticket_body (contract.json#smallFixes.ticketReasons). v0.18.44 reason: dropoff_too_close (400 invalid_request, contract.json#sameAddress). v0.18.49 reason: sign_out_on_trip (409 conflict, contract.json#auth.signOutOnTrip). v0.18.56 reasons: message_too_long, unknown_quick_reply, translate_target_not_allowed (400 invalid_request), translation_off (403 forbidden), coming_soon (503 unavailable) (contract.json#chat, §78). v0.18.64 reason: auto_translate_off (403 forbidden, contract.json#chat.autoTranslate, §85). v0.18.76 reasons: email_needs_code (400 invalid_request), email_not_verified (409 invalid_transition) (contract.json#emailVerified). v0.18.82 reason: fare_is_driver_pay (400 invalid_request, admin adjust / complete sent the old fare field; contract.json#moneyBase.adminFare). v0.18.84 reasons (contract.json#debtModel): rider_debt_above_max (409 conflict, POST /trips pay in car), driver_owes_movera (409 conflict, admin assign of a cash trip to a driver at or over the owes-limit), owed_changed (409 conflict, paid-movera), paid_above_owed and owes_limit_needs_amount (400 invalid_request). v0.18.86 reason: commission_steps_invalid (400 invalid_request, PUT /admin/config/pricing and its publish; details [\"step:<index>\", \"problem:<code>\"], contract.json#commissionSteps.validation). v0.18.93 reasons: driver_away_from_pickup (409, the driver's no-show while the waiting clock is stopped), invalid_auto_arrive_distance (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the driver's stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back). v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.208 reasons: invalid_map_cars (400 invalid_request, PUT /admin/maps/cars-on-roads, contract.json#mapCars.admin), country_rules_not_published (409 conflict, the same PUT when the country has no published country_rules), too_many_requests (429 rate_limited on GET /rider/nearby-vehicles over CountryRules.mapCars.perSessionPerMinute / perAddressPerMinute, contract.json#mapCars.limits). v0.18.209 reasons: invalid_credit_cap (400 invalid_request, CountryRules.moveraCredit.weeklyCapPerDriver, contract.json#moveraCredit.weeklyCap), invalid_period (400 invalid_request, GET /admin/finance/credit-pairs over 26 weeks or from after to, contract.json#moveraCredit.pairs). v0.18.213 reasons (contract.json#promotions): fraud_limits_required, everyone_needs_budget, percent_invalid, limits_invalid, group_required, riders_required, name_required, colour_invalid, design_media_id_only, promotion_dates_invalid, three_languages_required, budget_used, promotion_ended, promotion_changed, promotion_not_found, promotion_role, voucher_code_invalid, voucher_code_taken, voucher_invalid, voucher_used, voucher_expired, promotions_setting_invalid (400 invalid_request; voucher_code_taken, voucher_used, voucher_expired, budget_used, promotion_ended 409 conflict; promotion_changed 409 version_mismatch; promotion_role 403 forbidden; promotion_not_found 404). v0.18.213 wiring reasons: promotions_need_movera_credit, discount_not_available, promotion_locked_field, card_required, promotions_off, card_image_bad_type, card_image_wrong_size, card_image_too_big, card_alt_required, card_name_required, card_not_found (contract.json#promotions.wiring). v0.18.210 reasons (contract.json#riderGroups.errors): filter_not_allowed, invalid_group_rule, group_too_broad (400), group_not_found (404), built_in_group, group_in_use, group_archived (409), preview_rate_limited (429). v0.18.209 reason: taximeter_needs_credit (400 invalid_request, CountryRules.moveraCredit.taximeterLine.enabled true while moveraCredit.enabled is not true, contract.json#moveraCredit.taximeter.setting).",
     "upgradeRequired": "v0.18.154 (P16c minimum app version; owner 2026-11-21 20:30 \"Yes, build it now (Recommended)\", Rules plan/NUMBERS.md P16c; Rule 0; X-Api-Version stays 0.5; additive; no migration; follows v0.18.153): upgrade_required is HTTP 426, never retryable; reason app_update_required (contract.json#appUpdate.server)."
   },
   "headers": {
@@ -14301,5 +14313,621 @@
         }
       }
     }
+  },
+  "promotions": {
+    "since": "0.18.213",
+    "note": "v0.18.213 DRAFT (rider promotions (automatic discounts) + wallet vouchers; Lane B job 2, Rules plan/PROMOTIONS-STEPS-S2.md; owner GO 2026-12-09 \"promotion u can start\"; Rule 0; X-Api-Version stays `0.5`; additive, optional; server migration 0166 (new tables only); openapi part 2270; follows v0.18.212): admins create rider promotions (percent off, capped per ride, from a min fare, on chosen ride types) for everyone, a rider group or picked riders; the server applies at most ONE automatic discount per ride and Movera pays it. Separately, voucher codes credit the rider wallet (owner 2026-12-09). Built OFF: nothing changes for anyone until a country turns CountryRules.promotions.enabled on (after the accountant answers there).",
+    "setting": "CountryRules.promotions { enabled } is ONE normal setting saved in each country's settings document (the country standard of country_rules, chosen with the admin top country selector; a zone's own value is ignored). Default false in every country document (configDefaults.promotions). Off = exactly today: no discount, no enrolment (vouchers are not under this switch: a voucher exists only once an admin creates one). Save check: { enabled: boolean } only, else 400 promotions_setting_invalid.",
+    "engine": {
+      "oneDiscount": true,
+      "sources": [
+        "promotion",
+        "invite"
+      ],
+      "order": [
+        "best_saving",
+        "ends_soonest",
+        "oldest"
+      ],
+      "orderNote": "Automatic only (no code at booking): the biggest saving wins, then the one ending soonest, then the oldest (then the id). The server decides at quote time.",
+      "kinds": [
+        "percent"
+      ],
+      "kindsNote": "Percent only in v1 (a fixed amount comes later).",
+      "discountableLines": [
+        "base",
+        "distance",
+        "time",
+        "stops",
+        "waiting",
+        "stop_waiting",
+        "surge",
+        "minimum_adjust",
+        "maximum_adjust",
+        "fixed_route"
+      ],
+      "discountableNote": "The percent and the min fare are taken of the ride part only: the sum of these fare lines. Never on tips (rider_raise), fees (pickup_fee, app_fee, cancel_fee, reservation_fee), extras, airport, debts (outstanding_fee) or rounding.",
+      "rounding": "half_up_once_minor_units",
+      "roundingNote": "amount = min(cap, floor((ridePart × percent + 50) / 100), ridePart) in minor units: the lines are summed first, then ONE half-up rounding. Then the commission rule (neverOwnPocket): amount = min(that, the ride's commission); 0 = no discount.",
+      "neverOwnPocket": "Owner money rule 2026-12-11 (server movera-server#388): Movera never pays from its own pocket. Per ride, discount = min(percentOff × the ride part of the fare, the promotion's max discount per ride (capMinor, a fixed amount in the promotion's currency, REQUIRED and above 0), Movera's commission on that ride). The server applies this min at the quote (Quote.appliedDiscount.amount is the real, capped amount; commission = Quote total − driver earnings), again at board before the Movera credit is fixed (the trip's commission as it is then), and at every paid end (the credit is never above the commission of the ride as it is paid). So the driver always gets the full fare minus commission, and Movera's net commission on a discounted ride is never below 0. A ride with no commission gets no discount.",
+      "adminFormText": "Admin form text for capMinor: \"Never more than X per ride, and never more than Movera's commission on the ride\"."
+    },
+    "quote": "Each Quote may carry appliedDiscount (the ONE automatic discount: source, id, amount, percentOff, cap, paidBy movera), only for a rider enrolled in a running promotion with rides left. Quote.total stays the full price; the app shows the new price total - appliedDiscount.amount with the full price crossed out. At booking the discount becomes the trip fare line { code discount, amount NEGATIVE, paidBy movera, source }, a memo line outside the total (Lane B job 1).",
+    "paidBy": "movera",
+    "driver": "Movera pays: the driver earns the full fare and is credited the discount as one movera_credit earnings entry (Lane B job 1 ledger: fixed at board, written at the paid end, only on a cash trip with CountryRules.moveraCredit.enabled); the rider pays cash = fare - wallet - credit in the car (Rule D: pay in car only). The driver sees \"Collect X. Movera credits you Y.\"",
+    "receipt": "The rider receipt shows the full price, the discount line (fare line code discount, paidBy movera) and what was paid; full price - discount = paid.",
+    "priceLock": "An accepted (booked) quote keeps its discount: the hold stores the percent, the cap and the amount. If the fare changes on the way, the SAME percent and cap are applied again to the new ride part (never the promotion's current numbers). A booked ride is judged at its pickup time: the promotion must be running then; the discount is locked at booking.",
+    "counting": "Held at booking, counted at completion, released on cancel, when the quote expires before a booking or when the booking never became a trip. The budget counts the discount really paid. A promotion or voucher pauses itself (pausedReason budget) when paid + held reaches its budget and runs again when a release frees room. Budget, a rider's rides and a voucher's uses are taken under one row lock: two parallel bookings never both take the last place. The amount counted is never above the ride's commission (engine.neverOwnPocket). Before boarding the discount line stays on the trip (server #388 @af86680): a change that rebuilds the trip's fare lines before boarding (a route change, an upgrade while searching) keeps the discount: the same % and cap are applied to the new ride part (never above the budget left or Movera's commission on the new price) and the discount FareLine is in the answer's fareLines, so the rider's trip view never shows the full fare in between.",
+    "fraud": {
+      "required": [
+        "capMinor",
+        "ridesPerRider",
+        "budgetMinor"
+      ],
+      "requiredNote": "Required on every promotion (vouchers: amountMinor, maxUsesTotal and budgetMinor): a save without them is 400 fraud_limits_required.",
+      "everyoneNeedsBudget": "A promotion for everyone without a budget is blocked: 400 everyone_needs_budget.",
+      "refused": [
+        "shared_phone",
+        "shared_account",
+        "shared_device"
+      ],
+      "refusedNote": "At board (before the Movera credit is fixed) the discount is refused (released, the line dropped, nothing credited, the rider pays the full fare) when the rider and the driver share a phone number, an account (the same Apple / Google identity or e-mail) or a device.",
+      "minDistance": "minDistanceMeters: no discount on a quoted route shorter than this."
+    },
+    "enrolment": "A rider is enrolled when first qualifying while the promotion runs (everyone, a member of its group, or picked) and stays enrolled until it ends or the rides per rider are used, even after leaving the group. With maxRiders full a qualifying rider waits; waiting riders enter in the order they first matched (group member-since) on Recount. Only enrolled riders get the discount and see the cards. A rider on the waiting list of a promotion that has not ended is not enrolled in any other promotion meanwhile (he waits there).",
+    "look": {
+      "bandColour": "#000000",
+      "tagColour": "#2563EB",
+      "textContrastMin": 4.5,
+      "note": "Per promotion (form step 6), band default BLACK, price tag default BLUE #2563EB (owner decisions :232-233); the text colour is black or white, whichever gives at least 4.5:1, computed in admin and in the app."
+    },
+    "designs": "Step 8 Home: \"Show on Home\" on/off and each design on/off; a design stores ONLY the media id of the Home cards upload (pictures / videos, 3-language description; the HOMECARDS job owns the upload, resize, re-encode and location strip). No own upload. The Home card takes the Plan-ahead slot only while a promotion is on for that rider.",
+    "texts": {
+      "ended": {
+        "en": "This offer has ended",
+        "sv": "Erbjudandet har tagit slut",
+        "fr": "Cette offre est terminée"
+      }
+    },
+    "vouchers": {
+      "codePattern": "^[A-Z0-9-]{4,24}$",
+      "unique": "Codes are stored upper case and unique regardless of case (typed in any case, trimmed); a taken code is 409 conflict voucher_code_taken.",
+      "note": "Owner 2026-12-09: a voucher is redeemed on the Wallet screen and its amount is CREDITED to the rider wallet (a Movera-funded credit in the voucher currency: one wallet entry kind adjustment, +amount). It is never a ride discount and never competes with a promotion. Admin: amountMinor, maxUsesTotal and budgetMinor are required, start and end in zone local time.",
+      "redeem": "POST /rider/vouchers/redeem { code } -> 200 VoucherRedeemResult { voucherId, code, credited, balance, redeemedAt, alreadyRedeemed }. Idempotent per rider + code: the same rider again gets the same credited and redeemedAt with alreadyRedeemed true and no second credit. 400 invalid_request voucher_invalid (unknown, malformed, paused or not started: one answer), 409 conflict voucher_used (max uses total or budget reached), 409 conflict voucher_expired. The voucher row is locked for the redeem, so two riders never both take the last use. Audited (voucher.redeem)."
+    },
+    "dates": "Start and end are typed in the zone's local time (YYYY-MM-DDTHH:mm, with the zone's IANA time zone) and stored with the instant they mean (summer / winter time included); start included, end excluded.",
+    "roles": {
+      "draft": "riders.promotions",
+      "senior": "riders.promotions.start",
+      "look": "riders.promotions.look"
+    },
+    "rolesNote": "Marketing (riders.promotions) makes groups, drafts and vouchers; a senior admin (riders.promotions.start) starts, pauses, ends, changes the budget and may choose everyone; the category editor (riders.promotions.look) sets non-default colours. super has all. Every save, start, pause, end and budget change is audited (promotion.create, promotion.start, promotion.pause, promotion.end, promotion.budget, voucher.create; voucher.redeem by a rider, with no admin).",
+    "admin": "Admin Riders › Promotions: form steps 1-8 (name and rider text, who, discount, limits, dates, look, code, Home) + Review with the worst-case cost (budget, and maxRiders × ridesPerRider × cap); start needs name and rider text in sv, en and fr (400 three_languages_required). Results per promotion: riders reached / waiting, rides, discount paid, held, budget left, card views / taps per design. Finance: \"Promotion cost\" per promotion (ride discounts) and voucher (wallet credits) (GET /admin/promotions/cost). The on/off setting is one switch for the country chosen in the top selector (\"Waits for the accountant\").",
+    "rider": "GET /promotions/mine: only promotions the rider is enrolled in, running now, with rides left; home = the best one with Show on Home and its enabled designs (media ids), or null. Old app versions ignore the new quote fields.",
+    "deletion": "A rider's enrolments and open holds are deleted with the account (an open hold is released first); a counted discount and a voucher redemption stay as money records with their amount and the rider id cleared.",
+    "reasons": [
+      "fraud_limits_required",
+      "everyone_needs_budget",
+      "percent_invalid",
+      "limits_invalid",
+      "group_required",
+      "riders_required",
+      "name_required",
+      "colour_invalid",
+      "design_media_id_only",
+      "promotion_dates_invalid",
+      "three_languages_required",
+      "budget_used",
+      "promotion_ended",
+      "promotion_changed",
+      "promotion_not_found",
+      "promotion_role",
+      "voucher_code_invalid",
+      "voucher_code_taken",
+      "voucher_invalid",
+      "voucher_used",
+      "voucher_expired",
+      "promotions_setting_invalid",
+      "promotions_need_movera_credit",
+      "discount_not_available",
+      "promotion_locked_field",
+      "card_required",
+      "promotions_off",
+      "card_image_bad_type",
+      "card_image_wrong_size",
+      "card_image_too_big",
+      "card_alt_required",
+      "card_name_required",
+      "card_not_found"
+    ],
+    "server": "Server migration 0166 (new tables only: promotions, promotion_designs, promotion_enrolments, vouchers, voucher_redemptions, promotion_holds); src/promotions/*. Built unmounted on fixtures; wired into POST /quotes, booking, board and completion after Lane B job 1 and Lane C job 1 merge. Groups: membership now only; a group promotion marks its group in use (rider_group_uses, 409 group_in_use) and asks a recount on start.",
+    "walletFirst": "Owner D4 (2026-12-11, contract.json#moveraCredit.order): when a promotion discount and the wallet together exceed the fare, the WALLET is used FIRST: wallet part = min(wallet, total), then the Movera credit = min(the promotion discount fixed at start, total - wallet part), then cash. The part of the discount that no longer fits is not credited and not kept. The weekly cap per driver (CountryRules.moveraCredit.weeklyCapPerDriver) applies to promotion discounts: over it the discount on that ride is lowered and the rider pays the difference, never the driver.",
+    "wiring": {
+      "source": "What the server serves, from movera-server draft PR #388 (src/promotions/{routes,view,edit,cards,active,wire,switch}.ts, test/e2e/40_promotions_wiring.test.ts). All paths under /api/v1; Money = { amountMinor, currency }; every write takes Idempotency-Key. Additive, optional, X-Api-Version stays 0.5, ships OFF. Server migrations 0166 and 0167_promotions_wiring.sql (quotes.applied_discount, promotion_cards, promotions.card_id).",
+      "setting": "v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): CountryRules.promotions = { enabled } only (400 promotions_setting_invalid), country standard only, default false. Saving enabled true is refused unless CountryRules.moveraCredit.enabled is true in the same document (400 invalid_request reason promotions_need_movera_credit). A discount is given only where BOTH switches are on and the trip is pay-in-car. OFF = today exactly. Vouchers are now under the switch too: while it is off POST /admin/vouchers is 409 conflict reason promotions_off, a code of that country redeems as 400 voucher_invalid, and GET /promotions/mine is empty.",
+      "quote": "v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): Quote.appliedDiscount { source promotion | invite, id, amount, percentOff, paidBy movera } (cap optional). Quote.total stays the FULL price; the rider pays total - amount in the car. Absent = no discount. Not given when the quote request names a paymentMethod other than cash.",
+      "fareLine": "v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): the trip's fareLines carry { code discount, amount -N, paidBy movera, source { type, id } } from booking; it stays a memo line outside the total (v0.18.209 rule). FareLine.source is allowed on that line only.",
+      "booking": "v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): POST /trips answers 409 conflict reason discount_not_available when the quote's discount can no longer be held (promotion paused or ended, budget or the rider's rides used, a switch went off, not pay-in-car). The app asks for new quotes.",
+      "counting": "v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): Held at booking under the promotion's row lock. At board, BEFORE the Movera credit is fixed: refused when rider and driver share a phone, account or device (the hold is released, full fare, no credit); else the same percent and cap are applied again to the ride part as it is then. At the paid end the promotion counts exactly the movera_credit written (wallet first, then the discount: min(discount, fare - wallet); D4). Released on any end without a credit. An hourly job ends promotions past their end and settles holds nobody settled. Open: a refund's credit reversal does not lower the promotion's paid amount. Each step (quote, board, paid end) also takes min with the ride's commission as it is then (engine.neverOwnPocket). Before boarding the discount line stays on the trip (server #388 @af86680): a change that rebuilds the trip's fare lines before boarding (a route change, an upgrade while searching) keeps the discount: the same % and cap are applied to the new ride part (never above the budget left or Movera's commission on the new price) and the discount FareLine is in the answer's fareLines, so the rider's trip view never shows the full fare in between.",
+      "edit": "v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): PUT /admin/promotions/{promotionId} { expectedVersion, promotion: PromotionInput }. Draft: every field. Running / paused: only names, texts, endsLocal, bandColour, tagColour, showOnHome, cardId, designs; any other changed field is 409 conflict reason promotion_locked_field (details \"field:<name>\"). Ended: 409 promotion_ended. Wrong version: 409 version_mismatch reason promotion_changed. A started promotion must keep a card (400 card_required).",
+      "actions": "v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): POST /admin/promotions/{promotionId}/start | pause | end { expectedVersion } and PUT .../budget { expectedVersion, budgetMinor > 0 }: no route permission; the senior permission riders.promotions.start is checked per action (403 forbidden reason promotion_role). start refusals: 409 promotions_off (country switch off), 400 card_required, 400 three_languages_required, 409 budget_used, 409 promotion_ended.",
+      "list": "v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): GET /admin/promotions?country&status&cursor&limit (1-200, default 50) -> { promotions, nextCursor (null at the end) }, newest first, riders.read. GET /admin/promotions/{promotionId} -> Promotion, riders.read, 404 promotion_not_found.",
+      "cards": "v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): Card library: GET /admin/promotions/cards?includeArchived (default false) -> { cards } (riders.read); POST /admin/promotions/cards multipart/form-data (part file; fields name, altSv, altEn, altFr) -> 201 PromotionCard (riders.promotions; 400 card_image_bad_type, card_image_wrong_size, card_image_too_big, card_alt_required, card_name_required); PUT /admin/promotions/cards/{cardId} { name?, alt?, archived? } -> PromotionCard (riders.promotions; 404 card_not_found). Cards are never deleted, only archived. Upload rule: PNG or WebP decided from the bytes, exactly 360x300 px (120x100 pt at 3x), at most 400 KB. One ready-made card pcd_placeholder (builtIn true).",
+      "cardFile": "v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): GET /promotions/cards/{cardId}/{file} -> the picture bytes, public (no token; unguessable id; file = the first 16 hex of the content sha256 + .png | .webp), Cache-Control public, max-age=31536000, immutable; 404 card_not_found.",
+      "active": "v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): GET /rider/promotions/active -> { promotion: ActivePromotion | null }. null while the switch is off, the rider has no known zone, or no running promotion is theirs (audience checked on the server; the first qualifying look enrols). title in the rider's language, falling back en, sv, fr. The price is never worked out from it; it comes only from Quote.appliedDiscount.",
+      "results": "v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): PromotionResults adds riders, discountGiven (the same number as discountPaid), creditPaid (the movera_credit entries of those rides, reversals taken off) and budget.",
+      "open": "Not decided by the server session: rider groups (v0.18.210) are read only when their tables exist; a refund's credit reversal does not lower the promotion's paid amount.",
+      "vouchersLaunch": "Owner D3 / D7 (2026-12-11): vouchers come AFTER launch and are a fixed wallet credit only. They stay in v0.18.213 as written because the server already has them, but they stay OFF (refused while CountryRules.promotions is off, as above); nothing new is built for vouchers. POST /rider/vouchers/redeem is in v0.18.213 only (the wallet draft v0.18.214 must not repeat it)."
+    },
+    "onePerRider": {
+      "rule": "Owner 2026-12-11, FINAL form (replaces the earlier refuse versions; server movera-server#388 \"one promotion per rider, final form\", src/promotions/{slots,handover,overlap,routes}.ts, jobs/housekeeping.ts, migration 0167): (1) A rider is never in two promotions at once: one open slot per rider and country (server table promotion_rider_slots, database unique index), kept until the promotion ENDS, or until the rider has used ALL his rides per rider of it (owner decision 2026-12-11: counted rides = paid ends; held ones do not count); then it is closed, never deleted.",
+      "noRefusal": "(2) NOTHING IS REFUSED for shared riders. A promotion that includes riders another promotion holds may be saved AND started (POST /admin/promotions, PUT /admin/promotions/{promotionId}, POST .../start). Those riders stay on the first promotion only: the new one does not apply to them while the first holds them (no slot, no enrolment, no discount, not in GET /rider/promotions/active). Dates are not looked at; there is no enrolment ahead.",
+      "datesNotLooked": true,
+      "handover": "(3) HANDOVER: when the first promotion ENDS (its end date, or an admin's End), OR when the rider has used ALL his rides of it (at the paid end that uses his last ride, and in sweep_promotions as a safety net), the rider moves AUTOMATICALLY to another promotion, if that one is running then (status running and inside its dates) and he is in its audience (everyone / a picked rider / a member of its group now) and has rides left in it. The OLDEST such promotion (created first, then promotionId) takes him. If its maxRiders is full he waits on ITS waiting list and does NOT try the next promotion; while he waits there no other promotion takes him (also not at his own quote / Home look). A rider no promotion wants is free.",
+      "timing": "At once on an admin's End (the first 500 riders in the same transaction), within 5 minutes for an end date and for the rest of a big promotion (server job sweep_promotions, every 5 minutes), and in any case at the rider's own next quote / Home look. A paused promotion takes nobody at the handover; when it runs again the rider joins at his next look.",
+      "handoverInTransaction": 500,
+      "sweepMinutes": 5,
+      "sweepJob": "sweep_promotions",
+      "quote": "At the quote and in GET /rider/promotions/active only the promotion that holds the rider is used, so Quote.appliedDiscount never comes from two promotions.",
+      "heldRiders": "(5) Admin WARNING (\"X riders are already in promotion A. They'll join this one when A ends or their rides on A are used.\"): GET /admin/promotions/{promotionId}/held-riders (riders.read) -> 200 HeldRiders { promotionId, heldBy: [{ promotionId, name, riders: integer | \"all\", riderIds (at most 20) }] }; 404 promotion_not_found. heldBy lists the OLDER not-ended promotions of the country (running or paused, incl. started for later; created before this one, then by promotionId) that share riders with this one — those are the ones that hold the shared riders, so an older promotion is never told that a newer one holds its riders: 'everyone' on either side shares all of the other's riders (\"all\" when both are everyone); picked / group by the riders they share now; [] for an ended promotion. Information only. heldBy never has an entry with riders 0: a promotion sharing nobody is left out.",
+      "maxRidersListed": 20,
+      "groupSide": "(6) Group side (rider groups 0.18.210): nothing is refused there either. A rider may always be added to a group; if the group's promotion has not ended and another promotion holds him, he becomes a member, stays on his promotion and joins the group's promotion when his ends. Server helper for the same warning in the Groups screen: ridersHeldByAnotherPromotion(groupId, riderIds).",
+      "noOverlapError": "(4) There is no promotion_overlap error (the earlier drafts' refusal is gone).",
+      "warningText": {
+        "decided": "Supervisor decision 2026-12-11 (admin panel #445 uses exactly these, sv / en / fr): the warning names both ways a rider moves on.",
+        "many": "X riders are already in promotion A. They'll join this one when A ends or their rides on A are used.",
+        "one": "1 rider is already in promotion A. They'll join this one when A ends or their rides on A are used.",
+        "all": "All riders shared with promotion A are already in it. They'll join this one when A ends or their rides on A are used."
+      },
+      "groupHeldByPromotions": {
+        "read": "GET /admin/rider-groups/{groupId} only (RiderGroupDetail.heldByPromotions: always present there, [] when the group is no promotion's audience or no member is held); the list GET does not include it.",
+        "note": "heldByPromotions (0.18.213, contract.json#promotions.onePerRider): for each OTHER promotion that holds members of this group while a promotion using this group (rider_group_uses active) wants them, its id, name and how many of this group's members it holds. Nothing is refused: those riders stay on that promotion and join the group's promotion when it ends or its rides are used. The admin shows one line per entry with the SAME words as the promotion warning (warningText.many, and warningText.one for one rider), with A = {name}: \"{riders} riders are already in promotion {name}. They'll join this one when {name} ends or their rides on {name} are used.\" / \"1 rider is already in promotion {name}. They'll join this one when {name} ends or their rides on {name} are used.\" Counts only, never rider ids.",
+        "wording": {
+          "many": "warningText.many",
+          "one": "warningText.one"
+        }
+      }
+    }
+  },
+  "riderGroups": {
+    "since": "0.18.210",
+    "note": "v0.18.210 (rider groups; Lane C job 1, Rules plan/LANE-C-JOB1-STEPS-S2.md with the Fable round 3 fixes; owner decisions 2026-12-08 :236-248; Rule 0; X-Api-Version stays `0.5`; additive, optional; server migration 0163 (rider_groups, rider_group_members, rider_group_uses, rider_group_settings); openapi part 2240; follows v0.18.209): Admin > Riders > Promotions > Groups. A group is a name, rules that must all match, an optional max riders with a wait list. A group has NO promotion and NO dates (promotions pick a group later). Admin-only: no rider or driver app reads groups; nothing changes for a rider until a promotion uses a group.",
+    "groupsOf": [
+      "rides",
+      "money",
+      "activity",
+      "quality",
+      "place",
+      "app"
+    ],
+    "ruleKeys": {
+      "rides": {
+        "group": "rides",
+        "label": "Number of rides",
+        "valueType": "count",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": true,
+        "source": "completed trips of the rider (status completed), ended in the period"
+      },
+      "rides_category": {
+        "group": "rides",
+        "label": "Rides of a type (Comfort, XL...)",
+        "valueType": "count",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": true,
+        "needs": "categoryIds",
+        "source": "completed trips whose category_id is one of categoryIds"
+      },
+      "airport_rides": {
+        "group": "rides",
+        "label": "Airport rides",
+        "valueType": "count",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": true,
+        "source": "completed trips with the pickup or the drop-off in a zone of kind airport (the trip price extras)"
+      },
+      "night_rides": {
+        "group": "rides",
+        "label": "Night rides (22-06)",
+        "valueType": "count",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": true,
+        "source": "completed trips started 22:00-05:59 in the zone time zone"
+      },
+      "booked_ahead_rides": {
+        "group": "rides",
+        "label": "Booked-ahead rides",
+        "valueType": "count",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": true,
+        "source": "completed trips of kind scheduled"
+      },
+      "rides_with_stops": {
+        "group": "rides",
+        "label": "Rides with stops",
+        "valueType": "count",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": true,
+        "source": "completed trips with at least one middle stop"
+      },
+      "money_spent": {
+        "group": "money",
+        "label": "Money spent",
+        "valueType": "money",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": true,
+        "source": "the sum of fare_minor of completed trips, in the group country currency (minor units); trips in another currency do not count"
+      },
+      "avg_price": {
+        "group": "money",
+        "label": "Average price per ride",
+        "valueType": "money",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": true,
+        "source": "money_spent / rides; a rider with no ride in the period never matches"
+      },
+      "promotions_used": {
+        "group": "money",
+        "label": "Promotions used",
+        "valueType": "count",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": true,
+        "source": "the rider's counted promotion discounts: promotion_holds in state counted whose settled_at is in the period (one per paid ride with a promotion discount); 0 for every rider until promotions (0.18.213) exist."
+      },
+      "tips_given": {
+        "group": "money",
+        "label": "Tips given",
+        "valueType": "count",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": true,
+        "source": "completed trips with a tip"
+      },
+      "unpaid_balance": {
+        "group": "money",
+        "label": "Unpaid balance",
+        "valueType": "money",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": false,
+        "source": "the rider outstanding balance now (riders.outstanding_minor) in the group country currency; another currency counts as 0"
+      },
+      "joined_days_ago": {
+        "group": "activity",
+        "label": "Joined date",
+        "valueType": "days",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": false,
+        "source": "whole days since the account was made"
+      },
+      "last_ride_days_ago": {
+        "group": "activity",
+        "label": "Last ride",
+        "valueType": "days",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": false,
+        "source": "whole days since the last completed trip ended; a rider who never rode has no last ride: matches gte, never lte or eq"
+      },
+      "days_without_ride": {
+        "group": "activity",
+        "label": "Days without a ride",
+        "valueType": "days",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": true,
+        "source": "the longest stretch in whole days with no completed trip inside the period (period start, the rides, now)"
+      },
+      "rides_per_week": {
+        "group": "activity",
+        "label": "Rides per week (habit)",
+        "valueType": "number",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": true,
+        "source": "rides in the period / (periodDays / 7); all time = since the account was made"
+      },
+      "rating": {
+        "group": "quality",
+        "label": "Rating (from drivers)",
+        "valueType": "rating",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": false,
+        "source": "the rider rating from drivers (rating_sum / rating_count); a rider with no rating never matches"
+      },
+      "cancellations": {
+        "group": "quality",
+        "label": "Cancellations",
+        "valueType": "count",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": true,
+        "source": "trips the rider cancelled (status cancelled_by_rider) in the period"
+      },
+      "no_shows": {
+        "group": "quality",
+        "label": "No-shows",
+        "valueType": "count",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": true,
+        "source": "trips ended as no_show in the period"
+      },
+      "complaints": {
+        "group": "quality",
+        "label": "Complaints",
+        "valueType": "count",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": true,
+        "source": "support cases the rider opened in the period"
+      },
+      "zone": {
+        "group": "place",
+        "label": "City / zone",
+        "valueType": "zoneIds",
+        "ops": [
+          "in"
+        ],
+        "period": true,
+        "source": "at least one completed trip in the period whose pickup zone (trips.zone_id) is one of the zones"
+      },
+      "top_pickup_zone": {
+        "group": "place",
+        "label": "Most used pickup area",
+        "valueType": "zoneIds",
+        "ops": [
+          "in"
+        ],
+        "period": true,
+        "source": "the zone with the most completed pickups in the period (tie: the newest ride) is one of the zones"
+      },
+      "top_dropoff_zone": {
+        "group": "place",
+        "label": "Most used drop-off area",
+        "valueType": "zoneIds",
+        "ops": [
+          "in"
+        ],
+        "period": true,
+        "source": "the open or airport zone whose box holds the most drop-offs of completed trips in the period is one of the zones"
+      },
+      "language": {
+        "group": "app",
+        "label": "Language",
+        "valueType": "languages",
+        "ops": [
+          "in"
+        ],
+        "period": false,
+        "source": "the app language the rider chose (riders.language)"
+      },
+      "platform": {
+        "group": "app",
+        "label": "iPhone / Android",
+        "valueType": "platform",
+        "ops": [
+          "eq",
+          "in"
+        ],
+        "period": false,
+        "source": "the newest push device of the rider (ios | android)"
+      },
+      "app_version": {
+        "group": "app",
+        "label": "App version",
+        "valueType": "version",
+        "ops": [
+          "gte",
+          "lte",
+          "eq"
+        ],
+        "period": false,
+        "source": "the newest push device app_version, compared number by number (2.10.0 > 2.9.3)"
+      },
+      "notifications_on": {
+        "group": "app",
+        "label": "Notifications on",
+        "valueType": "boolean",
+        "ops": [
+          "eq"
+        ],
+        "period": false,
+        "source": "true = the rider has at least one push device"
+      }
+    },
+    "ops": {
+      "gte": "value >= the rule value",
+      "lte": "value <= the rule value",
+      "eq": "value == the rule value",
+      "in": "value is one of the rule values (an array)"
+    },
+    "periodDays": [
+      7,
+      30,
+      90
+    ],
+    "periodNote": "periodDays 7 | 30 | 90 = the last N days up to now; left out (or null) = all time. Only keys with period true take it; another key with periodDays is 400 invalid_request reason invalid_group_rule.",
+    "valueTypes": {
+      "count": "a whole number >= 0",
+      "money": "a whole number >= 0 in minor units of the group country currency (1500 kr = 150000)",
+      "days": "a whole number of days >= 0",
+      "number": "a number >= 0, at most 2 decimals",
+      "rating": "a number 1-5, at most 2 decimals",
+      "zoneIds": "1-50 zone ids of the group country",
+      "languages": "1-3 of the contract languages (contract.json#languages: en, fr, sv)",
+      "platform": "ios | android (in: an array of them)",
+      "version": "a dotted version 1-4 numbers, e.g. 2.10.0",
+      "boolean": "true or false"
+    },
+    "forbiddenKeys": [
+      "age",
+      "birthDate",
+      "gender",
+      "nationality",
+      "ethnicity",
+      "religion",
+      "health",
+      "address",
+      "home",
+      "work",
+      "savedPlaces",
+      "pickupCoordinates"
+    ],
+    "privacy": "Owner rule: NO age, gender or other private-data filter, and no saved Home / Work address or pickup coordinates. ruleKeys is the full allowed list: any other key (a forbiddenKeys one or an unknown one) is 400 invalid_request reason filter_not_allowed. Place filters read only the zone of the rider's past rides (a rider whose saved Home is in Stockholm but who rides only in Uppsala matches Uppsala, not Stockholm). Membership rows are deleted with the account (account erasure), are part of a rider data export when one exists (none today), and rider ids from groups are never written to logs.",
+    "qualityWarning": "Quality filters (rating, cancellations, no_shows, complaints) can leave riders out in a way that looks unfair: the admin form shows a warning line under QUALITY. Built, owner told (Fable section 6).",
+    "builtIns": {
+      "note": "One definition, on the server (Fable round 3 fix 1): the built-in segments move from the admin app to the server as read-only groups (builtIn true, builtInKey). The admin reads them from GET /admin/rider-groups and holds no segment rule of its own for groups. Any write to a built-in is 409 conflict reason built_in_group. A built-in has no country (all countries) and no max riders.",
+      "new": {
+        "name": "New riders",
+        "hint": "Joined in the last 7 days",
+        "rules": [
+          {
+            "key": "joined_days_ago",
+            "op": "lte",
+            "value": 6
+          }
+        ]
+      },
+      "loyal": {
+        "name": "Loyal riders",
+        "hint": "With Movera 3+ months and ride often",
+        "rules": [
+          {
+            "key": "joined_days_ago",
+            "op": "gte",
+            "value": 90
+          },
+          {
+            "key": "rides",
+            "op": "gte",
+            "value": 4,
+            "periodDays": 30
+          }
+        ]
+      },
+      "inactive": {
+        "name": "Inactive",
+        "hint": "No ride in the last 30 days",
+        "rules": [
+          {
+            "key": "joined_days_ago",
+            "op": "gte",
+            "value": 7
+          },
+          {
+            "key": "last_ride_days_ago",
+            "op": "gte",
+            "value": 30
+          }
+        ]
+      }
+    },
+    "limits": {
+      "nameMin": 1,
+      "nameMax": 60,
+      "rulesMin": 1,
+      "rulesMax": 10,
+      "maxRidersMin": 1,
+      "maxRidersMax": 1000000,
+      "categoryIdsMax": 20
+    },
+    "riderCountry": "A group of a country holds only riders of that country: the country of the zone of the rider's newest trip, else the phone prefix (+46 SE, +33 FR, +216 TN), the server's person-country rule (support desk). Built-ins (country null) hold riders of every country. Erased accounts are never in a group.",
+    "maxRiders": "maxRiders set: riders enter in the order they first matched (first_matched_at, then riderId); the first maxRiders are members, the rest wait (state waiting, whenFull wait_list: first in, first served). first_matched_at is kept across recounts while the rider keeps matching, so a full group keeps the same riders. A rider who stops matching leaves at the next recount (member or waiting) and the next waiting rider enters. Left out or null = no limit (everyone who matches is a member, waiting 0).",
+    "recount": "Counts change only on a recount: nightly at recountHourLocal (Europe/Stockholm, off-peak) when nightlyRecountOn (default false: ships OFF), or POST /admin/rider-groups/{groupId}/recount (\"Recount now\", works with the switch off), and later when a promotion starts. A recount reads riders in batches of 1000 by riderId and stops at runSeconds; the next run goes on from where it stopped (recount.state partial), so a big country never holds the database. Members and waiting change only when every batch of the run is done. Saving new rules asks for a recount.",
+    "preview": "POST /admin/rider-groups/preview: the live \"N riders match\" while the admin edits, computed now (not stored). Server time limit 3 s; over it, or rules that leave no limit on who is in (no rules), is 400 invalid_request reason group_too_broad (\"Too broad: add a rule\"). At most 5 previews a minute per admin: the 6th is 429 rate_limited reason preview_rate_limited (Retry-After). examples (at most 3 riders: first name and initial, rides in 30 days, rating) only for admins with riders.viewSensitive; others get the counts only.",
+    "audit": "Every create, edit, archive, recount request and settings change is written to the admin audit (rider_group.create, rider_group.update, rider_group.archive, rider_group.recount, rider_group.settings) with the rules, never rider ids.",
+    "inUse": "usedBy lists the promotions that use the group (rider_group_uses, written by the promotion job; empty today). Archiving a group, or changing its rules or maxRiders, while an active promotion uses it is 409 conflict reason group_in_use, details = their names (the error details list). An unused group: the admin shows a warning and asks to confirm before archiving. With promotions 0.18.213 nothing is refused for shared riders: a member another promotion holds stays on it and joins the group's promotion when his own ends (contract.json#promotions.onePerRider). A promotion start writes rider_group_uses (active true) and asks the group for a recount; End writes active false.",
+    "archive": "DELETE archives (Rule 21: nothing is deleted): status archived, its member rows are removed, it leaves the default list (includeArchived=true shows it) and cannot be edited again.",
+    "permissions": "Reads: riders.read. Writes (create, edit, archive, recount, preview, settings): riders.promotions. Rider names (preview examples, the member list) only with riders.viewSensitive; without it the member list carries riderId, state and position only.",
+    "errors": {
+      "400": [
+        "filter_not_allowed",
+        "invalid_group_rule",
+        "group_too_broad"
+      ],
+      "404": [
+        "group_not_found"
+      ],
+      "409": [
+        "built_in_group",
+        "group_in_use",
+        "group_archived"
+      ],
+      "429": [
+        "preview_rate_limited"
+      ]
+    },
+    "admin": "Admin: Riders > Promotions > Groups tab (list: name, rules summary, riders now, max, waiting, last counted; built-ins first, read-only), the New group form (name, City, Who is in: all must be true, + Add rule menu by RIDES / MONEY / ACTIVITY / QUALITY / PLACE / APP, max riders + When full: wait list, live preview, Save), Recount now, and the nightly switch.",
+    "server": "Server: migration 0163; rule -> SQL for the allowed keys only; preview; bounded recount; nightly timer (off by default); audit; erasure hook.",
+    "apps": "Driver and rider apps: no change (contract copy in the next normal sync)."
   }
 }

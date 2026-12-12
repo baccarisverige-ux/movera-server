@@ -1,11 +1,11 @@
-# Movera API v0.18.209 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.213 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.209
+  version: 0.18.213
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.209 in this folder; this file must agree with them.
+    v0.18.213 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.209
+  version: 0.18.213
   source: contract.json
 paths:
   /auth/otp/request:
@@ -829,7 +829,10 @@ paths:
         messages, calls, route change, cancel, rate, tip, its stream), an accept while the driver is on a trip (a next or
         booked ride), go-online while the driver holds a booked ride (an accepted reservation not started yet: the booked
         rider depends on him and starting it needs him online), go offline, SOS and safety calls, sign-in / refresh / sign-out,
-        account deletion, config, content, legal and every read.'
+        account deletion, config, content, legal and every read. v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring
+        (server movera-server#388, claude/promotions-wire-s, 2026-12-11): POST /trips answers 409 conflict reason discount_not_available
+        when the quote''s discount can no longer be held (promotion paused or ended, budget or the rider''s rides used, a
+        switch went off, not pay-in-car). The app asks for new quotes.'
   /trips/{tripId}:
     get:
       operationId: getTrip
@@ -24633,6 +24636,1662 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /admin/rider-groups:
+    get:
+      operationId: adminListRiderGroups
+      summary: Rider groups
+      description: 'v0.18.210 (contract.json#riderGroups): One definition, on the server (Fable round 3 fix 1): the built-in
+        segments move from the admin app to the server as read-only groups (builtIn true, builtInKey). The admin reads them
+        from GET /admin/rider-groups and holds no segment rule of its own for groups. Any write to a built-in is 409 conflict
+        reason built_in_group. A built-in has no country (all countries) and no max riders.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.read
+      parameters:
+      - name: country
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/CountryCode'
+      - name: includeArchived
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroupList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      operationId: adminCreateRiderGroup
+      summary: Create a rider group
+      description: 'v0.18.210 (contract.json#riderGroups): Owner rule: NO age, gender or other private-data filter, and no
+        saved Home / Work address or pickup coordinates. ruleKeys is the full allowed list: any other key (a forbiddenKeys
+        one or an unknown one) is 400 invalid_request reason filter_not_allowed. Place filters read only the zone of the rider''s
+        past rides (a rider whose saved Home is in Stockholm but who rides only in Uppsala matches Uppsala, not Stockholm).
+        Membership rows are deleted with the account (account erasure), are part of a rider data export when one exists (none
+        today), and rider ids from groups are never written to logs. Every create, edit, archive, recount request and settings
+        change is written to the admin audit (rider_group.create, rider_group.update, rider_group.archive, rider_group.recount,
+        rider_group.settings) with the rules, never rider ids.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.promotions
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RiderGroupCreate'
+      responses:
+        '201':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroup'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/rider-groups/preview:
+    post:
+      operationId: adminPreviewRiderGroup
+      summary: 'Live preview: how many riders match'
+      description: 'v0.18.210 (contract.json#riderGroups): POST /admin/rider-groups/preview: the live "N riders match" while
+        the admin edits, computed now (not stored). Server time limit 3 s; over it, or rules that leave no limit on who is
+        in (no rules), is 400 invalid_request reason group_too_broad ("Too broad: add a rule"). At most 5 previews a minute
+        per admin: the 6th is 429 rate_limited reason preview_rate_limited (Retry-After). examples (at most 3 riders: first
+        name and initial, rides in 30 days, rating) only for admins with riders.viewSensitive; others get the counts only.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.promotions
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RiderGroupPreviewRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroupPreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/rider-groups/settings:
+    get:
+      operationId: adminGetRiderGroupSettings
+      summary: Rider group recount settings
+      description: 'v0.18.210 (contract.json#riderGroups): Counts change only on a recount: nightly at recountHourLocal (Europe/Stockholm,
+        off-peak) when nightlyRecountOn (default false: ships OFF), or POST /admin/rider-groups/{groupId}/recount ("Recount
+        now", works with the switch off), and later when a promotion starts. A recount reads riders in batches of 1000 by
+        riderId and stops at runSeconds; the next run goes on from where it stopped (recount.state partial), so a big country
+        never holds the database. Members and waiting change only when every batch of the run is done. Saving new rules asks
+        for a recount.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.read
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroupSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: adminUpdateRiderGroupSettings
+      summary: Change the rider group recount settings
+      description: 'v0.18.210 (contract.json#riderGroups): Counts change only on a recount: nightly at recountHourLocal (Europe/Stockholm,
+        off-peak) when nightlyRecountOn (default false: ships OFF), or POST /admin/rider-groups/{groupId}/recount ("Recount
+        now", works with the switch off), and later when a promotion starts. A recount reads riders in batches of 1000 by
+        riderId and stops at runSeconds; the next run goes on from where it stopped (recount.state partial), so a big country
+        never holds the database. Members and waiting change only when every batch of the run is done. Saving new rules asks
+        for a recount. Every create, edit, archive, recount request and settings change is written to the admin audit (rider_group.create,
+        rider_group.update, rider_group.archive, rider_group.recount, rider_group.settings) with the rules, never rider ids.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.promotions
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RiderGroupSettingsUpdate'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroupSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/rider-groups/{groupId}:
+    get:
+      operationId: adminGetRiderGroup
+      summary: One rider group
+      description: 'v0.18.210 (contract.json#riderGroups): 404 not_found reason group_not_found.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.read
+      parameters:
+      - $ref: '#/components/parameters/GroupId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroupDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: adminUpdateRiderGroup
+      summary: Edit a rider group
+      description: 'v0.18.210 (contract.json#riderGroups): usedBy lists the promotions that use the group (rider_group_uses,
+        written by the promotion job; empty today). Archiving a group, or changing its rules or maxRiders, while an active
+        promotion uses it is 409 conflict reason group_in_use, details = their names (the error details list). An unused group:
+        the admin shows a warning and asks to confirm before archiving. With promotions 0.18.213 nothing is refused for shared
+        riders: a member another promotion holds stays on it and joins the group''s promotion when his own ends (contract.json#promotions.onePerRider).
+        A promotion start writes rider_group_uses (active true) and asks the group for a recount; End writes active false.
+        Every create, edit, archive, recount request and settings change is written to the admin audit (rider_group.create,
+        rider_group.update, rider_group.archive, rider_group.recount, rider_group.settings) with the rules, never rider ids.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.promotions
+      parameters:
+      - $ref: '#/components/parameters/GroupId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RiderGroupUpdate'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroup'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    delete:
+      operationId: adminArchiveRiderGroup
+      summary: Archive a rider group
+      description: 'v0.18.210 (contract.json#riderGroups): DELETE archives (Rule 21: nothing is deleted): status archived,
+        its member rows are removed, it leaves the default list (includeArchived=true shows it) and cannot be edited again.
+        usedBy lists the promotions that use the group (rider_group_uses, written by the promotion job; empty today). Archiving
+        a group, or changing its rules or maxRiders, while an active promotion uses it is 409 conflict reason group_in_use,
+        details = their names (the error details list). An unused group: the admin shows a warning and asks to confirm before
+        archiving. With promotions 0.18.213 nothing is refused for shared riders: a member another promotion holds stays on
+        it and joins the group''s promotion when his own ends (contract.json#promotions.onePerRider). A promotion start writes
+        rider_group_uses (active true) and asks the group for a recount; End writes active false. expectedVersion is required
+        (409 version_mismatch).'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.promotions
+      parameters:
+      - $ref: '#/components/parameters/GroupId'
+      - name: expectedVersion
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroup'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/rider-groups/{groupId}/recount:
+    post:
+      operationId: adminRecountRiderGroup
+      summary: Recount now
+      description: 'v0.18.210 (contract.json#riderGroups): Counts change only on a recount: nightly at recountHourLocal (Europe/Stockholm,
+        off-peak) when nightlyRecountOn (default false: ships OFF), or POST /admin/rider-groups/{groupId}/recount ("Recount
+        now", works with the switch off), and later when a promotion starts. A recount reads riders in batches of 1000 by
+        riderId and stops at runSeconds; the next run goes on from where it stopped (recount.state partial), so a big country
+        never holds the database. Members and waiting change only when every batch of the run is done. Saving new rules asks
+        for a recount.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.promotions
+      parameters:
+      - $ref: '#/components/parameters/GroupId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '202':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroup'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/rider-groups/{groupId}/riders:
+    get:
+      operationId: adminListRiderGroupRiders
+      summary: Members or wait list of a rider group
+      description: 'v0.18.210 (contract.json#riderGroups): Reads: riders.read. Writes (create, edit, archive, recount, preview,
+        settings): riders.promotions. Rider names (preview examples, the member list) only with riders.viewSensitive; without
+        it the member list carries riderId, state and position only.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: riders.read
+      parameters:
+      - $ref: '#/components/parameters/GroupId'
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - member
+          - waiting
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderGroupMemberPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/promotions:
+    post:
+      operationId: adminCreatePromotion
+      summary: Create a promotion (draft)
+      description: 'v0.18.213 (contract.json#promotions): Admin Riders › Promotions: form steps 1-8 (name and rider text,
+        who, discount, limits, dates, look, code, Home) + Review with the worst-case cost (budget, and maxRiders × ridesPerRider
+        × cap); start needs name and rider text in sv, en and fr (400 three_languages_required). Results per promotion: riders
+        reached / waiting, rides, discount paid, held, budget left, card views / taps per design. Finance: "Promotion cost"
+        per promotion (ride discounts) and voucher (wallet credits) (GET /admin/promotions/cost). The on/off setting is one
+        switch for the country chosen in the top selector ("Waits for the accountant"). Marketing (riders.promotions) makes
+        groups, drafts and vouchers; a senior admin (riders.promotions.start) starts, pauses, ends, changes the budget and
+        may choose everyone; the category editor (riders.promotions.look) sets non-default colours. super has all. Every save,
+        start, pause, end and budget change is audited (promotion.create, promotion.start, promotion.pause, promotion.end,
+        promotion.budget, voucher.create; voucher.redeem by a rider, with no admin). v0.18.213 (contract.json#promotions.wiring):
+        Owner 2026-12-11, FINAL form (replaces the earlier refuse versions; server movera-server#388 "one promotion per rider,
+        final form", src/promotions/{slots,handover,overlap,routes}.ts, jobs/housekeeping.ts, migration 0167): (1) A rider
+        is never in two promotions at once: one open slot per rider and country (server table promotion_rider_slots, database
+        unique index), kept until the promotion ENDS, or until the rider has used ALL his rides per rider of it (owner decision
+        2026-12-11: counted rides = paid ends; held ones do not count); then it is closed, never deleted. (2) NOTHING IS REFUSED
+        for shared riders. A promotion that includes riders another promotion holds may be saved AND started (POST /admin/promotions,
+        PUT /admin/promotions/{promotionId}, POST .../start). Those riders stay on the first promotion only: the new one does
+        not apply to them while the first holds them (no slot, no enrolment, no discount, not in GET /rider/promotions/active).
+        Dates are not looked at; there is no enrolment ahead. (3) HANDOVER: when the first promotion ENDS (its end date, or
+        an admin''s End), OR when the rider has used ALL his rides of it (at the paid end that uses his last ride, and in
+        sweep_promotions as a safety net), the rider moves AUTOMATICALLY to another promotion, if that one is running then
+        (status running and inside its dates) and he is in its audience (everyone / a picked rider / a member of its group
+        now) and has rides left in it. The OLDEST such promotion (created first, then promotionId) takes him. If its maxRiders
+        is full he waits on ITS waiting list and does NOT try the next promotion; while he waits there no other promotion
+        takes him (also not at his own quote / Home look). A rider no promotion wants is free. At once on an admin''s End
+        (the first 500 riders in the same transaction), within 5 minutes for an end date and for the rest of a big promotion
+        (server job sweep_promotions, every 5 minutes), and in any case at the rider''s own next quote / Home look. A paused
+        promotion takes nobody at the handover; when it runs again the rider joins at his next look.'
+      tags:
+      - Admin · Promotions
+      x-actor:
+      - admin
+      x-permission: riders.promotions
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromotionInput'
+      responses:
+        '201':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Promotion'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    get:
+      operationId: adminListPromotions
+      summary: List promotions
+      description: 'v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
+        2026-12-11): GET /admin/promotions?country&status&cursor&limit (1-200, default 50) -> { promotions, nextCursor (null
+        at the end) }, newest first, riders.read. GET /admin/promotions/{promotionId} -> Promotion, riders.read, 404 promotion_not_found.'
+      tags:
+      - Admin · Promotions
+      x-actor:
+      - admin
+      x-permission: riders.read
+      x-read-only: true
+      parameters:
+      - name: country
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/CountryCode'
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - draft
+          - running
+          - paused
+          - ended
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 512
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromotionPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/promotions/{promotionId}/start:
+    post:
+      operationId: adminPromotionStart
+      summary: Start (or run again) a promotion
+      description: 'v0.18.213 (contract.json#promotions): Marketing (riders.promotions) makes groups, drafts and vouchers;
+        a senior admin (riders.promotions.start) starts, pauses, ends, changes the budget and may choose everyone; the category
+        editor (riders.promotions.look) sets non-default colours. super has all. Every save, start, pause, end and budget
+        change is audited (promotion.create, promotion.start, promotion.pause, promotion.end, promotion.budget, voucher.create;
+        voucher.redeem by a rider, with no admin). v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388,
+        claude/promotions-wire-s, 2026-12-11): POST /admin/promotions/{promotionId}/start | pause | end { expectedVersion
+        } and PUT .../budget { expectedVersion, budgetMinor > 0 }: no route permission; the senior permission riders.promotions.start
+        is checked per action (403 forbidden reason promotion_role). start refusals: 409 promotions_off (country switch off),
+        400 card_required, 400 three_languages_required, 409 budget_used, 409 promotion_ended. v0.18.213 (contract.json#promotions.wiring):
+        Owner 2026-12-11, FINAL form (replaces the earlier refuse versions; server movera-server#388 "one promotion per rider,
+        final form", src/promotions/{slots,handover,overlap,routes}.ts, jobs/housekeeping.ts, migration 0167): (1) A rider
+        is never in two promotions at once: one open slot per rider and country (server table promotion_rider_slots, database
+        unique index), kept until the promotion ENDS, or until the rider has used ALL his rides per rider of it (owner decision
+        2026-12-11: counted rides = paid ends; held ones do not count); then it is closed, never deleted. (2) NOTHING IS REFUSED
+        for shared riders. A promotion that includes riders another promotion holds may be saved AND started (POST /admin/promotions,
+        PUT /admin/promotions/{promotionId}, POST .../start). Those riders stay on the first promotion only: the new one does
+        not apply to them while the first holds them (no slot, no enrolment, no discount, not in GET /rider/promotions/active).
+        Dates are not looked at; there is no enrolment ahead. (3) HANDOVER: when the first promotion ENDS (its end date, or
+        an admin''s End), OR when the rider has used ALL his rides of it (at the paid end that uses his last ride, and in
+        sweep_promotions as a safety net), the rider moves AUTOMATICALLY to another promotion, if that one is running then
+        (status running and inside its dates) and he is in its audience (everyone / a picked rider / a member of its group
+        now) and has rides left in it. The OLDEST such promotion (created first, then promotionId) takes him. If its maxRiders
+        is full he waits on ITS waiting list and does NOT try the next promotion; while he waits there no other promotion
+        takes him (also not at his own quote / Home look). A rider no promotion wants is free. At once on an admin''s End
+        (the first 500 riders in the same transaction), within 5 minutes for an end date and for the rest of a big promotion
+        (server job sweep_promotions, every 5 minutes), and in any case at the rider''s own next quote / Home look. A paused
+        promotion takes nobody at the handover; when it runs again the rider joins at his next look.'
+      tags:
+      - Admin · Promotions
+      x-actor:
+      - admin
+      parameters:
+      - name: promotionId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromotionVersionCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Promotion'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/promotions/{promotionId}/pause:
+    post:
+      operationId: adminPromotionPause
+      summary: Pause a running promotion
+      description: 'v0.18.213 (contract.json#promotions): Marketing (riders.promotions) makes groups, drafts and vouchers;
+        a senior admin (riders.promotions.start) starts, pauses, ends, changes the budget and may choose everyone; the category
+        editor (riders.promotions.look) sets non-default colours. super has all. Every save, start, pause, end and budget
+        change is audited (promotion.create, promotion.start, promotion.pause, promotion.end, promotion.budget, voucher.create;
+        voucher.redeem by a rider, with no admin). v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388,
+        claude/promotions-wire-s, 2026-12-11): POST /admin/promotions/{promotionId}/start | pause | end { expectedVersion
+        } and PUT .../budget { expectedVersion, budgetMinor > 0 }: no route permission; the senior permission riders.promotions.start
+        is checked per action (403 forbidden reason promotion_role). start refusals: 409 promotions_off (country switch off),
+        400 card_required, 400 three_languages_required, 409 budget_used, 409 promotion_ended.'
+      tags:
+      - Admin · Promotions
+      x-actor:
+      - admin
+      parameters:
+      - name: promotionId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromotionVersionCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Promotion'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/promotions/{promotionId}/end:
+    post:
+      operationId: adminPromotionEnd
+      summary: End a promotion for good
+      description: 'v0.18.213 (contract.json#promotions): Marketing (riders.promotions) makes groups, drafts and vouchers;
+        a senior admin (riders.promotions.start) starts, pauses, ends, changes the budget and may choose everyone; the category
+        editor (riders.promotions.look) sets non-default colours. super has all. Every save, start, pause, end and budget
+        change is audited (promotion.create, promotion.start, promotion.pause, promotion.end, promotion.budget, voucher.create;
+        voucher.redeem by a rider, with no admin). v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388,
+        claude/promotions-wire-s, 2026-12-11): POST /admin/promotions/{promotionId}/start | pause | end { expectedVersion
+        } and PUT .../budget { expectedVersion, budgetMinor > 0 }: no route permission; the senior permission riders.promotions.start
+        is checked per action (403 forbidden reason promotion_role). start refusals: 409 promotions_off (country switch off),
+        400 card_required, 400 three_languages_required, 409 budget_used, 409 promotion_ended. v0.18.213 (contract.json#promotions.wiring):
+        Owner 2026-12-11, FINAL form (replaces the earlier refuse versions; server movera-server#388 "one promotion per rider,
+        final form", src/promotions/{slots,handover,overlap,routes}.ts, jobs/housekeeping.ts, migration 0167): (1) A rider
+        is never in two promotions at once: one open slot per rider and country (server table promotion_rider_slots, database
+        unique index), kept until the promotion ENDS, or until the rider has used ALL his rides per rider of it (owner decision
+        2026-12-11: counted rides = paid ends; held ones do not count); then it is closed, never deleted. (2) NOTHING IS REFUSED
+        for shared riders. A promotion that includes riders another promotion holds may be saved AND started (POST /admin/promotions,
+        PUT /admin/promotions/{promotionId}, POST .../start). Those riders stay on the first promotion only: the new one does
+        not apply to them while the first holds them (no slot, no enrolment, no discount, not in GET /rider/promotions/active).
+        Dates are not looked at; there is no enrolment ahead. (3) HANDOVER: when the first promotion ENDS (its end date, or
+        an admin''s End), OR when the rider has used ALL his rides of it (at the paid end that uses his last ride, and in
+        sweep_promotions as a safety net), the rider moves AUTOMATICALLY to another promotion, if that one is running then
+        (status running and inside its dates) and he is in its audience (everyone / a picked rider / a member of its group
+        now) and has rides left in it. The OLDEST such promotion (created first, then promotionId) takes him. If its maxRiders
+        is full he waits on ITS waiting list and does NOT try the next promotion; while he waits there no other promotion
+        takes him (also not at his own quote / Home look). A rider no promotion wants is free. At once on an admin''s End
+        (the first 500 riders in the same transaction), within 5 minutes for an end date and for the rest of a big promotion
+        (server job sweep_promotions, every 5 minutes), and in any case at the rider''s own next quote / Home look. A paused
+        promotion takes nobody at the handover; when it runs again the rider joins at his next look.'
+      tags:
+      - Admin · Promotions
+      x-actor:
+      - admin
+      parameters:
+      - name: promotionId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromotionVersionCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Promotion'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/promotions/{promotionId}/budget:
+    put:
+      operationId: adminPromotionBudget
+      summary: Change a promotion's total budget
+      description: 'v0.18.213 (contract.json#promotions): Held at booking, counted at completion, released on cancel, when
+        the quote expires before a booking or when the booking never became a trip. The budget counts the discount really
+        paid. A promotion or voucher pauses itself (pausedReason budget) when paid + held reaches its budget and runs again
+        when a release frees room. Budget, a rider''s rides and a voucher''s uses are taken under one row lock: two parallel
+        bookings never both take the last place. The amount counted is never above the ride''s commission (engine.neverOwnPocket).
+        Before boarding the discount line stays on the trip (server #388 @af86680): a change that rebuilds the trip''s fare
+        lines before boarding (a route change, an upgrade while searching) keeps the discount: the same % and cap are applied
+        to the new ride part (never above the budget left or Movera''s commission on the new price) and the discount FareLine
+        is in the answer''s fareLines, so the rider''s trip view never shows the full fare in between. v0.18.213 (contract.json#promotions.wiring):
+        v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): POST /admin/promotions/{promotionId}/start
+        | pause | end { expectedVersion } and PUT .../budget { expectedVersion, budgetMinor > 0 }: no route permission; the
+        senior permission riders.promotions.start is checked per action (403 forbidden reason promotion_role). start refusals:
+        409 promotions_off (country switch off), 400 card_required, 400 three_languages_required, 409 budget_used, 409 promotion_ended.'
+      tags:
+      - Admin · Promotions
+      x-actor:
+      - admin
+      parameters:
+      - name: promotionId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromotionBudgetCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Promotion'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/promotions/{promotionId}/results:
+    get:
+      operationId: adminPromotionResults
+      summary: Results of a promotion
+      description: 'v0.18.213 (contract.json#promotions): Admin Riders › Promotions: form steps 1-8 (name and rider text,
+        who, discount, limits, dates, look, code, Home) + Review with the worst-case cost (budget, and maxRiders × ridesPerRider
+        × cap); start needs name and rider text in sv, en and fr (400 three_languages_required). Results per promotion: riders
+        reached / waiting, rides, discount paid, held, budget left, card views / taps per design. Finance: "Promotion cost"
+        per promotion (ride discounts) and voucher (wallet credits) (GET /admin/promotions/cost). The on/off setting is one
+        switch for the country chosen in the top selector ("Waits for the accountant").'
+      tags:
+      - Admin · Promotions
+      x-actor:
+      - admin
+      x-permission: riders.read
+      x-read-only: true
+      parameters:
+      - name: promotionId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromotionResults'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/promotions/cost:
+    get:
+      operationId: adminPromotionCost
+      summary: Promotion cost per promotion and voucher
+      description: 'v0.18.213 (contract.json#promotions): Movera pays: the driver earns the full fare and is credited the
+        discount as one movera_credit earnings entry (Lane B job 1 ledger: fixed at board, written at the paid end, only on
+        a cash trip with CountryRules.moveraCredit.enabled); the rider pays cash = fare - wallet - credit in the car (Rule
+        D: pay in car only). The driver sees "Collect X. Movera credits you Y."'
+      tags:
+      - Admin · Promotions
+      x-actor:
+      - admin
+      x-permission: finance.read
+      x-read-only: true
+      parameters:
+      - name: from
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/Timestamp'
+      - name: to
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/Timestamp'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromotionCostReport'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/vouchers:
+    get:
+      operationId: adminListVouchers
+      summary: List voucher codes
+      description: 'v0.18.213 (contract.json#promotions): Owner 2026-12-09: a voucher is redeemed on the Wallet screen and
+        its amount is CREDITED to the rider wallet (a Movera-funded credit in the voucher currency: one wallet entry kind
+        adjustment, +amount). It is never a ride discount and never competes with a promotion. Admin: amountMinor, maxUsesTotal
+        and budgetMinor are required, start and end in zone local time.'
+      tags:
+      - Admin · Promotions
+      x-actor:
+      - admin
+      x-permission: riders.read
+      x-read-only: true
+      parameters:
+      - name: country
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[A-Z]{2}$
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - running
+          - paused
+          - ended
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 512
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoucherPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      operationId: adminCreateVoucher
+      summary: Create a voucher code
+      description: 'v0.18.213 (contract.json#promotions): Owner 2026-12-09: a voucher is redeemed on the Wallet screen and
+        its amount is CREDITED to the rider wallet (a Movera-funded credit in the voucher currency: one wallet entry kind
+        adjustment, +amount). It is never a ride discount and never competes with a promotion. Admin: amountMinor, maxUsesTotal
+        and budgetMinor are required, start and end in zone local time. Codes are stored upper case and unique regardless
+        of case (typed in any case, trimmed); a taken code is 409 conflict voucher_code_taken. v0.18.213 (contract.json#promotions.wiring):
+        v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): CountryRules.promotions = { enabled
+        } only (400 promotions_setting_invalid), country standard only, default false. Saving enabled true is refused unless
+        CountryRules.moveraCredit.enabled is true in the same document (400 invalid_request reason promotions_need_movera_credit).
+        A discount is given only where BOTH switches are on and the trip is pay-in-car. OFF = today exactly. Vouchers are
+        now under the switch too: while it is off POST /admin/vouchers is 409 conflict reason promotions_off, a code of that
+        country redeems as 400 voucher_invalid, and GET /promotions/mine is empty. Owner D3 / D7 (2026-12-11): vouchers come
+        AFTER launch and are a fixed wallet credit only. They stay in v0.18.213 as written because the server already has
+        them, but they stay OFF (refused while CountryRules.promotions is off, as above); nothing new is built for vouchers.
+        POST /rider/vouchers/redeem is in v0.18.213 only (the wallet draft v0.18.214 must not repeat it).'
+      tags:
+      - Admin · Promotions
+      x-actor:
+      - admin
+      x-permission: riders.promotions
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoucherCreate'
+      responses:
+        '201':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Voucher'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /rider/vouchers/redeem:
+    post:
+      operationId: riderRedeemVoucher
+      summary: Redeem a voucher code into the wallet
+      description: 'v0.18.213 (contract.json#promotions): POST /rider/vouchers/redeem { code } -> 200 VoucherRedeemResult
+        { voucherId, code, credited, balance, redeemedAt, alreadyRedeemed }. Idempotent per rider + code: the same rider again
+        gets the same credited and redeemedAt with alreadyRedeemed true and no second credit. 400 invalid_request voucher_invalid
+        (unknown, malformed, paused or not started: one answer), 409 conflict voucher_used (max uses total or budget reached),
+        409 conflict voucher_expired. The voucher row is locked for the redeem, so two riders never both take the last use.
+        Audited (voucher.redeem). Owner 2026-12-09: a voucher is redeemed on the Wallet screen and its amount is CREDITED
+        to the rider wallet (a Movera-funded credit in the voucher currency: one wallet entry kind adjustment, +amount). It
+        is never a ride discount and never competes with a promotion. Admin: amountMinor, maxUsesTotal and budgetMinor are
+        required, start and end in zone local time. v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server
+        movera-server#388, claude/promotions-wire-s, 2026-12-11): CountryRules.promotions = { enabled } only (400 promotions_setting_invalid),
+        country standard only, default false. Saving enabled true is refused unless CountryRules.moveraCredit.enabled is true
+        in the same document (400 invalid_request reason promotions_need_movera_credit). A discount is given only where BOTH
+        switches are on and the trip is pay-in-car. OFF = today exactly. Vouchers are now under the switch too: while it is
+        off POST /admin/vouchers is 409 conflict reason promotions_off, a code of that country redeems as 400 voucher_invalid,
+        and GET /promotions/mine is empty. Owner D3 / D7 (2026-12-11): vouchers come AFTER launch and are a fixed wallet credit
+        only. They stay in v0.18.213 as written because the server already has them, but they stay OFF (refused while CountryRules.promotions
+        is off, as above); nothing new is built for vouchers. POST /rider/vouchers/redeem is in v0.18.213 only (the wallet
+        draft v0.18.214 must not repeat it).'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoucherRedeemCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoucherRedeemResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /promotions/mine:
+    get:
+      operationId: riderMyPromotions
+      summary: The rider's own promotions and the Home card
+      description: 'v0.18.213 (contract.json#promotions): GET /promotions/mine: only promotions the rider is enrolled in,
+        running now, with rides left; home = the best one with Show on Home and its enabled designs (media ids), or null.
+        Old app versions ignore the new quote fields. v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server
+        movera-server#388, claude/promotions-wire-s, 2026-12-11): CountryRules.promotions = { enabled } only (400 promotions_setting_invalid),
+        country standard only, default false. Saving enabled true is refused unless CountryRules.moveraCredit.enabled is true
+        in the same document (400 invalid_request reason promotions_need_movera_credit). A discount is given only where BOTH
+        switches are on and the trip is pay-in-car. OFF = today exactly. Vouchers are now under the switch too: while it is
+        off POST /admin/vouchers is 409 conflict reason promotions_off, a code of that country redeems as 400 voucher_invalid,
+        and GET /promotions/mine is empty. Owner D3 / D7 (2026-12-11): vouchers come AFTER launch and are a fixed wallet credit
+        only. They stay in v0.18.213 as written because the server already has them, but they stay OFF (refused while CountryRules.promotions
+        is off, as above); nothing new is built for vouchers. POST /rider/vouchers/redeem is in v0.18.213 only (the wallet
+        draft v0.18.214 must not repeat it).'
+      tags:
+      - Rider · Booking
+      x-actor:
+      - rider
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderPromotions'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/promotions/{promotionId}:
+    get:
+      operationId: adminGetPromotion
+      summary: Read a promotion
+      description: 'v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
+        2026-12-11): GET /admin/promotions?country&status&cursor&limit (1-200, default 50) -> { promotions, nextCursor (null
+        at the end) }, newest first, riders.read. GET /admin/promotions/{promotionId} -> Promotion, riders.read, 404 promotion_not_found.'
+      tags:
+      - Admin · Promotions
+      x-actor:
+      - admin
+      x-permission: riders.read
+      x-read-only: true
+      parameters:
+      - name: promotionId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Promotion'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: adminEditPromotion
+      summary: Edit a promotion
+      description: 'v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
+        2026-12-11): PUT /admin/promotions/{promotionId} { expectedVersion, promotion: PromotionInput }. Draft: every field.
+        Running / paused: only names, texts, endsLocal, bandColour, tagColour, showOnHome, cardId, designs; any other changed
+        field is 409 conflict reason promotion_locked_field (details "field:<name>"). Ended: 409 promotion_ended. Wrong version:
+        409 version_mismatch reason promotion_changed. A started promotion must keep a card (400 card_required). v0.18.213
+        (contract.json#promotions.wiring): Owner 2026-12-11, FINAL form (replaces the earlier refuse versions; server movera-server#388
+        "one promotion per rider, final form", src/promotions/{slots,handover,overlap,routes}.ts, jobs/housekeeping.ts, migration
+        0167): (1) A rider is never in two promotions at once: one open slot per rider and country (server table promotion_rider_slots,
+        database unique index), kept until the promotion ENDS, or until the rider has used ALL his rides per rider of it (owner
+        decision 2026-12-11: counted rides = paid ends; held ones do not count); then it is closed, never deleted. (2) NOTHING
+        IS REFUSED for shared riders. A promotion that includes riders another promotion holds may be saved AND started (POST
+        /admin/promotions, PUT /admin/promotions/{promotionId}, POST .../start). Those riders stay on the first promotion
+        only: the new one does not apply to them while the first holds them (no slot, no enrolment, no discount, not in GET
+        /rider/promotions/active). Dates are not looked at; there is no enrolment ahead. (3) HANDOVER: when the first promotion
+        ENDS (its end date, or an admin''s End), OR when the rider has used ALL his rides of it (at the paid end that uses
+        his last ride, and in sweep_promotions as a safety net), the rider moves AUTOMATICALLY to another promotion, if that
+        one is running then (status running and inside its dates) and he is in its audience (everyone / a picked rider / a
+        member of its group now) and has rides left in it. The OLDEST such promotion (created first, then promotionId) takes
+        him. If its maxRiders is full he waits on ITS waiting list and does NOT try the next promotion; while he waits there
+        no other promotion takes him (also not at his own quote / Home look). A rider no promotion wants is free. At once
+        on an admin''s End (the first 500 riders in the same transaction), within 5 minutes for an end date and for the rest
+        of a big promotion (server job sweep_promotions, every 5 minutes), and in any case at the rider''s own next quote
+        / Home look. A paused promotion takes nobody at the handover; when it runs again the rider joins at his next look.'
+      tags:
+      - Admin · Promotions
+      x-actor:
+      - admin
+      x-permission: riders.promotions
+      parameters:
+      - name: promotionId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromotionEditCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Promotion'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/promotions/cards:
+    get:
+      operationId: adminListPromotionCards
+      summary: The promotion card library
+      description: 'v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
+        2026-12-11): Card library: GET /admin/promotions/cards?includeArchived (default false) -> { cards } (riders.read);
+        POST /admin/promotions/cards multipart/form-data (part file; fields name, altSv, altEn, altFr) -> 201 PromotionCard
+        (riders.promotions; 400 card_image_bad_type, card_image_wrong_size, card_image_too_big, card_alt_required, card_name_required);
+        PUT /admin/promotions/cards/{cardId} { name?, alt?, archived? } -> PromotionCard (riders.promotions; 404 card_not_found).
+        Cards are never deleted, only archived. Upload rule: PNG or WebP decided from the bytes, exactly 360x300 px (120x100
+        pt at 3x), at most 400 KB. One ready-made card pcd_placeholder (builtIn true).'
+      tags:
+      - Admin · Promotions
+      x-actor:
+      - admin
+      x-permission: riders.read
+      x-read-only: true
+      parameters:
+      - name: includeArchived
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromotionCardList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      operationId: adminUploadPromotionCard
+      summary: Upload a card picture
+      description: 'v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
+        2026-12-11): Card library: GET /admin/promotions/cards?includeArchived (default false) -> { cards } (riders.read);
+        POST /admin/promotions/cards multipart/form-data (part file; fields name, altSv, altEn, altFr) -> 201 PromotionCard
+        (riders.promotions; 400 card_image_bad_type, card_image_wrong_size, card_image_too_big, card_alt_required, card_name_required);
+        PUT /admin/promotions/cards/{cardId} { name?, alt?, archived? } -> PromotionCard (riders.promotions; 404 card_not_found).
+        Cards are never deleted, only archived. Upload rule: PNG or WebP decided from the bytes, exactly 360x300 px (120x100
+        pt at 3x), at most 400 KB. One ready-made card pcd_placeholder (builtIn true).'
+      tags:
+      - Admin · Promotions
+      x-actor:
+      - admin
+      x-permission: riders.promotions
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PromotionCardUpload'
+      responses:
+        '201':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromotionCard'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/promotions/cards/{cardId}:
+    put:
+      operationId: adminEditPromotionCard
+      summary: Rename, re-describe or archive a card
+      description: 'v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
+        2026-12-11): Card library: GET /admin/promotions/cards?includeArchived (default false) -> { cards } (riders.read);
+        POST /admin/promotions/cards multipart/form-data (part file; fields name, altSv, altEn, altFr) -> 201 PromotionCard
+        (riders.promotions; 400 card_image_bad_type, card_image_wrong_size, card_image_too_big, card_alt_required, card_name_required);
+        PUT /admin/promotions/cards/{cardId} { name?, alt?, archived? } -> PromotionCard (riders.promotions; 404 card_not_found).
+        Cards are never deleted, only archived. Upload rule: PNG or WebP decided from the bytes, exactly 360x300 px (120x100
+        pt at 3x), at most 400 KB. One ready-made card pcd_placeholder (builtIn true).'
+      tags:
+      - Admin · Promotions
+      x-actor:
+      - admin
+      x-permission: riders.promotions
+      parameters:
+      - name: cardId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromotionCardEditCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromotionCard'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /promotions/cards/{cardId}/{file}:
+    get:
+      operationId: getPromotionCardFile
+      summary: A promotion card picture (no sign-in)
+      description: 'v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
+        2026-12-11): GET /promotions/cards/{cardId}/{file} -> the picture bytes, public (no token; unguessable id; file =
+        the first 16 hex of the content sha256 + .png | .webp), Cache-Control public, max-age=31536000, immutable; 404 card_not_found.'
+      tags:
+      - Public · Promotions
+      x-actor: []
+      x-read-only: true
+      parameters:
+      - name: cardId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - name: file
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{16}\.(png|webp)$
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+                enum:
+                - public, max-age=31536000, immutable
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      security: []
+      x-public: true
+  /rider/promotions/active:
+    get:
+      operationId: getRiderActivePromotion
+      summary: The rider's active promotion for Home and Choose your ride
+      description: 'v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
+        2026-12-11): GET /rider/promotions/active -> { promotion: ActivePromotion | null }. null while the switch is off,
+        the rider has no known zone, or no running promotion is theirs (audience checked on the server; the first qualifying
+        look enrols). title in the rider''s language, falling back en, sv, fr. The price is never worked out from it; it comes
+        only from Quote.appliedDiscount.'
+      tags:
+      - Rider · Booking
+      x-actor:
+      - rider
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivePromotionAnswer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/promotions/{promotionId}/held-riders:
+    get:
+      operationId: adminPromotionHeldRiders
+      summary: Riders this promotion shares with another not-ended promotion (warning)
+      description: 'v0.18.213 (contract.json#promotions.wiring): (5) Admin WARNING ("X riders are already in promotion A.
+        They''ll join this one when A ends or their rides on A are used."): GET /admin/promotions/{promotionId}/held-riders
+        (riders.read) -> 200 HeldRiders { promotionId, heldBy: [{ promotionId, name, riders: integer | "all", riderIds (at
+        most 20) }] }; 404 promotion_not_found. heldBy lists the OLDER not-ended promotions of the country (running or paused,
+        incl. started for later; created before this one, then by promotionId) that share riders with this one — those are
+        the ones that hold the shared riders, so an older promotion is never told that a newer one holds its riders: ''everyone''
+        on either side shares all of the other''s riders ("all" when both are everyone); picked / group by the riders they
+        share now; [] for an ended promotion. Information only. heldBy never has an entry with riders 0: a promotion sharing
+        nobody is left out.'
+      tags:
+      - Admin · Promotions
+      x-actor:
+      - admin
+      x-permission: riders.read
+      x-read-only: true
+      parameters:
+      - name: promotionId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldRiders'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -25762,6 +27421,25 @@ components:
             Such a line is a memo line: it is NOT part of the total (total stays the full price the driver earns on); its
             amount is negative (−discount). A discount line paidBy rider (or without paidBy) keeps today''s meaning. paidBy
             is allowed on the discount line only.'
+        source:
+          type: object
+          description: 'v0.18.213 (contract.json#promotions): discount only: the promotion (or invite credit) the discount
+            line comes from. The discount line is a memo line outside the total, amount negative. v0.18.213 (contract.json#promotions.wiring):
+            v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): the trip''s fareLines carry
+            { code discount, amount -N, paidBy movera, source { type, id } } from booking; it stays a memo line outside the
+            total (v0.18.209 rule). FareLine.source is allowed on that line only.'
+          required:
+          - type
+          - id
+          properties:
+            type:
+              type: string
+              enum:
+              - promotion
+              - invite
+            id:
+              $ref: '#/components/schemas/Id'
+          additionalProperties: false
     QuoteRef:
       type: object
       required:
@@ -26885,6 +28563,11 @@ components:
             line of that row is replaced by a small grey pill with busyLabel.text in the app language (fallback en); everything
             else of the row unchanged (colour, price, tap, select, book). ''available'', ''unknown'', absent, a booked ride,
             or busyLabel.on false -> as before v0.18.200.'
+        appliedDiscount:
+          description: 'v0.18.213 (contract.json#promotions): absent or null: no discount.'
+          oneOf:
+          - $ref: '#/components/schemas/AppliedDiscount'
+          - type: 'null'
     RouteQuote:
       type: object
       description: 'Price for a route change after request; apply with PATCH /trips/{tripId}. Priced from the booking (owner
@@ -31231,6 +32914,8 @@ components:
                   default: false
               additionalProperties: false
           additionalProperties: false
+        promotions:
+          $ref: '#/components/schemas/PromotionsSetting'
       x-server-only: true
     FeeRule:
       type: object
@@ -34703,6 +36388,8 @@ components:
       - safety.edit
       - riders.block
       - riders.promotions
+      - riders.promotions.start
+      - riders.promotions.look
       - drivers.activate
       - drivers.bonuses
       - documents.approve
@@ -34742,6 +36429,8 @@ components:
         - safety.edit
         - riders.block
         - riders.promotions
+        - riders.promotions.start
+        - riders.promotions.look
         - drivers.activate
         - drivers.bonuses
         - drivers.broadcast
@@ -36235,7 +37924,17 @@ components:
             on GET /rider/nearby-vehicles over CountryRules.mapCars.perSessionPerMinute / perAddressPerMinute, contract.json#mapCars.limits).
             v0.18.209 reasons: invalid_credit_cap (400 invalid_request, CountryRules.moveraCredit.weeklyCapPerDriver, contract.json#moveraCredit.weeklyCap),
             invalid_period (400 invalid_request, GET /admin/finance/credit-pairs over 26 weeks or from after to, contract.json#moveraCredit.pairs).
-            v0.18.209 reason: taximeter_needs_credit (400 invalid_request, CountryRules.moveraCredit.taximeterLine.enabled
+            v0.18.213 reasons (contract.json#promotions): fraud_limits_required, everyone_needs_budget, percent_invalid, limits_invalid,
+            group_required, riders_required, name_required, colour_invalid, design_media_id_only, promotion_dates_invalid,
+            three_languages_required, budget_used, promotion_ended, promotion_changed, promotion_not_found, promotion_role,
+            voucher_code_invalid, voucher_code_taken, voucher_invalid, voucher_used, voucher_expired, promotions_setting_invalid
+            (400 invalid_request; voucher_code_taken, voucher_used, voucher_expired, budget_used, promotion_ended 409 conflict;
+            promotion_changed 409 version_mismatch; promotion_role 403 forbidden; promotion_not_found 404). v0.18.213 wiring
+            reasons: promotions_need_movera_credit, discount_not_available, promotion_locked_field, card_required, promotions_off,
+            card_image_bad_type, card_image_wrong_size, card_image_too_big, card_alt_required, card_name_required, card_not_found
+            (contract.json#promotions.wiring). v0.18.210 reasons (contract.json#riderGroups.errors): filter_not_allowed, invalid_group_rule,
+            group_too_broad (400), group_not_found (404), built_in_group, group_in_use, group_archived (409), preview_rate_limited
+            (429). v0.18.209 reason: taximeter_needs_credit (400 invalid_request, CountryRules.moveraCredit.taximeterLine.enabled
             true while moveraCredit.enabled is not true, contract.json#moveraCredit.taximeter.setting). v0.18.109 reason:
             fleet_other_country (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
             v0.18.174 (contract.json#priceChangeAsk): price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule
@@ -50779,4 +52478,1997 @@ components:
           allOf:
           - $ref: '#/components/schemas/Money'
           description: 'Signed: the credit (+) or its reversal (−).'
+      additionalProperties: false
+    RiderGroupRuleKey:
+      type: string
+      enum:
+      - rides
+      - rides_category
+      - airport_rides
+      - night_rides
+      - booked_ahead_rides
+      - rides_with_stops
+      - money_spent
+      - avg_price
+      - promotions_used
+      - tips_given
+      - unpaid_balance
+      - joined_days_ago
+      - last_ride_days_ago
+      - days_without_ride
+      - rides_per_week
+      - rating
+      - cancellations
+      - no_shows
+      - complaints
+      - zone
+      - top_pickup_zone
+      - top_dropoff_zone
+      - language
+      - platform
+      - app_version
+      - notifications_on
+      description: 'v0.18.210 (contract.json#riderGroups): the allowed filters only (Owner rule: NO age, gender or other private-data
+        filter, and no saved Home / Work address or pickup coordinates. ruleKeys is the full allowed list: any other key (a
+        forbiddenKeys one or an unknown one) is 400 invalid_request reason filter_not_allowed. Place filters read only the
+        zone of the rider''s past rides (a rider whose saved Home is in Stockholm but who rides only in Uppsala matches Uppsala,
+        not Stockholm). Membership rows are deleted with the account (account erasure), are part of a rider data export when
+        one exists (none today), and rider ids from groups are never written to logs.)'
+    RiderGroupRule:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): one rule; a group''s rules must all match.'
+      required:
+      - key
+      - op
+      - value
+      properties:
+        key:
+          $ref: '#/components/schemas/RiderGroupRuleKey'
+        op:
+          type: string
+          enum:
+          - gte
+          - lte
+          - eq
+          - in
+          description: 'gte: value >= the rule value; lte: value <= the rule value; eq: value == the rule value; in: value
+            is one of the rule values (an array). Each key lists its ops in contract.json#riderGroups.ruleKeys.'
+        value:
+          description: 'By the key''s valueType: count: a whole number >= 0; money: a whole number >= 0 in minor units of
+            the group country currency (1500 kr = 150000); days: a whole number of days >= 0; number: a number >= 0, at most
+            2 decimals; rating: a number 1-5, at most 2 decimals; zoneIds: 1-50 zone ids of the group country; languages:
+            1-3 of the contract languages (contract.json#languages: en, fr, sv); platform: ios | android (in: an array of
+            them); version: a dotted version 1-4 numbers, e.g. 2.10.0; boolean: true or false.'
+          oneOf:
+          - type: number
+            minimum: 0
+          - type: string
+            maxLength: 20
+          - type: boolean
+          - type: array
+            items:
+              type: string
+              maxLength: 64
+            minItems: 1
+            maxItems: 50
+            uniqueItems: true
+        periodDays:
+          description: periodDays 7 | 30 | 90 = the last N days up to now; left out (or null) = all time. Only keys with period
+            true take it; another key with periodDays is 400 invalid_request reason invalid_group_rule.
+          oneOf:
+          - type: integer
+            enum:
+            - 7
+            - 30
+            - 90
+          - type: 'null'
+        categoryIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/CategoryId'
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+          description: rides_category only (required there, refused elsewhere).
+      additionalProperties: false
+    RiderGroupUse:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): usedBy lists the promotions that use the group (rider_group_uses,
+        written by the promotion job; empty today). Archiving a group, or changing its rules or maxRiders, while an active
+        promotion uses it is 409 conflict reason group_in_use, details = their names (the error details list). An unused group:
+        the admin shows a warning and asks to confirm before archiving. With promotions 0.18.213 nothing is refused for shared
+        riders: a member another promotion holds stays on it and joins the group''s promotion when his own ends (contract.json#promotions.onePerRider).
+        A promotion start writes rider_group_uses (active true) and asks the group for a recount; End writes active false.'
+      required:
+      - promotionId
+      - name
+      - active
+      properties:
+        promotionId:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+        active:
+          type: boolean
+      additionalProperties: false
+    RiderGroupRecount:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): Counts change only on a recount: nightly at recountHourLocal (Europe/Stockholm,
+        off-peak) when nightlyRecountOn (default false: ships OFF), or POST /admin/rider-groups/{groupId}/recount ("Recount
+        now", works with the switch off), and later when a promotion starts. A recount reads riders in batches of 1000 by
+        riderId and stops at runSeconds; the next run goes on from where it stopped (recount.state partial), so a big country
+        never holds the database. Members and waiting change only when every batch of the run is done. Saving new rules asks
+        for a recount.'
+      required:
+      - state
+      properties:
+        state:
+          type: string
+          enum:
+          - idle
+          - requested
+          - running
+          - partial
+          description: idle = nothing to do; requested = waits for the next run; running; partial = stopped at runSeconds,
+            goes on at the next run.
+        startedAt:
+          $ref: '#/components/schemas/Timestamp'
+        ridersRead:
+          type: integer
+          minimum: 0
+          description: Riders read so far in this run.
+      additionalProperties: false
+    RiderGroup:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): v0.18.210 (rider groups; Lane C job 1, Rules plan/LANE-C-JOB1-STEPS-S2.md
+        with the Fable round 3 fixes; owner decisions 2026-12-08 :236-248; Rule 0; X-Api-Version stays `0.5`; additive, optional;
+        server migration 0163 (rider_groups, rider_group_members, rider_group_uses, rider_group_settings); openapi part 2240;
+        follows v0.18.209): Admin > Riders > Promotions > Groups. A group is a name, rules that must all match, an optional
+        max riders with a wait list. A group has NO promotion and NO dates (promotions pick a group later). Admin-only: no
+        rider or driver app reads groups; nothing changes for a rider until a promotion uses a group. Reads: riders.read.
+        Writes (create, edit, archive, recount, preview, settings): riders.promotions. Rider names (preview examples, the
+        member list) only with riders.viewSensitive; without it the member list carries riderId, state and position only.'
+      required:
+      - groupId
+      - name
+      - country
+      - builtIn
+      - rules
+      - maxRiders
+      - whenFull
+      - members
+      - waiting
+      - lastCountedAt
+      - recount
+      - status
+      - usedBy
+      - version
+      - createdAt
+      - updatedAt
+      properties:
+        groupId:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        country:
+          description: 'The group''s country (money rules use its currency); null = a built-in for all countries. A group
+            of a country holds only riders of that country: the country of the zone of the rider''s newest trip, else the
+            phone prefix (+46 SE, +33 FR, +216 TN), the server''s person-country rule (support desk). Built-ins (country null)
+            hold riders of every country. Erased accounts are never in a group.'
+          oneOf:
+          - $ref: '#/components/schemas/CountryCode'
+          - type: 'null'
+        builtIn:
+          type: boolean
+          description: 'One definition, on the server (Fable round 3 fix 1): the built-in segments move from the admin app
+            to the server as read-only groups (builtIn true, builtInKey). The admin reads them from GET /admin/rider-groups
+            and holds no segment rule of its own for groups. Any write to a built-in is 409 conflict reason built_in_group.
+            A built-in has no country (all countries) and no max riders.'
+        builtInKey:
+          type: string
+          enum:
+          - new
+          - loyal
+          - inactive
+          description: Built-ins only.
+        hint:
+          type: string
+          description: 'Built-ins only: the one-line hint.'
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderGroupRule'
+          maxItems: 10
+        maxRiders:
+          description: 'maxRiders set: riders enter in the order they first matched (first_matched_at, then riderId); the
+            first maxRiders are members, the rest wait (state waiting, whenFull wait_list: first in, first served). first_matched_at
+            is kept across recounts while the rider keeps matching, so a full group keeps the same riders. A rider who stops
+            matching leaves at the next recount (member or waiting) and the next waiting rider enters. Left out or null =
+            no limit (everyone who matches is a member, waiting 0).'
+          oneOf:
+          - type: integer
+            minimum: 1
+            maximum: 1000000
+          - type: 'null'
+        whenFull:
+          type: string
+          enum:
+          - wait_list
+          description: 'wait_list: first in, first served (the only value).'
+        members:
+          type: integer
+          minimum: 0
+          description: Members at the last recount.
+        waiting:
+          type: integer
+          minimum: 0
+          description: On the wait list at the last recount.
+        lastCountedAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+          description: The last finished recount; null = never counted.
+        recount:
+          $ref: '#/components/schemas/RiderGroupRecount'
+        status:
+          type: string
+          enum:
+          - active
+          - archived
+          description: 'DELETE archives (Rule 21: nothing is deleted): status archived, its member rows are removed, it leaves
+            the default list (includeArchived=true shows it) and cannot be edited again.'
+        usedBy:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderGroupUse'
+        version:
+          type: integer
+          minimum: 1
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        updatedAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    RiderGroupList:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): built-ins first (new, loyal, inactive), then the country''s groups
+        by name. Not paged (a country has few groups).'
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderGroup'
+    RiderGroupCreate:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): Errors: 400 filter_not_allowed, invalid_group_rule, group_too_broad.'
+      required:
+      - name
+      - country
+      - rules
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        country:
+          $ref: '#/components/schemas/CountryCode'
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderGroupRule'
+          minItems: 1
+          maxItems: 10
+        maxRiders:
+          description: 'maxRiders set: riders enter in the order they first matched (first_matched_at, then riderId); the
+            first maxRiders are members, the rest wait (state waiting, whenFull wait_list: first in, first served). first_matched_at
+            is kept across recounts while the rider keeps matching, so a full group keeps the same riders. A rider who stops
+            matching leaves at the next recount (member or waiting) and the next waiting rider enters. Left out or null =
+            no limit (everyone who matches is a member, waiting 0).'
+          oneOf:
+          - type: integer
+            minimum: 1
+            maximum: 1000000
+          - type: 'null'
+      additionalProperties: false
+    RiderGroupUpdate:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): Built-in: 409 built_in_group. Archived: 409 group_archived. New
+        rules or maxRiders while an active promotion uses it: 409 group_in_use. New rules ask for a recount.'
+      required:
+      - expectedVersion
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+          description: Version the caller last saw; stale → 409 version_mismatch.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderGroupRule'
+          minItems: 1
+          maxItems: 10
+        maxRiders:
+          description: 'maxRiders set: riders enter in the order they first matched (first_matched_at, then riderId); the
+            first maxRiders are members, the rest wait (state waiting, whenFull wait_list: first in, first served). first_matched_at
+            is kept across recounts while the rider keeps matching, so a full group keeps the same riders. A rider who stops
+            matching leaves at the next recount (member or waiting) and the next waiting rider enters. Left out or null =
+            no limit (everyone who matches is a member, waiting 0).'
+          oneOf:
+          - type: integer
+            minimum: 1
+            maximum: 1000000
+          - type: 'null'
+      additionalProperties: false
+    RiderGroupPreviewRequest:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): POST /admin/rider-groups/preview: the live "N riders match" while
+        the admin edits, computed now (not stored). Server time limit 3 s; over it, or rules that leave no limit on who is
+        in (no rules), is 400 invalid_request reason group_too_broad ("Too broad: add a rule"). At most 5 previews a minute
+        per admin: the 6th is 429 rate_limited reason preview_rate_limited (Retry-After). examples (at most 3 riders: first
+        name and initial, rides in 30 days, rating) only for admins with riders.viewSensitive; others get the counts only.'
+      required:
+      - country
+      - rules
+      properties:
+        country:
+          $ref: '#/components/schemas/CountryCode'
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderGroupRule'
+          maxItems: 10
+        maxRiders:
+          description: 'maxRiders set: riders enter in the order they first matched (first_matched_at, then riderId); the
+            first maxRiders are members, the rest wait (state waiting, whenFull wait_list: first in, first served). first_matched_at
+            is kept across recounts while the rider keeps matching, so a full group keeps the same riders. A rider who stops
+            matching leaves at the next recount (member or waiting) and the next waiting rider enters. Left out or null =
+            no limit (everyone who matches is a member, waiting 0).'
+          oneOf:
+          - type: integer
+            minimum: 1
+            maximum: 1000000
+          - type: 'null'
+      additionalProperties: false
+    RiderGroupExample:
+      type: object
+      required:
+      - riderId
+      - name
+      - rides30
+      - rating
+      properties:
+        riderId:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+          description: First name and the initial of the last word, e.g. Anna K.
+        rides30:
+          type: integer
+          minimum: 0
+        rating:
+          oneOf:
+          - type: number
+            minimum: 1
+            maximum: 5
+          - type: 'null'
+      additionalProperties: false
+    RiderGroupPreview:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): POST /admin/rider-groups/preview: the live "N riders match" while
+        the admin edits, computed now (not stored). Server time limit 3 s; over it, or rules that leave no limit on who is
+        in (no rules), is 400 invalid_request reason group_too_broad ("Too broad: add a rule"). At most 5 previews a minute
+        per admin: the 6th is 429 rate_limited reason preview_rate_limited (Retry-After). examples (at most 3 riders: first
+        name and initial, rides in 30 days, rating) only for admins with riders.viewSensitive; others get the counts only.'
+      required:
+      - matches
+      - placesLeft
+      - waiting
+      - avgRidesPerMonth
+      - avgSpentPerMonth
+      - avgRating
+      - countedAt
+      properties:
+        matches:
+          type: integer
+          minimum: 0
+          description: Riders who match now.
+        placesLeft:
+          oneOf:
+          - type: integer
+            minimum: 0
+          - type: 'null'
+          description: maxRiders - matches when maxRiders is set and not reached; 0 when full; null without maxRiders.
+        waiting:
+          type: integer
+          minimum: 0
+          description: matches over maxRiders (they would wait); 0 without maxRiders.
+        avgRidesPerMonth:
+          oneOf:
+          - type: number
+            minimum: 0
+          - type: 'null'
+          description: Over the matching riders, rides in the last 30 days; null when nobody matches.
+        avgSpentPerMonth:
+          oneOf:
+          - $ref: '#/components/schemas/Money'
+          - type: 'null'
+          description: Over the matching riders, money spent in the last 30 days in the country currency.
+        avgRating:
+          oneOf:
+          - type: number
+            minimum: 1
+            maximum: 5
+          - type: 'null'
+        examples:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderGroupExample'
+          maxItems: 3
+          description: Only for admins with riders.viewSensitive; absent otherwise.
+        countedAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    RiderGroupMember:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): maxRiders set: riders enter in the order they first matched (first_matched_at,
+        then riderId); the first maxRiders are members, the rest wait (state waiting, whenFull wait_list: first in, first
+        served). first_matched_at is kept across recounts while the rider keeps matching, so a full group keeps the same riders.
+        A rider who stops matching leaves at the next recount (member or waiting) and the next waiting rider enters. Left
+        out or null = no limit (everyone who matches is a member, waiting 0).'
+      required:
+      - riderId
+      - state
+      - position
+      - firstMatchedAt
+      properties:
+        riderId:
+          $ref: '#/components/schemas/Id'
+        state:
+          type: string
+          enum:
+          - member
+          - waiting
+        position:
+          type: integer
+          minimum: 1
+          description: 1-based place in the first-matched order.
+        firstMatchedAt:
+          $ref: '#/components/schemas/Timestamp'
+        name:
+          type: string
+          description: Only with riders.viewSensitive.
+      additionalProperties: false
+    RiderGroupMemberPage:
+      allOf:
+      - $ref: '#/components/schemas/Page'
+      - type: object
+        properties:
+          items:
+            type: array
+            items:
+              $ref: '#/components/schemas/RiderGroupMember'
+      description: 'v0.18.210 (contract.json#riderGroups): Page<RiderGroupMember>, by position.'
+    RiderGroupSettings:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): Counts change only on a recount: nightly at recountHourLocal (Europe/Stockholm,
+        off-peak) when nightlyRecountOn (default false: ships OFF), or POST /admin/rider-groups/{groupId}/recount ("Recount
+        now", works with the switch off), and later when a promotion starts. A recount reads riders in batches of 1000 by
+        riderId and stops at runSeconds; the next run goes on from where it stopped (recount.state partial), so a big country
+        never holds the database. Members and waiting change only when every batch of the run is done. Saving new rules asks
+        for a recount.'
+      required:
+      - nightlyRecountOn
+      - recountHourLocal
+      - runSeconds
+      - version
+      properties:
+        nightlyRecountOn:
+          type: boolean
+          description: The nightly recount (ships OFF).
+          default: false
+        recountHourLocal:
+          type: integer
+          minimum: 0
+          maximum: 23
+          description: Hour (Europe/Stockholm) the nightly run starts.
+          default: 3
+        runSeconds:
+          type: integer
+          minimum: 5
+          maximum: 600
+          description: A run stops after this and goes on at the next run.
+          default: 60
+        version:
+          type: integer
+          minimum: 1
+      additionalProperties: false
+    RiderGroupSettingsUpdate:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): riders.promotions.'
+      required:
+      - expectedVersion
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+          description: Version the caller last saw; stale → 409 version_mismatch.
+        nightlyRecountOn:
+          type: boolean
+        recountHourLocal:
+          type: integer
+          minimum: 0
+          maximum: 23
+        runSeconds:
+          type: integer
+          minimum: 5
+          maximum: 600
+      additionalProperties: false
+    AppliedDiscount:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions): the ONE discount of this quote (never stacked). Each Quote may carry
+        appliedDiscount (the ONE automatic discount: source, id, amount, percentOff, cap, paidBy movera), only for a rider
+        enrolled in a running promotion with rides left. Quote.total stays the full price; the app shows the new price total
+        - appliedDiscount.amount with the full price crossed out. At booking the discount becomes the trip fare line { code
+        discount, amount NEGATIVE, paidBy movera, source }, a memo line outside the total (Lane B job 1). v0.18.213 (contract.json#promotions.wiring):
+        v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): Quote.appliedDiscount { source
+        promotion | invite, id, amount, percentOff, paidBy movera } (cap optional). Quote.total stays the FULL price; the
+        rider pays total - amount in the car. Absent = no discount. Not given when the quote request names a paymentMethod
+        other than cash. v0.18.213 (contract.json#promotions.wiring): Owner money rule 2026-12-11 (server movera-server#388):
+        Movera never pays from its own pocket. Per ride, discount = min(percentOff × the ride part of the fare, the promotion''s
+        max discount per ride (capMinor, a fixed amount in the promotion''s currency, REQUIRED and above 0), Movera''s commission
+        on that ride). The server applies this min at the quote (Quote.appliedDiscount.amount is the real, capped amount;
+        commission = Quote total − driver earnings), again at board before the Movera credit is fixed (the trip''s commission
+        as it is then), and at every paid end (the credit is never above the commission of the ride as it is paid). So the
+        driver always gets the full fare minus commission, and Movera''s net commission on a discounted ride is never below
+        0. A ride with no commission gets no discount. v0.18.213 (contract.json#promotions.wiring): At the quote and in GET
+        /rider/promotions/active only the promotion that holds the rider is used, so Quote.appliedDiscount never comes from
+        two promotions.'
+      required:
+      - source
+      - id
+      - amount
+      - percentOff
+      - paidBy
+      properties:
+        source:
+          type: string
+          enum:
+          - promotion
+          - invite
+          description: 'Automatic only (no code at booking): the biggest saving wins, then the one ending soonest, then the
+            oldest (then the id). The server decides at quote time.'
+        id:
+          $ref: '#/components/schemas/Id'
+        amount:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'The discount: amount = min(cap, floor((ridePart × percent + 50) / 100), ridePart) in minor units:
+            the lines are summed first, then ONE half-up rounding. Then the commission rule (neverOwnPocket): amount = min(that,
+            the ride''s commission); 0 = no discount. The percent and the min fare are taken of the ride part only: the sum
+            of these fare lines. Never on tips (rider_raise), fees (pickup_fee, app_fee, cancel_fee, reservation_fee), extras,
+            airport, debts (outstanding_fee) or rounding. Never above Movera''s commission on the ride (engine.neverOwnPocket).'
+        percentOff:
+          type: integer
+          minimum: 1
+          maximum: 100
+        cap:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: The cap per ride it was computed with (kept by the price lock).
+        paidBy:
+          type: string
+          enum:
+          - movera
+          description: 'Movera pays: the driver earns the full fare and is credited the discount as one movera_credit earnings
+            entry (Lane B job 1 ledger: fixed at board, written at the paid end, only on a cash trip with CountryRules.moveraCredit.enabled);
+            the rider pays cash = fare - wallet - credit in the car (Rule D: pay in car only). The driver sees "Collect X.
+            Movera credits you Y."'
+      additionalProperties: false
+    PromotionsSetting:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions): CountryRules.promotions { enabled } is ONE normal setting saved
+        in each country''s settings document (the country standard of country_rules, chosen with the admin top country selector;
+        a zone''s own value is ignored). Default false in every country document (configDefaults.promotions). Off = exactly
+        today: no discount, no enrolment (vouchers are not under this switch: a voucher exists only once an admin creates
+        one). Save check: { enabled: boolean } only, else 400 promotions_setting_invalid. v0.18.213 (contract.json#promotions.wiring):
+        v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): CountryRules.promotions = { enabled
+        } only (400 promotions_setting_invalid), country standard only, default false. Saving enabled true is refused unless
+        CountryRules.moveraCredit.enabled is true in the same document (400 invalid_request reason promotions_need_movera_credit).
+        A discount is given only where BOTH switches are on and the trip is pay-in-car. OFF = today exactly. Vouchers are
+        now under the switch too: while it is off POST /admin/vouchers is 409 conflict reason promotions_off, a code of that
+        country redeems as 400 voucher_invalid, and GET /promotions/mine is empty.'
+      required:
+      - enabled
+      properties:
+        enabled:
+          type: boolean
+          description: Off by default in every country document.
+          default: false
+      additionalProperties: false
+    PromotionDesignInput:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions): Step 8 Home: "Show on Home" on/off and each design on/off; a design
+        stores ONLY the media id of the Home cards upload (pictures / videos, 3-language description; the HOMECARDS job owns
+        the upload, resize, re-encode and location strip). No own upload. The Home card takes the Plan-ahead slot only while
+        a promotion is on for that rider.'
+      required:
+      - mediaId
+      properties:
+        mediaId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,64}$
+          description: The media id of a Home cards upload; nothing else (no URL, no file).
+        enabled:
+          type: boolean
+          default: true
+        descriptions:
+          type: object
+          properties:
+            sv:
+              type: string
+              maxLength: 200
+            en:
+              type: string
+              maxLength: 200
+            fr:
+              type: string
+              maxLength: 200
+          additionalProperties: false
+      additionalProperties: false
+    PromotionCreate:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions): Required on every promotion (vouchers: amountMinor, maxUsesTotal
+        and budgetMinor): a save without them is 400 fraud_limits_required. A promotion for everyone without a budget is blocked:
+        400 everyone_needs_budget. Marketing (riders.promotions) makes groups, drafts and vouchers; a senior admin (riders.promotions.start)
+        starts, pauses, ends, changes the budget and may choose everyone; the category editor (riders.promotions.look) sets
+        non-default colours. super has all. Every save, start, pause, end and budget change is audited (promotion.create,
+        promotion.start, promotion.pause, promotion.end, promotion.budget, voucher.create; voucher.redeem by a rider, with
+        no admin). v0.18.213 (contract.json#promotions.wiring): PromotionInput in the server write-up is this schema.'
+      required:
+      - country
+      - currency
+      - timeZone
+      - names
+      - audience
+      - percentOff
+      - capMinor
+      - ridesPerRider
+      - budgetMinor
+      - startsLocal
+      - endsLocal
+      properties:
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+        zoneIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: Empty = the whole country.
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        timeZone:
+          type: string
+          description: The zone's IANA time zone.
+        names:
+          type: object
+          properties:
+            sv:
+              type: string
+              maxLength: 200
+            en:
+              type: string
+              maxLength: 200
+            fr:
+              type: string
+              maxLength: 200
+          additionalProperties: false
+        texts:
+          type: object
+          properties:
+            sv:
+              type: string
+              maxLength: 200
+            en:
+              type: string
+              maxLength: 200
+            fr:
+              type: string
+              maxLength: 200
+          additionalProperties: false
+        audience:
+          type: string
+          enum:
+          - everyone
+          - group
+          - picked
+        groupId:
+          $ref: '#/components/schemas/Id'
+        pickedRiderIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+        percentOff:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: Percent only in v1 (a fixed amount comes later).
+        capMinor:
+          type: integer
+          minimum: 1
+          description: 'Max discount per ride (required). Minor units of the promotion''s currency. v0.18.213 (contract.json#promotions.wiring):
+            Admin form text for capMinor: "Never more than X per ride, and never more than Movera''s commission on the ride".
+            Owner money rule 2026-12-11 (server movera-server#388): Movera never pays from its own pocket. Per ride, discount
+            = min(percentOff × the ride part of the fare, the promotion''s max discount per ride (capMinor, a fixed amount
+            in the promotion''s currency, REQUIRED and above 0), Movera''s commission on that ride). The server applies this
+            min at the quote (Quote.appliedDiscount.amount is the real, capped amount; commission = Quote total − driver earnings),
+            again at board before the Movera credit is fixed (the trip''s commission as it is then), and at every paid end
+            (the credit is never above the commission of the ride as it is paid). So the driver always gets the full fare
+            minus commission, and Movera''s net commission on a discounted ride is never below 0. A ride with no commission
+            gets no discount.'
+        minFareMinor:
+          type: integer
+          minimum: 0
+          description: Min ride part.
+        categoryIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/CategoryId'
+          description: Empty = every ride type.
+        ridesPerRider:
+          type: integer
+          minimum: 1
+          description: Required.
+        budgetMinor:
+          type: integer
+          minimum: 1
+          description: Total budget (required). Minor units of the promotion's currency.
+        maxRiders:
+          type: integer
+          minimum: 1
+        minDistanceMeters:
+          type: integer
+          minimum: 0
+          description: 'minDistanceMeters: no discount on a quoted route shorter than this.'
+        startsLocal:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$
+          description: Start and end are typed in the zone's local time (YYYY-MM-DDTHH:mm, with the zone's IANA time zone)
+            and stored with the instant they mean (summer / winter time included); start included, end excluded.
+        endsLocal:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$
+        bandColour:
+          type: string
+          pattern: ^#[0-9A-Fa-f]{6}$
+          description: 'Per promotion (form step 6), band default BLACK, price tag default BLUE #2563EB (owner decisions :232-233);
+            the text colour is black or white, whichever gives at least 4.5:1, computed in admin and in the app.'
+          default: '#000000'
+        tagColour:
+          type: string
+          pattern: ^#[0-9A-Fa-f]{6}$
+          default: '#2563EB'
+        showOnHome:
+          type: boolean
+          default: false
+        designs:
+          type: array
+          items:
+            $ref: '#/components/schemas/PromotionDesignInput'
+          maxItems: 10
+        cardId:
+          description: 'v0.18.213 (contract.json#promotions.wiring): the card library picture shown with the promotion (GET
+            /admin/promotions/cards); null = none. A started promotion must keep one (400 card_required).'
+          oneOf:
+          - $ref: '#/components/schemas/Id'
+          - type: 'null'
+      additionalProperties: false
+    Promotion:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
+        2026-12-11): Held at booking under the promotion''s row lock. At board, BEFORE the Movera credit is fixed: refused
+        when rider and driver share a phone, account or device (the hold is released, full fare, no credit); else the same
+        percent and cap are applied again to the ride part as it is then. At the paid end the promotion counts exactly the
+        movera_credit written (wallet first, then the discount: min(discount, fare - wallet); D4). Released on any end without
+        a credit. An hourly job ends promotions past their end and settles holds nobody settled. Open: a refund''s credit
+        reversal does not lower the promotion''s paid amount. Each step (quote, board, paid end) also takes min with the ride''s
+        commission as it is then (engine.neverOwnPocket). Before boarding the discount line stays on the trip (server #388
+        @af86680): a change that rebuilds the trip''s fare lines before boarding (a route change, an upgrade while searching)
+        keeps the discount: the same % and cap are applied to the new ride part (never above the budget left or Movera''s
+        commission on the new price) and the discount FareLine is in the answer''s fareLines, so the rider''s trip view never
+        shows the full fare in between. v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11):
+        PUT /admin/promotions/{promotionId} { expectedVersion, promotion: PromotionInput }. Draft: every field. Running /
+        paused: only names, texts, endsLocal, bandColour, tagColour, showOnHome, cardId, designs; any other changed field
+        is 409 conflict reason promotion_locked_field (details "field:<name>"). Ended: 409 promotion_ended. Wrong version:
+        409 version_mismatch reason promotion_changed. A started promotion must keep a card (400 card_required).'
+      required:
+      - promotionId
+      - country
+      - zoneIds
+      - currency
+      - timeZone
+      - names
+      - audience
+      - percentOff
+      - cap
+      - minFare
+      - categoryIds
+      - ridesPerRider
+      - budget
+      - budgetUsed
+      - paid
+      - held
+      - startsLocal
+      - endsLocal
+      - startsAt
+      - endsAt
+      - look
+      - showOnHome
+      - cardId
+      - card
+      - designs
+      - status
+      - pausedReason
+      - version
+      - createdAt
+      - updatedAt
+      properties:
+        promotionId:
+          $ref: '#/components/schemas/Id'
+        country:
+          $ref: '#/components/schemas/CountryCode'
+        zoneIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        timeZone:
+          type: string
+        names:
+          type: object
+          properties:
+            sv:
+              type: string
+              maxLength: 200
+            en:
+              type: string
+              maxLength: 200
+            fr:
+              type: string
+              maxLength: 200
+          additionalProperties: false
+        texts:
+          type: object
+          properties:
+            sv:
+              type: string
+              maxLength: 200
+            en:
+              type: string
+              maxLength: 200
+            fr:
+              type: string
+              maxLength: 200
+          additionalProperties: false
+        audience:
+          type: string
+          enum:
+          - everyone
+          - group
+          - picked
+        groupId:
+          oneOf:
+          - $ref: '#/components/schemas/Id'
+          - type: 'null'
+        pickedRiderIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          maxItems: 10000
+        percentOff:
+          type: integer
+          minimum: 1
+          maximum: 100
+        cap:
+          $ref: '#/components/schemas/Money'
+        minFare:
+          $ref: '#/components/schemas/Money'
+        categoryIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/CategoryId'
+        ridesPerRider:
+          type: integer
+          minimum: 1
+        budget:
+          $ref: '#/components/schemas/Money'
+        budgetUsed:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: paid + held.
+        paid:
+          $ref: '#/components/schemas/Money'
+        held:
+          $ref: '#/components/schemas/Money'
+        maxRiders:
+          oneOf:
+          - type: integer
+            minimum: 1
+          - type: 'null'
+        minDistanceMeters:
+          type: integer
+          minimum: 0
+        startsLocal:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$
+        endsLocal:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$
+        startsAt:
+          $ref: '#/components/schemas/Timestamp'
+        endsAt:
+          $ref: '#/components/schemas/Timestamp'
+        look:
+          type: object
+          required:
+          - bandColour
+          - tagColour
+          properties:
+            bandColour:
+              type: string
+              pattern: ^#[0-9A-Fa-f]{6}$
+            tagColour:
+              type: string
+              pattern: ^#[0-9A-Fa-f]{6}$
+          additionalProperties: false
+        showOnHome:
+          type: boolean
+        cardId:
+          oneOf:
+          - $ref: '#/components/schemas/Id'
+          - type: 'null'
+        card:
+          oneOf:
+          - $ref: '#/components/schemas/PromotionCard'
+          - type: 'null'
+        designs:
+          type: array
+          items:
+            type: object
+            required:
+            - designId
+            - mediaId
+            - enabled
+            properties:
+              designId:
+                $ref: '#/components/schemas/Id'
+              mediaId:
+                type: string
+              enabled:
+                type: boolean
+              descriptions:
+                type: object
+                properties:
+                  sv:
+                    type: string
+                    maxLength: 200
+                  en:
+                    type: string
+                    maxLength: 200
+                  fr:
+                    type: string
+                    maxLength: 200
+                additionalProperties: false
+            additionalProperties: false
+          maxItems: 10
+        status:
+          type: string
+          enum:
+          - draft
+          - running
+          - paused
+          - ended
+        pausedReason:
+          oneOf:
+          - type: string
+            enum:
+            - admin
+            - budget
+          - type: 'null'
+        version:
+          type: integer
+          minimum: 1
+        createdBy:
+          $ref: '#/components/schemas/Id'
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        updatedAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    PromotionVersionCommand:
+      type: object
+      required:
+      - expectedVersion
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+      additionalProperties: false
+    PromotionBudgetCommand:
+      type: object
+      required:
+      - expectedVersion
+      - budgetMinor
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+        budgetMinor:
+          type: integer
+          minimum: 1
+      additionalProperties: false
+    PromotionResults:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions): Admin Riders › Promotions: form steps 1-8 (name and rider text,
+        who, discount, limits, dates, look, code, Home) + Review with the worst-case cost (budget, and maxRiders × ridesPerRider
+        × cap); start needs name and rider text in sv, en and fr (400 three_languages_required). Results per promotion: riders
+        reached / waiting, rides, discount paid, held, budget left, card views / taps per design. Finance: "Promotion cost"
+        per promotion (ride discounts) and voucher (wallet credits) (GET /admin/promotions/cost). The on/off setting is one
+        switch for the country chosen in the top selector ("Waits for the accountant"). v0.18.213 (contract.json#promotions.wiring):
+        v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s, 2026-12-11): PromotionResults adds riders, discountGiven
+        (the same number as discountPaid), creditPaid (the movera_credit entries of those rides, reversals taken off) and
+        budget.'
+      required:
+      - promotionId
+      - status
+      - ridersReached
+      - ridersWaiting
+      - rides
+      - discountPaid
+      - held
+      - budgetLeft
+      - designs
+      - riders
+      - discountGiven
+      - creditPaid
+      - budget
+      properties:
+        promotionId:
+          $ref: '#/components/schemas/Id'
+        status:
+          type: string
+          enum:
+          - draft
+          - running
+          - paused
+          - ended
+        pausedReason:
+          oneOf:
+          - type: string
+            enum:
+            - admin
+            - budget
+          - type: 'null'
+        ridersReached:
+          type: integer
+          minimum: 0
+        ridersWaiting:
+          type: integer
+          minimum: 0
+        rides:
+          type: integer
+          minimum: 0
+        discountPaid:
+          $ref: '#/components/schemas/Money'
+        held:
+          $ref: '#/components/schemas/Money'
+        budgetLeft:
+          $ref: '#/components/schemas/Money'
+        designs:
+          type: array
+          items:
+            type: object
+            required:
+            - designId
+            - mediaId
+            - enabled
+            - views
+            - taps
+            properties:
+              designId:
+                $ref: '#/components/schemas/Id'
+              mediaId:
+                type: string
+              enabled:
+                type: boolean
+              views:
+                type: integer
+                minimum: 0
+              taps:
+                type: integer
+                minimum: 0
+            additionalProperties: false
+        riders:
+          type: integer
+          minimum: 0
+          description: Riders who rode with the promotion.
+        discountGiven:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: The same number as discountPaid.
+        creditPaid:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: movera_credit entries of those rides, reversals taken off.
+        budget:
+          $ref: '#/components/schemas/Money'
+      additionalProperties: false
+    PromotionCostReport:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions): Movera''s Promotion cost in [from, to): counted ride discounts per
+        promotion and wallet credits per voucher.'
+      required:
+      - rows
+      properties:
+        rows:
+          type: array
+          items:
+            type: object
+            required:
+            - sourceType
+            - sourceId
+            - currency
+            - count
+            - cost
+            properties:
+              sourceType:
+                type: string
+                enum:
+                - promotion
+                - voucher
+              sourceId:
+                $ref: '#/components/schemas/Id'
+              currency:
+                $ref: '#/components/schemas/CurrencyCode'
+              count:
+                type: integer
+                minimum: 0
+                description: Rides (promotion) or riders who redeemed (voucher).
+              cost:
+                $ref: '#/components/schemas/Money'
+            additionalProperties: false
+      additionalProperties: false
+    VoucherCreate:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions): Owner 2026-12-09: a voucher is redeemed on the Wallet screen and
+        its amount is CREDITED to the rider wallet (a Movera-funded credit in the voucher currency: one wallet entry kind
+        adjustment, +amount). It is never a ride discount and never competes with a promotion. Admin: amountMinor, maxUsesTotal
+        and budgetMinor are required, start and end in zone local time.'
+      required:
+      - code
+      - country
+      - currency
+      - timeZone
+      - amountMinor
+      - maxUsesTotal
+      - budgetMinor
+      - startsLocal
+      - endsLocal
+      properties:
+        code:
+          type: string
+          maxLength: 40
+          description: Codes are stored upper case and unique regardless of case (typed in any case, trimmed); a taken code
+            is 409 conflict voucher_code_taken.
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        timeZone:
+          type: string
+        amountMinor:
+          type: integer
+          minimum: 1
+          description: The wallet credit per rider (required). Minor units of the promotion's currency.
+        maxUsesTotal:
+          type: integer
+          minimum: 1
+          description: Riders who may redeem it (required).
+        budgetMinor:
+          type: integer
+          minimum: 1
+          description: Total credit (required, at least amountMinor). Minor units of the promotion's currency.
+        startsLocal:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$
+        endsLocal:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$
+      additionalProperties: false
+    Voucher:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions): Owner 2026-12-09: a voucher is redeemed on the Wallet screen and
+        its amount is CREDITED to the rider wallet (a Movera-funded credit in the voucher currency: one wallet entry kind
+        adjustment, +amount). It is never a ride discount and never competes with a promotion. Admin: amountMinor, maxUsesTotal
+        and budgetMinor are required, start and end in zone local time.'
+      required:
+      - voucherId
+      - code
+      - status
+      - country
+      - currency
+      - amountMinor
+      - maxUsesTotal
+      - budgetMinor
+      - uses
+      - startsAt
+      - endsAt
+      properties:
+        voucherId:
+          $ref: '#/components/schemas/Id'
+        code:
+          type: string
+          pattern: ^[A-Z0-9-]{4,24}$
+        status:
+          type: string
+          enum:
+          - running
+          - paused
+          - ended
+        uses:
+          type: integer
+          minimum: 0
+        paid:
+          $ref: '#/components/schemas/Money'
+        version:
+          type: integer
+          minimum: 1
+        startsAt:
+          $ref: '#/components/schemas/Timestamp'
+        endsAt:
+          $ref: '#/components/schemas/Timestamp'
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        timeZone:
+          type: string
+        amountMinor:
+          type: integer
+          minimum: 1
+          description: The wallet credit per rider (required). Minor units of the promotion's currency.
+        maxUsesTotal:
+          type: integer
+          minimum: 1
+          description: Riders who may redeem it (required).
+        budgetMinor:
+          type: integer
+          minimum: 1
+          description: Total credit (required, at least amountMinor). Minor units of the promotion's currency.
+        startsLocal:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$
+        endsLocal:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$
+      additionalProperties: false
+    VoucherRedeemCommand:
+      type: object
+      required:
+      - code
+      properties:
+        code:
+          type: string
+          maxLength: 40
+          description: As typed (any case, trimmed).
+      additionalProperties: false
+    VoucherRedeemResult:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions): POST /rider/vouchers/redeem { code } -> 200 VoucherRedeemResult
+        { voucherId, code, credited, balance, redeemedAt, alreadyRedeemed }. Idempotent per rider + code: the same rider again
+        gets the same credited and redeemedAt with alreadyRedeemed true and no second credit. 400 invalid_request voucher_invalid
+        (unknown, malformed, paused or not started: one answer), 409 conflict voucher_used (max uses total or budget reached),
+        409 conflict voucher_expired. The voucher row is locked for the redeem, so two riders never both take the last use.
+        Audited (voucher.redeem).'
+      required:
+      - voucherId
+      - code
+      - credited
+      - balance
+      - redeemedAt
+      - alreadyRedeemed
+      properties:
+        voucherId:
+          $ref: '#/components/schemas/Id'
+        code:
+          type: string
+          pattern: ^[A-Z0-9-]{4,24}$
+        credited:
+          $ref: '#/components/schemas/Money'
+        balance:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: The rider wallet in the voucher currency after the credit.
+        redeemedAt:
+          $ref: '#/components/schemas/Timestamp'
+        alreadyRedeemed:
+          type: boolean
+          description: 'true: this rider had redeemed the code before; nothing new was credited.'
+      additionalProperties: false
+    RiderPromotion:
+      type: object
+      required:
+      - promotionId
+      - names
+      - percentOff
+      - cap
+      - minFare
+      - categoryIds
+      - ridesLeft
+      - endsAt
+      - look
+      properties:
+        promotionId:
+          $ref: '#/components/schemas/Id'
+        names:
+          type: object
+          properties:
+            sv:
+              type: string
+              maxLength: 200
+            en:
+              type: string
+              maxLength: 200
+            fr:
+              type: string
+              maxLength: 200
+          additionalProperties: false
+        texts:
+          type: object
+          properties:
+            sv:
+              type: string
+              maxLength: 200
+            en:
+              type: string
+              maxLength: 200
+            fr:
+              type: string
+              maxLength: 200
+          additionalProperties: false
+        percentOff:
+          type: integer
+          minimum: 1
+          maximum: 100
+        cap:
+          $ref: '#/components/schemas/Money'
+        minFare:
+          $ref: '#/components/schemas/Money'
+        categoryIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/CategoryId'
+        ridesLeft:
+          type: integer
+          minimum: 1
+        endsAt:
+          $ref: '#/components/schemas/Timestamp'
+        look:
+          type: object
+          description: 'Per promotion (form step 6), band default BLACK, price tag default BLUE #2563EB (owner decisions :232-233);
+            the text colour is black or white, whichever gives at least 4.5:1, computed in admin and in the app.'
+          required:
+          - bandColour
+          - tagColour
+          properties:
+            bandColour:
+              type: string
+              pattern: ^#[0-9A-Fa-f]{6}$
+            tagColour:
+              type: string
+              pattern: ^#[0-9A-Fa-f]{6}$
+          additionalProperties: false
+      additionalProperties: false
+    RiderPromotions:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions): GET /promotions/mine: only promotions the rider is enrolled in,
+        running now, with rides left; home = the best one with Show on Home and its enabled designs (media ids), or null.
+        Old app versions ignore the new quote fields. A rider is enrolled when first qualifying while the promotion runs (everyone,
+        a member of its group, or picked) and stays enrolled until it ends or the rides per rider are used, even after leaving
+        the group. With maxRiders full a qualifying rider waits; waiting riders enter in the order they first matched (group
+        member-since) on Recount. Only enrolled riders get the discount and see the cards. A rider on the waiting list of
+        a promotion that has not ended is not enrolled in any other promotion meanwhile (he waits there).'
+      required:
+      - promotions
+      - home
+      properties:
+        promotions:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderPromotion'
+        home:
+          oneOf:
+          - type: object
+            required:
+            - promotionId
+            - designs
+            properties:
+              promotionId:
+                $ref: '#/components/schemas/Id'
+              designs:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - designId
+                  - mediaId
+                  properties:
+                    designId:
+                      $ref: '#/components/schemas/Id'
+                    mediaId:
+                      type: string
+                    descriptions:
+                      type: object
+                      properties:
+                        sv:
+                          type: string
+                          maxLength: 200
+                        en:
+                          type: string
+                          maxLength: 200
+                        fr:
+                          type: string
+                          maxLength: 200
+                      additionalProperties: false
+                  additionalProperties: false
+            additionalProperties: false
+          - type: 'null'
+      additionalProperties: false
+    VoucherPage:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions): GET /admin/vouchers: newest first; status = the state now (ended
+        when ended or past its end).'
+      required:
+      - items
+      - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Voucher'
+        nextCursor:
+          oneOf:
+          - type: string
+          - type: 'null'
+      additionalProperties: false
+    PromotionInput:
+      allOf:
+      - $ref: '#/components/schemas/PromotionCreate'
+      description: 'v0.18.213 (contract.json#promotions.wiring): the body of POST /admin/promotions and of PUT /admin/promotions/{promotionId}
+        (promotion).'
+    PromotionCard:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
+        2026-12-11): Card library: GET /admin/promotions/cards?includeArchived (default false) -> { cards } (riders.read);
+        POST /admin/promotions/cards multipart/form-data (part file; fields name, altSv, altEn, altFr) -> 201 PromotionCard
+        (riders.promotions; 400 card_image_bad_type, card_image_wrong_size, card_image_too_big, card_alt_required, card_name_required);
+        PUT /admin/promotions/cards/{cardId} { name?, alt?, archived? } -> PromotionCard (riders.promotions; 404 card_not_found).
+        Cards are never deleted, only archived. Upload rule: PNG or WebP decided from the bytes, exactly 360x300 px (120x100
+        pt at 3x), at most 400 KB. One ready-made card pcd_placeholder (builtIn true).'
+      required:
+      - cardId
+      - name
+      - alt
+      - image
+      - builtIn
+      - archived
+      - createdAt
+      properties:
+        cardId:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        alt:
+          type: object
+          required:
+          - sv
+          - en
+          - fr
+          properties:
+            sv:
+              type: string
+              minLength: 1
+              maxLength: 200
+            en:
+              type: string
+              minLength: 1
+              maxLength: 200
+            fr:
+              type: string
+              minLength: 1
+              maxLength: 200
+          additionalProperties: false
+        image:
+          type: object
+          required:
+          - urls
+          - width
+          - height
+          - mediaType
+          - byteSize
+          properties:
+            urls:
+              type: object
+              required:
+              - 3x
+              properties:
+                3x:
+                  type: string
+                  minLength: 1
+                  description: Path relative to the API origin (GET /promotions/cards/{cardId}/{file}).
+              additionalProperties: false
+            width:
+              type: integer
+              enum:
+              - 360
+            height:
+              type: integer
+              enum:
+              - 300
+            mediaType:
+              type: string
+              enum:
+              - image/png
+              - image/webp
+            byteSize:
+              type: integer
+              minimum: 1
+              maximum: 409600
+          additionalProperties: false
+        builtIn:
+          type: boolean
+          description: true for the ready-made card pcd_placeholder.
+        archived:
+          type: boolean
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    PromotionCardList:
+      type: object
+      required:
+      - cards
+      properties:
+        cards:
+          type: array
+          items:
+            $ref: '#/components/schemas/PromotionCard'
+      additionalProperties: false
+    PromotionCardUpload:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
+        2026-12-11): Card library: GET /admin/promotions/cards?includeArchived (default false) -> { cards } (riders.read);
+        POST /admin/promotions/cards multipart/form-data (part file; fields name, altSv, altEn, altFr) -> 201 PromotionCard
+        (riders.promotions; 400 card_image_bad_type, card_image_wrong_size, card_image_too_big, card_alt_required, card_name_required);
+        PUT /admin/promotions/cards/{cardId} { name?, alt?, archived? } -> PromotionCard (riders.promotions; 404 card_not_found).
+        Cards are never deleted, only archived. Upload rule: PNG or WebP decided from the bytes, exactly 360x300 px (120x100
+        pt at 3x), at most 400 KB. One ready-made card pcd_placeholder (builtIn true).'
+      required:
+      - file
+      - name
+      - altSv
+      - altEn
+      - altFr
+      properties:
+        file:
+          type: string
+          format: binary
+          description: PNG or WebP (decided from the bytes), exactly 360x300 px, at most 400 KB.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        altSv:
+          type: string
+          minLength: 1
+          maxLength: 200
+        altEn:
+          type: string
+          minLength: 1
+          maxLength: 200
+        altFr:
+          type: string
+          minLength: 1
+          maxLength: 200
+      additionalProperties: false
+    PromotionCardEditCommand:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions.wiring): cards are never deleted, only archived.'
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        alt:
+          type: object
+          required:
+          - sv
+          - en
+          - fr
+          properties:
+            sv:
+              type: string
+              minLength: 1
+              maxLength: 200
+            en:
+              type: string
+              minLength: 1
+              maxLength: 200
+            fr:
+              type: string
+              minLength: 1
+              maxLength: 200
+          additionalProperties: false
+        archived:
+          type: boolean
+      additionalProperties: false
+    PromotionPage:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
+        2026-12-11): GET /admin/promotions?country&status&cursor&limit (1-200, default 50) -> { promotions, nextCursor (null
+        at the end) }, newest first, riders.read. GET /admin/promotions/{promotionId} -> Promotion, riders.read, 404 promotion_not_found.'
+      required:
+      - promotions
+      - nextCursor
+      properties:
+        promotions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Promotion'
+        nextCursor:
+          oneOf:
+          - type: string
+            maxLength: 512
+          - type: 'null'
+      additionalProperties: false
+    PromotionEditCommand:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
+        2026-12-11): PUT /admin/promotions/{promotionId} { expectedVersion, promotion: PromotionInput }. Draft: every field.
+        Running / paused: only names, texts, endsLocal, bandColour, tagColour, showOnHome, cardId, designs; any other changed
+        field is 409 conflict reason promotion_locked_field (details "field:<name>"). Ended: 409 promotion_ended. Wrong version:
+        409 version_mismatch reason promotion_changed. A started promotion must keep a card (400 card_required).'
+      required:
+      - expectedVersion
+      - promotion
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+        promotion:
+          $ref: '#/components/schemas/PromotionInput'
+      additionalProperties: false
+    ActivePromotion:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
+        2026-12-11): GET /rider/promotions/active -> { promotion: ActivePromotion | null }. null while the switch is off,
+        the rider has no known zone, or no running promotion is theirs (audience checked on the server; the first qualifying
+        look enrols). title in the rider''s language, falling back en, sv, fr. The price is never worked out from it; it comes
+        only from Quote.appliedDiscount.'
+      required:
+      - id
+      - title
+      - percentOff
+      - ridesLeft
+      - ridesTotal
+      - endsAt
+      - maxDiscountMinor
+      - minFareMinor
+      - currency
+      - rideTypes
+      - rules
+      - look
+      - card
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        title:
+          type: string
+          minLength: 1
+        text:
+          type: string
+        percentOff:
+          type: integer
+          minimum: 1
+          maximum: 100
+        ridesLeft:
+          type: integer
+          minimum: 0
+        ridesTotal:
+          type: integer
+          minimum: 1
+        endsAt:
+          $ref: '#/components/schemas/Timestamp'
+        maxDiscountMinor:
+          type: integer
+          minimum: 1
+        minFareMinor:
+          type: integer
+          minimum: 0
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        rideTypes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CategoryId'
+          description: '[] = all.'
+        rules:
+          type: array
+          items:
+            type: string
+          description: '[] for now.'
+        look:
+          type: object
+          required:
+          - bandColour
+          - tagColour
+          properties:
+            bandColour:
+              type: string
+              pattern: ^#[0-9A-Fa-f]{6}$
+            tagColour:
+              type: string
+              pattern: ^#[0-9A-Fa-f]{6}$
+          additionalProperties: false
+        card:
+          oneOf:
+          - type: object
+            required:
+            - id
+            - urls
+            - alt
+            - width
+            - height
+            properties:
+              id:
+                $ref: '#/components/schemas/Id'
+              urls:
+                type: object
+                required:
+                - 3x
+                properties:
+                  3x:
+                    type: string
+                    minLength: 1
+                additionalProperties: false
+              alt:
+                type: string
+                minLength: 1
+              width:
+                type: integer
+                enum:
+                - 360
+              height:
+                type: integer
+                enum:
+                - 300
+            additionalProperties: false
+          - type: 'null'
+      additionalProperties: false
+    ActivePromotionAnswer:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
+        2026-12-11): GET /rider/promotions/active -> { promotion: ActivePromotion | null }. null while the switch is off,
+        the rider has no known zone, or no running promotion is theirs (audience checked on the server; the first qualifying
+        look enrols). title in the rider''s language, falling back en, sv, fr. The price is never worked out from it; it comes
+        only from Quote.appliedDiscount. v0.18.213 (contract.json#promotions.wiring): At the quote and in GET /rider/promotions/active
+        only the promotion that holds the rider is used, so Quote.appliedDiscount never comes from two promotions.'
+      required:
+      - promotion
+      properties:
+        promotion:
+          oneOf:
+          - $ref: '#/components/schemas/ActivePromotion'
+          - type: 'null'
+      additionalProperties: false
+    HeldRiders:
+      type: object
+      description: 'v0.18.213 (contract.json#promotions.wiring): (5) Admin WARNING ("X riders are already in promotion A.
+        They''ll join this one when A ends or their rides on A are used."): GET /admin/promotions/{promotionId}/held-riders
+        (riders.read) -> 200 HeldRiders { promotionId, heldBy: [{ promotionId, name, riders: integer | "all", riderIds (at
+        most 20) }] }; 404 promotion_not_found. heldBy lists the OLDER not-ended promotions of the country (running or paused,
+        incl. started for later; created before this one, then by promotionId) that share riders with this one — those are
+        the ones that hold the shared riders, so an older promotion is never told that a newer one holds its riders: ''everyone''
+        on either side shares all of the other''s riders ("all" when both are everyone); picked / group by the riders they
+        share now; [] for an ended promotion. Information only. heldBy never has an entry with riders 0: a promotion sharing
+        nobody is left out.'
+      required:
+      - promotionId
+      - heldBy
+      properties:
+        promotionId:
+          $ref: '#/components/schemas/Id'
+        heldBy:
+          type: array
+          items:
+            type: object
+            required:
+            - promotionId
+            - name
+            - riders
+            - riderIds
+            properties:
+              promotionId:
+                $ref: '#/components/schemas/Id'
+              name:
+                type: string
+              riders:
+                oneOf:
+                - type: integer
+                  minimum: 1
+                - type: string
+                  enum:
+                  - all
+                description: Shared riders now; "all" when both promotions are everyone.
+              riderIds:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Id'
+                maxItems: 20
+            additionalProperties: false
+          description: '[] for an ended promotion.'
+      additionalProperties: false
+    RiderGroupDetail:
+      type: object
+      description: 'v0.18.210 (contract.json#riderGroups): v0.18.210 (rider groups; Lane C job 1, Rules plan/LANE-C-JOB1-STEPS-S2.md
+        with the Fable round 3 fixes; owner decisions 2026-12-08 :236-248; Rule 0; X-Api-Version stays `0.5`; additive, optional;
+        server migration 0163 (rider_groups, rider_group_members, rider_group_uses, rider_group_settings); openapi part 2240;
+        follows v0.18.209): Admin > Riders > Promotions > Groups. A group is a name, rules that must all match, an optional
+        max riders with a wait list. A group has NO promotion and NO dates (promotions pick a group later). Admin-only: no
+        rider or driver app reads groups; nothing changes for a rider until a promotion uses a group. Reads: riders.read.
+        Writes (create, edit, archive, recount, preview, settings): riders.promotions. Rider names (preview examples, the
+        member list) only with riders.viewSensitive; without it the member list carries riderId, state and position only.
+        v0.18.213 (contract.json#promotions.wiring): the single-group read: RiderGroup plus heldByPromotions.'
+      required:
+      - groupId
+      - name
+      - country
+      - builtIn
+      - rules
+      - maxRiders
+      - whenFull
+      - members
+      - waiting
+      - lastCountedAt
+      - recount
+      - status
+      - usedBy
+      - version
+      - createdAt
+      - updatedAt
+      - heldByPromotions
+      properties:
+        groupId:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        country:
+          description: 'The group''s country (money rules use its currency); null = a built-in for all countries. A group
+            of a country holds only riders of that country: the country of the zone of the rider''s newest trip, else the
+            phone prefix (+46 SE, +33 FR, +216 TN), the server''s person-country rule (support desk). Built-ins (country null)
+            hold riders of every country. Erased accounts are never in a group.'
+          oneOf:
+          - $ref: '#/components/schemas/CountryCode'
+          - type: 'null'
+        builtIn:
+          type: boolean
+          description: 'One definition, on the server (Fable round 3 fix 1): the built-in segments move from the admin app
+            to the server as read-only groups (builtIn true, builtInKey). The admin reads them from GET /admin/rider-groups
+            and holds no segment rule of its own for groups. Any write to a built-in is 409 conflict reason built_in_group.
+            A built-in has no country (all countries) and no max riders.'
+        builtInKey:
+          type: string
+          enum:
+          - new
+          - loyal
+          - inactive
+          description: Built-ins only.
+        hint:
+          type: string
+          description: 'Built-ins only: the one-line hint.'
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderGroupRule'
+          maxItems: 10
+        maxRiders:
+          description: 'maxRiders set: riders enter in the order they first matched (first_matched_at, then riderId); the
+            first maxRiders are members, the rest wait (state waiting, whenFull wait_list: first in, first served). first_matched_at
+            is kept across recounts while the rider keeps matching, so a full group keeps the same riders. A rider who stops
+            matching leaves at the next recount (member or waiting) and the next waiting rider enters. Left out or null =
+            no limit (everyone who matches is a member, waiting 0).'
+          oneOf:
+          - type: integer
+            minimum: 1
+            maximum: 1000000
+          - type: 'null'
+        whenFull:
+          type: string
+          enum:
+          - wait_list
+          description: 'wait_list: first in, first served (the only value).'
+        members:
+          type: integer
+          minimum: 0
+          description: Members at the last recount.
+        waiting:
+          type: integer
+          minimum: 0
+          description: On the wait list at the last recount.
+        lastCountedAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+          description: The last finished recount; null = never counted.
+        recount:
+          $ref: '#/components/schemas/RiderGroupRecount'
+        status:
+          type: string
+          enum:
+          - active
+          - archived
+          description: 'DELETE archives (Rule 21: nothing is deleted): status archived, its member rows are removed, it leaves
+            the default list (includeArchived=true shows it) and cannot be edited again.'
+        usedBy:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiderGroupUse'
+        version:
+          type: integer
+          minimum: 1
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        updatedAt:
+          $ref: '#/components/schemas/Timestamp'
+        heldByPromotions:
+          type: array
+          items:
+            type: object
+            required:
+            - promotionId
+            - name
+            - riders
+            properties:
+              promotionId:
+                $ref: '#/components/schemas/Id'
+              name:
+                type: string
+              riders:
+                type: integer
+                minimum: 1
+            additionalProperties: false
+          description: 'v0.18.213 (contract.json#promotions.wiring): heldByPromotions (0.18.213, contract.json#promotions.onePerRider):
+            for each OTHER promotion that holds members of this group while a promotion using this group (rider_group_uses
+            active) wants them, its id, name and how many of this group''s members it holds. Nothing is refused: those riders
+            stay on that promotion and join the group''s promotion when it ends or its rides are used. The admin shows one
+            line per entry with the SAME words as the promotion warning (warningText.many, and warningText.one for one rider),
+            with A = {name}: "{riders} riders are already in promotion {name}. They''ll join this one when {name} ends or
+            their rides on {name} are used." / "1 rider is already in promotion {name}. They''ll join this one when {name}
+            ends or their rides on {name} are used." Counts only, never rider ids. GET /admin/rider-groups/{groupId} only
+            (RiderGroupDetail.heldByPromotions: always present there, [] when the group is no promotion''s audience or no
+            member is held); the list GET does not include it.'
       additionalProperties: false

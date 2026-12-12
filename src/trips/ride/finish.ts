@@ -1,3 +1,4 @@
+import { settleTripDiscount } from "../../promotions/wire.js";
 import { moneyText, type CurrencyCode } from "../../rules/money.js";
 import { recordRiderRating } from "../../drivers/publicProfile.js";
 import { blockPair, dontMatchSettings } from "../../blockedPairs/service.js";
@@ -78,6 +79,8 @@ export async function creditTrip(trx: Trx, trip: TripRow, now: Date) {
   const moveraCredit = trip.payment_method === "cash" ? Math.max(0, Number(trip.movera_credit_minor ?? 0)) : 0;
   await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "trip", currency: trip.currency, amount: earnings, gross, commission: commissionOf(fare, trip.fare_lines, earnings, pickupPay, bonus), cash: cashPart(trip, Number(trip.cash_collected_minor ?? 0) + moveraCredit) }, now);
   await writeMoveraCredit(trx, trip, moveraCredit, now);
+  // v0.18.213 (contract.json#promotions.counting): the promotion counts exactly what Movera credited (0 = given back).
+  await settleTripDiscount(trx, trip.trip_id, moveraCredit, now);
   await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "pickup_pay", currency: trip.currency, amount: pickupPay }, now);
   // A Movera bonus on the trip is paid when the trip ends with this driver.
   await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "bonus", currency: trip.currency, amount: bonus }, now);
