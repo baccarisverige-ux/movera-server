@@ -337,7 +337,12 @@ describe("the limits of the rule", () => {
     const ahead = new Date(clock.now.getTime() + 5 * 60_000).toISOString();
     expect((await again("A", { resentAt: ahead })).json()).toMatchObject({ accepted: 1 });
     expect(await nearbyCount()).toBe(0);
-    expect((await again("A", { resentAt: "yesterday" })).json(), "not a timestamp: never refused for that").toMatchObject({ accepted: 1 });
+    // Not a timestamp at all: GeoFix.resentAt is a date-time in the contract's schema (openapi part 2210), so the body
+    // is malformed and refused like any malformed field (400 invalid_body). "Never refused for that" is about a real
+    // timestamp outside the window (the two cases above). Before v0.18.221 the server's contract copy did not know
+    // resentAt yet, so the schema let any string through.
+    const malformed = await again("A", { resentAt: "yesterday" });
+    expect([malformed.statusCode, malformed.json()]).toMatchObject([400, { reason: "invalid_body" }]);
     expect(await nearbyCount()).toBe(0);
     expect((await again("A")).json()).toMatchObject({ accepted: 1 });
     expect(await nearbyCount()).toBe(1);

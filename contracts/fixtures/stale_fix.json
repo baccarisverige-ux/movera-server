@@ -1,0 +1,97 @@
+{
+  "note": "v0.18.218 (contract.json#staleFix.rule): does a stored driver position count for nearby cars and dispatch? Ages are seconds before the server's now. resent = the fix was sent with a usable resentAt. Each consumer replays these against its own rule.",
+  "freshSeconds": 300,
+  "receivedWithinSeconds": 120,
+  "cases": [
+    {
+      "name": "fresh fix, old app",
+      "measuredAgeSeconds": 20,
+      "receivedAgeSeconds": 5,
+      "resent": false,
+      "moving": false,
+      "staleFixMaxMinutes": 20,
+      "counts": true
+    },
+    {
+      "name": "old app, still phone, 6 min: today's rule",
+      "measuredAgeSeconds": 360,
+      "receivedAgeSeconds": 5,
+      "resent": false,
+      "moving": false,
+      "staleFixMaxMinutes": 20,
+      "counts": false
+    },
+    {
+      "name": "re-sent, still, 6 min",
+      "measuredAgeSeconds": 360,
+      "receivedAgeSeconds": 5,
+      "resent": true,
+      "moving": false,
+      "staleFixMaxMinutes": 20,
+      "counts": true
+    },
+    {
+      "name": "re-sent, still, 19 min 59 s",
+      "measuredAgeSeconds": 1199,
+      "receivedAgeSeconds": 5,
+      "resent": true,
+      "moving": false,
+      "staleFixMaxMinutes": 20,
+      "counts": true
+    },
+    {
+      "name": "re-sent, still, 20 min: over",
+      "measuredAgeSeconds": 1200,
+      "receivedAgeSeconds": 5,
+      "resent": true,
+      "moving": false,
+      "staleFixMaxMinutes": 20,
+      "counts": false
+    },
+    {
+      "name": "re-sent, moving, 6 min: 300 s rule",
+      "measuredAgeSeconds": 360,
+      "receivedAgeSeconds": 5,
+      "resent": true,
+      "moving": true,
+      "staleFixMaxMinutes": 20,
+      "counts": false
+    },
+    {
+      "name": "re-sent, moving, 4 min: still fresh",
+      "measuredAgeSeconds": 240,
+      "receivedAgeSeconds": 5,
+      "resent": true,
+      "moving": true,
+      "staleFixMaxMinutes": 20,
+      "counts": true
+    },
+    {
+      "name": "re-sent, still, the phone went silent 121 s ago",
+      "measuredAgeSeconds": 600,
+      "receivedAgeSeconds": 121,
+      "resent": true,
+      "moving": false,
+      "staleFixMaxMinutes": 20,
+      "counts": false
+    },
+    {
+      "name": "setting 5: 6 min is over",
+      "measuredAgeSeconds": 360,
+      "receivedAgeSeconds": 5,
+      "resent": true,
+      "moving": false,
+      "staleFixMaxMinutes": 5,
+      "counts": false
+    },
+    {
+      "name": "setting 60: 59 min counts",
+      "measuredAgeSeconds": 3540,
+      "receivedAgeSeconds": 5,
+      "resent": true,
+      "moving": false,
+      "staleFixMaxMinutes": 60,
+      "counts": true
+    }
+  ]
+}

@@ -1,11 +1,11 @@
-# Movera API v0.18.213 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.221 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.213
+  version: 0.18.221
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.213 in this folder; this file must agree with them.
+    v0.18.221 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.213
+  version: 0.18.221
   source: contract.json
 paths:
   /auth/otp/request:
@@ -1562,7 +1562,21 @@ paths:
         answer 200 with items [] and the same shape. The app draws no car and asks again after refreshSeconds. lat / lng missing,
         not a number, out of range: 400 as today. Cache-Control: private, no-store on every answer of GET /rider/nearby-vehicles.
         Until a zone has its road file, its cars are shown with the plain blur and without heading (the phone''s heading is
-        no longer sent). The app keeps the car''s last rotation, or none.'
+        no longer sent). The app keeps the car''s last rotation, or none. v0.18.218 (contract.json#staleFix): A stored driver
+        position counts for every decision that depends on WHERE the driver is when (a) it was measured in the last freshSeconds
+        (300; unchanged), OR (b) all of: it was sent with resentAt, its moving is not true, the server received it in the
+        last receivedWithinSeconds (120 = liveDrivers.staleAfterSeconds), and it was measured in the last staleFixMaxMinutes
+        of the country. The distance and the pickup time are worked out from that last known point. A position whose moving
+        is true never uses (b): a driver who was driving when the phone stopped giving positions keeps the 300 s rule (the
+        car is no longer where the position says). v0.18.220 (contract.json#silentWhileOnline): A driver is silent when the
+        server received no position from him for silentExcludeSeconds (the server''s clock; the last position''s received
+        time). A phone that keeps sending, also a re-sent position (v0.18.218), is never silent. A silent driver does not
+        count where the place matters: GET /rider/nearby-vehicles, the dispatch candidates and the free-driver count, Quote.pickupEtaSeconds
+        / the upgrade offer / GET /rider/pickup-eta, and the admin offers and pickers (the same places as contract.json#staleFix.where).
+        It is decided when each of them is read, nothing is stored on the driver, and it ends with the next position the server
+        receives (a tunnel: the driver is back at once). He stays online; Driver.onlineStatus does not change. In contract.json#staleFix.rule
+        (b), ''the server received it in the last receivedWithinSeconds'' now reads ''the driver is not silent''; 120 s stays
+        the longest value.'
       tags:
       - Rider · Booking
       x-actor:
@@ -2891,7 +2905,14 @@ paths:
         as standing time for long_stop, unless the fix said the car was moving (onTrip.rideCheck.detection.long_stop). The
         Idempotency-Key header is checked as on every mutation (missing or not 16-128 characters: 400) but is never stored:
         a repeat with the same key runs again; it is never replayed and never 409, also with another body. A resent batch
-        is safe: a fix that is not new writes no location event and the trip trace keeps one row per fix time.'
+        is safe: a fix that is not new writes no location event and the trip trace keeps one row per fix time. v0.18.218 (contract.json#staleFix):
+        POST /driver/location: a fix with resentAt and moving not true is stored while measuredAt is at most max(10, staleFixMaxMinutes)
+        minutes old (without resentAt: 10 minutes, unchanged); older is not stored (it does not count in accepted), so the
+        driver is then set offline by the unchanged no-position rule (configDefaults.noFixMinutesBeforeOffline). resentAt
+        is used only when it is not before measuredAt, not more than resentAheadSeconds after the server''s time and not more
+        than resentMaxAgeSeconds before it; otherwise the fix is handled as if it had no resentAt (never refused for that).
+        A newer measured position replaces the stored one and clears the mark. A driver app that does not send resentAt behaves
+        exactly as before: only (a) applies, and a position measured more than 10 minutes ago is not stored.'
       tags:
       - Driver · Session
       x-actor:
@@ -9774,22 +9795,23 @@ paths:
         a field that no whole-document admin screen owns goes on this list in the same contract version that adds it. ConfigDraftUpdate.removeKeys
         (optional, array of dotted paths): each must be a kept key of that document, else 400 invalid_request, reason unknown_kept_key,
         details ["key:<path>"], nothing saved. A named key that the sent document carries is saved as sent (removeKeys only
-        stops the keep). v0.18.130 (configDocs.keptKeys; driver_app_config: realtime.oneStream, realtime.oneStreamFallback):
-        v0.18.130 (SCS guard re-check follow-up, owner Q-SCS-1 "Keep values, save rest (Rec.)"): the driver document keeps
-        realtime.oneStream (driverOneStream, v0.18.122) when a save leaves out realtime, so the one-live-connection switch
-        never falls back to off by a save from another screen. offers.autoOffline is not listed: every admin save of the driver
-        document starts from the server document and writes offers whole from the Dispatch page that owns it. Publish and
-        Restore are unchanged (Restore names a removed kept key in removeKeys, as for the other documents). v0.18.150 (driverOneStreamFallback):
-        the driver document also keeps realtime.oneStreamFallback (the two backup numbers under the switch) when a save leaves
-        it out, the same way. v0.18.139 (driverPayRequest): CountryRules.driverPayRequest { enabled (default false), dayOfMonth
-        (1-28, default 1), payLink (an https:// link, at most 500 characters, '''' = none), minAmount (Money in the country''s
-        currency, 0 or above, or null) } on the country standard only (Admin > Pricing > Tips & limits; a zone''s own value
-        is ignored). configDefaults.driverPayRequest: off, day 1, no link, no amount, in every country. Saving enabled true
-        needs minAmount in the country''s currency (else 400 invalid_request, reason pay_request_needs_amount); v0.18.141
-        DRAFT (owner 2026-11-20 "So we use stripe ... And for the driver to pay his monthly invoice"): Stripe replaces the
-        payment link, so payLink is no longer needed to switch it on (the reason pay_request_needs_link is no longer sent);
-        payLink stays as hidden legacy (Rule D: hidden, not removed): kept, checked when set, sent to the app (DriverPayMovera.payLink)
-        only while Stripe is not available (DriverPayMovera.stripe false); with neither Stripe nor a usable link, DriverPayMovera.enabled
+        stops the keep). v0.18.130 (configDocs.keptKeys; driver_app_config: realtime.oneStream, realtime.oneStreamFallback,
+        offers.autoOffline.silentExcludeSeconds, offers.autoOffline.silentPushSeconds): v0.18.130 (SCS guard re-check follow-up,
+        owner Q-SCS-1 "Keep values, save rest (Rec.)"): the driver document keeps realtime.oneStream (driverOneStream, v0.18.122)
+        when a save leaves out realtime, so the one-live-connection switch never falls back to off by a save from another
+        screen. offers.autoOffline is not listed: every admin save of the driver document starts from the server document
+        and writes offers whole from the Dispatch page that owns it. Publish and Restore are unchanged (Restore names a removed
+        kept key in removeKeys, as for the other documents). v0.18.150 (driverOneStreamFallback): the driver document also
+        keeps realtime.oneStreamFallback (the two backup numbers under the switch) when a save leaves it out, the same way.
+        v0.18.139 (driverPayRequest): CountryRules.driverPayRequest { enabled (default false), dayOfMonth (1-28, default 1),
+        payLink (an https:// link, at most 500 characters, '''' = none), minAmount (Money in the country''s currency, 0 or
+        above, or null) } on the country standard only (Admin > Pricing > Tips & limits; a zone''s own value is ignored).
+        configDefaults.driverPayRequest: off, day 1, no link, no amount, in every country. Saving enabled true needs minAmount
+        in the country''s currency (else 400 invalid_request, reason pay_request_needs_amount); v0.18.141 DRAFT (owner 2026-11-20
+        "So we use stripe ... And for the driver to pay his monthly invoice"): Stripe replaces the payment link, so payLink
+        is no longer needed to switch it on (the reason pay_request_needs_link is no longer sent); payLink stays as hidden
+        legacy (Rule D: hidden, not removed): kept, checked when set, sent to the app (DriverPayMovera.payLink) only while
+        Stripe is not available (DriverPayMovera.stripe false); with neither Stripe nor a usable link, DriverPayMovera.enabled
         is false (nothing to pay with); a dayOfMonth outside 1-28 or a payLink that is not https or is too long is 400 invalid_request,
         reason pay_request_invalid. A kept key of country_rules (configDocs.keptKeys.country_rules): a whole-document save
         that leaves it out keeps the stored value, and a Restore or Undo last publish keeps today''s live value, so no other
@@ -11684,7 +11706,10 @@ paths:
         ''Could not load, retrying'' (sv ''Kunde inte laddas, försöker igen'', fr ''Chargement impossible, nouvel essai''),
         never 0. Calls for the country the admin left are cancelled when the country changes. v0.17.2 (contract.json#adminListFilters):
         zoneId, zoneIds and country narrow the list inside those zones; an unknown query key → 400 invalid_request (reason
-        unknown_filter).'
+        unknown_filter). v0.18.218 (contract.json#staleFix): GET /admin/live/drivers: LiveDriver.positionAgeSeconds (the server''s
+        time minus location.measuredAt, whole seconds, with every position) and LiveDriver.oldPosition (true when that is
+        more than freshSeconds). The live map shows ''Old position · measured X min ago'' on such a driver. location.resentAt
+        is present when the stored position was a re-send.'
       tags:
       - Admin · Dispatch
       x-actor:
@@ -26971,6 +26996,18 @@ components:
             for hysteresisSeconds. Drives the offer limits while driving.'
         measuredAt:
           $ref: '#/components/schemas/Timestamp'
+        resentAt:
+          type: string
+          format: date-time
+          pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$
+          examples:
+          - '2026-12-11T10:15:00Z'
+          description: 'v0.18.218 (contract.json#staleFix): GeoFix.resentAt (optional timestamp, driver location only): the
+            phone''s clock when it sent a position again because the phone gave no newer one. measuredAt stays the real GPS
+            time of that position and never changes; lat, lng, accuracy, heading, speedMps and moving are sent as they were
+            measured. A newly measured position is sent without resentAt. When the phone gives no newer position at the regular
+            send, send the last one unchanged with resentAt = now (the phone''s clock, UTC). Never change measuredAt. Stop
+            adding resentAt as soon as a newly measured position is sent. Nothing is shown to the driver; no new text.'
     TripStatus:
       type: string
       enum:
@@ -28333,7 +28370,13 @@ components:
           type: integer
           minimum: 1
         expiresAt:
-          $ref: '#/components/schemas/Timestamp'
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 'v0.18.219 (contract.json#oldPositionOffers): (A) An automatic Exclusive offer to a driver with an
+            old position expires after DispatchDocument.exclusive.oldPositionSeconds, or after exclusive.seconds when that
+            is shorter; never after the search ends. Offer.expiresAt carries it, so the driver app needs no change, and the
+            search goes on to the next driver at that moment. Radar offers, the airport queue''s offers and offers an admin
+            sends (assign, radar group, radar zone) keep their own seconds.'
         fare:
           allOf:
           - $ref: '#/components/schemas/Money'
@@ -32851,6 +32894,22 @@ components:
           additionalProperties: false
         mapCars:
           $ref: '#/components/schemas/MapCarsSettings'
+        staleFixMaxMinutes:
+          type: integer
+          minimum: 5
+          maximum: 60
+          description: 'v0.18.218 (contract.json#staleFix): CountryRules.staleFixMaxMinutes (optional whole number, 5 to 60,
+            default 20; country standard, standard-<CC>): how long a re-sent position of a car that stands still counts. Missing
+            or out of range reads as 20. The country is the driver''s own (Driver.country); a driver without one uses the
+            default 20. A value outside 5 to 60 is refused at save: 400 invalid_request, reason invalid_document. A lower
+            value takes effect with each driver''s next send (at most about receivedWithinSeconds later). A stored driver
+            position counts for every decision that depends on WHERE the driver is when (a) it was measured in the last freshSeconds
+            (300; unchanged), OR (b) all of: it was sent with resentAt, its moving is not true, the server received it in
+            the last receivedWithinSeconds (120 = liveDrivers.staleAfterSeconds), and it was measured in the last staleFixMaxMinutes
+            of the country. The distance and the pickup time are worked out from that last known point. A position whose moving
+            is true never uses (b): a driver who was driving when the phone stopped giving positions keeps the 300 s rule
+            (the car is no longer where the position says).'
+          default: 20
         moveraCredit:
           type: object
           description: 'v0.18.209 (contract.json#moveraCredit): settings key money.moveraCredit.enabled. CountryRules.moveraCredit.enabled
@@ -35008,6 +35067,45 @@ components:
                     after minutes without position'': ''Stay online after an app restart (seconds)'', integer 0-600, default
                     120, 0 = always offline after a restart; saved with the Dispatch save / publish (a reason is required,
                     the audit line keeps it).'
+                silentExcludeSeconds:
+                  type: integer
+                  minimum: 20
+                  maximum: 120
+                  description: 'v0.18.220 (contract.json#silentWhileOnline): A driver is silent when the server received no
+                    position from him for silentExcludeSeconds (the server''s clock; the last position''s received time).
+                    A phone that keeps sending, also a re-sent position (v0.18.218), is never silent. A silent driver does
+                    not count where the place matters: GET /rider/nearby-vehicles, the dispatch candidates and the free-driver
+                    count, Quote.pickupEtaSeconds / the upgrade offer / GET /rider/pickup-eta, and the admin offers and pickers
+                    (the same places as contract.json#staleFix.where). It is decided when each of them is read, nothing is
+                    stored on the driver, and it ends with the next position the server receives (a tunnel: the driver is
+                    back at once). He stays online; Driver.onlineStatus does not change. In contract.json#staleFix.rule (b),
+                    ''the server received it in the last receivedWithinSeconds'' now reads ''the driver is not silent''; 120
+                    s stays the longest value. DriverAppConfig.offers.autoOffline.silentExcludeSeconds (optional whole number,
+                    20 to 120, default 35) and DriverAppConfig.offers.autoOffline.silentPushSeconds (optional whole number,
+                    40 to 300, default 75), per zone beside noFixMinutes. Missing or out of range reads as the default. silentPushSeconds
+                    must be greater than silentExcludeSeconds. A value outside its range, or a push time not after the exclude
+                    time, is refused at save: 400 invalid_request, reason invalid_document. The zone is the one the no-position
+                    rule uses (the last position''s zone, else the driver''s first home zone). autoOffline.on false does not
+                    switch these off (they set nobody offline). Both are kept keys of driver_app_config (contract.json#configDocs.keptKeys).'
+                  default: 35
+                silentPushSeconds:
+                  type: integer
+                  minimum: 40
+                  maximum: 300
+                  description: 'v0.18.220 (contract.json#silentWhileOnline): One push to a silent driver who is still online
+                    (not on a trip): sent by a server job when no position was received for silentPushSeconds, once per silence
+                    (a new position ends the silence; a later silence may push again). Push only, never a bell notice (not
+                    in GET /notifications); not sent once the no-position rule has set him offline (he then gets the set_offline
+                    notice as before) and not after the moment that rule would. Title and body in the driver''s language by
+                    the one notice-language rule. DriverAppConfig.offers.autoOffline.silentExcludeSeconds (optional whole
+                    number, 20 to 120, default 35) and DriverAppConfig.offers.autoOffline.silentPushSeconds (optional whole
+                    number, 40 to 300, default 75), per zone beside noFixMinutes. Missing or out of range reads as the default.
+                    silentPushSeconds must be greater than silentExcludeSeconds. A value outside its range, or a push time
+                    not after the exclude time, is refused at save: 400 invalid_request, reason invalid_document. The zone
+                    is the one the no-position rule uses (the last position''s zone, else the driver''s first home zone).
+                    autoOffline.on false does not switch these off (they set nobody offline). Both are kept keys of driver_app_config
+                    (contract.json#configDocs.keptKeys).'
+                  default: 75
         pickupPay:
           $ref: '#/components/schemas/DriverPickupPay'
         driverBonus:
@@ -35676,6 +35774,21 @@ components:
           maximum: 600
           description: 'v0.18.27 (owner Q1 2026-11-04, exclusive only): with Radar off, the wait before drivers who all said
             no are asked again. Missing = this mode''s seconds.'
+        oldPositionSeconds:
+          type: integer
+          minimum: 5
+          maximum: 30
+          description: 'v0.18.219 (contract.json#oldPositionOffers): exclusive only. DispatchDocument.exclusive.oldPositionSeconds
+            (optional whole number, 5 to 30, default 8; per zone, exclusive only): missing or out of range reads as 8. A value
+            outside 5 to 30 is refused at save: 400 invalid_request, reason invalid_document. Not a kept key: the admin''s
+            Dispatch page owns it. A driver has an old position when his stored position counts only by the re-send rule of
+            contract.json#staleFix.rule (b): it was measured more than staleFix.freshSeconds (300) ago. A driver on a trip
+            (asked from his drop-off) is never one. (A) An automatic Exclusive offer to a driver with an old position expires
+            after DispatchDocument.exclusive.oldPositionSeconds, or after exclusive.seconds when that is shorter; never after
+            the search ends. Offer.expiresAt carries it, so the driver app needs no change, and the search goes on to the
+            next driver at that moment. Radar offers, the airport queue''s offers and offers an admin sends (assign, radar
+            group, radar zone) keep their own seconds.'
+          default: 8
     DispatchTimeRule:
       type: object
       description: Zone-local [from, to); wraps midnight when from > to.
@@ -35801,7 +35914,14 @@ components:
       type: object
       description: 'Server-only (contract.json#configDocs): the zone''s automatic dispatch rules (admin Dispatch, a subset
         of the movera.dispatch.rules export, admin field names). Never served to the apps; DriverAppConfig.offers timers must
-        equal radar/exclusive seconds and on. Algorithm: contract.json#dispatch, CONTRACT.md §3.6. Sample: fixtures/config/dispatch_document.json.'
+        equal radar/exclusive seconds and on. Algorithm: contract.json#dispatch, CONTRACT.md §3.6. Sample: fixtures/config/dispatch_document.json.
+        v0.18.219 (contract.json#oldPositionOffers): (B) After the drivers are ranked (rankDrivers: score, then km, then id),
+        every driver with an old position is moved down until he stands after each driver with a fresh position who may take
+        the trip and whose pickup distance is at most his own plus similarKm; the order of the others does not change, and
+        old-position drivers keep their order among themselves. With no such fresh driver he keeps his place. It is the order
+        of Exclusive offers and of who is shown a Radar round; it never removes a driver. A driver has an old position when
+        his stored position counts only by the re-send rule of contract.json#staleFix.rule (b): it was measured more than
+        staleFix.freshSeconds (300) ago. A driver on a trip (asked from his drop-off) is never one.'
       required:
       - version
       - publishedAt
@@ -37441,7 +37561,11 @@ components:
           $ref: '#/components/schemas/Timestamp'
         stale:
           type: boolean
-          description: No fix for more than staleAfterSeconds (120 s).
+          description: 'No fix for more than staleAfterSeconds (120 s). v0.18.220 (contract.json#silentWhileOnline): GET /admin/live/drivers:
+            LiveDriver.stale is true exactly when the driver is silent (or has no position), by the same silentExcludeSeconds
+            of his zone, so the admin live map never shows a driver as live who is left out of offers (owner, after the first
+            draft). It was: no position received for liveDrivers.staleAfterSeconds (120). LiveDriverList.staleAfterSeconds
+            stays in the answer as the longest value (120); the flag, not that number, is what the map reads.'
         activeTripId:
           $ref: '#/components/schemas/Id'
         tripStatus:
@@ -37462,6 +37586,18 @@ components:
           description: 'v0.18.65 §86: on a trip with next-trip offers stopped. No setting (the on-trip offer rules stay CountryRules.onTripOffers
             and DispatchDocument.bookedNext). The admin driver view and the live drivers list carry nextTripsOff; Admin ›
             Live shows an on-trip driver with it as ''Next trips off'' (sv ''Nästa resor av'', fr ''Courses suivantes désactivées'').'
+        positionAgeSeconds:
+          type: integer
+          minimum: 0
+          description: 'v0.18.218 (contract.json#staleFix): The server''s time minus location.measuredAt, whole seconds; present
+            with location.'
+        oldPosition:
+          type: boolean
+          description: 'v0.18.218 (contract.json#staleFix): true when positionAgeSeconds is more than 300: the map shows ''Old
+            position · measured X min ago''. GET /admin/live/drivers: LiveDriver.positionAgeSeconds (the server''s time minus
+            location.measuredAt, whole seconds, with every position) and LiveDriver.oldPosition (true when that is more than
+            freshSeconds). The live map shows ''Old position · measured X min ago'' on such a driver. location.resentAt is
+            present when the stored position was a re-send.'
     ZoneRidersOnline:
       type: object
       description: 'v0.18.4 (G3-R4): G3-R4 (owner ''Real numbers only''): riders online per zone = distinct riders who in
@@ -37935,11 +38071,13 @@ components:
             (contract.json#promotions.wiring). v0.18.210 reasons (contract.json#riderGroups.errors): filter_not_allowed, invalid_group_rule,
             group_too_broad (400), group_not_found (404), built_in_group, group_in_use, group_archived (409), preview_rate_limited
             (429). v0.18.209 reason: taximeter_needs_credit (400 invalid_request, CountryRules.moveraCredit.taximeterLine.enabled
-            true while moveraCredit.enabled is not true, contract.json#moveraCredit.taximeter.setting). v0.18.109 reason:
-            fleet_other_country (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
-            v0.18.174 (contract.json#priceChangeAsk): price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule
-            with agreedQuoteId): 409 conflict: the fresh price is higher than the agreed one and the rider has not accepted
-            it; ask with the fresh quote''s price, then send again with priceAccepted true.'
+            true while moveraCredit.enabled is not true, contract.json#moveraCredit.taximeter.setting). v0.18.218: CountryRules.staleFixMaxMinutes
+            outside 5 to 60 or not a whole number is invalid_document (400 invalid_request, contract.json#staleFix.setting);
+            no new reason. v0.18.109 reason: fleet_other_country (409 conflict, the driver''s country is not the fleet''s;
+            contract.json#driverOnboarding.fleetInvitations.oneCountry). v0.18.174 (contract.json#priceChangeAsk): price_changed_ask
+            (409 conflict, POST /trips and POST /trips/{tripId}/reschedule with agreedQuoteId): 409 conflict: the fresh price
+            is higher than the agreed one and the rider has not accepted it; ask with the fresh quote''s price, then send
+            again with priceAccepted true.'
         details:
           type: array
           items:
@@ -39971,6 +40109,8 @@ components:
             - exclusive.reaskAfterSeconds
             - mapCars
             - maxRiderDebt
+            - offers.autoOffline.silentExcludeSeconds
+            - offers.autoOffline.silentPushSeconds
             - payoutMode
             - payoutSchedule
             - radar.reaskAfterSeconds
@@ -39978,7 +40118,7 @@ components:
             - realtime.oneStreamFallback
             - riderFeeStripe
             - smsSignInOtherCountries
-          maxItems: 16
+          maxItems: 18
           description: 'v0.18.123 (configDocs.keptKeys.removeKeys): ConfigDraftUpdate.removeKeys (optional, array of dotted
             paths): each must be a kept key of that document, else 400 invalid_request, reason unknown_kept_key, details ["key:<path>"],
             nothing saved. A named key that the sent document carries is saved as sent (removeKeys only stops the keep).'
@@ -51267,7 +51407,22 @@ components:
           description: 'v0.18.201 (contract.json#sentryTest): GET /telemetry/sentry-switch answers { on, netErrors?, testId?
             }. netErrors is true only while on AND the app''s "Send network errors" setting is on; testId is there only while
             on and the app''s newest test request has not expired. Old apps read only on (additive). Only while Sentry is
-            started for that app AND the switch answered netErrors true; the answer off or netErrors false stops it at once.'
+            started for that app AND the switch answered netErrors true; the answer off or netErrors false stops it at once.
+            v0.18.221 (contract.json#sentryTest.netErrors.held): Applies to the DRIVER app now (lib/core/logging/sentry_extras.dart,
+            sentry_allow.dart). The rider app MAY adopt the same rule later with the same texts; no rider change is required
+            by this version. The admin panel is a web app and is not affected. A handled network failure with NO answer (kind
+            connection or timeout, netErrors.kindRule) that happens while the app is not on screen (Flutter lifecycle not
+            resumed; no binding or no state yet counts as on screen) is NOT sent as an event: it is counted ("held"), and
+            the app keeps the method and route template of the last held call. Failures WITH an answer (kind server, HTTP
+            5xx) and the other kinds (tls, other), and every failure while the app is on screen, are sent exactly as before
+            (event, rateLimit). When the app is next on screen (resume), or right before the next network-error event the
+            app sends while on screen, it sends ONE Sentry message event for all held failures: message = the bucket''s fixed
+            text (messages), level warning, with ONE breadcrumb category http { method, url as the route template of the last
+            held call } and no status_code (there was no answer). Then the count starts again from 0. Nothing else is added
+            to the event (no count, no age, no ids). The summary counts inside netErrors.rateLimit with its own kind "held":
+            at most 1 summary per 5 minutes, and it is one of the at most 10 network-error events per hour. Over the limit
+            the summary is NOT dropped: the count keeps growing and is sent at the next chance (next resume or next network-error
+            event in front) when the limit allows. This is the one exception to "everything over the limit is dropped".'
         testId:
           type: string
           pattern: ^[0-9a-f]{16}$

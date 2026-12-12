@@ -1,0 +1,66 @@
+{
+  "note": "v0.18.221 (contract.json#sentryTest.netErrors.held): the driver app's handled network failures in time order. Each step is { t (seconds since the app run started), state (front | background), kind (timeout | connection | tls | server | other) } or { t, resume: true }. expect = the Sentry message events sent, in order. Limits: netErrors.rateLimit (1 per kind per 300 s, 10 per hour) with the summary's own kind held. scripts/verify_v0_18_221.py replays them with a reference.",
+  "buckets": [
+    { "count": 1, "message": "Network errors held in background: 1-9" },
+    { "count": 9, "message": "Network errors held in background: 1-9" },
+    { "count": 10, "message": "Network errors held in background: 10-99" },
+    { "count": 99, "message": "Network errors held in background: 10-99" },
+    { "count": 100, "message": "Network errors held in background: 100+" },
+    { "count": 6300, "message": "Network errors held in background: 100+" }
+  ],
+  "cases": [
+    {
+      "name": "locked_phone_storm_then_resume",
+      "steps": [
+        { "t": 0, "state": "background", "kind": "connection", "route": "/api/v1/driver/location" },
+        { "t": 10, "state": "background", "kind": "timeout", "route": "/api/v1/driver/location" },
+        { "t": 20, "state": "background", "kind": "connection", "route": "/api/v1/driver/stream" },
+        { "t": 600, "resume": true }
+      ],
+      "expect": [ { "message": "Network errors held in background: 1-9", "breadcrumbRoute": "/api/v1/driver/stream" } ]
+    },
+    {
+      "name": "server_error_in_background_still_sent",
+      "steps": [
+        { "t": 0, "state": "background", "kind": "server", "route": "/api/v1/driver/home-badges" },
+        { "t": 5, "state": "background", "kind": "connection", "route": "/api/v1/driver/location" }
+      ],
+      "expect": [ { "message": "Network error: server" } ]
+    },
+    {
+      "name": "held_flushed_before_next_front_error",
+      "steps": [
+        { "t": 0, "state": "background", "kind": "timeout", "route": "/api/v1/driver/location" },
+        { "t": 30, "state": "front", "kind": "connection", "route": "/api/v1/driver/offers/stream" }
+      ],
+      "expect": [ { "message": "Network errors held in background: 1-9", "breadcrumbRoute": "/api/v1/driver/location" }, { "message": "Network error: connection" } ]
+    },
+    {
+      "name": "summary_over_limit_keeps_counting",
+      "steps": [
+        { "t": 0, "state": "background", "kind": "connection", "route": "/api/v1/driver/location" },
+        { "t": 10, "resume": true },
+        { "t": 20, "state": "background", "kind": "timeout", "route": "/api/v1/driver/location" },
+        { "t": 30, "resume": true },
+        { "t": 40, "state": "background", "kind": "timeout", "route": "/api/v1/driver/location" },
+        { "t": 400, "resume": true }
+      ],
+      "expect": [ { "message": "Network errors held in background: 1-9", "breadcrumbRoute": "/api/v1/driver/location" }, { "message": "Network errors held in background: 1-9", "breadcrumbRoute": "/api/v1/driver/location", "count": 2 } ]
+    },
+    {
+      "name": "front_errors_unchanged",
+      "steps": [
+        { "t": 0, "state": "front", "kind": "timeout", "route": "/api/v1/driver/location" },
+        { "t": 10, "state": "front", "kind": "timeout", "route": "/api/v1/driver/location" },
+        { "t": 400, "state": "front", "kind": "timeout", "route": "/api/v1/driver/location" }
+      ],
+      "expect": [ { "message": "Network error: timeout" }, { "message": "Network error: timeout" } ]
+    },
+    {
+      "name": "hundred_plus_bucket",
+      "steps": "120 x { state: background, kind: connection } every 30 s, then resume",
+      "generate": { "count": 120, "every": 30, "state": "background", "kind": "connection", "route": "/api/v1/driver/location", "resumeAt": 3700 },
+      "expect": [ { "message": "Network errors held in background: 100+", "breadcrumbRoute": "/api/v1/driver/location" } ]
+    }
+  ]
+}
