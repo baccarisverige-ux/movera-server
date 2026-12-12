@@ -60,7 +60,7 @@ async function expectWeeklyOnce() {
 /**
  * Runs the worker on a simulated clock in 60 s steps up to `until`. With `kinds`, only those timers run, and the clock
  * jumps straight to the first 60 s step at or after the next one of them is due (the same grid, so each handler sees the
- * same clock values as with plain steps). Fable ticket 2026-12-12: the undo test simulates 18.5 h; with every
+ * same clock values as with plain steps). 2026-12-12 CI timeout: the undo test simulates 18.5 h; with every
  * maintenance kind running each minute (silent_push every 15 s, no_fix_offline every 30 s, sweep_promotions every 5 min,
  * all added after this test) that was ~1 100 full worker rounds, 5 s here and > 20 s on a busy CI runner.
  */
@@ -225,5 +225,16 @@ describe("J1 the forward undo (docs/undo/0.14a_payout_timers.sql) after a code r
     expect((await allPayouts()).length).toBe(3);
     await expectWeeklyOnce();
     expect(await database.db.selectFrom("earnings_entries").select("entry_id").where("payout_id", "is", null).execute()).toEqual([]);
+
+    // Every other kind of the older release still runs after the undo and pays nobody, nor touches the payouts: one
+    // round of ALL its kinds at the final clock (each due one runs) leaves the payouts exactly as they are.
+    const before = await database.db.selectFrom("payouts").selectAll().orderBy("payout_id").execute();
+    const allKinds = await new TimerWorker(database.db, { handlers: OLD_HANDLERS, logger, clock: () => clock.now, pollMs: 20 }).runDue(10_000);
+    expect(allKinds).toBeGreaterThan(0);
+    expect(await database.db.selectFrom("payouts").selectAll().orderBy("payout_id").execute()).toEqual(before);
+    expect(await payoutsOf(paidByNew)).toEqual([["SEK", 7_000, PERIOD_START]]);
+    expect(await payoutsOf(waiting)).toEqual([["EUR", 2_500, PERIOD_START]]);
+    expect(await payoutsOf(tn)).toEqual([["TND", 6_777, PERIOD_START]]);
+    await expectWeeklyOnce();
   });
 });
