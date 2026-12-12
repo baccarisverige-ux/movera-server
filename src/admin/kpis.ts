@@ -31,6 +31,8 @@ export type Figures = {
   refunds: number;
   fees: number;
   moveraEarnings: number;
+  /** v0.18.209 (contract.json#moveraCredit.kpi): Σ movera_credit entries of the day's trips (reversals included). */
+  promotionCost: number;
 };
 
 type Zone = { zone_id: string; time_zone: string; currency: string };
@@ -87,14 +89,15 @@ export async function countDay(ex: Executor, zone: Zone, day: string): Promise<F
            -- One read of the day's earnings entries. v0.18.82 S5 J5 (moneyBase.kpiMoney): the driver's money of the day's trips
            -- comes from them; adjustment = Movera's pay changes (driver-pay, an admin's pay delta; a refund taken from the
            -- driver is negative).
-           e.fee_share, e.earnings, e.pickup, e.bonus, e.adjustments, e.tips,
+           e.fee_share, e.earnings, e.pickup, e.bonus, e.adjustments, e.tips, e.credit,
            (SELECT coalesce(sum(amount_minor), 0) FROM refunds WHERE status = 'done' AND trip_id IN (SELECT trip_id FROM day_trips)) AS refunds
       FROM (SELECT coalesce(sum(amount_minor) FILTER (WHERE kind = 'fee_share'), 0) AS fee_share,
                    coalesce(sum(amount_minor) FILTER (WHERE kind = 'trip'), 0) AS earnings,
                    coalesce(sum(amount_minor) FILTER (WHERE kind = 'pickup_pay'), 0) AS pickup,
                    coalesce(sum(amount_minor) FILTER (WHERE kind = 'bonus'), 0) AS bonus,
                    coalesce(sum(amount_minor) FILTER (WHERE kind = 'adjustment'), 0) AS adjustments,
-                   coalesce(sum(amount_minor) FILTER (WHERE kind = 'tip'), 0) AS tips
+                   coalesce(sum(amount_minor) FILTER (WHERE kind = 'tip'), 0) AS tips,
+                   coalesce(sum(amount_minor) FILTER (WHERE kind = 'movera_credit'), 0) AS credit
               FROM earnings_entries WHERE trip_id IN (SELECT trip_id FROM day_trips)) e`.execute(ex);
   // v0.18.87 BQ-M19 (contract.json#moneyBase.bonusOutsideCommission): the bonus entries outside the trip's commission
   // (the lost-driver payment, a bonus after the paid end) are Movera's pay changes, taken off once. Inside is what the
@@ -156,7 +159,9 @@ export async function countDay(ex: Executor, zone: Zone, day: string): Promise<F
     // v0.18.82 S5 J5 (contract.json#kpis.money.moveraEarnings, M3): Movera's pay changes are taken off too.
     // v0.18.87 BQ-M19 (moneyBase.bonusOutsideCommission): and the bonus entries outside commission, once.
     // v0.18.110 BQ-V44 (MF8): and the bonus campaign awards of the day, once.
-    moveraEarnings: Number(t["commission"]) + fees - Number(m["fee_share"]) - Number(m["adjustments"]) - bonusOutside - campaignBonus - Number(m["refunds"]),
+    // v0.18.209 (contract.json#moveraCredit.kpi): and Movera's credits for its discounts (promotionCost), once.
+    moveraEarnings: Number(t["commission"]) + fees - Number(m["fee_share"]) - Number(m["adjustments"]) - bonusOutside - campaignBonus - Number(m["refunds"]) - Number(m["credit"]),
+    promotionCost: Number(m["credit"]),
   };
 }
 
@@ -193,6 +198,7 @@ export async function summarizeDay(trx: Trx, zone: Zone, day: string, now: Date)
     refunds_minor: f.refunds,
     fees_minor: f.fees,
     movera_earnings_minor: f.moveraEarnings,
+    promotion_cost_minor: f.promotionCost,
     computed_at: now,
   };
   await trx
@@ -275,7 +281,9 @@ export async function kpis(ex: Executor, who: Principal, input: { zoneId?: strin
       const row = byDay.get(day);
       // A past day the summary has not reached yet is left out (never shown as zeros).
       if (!row) continue;
-      days.push({ date: day, zoneId: zone.zone_id, source: "summary" as const, currency: zone.currency, ...(Object.fromEntries(FIELD_COLUMNS.map(([field, column]) => [field, Number(row[column])])) as Figures) });
+      days.push({ date: day, zoneId: zone.zone_id, source: "summary" as const, currency: zone.currency, ...(Object.fromEntries(FIELD_COLUMNS.map(([field, column]) => [field, Number(row[column])])) as Omit<Figures, "promotionCost">),
+        // v0.18.209: KpiDay.promotionCost is absent on a day summed before migration 0162 (never shown as 0).
+        ...(row["promotion_cost_minor"] !== null && row["promotion_cost_minor"] !== undefined ? { promotionCost: Number(row["promotion_cost_minor"]) } : {}) });
     }
   }
   return { days, generatedAt: now.toISOString() };

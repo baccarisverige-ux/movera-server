@@ -132,6 +132,8 @@ export interface KpiDaysTable {
   refunds_minor: ColumnType<string, number | string, number | string>;
   fees_minor: ColumnType<string, number | string, number | string>;
   movera_earnings_minor: ColumnType<string, number | string, number | string>;
+  /** v0.18.209 (contract.json#moveraCredit.kpi; migration 0162): KpiDay.promotionCost; NULL on days summed before. */
+  promotion_cost_minor: ColumnType<string | null, number | string | null | undefined, number | string | null>;
   computed_at: Timestamp;
 }
 

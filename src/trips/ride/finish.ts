@@ -1,3 +1,4 @@
+import { settleTripDiscount } from "../../promotions/wire.js";
 import { moneyText, type CurrencyCode } from "../../rules/money.js";
 import { recordRiderRating } from "../../drivers/publicProfile.js";
 import { blockPair, dontMatchSettings } from "../../blockedPairs/service.js";
@@ -20,6 +21,8 @@ import { drivenFare, driven, drivenColumns, earlyEndOf, endedBeforeDropoff, scal
 import { releaseDriver, credit, walletPart, spendWallet, priceWithDebt, settleDebt, cashPart } from "./money.js";
 import { walletBalance } from "../../riders/wallet.js";
 import { countTrip } from "../../bonuses/counting.js";
+import { creditAtEnd, creditEndSet, lowerMoveraLines, writeMoveraCredit } from "../../finance/moveraCredit.js";
+import { previewTaximeter, receiptNumberSet } from "../../finance/taximeter.js";
 
 /* ---------------------------------------------------------------- the rider ends early */
 
@@ -36,6 +39,9 @@ export async function endEarly(trx: Trx, riderId: string, tripId: string, body: 
   // S5 J8 (contract v0.18.84 debtModel.readAtPayment): an early end is paid, so the rider's debt is read and paid with it.
   const { money, debt } = await priceWithDebt(trx, trip, await drivenColumns(trx, trip, await drivenFare(trx, trip, now), now), true, now);
   const wallet = await spendWallet(trx, trip, money.fare_minor, now);
+  // v0.18.209 (contract.json#moveraCredit.cashDue): Movera pays its discount; the rider pays the rest in the car.
+  // Owner D4 (moveraCredit.order): the wallet first (above), then the credit = min(stored, fare − wallet part).
+  const { moveraCredit, set: creditSet } = await creditEndSet(trx, trip, money.fare_minor, wallet, money.fare_lines, now, money.commission_minor);
   const reasonCode = body.reasonCode ?? "something_else";
   const cancellation = { actor: "rider", reasonCode, at: now.toISOString(), fee: null, ...(body.note ? { note: body.note } : {}) };
   const info: EndInfo = { endedEarly: true, endedBy: "rider", reasonCode };
@@ -44,7 +50,7 @@ export async function endEarly(trx: Trx, riderId: string, tripId: string, body: 
     actor: "rider",
     now,
     // v0.18.10 (owner G8 Q1): the driver gets the normal finish (TripProjection.finish) and rates the rider.
-    set: { ...money, ...keptChange(trip, money), cancellation: JSON.stringify(cancellation), end_info: JSON.stringify(info), ended_by_command: "end_early", ended_at: now, payment_status: "captured", cash_collected_minor: cashPart(trip, money.fare_minor - wallet), wallet_applied_minor: wallet, rating_status: "pending", driver_rating_status: "pending" },
+    set: { ...money, ...keptChange(trip, money), cancellation: JSON.stringify(cancellation), end_info: JSON.stringify(info), ended_by_command: "end_early", ended_at: now, payment_status: "captured", cash_collected_minor: cashPart(trip, money.fare_minor - wallet - moveraCredit), wallet_applied_minor: wallet, ...creditSet, ...(await receiptNumberSet(trx, trip, now)), rating_status: "pending", driver_rating_status: "pending" },
   });
   await creditTrip(trx, ended, now);
   // S5 J6 (contract.json#moneyBase.adminFare): the admin's change to the driver's pay is paid with the trip.
@@ -67,7 +73,14 @@ export async function creditTrip(trx: Trx, trip: TripRow, now: Date) {
   // paid end (complete, the rider's early end, the driver's end on board). Entries written before keep their value.
   // BQ-M25: the entry's cash is the cash taken in the car — 0 on a card / in-app trip, whatever the row holds.
   const gross = fare - debtOf(trip.fare_lines);
-  await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "trip", currency: trip.currency, amount: earnings, gross, commission: commissionOf(fare, trip.fare_lines, earnings, pickupPay, bonus), cash: cashPart(trip, Number(trip.cash_collected_minor ?? 0)) }, now);
+  // v0.18.209 (contract.json#moveraCredit.rule): the driver earns as if the rider paid in full, so the trip entry holds
+  // the cash of the full price (the cash taken + Movera's credit) and the credit is its own entry (+credit): the payout,
+  // what he owes and the DAC7 report each count the credit once. 0 on a trip without one: today's entry exactly.
+  const moveraCredit = trip.payment_method === "cash" ? Math.max(0, Number(trip.movera_credit_minor ?? 0)) : 0;
+  await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "trip", currency: trip.currency, amount: earnings, gross, commission: commissionOf(fare, trip.fare_lines, earnings, pickupPay, bonus), cash: cashPart(trip, Number(trip.cash_collected_minor ?? 0) + moveraCredit) }, now);
+  await writeMoveraCredit(trx, trip, moveraCredit, now);
+  // v0.18.213 (contract.json#promotions.counting): the promotion counts exactly what Movera credited (0 = given back).
+  await settleTripDiscount(trx, trip.trip_id, moveraCredit, now);
   await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "pickup_pay", currency: trip.currency, amount: pickupPay }, now);
   // A Movera bonus on the trip is paid when the trip ends with this driver.
   await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "bonus", currency: trip.currency, amount: bonus }, now);
@@ -132,13 +145,19 @@ export function cashDueSplit(cashDueMinor: number, lines: ReadonlyArray<{ code: 
   return feeMinor > 0 ? { rideMinor: cashDueMinor - feeMinor, feeMinor } : null;
 }
 
+const withTaximeter = (t: ReturnType<typeof previewTaximeter>) => (t ? { taximeter: t } : {});
+
 /** The CompletePreview body of a frozen price. */
-function previewBody(trip: TripRow, row: { previewId: string; expiresAt: Date; early: boolean; fare: number; wallet: number; money: FrozenMoney; near: { arrivedLimitMeters: number; distanceToDropoffMeters?: number } | null }) {
+function previewBody(trip: TripRow, row: { previewId: string; expiresAt: Date; early: boolean; fare: number; wallet: number; moveraCredit?: number; money: FrozenMoney; near: { arrivedLimitMeters: number; distanceToDropoffMeters?: number } | null }) {
   const lines = row.money.fare_lines !== undefined ? (JSON.parse(row.money.fare_lines) as FareLine[]) : ((trip.fare_lines as FareLine[]) ?? []);
   const sum = (amountMinor: number): Money => ({ amountMinor, currency: trip.currency });
   const earnings = row.money.driver_earnings_minor ?? Number(trip.driver_earnings_minor ?? 0);
   const info = row.money.end_info !== undefined ? (JSON.parse(row.money.end_info) as EndInfo) : null;
-  const cashDue = cashPart(trip, row.fare - row.wallet);
+  // v0.18.209 (contract.json#moveraCredit.cashDue): cashDue = total − moveraCredit − wallet part (pay in the car only).
+  const moveraCredit = row.moveraCredit ?? 0;
+  // Owner D4 / D6: the preview's discount line is the credit too (the wallet first, then the credit; never above it).
+  const shownLines = (moveraCredit > 0 || Number(trip.movera_credit_minor ?? 0) > 0 ? (lowerMoveraLines(lines, moveraCredit) as FareLine[] | null) : null) ?? lines;
+  const cashDue = cashPart(trip, row.fare - row.wallet - moveraCredit);
   const split = cashDueSplit(cashDue, lines);
   // v0.18.10 (owner G8 Q3): the same one number the finished screen shows (incl. pickup pay, bonus, Movera's changes).
   const asEnded = { ...trip, driver_earnings_minor: String(earnings) };
@@ -151,6 +170,10 @@ function previewBody(trip: TripRow, row: { previewId: string; expiresAt: Date; e
     cashDue: sum(cashDue),
     // v0.18.140 M3 (contract.json#completePreview.cashDueSplit): the ride and the earlier fee in cashDue, only with a fee.
     ...(split ? { cashDueRide: sum(split.rideMinor), cashDueOutstandingFee: sum(split.feeMinor) } : {}),
+    ...(moveraCredit > 0 ? { moveraCredit: sum(moveraCredit) } : {}),
+    // v0.18.209 (contract.json#moveraCredit.taximeter.completePreview): the full fare as the taximeter's fixed price and the
+    // split, final (driver only; absent with the taximeter line off at accept: today's preview byte for byte).
+    ...withTaximeter(previewTaximeter(trip, row.fare, moveraCredit, cashDue, lines)),
     driverEarnings: sum(earnings),
     driverTotal: sum(driverTotalOf(asEnded)),
     earningsBreakdown: earningsLinesOf(asEnded).map((l) => ({ code: l.code, amount: sum(l.amountMinor) })),
@@ -158,7 +181,7 @@ function previewBody(trip: TripRow, row: { previewId: string; expiresAt: Date; e
     ...(info?.endedEarly ? { repriced: info.repriced === true, shortKm: info.shortKm ?? 0, shortMin: info.shortMin ?? 0 } : {}),
     // v0.18.58 §80: the limit used and the distance from the latest fix (absent with no fix).
     ...(row.near ? { arrivedLimitMeters: row.near.arrivedLimitMeters, ...(row.near.distanceToDropoffMeters !== undefined ? { distanceToDropoffMeters: row.near.distanceToDropoffMeters } : {}) } : {}),
-    fareLines: lines,
+    fareLines: shownLines,
   };
 }
 
@@ -182,7 +205,8 @@ export async function completePreview(ex: Executor, driverId: string, tripId: st
   const expiresAt = new Date(now.getTime() + PREVIEW_FREEZE_SECONDS * 1000);
   const row = { preview_id: previewId, driver_id: driverId, expires_at: expiresAt, early_end: early, fare_minor: fare, wallet_minor: wallet, money: JSON.stringify(money), created_at: now };
   await ex.insertInto("complete_previews").values({ trip_id: tripId, ...row }).onConflict((c) => c.column("trip_id").doUpdateSet(row)).execute();
-  return previewBody(trip, { previewId, expiresAt, early, fare, wallet, money, near });
+  const moveraCredit = await creditAtEnd(ex, trip, fare, wallet, now, money.commission_minor);
+  return previewBody(trip, { previewId, expiresAt, early, fare, wallet, moveraCredit, money, near });
 }
 
 /** Thrown inside complete's transaction; the route answers 409 price_changed with a fresh preview made after it. */
@@ -210,28 +234,32 @@ export async function completeTrip(trx: Trx, who: { actor: "driver" | "admin"; s
   // copied outstanding_fee line (a trip or preview made before) is replaced by it, so each fee is paid once.
   const { fare, money, debt } = await priceWithDebt(trx, trip, { ...before.money, fare_minor: before.fare }, true, now);
   const wallet = await spendWallet(trx, trip, fare, now);
+  // v0.18.209 (contract.json#moveraCredit.cashDue): the rider owes fare − wallet − Movera's credit in the car.
+  // Owner D4 (moveraCredit.order): the wallet first (above), then the credit = min(stored, fare − wallet part).
+  const { moveraCredit, set: creditSet } = await creditEndSet(trx, trip, fare, wallet, money.fare_lines, now, money.commission_minor);
+  const owed = fare - wallet - moveraCredit;
   // With a previewId the cash shown must be the cash part of this price; if not, nothing is completed and the app
   // gets a fresh price to show (409 price_changed, never a 400 that leaves the driver stuck).
   // v0.18.99 BQ-M25b (contract.json#priceDisplay.nonCashZero.complete): only on a cash trip. On any other trip no cash is
   // taken (cashPart 0), so its cashDue 0 or an older app's fare − wallet is not compared.
-  if (previewed && trip.payment_method === "cash" && body.cashCollected && body.cashCollected.amountMinor !== fare - wallet) throw new PriceChanged(trip.trip_id);
+  if (previewed && trip.payment_method === "cash" && body.cashCollected && body.cashCollected.amountMinor !== owed) throw new PriceChanged(trip.trip_id);
   // The rider owes the fare (outstanding fees included) less what the wallet paid; more cash than that is a miscount,
   // and it would raise the driver's cash balance and the trip's refund room above the fare.
-  if (body.cashCollected && body.cashCollected.amountMinor > fare - wallet) {
-    throw badRequest(`At most ${moneyText({ amountMinor: fare - wallet, currency: trip.currency as CurrencyCode })} is collected in cash on this trip.`, "cash_above_fare");
+  if (body.cashCollected && body.cashCollected.amountMinor > owed) {
+    throw badRequest(`At most ${moneyText({ amountMinor: owed, currency: trip.currency as CurrencyCode })} is collected in cash on this trip.`, "cash_above_fare");
   }
   // BQ-M25: a card / in-app trip takes no cash (0), so its payout and TripFinish.owedToMovera agree.
-  const cash = cashPart(trip, fare - wallet, body.cashCollected?.amountMinor);
+  const cash = cashPart(trip, owed, body.cashCollected?.amountMinor);
   const done = await applyCommand(trx, trip, {
     command: "complete",
     actor: who.actor,
     now,
-    set: { ...money, ...keptChange(trip, money), ended_by_command: "complete", ended_at: now, payment_status: "captured", cash_collected_minor: cash, wallet_applied_minor: wallet, rating_status: "pending", driver_rating_status: "pending" },
+    set: { ...money, ...keptChange(trip, money), ended_by_command: "complete", ended_at: now, payment_status: "captured", cash_collected_minor: cash, wallet_applied_minor: wallet, ...creditSet, ...(await receiptNumberSet(trx, trip, now)), rating_status: "pending", driver_rating_status: "pending" },
   });
   await creditTrip(trx, done, now);
   // S5 J6 (contract.json#moneyBase.adminFare): the admin's change to the driver's pay is paid with the trip.
   if (done.driver_id) await credit(trx, { driverId: done.driver_id, tripId: done.trip_id, kind: "adjustment", currency: done.currency, amount: Number(done.driver_adjustments_minor ?? 0) }, now);
-  await settleDebt(trx, done, debt, cash + wallet, now);
+  await settleDebt(trx, done, debt, cash + wallet + moveraCredit, now);
   await releaseDriver(trx, done.driver_id, now);
   // v0.18.9 (contract.json#onTrip.rideCheck): the driver ended the trip far from the drop-off → "Is everything OK?" to both.
   if (who.actor === "driver") {
@@ -297,7 +325,7 @@ export async function rateTrip(trx: Trx, who: { actor: "rider" | "driver"; subje
   }
   // Not a lifecycle change: no new version; rating_updated passes the terminal gate (§4).
   const updated = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
-  await appendTripEvent(trx, { tripId, kind: "rating_updated", version: updated.version, occurredAt: now, projection: tripProjection(updated, "admin", { sequence: Number(updated.sequence) + 1 }) });
+  await appendTripEvent(trx, { tripId, kind: "rating_updated", version: updated.version, occurredAt: now, projection: tripProjection(updated, "admin", { forEvent: true, sequence: Number(updated.sequence) + 1 }) });
   return answer === null ? { status: 204, body: null } : { status: 201, body: answer };
 }
 

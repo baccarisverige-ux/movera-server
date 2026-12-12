@@ -11,6 +11,8 @@ import { sweepDocumentExpiry, sweepSignUpReminders } from "../drivers/reminders.
 import { liftEndedPauses } from "../riders/moderation.js";
 import { purgeOldShares } from "../safety/shareCleanup.js";
 import { ACCOUNT_ERASE, eraseDueAccounts } from "../accounts/deletion.js";
+import { sweepPromotions } from "../promotions/wire.js";
+import { RIDER_GROUP_RECOUNT, riderGroupRecountTick } from "../riders/groups/recount.js";
 import type { TimerHandler } from "./timers.js";
 
 /**
@@ -48,12 +50,17 @@ export const BOOK_SILENCE_CHECKS = "book_silence_checks";
 export const DOCUMENT_EXPIRY = "document_expiry";
 export const SIGN_UP_REMINDERS = "sign_up_reminders";
 export const LIFT_ENDED_PAUSES = "lift_ended_pauses";
+/** v0.18.213 (contract.json#promotions.counting, #promotions.onePerRider.handover): promotions past their end (their riders handed over), and held discounts nobody settled; every 5 minutes. */
+export const SWEEP_PROMOTIONS = "sweep_promotions";
 
 /** A delete clean-up: removes at most `limit` rows, returns how many it removed. */
 type Cleanup = (ex: Executor, now: Date, limit: number) => Promise<number>;
 const ago = (now: Date, ms: number) => new Date(now.getTime() - ms);
 
 const CLEANUPS: Record<string, Cleanup> = {
+  // v0.18.210 (contract.json#riderGroups.recount): the bounded rider-group recount; back in seconds while a run is partial.
+  // Works only on groups that asked (Recount now, a save); the nightly request is behind rider_group_settings (default off).
+  [RIDER_GROUP_RECOUNT]: riderGroupRecountTick,
   [CLEANUP_IDEMPOTENCY_KEYS]: (ex, now, limit) => sweepIdempotencyKeys(ex, ago(now, IDEMPOTENCY_KEY_TTL_MS), limit),
   // Trip GPS traces 30 days after the fix (owner decision 11); the driver's latest position stays.
   [CLEANUP_TRIP_LOCATIONS]: async (ex, now, limit) => {
@@ -109,6 +116,8 @@ const JOBS: Record<string, (ex: Executor, now: Date) => Promise<unknown>> = {
   [LIFT_ENDED_PAUSES]: liftEndedPauses,
   // v0.18.134 (contract.json#accountDeletion.job): erase accounts 30 days after the request (dry-run while the switch is off).
   [ACCOUNT_ERASE]: eraseDueAccounts,
+  // v0.18.213 (contract.json#promotions.counting): every 5 minutes (JOB_EVERY_MS); nothing to do while no promotion exists.
+  [SWEEP_PROMOTIONS]: sweepPromotions,
 };
 
 /** Every housekeeping kind (recurring: re-armed at start, booked at start). Not trip or safety: not in the loud list. */
@@ -131,10 +140,16 @@ function cleanupHandler(kind: string, cleanup: Cleanup): TimerHandler {
   };
 }
 
+/**
+ * v0.18.213 (contract.json#promotions.onePerRider.handover, owner 2026-12-11 "promptly, not just hourly"): the jobs that
+ * come back sooner than hourly. sweep_promotions every 5 minutes: with no promotion it is two empty reads.
+ */
+export const JOB_EVERY_MS: Record<string, number> = { [SWEEP_PROMOTIONS]: 5 * 60 * 1000 };
+
 function jobHandler(kind: string, job: (ex: Executor, now: Date) => Promise<unknown>): TimerHandler {
   return async (trx, timer) => {
     await job(trx, timer.firedAt);
-    await bookNext(trx, kind, new Date(timer.firedAt.getTime() + HOUR_MS));
+    await bookNext(trx, kind, new Date(timer.firedAt.getTime() + (JOB_EVERY_MS[kind] ?? HOUR_MS)));
   };
 }
 

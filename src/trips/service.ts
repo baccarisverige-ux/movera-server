@@ -1,3 +1,4 @@
+import { holdAtBooking } from "../promotions/wire.js";
 import { maxRiderDebtOf, riderDebt } from "../riders/debt.js";
 import { writeAutoMessage } from "./messages.js";
 import { checkOpenBookedCap, checkWindow, planBookedRide } from "../reservations/service.js";
@@ -159,6 +160,8 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   // v0.18.33 (fix job 5 R29, contract.json#afterTestRules.walletFirst): the wallet pays first from booking on — the part
   // of the fare the balance in the trip's currency covers is reserved now (worked out again at boarding).
   const walletApplied = bookingRules.walletFirst ? await walletCovers(trx, riderId, quote.currency, Number(quote.total_minor)) : 0;
+  // v0.18.213 (contract.json#promotions.counting): the quote's discount is held now (null: none, today's booking).
+  const discountedLines = await holdAtBooking(trx, { quote, tripId, riderId, paymentMethod: body.paymentMethod, now });
   try {
     await trx
       .insertInto("trips")
@@ -182,7 +185,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
         quote_expires_at: quote.expires_at,
         currency: quote.currency,
         fare_minor: quote.total_minor,
-        fare_lines: JSON.stringify(quote.fare_lines),
+        fare_lines: discountedLines ?? JSON.stringify(quote.fare_lines),
         booked_fare_minor: quote.total_minor,
         driver_earnings_minor: driverEarnings,
         commission_minor: commissionOf(Number(quote.total_minor), quote.fare_lines, driverEarnings, 0, 0),
@@ -312,7 +315,7 @@ export async function movePickup(trx: Trx, riderId: string, tripId: string, body
     .execute();
   const updated = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
   const sequence = Number(updated.sequence) + 1;
-  await appendTripEvent(trx, { tripId, kind: "pickup_moved", version, occurredAt: now, projection: tripProjection(updated, "admin", { sequence, now }) });
+  await appendTripEvent(trx, { tripId, kind: "pickup_moved", version, occurredAt: now, projection: tripProjection(updated, "admin", { forEvent: true, sequence, now }) });
   return { ...updated, sequence: String(sequence) };
 }
 
@@ -416,7 +419,7 @@ export async function riderOnTheWay(trx: Trx, riderId: string, tripId: string, n
   if (!ON_THE_WAY_FROM.has(trip.status)) {
     throw new ApiError("invalid_transition", "You can tell the driver once a driver is on the way.", { projection: tripProjection(trip, "rider") });
   }
-  await appendTripEvent(trx, { tripId, kind: "rider_on_the_way", version: trip.version, occurredAt: now, projection: tripProjection(trip, "admin", { sequence: Number(trip.sequence) + 1 }) });
+  await appendTripEvent(trx, { tripId, kind: "rider_on_the_way", version: trip.version, occurredAt: now, projection: tripProjection(trip, "admin", { forEvent: true, sequence: Number(trip.sequence) + 1 }) });
   // v0.18.56 §78 (chat.onTheWay, owner g9 Q4): also one chat message in the driver's language, once per trip.
   await writeAutoMessage(trx, trip, "on_my_way", now);
   return trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();

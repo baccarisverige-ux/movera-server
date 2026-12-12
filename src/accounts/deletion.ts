@@ -1,3 +1,4 @@
+import { erasePromotionRows } from "../promotions/erase.js";
 import { eraseBiometricRows, revokeBiometricOfAccount } from "../auth/biometric.js";
 import { sessionsRevoked } from "../auth/sessionCache.js";
 import { sql } from "kysely";
@@ -231,6 +232,12 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
     await run("rider_places_imported", sql`DELETE FROM rider_places_imported WHERE rider_id = ${a.id}`);
     await run("rider_phone_data", sql`DELETE FROM rider_phone_data WHERE rider_id = ${a.id}`);
     await run("rider_favourite_drivers", sql`DELETE FROM rider_favourite_drivers WHERE rider_id = ${a.id}`);
+    // v0.18.213 (contract.json#promotions.deletion): enrolments and open holds go; counted discounts and voucher
+    // credits are money records and stay without the rider id.
+    Object.assign(counts, await erasePromotionRows(trx, a.id, now));
+    // v0.18.210 (contract.json#riderGroups.privacy, Fable round 3 fix 4): no rider-group rows outlive the account.
+    await run("rider_group_members", sql`DELETE FROM rider_group_members WHERE rider_id = ${a.id}`);
+    await run("rider_group_recount_hits", sql`DELETE FROM rider_group_recount_hits WHERE rider_id = ${a.id}`);
     // v0.18.155 privacy: the first name the rider let a driver review show is wiped (the review text stays, anonymous).
     // v0.18.205 (contract.json#guestBooking.deletion): the guest names the rider typed go with his own name.
     await run("trips_guest_name", sql`UPDATE trips SET guest_name = NULL WHERE rider_id = ${a.id} AND guest_name IS NOT NULL`);
