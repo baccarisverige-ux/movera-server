@@ -1,0 +1,92 @@
+{
+  "note": "v0.18.220 (contract.json#silentWhileOnline): silentForSeconds = seconds since the server last received a position from an online driver (not on a trip). counts = he still counts for nearby cars and dispatch; pushNow = the job sends the still_online push at this moment (pushedThisSilence = it was already sent in this silence). Defaults 35 / 75 unless the case sets them; noFixMinutes 5.",
+  "defaults": {
+    "silentExcludeSeconds": 35,
+    "silentPushSeconds": 75,
+    "noFixMinutes": 5
+  },
+  "cases": [
+    {
+      "name": "sending normally",
+      "silentForSeconds": 8,
+      "counts": true,
+      "pushNow": false
+    },
+    {
+      "name": "34 s: still counts",
+      "silentForSeconds": 34,
+      "counts": true,
+      "pushNow": false
+    },
+    {
+      "name": "35 s: left out, no push yet",
+      "silentForSeconds": 35,
+      "counts": false,
+      "pushNow": false
+    },
+    {
+      "name": "74 s: left out, no push yet",
+      "silentForSeconds": 74,
+      "counts": false,
+      "pushNow": false
+    },
+    {
+      "name": "75 s: the push",
+      "silentForSeconds": 75,
+      "counts": false,
+      "pushNow": true
+    },
+    {
+      "name": "90 s, already pushed in this silence: no second push",
+      "silentForSeconds": 90,
+      "pushedThisSilence": true,
+      "counts": false,
+      "pushNow": false
+    },
+    {
+      "name": "a position arrived 3 s ago (tunnel ended): back at once",
+      "silentForSeconds": 3,
+      "pushedThisSilence": false,
+      "counts": true,
+      "pushNow": false
+    },
+    {
+      "name": "set offline by the no-position rule: no still_online push",
+      "silentForSeconds": 300,
+      "offline": true,
+      "counts": false,
+      "pushNow": false
+    },
+    {
+      "name": "zone setting 60 / 120: 59 s counts",
+      "silentForSeconds": 59,
+      "silentExcludeSeconds": 60,
+      "silentPushSeconds": 120,
+      "counts": true,
+      "pushNow": false
+    },
+    {
+      "name": "zone setting 60 / 120: 100 s left out, no push",
+      "silentForSeconds": 100,
+      "silentExcludeSeconds": 60,
+      "silentPushSeconds": 120,
+      "counts": false,
+      "pushNow": false
+    },
+    {
+      "name": "zone setting 60 / 120: 120 s push",
+      "silentForSeconds": 120,
+      "silentExcludeSeconds": 60,
+      "silentPushSeconds": 120,
+      "counts": false,
+      "pushNow": true
+    },
+    {
+      "name": "on a trip: never the still_online push",
+      "silentForSeconds": 80,
+      "onTrip": true,
+      "counts": false,
+      "pushNow": false
+    }
+  ]
+}

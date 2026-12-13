@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { TEST_PHONES } from "../../src/auth/testPhones.js";
 import { forgetLiveDocuments } from "../../src/config/service.js";
 import { CONTRACTS_DIR } from "../../src/contract/contract.js";
+import { schemaProblem } from "../../src/contract/schemas.js";
 import { dispatchHandlers } from "../../src/dispatch/runtime.js";
 import { POSITION_FRESH_SECONDS, RECEIVED_WITHIN_SECONDS, positionCountsRow, resentOf, staleFixMinutesOf, staleFixProblem, staleUntilOf } from "../../src/drivers/fixAge.js";
 import { DISPATCH_FIX_MAX_AGE_SECONDS, STALE_AFTER_SECONDS, seedDriver } from "../../src/drivers/service.js";
@@ -337,7 +338,12 @@ describe("the limits of the rule", () => {
     const ahead = new Date(clock.now.getTime() + 5 * 60_000).toISOString();
     expect((await again("A", { resentAt: ahead })).json()).toMatchObject({ accepted: 1 });
     expect(await nearbyCount()).toBe(0);
-    expect((await again("A", { resentAt: "yesterday" })).json(), "not a timestamp: never refused for that").toMatchObject({ accepted: 1 });
+    // Not a timestamp at all: GeoFix.resentAt is a date-time in the contract's schema (openapi part 2210), so the body
+    // is malformed and refused like any malformed field (400 invalid_body). "Never refused for that" is about a real
+    // timestamp outside the window (the two cases above). Before v0.18.221 the server's contract copy did not know
+    // resentAt yet, so the schema let any string through.
+    const malformed = await again("A", { resentAt: "yesterday" });
+    expect([malformed.statusCode, malformed.json()]).toMatchObject([400, { reason: "invalid_body" }]);
     expect(await nearbyCount()).toBe(0);
     expect((await again("A")).json()).toMatchObject({ accepted: 1 });
     expect(await nearbyCount()).toBe(1);
@@ -378,5 +384,23 @@ describe("the admin setting", () => {
     expect(await nearbyCount(), "11 min of 12").toBe(1);
     await standStill(120);
     expect(await nearbyCount(), "13 min of 12").toBe(0);
+  });
+
+  it("the driver app's exact wire format is accepted: resentAt with 6 fraction digits (Dart toIso8601String) or 3 (JS), plus Z", async () => {
+    // Driver main writes resentAt and measuredAt as _now().toUtc().toIso8601String() (live_driver_services.dart):
+    // "YYYY-MM-DDTHH:MM:SS.ffffffZ". GeoFix.resentAt (openapi part 2210) is a date-time with 1-9 fraction digits.
+    const fix = (resentAt: string) => ({ fixes: [{ ...SPOTS.A, accuracy: 5, moving: false, measuredAt: "2026-12-12T18:01:02.123456Z", resentAt }] });
+    for (const wire of ["2026-12-12T18:01:09.123456Z", "2026-12-12T18:01:09.123Z", "2026-12-12T18:01:09Z"]) {
+      expect(schemaProblem("LocationBatch", fix(wire)), wire).toBeNull();
+    }
+    for (const wrong of ["yesterday", "2026-12-12 18:01:09Z", "2026-12-12T18:01:09.123456", "2026-12-12T18:01:09.1234567890Z"]) {
+      expect(schemaProblem("LocationBatch", fix(wrong)), wrong).not.toBeNull();
+    }
+    // Through POST /driver/location: the 6-digit form is stored as a re-send, so the still phone's car counts.
+    later(360);
+    const sixDigits = clock.now.toISOString().replace(/\.(\d{3})Z$/, ".$1456Z");
+    expect(sixDigits).toMatch(/\.\d{6}Z$/);
+    expect((await again("A", { resentAt: sixDigits })).json()).toMatchObject({ accepted: 1 });
+    expect(await nearbyCount()).toBe(1);
   });
 });

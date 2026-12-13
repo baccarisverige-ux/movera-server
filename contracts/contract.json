@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.213",
+  "version": "0.18.221",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -1410,7 +1410,9 @@
         "realtime.oneStream",
         "realtime.oneStreamFallback",
         "appUpdate.minVersion",
-        "appUpdate.storeUrls"
+        "appUpdate.storeUrls",
+        "offers.autoOffline.silentExcludeSeconds",
+        "offers.autoOffline.silentPushSeconds"
       ],
       "driverAppConfigNote": "v0.18.130 (SCS guard re-check follow-up, owner Q-SCS-1 \"Keep values, save rest (Rec.)\"): the driver document keeps realtime.oneStream (driverOneStream, v0.18.122) when a save leaves out realtime, so the one-live-connection switch never falls back to off by a save from another screen. offers.autoOffline is not listed: every admin save of the driver document starts from the server document and writes offers whole from the Dispatch page that owns it. Publish and Restore are unchanged (Restore names a removed kept key in removeKeys, as for the other documents). v0.18.150 (driverOneStreamFallback): the driver document also keeps realtime.oneStreamFallback (the two backup numbers under the switch) when a save leaves it out, the same way.",
       "removeKeys": "ConfigDraftUpdate.removeKeys (optional, array of dotted paths): each must be a kept key of that document, else 400 invalid_request, reason unknown_kept_key, details [\"key:<path>\"], nothing saved. A named key that the sent document carries is saved as sent (removeKeys only stops the keep).",
@@ -4453,7 +4455,11 @@
       "nightlyRecountOn": false,
       "recountHourLocal": 3,
       "runSeconds": 60
-    }
+    },
+    "staleFixMaxMinutes": 20,
+    "oldPositionSeconds": 8,
+    "silentExcludeSeconds": 35,
+    "silentPushSeconds": 75
   },
   "realtime": {
     "envelope": [
@@ -4634,7 +4640,7 @@
       "internal",
       "upgrade_required"
     ],
-    "reason": "optional machine-readable detail under a code (snake_case), e.g. invalid_request + invalid_phone, invalid_otp_code, invalid_otp_session; never shown to users as is. v0.15.0: the sign-in reasons are listed in auth.signInErrors. v0.18.5 reasons: invalid_file_content, categories_required, note_required, expiry_too_far, driver_photo_unavailable, legal_country_unknown. v0.18.7 reasons: pickup_move_too_far, pickup_fixed_after_arrival, route_change_not_available. v0.18.8 reasons: pin_required, pin_wrong, pin_locked, pin_not_required, pin_not_now, pin_blocked, pin_trip_over, not_a_no_show. v0.18.24 reason: too_many_requests (429 rate_limited, contract.json#rateLimit). v0.18.30 reasons: invalid_ticket_category, invalid_ticket_body (contract.json#smallFixes.ticketReasons). v0.18.44 reason: dropoff_too_close (400 invalid_request, contract.json#sameAddress). v0.18.49 reason: sign_out_on_trip (409 conflict, contract.json#auth.signOutOnTrip). v0.18.56 reasons: message_too_long, unknown_quick_reply, translate_target_not_allowed (400 invalid_request), translation_off (403 forbidden), coming_soon (503 unavailable) (contract.json#chat, §78). v0.18.64 reason: auto_translate_off (403 forbidden, contract.json#chat.autoTranslate, §85). v0.18.76 reasons: email_needs_code (400 invalid_request), email_not_verified (409 invalid_transition) (contract.json#emailVerified). v0.18.82 reason: fare_is_driver_pay (400 invalid_request, admin adjust / complete sent the old fare field; contract.json#moneyBase.adminFare). v0.18.84 reasons (contract.json#debtModel): rider_debt_above_max (409 conflict, POST /trips pay in car), driver_owes_movera (409 conflict, admin assign of a cash trip to a driver at or over the owes-limit), owed_changed (409 conflict, paid-movera), paid_above_owed and owes_limit_needs_amount (400 invalid_request). v0.18.86 reason: commission_steps_invalid (400 invalid_request, PUT /admin/config/pricing and its publish; details [\"step:<index>\", \"problem:<code>\"], contract.json#commissionSteps.validation). v0.18.93 reasons: driver_away_from_pickup (409, the driver's no-show while the waiting clock is stopped), invalid_auto_arrive_distance (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the driver's stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back). v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.208 reasons: invalid_map_cars (400 invalid_request, PUT /admin/maps/cars-on-roads, contract.json#mapCars.admin), country_rules_not_published (409 conflict, the same PUT when the country has no published country_rules), too_many_requests (429 rate_limited on GET /rider/nearby-vehicles over CountryRules.mapCars.perSessionPerMinute / perAddressPerMinute, contract.json#mapCars.limits). v0.18.209 reasons: invalid_credit_cap (400 invalid_request, CountryRules.moveraCredit.weeklyCapPerDriver, contract.json#moveraCredit.weeklyCap), invalid_period (400 invalid_request, GET /admin/finance/credit-pairs over 26 weeks or from after to, contract.json#moveraCredit.pairs). v0.18.213 reasons (contract.json#promotions): fraud_limits_required, everyone_needs_budget, percent_invalid, limits_invalid, group_required, riders_required, name_required, colour_invalid, design_media_id_only, promotion_dates_invalid, three_languages_required, budget_used, promotion_ended, promotion_changed, promotion_not_found, promotion_role, voucher_code_invalid, voucher_code_taken, voucher_invalid, voucher_used, voucher_expired, promotions_setting_invalid (400 invalid_request; voucher_code_taken, voucher_used, voucher_expired, budget_used, promotion_ended 409 conflict; promotion_changed 409 version_mismatch; promotion_role 403 forbidden; promotion_not_found 404). v0.18.213 wiring reasons: promotions_need_movera_credit, discount_not_available, promotion_locked_field, card_required, promotions_off, card_image_bad_type, card_image_wrong_size, card_image_too_big, card_alt_required, card_name_required, card_not_found (contract.json#promotions.wiring). v0.18.210 reasons (contract.json#riderGroups.errors): filter_not_allowed, invalid_group_rule, group_too_broad (400), group_not_found (404), built_in_group, group_in_use, group_archived (409), preview_rate_limited (429). v0.18.209 reason: taximeter_needs_credit (400 invalid_request, CountryRules.moveraCredit.taximeterLine.enabled true while moveraCredit.enabled is not true, contract.json#moveraCredit.taximeter.setting).",
+    "reason": "optional machine-readable detail under a code (snake_case), e.g. invalid_request + invalid_phone, invalid_otp_code, invalid_otp_session; never shown to users as is. v0.15.0: the sign-in reasons are listed in auth.signInErrors. v0.18.5 reasons: invalid_file_content, categories_required, note_required, expiry_too_far, driver_photo_unavailable, legal_country_unknown. v0.18.7 reasons: pickup_move_too_far, pickup_fixed_after_arrival, route_change_not_available. v0.18.8 reasons: pin_required, pin_wrong, pin_locked, pin_not_required, pin_not_now, pin_blocked, pin_trip_over, not_a_no_show. v0.18.24 reason: too_many_requests (429 rate_limited, contract.json#rateLimit). v0.18.30 reasons: invalid_ticket_category, invalid_ticket_body (contract.json#smallFixes.ticketReasons). v0.18.44 reason: dropoff_too_close (400 invalid_request, contract.json#sameAddress). v0.18.49 reason: sign_out_on_trip (409 conflict, contract.json#auth.signOutOnTrip). v0.18.56 reasons: message_too_long, unknown_quick_reply, translate_target_not_allowed (400 invalid_request), translation_off (403 forbidden), coming_soon (503 unavailable) (contract.json#chat, §78). v0.18.64 reason: auto_translate_off (403 forbidden, contract.json#chat.autoTranslate, §85). v0.18.76 reasons: email_needs_code (400 invalid_request), email_not_verified (409 invalid_transition) (contract.json#emailVerified). v0.18.82 reason: fare_is_driver_pay (400 invalid_request, admin adjust / complete sent the old fare field; contract.json#moneyBase.adminFare). v0.18.84 reasons (contract.json#debtModel): rider_debt_above_max (409 conflict, POST /trips pay in car), driver_owes_movera (409 conflict, admin assign of a cash trip to a driver at or over the owes-limit), owed_changed (409 conflict, paid-movera), paid_above_owed and owes_limit_needs_amount (400 invalid_request). v0.18.86 reason: commission_steps_invalid (400 invalid_request, PUT /admin/config/pricing and its publish; details [\"step:<index>\", \"problem:<code>\"], contract.json#commissionSteps.validation). v0.18.93 reasons: driver_away_from_pickup (409, the driver's no-show while the waiting clock is stopped), invalid_auto_arrive_distance (400, contract.json#autoArrive.settings.validation). v0.18.108 reason: not_at_stop (409 invalid_transition, the driver's stop tap or back tap farther than allowed from the stop; contract.json#autoArrive.stops.tap / back). v0.18.205 reason: invalid_guest_name (400 invalid_request, contract.json#guestBooking). v0.18.208 reasons: invalid_map_cars (400 invalid_request, PUT /admin/maps/cars-on-roads, contract.json#mapCars.admin), country_rules_not_published (409 conflict, the same PUT when the country has no published country_rules), too_many_requests (429 rate_limited on GET /rider/nearby-vehicles over CountryRules.mapCars.perSessionPerMinute / perAddressPerMinute, contract.json#mapCars.limits). v0.18.209 reasons: invalid_credit_cap (400 invalid_request, CountryRules.moveraCredit.weeklyCapPerDriver, contract.json#moveraCredit.weeklyCap), invalid_period (400 invalid_request, GET /admin/finance/credit-pairs over 26 weeks or from after to, contract.json#moveraCredit.pairs). v0.18.213 reasons (contract.json#promotions): fraud_limits_required, everyone_needs_budget, percent_invalid, limits_invalid, group_required, riders_required, name_required, colour_invalid, design_media_id_only, promotion_dates_invalid, three_languages_required, budget_used, promotion_ended, promotion_changed, promotion_not_found, promotion_role, voucher_code_invalid, voucher_code_taken, voucher_invalid, voucher_used, voucher_expired, promotions_setting_invalid (400 invalid_request; voucher_code_taken, voucher_used, voucher_expired, budget_used, promotion_ended 409 conflict; promotion_changed 409 version_mismatch; promotion_role 403 forbidden; promotion_not_found 404). v0.18.213 wiring reasons: promotions_need_movera_credit, discount_not_available, promotion_locked_field, card_required, promotions_off, card_image_bad_type, card_image_wrong_size, card_image_too_big, card_alt_required, card_name_required, card_not_found (contract.json#promotions.wiring). v0.18.210 reasons (contract.json#riderGroups.errors): filter_not_allowed, invalid_group_rule, group_too_broad (400), group_not_found (404), built_in_group, group_in_use, group_archived (409), preview_rate_limited (429). v0.18.209 reason: taximeter_needs_credit (400 invalid_request, CountryRules.moveraCredit.taximeterLine.enabled true while moveraCredit.enabled is not true, contract.json#moveraCredit.taximeter.setting). v0.18.218: CountryRules.staleFixMaxMinutes outside 5 to 60 or not a whole number is invalid_document (400 invalid_request, contract.json#staleFix.setting); no new reason.",
     "upgradeRequired": "v0.18.154 (P16c minimum app version; owner 2026-11-21 20:30 \"Yes, build it now (Recommended)\", Rules plan/NUMBERS.md P16c; Rule 0; X-Api-Version stays 0.5; additive; no migration; follows v0.18.153): upgrade_required is HTTP 426, never retryable; reason app_update_required (contract.json#appUpdate.server)."
   },
   "headers": {
@@ -13572,7 +13578,10 @@
         "Network error: connection",
         "Network error: tls",
         "Network error: server",
-        "Network error: other"
+        "Network error: other",
+        "Network errors held in background: 1-9",
+        "Network errors held in background: 10-99",
+        "Network errors held in background: 100+"
       ],
       "exceptionType": "an identifier ([A-Za-z_$][\\w$.<>]{0,80}), else Error",
       "frames": "filename, abs_path, function, module, package (query and fragment cut; else [frame]), lineno, colno, in_app; at most 60 frames; never vars, context_line, pre_context or post_context; file names and line numbers are never redacted",
@@ -13641,7 +13650,30 @@
       "event": "One Sentry message event, message = the kind's fixed text (allow.messages), level warning, with ONE breadcrumb category http { method, status_code (when there was an answer), url as the route template of the existing allowlist (no host, query or fragment, ids as :x) } sent just before it. Never the full URL, ids, query parameters, headers, request or response bodies, or the error text.",
       "rateLimit": "Client side, per app run: at most 1 event per kind per 5 minutes and at most 10 network-error events per hour; everything over the limit is dropped (not queued).",
       "sendsOnly": "Only while Sentry is started for that app AND the switch answered netErrors true; the answer off or netErrors false stops it at once.",
-      "permission": "v0.18.203 (owner 2026-12-05): changing \"Send network errors\" is super only. PUT /admin/sentry/settings with a netErrors value that differs from the stored one answers 403 forbidden reason super_only for any other role (settings.publish alone is not enough), and nothing in that request is saved (apps and keepDays in the same body neither); a netErrors value equal to the stored one is accepted (no change). The app switches (apps) and keepDays keep settings.publish. The admin panel shows the switch disabled for any role but super and, under it, the texts.adminSentryNetErrorsHelp text."
+      "permission": "v0.18.203 (owner 2026-12-05): changing \"Send network errors\" is super only. PUT /admin/sentry/settings with a netErrors value that differs from the stored one answers 403 forbidden reason super_only for any other role (settings.publish alone is not enough), and nothing in that request is saved (apps and keepDays in the same body neither); a netErrors value equal to the stored one is accepted (no change). The app switches (apps) and keepDays keep settings.publish. The admin panel shows the switch disabled for any role but super and, under it, the texts.adminSentryNetErrorsHelp text.",
+      "held": {
+        "since": "0.18.221",
+        "note": "v0.18.221 (NETERR-HELD; review 2026-12-12 of driver PR Movera-driver-app#754 @0af2628, the locked-iPhone 401 storm; Sentry MOVERA-DRIVER-1: 63 events from one phone; Rule 0; X-Api-Version stays `0.5`; additive; no migration): network failures with no answer while the app is not on screen are held and summarised, not sent one by one. iOS cuts or suspends a backgrounded app's sockets: that is expected, not a fault.",
+        "scope": "Applies to the DRIVER app now (lib/core/logging/sentry_extras.dart, sentry_allow.dart). The rider app MAY adopt the same rule later with the same texts; no rider change is required by this version. The admin panel is a web app and is not affected.",
+        "holdKinds": [
+          "connection",
+          "timeout"
+        ],
+        "rule": "A handled network failure with NO answer (kind connection or timeout, netErrors.kindRule) that happens while the app is not on screen (Flutter lifecycle not resumed; no binding or no state yet counts as on screen) is NOT sent as an event: it is counted (\"held\"), and the app keeps the method and route template of the last held call. Failures WITH an answer (kind server, HTTP 5xx) and the other kinds (tls, other), and every failure while the app is on screen, are sent exactly as before (event, rateLimit).",
+        "summary": "When the app is next on screen (resume), or right before the next network-error event the app sends while on screen, it sends ONE Sentry message event for all held failures: message = the bucket's fixed text (messages), level warning, with ONE breadcrumb category http { method, url as the route template of the last held call } and no status_code (there was no answer). Then the count starts again from 0. Nothing else is added to the event (no count, no age, no ids).",
+        "messages": {
+          "1-9": "Network errors held in background: 1-9",
+          "10-99": "Network errors held in background: 10-99",
+          "100+": "Network errors held in background: 100+"
+        },
+        "buckets": "count 1-9 -> \"1-9\", 10-99 -> \"10-99\", 100 or more -> \"100+\". A count of 0 sends nothing.",
+        "rateLimit": "The summary counts inside netErrors.rateLimit with its own kind \"held\": at most 1 summary per 5 minutes, and it is one of the at most 10 network-error events per hour. Over the limit the summary is NOT dropped: the count keeps growing and is sent at the next chance (next resume or next network-error event in front) when the limit allows. This is the one exception to \"everything over the limit is dropped\".",
+        "bugLog": "The exact count and the age (ms since the first held failure) go only to the app's own bug log (net.error result=held_background count ms), never to Sentry.",
+        "sendsOnly": "The same as netErrors.sendsOnly: only while Sentry is started for the app and the switch answered netErrors true. With the switch off nothing is held or sent (the bug log still records).",
+        "server": "The server relay keeps a Sentry issue title only when it is an allow.messages text (sentry.allow.relay). movera-server keeps its own copy of that list (src/telemetry/sentryAllow.ts ALLOWED_MESSAGES), so it must add the three texts; until then the admin Sentry tab shows these issues as \"[message removed]\" (nothing unsafe is shown). No other server change.",
+        "admin": "No admin change: the panel shows the titles the server relays; its own allowlist (sentryAllow.ts) only covers the panel's own events.",
+        "rider": "No rider change now. If the rider app adopts the rule, its sentry_allow.dart must carry the same three texts."
+      }
     },
     "dsnCheck": "Release workflows (rider and driver ios-testflight.yml, every Android or web release workflow that passes SENTRY_DSN, the admin production build with VITE_SENTRY_DSN) trim the secret (spaces, tabs and line breaks) and FAIL the build unless it matches ^https://[0-9a-f]{32}@o[0-9]+\\.ingest\\.(de\\.)?sentry\\.io/[0-9]+$ ; an empty DSN fails a release build. Non-release builds (pull-request and test builds) may leave it empty; a non-empty one must still match. The DSN is never printed.",
     "texts": {
@@ -14929,5 +14961,97 @@
     "admin": "Admin: Riders > Promotions > Groups tab (list: name, rules summary, riders now, max, waiting, last counted; built-ins first, read-only), the New group form (name, City, Who is in: all must be true, + Add rule menu by RIDES / MONEY / ACTIVITY / QUALITY / PLACE / APP, max riders + When full: wait list, live preview, Save), Recount now, and the nightly switch.",
     "server": "Server: migration 0163; rule -> SQL for the allowed keys only; preview; bounded recount; nightly timer (off by default); audit; erasure hook.",
     "apps": "Driver and rider apps: no change (contract copy in the next normal sync)."
+  },
+  "staleFix": {
+    "since": "0.18.218",
+    "note": "v0.18.218 (old position of a still phone; owner decision \"A: stay visible up to 30 min\" after the Fable investigation of drivers who look online and get no offers; Rule 0; X-Api-Version stays `0.5`; additive, optional; server migration needed (driver_locations.resent_at, stale_until); openapi part 2210; follows v0.18.208 (0.18.209 to 0.18.217 are reserved for open drafts)): a driver app in the background on a phone that does not move gets no new position from the phone, so it sends its last one again with its real measured time. Until now a position measured more than 300 s ago did not count for the rider's nearby cars or for dispatch, while the driver stayed online (going offline is decided by the time the server received the last position): online, and no offers. Now the app marks such a send with resentAt, and a marked position of a car that stands still counts for up to CountryRules.staleFixMaxMinutes (default 20; the owner set 20 after choosing the fix, range 5 to 60).",
+    "field": "GeoFix.resentAt (optional timestamp, driver location only): the phone's clock when it sent a position again because the phone gave no newer one. measuredAt stays the real GPS time of that position and never changes; lat, lng, accuracy, heading, speedMps and moving are sent as they were measured. A newly measured position is sent without resentAt.",
+    "rule": "A stored driver position counts for every decision that depends on WHERE the driver is when (a) it was measured in the last freshSeconds (300; unchanged), OR (b) all of: it was sent with resentAt, its moving is not true, the server received it in the last receivedWithinSeconds (120 = liveDrivers.staleAfterSeconds), and it was measured in the last staleFixMaxMinutes of the country. The distance and the pickup time are worked out from that last known point.",
+    "where": [
+      "GET /rider/nearby-vehicles (the free cars on the rider's map)",
+      "the dispatch candidates of every round, Exclusive and Radar, and the free drivers counted when a search starts",
+      "Quote.pickupEtaSeconds, the upgrade offer and GET /rider/pickup-eta (the nearest free driver)",
+      "admin offers: assign, a radar group, a radar zone send and its free-now count, the nearby-driver picker (distanceMeters, pickupEtaSeconds)"
+    ],
+    "moving": "A position whose moving is true never uses (b): a driver who was driving when the phone stopped giving positions keeps the 300 s rule (the car is no longer where the position says).",
+    "backwardCompatible": "A driver app that does not send resentAt behaves exactly as before: only (a) applies, and a position measured more than 10 minutes ago is not stored.",
+    "setting": "CountryRules.staleFixMaxMinutes (optional whole number, 5 to 60, default 20; country standard, standard-<CC>): how long a re-sent position of a car that stands still counts. Missing or out of range reads as 20. The country is the driver's own (Driver.country); a driver without one uses the default 20. A value outside 5 to 60 is refused at save: 400 invalid_request, reason invalid_document. A lower value takes effect with each driver's next send (at most about receivedWithinSeconds later).",
+    "defaultMinutes": 20,
+    "rangeMinutes": [
+      5,
+      60
+    ],
+    "freshSeconds": 300,
+    "receivedWithinSeconds": 120,
+    "server": "POST /driver/location: a fix with resentAt and moving not true is stored while measuredAt is at most max(10, staleFixMaxMinutes) minutes old (without resentAt: 10 minutes, unchanged); older is not stored (it does not count in accepted), so the driver is then set offline by the unchanged no-position rule (configDefaults.noFixMinutesBeforeOffline). resentAt is used only when it is not before measuredAt, not more than resentAheadSeconds after the server's time and not more than resentMaxAgeSeconds before it; otherwise the fix is handled as if it had no resentAt (never refused for that). A newer measured position replaces the stored one and clears the mark.",
+    "resentAheadSeconds": 60,
+    "resentMaxAgeSeconds": 600,
+    "unchanged": "Going offline (received time), the stale flag of the admin live map (no position received for 120 s), the trip ETA's own freshness (a position measured more than 120 s ago gives a stale ETA), live pickup ETA source live (a position measured in the last freshFixSeconds) and every trip rule (auto arrive, paid distance, ride check) are unchanged.",
+    "admin": "GET /admin/live/drivers: LiveDriver.positionAgeSeconds (the server's time minus location.measuredAt, whole seconds, with every position) and LiveDriver.oldPosition (true when that is more than freshSeconds). The live map shows 'Old position · measured X min ago' on such a driver. location.resentAt is present when the stored position was a re-send.",
+    "driverApp": "When the phone gives no newer position at the regular send, send the last one unchanged with resentAt = now (the phone's clock, UTC). Never change measuredAt. Stop adding resentAt as soon as a newly measured position is sent. Nothing is shown to the driver; no new text.",
+    "riderApp": "No change: the nearby cars and the pickup time simply include these cars.",
+    "cases": "fixtures/stale_fix.json"
+  },
+  "oldPositionOffers": {
+    "since": "0.18.219",
+    "note": "v0.18.219 (offers to a driver with an old position; owner chose both A and B after v0.18.218; Rule 0; X-Api-Version stays `0.5`; additive, optional; no migration; openapi part 2220; follows v0.18.218): since v0.18.218 a parked car whose phone only re-sends its last position still gets offers. Its driver may be asleep or away from the phone, and an Exclusive offer nobody answers holds the ride while it passes from driver to driver. So such a driver is asked later than a driver with a fresh position at a similar distance, and his Exclusive offer runs out sooner.",
+    "oldPosition": "A driver has an old position when his stored position counts only by the re-send rule of contract.json#staleFix.rule (b): it was measured more than staleFix.freshSeconds (300) ago. A driver on a trip (asked from his drop-off) is never one.",
+    "timeout": "(A) An automatic Exclusive offer to a driver with an old position expires after DispatchDocument.exclusive.oldPositionSeconds, or after exclusive.seconds when that is shorter; never after the search ends. Offer.expiresAt carries it, so the driver app needs no change, and the search goes on to the next driver at that moment. Radar offers, the airport queue's offers and offers an admin sends (assign, radar group, radar zone) keep their own seconds.",
+    "setting": "DispatchDocument.exclusive.oldPositionSeconds (optional whole number, 5 to 30, default 8; per zone, exclusive only): missing or out of range reads as 8. A value outside 5 to 30 is refused at save: 400 invalid_request, reason invalid_document. Not a kept key: the admin's Dispatch page owns it.",
+    "defaultSeconds": 8,
+    "rangeSeconds": [
+      5,
+      30
+    ],
+    "ranking": "(B) After the drivers are ranked (rankDrivers: score, then km, then id), every driver with an old position is moved down until he stands after each driver with a fresh position who may take the trip and whose pickup distance is at most his own plus similarKm; the order of the others does not change, and old-position drivers keep their order among themselves. With no such fresh driver he keeps his place. It is the order of Exclusive offers and of who is shown a Radar round; it never removes a driver.",
+    "similarKm": 0.5,
+    "unchanged": "Who is a candidate (v0.18.218), the offer's distance and pickup time (the last known point), the missed-offer count toward going offline, and every admin tool are unchanged.",
+    "admin": "Dispatch › the Exclusive rules of a zone: 'Seconds to answer for a driver with an old position' (exclusive.oldPositionSeconds). No setting for the ranking.",
+    "driverApp": "No change: the offer card counts down to Offer.expiresAt as today.",
+    "riderApp": "No change.",
+    "cases": "fixtures/old_position_offers.json"
+  },
+  "silentWhileOnline": {
+    "since": "0.18.220",
+    "note": "v0.18.220 (silent while online; owner-approved job after v0.18.218 / v0.18.219; Rule 0; X-Api-Version stays `0.5`; additive, optional; server migration needed (driver_locations.silent_after, silent_push_due, silent_push_at); openapi part 2230; follows v0.18.219): a driver who closes the app while online stops sending positions, but stays online until the no-position rule sets him offline after noFixMinutes (default 5). Until now he stayed in dispatch and on the rider's map for 120 s of that. Now he is left out after silentExcludeSeconds, told once by a push after silentPushSeconds, and set offline after noFixMinutes as before.",
+    "silent": "A driver is silent when the server received no position from him for silentExcludeSeconds (the server's clock; the last position's received time). A phone that keeps sending, also a re-sent position (v0.18.218), is never silent.",
+    "exclude": "A silent driver does not count where the place matters: GET /rider/nearby-vehicles, the dispatch candidates and the free-driver count, Quote.pickupEtaSeconds / the upgrade offer / GET /rider/pickup-eta, and the admin offers and pickers (the same places as contract.json#staleFix.where). It is decided when each of them is read, nothing is stored on the driver, and it ends with the next position the server receives (a tunnel: the driver is back at once). He stays online; Driver.onlineStatus does not change. In contract.json#staleFix.rule (b), 'the server received it in the last receivedWithinSeconds' now reads 'the driver is not silent'; 120 s stays the longest value.",
+    "liveMap": "GET /admin/live/drivers: LiveDriver.stale is true exactly when the driver is silent (or has no position), by the same silentExcludeSeconds of his zone, so the admin live map never shows a driver as live who is left out of offers (owner, after the first draft). It was: no position received for liveDrivers.staleAfterSeconds (120). LiveDriverList.staleAfterSeconds stays in the answer as the longest value (120); the flag, not that number, is what the map reads.",
+    "push": "One push to a silent driver who is still online (not on a trip): sent by a server job when no position was received for silentPushSeconds, once per silence (a new position ends the silence; a later silence may push again). Push only, never a bell notice (not in GET /notifications); not sent once the no-position rule has set him offline (he then gets the set_offline notice as before) and not after the moment that rule would. Title and body in the driver's language by the one notice-language rule.",
+    "pushKind": "still_online",
+    "pushDeepLink": "movera-driver://home",
+    "pushText": {
+      "title": {
+        "sv": "Du är fortfarande online",
+        "fr": "Vous êtes toujours en ligne",
+        "en": "You're still online"
+      },
+      "body": {
+        "sv": "Öppna Movera för att fortsätta få resor",
+        "fr": "Ouvrez Movera pour continuer à recevoir des courses",
+        "en": "Open Movera to keep getting rides"
+      }
+    },
+    "jobEverySeconds": 15,
+    "settings": "DriverAppConfig.offers.autoOffline.silentExcludeSeconds (optional whole number, 20 to 120, default 35) and DriverAppConfig.offers.autoOffline.silentPushSeconds (optional whole number, 40 to 300, default 75), per zone beside noFixMinutes. Missing or out of range reads as the default. silentPushSeconds must be greater than silentExcludeSeconds. A value outside its range, or a push time not after the exclude time, is refused at save: 400 invalid_request, reason invalid_document. The zone is the one the no-position rule uses (the last position's zone, else the driver's first home zone). autoOffline.on false does not switch these off (they set nobody offline). Both are kept keys of driver_app_config (contract.json#configDocs.keptKeys).",
+    "settingRanges": {
+      "silentExcludeSeconds": {
+        "min": 20,
+        "max": 120,
+        "default": 35
+      },
+      "silentPushSeconds": {
+        "min": 40,
+        "max": 300,
+        "default": 75
+      }
+    },
+    "offline": "Unchanged: DriverAppConfig.offers.autoOffline.noFixMinutes (default configDefaults.noFixMinutesBeforeOffline = 5; 0 = never) sets him offline with the set_offline bell + push notice (contract.json#driverHome.setOffline).",
+    "oldApps": "Nothing depends on the driver app's version: an older app that goes silent is left out, pushed and set offline the same way; an app that keeps sending is never silent.",
+    "unchanged": "The trip ETA freshness, a driver on a trip (the driver-silent alarm of contract v0.7.0 covers him) and going online are unchanged.",
+    "admin": "Dispatch › the driver app's Auto offline card, beside 'no position for … minutes': 'Leave out of offers after … seconds without a position' (silentExcludeSeconds) and 'Remind by push after … seconds' (silentPushSeconds), each with its help text.",
+    "driverApp": "No change needed now: the push opens the app's Home (the existing deep link); an opened app sends positions again and the driver is back at once. Android keep-alive and the iPhone wake-up are later steps.",
+    "riderApp": "No change.",
+    "cases": "fixtures/silent_while_online.json"
   }
 }

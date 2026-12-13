@@ -1,0 +1,217 @@
+{
+  "note": "v0.18.219 (contract.json#oldPositionOffers): 'ranking' cases give the drivers in rankDrivers order (best first) and the order after the old-position rule (similarKm 0.5); 'timeout' cases give the seconds an automatic Exclusive offer lives. Each consumer replays them.",
+  "similarKm": 0.5,
+  "ranking": [
+    {
+      "name": "old driver first by score, a fresh one 0.3 km farther: the fresh one goes first",
+      "ranked": [
+        {
+          "id": "old",
+          "km": 0.4,
+          "oldPosition": true
+        },
+        {
+          "id": "fresh",
+          "km": 0.7
+        }
+      ],
+      "order": [
+        "fresh",
+        "old"
+      ]
+    },
+    {
+      "name": "the fresh driver is 0.6 km farther: not similar, nothing moves",
+      "ranked": [
+        {
+          "id": "old",
+          "km": 0.4,
+          "oldPosition": true
+        },
+        {
+          "id": "fresh",
+          "km": 1.0
+        }
+      ],
+      "order": [
+        "old",
+        "fresh"
+      ]
+    },
+    {
+      "name": "exactly similarKm farther counts as similar",
+      "ranked": [
+        {
+          "id": "old",
+          "km": 1.0,
+          "oldPosition": true
+        },
+        {
+          "id": "fresh",
+          "km": 1.5
+        }
+      ],
+      "order": [
+        "fresh",
+        "old"
+      ]
+    },
+    {
+      "name": "already after the fresh drivers: unchanged",
+      "ranked": [
+        {
+          "id": "a",
+          "km": 0.2
+        },
+        {
+          "id": "old",
+          "km": 0.4,
+          "oldPosition": true
+        },
+        {
+          "id": "b",
+          "km": 3.0
+        }
+      ],
+      "order": [
+        "a",
+        "old",
+        "b"
+      ]
+    },
+    {
+      "name": "moves below the LAST similar fresh driver, passing others on the way",
+      "ranked": [
+        {
+          "id": "old",
+          "km": 1.0,
+          "oldPosition": true
+        },
+        {
+          "id": "far",
+          "km": 4.0
+        },
+        {
+          "id": "near",
+          "km": 0.9
+        },
+        {
+          "id": "c",
+          "km": 6.0
+        }
+      ],
+      "order": [
+        "far",
+        "near",
+        "old",
+        "c"
+      ]
+    },
+    {
+      "name": "two old drivers keep their order",
+      "ranked": [
+        {
+          "id": "old1",
+          "km": 0.5,
+          "oldPosition": true
+        },
+        {
+          "id": "old2",
+          "km": 0.6,
+          "oldPosition": true
+        },
+        {
+          "id": "fresh",
+          "km": 0.8
+        }
+      ],
+      "order": [
+        "fresh",
+        "old1",
+        "old2"
+      ]
+    },
+    {
+      "name": "a fresh driver who may not take the trip (out) does not count",
+      "ranked": [
+        {
+          "id": "old",
+          "km": 0.4,
+          "oldPosition": true
+        },
+        {
+          "id": "blocked",
+          "km": 0.5,
+          "out": true
+        }
+      ],
+      "order": [
+        "old",
+        "blocked"
+      ]
+    },
+    {
+      "name": "only old drivers: unchanged",
+      "ranked": [
+        {
+          "id": "old1",
+          "km": 0.5,
+          "oldPosition": true
+        },
+        {
+          "id": "old2",
+          "km": 0.2,
+          "oldPosition": true
+        }
+      ],
+      "order": [
+        "old1",
+        "old2"
+      ]
+    }
+  ],
+  "timeout": [
+    {
+      "name": "old position, defaults",
+      "oldPosition": true,
+      "exclusiveSeconds": 15,
+      "oldPositionSeconds": null,
+      "offerSeconds": 8
+    },
+    {
+      "name": "fresh position",
+      "oldPosition": false,
+      "exclusiveSeconds": 15,
+      "oldPositionSeconds": 8,
+      "offerSeconds": 15
+    },
+    {
+      "name": "the zone's Exclusive seconds are shorter",
+      "oldPosition": true,
+      "exclusiveSeconds": 6,
+      "oldPositionSeconds": 8,
+      "offerSeconds": 6
+    },
+    {
+      "name": "setting 30 on a 20 s zone",
+      "oldPosition": true,
+      "exclusiveSeconds": 20,
+      "oldPositionSeconds": 30,
+      "offerSeconds": 20
+    },
+    {
+      "name": "stored value out of range reads as 8",
+      "oldPosition": true,
+      "exclusiveSeconds": 15,
+      "oldPositionSeconds": 3,
+      "offerSeconds": 8
+    },
+    {
+      "name": "setting 12",
+      "oldPosition": true,
+      "exclusiveSeconds": 15,
+      "oldPositionSeconds": 12,
+      "offerSeconds": 12
+    }
+  ]
+}

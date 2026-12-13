@@ -42,6 +42,11 @@ export const ALLOWED_MESSAGES: readonly string[] = [
   "Network error: tls",
   "Network error: server",
   "Network error: other",
+  // v0.18.221 (contract.json#sentryTest.netErrors.held): the driver app's count of network errors held while in the
+  // background, in three fixed bands.
+  "Network errors held in background: 1-9",
+  "Network errors held in background: 10-99",
+  "Network errors held in background: 100+",
 ];
 export const REMOVED = "[message removed]";
 const TYPE = /^[A-Za-z_$][\w$.<>]{0,80}$/;
