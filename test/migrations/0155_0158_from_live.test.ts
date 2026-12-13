@@ -21,7 +21,7 @@ const NEW = ["0155_notification_groups.sql", "0156_notification_groups_backfill.
   // v0.18.210 (rider groups, Lane C job 1): 0163 also comes after the live 0154.
   "0163_rider_groups.sql", "0166_promotions.sql", "0167_promotions_wiring.sql",
   // v0.18.220 (silent while online): 0169 also comes after the live 0154.
-  "0169_driver_location_silent.sql", "0170_receipt_numbers.sql"];
+  "0169_driver_location_silent.sql", "0170_receipt_numbers.sql", "0171_pickup_lock.sql"];
 let database: TestDatabase;
 let live: string;
 afterAll(async () => {

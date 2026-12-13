@@ -249,7 +249,15 @@ export class Sim {
     const draft = await admin.get(`/admin/config/${doc}?${query}`);
     if (draft.status !== 200 && !(draft.status === 404 && first)) throw new Error(`read ${doc}: ${draft.status} ${JSON.stringify(draft.body)}`);
     const start = draft.status === 200 ? { version: draft.body["version"], document: draft.body["document"] } : { version: 1, document: first };
-    const put = await admin.put(`/admin/config/${doc}`, { expectedVersion: start.version, ...at, document: change(structuredClone(start.document)), ...(removeKeys ? { removeKeys } : {}) });
+    let document = change(structuredClone(start.document));
+    // v0.18.222 (contract.json#pickupLock.adminRead): GET serves pickupLock { meters, source } on pricing even when nothing
+    // stores it; like the admin, a save sends the key only when it was changed (or set by the caller without source).
+    if (doc === "pricing" && JSON.stringify(document["pickupLock"]) === JSON.stringify(start.document?.["pickupLock"])) {
+      const { pickupLock: _served, ...rest } = document;
+      void _served;
+      document = rest;
+    }
+    const put = await admin.put(`/admin/config/${doc}`, { expectedVersion: start.version, ...at, document, ...(removeKeys ? { removeKeys } : {}) });
     if (put.status !== 200) throw new Error(`put ${doc}: ${put.status} ${JSON.stringify(put.body)}`);
     const published = await admin.post(`/admin/config/${doc}/publish`, { expectedVersion: put.body["version"], ...at });
     if (published.status !== 200) throw new Error(`publish ${doc}: ${published.status} ${JSON.stringify(published.body)}`);

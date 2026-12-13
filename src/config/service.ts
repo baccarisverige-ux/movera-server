@@ -295,6 +295,9 @@ async function lockDraftVersion(trx: Trx, doc: ConfigDoc, zoneId: string): Promi
 /** PUT /admin/config/{doc}: replace the draft, inside the caller's transaction. */
 export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string; expectedVersion: number; document: unknown; adminId: string; removeKeys?: readonly string[]; role?: string }, now: Date): Promise<ConfigDraftView> {
   checkRemoveKeys(input.doc, input.removeKeys ?? []);
+  // v0.18.222 (contract.json#pickupLock.adminRead): pickupLock.source is served only; a save that carries it has it
+  // dropped before anything is checked or stored (never refused for it, never stored). Only meters is stored.
+  if (input.doc === "pricing") input = { ...input, document: withoutPickupLockSource(input.document) };
   const zone = await getScope(trx, input.zoneId);
   if (input.doc === "onboarding" && schemaProblem(SCHEMA.onboarding, input.document) === null) {
     // v0.18.0 (owner item 14): new document types get their server id; draft:<key> in the lists becomes it.
@@ -697,6 +700,25 @@ export const KEPT_ON_RESTORE: Partial<Record<ConfigDoc, readonly string[]>> = {
   // v0.18.136 (pricingHistory.restoreKeeps): the Stripe rider fee switch stays too.
 };
 
+/**
+ * v0.18.222 (contract.json#pickupLock.setting: "with history and Undo / Restore; not in pricingHistory.restoreKeeps"):
+ * pickupLock is a kept key of pricing (a save that leaves it out keeps it) but Restore brings the old version back as it
+ * was: an old version without it restores "not set" (the default 300), so it is named in removeKeys for that save.
+ */
+const RESTORED_AS_THEY_WERE: Partial<Record<ConfigDoc, readonly string[]>> = { pricing: ["pickupLock"] };
+function restoredAbsent(doc: ConfigDoc, old: unknown): string[] {
+  return (RESTORED_AS_THEY_WERE[doc] ?? []).filter((key) => !(isObject(old) && key in (old as Record<string, unknown>)));
+}
+
+function withoutPickupLockSource(document: unknown): unknown {
+  if (!isObject(document)) return document;
+  const lock = (document as Record<string, unknown>)["pickupLock"];
+  if (!isObject(lock) || !("source" in (lock as Record<string, unknown>))) return document;
+  const { source: _served, ...stored } = lock as Record<string, unknown>;
+  void _served;
+  return { ...(document as Record<string, unknown>), pickupLock: stored };
+}
+
 function keepOnRestore(doc: ConfigDoc, old: Record<string, unknown>, live: { document: unknown } | undefined): { document: Record<string, unknown>; removed: string[] } {
   const keys = KEPT_ON_RESTORE[doc];
   if (keys === undefined) return { document: old, removed: [] };
@@ -739,7 +761,7 @@ export async function restoreVersion(trx: Trx, input: { doc: ConfigDoc; zoneId: 
   // v0.18.123 kept keys: a payout / debt key Restore removes (live lacks it) is named in removeKeys, else putDraft would
   // copy it back from the unpublished draft (Q-SCS-2: Restore keeps the payout / debt settings as they are live now).
   const kept = KEPT_KEYS[input.doc] ?? [];
-  const removedKept = removed.filter((key) => kept.includes(key));
+  const removedKept = [...removed.filter((key) => kept.includes(key)), ...restoredAbsent(input.doc, old.document)];
   const draft = await trx.selectFrom("config_drafts").select("version").where("doc", "=", input.doc).where("zone_id", "=", input.zoneId).executeTakeFirst();
   const saved = await putDraft(trx, { doc: input.doc, zoneId: input.zoneId, expectedVersion: draft?.version ?? 1, document, adminId: input.by, ...(removedKept.length > 0 ? { removeKeys: removedKept } : {}) }, now);
   return publishDraft(trx, { doc: input.doc, zoneId: input.zoneId, expectedVersion: saved.version, note: input.note ?? `Restore version ${input.version}`, publishedBy: input.by, approvedBy: null, restoredFrom: input.version }, now);

@@ -20,6 +20,9 @@ export const KEPT_KEYS: Partial<Record<ConfigDoc, readonly string[]>> = {
   // contract copy's configDocs.keptKeys.driver_app_config carries them.
   driver_app_config: [...new Set([...(listed["driver_app_config"] as string[]), "offers.autoOffline.silentExcludeSeconds", "offers.autoOffline.silentPushSeconds"])],
   rider_app_config: listed["rider_app_config"] as string[],
+  // v0.18.222 (contract.json#pickupLock.setting, configDocs.keptKeys.pricing): a pricing save that leaves pickupLock out
+  // keeps the stored radius; with none stored nothing is written (GET still serves the default 300, read-only).
+  pricing: listed["pricing"] as string[],
 };
 
 type Doc = Record<string, unknown>;
