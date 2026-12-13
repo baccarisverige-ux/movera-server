@@ -73,6 +73,8 @@ export interface QuotesTable {
   batch_id: ColumnType<string | null, string | null | undefined, string | null>;
   /** v0.18.222 (migration 0171): the ROOT quote whose lock gave this quote its price (kept or lowered); null otherwise. */
   lock_root_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** v0.18.222 (migration 0171): Quote.surge.until exactly as the quote showed it; null without one. */
+  surge_until: ColumnType<string | null, string | null | undefined, string | null>;
   created_at: Timestamp;
 }
 

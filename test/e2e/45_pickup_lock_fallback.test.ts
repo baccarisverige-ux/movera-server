@@ -3,7 +3,7 @@ import type { LatLng, Router } from "../../src/maps/routing.js";
 import { Sim, type Admin, type Json, type Rider } from "./harness.js";
 
 /**
- * v0.18.222 (Fable 2026-12-13, per-key fallback; contract.json#pickupLock): the radius of a lock is read from the pricing
+ * v0.18.222 (owner 2026-12-13, per-key fallback; contract.json#pickupLock): the radius of a lock is read from the pricing
  * document that priced the ROOT: its own stored pickupLock.meters, else the COUNTRY STANDARD's stored value (the standard
  * as it was live when the root was made), else 300. The admin GET shows the same with its source (own | standard |
  * default), never stored. One test per fallback step, quote side and admin side.

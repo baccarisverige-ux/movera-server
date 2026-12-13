@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { LatLng, Router } from "../../src/maps/routing.js";
-import { Sim, until, type Driver, type Json, type Rider } from "./harness.js";
+import { Sim, until, type Admin, type Driver, type Json, type Rider } from "./harness.js";
 
 /**
  * v0.18.222 (contract.json#pickupLock, PICKUP-LOCK-S proof): what happens after a lock. The booked trip of a KEPT quote
@@ -29,6 +29,7 @@ let sim: Sim;
 let rider: Rider;
 let other: Rider;
 let driver: Driver;
+let owner: Admin;
 
 const quoteOf = (body: Json, categoryId = "economy"): Json => (body["quotes"] as Json[]).find((q) => q["categoryId"] === categoryId)!;
 async function rootAnswer(categoryIds = ["economy", "comfort"]): Promise<Json> {
@@ -45,6 +46,7 @@ beforeAll(async () => {
   sim = await Sim.start({ router, now: ROOT_AT });
   rider = await sim.rider(0);
   other = await sim.rider(1);
+  owner = await sim.owner();
 }, 60_000);
 afterAll(async () => {
   await sim.stop();
@@ -218,5 +220,77 @@ describe("property through the API", () => {
     const unknown = await lock(other, NORTH_150, "qte_unknown");
     expect(unknown.status).toBe(201);
     expect(quoteOf(unknown.body)).not.toHaveProperty("priceLock");
+  });
+});
+
+describe("review 2026-12-13", () => {
+  it("a kept quote shows the ROOT's surge exactly (multiplier and until), also after the surge changed", async () => {
+    const window = { id: "s-lock", name: "Concert", multiplier: 1.5, startsAt: new Date(ROOT_AT.getTime() - 3_600_000).toISOString(), endsAt: new Date(ROOT_AT.getTime() + 3_600_000).toISOString() };
+    sim.clock.now = ROOT_AT;
+    await sim.publish(owner, "pricing", "Z001", (d) => ({ ...d, surge: { ...d["surge"], scheduled: [window] } }));
+    try {
+      const root = await rootAnswer(["economy"]);
+      expect(quoteOf(root)["surge"]).toEqual({ multiplier: 1.5, until: window.endsAt });
+      // The surge window changes after the root (a later end, a higher multiplier): a kept price does not move.
+      sim.clock.now = new Date(ROOT_AT.getTime() + 30_000);
+      await sim.publish(owner, "pricing", "Z001", (d) => ({ ...d, surge: { ...d["surge"], scheduled: [{ ...window, multiplier: 1.8, endsAt: new Date(ROOT_AT.getTime() + 7_200_000).toISOString() }] } }));
+      sim.clock.now = new Date(ROOT_AT.getTime() + 60_000);
+      const kept = quoteOf((await lock(rider, NORTH_150, quoteOf(root)["quoteId"], ["economy"])).body);
+      expect(kept["priceLock"]).toMatchObject({ result: "kept" });
+      expect(kept["surge"]).toEqual(quoteOf(root)["surge"]);
+      expect(kept["surgeMultiplier"]).toBe(quoteOf(root)["surgeMultiplier"]);
+      expect(kept["fareLines"]).toEqual(quoteOf(root)["fareLines"]);
+    } finally {
+      await sim.publish(owner, "pricing", "Z001", (d) => ({ ...d, surge: { ...d["surge"], scheduled: [] } }));
+    }
+  });
+
+  it("extras: server-added keys (airport at pickup and drop-off) never make equal requests differ; a rider extra the root lacked breaks the lock", async () => {
+    // An airport zone around the drop-off AND around both pickups: the root's stored price_extras carry
+    // pickupInAirportZone and dropoffInAirportZone (server keys), the raw lock request carries neither.
+    const box = (s: number, w: number, n: number, e: number) => ({ south: s, west: w, north: n, east: e, polygon: JSON.stringify([[s, w], [n, w], [n, e], [s, e]]) });
+    const zone = (id: string, b: ReturnType<typeof box>) => ({ zone_id: id, name: id, country: "SE", currency: "SEK", time_zone: "Europe/Stockholm", kind: "airport", center_lat: (b.south + b.north) / 2, center_lng: (b.west + b.east) / 2, open: true, names: JSON.stringify({ sv: id, fr: id, en: id }), ...b });
+    await sim.db.insertInto("zones").values([zone("ZAPD", box(59.349, 18.079, 59.351, 18.081)), zone("ZAPP", box(59.3295, 18.059, 59.3316, 18.061))] as never).execute();
+    try {
+      const root = await rootAnswer(["economy"]);
+      const rootRow = await row(quoteOf(root)["quoteId"]);
+      expect(rootRow.price_extras).toMatchObject({ pickupInAirportZone: true, dropoffInAirportZone: true });
+      sim.clock.now = new Date(ROOT_AT.getTime() + 60_000);
+      const same = quoteOf((await lock(rider, NORTH_150, quoteOf(root)["quoteId"], ["economy"])).body);
+      expect(same["priceLock"]).toMatchObject({ result: "kept" });
+      // A rider extra the root did not have (a fixed route): not the same ride, priced as today.
+      await sim.publish(owner, "pricing", "Z001", (d) => ({ ...d, fixedRoutes: [{ id: "R-lock", from: "A", to: "B", categoryId: "economy", price: { amountMinor: 39900, currency: "SEK" } }] }));
+      const withRoute = await rider.quote({ pickup: NORTH_150, dropoff: DROPOFF, stops: [], categoryIds: ["economy"], fixedRouteId: "R-lock", lockFromQuoteId: quoteOf(root)["quoteId"] });
+      expect(withRoute.status, JSON.stringify(withRoute.body)).toBe(201);
+      expect(quoteOf(withRoute.body)).not.toHaveProperty("priceLock");
+      // And the other way: a root WITH the fixed route, a lock request without it.
+      const routed = await rider.quote({ pickup: ROOT_PICKUP, dropoff: DROPOFF, stops: [], categoryIds: ["economy"], fixedRouteId: "R-lock" });
+      expect(routed.status).toBe(201);
+      const without = await lock(rider, NORTH_150, quoteOf(routed.body)["quoteId"], ["economy"]);
+      expect(quoteOf(without.body)).not.toHaveProperty("priceLock");
+      const withSame = await rider.quote({ pickup: NORTH_150, dropoff: DROPOFF, stops: [], categoryIds: ["economy"], fixedRouteId: "R-lock", lockFromQuoteId: quoteOf(routed.body)["quoteId"] });
+      expect(quoteOf(withSame.body)["priceLock"]).toMatchObject({ rootQuoteId: quoteOf(routed.body)["quoteId"] });
+    } finally {
+      await sim.publish(owner, "pricing", "Z001", (d) => ({ ...d, fixedRoutes: [] }));
+      await sim.db.updateTable("zones").set({ south: 0, north: 0.0001, west: 0, east: 0.0001, polygon: JSON.stringify([[0, 0], [0.0001, 0], [0.0001, 0.0001], [0, 0.0001]]) } as never).where("zone_id", "in", ["ZAPD", "ZAPP"]).execute();
+    }
+  });
+
+  it("another rider's quote id reveals nothing: the same answer as an unknown id, and no lock is taken on their rows", async () => {
+    const root = await rootAnswer(["economy"]);
+    sim.clock.now = new Date(ROOT_AT.getTime() + 60_000);
+    const strip = (body: Json) => JSON.stringify(body, (key, value) => (key === "quoteId" || key === "requestId" ? undefined : value));
+    const foreign = await lock(other, NORTH_150, quoteOf(root)["quoteId"], ["economy"]);
+    const unknown = await lock(other, NORTH_150, "qte_00000000000000000000000000", ["economy"]);
+    expect(foreign.status).toBe(201);
+    expect(strip(foreign.body)).toBe(strip(unknown.body));
+    // Not even a share lock on the owner's rows: the owner's booking is never made to wait by another rider.
+    await sim.db.transaction().execute(async (trx) => {
+      await trx.selectFrom("quotes").select("quote_id").where("quote_id", "=", quoteOf(root)["quoteId"]).forUpdate().execute();
+      const started = Date.now();
+      const res = await lock(other, NORTH_150, quoteOf(root)["quoteId"], ["economy"]);
+      expect(res.status).toBe(201);
+      expect(Date.now() - started).toBeLessThan(2000);
+    });
   });
 });

@@ -28,7 +28,7 @@ export function storedPickupLockMeters(doc: unknown): number | null {
 }
 
 /**
- * v0.18.222 (Fable 2026-12-13, per-key fallback): the radius = the document's own stored pickupLock.meters, else the
+ * v0.18.222 (owner 2026-12-13, per-key fallback): the radius = the document's own stored pickupLock.meters, else the
  * COUNTRY STANDARD's stored value, else 300. So a country set to 0 = off is off in every zone that has its own pricing
  * document but never set the radius itself. Pure: the caller hands in the two documents.
  */
@@ -139,6 +139,7 @@ type QuoteRow = {
   created_at: Date;
   batch_id: string | null;
   lock_root_id: string | null;
+  surge_until: string | null;
   applied_discount?: unknown;
 };
 
@@ -199,9 +200,10 @@ async function rootMaxMeters(ex: Executor, root: QuoteRow): Promise<number> {
  * answer is every quote of its batch. The batch rows are read FOR SHARE, so a booking of a root quote (POST /trips
  * reads it FOR UPDATE) and this lock are serialized: the lock sees the root either unused or used, never half.
  */
-export async function lockRootOf(trx: Trx, lockFromQuoteId: string): Promise<LockRoot | null> {
+export async function lockRootOf(trx: Trx, lockFromQuoteId: string, riderId: string): Promise<LockRoot | null> {
   const named = (await trx.selectFrom("quotes").selectAll().where("quote_id", "=", lockFromQuoteId).executeTakeFirst()) as QuoteRow | undefined;
-  if (named === undefined) return null;
+  // Another rider's quote is treated exactly as an unknown id: one read, no lock taken on their rows, the same answer.
+  if (named === undefined || named.rider_id !== riderId) return null;
   const rootId = named.lock_root_id ?? named.quote_id;
   const root = (await trx.selectFrom("quotes").selectAll().where("quote_id", "=", rootId).forShare().executeTakeFirst()) as QuoteRow | undefined;
   if (root === undefined || root.upgrade_for_trip_id !== null) return null;
@@ -233,7 +235,7 @@ export async function lockRootOf(trx: Trx, lockFromQuoteId: string): Promise<Loc
 }
 
 /**
- * v0.18.222 (contract.json#pickupLock.adminRead, Fable 2026-12-13): GET /admin/config/pricing always shows
+ * v0.18.222 (contract.json#pickupLock.adminRead, review 2026-12-13): GET /admin/config/pricing always shows
  * pickupLock { meters, source }: "own" = the document shown stores it; "standard" = it comes from the country standard
  * (a zone shown from the standard, or a zone's own document without the key while the standard's live document has
  * one); "default" = nobody stores it (300). Served only: nothing is written, source is never stored, and history /

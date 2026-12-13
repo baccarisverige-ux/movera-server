@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Sim, type Admin, type Json } from "./harness.js";
 
 /**
- * v0.18.222 (contract.json#pickupLock.setting; Fable 2026-12-13): GET /admin/config/pricing, draft and live, every
+ * v0.18.222 (contract.json#pickupLock.setting; review 2026-12-13): GET /admin/config/pricing, draft and live, every
  * scope, always shows pickupLock, filled with { meters: 300 } when the stored document has none. Reading never writes;
  * a document saved without the key stays without it; history keeps the stored documents as they are.
  */

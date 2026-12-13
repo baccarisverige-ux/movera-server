@@ -228,6 +228,7 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
         expires_at: expiresAt,
         used_at: null,
         batch_id: batchId,
+        surge_until: fare.surgeMultiplier > 1 && surge.until ? surge.until : null,
         created_at: now,
       })
       .execute();
@@ -274,7 +275,7 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
  * same root pickup (no walking the pin away in steps). Anything else: nothing changes, never an error.
  */
 async function applyPickupLock(trx: Trx, body: QuoteRequest, riderId: string, zone: { zoneId: string; open: boolean }, extras: PriceExtras, quotes: QuoteView[], now: Date): Promise<void> {
-  const root: LockRoot | null = await lockRootOf(trx, body.lockFromQuoteId!);
+  const root: LockRoot | null = await lockRootOf(trx, body.lockFromQuoteId!, riderId);
   if (root === null) return;
   const check: LockCheck = lockConditions(root.facts, {
     riderId,
@@ -335,7 +336,8 @@ async function applyPickupLock(trx: Trx, body: QuoteRequest, riderId: string, zo
       fareLines: rootRow.fare_lines as FareLine[],
       expiresAt: new Date(rootRow.expires_at).toISOString(),
       surgeMultiplier,
-      ...(surgeMultiplier > 1 ? { surge: { multiplier: surgeMultiplier } } : {}),
+      // The root's surge exactly as the root showed it (multiplier and its end), never re-derived now.
+      ...(surgeMultiplier > 1 ? { surge: { multiplier: surgeMultiplier, ...(rootRow.surge_until ? { until: rootRow.surge_until } : {}) } } : {}),
       ...(appliedDiscount ? { appliedDiscount } : {}),
       priceLock,
     };
