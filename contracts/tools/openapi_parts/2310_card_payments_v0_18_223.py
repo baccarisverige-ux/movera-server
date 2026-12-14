@@ -81,4 +81,4 @@ _cw["x-public"] = True
 _cw["parameters"] = [{"name": "Stripe-Signature", "in": "header", "required": True, "schema": {"type": "string", "maxLength": 2000}}]
 op("get", "/rider/card-debts", "listRiderCardDebts", "The rider's open card debts", ["rider"], "Rider · Payments",
    ok=(200, "CardDebtList"), read_only=True, desc=_V223 + _CP["cardDebts"] + " " + _CP["debtNoBlock"])
-S["DriverPayoutAccount"]["description"] += " " + _CP["refunds"] + " " + _CP["disputes"]
+S["DriverPayoutAccount"]["description"] += " " + _CP["refunds"] + " " + _CP["disputes"] + " " + _CP["settledFunds"] + " " + _CP["disputeHold"]
