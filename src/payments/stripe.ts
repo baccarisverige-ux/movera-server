@@ -81,7 +81,8 @@ export interface StripeApi {
 }
 
 /** A PaymentIntent's state as the card flows read it (requires_capture = held; succeeded = charged). */
-export type CardIntent = { id: string; status: string; amountMinor: number };
+export type CardIntent = { id: string; status: string; amountMinor: number; clientSecret?: string };
+export type StoredIntent = CardIntent & { currency: string; paymentMethodId: string | null; metadata: Record<string, string> };
 /**
  * contract.json#cardPayments (Stripe TEST mode until the owner connects the real account). Holds are manual-capture
  * PaymentIntents; Connect Express with separate charges and transfers. A refused card throws CardDeclined.
@@ -98,6 +99,9 @@ export interface StripeCardApi {
   /** An off-session charge on a saved card (the difference above the hold, a debt retry). */
   charge(input: { amountMinor: number; currency: string; customerId: string; paymentMethodId: string; metadata: Record<string, string>; idempotencyKey: string }): Promise<CardIntent>;
   cancel(paymentIntentId: string): Promise<void>;
+  retrieveIntent(id: string): Promise<StoredIntent>;
+  /** Held (requires_capture / requires_action) PaymentIntents made in the window, for the orphan sweep. */
+  openHolds(window: { createdAfter: Date; createdBefore: Date }): Promise<StoredIntent[]>;
   createAccount(input: { driverId: string; country: string; idempotencyKey: string }): Promise<{ id: string }>;
   accountLink(input: { accountId: string; refreshUrl: string; returnUrl: string }): Promise<{ url: string; expiresAt: Date }>;
   account(id: string): Promise<{ payoutsEnabled: boolean }>;
@@ -136,7 +140,8 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     if (!res.ok) throw new ApiError("unavailable", "The card payment service did not answer.", { reason: "payments_unavailable" });
     return body;
   };
-  const intent = (pi: Record<string, unknown>): CardIntent => ({ id: String(pi["id"]), status: String(pi["status"]), amountMinor: Number(pi["amount"]) });
+  const intent = (pi: Record<string, unknown>): CardIntent => ({ id: String(pi["id"]), status: String(pi["status"]), amountMinor: Number(pi["amount"]), ...(pi["client_secret"] ? { clientSecret: String(pi["client_secret"]) } : {}) });
+  const stored = (pi: Record<string, unknown>): StoredIntent => ({ ...intent(pi), currency: String(pi["currency"] ?? "").toUpperCase(), paymentMethodId: pi["payment_method"] ? String(pi["payment_method"]) : null, metadata: (pi["metadata"] ?? {}) as Record<string, string> });
   const meta = (form: Record<string, string>, metadata: Record<string, string>) => {
     for (const [k, v] of Object.entries(metadata)) form[`metadata[${k}]`] = v;
     return form;
@@ -181,6 +186,14 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     },
     async cancel(paymentIntentId) {
       await post(`payment_intents/${encodeURIComponent(paymentIntentId)}/cancel`, {});
+    },
+    async retrieveIntent(id) {
+      return stored(await get(`payment_intents/${encodeURIComponent(id)}`));
+    },
+    async openHolds({ createdAfter, createdBefore }) {
+      const q = new URLSearchParams({ limit: "100", "created[gte]": String(Math.floor(createdAfter.getTime() / 1000)), "created[lte]": String(Math.floor(createdBefore.getTime() / 1000)) });
+      const list = (await get(`payment_intents?${q.toString()}`))["data"];
+      return (Array.isArray(list) ? (list as Array<Record<string, unknown>>) : []).map(stored).filter((p) => p.status === "requires_capture" || p.status === "requires_action");
     },
     async createAccount({ driverId, country, idempotencyKey }) {
       const form = { type: "express", country, "capabilities[transfers][requested]": "true", "metadata[driverId]": driverId };

@@ -5,7 +5,7 @@ import { checkOpenBookedCap, checkWindow, planBookedRide } from "../reservations
 import { LIST_HELD } from "../reservations/view.js";
 import { appendTripEvent } from "../db/tripLog.js";
 import { checkPaymentMethod } from "./finish.js";
-import { cardHoldAtBooking } from "../payments/rideCard.js";
+import { cancelHoldQuietly, cardHoldAtBooking } from "../payments/rideCard.js";
 import { commissionOf } from "../rules/commission.js";
 import { TERMS_REASON, termsAccepted } from "../content/routes.js";
 import { sql } from "kysely";
@@ -253,19 +253,26 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   }
   // v0.18.223 (contract.json#cardPayments.hold): a card / Apple Pay ride (now or booked) is HELD now, never captured at
   // booking; a refused card is 402 payment_declined and this whole booking rolls back (nothing is booked).
-  await cardHoldAtBooking(trx, { tripId, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - walletApplied }, now);
-  await trx.updateTable("quotes").set({ used_at: now }).where("quote_id", "=", quote.quote_id).execute();
+  const heldIntent = await cardHoldAtBooking(trx, { tripId, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - walletApplied }, now);
+  // Fable 2026-12-14 (2): any error after the hold rolls the booking back; the hold is cancelled at once (and the orphan
+  // sweep cancels one whose transaction failed later, at commit).
+  try {
+    await trx.updateTable("quotes").set({ used_at: now }).where("quote_id", "=", quote.quote_id).execute();
 
-  let trip = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
-  trip = await applyCommand(trx, trip, { command: "request", actor: "rider", now });
-  if (trip.kind === "live") {
-    trip = await applyCommand(trx, trip, { command: "start_search", actor: "system", now, set: { search_started_at: now } });
-    await startSearch(trx, trip, now);
-  } else {
-    // v0.18.17 (contract.json#bookLater.plan): now-mode searches at once, list-mode goes on Scheduled rides + notice.
-    trip = await planBookedRide(trx, trip, now);
+    let trip = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    trip = await applyCommand(trx, trip, { command: "request", actor: "rider", now });
+    if (trip.kind === "live") {
+      trip = await applyCommand(trx, trip, { command: "start_search", actor: "system", now, set: { search_started_at: now } });
+      await startSearch(trx, trip, now);
+    } else {
+      // v0.18.17 (contract.json#bookLater.plan): now-mode searches at once, list-mode goes on Scheduled rides + notice.
+      trip = await planBookedRide(trx, trip, now);
+    }
+    return trip;
+  } catch (error) {
+    if (heldIntent) await cancelHoldQuietly(heldIntent);
+    throw error;
   }
-  return trip;
 }
 
 export async function getTrip(ex: Executor, tripId: string, who: MessageWho, now: Date = new Date()): Promise<Record<string, unknown>> {

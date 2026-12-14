@@ -4,7 +4,7 @@ import type { TripRow } from "../db/tripLog.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { cardSettingsOf, holdAmountOf, isCardMethod } from "./cardZone.js";
-import { CardDeclined, STRIPE_CURRENCIES, type StripeApi, type StripeCardApi } from "./stripe.js";
+import { CardDeclined, STRIPE_CURRENCIES, type CardIntent, type StripeApi, type StripeCardApi } from "./stripe.js";
 import "./cardSchema.js";
 
 /**
@@ -61,36 +61,76 @@ async function holdPercentOf(ex: Executor, zoneId: string): Promise<number> {
  * amountMinor = what the card pays (the fare less the wallet part). A refused card throws 402 payment_declined, so the
  * booking rolls back and nothing is booked.
  */
-export async function cardHoldAtBooking(trx: Trx, trip: { tripId: string; riderId: string; zoneId: string; method: string; paymentMethodId: string | null; currency: string; amountMinor: number }, now: Date): Promise<void> {
-  if (!isCardMethod(trip.method)) return;
+export async function cardHoldAtBooking(trx: Trx, trip: { tripId: string; riderId: string; zoneId: string; method: string; paymentMethodId: string | null; currency: string; amountMinor: number }, now: Date): Promise<string | null> {
+  if (!isCardMethod(trip.method)) return null;
   const card = cardFlows();
   if (!card) throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });
   if (!STRIPE_CURRENCIES.has(trip.currency)) throw badRequest("This payment method cannot be used. Choose another one.", "payment_method_not_available");
   if (!trip.paymentMethodId) throw badRequest("Choose a card first.", "payment_method_required");
-  if (trip.method === "card") {
-    const saved = await trx.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", trip.paymentMethodId).where("rider_id", "=", trip.riderId).where("removed_at", "is", null).executeTakeFirst();
-    if (!saved) throw badRequest("This card is not one of your saved cards.", "card_not_found");
-  }
   const holdMinor = holdAmountOf(Math.max(0, trip.amountMinor), await holdPercentOf(trx, trip.zoneId));
-  if (holdMinor <= 0) return; // the wallet pays it all: nothing to hold
-  const customerId = await customerOf(trx, card, trip.riderId, now);
-  let intent;
-  try {
-    intent = await card.hold({ amountMinor: holdMinor, currency: trip.currency, customerId, paymentMethodId: trip.paymentMethodId, metadata: { purpose: "ride_fare", tripId: trip.tripId }, idempotencyKey: `ride_hold:${trip.tripId}` });
-  } catch (e) {
-    if (e instanceof CardDeclined) throw declined();
-    throw e;
-  }
-  if (intent.status !== "requires_capture") {
-    // 3-D Secure asked or anything else that is not a hold: never left open, nothing booked.
-    await card.cancel(intent.id).catch(() => undefined);
-    throw declined();
+  if (holdMinor <= 0) return null; // the wallet pays it all: nothing to hold
+  let intent: CardIntent;
+  let paymentMethodId = trip.paymentMethodId;
+  if (trip.paymentMethodId.startsWith("pi_")) {
+    // Fable 2026-12-14 (1, 3-D Secure): the second POST /trips after the rider finished the bank's check in Stripe's
+    // sheet names the hold the first one made (402 payment_action_required). It must be this rider's, held, and cover
+    // the hold of THIS price; it is adopted, never placed twice.
+    const held = await card.retrieveIntent(trip.paymentMethodId);
+    if (held.metadata["riderId"] !== trip.riderId || held.metadata["purpose"] !== "ride_fare" || held.status !== "requires_capture" || held.amountMinor < holdMinor || held.currency !== trip.currency || !held.paymentMethodId) throw declined();
+    const taken = await trx.selectFrom("trips").select("trip_id").where("payment_intent_id", "=", held.id).executeTakeFirst();
+    if (taken) throw declined();
+    intent = held;
+    paymentMethodId = held.paymentMethodId;
+  } else {
+    if (trip.method === "card") {
+      const saved = await trx.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", trip.paymentMethodId).where("rider_id", "=", trip.riderId).where("removed_at", "is", null).executeTakeFirst();
+      if (!saved) throw badRequest("This card is not one of your saved cards.", "card_not_found");
+    }
+    const customerId = await customerOf(trx, card, trip.riderId, now);
+    try {
+      intent = await card.hold({ amountMinor: holdMinor, currency: trip.currency, customerId, paymentMethodId: trip.paymentMethodId, metadata: { purpose: "ride_fare", tripId: trip.tripId, riderId: trip.riderId }, idempotencyKey: `ride_hold:${trip.tripId}` });
+    } catch (e) {
+      if (e instanceof CardDeclined) throw declined();
+      throw e;
+    }
+    if (intent.status === "requires_action" && intent.clientSecret) {
+      // Fable 2026-12-14 (1): on-session SCA is not a decline. Nothing is booked; the app finishes the check with this
+      // client secret and books again with paymentMethodId = the PaymentIntent id. A check never finished is cancelled
+      // by the orphan sweep (cancelOrphanHolds).
+      throw new ApiError("conflict", "Your bank asks you to confirm this payment.", { reason: "payment_action_required", httpStatus: 402, details: [`paymentIntentId:${intent.id}`, `clientSecret:${intent.clientSecret}`] });
+    }
+    if (intent.status !== "requires_capture") {
+      await card.cancel(intent.id).catch(() => undefined);
+      throw declined();
+    }
   }
   await trx
     .updateTable("trips")
-    .set({ payment_intent_id: intent.id, hold_amount_minor: holdMinor, hold_expires_at: new Date(now.getTime() + HOLD_LIFETIME_MS), card_state: "held", payment_status: "authorized" })
+    .set({ payment_intent_id: intent.id, payment_method_id: paymentMethodId, hold_amount_minor: holdMinor, hold_expires_at: new Date(now.getTime() + HOLD_LIFETIME_MS), card_state: "held", payment_status: "authorized" })
     .where("trip_id", "=", trip.tripId)
     .execute();
+  return intent.id;
+}
+
+/** Cancels a hold whose booking failed after it was placed (never throws: the orphan sweep is the second net). */
+export async function cancelHoldQuietly(intentId: string): Promise<void> {
+  await cardFlows()?.cancel(intentId).catch(() => undefined);
+}
+
+/** Fable 2026-12-14 (2): ride holds at Stripe with no trip (a booking that failed or was never finished) are cancelled. */
+export const ORPHAN_AFTER_MS = 30 * 60 * 1000;
+export async function cancelOrphanHolds(ex: Executor, now: Date): Promise<number> {
+  const card = cardFlows();
+  if (!card) return 0;
+  let cancelled = 0;
+  for (const h of await card.openHolds({ createdBefore: new Date(now.getTime() - ORPHAN_AFTER_MS), createdAfter: new Date(now.getTime() - 8 * 24 * 60 * 60 * 1000) })) {
+    if (h.metadata["purpose"] !== "ride_fare") continue;
+    const trip = await ex.selectFrom("trips").select("trip_id").where("payment_intent_id", "=", h.id).executeTakeFirst();
+    if (trip) continue;
+    await card.cancel(h.id).catch(() => undefined);
+    cancelled++;
+  }
+  return cancelled;
 }
 
 type HeldTrip = Pick<TripRow, "trip_id" | "rider_id" | "zone_id" | "status" | "currency" | "fare_minor" | "wallet_applied_minor" | "payment_status" | "payment_method_id" | "ended_at"> & {
@@ -193,7 +233,7 @@ export async function renewHold(trx: Trx, card: StripeCardApi, trip: HeldTrip, n
   if (!trip.payment_method_id || !trip.hold_expires_at) return false;
   let intent;
   try {
-    intent = await card.hold({ amountMinor: Number(trip.hold_amount_minor), currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_fare", tripId: trip.trip_id, renewal: "1" }, idempotencyKey: `ride_hold:${trip.trip_id}:${trip.hold_expires_at.getTime()}` });
+    intent = await card.hold({ amountMinor: Number(trip.hold_amount_minor), currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_fare", tripId: trip.trip_id, riderId: trip.rider_id, renewal: "1" }, idempotencyKey: `ride_hold:${trip.trip_id}:${trip.hold_expires_at.getTime()}` });
   } catch (e) {
     if (e instanceof CardDeclined) return false;
     throw e;

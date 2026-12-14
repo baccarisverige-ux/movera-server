@@ -3,7 +3,8 @@ import { nextPayoutOf, payoutSentNotice } from "../admin/payouts.js";
 import { freezePayoutSummary } from "../admin/payoutSummary.js";
 import type { Executor, Trx } from "../db/db.js";
 import { countryHome } from "../drivers/payRequest.js";
-import { moveraBalanceOf, owedByDriver } from "../drivers/owes.js";
+import { sql } from "kysely";
+import { moveraBalanceOf, owedByDriver, PAID_AFTER_PAYOUT } from "../drivers/owes.js";
 import { ApiError } from "../http/errors.js";
 import { cardFlows } from "./rideCard.js";
 import type { StripeCardApi } from "./stripe.js";
@@ -93,14 +94,20 @@ export async function transferDriver(trx: Trx, card: StripeCardApi, driverId: st
   const account = await trx.selectFrom("driver_payout_accounts").selectAll().where("driver_id", "=", driverId).executeTakeFirst();
   if (!driver || account?.status !== "active") return 0;
   let sent = 0;
-  for (const payout of await pendingPayouts(trx, driverId)) {
+  for (const listed of await pendingPayouts(trx, driverId)) {
+    // Fable 2026-12-14 (3): the payout row locked and read again (an admin "Mark as paid" in between wins, never both).
+    const payout = await trx.selectFrom("payouts").select(["payout_id", "zone_id", "currency", "amount_minor", "period_start", "status"]).where("payout_id", "=", listed.payout_id).forUpdate().executeTakeFirst();
+    if (!payout || payout.status !== "pending" || Number(payout.amount_minor) <= 0) continue;
+    if (await trx.selectFrom("card_transfers").select("payout_id").where("payout_id", "=", payout.payout_id).executeTakeFirst()) continue;
     const gross = Number(payout.amount_minor);
-    // Fable 2026-12-14 item 7: the cash commission he still owes is taken from this payout (recorded as paid to Movera).
-    const owed = (await owedByDriver(trx, [driverId], payout.currency)).get(driverId) ?? 0;
+    // Fable 2026-12-14 (4): the payout already has this period's cash taken off; only OLDER owes (negative payouts of
+    // earlier periods still pending) are taken from it, recorded as "Driver paid Movera". Never the current period twice.
+    const owed = await olderOwes(trx, driverId, payout.currency, payout.period_start);
     const netted = Math.min(owed, gross);
     const amount = gross - netted;
     if (netted > 0) {
-      await recordPaidToMovera(trx, { adminId: null, driverId, zone: payout.zone_id ?? driver.zone_ids[0] ?? null, currency: payout.currency, amountMinor: netted, owedBefore: owed, reason: `Netted from card payout ${payout.payout_id}`, action: "driver.paid_movera_card_payout" }, now);
+      const owedBefore = (await owedByDriver(trx, [driverId], payout.currency)).get(driverId) ?? 0;
+      await recordPaidToMovera(trx, { adminId: null, driverId, zone: payout.zone_id ?? driver.zone_ids[0] ?? null, currency: payout.currency, amountMinor: netted, owedBefore, reason: `Netted from card payout ${payout.payout_id}`, action: "driver.paid_movera_card_payout" }, now);
     }
     if (amount > 0) {
       const transfer = await card.transfer({ amountMinor: amount, currency: payout.currency, destination: account.account_id, metadata: { purpose: "driver_payout", payoutId: payout.payout_id, driverId }, idempotencyKey: `card_payout:${payout.payout_id}` });
@@ -112,6 +119,20 @@ export async function transferDriver(trx: Trx, card: StripeCardApi, driverId: st
     sent++;
   }
   return sent;
+}
+
+/** What he still owes from periods before `before`: his pending negative payouts less what he paid on them since. */
+export async function olderOwes(ex: Executor, driverId: string, currency: string, before: Date): Promise<number> {
+  const row = await ex
+    .selectFrom("payouts as p")
+    .select(sql<string>`coalesce(sum(p.amount_minor + ${PAID_AFTER_PAYOUT}), 0)`.as("sum"))
+    .where("p.driver_id", "=", driverId)
+    .where("p.currency", "=", currency)
+    .where("p.amount_minor", "<", "0")
+    .where("p.status", "in", ["pending", "pending_approval"])
+    .where("p.period_start", "<", before)
+    .executeTakeFirst();
+  return Math.max(0, -Number(row?.sum ?? 0));
 }
 
 /** The transfer run: every driver with an active account and a pending payout. */

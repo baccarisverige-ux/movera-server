@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import "../payments/cardSchema.js";
 import type { Principal } from "../auth/guard.js";
 import { adminCoversZone } from "../auth/guard.js";
 import { contract } from "../contract/contract.js";
@@ -518,6 +519,9 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   const row = await payoutForAdmin(trx, who, payoutId, true);
   if (row.status === "paid") throw new ApiError("invalid_transition", "This payout is already paid.", { reason: "already_paid" });
   if (row.status === "pending_approval") throw new ApiError("conflict", "This payout's run is not approved yet.", { reason: "run_not_approved" });
+  // v0.18.223 (Fable 2026-12-14, 3): a payout Stripe Connect pays (a transfer made, or the driver's account active) is
+  // never marked paid by hand too.
+  if (await cardPaysPayout(trx, payoutId, row.driver_id)) throw new ApiError("conflict", "This payout is paid by card transfer (Stripe Connect).", { reason: "paid_by_card_transfer" });
   await trx.updateTable("payouts").set({ status: "paid", paid_at: now, paid_by: who.subjectId, ...(body.note ? { note: body.note } : {}) }).where("payout_id", "=", payoutId).execute();
   // v0.18.95 BQ-M26 (payoutSummary.frozenWhenPaid): the numbers at this moment are the payout's numbers from now on.
   await freezePayoutSummary(trx, row);
@@ -607,4 +611,12 @@ export async function payoutSentNotice(trx: Trx, row: { payout_id: string; drive
     deepLink: PAYOUT_SENT.deepLink.replace("{payoutId}", row.payout_id),
     data: { payoutId: row.payout_id, amount, texts: { title: PAYOUT_SENT.texts.title, body } },
   }, now);
+}
+
+/** v0.18.223: the payout has a Stripe transfer, or its driver's Stripe Connect account is active (the card job pays it). */
+async function cardPaysPayout(ex: Executor, payoutId: string, driverId: string): Promise<boolean> {
+  const sent = await ex.selectFrom("card_transfers").select("payout_id").where("payout_id", "=", payoutId).executeTakeFirst();
+  if (sent) return true;
+  const account = await ex.selectFrom("driver_payout_accounts").select("status").where("driver_id", "=", driverId).executeTakeFirst();
+  return account?.status === "active";
 }

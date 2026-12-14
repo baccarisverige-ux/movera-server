@@ -1,6 +1,6 @@
 import type { Executor } from "../db/db.js";
 import { transferRun } from "../payments/connect.js";
-import { cardFlows, cardSweep } from "../payments/rideCard.js";
+import { cancelOrphanHolds, cardFlows, cardSweep } from "../payments/rideCard.js";
 import type { TimerHandler } from "./timers.js";
 
 /**
@@ -16,6 +16,7 @@ export const cardSweepHandler: TimerHandler = async (trx, timer) => {
   const now = timer.firedAt;
   await cardSweep(trx, now);
   await transferRun(trx, now);
+  await cancelOrphanHolds(trx, now);
   await trx
     .insertInto("timers")
     .values({ kind: CARD_SWEEP, ref_id: "all", due_at: new Date(now.getTime() + CARD_SWEEP_EVERY_MS) })
