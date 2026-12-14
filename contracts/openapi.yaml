@@ -810,6 +810,19 @@ paths:
           $ref: '#/components/responses/Unavailable'
         '426':
           $ref: '#/components/responses/UpgradeRequired'
+        '402':
+          description: 'v0.18.223 (contract.json#cardPayments): payment_declined | payment_action_required (code conflict;
+            decide by reason). payment_declined and payment_action_required are both HTTP 402 with ErrorCode conflict; the
+            apps decide by reason only (never by the status code alone).'
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       description: 'v0.18.44 §67: POST /quotes and POST /trips refuse a drop-off closer than minTripMeters to the pickup:
         400 invalid_request, reason dropoff_too_close, details [''meters=<n>'', ''limitMeters=<m>'']. /trips re-checks with
         the zone''s live value (the admin may have raised it since the quote). The older samePointWarnMeters warning (v0.18.30)
@@ -868,14 +881,37 @@ paths:
         differed: the app asks a new price from the pin and shows it (a rise is asked as in priceChangeAsk, a drop books silently),
         so a move into another price area is always re-priced. v0.18.223 (contract.json#cardPayments): At booking (now and
         booked rides alike) the server places a Stripe manual-capture hold of holdAmount = ceil(price × (100 + holdPercent)
-        / 100) in minor units on the rider''s chosen card or Apple Pay (PaymentIntent capture_method manual). Trip.paymentStatus
-        held. A booked ride is held at booking; a hold that would expire before the ride is renewed by the server. A hold
-        refused at booking = POST /trips 402 payment_declined, nothing is booked, the rider can pick another method. REPLACES
-        the v0.18.17 Q4 ''Charge at booking'' rule (contract.json bookLater card text, openapi POST /trips): a booked (scheduled)
-        ride paid by card or apple_pay is now HELD at booking (manual capture, Trip.paymentStatus held), NOT captured; the
-        final price is captured at finish, a free cancel releases the hold. A card debt (a capture or extra charge declined
-        after the ride) does NOT count toward CountryRules.maxRiderDebt and never makes POST /trips answer rider_debt_above_max;
-        it never blocks booking (owner 2026-12-14: debt, no block). Only the older pay-in-car debts count there, as before.'
+        / 100) in minor units on the rider''s chosen card or Apple Pay (PaymentIntent capture_method manual, setup_future_usage
+        off_session, purpose ride_fare, statement descriptor MOVERA RIDE). Trip.paymentStatus authorized. The hold ends at
+        Stripe''s capture_before (5 days when Stripe gives none). A booked ride is held at booking; if that hold will not
+        cover the ride (it ends before the pickup), ONE new hold is placed about 1 day before pickup. A hold refused at booking
+        = POST /trips HTTP 402, code conflict, reason payment_declined; nothing is booked; the rider can pick another method.
+        3-D Secure: when the bank asks for a check, POST /trips answers HTTP 402, code conflict, reason payment_action_required,
+        details ["paymentIntentId:<pi_...>"] ONLY (never the client secret); nothing is booked. The app reads the client secret
+        from GET /rider/cards/intents/{paymentIntentId} (the rider''s own hold only; another rider''s or unknown = 404), finishes
+        the check in Stripe''s own sheet and sends POST /trips again with paymentMethodId = the pi_ id. The server adopts
+        that hold only if it belongs to the same rider, its purpose is ride_fare, it is held (requires_capture) and its amount
+        covers the holdAmount; otherwise 402 payment_declined. A check not finished is cancelled by the server after 30 minutes.
+        REPLACES the v0.18.17 Q4 ''Charge at booking'' rule (contract.json bookLater card text, openapi POST /trips): a booked
+        (scheduled) ride paid by card or apple_pay is now HELD at booking (manual capture, Trip.paymentStatus authorized),
+        NOT captured; the final price is captured at finish, a free cancel releases the hold. A card debt (a capture or extra
+        charge declined after the ride) never counts toward CountryRules.maxRiderDebt and never makes POST /trips answer rider_debt_above_max;
+        it never blocks booking (owner 2026-12-14: debt, no block). Only the older pay-in-car debts count there, as before.
+        v0.18.223 (contract.json#cardPayments): payment_declined and payment_action_required are both HTTP 402 with ErrorCode
+        conflict; the apps decide by reason only (never by the status code alone). Trip.paymentStatus (PaymentStatus) is authorized
+        while the card is held and captured once it is charged (failed when the hold was refused; refunded / partially_refunded
+        after a refund). The finer detail held | captured | released | debt is server-only (trips.card_state) and is not sent
+        to the apps. Rider only. POST /rider/cards/setup-intent → { setupIntentId, clientSecret, customerId, customerSessionClientSecret,
+        publishableKey, consentText } for Stripe''s PaymentSheet (setup mode, Link ON); consentText is shown above the save
+        button. POST /rider/cards { paymentMethodId: pm_..., consent: true } saves the confirmed card → SavedCard (consent
+        must be true, else 400 invalid_request); GET /rider/cards → { cards: SavedCard[] } (active cards only); DELETE /rider/cards/{paymentMethodId}
+        → 204, detaches it at Stripe, the row is kept (deletedAt), never removed; 409 conflict reason card_in_use while the
+        card holds an open ride or a card debt. Limits: setup-intent 429 rate_limited reason card_setup_rate_limited (5 per
+        rider per hour, 20 per IP per hour); at most 10 saved cards: 409 conflict reason card_limit_reached. GET /rider/cards/intents/{paymentIntentId}
+        → { paymentIntentId, clientSecret, status } of the rider''s own ride hold only (3-D Secure). POST /trips with paymentMethod
+        card needs paymentMethodId = one of the rider''s saved, not deleted cards: missing → 400 invalid_request reason payment_method_required;
+        unknown, deleted or another rider''s → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time
+        pm_ from the Apple Pay sheet as paymentMethodId (not saved).'
   /trips/{tripId}:
     get:
       operationId: getTrip
@@ -26441,6 +26477,353 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /rider/cards/setup-intent:
+    post:
+      operationId: createRiderCardSetupIntent
+      summary: Start adding a card (Stripe PaymentSheet, setup mode)
+      description: 'v0.18.223 (contract.json#cardPayments): Rider only. POST /rider/cards/setup-intent → { setupIntentId,
+        clientSecret, customerId, customerSessionClientSecret, publishableKey, consentText } for Stripe''s PaymentSheet (setup
+        mode, Link ON); consentText is shown above the save button. POST /rider/cards { paymentMethodId: pm_..., consent:
+        true } saves the confirmed card → SavedCard (consent must be true, else 400 invalid_request); GET /rider/cards → {
+        cards: SavedCard[] } (active cards only); DELETE /rider/cards/{paymentMethodId} → 204, detaches it at Stripe, the
+        row is kept (deletedAt), never removed; 409 conflict reason card_in_use while the card holds an open ride or a card
+        debt. Limits: setup-intent 429 rate_limited reason card_setup_rate_limited (5 per rider per hour, 20 per IP per hour);
+        at most 10 saved cards: 409 conflict reason card_limit_reached. GET /rider/cards/intents/{paymentIntentId} → { paymentIntentId,
+        clientSecret, status } of the rider''s own ride hold only (3-D Secure). POST /trips with paymentMethod card needs
+        paymentMethodId = one of the rider''s saved, not deleted cards: missing → 400 invalid_request reason payment_method_required;
+        unknown, deleted or another rider''s → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time
+        pm_ from the Apple Pay sheet as paymentMethodId (not saved).'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardSetupIntent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /rider/cards:
+    post:
+      operationId: saveRiderCard
+      summary: Save a confirmed card
+      description: 'v0.18.223 (contract.json#cardPayments): Rider only. POST /rider/cards/setup-intent → { setupIntentId,
+        clientSecret, customerId, customerSessionClientSecret, publishableKey, consentText } for Stripe''s PaymentSheet (setup
+        mode, Link ON); consentText is shown above the save button. POST /rider/cards { paymentMethodId: pm_..., consent:
+        true } saves the confirmed card → SavedCard (consent must be true, else 400 invalid_request); GET /rider/cards → {
+        cards: SavedCard[] } (active cards only); DELETE /rider/cards/{paymentMethodId} → 204, detaches it at Stripe, the
+        row is kept (deletedAt), never removed; 409 conflict reason card_in_use while the card holds an open ride or a card
+        debt. Limits: setup-intent 429 rate_limited reason card_setup_rate_limited (5 per rider per hour, 20 per IP per hour);
+        at most 10 saved cards: 409 conflict reason card_limit_reached. GET /rider/cards/intents/{paymentIntentId} → { paymentIntentId,
+        clientSecret, status } of the rider''s own ride hold only (3-D Secure). POST /trips with paymentMethod card needs
+        paymentMethodId = one of the rider''s saved, not deleted cards: missing → 400 invalid_request reason payment_method_required;
+        unknown, deleted or another rider''s → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time
+        pm_ from the Apple Pay sheet as paymentMethodId (not saved).'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveCardRequest'
+      responses:
+        '201':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedCard'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    get:
+      operationId: listRiderCards
+      summary: The rider's saved cards
+      description: 'v0.18.223 (contract.json#cardPayments): Rider only. POST /rider/cards/setup-intent → { setupIntentId,
+        clientSecret, customerId, customerSessionClientSecret, publishableKey, consentText } for Stripe''s PaymentSheet (setup
+        mode, Link ON); consentText is shown above the save button. POST /rider/cards { paymentMethodId: pm_..., consent:
+        true } saves the confirmed card → SavedCard (consent must be true, else 400 invalid_request); GET /rider/cards → {
+        cards: SavedCard[] } (active cards only); DELETE /rider/cards/{paymentMethodId} → 204, detaches it at Stripe, the
+        row is kept (deletedAt), never removed; 409 conflict reason card_in_use while the card holds an open ride or a card
+        debt. Limits: setup-intent 429 rate_limited reason card_setup_rate_limited (5 per rider per hour, 20 per IP per hour);
+        at most 10 saved cards: 409 conflict reason card_limit_reached. GET /rider/cards/intents/{paymentIntentId} → { paymentIntentId,
+        clientSecret, status } of the rider''s own ride hold only (3-D Secure). POST /trips with paymentMethod card needs
+        paymentMethodId = one of the rider''s saved, not deleted cards: missing → 400 invalid_request reason payment_method_required;
+        unknown, deleted or another rider''s → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time
+        pm_ from the Apple Pay sheet as paymentMethodId (not saved).'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedCardList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /rider/cards/{paymentMethodId}:
+    delete:
+      operationId: removeRiderCard
+      summary: Remove a saved card (the row is kept)
+      description: 'v0.18.223 (contract.json#cardPayments): Rider only. POST /rider/cards/setup-intent → { setupIntentId,
+        clientSecret, customerId, customerSessionClientSecret, publishableKey, consentText } for Stripe''s PaymentSheet (setup
+        mode, Link ON); consentText is shown above the save button. POST /rider/cards { paymentMethodId: pm_..., consent:
+        true } saves the confirmed card → SavedCard (consent must be true, else 400 invalid_request); GET /rider/cards → {
+        cards: SavedCard[] } (active cards only); DELETE /rider/cards/{paymentMethodId} → 204, detaches it at Stripe, the
+        row is kept (deletedAt), never removed; 409 conflict reason card_in_use while the card holds an open ride or a card
+        debt. Limits: setup-intent 429 rate_limited reason card_setup_rate_limited (5 per rider per hour, 20 per IP per hour);
+        at most 10 saved cards: 409 conflict reason card_limit_reached. GET /rider/cards/intents/{paymentIntentId} → { paymentIntentId,
+        clientSecret, status } of the rider''s own ride hold only (3-D Secure). POST /trips with paymentMethod card needs
+        paymentMethodId = one of the rider''s saved, not deleted cards: missing → 400 invalid_request reason payment_method_required;
+        unknown, deleted or another rider''s → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time
+        pm_ from the Apple Pay sheet as paymentMethodId (not saved).'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      parameters:
+      - name: paymentMethodId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description: Stripe PaymentMethod id (pm_...).
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '204':
+          description: No content
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /rider/cards/intents/{paymentIntentId}:
+    get:
+      operationId: getRiderCardIntent
+      summary: The client secret of the rider's own ride hold (3-D Secure)
+      description: 'v0.18.223 (contract.json#cardPayments): At booking (now and booked rides alike) the server places a Stripe
+        manual-capture hold of holdAmount = ceil(price × (100 + holdPercent) / 100) in minor units on the rider''s chosen
+        card or Apple Pay (PaymentIntent capture_method manual, setup_future_usage off_session, purpose ride_fare, statement
+        descriptor MOVERA RIDE). Trip.paymentStatus authorized. The hold ends at Stripe''s capture_before (5 days when Stripe
+        gives none). A booked ride is held at booking; if that hold will not cover the ride (it ends before the pickup), ONE
+        new hold is placed about 1 day before pickup. A hold refused at booking = POST /trips HTTP 402, code conflict, reason
+        payment_declined; nothing is booked; the rider can pick another method. 3-D Secure: when the bank asks for a check,
+        POST /trips answers HTTP 402, code conflict, reason payment_action_required, details ["paymentIntentId:<pi_...>"]
+        ONLY (never the client secret); nothing is booked. The app reads the client secret from GET /rider/cards/intents/{paymentIntentId}
+        (the rider''s own hold only; another rider''s or unknown = 404), finishes the check in Stripe''s own sheet and sends
+        POST /trips again with paymentMethodId = the pi_ id. The server adopts that hold only if it belongs to the same rider,
+        its purpose is ride_fare, it is held (requires_capture) and its amount covers the holdAmount; otherwise 402 payment_declined.
+        A check not finished is cancelled by the server after 30 minutes.'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      x-read-only: true
+      parameters:
+      - name: paymentIntentId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description: pi_... from the 402 payment_action_required details.
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardPaymentIntentSecret'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /webhooks/stripe-connect:
+    post:
+      operationId: stripeConnectWebhook
+      summary: Stripe Connect events (own secret, no sign-in)
+      description: 'v0.18.223 (contract.json#cardPayments): POST /webhooks/stripe-connect (no sign-in; Stripe calls it): the
+        Connect account events (account.updated, transfer and payout events), signature checked with its OWN secret STRIPE_CONNECT_WEBHOOK_SECRET
+        (never the platform STRIPE_WEBHOOK_SECRET of POST /webhooks/stripe). Values never in code, config or logs. A lost
+        dispute claws the driver''s share back on his next weekly payout (a payout line; owed to Movera as drivers.owes when
+        there is no later payout); a won dispute takes nothing. Disputes, failed refunds, reversed or failed transfers and
+        a low Stripe balance raise a payment_failed alert for the admin.'
+      tags:
+      - System
+      x-actor: []
+      parameters:
+      - name: Stripe-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+          maxLength: 2000
+      responses:
+        '200':
+          description: No content
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      security: []
+      x-public: true
+  /rider/card-debts:
+    get:
+      operationId: listRiderCardDebts
+      summary: The rider's open card debts
+      description: 'v0.18.223 (contract.json#cardPayments): GET /rider/card-debts (rider) → { debts: CardDebt[] }: the rider''s
+        open card debts, status open (retries running) or next_payment (taken with the next card ride), each with amount,
+        tripId, createdAt and nextRetryAt (null when next_payment). Paid debts are not listed. A card debt (a capture or extra
+        charge declined after the ride) never counts toward CountryRules.maxRiderDebt and never makes POST /trips answer rider_debt_above_max;
+        it never blocks booking (owner 2026-12-14: debt, no block). Only the older pay-in-car debts count there, as before.'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardDebtList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -27207,7 +27590,10 @@ components:
         to: partially_refunded
       - from: partially_refunded
         to: refunded
-      description: Payment machine; changes after `completed` via `payment_updated`.
+      description: 'Payment machine; changes after `completed` via `payment_updated`. v0.18.223 (contract.json#cardPayments):
+        Trip.paymentStatus (PaymentStatus) is authorized while the card is held and captured once it is charged (failed when
+        the hold was refused; refunded / partially_refunded after a refund). The finer detail held | captured | released |
+        debt is server-only (trips.card_state) and is not sent to the apps.'
     RatingStatus:
       type: string
       enum:
@@ -27992,12 +28378,12 @@ components:
           $ref: '#/components/schemas/PaymentStatus'
           description: 'v0.18.223 (contract.json#cardPayments): At finish the server captures the final price. Final ≤ holdAmount:
             capture final, the rest is released. Final > holdAmount: capture the hold and charge the difference on the same
-            card off-session; if that fails, the difference is a debt. Cancel or no-show: capture only the owed fee (0 = cancel
-            the hold). Trip.paymentStatus captured | released | debt. If the card declines after the ride the rider owes the
-            amount (debtModel) but is NOT blocked: she can still book. The server retries the card automatically (after 1
-            h, 24 h, 72 h) and otherwise adds the owed amount to her next payment (card: captured with the next ride; pay
-            in car: completePreview.cashDueSplit as today). The rider app shows a notice with ''Pay now'' (another card) and
-            ''Later''.'
+            card off-session; if that fails, the difference is a card debt. Cancel or no-show: capture only the owed fee (0
+            = cancel the hold). Trip.paymentStatus then captured (see status). If the card declines after the ride the rider
+            owes the amount as a card debt but is NOT blocked: she can still book. The server retries the same card automatically
+            after 1 h, 24 h and 72 h; after that the debt is next_payment and is charged together with her next CARD ride
+            (captured with it). Adding it to a pay-in-car ride comes LATER (after wallet #380 / promotions #388), not in this
+            version. The rider app shows a notice with ''Pay now'' (another card) and ''Later'' (GET /rider/card-debts).'
         ratingStatus:
           $ref: '#/components/schemas/RatingStatus'
         driver:
@@ -54952,9 +55338,15 @@ components:
       type: object
       description: 'v0.18.223 (contract.json#cardPayments): Stripe Connect Express, separate charges and transfers: Movera
         charges the rider; weekly the server transfers to each driver with an active account the sum of his card rides (fare
-        minus commission, minus any cash commission he owes, drivers.owes). Movera pays the Stripe fee (never taken from the
-        driver). No account or not yet active: the amount is kept in heldBalance and paid in the first weekly payout after
-        the account is active.'
+        minus commission). Only drivers.owes from OLDER periods are subtracted (never the current week''s). Movera pays the
+        Stripe fee (never taken from the driver). No account or not yet active: the amount is kept in heldBalance and paid
+        in the first weekly payout after the account is active. A payout sent as a Connect transfer is never marked paid by
+        hand: the admin ''mark paid'' answers 409 conflict reason paid_by_card_transfer. Admin only (existing refund flow);
+        the rider''s card is refunded by Movera. The driver''s share is taken back only when the admin ticks ''Take from driver'':
+        it is then a line on his next weekly payout (subtracted from the transfer); with no later payout it becomes a drivers.owes
+        debt. Never a Stripe transfer reversal. A lost dispute claws the driver''s share back on his next weekly payout (a
+        payout line; owed to Movera as drivers.owes when there is no later payout); a won dispute takes nothing. Disputes,
+        failed refunds, reversed or failed transfers and a low Stripe balance raise a payment_failed alert for the admin.'
       required:
       - status
       - heldBalance
@@ -54991,4 +55383,177 @@ components:
           description: Stripe Connect Express onboarding link; open in the browser. Short-lived, ask again when expired.
         expiresAt:
           $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    SavedCard:
+      type: object
+      description: 'v0.18.223 (contract.json#cardPayments): Rider only. POST /rider/cards/setup-intent → { setupIntentId,
+        clientSecret, customerId, customerSessionClientSecret, publishableKey, consentText } for Stripe''s PaymentSheet (setup
+        mode, Link ON); consentText is shown above the save button. POST /rider/cards { paymentMethodId: pm_..., consent:
+        true } saves the confirmed card → SavedCard (consent must be true, else 400 invalid_request); GET /rider/cards → {
+        cards: SavedCard[] } (active cards only); DELETE /rider/cards/{paymentMethodId} → 204, detaches it at Stripe, the
+        row is kept (deletedAt), never removed; 409 conflict reason card_in_use while the card holds an open ride or a card
+        debt. Limits: setup-intent 429 rate_limited reason card_setup_rate_limited (5 per rider per hour, 20 per IP per hour);
+        at most 10 saved cards: 409 conflict reason card_limit_reached. GET /rider/cards/intents/{paymentIntentId} → { paymentIntentId,
+        clientSecret, status } of the rider''s own ride hold only (3-D Secure). POST /trips with paymentMethod card needs
+        paymentMethodId = one of the rider''s saved, not deleted cards: missing → 400 invalid_request reason payment_method_required;
+        unknown, deleted or another rider''s → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time
+        pm_ from the Apple Pay sheet as paymentMethodId (not saved).'
+      required:
+      - paymentMethodId
+      - brand
+      - last4
+      - expMonth
+      - expYear
+      - createdAt
+      properties:
+        paymentMethodId:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: Stripe PaymentMethod id (pm_...).
+        brand:
+          type: string
+          description: visa, mastercard, amex, ...
+        last4:
+          type: string
+          pattern: ^[0-9]{4}$
+        expMonth:
+          type: integer
+          minimum: 1
+          maximum: 12
+        expYear:
+          type: integer
+          minimum: 2000
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    SavedCardList:
+      type: object
+      description: 'v0.18.223 (contract.json#cardPayments): active cards only; a deleted card is kept on the server but not
+        listed.'
+      required:
+      - cards
+      properties:
+        cards:
+          type: array
+          items:
+            $ref: '#/components/schemas/SavedCard'
+      additionalProperties: false
+    CardSetupIntent:
+      type: object
+      description: 'v0.18.223 (contract.json#cardPayments): for Stripe''s PaymentSheet in setup mode (Link ON).'
+      required:
+      - setupIntentId
+      - clientSecret
+      - customerId
+      - customerSessionClientSecret
+      - publishableKey
+      - consentText
+      properties:
+        setupIntentId:
+          type: string
+          minLength: 1
+        clientSecret:
+          type: string
+          minLength: 1
+        customerId:
+          type: string
+          minLength: 1
+        customerSessionClientSecret:
+          type: string
+          minLength: 1
+        publishableKey:
+          type: string
+          minLength: 1
+          description: pk_test_... (test mode).
+        consentText:
+          type: string
+          minLength: 1
+          description: 'Shown above the save button: By saving this card you allow Movera to charge it for the final price
+            of your rides and for any amount you still owe after a ride, also when you are not in the app.'
+      additionalProperties: false
+    SaveCardRequest:
+      type: object
+      description: 'v0.18.223 (contract.json#cardPayments): save a confirmed card.'
+      required:
+      - paymentMethodId
+      - consent
+      properties:
+        paymentMethodId:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: The confirmed pm_ from the PaymentSheet.
+        consent:
+          type: boolean
+          enum:
+          - true
+          description: 'Must be true: the rider accepted consentText.'
+      additionalProperties: false
+    CardPaymentIntentSecret:
+      type: object
+      description: 'v0.18.223 (contract.json#cardPayments): 3-D Secure: the rider''s own ride hold only.'
+      required:
+      - paymentIntentId
+      - clientSecret
+      - status
+      properties:
+        paymentIntentId:
+          type: string
+          minLength: 1
+        clientSecret:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          description: Stripe PaymentIntent status, e.g. requires_action.
+      additionalProperties: false
+    CardDebt:
+      type: object
+      description: 'v0.18.223 (contract.json#cardPayments): If the card declines after the ride the rider owes the amount
+        as a card debt but is NOT blocked: she can still book. The server retries the same card automatically after 1 h, 24
+        h and 72 h; after that the debt is next_payment and is charged together with her next CARD ride (captured with it).
+        Adding it to a pay-in-car ride comes LATER (after wallet #380 / promotions #388), not in this version. The rider app
+        shows a notice with ''Pay now'' (another card) and ''Later'' (GET /rider/card-debts). A card debt (a capture or extra
+        charge declined after the ride) never counts toward CountryRules.maxRiderDebt and never makes POST /trips answer rider_debt_above_max;
+        it never blocks booking (owner 2026-12-14: debt, no block). Only the older pay-in-car debts count there, as before.'
+      required:
+      - amount
+      - tripId
+      - status
+      - createdAt
+      - nextRetryAt
+      properties:
+        amount:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: What is owed (minor units, > 0).
+        tripId:
+          $ref: '#/components/schemas/Id'
+        status:
+          type: string
+          enum:
+          - open
+          - next_payment
+          description: open = automatic retries (1 h, 24 h, 72 h) running; next_payment = taken with the next card ride.
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        nextRetryAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+          description: null when next_payment.
+      additionalProperties: false
+    CardDebtList:
+      type: object
+      description: 'v0.18.223 (contract.json#cardPayments): GET /rider/card-debts (rider) → { debts: CardDebt[] }: the rider''s
+        open card debts, status open (retries running) or next_payment (taken with the next card ride), each with amount,
+        tripId, createdAt and nextRetryAt (null when next_payment). Paid debts are not listed.'
+      required:
+      - debts
+      properties:
+        debts:
+          type: array
+          items:
+            $ref: '#/components/schemas/CardDebt'
       additionalProperties: false

@@ -10,6 +10,8 @@ ALTER TABLE trips ADD COLUMN IF NOT EXISTS hold_amount_minor bigint;
 ALTER TABLE trips ADD COLUMN IF NOT EXISTS hold_expires_at timestamptz;
 ALTER TABLE trips ADD COLUMN IF NOT EXISTS card_state text;
 ALTER TABLE trips ADD COLUMN IF NOT EXISTS card_captured_minor bigint;
+-- Deep audit H2 (settled funds): when the ride's card money is available in Movera's Stripe balance.
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS card_available_on timestamptz;
 ALTER TABLE trips DROP CONSTRAINT IF EXISTS trips_card_state_check;
 ALTER TABLE trips ADD CONSTRAINT trips_card_state_check CHECK (card_state IS NULL OR card_state IN ('held', 'captured', 'released', 'debt')) NOT VALID;
 -- The sweep reads only trips that still hold money on a card.
@@ -132,6 +134,7 @@ CREATE TABLE IF NOT EXISTS card_transfer_items (
   currency     char(3) NOT NULL,
   amount_minor bigint NOT NULL,
   held         boolean NOT NULL DEFAULT false,
+  hold_reason  text CHECK (hold_reason IN ('dispute', 'unsettled')),
   outcome      text CHECK (outcome IN ('released', 'forfeited')),
   release_transfer_id text,
   released_at  timestamptz,
@@ -141,11 +144,21 @@ CREATE TABLE IF NOT EXISTS card_transfer_items (
 CREATE INDEX IF NOT EXISTS card_transfer_items_trip ON card_transfer_items (trip_id);
 CREATE INDEX IF NOT EXISTS card_transfer_items_held ON card_transfer_items (trip_id) WHERE held AND outcome IS NULL;
 
--- DROP TABLE IF EXISTS card_transfer_items; DROP TABLE IF EXISTS card_ops;
+-- Back-off of the card job: an item (trip, debt, driver, held share) that keeps failing waits longer each time
+-- (1 min doubling, at most 6 h) and raises one alert after 8 tries, so it never blocks the oldest-50 queue.
+CREATE TABLE IF NOT EXISTS card_job_failures (
+  ref_id      text PRIMARY KEY,
+  tries       integer NOT NULL,
+  next_try_at timestamptz NOT NULL,
+  last_error  text,
+  updated_at  timestamptz NOT NULL
+);
+
+-- DROP TABLE IF EXISTS card_job_failures; DROP TABLE IF EXISTS card_transfer_items; DROP TABLE IF EXISTS card_ops;
 
 -- DROP TABLE IF EXISTS card_alerts; DROP TABLE IF EXISTS card_disputes; DROP TABLE IF EXISTS card_transfers;
 -- DROP TABLE IF EXISTS driver_payout_accounts; DROP TABLE IF EXISTS rider_card_debts; DROP TABLE IF EXISTS rider_cards;
 -- DROP TABLE IF EXISTS rider_stripe_customers; DROP INDEX IF EXISTS trips_card_held; DROP INDEX IF EXISTS trips_payment_intent_once;
 -- ALTER TABLE trips DROP CONSTRAINT IF EXISTS trips_card_state_check;
--- ALTER TABLE trips DROP COLUMN IF EXISTS card_captured_minor, DROP COLUMN IF EXISTS card_state,
+-- ALTER TABLE trips DROP COLUMN IF EXISTS card_available_on, DROP COLUMN IF EXISTS card_captured_minor, DROP COLUMN IF EXISTS card_state,
 --   DROP COLUMN IF EXISTS hold_expires_at, DROP COLUMN IF EXISTS hold_amount_minor, DROP COLUMN IF EXISTS payment_intent_id;

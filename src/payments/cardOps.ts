@@ -1,4 +1,6 @@
+import { sql, type RawBuilder } from "kysely";
 import type { Db } from "../db/db.js";
+import { alertOnce } from "./cardEvents.js";
 import { CardDeclined } from "./stripe.js";
 import "./cardSchema.js";
 
@@ -9,7 +11,8 @@ import "./cardSchema.js";
  *   3. its answer recorded on the row (done = paid / held / sent, declined = the card or Stripe refused).
  * A run that dies between 2 and 3 finds the row next time and sends the same key (Stripe answers the same). Stripe keeps
  * idempotency keys about 24 h, so a row older than RECHECK_AFTER_MS is first checked against Stripe's real state (the
- * PaymentIntent by metadata op, the transfer by transfer_group): found = recorded, never sent twice.
+ * PaymentIntent by metadata op, the transfer by transfer_group): found = recorded, never sent twice. Stripe's search
+ * index can lag about 1 minute behind a new object; that is harmless here, the search only runs 20 h after the call.
  */
 export const RECHECK_AFTER_MS = 20 * 60 * 60 * 1000;
 
@@ -63,3 +66,38 @@ export async function stripeOnce(db: Db, op: { key: string; kind: string; ref: s
   }
   return recordOp(db, op.key, answer, now);
 }
+
+/**
+ * Back-off of the card job (Fable GO note 2): an item that keeps failing (a Stripe outage for one trip, a bad row) is
+ * tried again after 1 min, 2, 4 … at most 6 h, and raises ONE payment_failed alert after ALERT_AFTER_TRIES. While it
+ * waits it is left out of the job's candidate queries (notBackedOff), so it never blocks the oldest-50 queue.
+ */
+export const BACKOFF_FIRST_MS = 60_000;
+export const BACKOFF_MAX_MS = 6 * 60 * 60 * 1000;
+export const ALERT_AFTER_TRIES = 8;
+
+export async function noteFailure(db: Db, ref: string, error: unknown, now: Date): Promise<number> {
+  const message = String((error as Error)?.message ?? error).slice(0, 200);
+  const row = await db
+    .insertInto("card_job_failures")
+    .values({ ref_id: ref, tries: 1, next_try_at: new Date(now.getTime() + BACKOFF_FIRST_MS), last_error: message, updated_at: now })
+    .onConflict((oc) =>
+      oc.column("ref_id").doUpdateSet({
+        tries: sql`card_job_failures.tries + 1`,
+        next_try_at: sql`${now}::timestamptz + make_interval(secs => least(${BACKOFF_MAX_MS / 1000}, ${BACKOFF_FIRST_MS / 1000} * power(2, card_job_failures.tries)))`,
+        last_error: message,
+        updated_at: now,
+      }),
+    )
+    .returning("tries")
+    .executeTakeFirstOrThrow();
+  if (row.tries === ALERT_AFTER_TRIES) await alertOnce(db, `card_job_stuck:${ref}`, { title: "A card payment step keeps failing", detail: `${ref}: ${message}` }, now);
+  return row.tries;
+}
+
+export async function noteSuccess(db: Db, ref: string): Promise<void> {
+  await db.deleteFrom("card_job_failures").where("ref_id", "=", ref).execute();
+}
+
+/** Query filter: the item is not waiting on its back-off. `ref` is the SQL expression of the item's ref id. */
+export const notBackedOff = (ref: RawBuilder<string>, now: Date) => sql<boolean>`not exists (select 1 from card_job_failures f where f.ref_id = ${ref} and f.next_try_at > ${now})`;

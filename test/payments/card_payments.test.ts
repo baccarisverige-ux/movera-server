@@ -28,6 +28,8 @@ let loseChargeAnswer = false;
 const failCapture = new Set<string>();
 /** Deep audit H3: while Stripe is called, is the trip row locked by anyone (NOWAIT)? */
 let lockSeen = false;
+/** Fable GO note 4: the available_on Stripe gives back on captures and charges (undefined = not said). */
+let availableOn: Date | undefined;
 let probe: ((paymentIntentId: string) => Promise<void>) | null = null;
 let holdStatus = "requires_capture";
 let captureBefore: Date | undefined;
@@ -56,7 +58,7 @@ const card: StripeCardApi = {
     if (probe) await probe(i.paymentIntentId);
     if (failCapture.has(i.paymentIntentId)) throw new Error("stripe outage");
     if (declineCapture) throw new CardDeclined("expired_authorization");
-    return { id: i.paymentIntentId, status: "succeeded", amountMinor: i.amountMinor };
+    return { id: i.paymentIntentId, status: "succeeded", amountMinor: i.amountMinor, ...(availableOn ? { availableOn } : {}) };
   },
   async charge(i) {
     calls.push({ op: "charge", ...i });
@@ -143,6 +145,7 @@ beforeEach(async () => {
   declineHold = declineCharge = declineCapture = loseChargeAnswer = lockSeen = false;
   failCapture.clear();
   probe = null;
+  availableOn = undefined;
   holdStatus = "requires_capture";
   captureBefore = undefined;
   balance = 1_000_000_000;
@@ -783,7 +786,7 @@ describe("deep audit C1 / H3 / H2: outbox, no Stripe call under a lock, one item
     expect((await tripRow(second!.trip_id)).card_state).toBe("captured");
     expect((await tripRow(first!.trip_id)).card_state).toBe("held");
     failCapture.clear();
-    await cardJobRun(db, sim.clock.now);
+    await cardJobRun(db, new Date(sim.clock.now.getTime() + 61_000)); // after its 1-minute back-off
     expect((await tripRow(first!.trip_id)).card_state).toBe("captured");
     expect(ops("capture").filter((c) => c["paymentIntentId"] === first!.payment_intent_id).every((c) => c["idempotencyKey"] === `ride_capture:${first!.trip_id}`)).toBe(true);
     expect(lockSeen).toBe(false);
@@ -831,5 +834,75 @@ describe("deep audit C1 / H3 / H2: outbox, no Stripe call under a lock, one item
     expect(Object.fromEntries(after.map((i) => [i.trip_id, i.outcome]))).toEqual({ [won]: "released", [lost]: "forfeited" });
     const adj = await db.selectFrom("earnings_entries").select("amount_minor").where("trip_id", "=", lost).where("kind", "=", "adjustment").execute();
     expect(adj).toEqual([]);
+  });
+});
+
+describe("Fable GO notes: back-off of a failing item; drivers paid only from settled funds", () => {
+  it("(2) a trip whose capture keeps failing waits (1 min, doubling) and never blocks the queue; it is tried again later", async () => {
+    const db = sim.database.db;
+    await endAll();
+    await cardSwitch(true);
+    const pm = await savedCard();
+    const { body } = await bookCard("card", pm);
+    const tripId = body["tripId"] as string;
+    await db.updateTable("trips").set({ status: "completed", ended_at: sim.clock.now, payment_status: "captured", fare_minor: 1000, wallet_applied_minor: 0 }).where("trip_id", "=", tripId).execute();
+    const pi = (await tripRow(tripId)).payment_intent_id!;
+    failCapture.add(pi);
+    const t0 = sim.clock.now;
+    const captures = () => ops("capture").filter((c) => c["paymentIntentId"] === pi).length;
+    await cardSweep(db, t0);
+    expect(captures()).toBe(1);
+    expect(await db.selectFrom("card_job_failures").select(["tries"]).where("ref_id", "=", tripId).executeTakeFirstOrThrow()).toEqual({ tries: 1 });
+    await cardSweep(db, new Date(t0.getTime() + 30_000)); // still backed off: not tried, not in the oldest-50 list
+    expect(captures()).toBe(1);
+    await cardSweep(db, new Date(t0.getTime() + 61_000));
+    expect(captures()).toBe(2);
+    expect((await db.selectFrom("card_job_failures").select("tries").where("ref_id", "=", tripId).executeTakeFirstOrThrow()).tries).toBe(2);
+    failCapture.clear();
+    await cardSweep(db, new Date(t0.getTime() + 61_000 + 121_000));
+    expect((await tripRow(tripId)).card_state).toBe("captured");
+    expect(await db.selectFrom("card_job_failures").select("ref_id").where("ref_id", "=", tripId).executeTakeFirst()).toBeUndefined();
+  });
+
+  it("(4) a card ride whose money is not yet available is held out of the transfer and sent once settled", async () => {
+    const db = sim.database.db;
+    const d = await sim.driver(1, null);
+    await db.insertInto("driver_payout_accounts").values({ driver_id: d.id, account_id: `acct_${d.id}`, status: "active", created_at: sim.clock.now, updated_at: sim.clock.now }).onConflict((oc) => oc.column("driver_id").doUpdateSet({ status: "active" })).execute();
+    const settled = (await rider.book()).tripId;
+    await endAll();
+    const fresh = (await rider.book()).tripId;
+    await endAll();
+    const later = new Date(sim.clock.now.getTime() + 3 * 86_400_000);
+    await db.updateTable("trips").set({ card_available_on: new Date(sim.clock.now.getTime() - 1000) }).where("trip_id", "=", settled).execute();
+    await db.updateTable("trips").set({ card_available_on: later }).where("trip_id", "=", fresh).execute();
+    const payoutId = newId("pyt", sim.clock.now.getTime() + 51);
+    await db.insertInto("payouts").values({ payout_id: payoutId, driver_id: d.id, zone_id: "Z001", currency: "SEK", amount_minor: 7000, lines: JSON.stringify([]), trip_count: 2, source: "weekly", status: "pending", period_start: new Date("2026-11-09T00:00:00Z"), period_end: new Date("2026-11-16T00:00:00Z"), created_at: sim.clock.now } as never).execute();
+    const at = new Date("2026-11-11T12:00:00Z");
+    await db.insertInto("earnings_entries").values([
+      { entry_id: newId("ern", 61), driver_id: d.id, trip_id: settled, kind: "trip", currency: "SEK", amount_minor: 3000, at, payout_id: payoutId },
+      { entry_id: newId("ern", 62), driver_id: d.id, trip_id: fresh, kind: "trip", currency: "SEK", amount_minor: 4000, at, payout_id: payoutId },
+    ] as never).execute();
+    calls.length = 0;
+    await transferRun(db, sim.clock.now);
+    const mine = () => ops("transfer").filter((c) => c["destination"] === `acct_${d.id}`).map((c) => c["amountMinor"]);
+    expect(mine()).toEqual([3000]);
+    expect(await db.selectFrom("card_transfer_items").select(["held", "hold_reason"]).where("trip_id", "=", fresh).executeTakeFirstOrThrow()).toEqual({ held: true, hold_reason: "unsettled" });
+    await cardJobRun(db, sim.clock.now);
+    expect(mine()).toEqual([3000]);
+    await cardJobRun(db, new Date(later.getTime() + 1000));
+    expect(mine()).toEqual([3000, 4000]);
+  });
+
+  it("(4) a capture records when its money is available (balance_transaction.available_on)", async () => {
+    const db = sim.database.db;
+    await endAll();
+    await cardSwitch(true);
+    const pm = await savedCard();
+    const { body } = await bookCard("card", pm);
+    const tripId = body["tripId"] as string;
+    await db.updateTable("trips").set({ status: "completed", ended_at: sim.clock.now, payment_status: "captured", fare_minor: 1000, wallet_applied_minor: 0 }).where("trip_id", "=", tripId).execute();
+    availableOn = new Date(sim.clock.now.getTime() + 2 * 86_400_000);
+    await sweep();
+    expect((await tripRow(tripId)).card_available_on).toEqual(availableOn);
   });
 });

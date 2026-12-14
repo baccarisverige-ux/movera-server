@@ -50,6 +50,7 @@ export interface TripsTable {
   hold_expires_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   card_state: ColumnType<"held" | "captured" | "released" | "debt" | null, "held" | "captured" | "released" | "debt" | null | undefined, "held" | "captured" | "released" | "debt" | null>;
   card_captured_minor: ColumnType<string | null, number | string | null | undefined, number | string | null>;
+  card_available_on: ColumnType<Date | null, Date | null | undefined, Date | null>;
   rating_status: Generated<string>;
   waiting: Json | null;
   cancellation: Json | null;

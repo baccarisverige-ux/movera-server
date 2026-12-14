@@ -86,7 +86,7 @@ export const STRIPE_API_VERSION = "2024-06-20";
 export const STATEMENT_SUFFIX = "RIDE";
 
 /** A PaymentIntent's state as the card flows read it (requires_capture = held; succeeded = charged). */
-export type CardIntent = { id: string; status: string; amountMinor: number; clientSecret?: string; /** The card network's last moment to capture (Charge.payment_method_details.card.capture_before). */ captureBefore?: Date };
+export type CardIntent = { id: string; status: string; amountMinor: number; clientSecret?: string; /** The card network's last moment to capture (Charge.payment_method_details.card.capture_before). */ captureBefore?: Date; /** Deep audit H2 (settled funds): when the charge's money is available in Movera's Stripe balance (balance_transaction.available_on). */ availableOn?: Date };
 export type StoredIntent = CardIntent & { currency: string; paymentMethodId: string | null; metadata: Record<string, string> };
 /**
  * contract.json#cardPayments (Stripe TEST mode until the owner connects the real account). Holds are manual-capture
@@ -116,7 +116,11 @@ export interface StripeCardApi {
   accountLink(input: { accountId: string; refreshUrl: string; returnUrl: string }): Promise<{ url: string; expiresAt: Date }>;
   account(id: string): Promise<{ payoutsEnabled: boolean }>;
   transfer(input: { amountMinor: number; currency: string; destination: string; metadata: Record<string, string>; idempotencyKey: string; transferGroup?: string }): Promise<{ id: string }>;
-  /** Fable deep audit C1: a PaymentIntent made with metadata op = this card_ops key (search), or null. */
+  /**
+   * Fable deep audit C1: a PaymentIntent made with metadata op = this card_ops key (search), or null. Stripe's search
+   * index can lag about 1 minute behind a new PaymentIntent; the outbox only searches for rows older than 20 h
+   * (cardOps.RECHECK_AFTER_MS), so that lag never hides a charge it made.
+   */
   findIntentByOp(opKey: string): Promise<StoredIntent | null>;
   /** Fable deep audit C1: the transfer made with transfer_group = this card_ops key, or null. */
   findTransferByGroup(group: string): Promise<{ id: string } | null>;
@@ -160,9 +164,16 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     const at = Number(card?.["capture_before"]);
     return Number.isFinite(at) && at > 0 ? new Date(at * 1000) : null;
   };
+  const availableOnOf = (pi: Record<string, unknown>): Date | null => {
+    const charge = pi["latest_charge"];
+    const bt = charge && typeof charge === "object" ? (charge as Record<string, unknown>)["balance_transaction"] : undefined;
+    const at = bt && typeof bt === "object" ? Number((bt as Record<string, unknown>)["available_on"]) : NaN;
+    return Number.isFinite(at) && at > 0 ? new Date(at * 1000) : null;
+  };
   const intent = (pi: Record<string, unknown>): CardIntent => {
     const before = captureBeforeOf(pi);
-    return { id: String(pi["id"]), status: String(pi["status"]), amountMinor: Number(pi["amount"]), ...(pi["client_secret"] ? { clientSecret: String(pi["client_secret"]) } : {}), ...(before ? { captureBefore: before } : {}) };
+    const availableOn = availableOnOf(pi);
+    return { id: String(pi["id"]), status: String(pi["status"]), amountMinor: Number(pi["amount"]), ...(pi["client_secret"] ? { clientSecret: String(pi["client_secret"]) } : {}), ...(before ? { captureBefore: before } : {}), ...(availableOn ? { availableOn } : {}) };
   };
   const stored = (pi: Record<string, unknown>): StoredIntent => ({ ...intent(pi), currency: String(pi["currency"] ?? "").toUpperCase(), paymentMethodId: pi["payment_method"] ? String(pi["payment_method"]) : null, metadata: (pi["metadata"] ?? {}) as Record<string, string> });
   const meta = (form: Record<string, string>, metadata: Record<string, string>) => {
@@ -203,10 +214,10 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
       return intent(await post("payment_intents", form, idempotencyKey));
     },
     async capture({ paymentIntentId, amountMinor, idempotencyKey }) {
-      return intent(await post(`payment_intents/${encodeURIComponent(paymentIntentId)}/capture`, { amount_to_capture: String(amountMinor) }, idempotencyKey));
+      return intent(await post(`payment_intents/${encodeURIComponent(paymentIntentId)}/capture`, { amount_to_capture: String(amountMinor), "expand[]": "latest_charge.balance_transaction" }, idempotencyKey));
     },
     async charge({ amountMinor, currency, customerId, paymentMethodId, metadata, idempotencyKey }) {
-      const form = meta({ amount: String(amountMinor), currency: currency.toLowerCase(), customer: customerId, payment_method: paymentMethodId, off_session: "true", confirm: "true", statement_descriptor_suffix: STATEMENT_SUFFIX }, metadata);
+      const form = meta({ amount: String(amountMinor), currency: currency.toLowerCase(), customer: customerId, payment_method: paymentMethodId, off_session: "true", confirm: "true", statement_descriptor_suffix: STATEMENT_SUFFIX, "expand[]": "latest_charge.balance_transaction" }, metadata);
       return intent(await post("payment_intents", form, idempotencyKey));
     },
     async cancel(paymentIntentId) {

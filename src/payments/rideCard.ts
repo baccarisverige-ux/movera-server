@@ -6,7 +6,7 @@ import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { cardSettingsOf, holdAmountOf, isCardMethod } from "./cardZone.js";
 import { CardDeclined, STRIPE_CURRENCIES, type CardIntent, type StripeApi, type StripeCardApi } from "./stripe.js";
-import { stripeOnce, type OpAnswer } from "./cardOps.js";
+import { noteFailure, noteSuccess, notBackedOff, stripeOnce, type OpAnswer } from "./cardOps.js";
 import "./cardSchema.js";
 
 /**
@@ -179,12 +179,17 @@ async function openDebt(trx: Trx, trip: HeldTrip, amountMinor: number, now: Date
 }
 
 /** The answer of an off-session charge as the outbox records it (succeeded = paid; anything else = refused). */
-const chargeAnswer = (i: CardIntent | StoredIntentLike): OpAnswer => ({ id: i.id, ok: i.status === "succeeded" });
+const chargeAnswer = (i: CardIntent | StoredIntentLike): OpAnswer => ({ id: i.id, ok: i.status === "succeeded", result: { availableOn: (i as CardIntent).availableOn?.toISOString() ?? null } });
+/** Stripe's usual card settlement (funds available) when a charge does not say: 7 days. */
+export const SETTLE_FALLBACK_MS = 7 * 24 * 60 * 60 * 1000;
 type StoredIntentLike = { id: string; status: string };
 
 /** Off-session charge through the outbox (contract.json#cardPayments; Fable deep audit C1); true when paid. */
 async function chargeOnce(db: Db, card: StripeCardApi, key: string, ref: string, input: Omit<Parameters<StripeCardApi["charge"]>[0], "idempotencyKey">, now: Date): Promise<boolean> {
-  const op = await stripeOnce(
+  return (await chargeOnceOp(db, card, key, ref, input, now)).status === "done";
+}
+async function chargeOnceOp(db: Db, card: StripeCardApi, key: string, ref: string, input: Omit<Parameters<StripeCardApi["charge"]>[0], "idempotencyKey">, now: Date) {
+  return stripeOnce(
     db,
     { key, kind: "charge", ref },
     now,
@@ -194,7 +199,6 @@ async function chargeOnce(db: Db, card: StripeCardApi, key: string, ref: string,
       return found ? chargeAnswer(found) : null;
     },
   );
-  return op.status === "done";
 }
 
 /**
@@ -210,11 +214,18 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
   const holdGone = trip.hold_expires_at !== null && trip.hold_expires_at.getTime() <= now.getTime();
   const hold = holdGone ? 0 : Number(trip.hold_amount_minor ?? 0);
   const due = cardDueOf(trip);
+  // Deep audit H2 (settled funds): the latest moment the ride's card money is available in Movera's balance. Unknown
+  // (Stripe did not say) = SETTLE_FALLBACK_MS after now, so the driver's share is never sent before it is there.
+  let availableOn: Date | null = null;
+  const seen = (op: { result: Record<string, unknown> }) => {
+    const at = typeof op.result["availableOn"] === "string" ? new Date(op.result["availableOn"]) : new Date(now.getTime() + SETTLE_FALLBACK_MS);
+    if (!availableOn || at > availableOn) availableOn = at;
+  };
   const record = (state: "captured" | "released" | "debt", captured: number) =>
     db.transaction().execute(async (trx) => {
       const row = await trx.selectFrom("trips").select(["card_state", "payment_intent_id"]).where("trip_id", "=", trip.trip_id).forUpdate().executeTakeFirst();
       if (row?.card_state !== "held" || row.payment_intent_id !== intentId) return "skipped" as const;
-      await trx.updateTable("trips").set({ card_state: state, card_captured_minor: captured }).where("trip_id", "=", trip.trip_id).execute();
+      await trx.updateTable("trips").set({ card_state: state, card_captured_minor: captured, card_available_on: captured > 0 ? availableOn : null }).where("trip_id", "=", trip.trip_id).execute();
       if (state === "debt") await openDebt(trx, trip, due - captured, now);
       return state;
     });
@@ -233,18 +244,25 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
       now,
       async () => {
         const c = await card.capture({ paymentIntentId: intentId, amountMinor: take, idempotencyKey: key });
-        return { id: c.id, ok: c.status === "succeeded" };
+        return { id: c.id, ok: c.status === "succeeded", result: { availableOn: c.availableOn?.toISOString() ?? null } };
       },
       async () => {
         const i = await card.retrieveIntent(intentId);
         return i.status === "succeeded" ? { id: i.id, ok: true } : i.status === "canceled" ? { id: i.id, ok: false } : null;
       },
     );
-    if (op.status === "done") captured = take;
+    if (op.status === "done") {
+      captured = take;
+      seen(op);
+    }
   }
   const rest = due - captured;
   if (rest > 0 && trip.payment_method_id) {
-    if (await chargeOnce(db, card, `ride_extra:${trip.trip_id}`, trip.trip_id, { amountMinor: rest, currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_extra", tripId: trip.trip_id } }, now)) captured += rest;
+    const extra = await chargeOnceOp(db, card, `ride_extra:${trip.trip_id}`, trip.trip_id, { amountMinor: rest, currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_extra", tripId: trip.trip_id } }, now);
+    if (extra.status === "done") {
+      captured += rest;
+      seen(extra);
+    }
   }
   if (captured < due) return record("debt", captured);
   const state = await record("captured", captured);
@@ -336,14 +354,16 @@ export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now
 
 const HELD_COLUMNS = ["trip_id", "rider_id", "zone_id", "status", "currency", "fare_minor", "wallet_applied_minor", "payment_status", "payment_method_id", "ended_at", "payment_intent_id", "hold_amount_minor", "hold_expires_at"] as const;
 
-/** One item of the sweep: its failure is logged by id and never stops (or undoes) the others. */
-async function each<T>(items: readonly T[], id: (item: T) => string, work: (item: T) => Promise<boolean>): Promise<number> {
+/** One item of the sweep: its failure is logged by id, backed off (cardOps.noteFailure) and never stops the others. */
+export async function each<T>(db: Db, now: Date, items: readonly T[], id: (item: T) => string, work: (item: T) => Promise<boolean>): Promise<number> {
   let n = 0;
   for (const item of items) {
     try {
       if (await work(item)) n++;
+      await noteSuccess(db, id(item));
     } catch (error) {
-      console.warn(JSON.stringify({ msg: "card sweep: item failed; the next run tries again", ref: id(item), error: (error as Error).message.slice(0, 200) }));
+      const tries = await noteFailure(db, id(item), error, now).catch(() => 0);
+      console.warn(JSON.stringify({ msg: "card job: item failed; backed off", ref: id(item), tries, error: (error as Error).message.slice(0, 200) }));
     }
   }
   return n;
@@ -359,8 +379,8 @@ export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settle
   const card = cardFlows();
   const out = { settled: 0, renewed: 0, retried: 0 };
   if (!card) return out;
-  const ended = await db.selectFrom("trips").select(HELD_COLUMNS).where("card_state", "=", "held").where("ended_at", "is not", null).orderBy("ended_at").limit(limit).execute();
-  out.settled = await each(ended, (t) => t.trip_id, async (trip) => (await settleTrip(db, card, trip as HeldTrip, now)) !== "skipped");
+  const ended = await db.selectFrom("trips").select(HELD_COLUMNS).where("card_state", "=", "held").where("ended_at", "is not", null).where(notBackedOff(sql<string>`trips.trip_id`, now)).orderBy("ended_at").limit(limit).execute();
+  out.settled = await each(db, now, ended, (t) => t.trip_id, async (trip) => (await settleTrip(db, card, trip as HeldTrip, now)) !== "skipped");
   // A live ride: a new hold a day before its hold ends. A booked ride: ONE new hold about a day before pickup, only when
   // the booking hold would not cover the ride (Fable security 2); before that its booking hold may simply run out.
   const soon = new Date(now.getTime() + RENEW_BEFORE_MS);
@@ -369,6 +389,7 @@ export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settle
     .select(HELD_COLUMNS)
     .where("card_state", "=", "held")
     .where("ended_at", "is", null)
+    .where(notBackedOff(sql<string>`trips.trip_id`, now))
     .where((eb) =>
       eb.or([
         eb.and([eb("kind", "=", "live"), eb("hold_expires_at", "<=", soon)]),
@@ -377,9 +398,9 @@ export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settle
     )
     .limit(limit)
     .execute();
-  out.renewed = await each(ending, (t) => t.trip_id, (trip) => renewHold(db, card, trip as HeldTrip, now));
-  const due = await db.selectFrom("rider_card_debts").select(["debt_id", "rider_id", "currency", "amount_minor", "payment_method_id", "retries", "created_at"]).where("status", "=", "open").where("next_retry_at", "<=", now).limit(limit).execute();
-  out.retried = await each(due, (d) => d.debt_id, async (debt) => (await retryDebt(db, card, debt, now)) !== "skipped");
+  out.renewed = await each(db, now, ending, (t) => t.trip_id, (trip) => renewHold(db, card, trip as HeldTrip, now));
+  const due = await db.selectFrom("rider_card_debts").select(["debt_id", "rider_id", "currency", "amount_minor", "payment_method_id", "retries", "created_at"]).where("status", "=", "open").where("next_retry_at", "<=", now).where(notBackedOff(sql<string>`rider_card_debts.debt_id`, now)).orderBy("next_retry_at").limit(limit).execute();
+  out.retried = await each(db, now, due, (d) => d.debt_id, async (debt) => (await retryDebt(db, card, debt, now)) !== "skipped");
   return out;
 }
 
