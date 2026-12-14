@@ -1,4 +1,5 @@
 import { tripTimeRouter } from "../maps/liveTraffic.js";
+import { extraHoldForChange, releaseExtraHold } from "../payments/extraHold.js";
 import { moneyText, type MoneyLike } from "../rules/money.js";
 import { schemaProblem } from "../contract/schemas.js";
 import { commissionOf } from "../rules/commission.js";
@@ -339,6 +340,9 @@ export async function requestRouteChange(trx: Trx, riderId: string, tripId: stri
     driverEarnings: money(Number(quote.driver_earnings_minor), currency),
     earningsDifference: money(Number(quote.driver_earnings_minor) - Number(trip.driver_earnings_minor ?? 0), currency),
   };
+  // Owner rule 2026-12-14 (contract.json#cardPayments.routeChangeHold): a card ride priced above its holds gets an
+  // extra hold first; refused / 3-D Secure = 402 and the change is not made (this transaction rolls back).
+  await extraHoldForChange(trx, trip, Number(quote.total_minor), change.changeId, now);
   // v0.18.143 (whileSearching): no driver yet: the change applies now and the search starts again (change_route).
   if (whileSearching(trip)) return applyWhileSearching(trx, trip, quote, { ...change, answerBy: change.askedAt }, now);
   // Admin "Driver can refuse" off: the change applies now and the driver is told.
@@ -408,6 +412,7 @@ export async function answerRouteChange(trx: Trx, who: { actor: "driver" | "ride
   await cancelTimer(trx, ROUTE_CHANGE_EXPIRE, `${tripId}|${change.changeId}`);
   if (verb === "accept") return applyChange(trx, trip, change, "driver", now);
   const status = verb === "refuse" ? "refused" : "withdrawn";
+  await releaseExtraHold(trx, tripId, change.changeId);
   return touchTrip(trx, trip, { route_change: JSON.stringify({ ...change, status, answeredAt: now.toISOString(), answeredBy: who.actor }) }, now);
 }
 
@@ -418,6 +423,7 @@ export const routeChangeExpireHandler: TimerHandler = async (trx, timer) => {
   if (!trip) return;
   const change = pendingChange(trip);
   if (!change || change.changeId !== changeId) return;
+  await releaseExtraHold(trx, tripId, changeId);
   await touchTrip(trx, trip, { route_change: JSON.stringify({ ...change, status: "expired", answeredAt: timer.firedAt.toISOString(), answeredBy: "system" }) }, timer.firedAt);
 };
 

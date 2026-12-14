@@ -46,14 +46,14 @@ export const REHOLD_BEFORE_PICKUP_MS = 24 * 60 * 60 * 1000;
 export const RIDE_COVER_MS = 12 * 60 * 60 * 1000;
 const holdEndOf = (intent: CardIntent, now: Date): Date => intent.captureBefore ?? new Date(now.getTime() + HOLD_LIFETIME_MS);
 /** Fable security 12: a failed cancel is logged by id only (never a body); the orphan sweep tries again. */
-async function cancelLogged(card: StripeCardApi, intentId: string): Promise<void> {
+export async function cancelLogged(card: StripeCardApi, intentId: string): Promise<void> {
   await card.cancel(intentId).catch(() => console.warn(JSON.stringify({ msg: "stripe: hold cancel failed; the orphan sweep tries again", paymentIntentId: intentId })));
 }
 /** contract.json#cardPayments.debt: retries after 1 h, 24 h and 72 h (from the debt), then the next payment. */
 export const DEBT_RETRY_HOURS: readonly number[] = [1, 24, 72];
 const HOUR_MS = 60 * 60 * 1000;
 
-const declined = () => new ApiError("conflict", "Your card was declined. Choose another card or pay in the car.", { reason: "payment_declined", httpStatus: 402 });
+export const declined = () => new ApiError("conflict", "Your card was declined. Choose another card or pay in the car.", { reason: "payment_declined", httpStatus: 402 });
 
 /** The rider's Stripe customer, made once (the idempotency key and the unique row keep it one). */
 export async function customerOf(trx: Executor, card: StripeCardApi, riderId: string, now: Date): Promise<string> {
@@ -65,7 +65,7 @@ export async function customerOf(trx: Executor, card: StripeCardApi, riderId: st
 }
 
 /** The zone's hold extra % (RiderAppConfig.cardPayments.holdPercent, default 20). */
-async function holdPercentOf(ex: Executor, zoneId: string): Promise<number> {
+export async function holdPercentOf(ex: Executor, zoneId: string): Promise<number> {
   const doc = await liveDocument(ex, "rider_app_config", zoneId);
   const zone = await ex.selectFrom("zones").select("country").where("zone_id", "=", zoneId).executeTakeFirst();
   return cardSettingsOf(doc?.document, zone?.country).holdPercent;
@@ -150,8 +150,10 @@ export async function cancelOrphanHolds(ex: Executor, now: Date): Promise<number
   if (!card) return 0;
   let cancelled = 0;
   for (const h of await card.openHolds({ createdBefore: new Date(now.getTime() - ORPHAN_AFTER_MS), createdAfter: new Date(now.getTime() - 8 * 24 * 60 * 60 * 1000) })) {
-    if (h.metadata["purpose"] !== "ride_fare") continue;
-    const trip = await ex.selectFrom("trips").select("trip_id").where("payment_intent_id", "=", h.id).executeTakeFirst();
+    if (h.metadata["purpose"] !== "ride_fare" && h.metadata["purpose"] !== "ride_fare_extra") continue;
+    const trip = h.metadata["purpose"] === "ride_fare"
+      ? await ex.selectFrom("trips").select("trip_id").where("payment_intent_id", "=", h.id).executeTakeFirst()
+      : await ex.selectFrom("trip_card_holds").select("trip_id").where("payment_intent_id", "=", h.id).executeTakeFirst();
     if (trip) continue;
     await cancelLogged(card, h.id);
     cancelled++;
@@ -229,8 +231,15 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
       if (state === "debt") await openDebt(trx, trip, due - captured, now);
       return state;
     });
+  // Owner rule 2026-12-14: the extra holds of route changes (oldest first), captured after the first hold.
+  const extras = await db.selectFrom("trip_card_holds").selectAll().where("trip_id", "=", trip.trip_id).where("status", "=", "held").orderBy("created_at").execute();
+  const releaseExtra = async (x: (typeof extras)[number]) => {
+    if (x.hold_expires_at.getTime() > now.getTime()) await cancelLogged(card, x.payment_intent_id);
+    await db.updateTable("trip_card_holds").set({ status: "released" }).where("payment_intent_id", "=", x.payment_intent_id).where("status", "=", "held").execute();
+  };
   if (due <= 0) {
     if (!holdGone) await cancelLogged(card, intentId);
+    for (const x of extras) await releaseExtra(x);
     return record("released", 0);
   }
   const customerId = await customerOf(db, card, trip.rider_id, now);
@@ -254,6 +263,35 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
     if (op.status === "done") {
       captured = take;
       seen(op);
+    }
+  }
+  for (const x of extras) {
+    const left = due - captured;
+    if (left <= 0 || x.hold_expires_at.getTime() <= now.getTime()) {
+      await releaseExtra(x);
+      continue;
+    }
+    const amount = Math.min(left, Number(x.amount_minor));
+    const key = `ride_capture:${trip.trip_id}:${x.payment_intent_id}`;
+    const op = await stripeOnce(
+      db,
+      { key, kind: "capture", ref: trip.trip_id },
+      now,
+      async () => {
+        const c = await card.capture({ paymentIntentId: x.payment_intent_id, amountMinor: amount, idempotencyKey: key });
+        return { id: c.id, ok: c.status === "succeeded", result: { availableOn: c.availableOn?.toISOString() ?? null } };
+      },
+      async () => {
+        const i = await card.retrieveIntent(x.payment_intent_id);
+        return i.status === "succeeded" ? { id: i.id, ok: true } : i.status === "canceled" ? { id: i.id, ok: false } : null;
+      },
+    );
+    if (op.status === "done") {
+      captured += amount;
+      seen(op);
+      await db.updateTable("trip_card_holds").set({ status: "captured", captured_minor: amount }).where("payment_intent_id", "=", x.payment_intent_id).execute();
+    } else {
+      await db.updateTable("trip_card_holds").set({ status: "released" }).where("payment_intent_id", "=", x.payment_intent_id).where("status", "=", "held").execute();
     }
   }
   const rest = due - captured;
@@ -399,6 +437,13 @@ export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settle
     .limit(limit)
     .execute();
   out.renewed = await each(db, now, ending, (t) => t.trip_id, (trip) => renewHold(db, card, trip as HeldTrip, now));
+  // Owner rule 2026-12-14: extra holds of refused / withdrawn / expired route changes are cancelled.
+  const toRelease = await db.selectFrom("trip_card_holds").select(["payment_intent_id"]).where("status", "=", "to_release").where(notBackedOff(sql<string>`trip_card_holds.payment_intent_id`, now)).orderBy("created_at").limit(limit).execute();
+  await each(db, now, toRelease, (x) => x.payment_intent_id, async (x) => {
+    await card.cancel(x.payment_intent_id);
+    await db.updateTable("trip_card_holds").set({ status: "released" }).where("payment_intent_id", "=", x.payment_intent_id).where("status", "=", "to_release").execute();
+    return true;
+  });
   const due = await db.selectFrom("rider_card_debts").select(["debt_id", "rider_id", "currency", "amount_minor", "payment_method_id", "retries", "created_at"]).where("status", "=", "open").where("next_retry_at", "<=", now).where(notBackedOff(sql<string>`rider_card_debts.debt_id`, now)).orderBy("next_retry_at").limit(limit).execute();
   out.retried = await each(db, now, due, (d) => d.debt_id, async (debt) => (await retryDebt(db, card, debt, now)) !== "skipped");
   return out;

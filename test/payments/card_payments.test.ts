@@ -906,3 +906,88 @@ describe("Fable GO notes: back-off of a failing item; drivers paid only from set
     expect((await tripRow(tripId)).card_available_on).toEqual(availableOn);
   });
 });
+
+describe("owner rule: a stop / new destination on a card ride above its hold gets an extra hold at once", () => {
+  const FAR = { address: "Bromma", lat: 59.3544, lng: 17.9415 };
+  async function cardTrip() {
+    await endAll();
+    await cardSwitch(true);
+    const pm = await savedCard();
+    const { status, body } = await bookCard("card", pm);
+    expect(status, JSON.stringify(body)).toBe(201);
+    return body["tripId"] as string;
+  }
+  async function changeTo(tripId: string, dropoff: object) {
+    const v = (await rider.get(`/trips/${tripId}`)).body["version"];
+    const quote = await rider.post(`/trips/${tripId}/route-quote`, { expectedVersion: v, dropoff, stops: [] });
+    expect(quote.status, JSON.stringify(quote.body)).toBe(201);
+    return { quote: quote.body, res: await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, routeQuoteId: quote.body["routeQuoteId"] }) };
+  }
+
+  it("a dearer route: one extra hold (difference + zone %, its own key, off-session card); the change is made", async () => {
+    const tripId = await cardTrip();
+    const before = await tripRow(tripId);
+    calls.length = 0;
+    const { quote, res } = await changeTo(tripId, FAR);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const total = Number(quote["total"]["amountMinor"]);
+    expect(total).toBeGreaterThan(Number(before.hold_amount_minor));
+    const extra = ops("hold");
+    expect(extra).toHaveLength(1);
+    const want = holdAmountOf(total, 20) - Number(before.hold_amount_minor);
+    expect(extra[0]).toMatchObject({ amountMinor: want, paymentMethodId: before.payment_method_id, metadata: expect.objectContaining({ purpose: "ride_fare_extra", tripId }) });
+    expect(String(extra[0]!["idempotencyKey"])).toMatch(new RegExp(`^ride_hold_extra:${tripId}:`));
+    const rows = await sim.database.db.selectFrom("trip_card_holds").selectAll().where("trip_id", "=", tripId).execute();
+    expect(rows.map((r) => [Number(r.amount_minor), r.status])).toEqual([[want, "held"]]);
+    expect((await tripRow(tripId)).fare_minor).toBe(String(total));
+    // The end: the first hold is captured in full, the extra one for the rest; nothing charged off-session.
+    await sim.database.db.updateTable("trips").set({ status: "completed", ended_at: sim.clock.now, payment_status: "captured" }).where("trip_id", "=", tripId).execute();
+    calls.length = 0;
+    await sweep();
+    expect(ops("capture").map((c) => [c["paymentIntentId"], c["amountMinor"]])).toEqual([[before.payment_intent_id, Number(before.hold_amount_minor)], [rows[0]!.payment_intent_id, total - Number(before.hold_amount_minor)]]);
+    expect(ops("charge")).toEqual([]);
+    expect((await tripRow(tripId)).card_state).toBe("captured");
+    expect((await sim.database.db.selectFrom("trip_card_holds").select("status").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).status).toBe("captured");
+  });
+
+  it("refused: 402 payment_declined and the route is not changed; the bank asks for a check: 402 payment_action_required", async () => {
+    const tripId = await cardTrip();
+    const before = await tripRow(tripId);
+    declineHold = true;
+    const refused = (await changeTo(tripId, FAR)).res;
+    expect(refused.status).toBe(402);
+    expect(refused.body["reason"]).toBe("payment_declined");
+    declineHold = false;
+    holdStatus = "requires_action";
+    const check = (await changeTo(tripId, FAR)).res;
+    expect(check.status).toBe(402);
+    expect(check.body["reason"]).toBe("payment_action_required");
+    expect(ops("cancel").length).toBeGreaterThanOrEqual(1);
+    const after = await tripRow(tripId);
+    expect([after.fare_minor, JSON.stringify(after.dropoff)]).toEqual([before.fare_minor, JSON.stringify(before.dropoff)]);
+    expect(await sim.database.db.selectFrom("trip_card_holds").select("payment_intent_id").where("trip_id", "=", tripId).execute()).toEqual([]);
+  });
+
+  it("an unused extra hold is released at the end (fare back under the first hold); a refused change's hold is cancelled by the job", async () => {
+    const tripId = await cardTrip();
+    const { res } = await changeTo(tripId, FAR);
+    expect(res.status).toBe(200);
+    const extra = (await sim.database.db.selectFrom("trip_card_holds").select("payment_intent_id").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).payment_intent_id;
+    await sim.database.db.updateTable("trips").set({ status: "completed", ended_at: sim.clock.now, payment_status: "captured", fare_minor: 500, wallet_applied_minor: 0 }).where("trip_id", "=", tripId).execute();
+    calls.length = 0;
+    await sweep();
+    expect(ops("capture").map((c) => c["paymentIntentId"])).not.toContain(extra);
+    expect(ops("cancel").map((c) => c["id"])).toContain(extra);
+    expect((await sim.database.db.selectFrom("trip_card_holds").select("status").where("payment_intent_id", "=", extra).executeTakeFirstOrThrow()).status).toBe("released");
+    // A change refused by the driver: its hold is marked to_release and cancelled by the next run.
+    const { releaseExtraHold } = await import("../../src/payments/extraHold.js");
+    const t2 = await cardTrip();
+    expect((await changeTo(t2, FAR)).res.status).toBe(200);
+    const row = await sim.database.db.selectFrom("trip_card_holds").select(["payment_intent_id", "change_id"]).where("trip_id", "=", t2).executeTakeFirstOrThrow();
+    await sim.database.db.transaction().execute((trx) => releaseExtraHold(trx, t2, row.change_id));
+    calls.length = 0;
+    await sweep();
+    expect(ops("cancel").map((c) => c["id"])).toEqual([row.payment_intent_id]);
+    expect((await sim.database.db.selectFrom("trip_card_holds").select("status").where("payment_intent_id", "=", row.payment_intent_id).executeTakeFirstOrThrow()).status).toBe("released");
+  });
+});

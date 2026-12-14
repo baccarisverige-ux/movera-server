@@ -154,7 +154,23 @@ CREATE TABLE IF NOT EXISTS card_job_failures (
   updated_at  timestamptz NOT NULL
 );
 
--- DROP TABLE IF EXISTS card_job_failures; DROP TABLE IF EXISTS card_transfer_items; DROP TABLE IF EXISTS card_ops;
+-- Owner rule 2026-12-14 (route change on a card ride): a stop or new destination above the current hold gets an EXTRA
+-- hold at once (its own PaymentIntent); at the end the holds are captured in order and the unused ones released.
+-- status: held | to_release (the change was refused / withdrawn / expired; the job cancels it) | captured | released.
+CREATE TABLE IF NOT EXISTS trip_card_holds (
+  payment_intent_id text PRIMARY KEY,
+  trip_id         text NOT NULL REFERENCES trips (trip_id),
+  change_id       text NOT NULL,
+  amount_minor    bigint NOT NULL CHECK (amount_minor > 0),
+  hold_expires_at timestamptz NOT NULL,
+  status          text NOT NULL CHECK (status IN ('held', 'to_release', 'captured', 'released')),
+  captured_minor  bigint NOT NULL DEFAULT 0,
+  created_at      timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS trip_card_holds_trip ON trip_card_holds (trip_id);
+CREATE INDEX IF NOT EXISTS trip_card_holds_release ON trip_card_holds (created_at) WHERE status = 'to_release';
+
+-- DROP TABLE IF EXISTS trip_card_holds; DROP TABLE IF EXISTS card_job_failures; DROP TABLE IF EXISTS card_transfer_items; DROP TABLE IF EXISTS card_ops;
 
 -- DROP TABLE IF EXISTS card_alerts; DROP TABLE IF EXISTS card_disputes; DROP TABLE IF EXISTS card_transfers;
 -- DROP TABLE IF EXISTS driver_payout_accounts; DROP TABLE IF EXISTS rider_card_debts; DROP TABLE IF EXISTS rider_cards;

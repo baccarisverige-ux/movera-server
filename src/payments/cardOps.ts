@@ -1,5 +1,5 @@
 import { sql, type RawBuilder } from "kysely";
-import type { Db } from "../db/db.js";
+import type { Db, Executor } from "../db/db.js";
 import { alertOnce } from "./cardEvents.js";
 import { CardDeclined } from "./stripe.js";
 import "./cardSchema.js";
@@ -19,13 +19,13 @@ export const RECHECK_AFTER_MS = 20 * 60 * 60 * 1000;
 export type OpAnswer = { id: string; ok: boolean; result?: Record<string, unknown> };
 export type OpRow = { status: "pending" | "done" | "declined"; stripeId: string | null; result: Record<string, unknown>; payload: unknown };
 
-const read = async (db: Db, key: string): Promise<(OpRow & { createdAt: Date }) | undefined> => {
+const read = async (db: Executor, key: string): Promise<(OpRow & { createdAt: Date }) | undefined> => {
   const row = await db.selectFrom("card_ops").select(["status", "stripe_id", "result", "payload", "created_at"]).where("op_key", "=", key).executeTakeFirst();
   return row ? { status: row.status, stripeId: row.stripe_id, result: (row.result ?? {}) as Record<string, unknown>, payload: row.payload, createdAt: row.created_at } : undefined;
 };
 
 /** Writes the op row once (the first payload wins) and returns it. */
-export async function claimOp(db: Db, op: { key: string; kind: string; ref: string; payload?: unknown }, now: Date): Promise<OpRow & { createdAt: Date }> {
+export async function claimOp(db: Executor, op: { key: string; kind: string; ref: string; payload?: unknown }, now: Date): Promise<OpRow & { createdAt: Date }> {
   await db
     .insertInto("card_ops")
     .values({ op_key: op.key, kind: op.kind, ref_id: op.ref, status: "pending", stripe_id: null, result: null, payload: op.payload === undefined ? null : JSON.stringify(op.payload), created_at: now, done_at: null })
@@ -35,7 +35,7 @@ export async function claimOp(db: Db, op: { key: string; kind: string; ref: stri
 }
 
 /** Records the answer (only on a pending row: a second copy's answer never overwrites the first). */
-export async function recordOp(db: Db, key: string, answer: OpAnswer | null, now: Date): Promise<OpRow> {
+export async function recordOp(db: Executor, key: string, answer: OpAnswer | null, now: Date): Promise<OpRow> {
   await db
     .updateTable("card_ops")
     .set({ status: answer?.ok ? "done" : "declined", stripe_id: answer?.id ?? null, result: JSON.stringify(answer?.result ?? {}), done_at: now })
