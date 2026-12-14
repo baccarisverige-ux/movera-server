@@ -8,7 +8,7 @@ import { moveraBalanceOf, owedByDriver, PAID_AFTER_PAYOUT } from "../drivers/owe
 import { ApiError } from "../http/errors.js";
 import { cardFlows } from "./rideCard.js";
 import { alertOnce } from "./cardEvents.js";
-import { noteFailure, noteSuccess, notBackedOff, recordOp, stripeOnce } from "./cardOps.js";
+import { CARD_JOB_LOCK, noteFailure, noteSuccess, notBackedOff, recordOp, stripeOnce, withRunLock } from "./cardOps.js";
 import type { StripeCardApi } from "./stripe.js";
 import "./cardSchema.js";
 
@@ -270,7 +270,21 @@ export async function olderOwes(ex: Executor, driverId: string, currency: string
 }
 
 /** The transfer run: every driver with an active account and a pending payout. */
+/**
+ * The weekly driver transfers on their own (admin / tests). Takes the card job's run lock (cardOps.ts withRunLock), so
+ * it never runs beside a card job run or another transferRun: 0 when the lock is taken. The card job calls
+ * transferRunLocked, inside the lock it already holds.
+ */
 export async function transferRun(db: Db, now: Date, limit = 50): Promise<number> {
+  let sent = 0;
+  await withRunLock(db, CARD_JOB_LOCK, async () => {
+    sent = await transferRunLocked(db, now, limit);
+  });
+  return sent;
+}
+
+/** transferRun's work; the caller holds CARD_JOB_LOCK. */
+export async function transferRunLocked(db: Db, now: Date, limit = 50): Promise<number> {
   const card = cardFlows();
   if (!card) return 0;
   const drivers = await db

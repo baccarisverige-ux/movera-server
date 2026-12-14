@@ -133,8 +133,8 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     const raw = (request.body ?? {}) as Record<string, unknown>;
     // Owner 2026-12-14 (final): after booking a ride paid by card / Apple Pay / Google Pay never switches to pay in car
     // (cash), not even a part of it (payExtraInCar): refused, never ignored. A ride paid from the Movera wallet may.
-    // Switches TO a non-cash method need the new method's hold first; that switch flow is not built yet (the request is
-    // answered as before and the ride keeps its method). Checked after the ownership check (another rider gets 404).
+    // Switches TO a non-cash method need the new method's hold first (switchMethod.ts). Checked after the ownership
+    // check (another rider gets 404).
     if (raw["payExtraInCar"] !== undefined || typeof raw["paymentMethod"] === "string") {
       const row = await readOwnTrip(deps.db, id, { actor: "rider", subjectId: who.subjectId });
       const wanted = raw["payExtraInCar"] !== undefined ? "cash" : String(raw["paymentMethod"]);
@@ -145,7 +145,12 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     // v0.18.9 (contract.json#onTrip.routeChange): with routeQuoteId the rider confirms a route change.
     // Owner 2026-12-14 (contract.json#cardPayments.switchMethod): { expectedVersion, paymentMethod, paymentMethodId? }
     // alone switches the ride's payment method (a hold on the new non-cash method first).
-    const switching = typeof raw["paymentMethod"] === "string" && raw["routeQuoteId"] === undefined && raw["pickup"] === undefined;
+    // Fable review 2026-12-14 (NO-GO 2): a paymentMethod sent WITH routeQuoteId or pickup was dropped and the ride kept its
+    // old method while the answer was 200. The contract wants the switch sent alone: anything else is refused, never ignored.
+    const switching = typeof raw["paymentMethod"] === "string";
+    if (switching && (raw["routeQuoteId"] !== undefined || raw["pickup"] !== undefined)) {
+      throw badRequest("Change the payment method on its own, without a route change or a pickup move.");
+    }
     const run = (trx: Parameters<typeof movePickup>[0]) =>
       switching
         ? switchPaymentMethod(trx, who.subjectId, id, parseBody(SwitchMethodBody, raw), deps.paymentMethods, now())

@@ -3,6 +3,7 @@ import { cardHoldAtBooking, cardSweep, DEBT_RETRY_HOURS, HOLD_LIFETIME_MS, setCa
 import { cardPublishProblem, cardSettingsOf, holdAmountOf } from "../../src/payments/cardZone.js";
 import { transferRun } from "../../src/payments/connect.js";
 import { cardJobRun } from "../../src/jobs/cardSweep.js";
+import { CARD_JOB_LOCK, withRunLock } from "../../src/payments/cardOps.js";
 import { CardDeclined, refuseLiveKeysOutsideProduction, stripeSignatureHeader, type CardIntent, type StripeApi, type StripeCardApi } from "../../src/payments/stripe.js";
 import { paymentOptionsOf, supportedPaymentMethods } from "../../src/trips/finish.js";
 import { newId } from "../../src/ids.js";
@@ -501,10 +502,35 @@ describe("Fable fixes 2026-12-14", () => {
     expect(res.body["reason"]).toBe("paid_by_card_transfer");
     calls.length = 0;
     await Promise.all([0, 1].map(() => transferRun(db, sim.clock.now)));
-    // Two runs at once may both send the outbox's one key (Stripe answers the same transfer for it): one key, one row.
-    expect(new Set(ops("transfer").filter((c) => (c["metadata"] as Record<string, string>)["payoutId"] === payoutId).map((c) => c["idempotencyKey"]))).toEqual(new Set([`card_payout:${payoutId}`]));
+    expect(ops("transfer").filter((c) => (c["metadata"] as Record<string, string>)["payoutId"] === payoutId)).toHaveLength(1);
     expect(await db.selectFrom("card_transfers").select("transfer_id").where("payout_id", "=", payoutId).execute()).toHaveLength(1);
   });
+  it("(3b) the card job runs one copy at a time: a run lock held elsewhere = this run skipped, nothing sent; two timer runs at once = one transfer", async () => {
+    const db = sim.database.db;
+    const payoutId = newId("pyt", sim.clock.now.getTime() + 2);
+    await db.insertInto("payouts").values({ payout_id: payoutId, driver_id: driver.id, zone_id: "Z001", currency: "SEK", amount_minor: 1300, lines: JSON.stringify([]), trip_count: 1, source: "manual", status: "pending", period_start: new Date("2026-10-13T00:00:00Z"), period_end: new Date("2026-10-14T00:00:00Z"), created_at: sim.clock.now } as never).execute();
+    calls.length = 0;
+    const mine = () => ops("transfer").filter((c) => (c["metadata"] as Record<string, string>)["payoutId"] === payoutId);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let entered!: () => void;
+    const inside = new Promise<void>((resolve) => (entered = resolve));
+    const other = withRunLock(db, CARD_JOB_LOCK, async () => { entered(); await held; });
+    await inside;
+    try {
+      expect(await cardJobRun(db, sim.clock.now)).toBe(false);
+      expect(await transferRun(db, sim.clock.now)).toBe(0);
+      expect(mine()).toEqual([]);
+    } finally {
+      release();
+      await other;
+    }
+    const runs = await Promise.all([0, 1, 2].map(() => cardJobRun(db, sim.clock.now)));
+    expect(runs.filter(Boolean).length).toBeGreaterThanOrEqual(1);
+    expect(mine()).toHaveLength(1);
+    expect(await db.selectFrom("card_transfers").select("transfer_id").where("payout_id", "=", payoutId).execute()).toHaveLength(1);
+  });
+
   it("(4) cash and card rides in the same week: transfer = the payout (card share less this week's cash) less OLDER owes only", async () => {
     const db = sim.database.db;
     const { makePayouts } = await import("../../src/admin/payouts.js");
@@ -1008,15 +1034,28 @@ describe("owner 2026-12-14 (final): after booking only a switch TO pay in car is
       expect(res.body["reason"]).toBe("payment_method_locked");
     }
     const v0 = (await rider.get(`/trips/${cardTrip}`)).body["version"];
-    const nonCash = await rider.send("PATCH", `/trips/${cardTrip}`, { expectedVersion: v0, routeQuoteId: "rq_x", paymentMethod: "apple_pay" });
-    expect(nonCash.body["reason"]).not.toBe("payment_method_locked");
-    expect(await tripRow(cardTrip)).toMatchObject({ payment_method: "card", payment_method_id: pm });
+    const nonCash = await rider.send("PATCH", `/trips/${cardTrip}`, { expectedVersion: v0, paymentMethod: "apple_pay", paymentMethodId: "pm_apay_lock" });
+    expect(nonCash.status, JSON.stringify(nonCash.body)).toBe(200);
+    expect(await tripRow(cardTrip)).toMatchObject({ payment_method: "apple_pay", payment_method_id: "pm_apay_lock" });
     await endAll();
     const cashTrip = (await rider.book()).tripId;
     const v = (await rider.get(`/trips/${cashTrip}`)).body["version"];
-    const toCard = await rider.send("PATCH", `/trips/${cashTrip}`, { expectedVersion: v, routeQuoteId: "rq_x", paymentMethod: "card", paymentMethodId: pm });
-    expect(toCard.body["reason"]).not.toBe("payment_method_locked");
-    expect((await tripRow(cashTrip)).payment_method).toBe("cash"); // the switch flow itself is not built yet
+    const toCard = await rider.send("PATCH", `/trips/${cashTrip}`, { expectedVersion: v, paymentMethod: "card", paymentMethodId: pm });
+    expect(toCard.status, JSON.stringify(toCard.body)).toBe(200);
+    expect(await tripRow(cashTrip)).toMatchObject({ payment_method: "card", payment_method_id: pm, card_state: "held" });
+  });
+
+  it("a paymentMethod sent with routeQuoteId or pickup is refused (400 invalid_request), never dropped with a 200", async () => {
+    await endAll();
+    await cardSwitch(true);
+    const pm = await savedCard();
+    const cashTrip = (await rider.book()).tripId;
+    for (const extra of [{ routeQuoteId: "rq_x" }, { pickup: { lat: 59.33, lng: 18.06 } }]) {
+      const v = (await rider.get(`/trips/${cashTrip}`)).body["version"];
+      const res = await rider.send("PATCH", `/trips/${cashTrip}`, { expectedVersion: v, paymentMethod: "card", paymentMethodId: pm, ...extra });
+      expect([res.status, res.body["code"]], JSON.stringify(extra)).toEqual([400, "invalid_request"]);
+    }
+    expect((await tripRow(cashTrip)).payment_method).toBe("cash");
   });
 });
 

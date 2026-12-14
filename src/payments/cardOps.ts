@@ -101,3 +101,24 @@ export async function noteSuccess(db: Db, ref: string): Promise<void> {
 
 /** Query filter: the item is not waiting on its back-off. `ref` is the SQL expression of the item's ref id. */
 export const notBackedOff = (ref: RawBuilder<string>, now: Date) => sql<boolean>`not exists (select 1 from card_job_failures f where f.ref_id = ${ref} and f.next_try_at > ${now})`;
+
+/**
+ * Fable review 2026-12-14 (NO-GO 1, transfer race): the timer runs the card job's `prepare` with no transaction and no
+ * lock, so two server copies could both send card_payout:<payout>. One card job run at a time across every copy: a
+ * session-level try advisory lock on one dedicated connection, held for the whole run. A copy that finds it taken runs
+ * nothing (returns false). Released in finally, and by Postgres with the connection if that connection dies.
+ */
+export const CARD_JOB_LOCK = "movera_card_job";
+
+export async function withRunLock(db: Db, name: string, work: () => Promise<void>): Promise<boolean> {
+  return db.connection().execute(async (conn) => {
+    const got = await sql<{ ok: boolean }>`SELECT pg_try_advisory_lock(hashtext(${name})) AS ok`.execute(conn);
+    if (got.rows[0]?.ok !== true) return false;
+    try {
+      await work();
+      return true;
+    } finally {
+      await sql`SELECT pg_advisory_unlock(hashtext(${name}))`.execute(conn).catch(() => undefined);
+    }
+  });
+}
