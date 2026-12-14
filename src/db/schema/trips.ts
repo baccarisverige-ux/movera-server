@@ -51,6 +51,8 @@ export interface TripsTable {
   card_state: ColumnType<"held" | "captured" | "released" | "debt" | null, "held" | "captured" | "released" | "debt" | null | undefined, "held" | "captured" | "released" | "debt" | null>;
   card_captured_minor: ColumnType<string | null, number | string | null | undefined, number | string | null>;
   card_available_on: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** Owner 2026-12-14 (cash split): what the card holds cover; the rest of the fare is paid in the car. NULL = no split. */
+  card_cash_cover_minor: ColumnType<string | null, number | string | null | undefined, number | string | null>;
   rating_status: Generated<string>;
   waiting: Json | null;
   cancellation: Json | null;

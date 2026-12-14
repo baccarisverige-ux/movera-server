@@ -12,6 +12,9 @@ ALTER TABLE trips ADD COLUMN IF NOT EXISTS card_state text;
 ALTER TABLE trips ADD COLUMN IF NOT EXISTS card_captured_minor bigint;
 -- Deep audit H2 (settled funds): when the ride's card money is available in Movera's Stripe balance.
 ALTER TABLE trips ADD COLUMN IF NOT EXISTS card_available_on timestamptz;
+-- Owner 2026-12-14 (cash split): the rider pays the part above the card holds in the car; this is what the holds cover
+-- (the card part); NULL = no split.
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS card_cash_cover_minor bigint;
 ALTER TABLE trips DROP CONSTRAINT IF EXISTS trips_card_state_check;
 ALTER TABLE trips ADD CONSTRAINT trips_card_state_check CHECK (card_state IS NULL OR card_state IN ('held', 'captured', 'released', 'debt')) NOT VALID;
 -- The sweep reads only trips that still hold money on a card.
@@ -176,5 +179,5 @@ CREATE INDEX IF NOT EXISTS trip_card_holds_release ON trip_card_holds (created_a
 -- DROP TABLE IF EXISTS driver_payout_accounts; DROP TABLE IF EXISTS rider_card_debts; DROP TABLE IF EXISTS rider_cards;
 -- DROP TABLE IF EXISTS rider_stripe_customers; DROP INDEX IF EXISTS trips_card_held; DROP INDEX IF EXISTS trips_payment_intent_once;
 -- ALTER TABLE trips DROP CONSTRAINT IF EXISTS trips_card_state_check;
--- ALTER TABLE trips DROP COLUMN IF EXISTS card_available_on, DROP COLUMN IF EXISTS card_captured_minor, DROP COLUMN IF EXISTS card_state,
+-- ALTER TABLE trips DROP COLUMN IF EXISTS card_cash_cover_minor, DROP COLUMN IF EXISTS card_available_on, DROP COLUMN IF EXISTS card_captured_minor, DROP COLUMN IF EXISTS card_state,
 --   DROP COLUMN IF EXISTS hold_expires_at, DROP COLUMN IF EXISTS hold_amount_minor, DROP COLUMN IF EXISTS payment_intent_id;

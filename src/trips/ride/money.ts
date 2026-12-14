@@ -222,7 +222,15 @@ export function walletPart(walletMinor: number, trip: TripRow, fareMinor: number
  * counted cash, else what the rider owes after the wallet. A card / Apple Pay / wallet trip is never cash (0), so the
  * ledger, the payout and TripFinish.owedToMovera agree.
  */
-export function cashPart(trip: Pick<TripRow, "payment_method">, owedMinor: number, countedMinor?: number): number {
+export function cashPart(trip: Pick<TripRow, "payment_method"> & Partial<Pick<TripRow, "card_cash_cover_minor" | "ended_at">>, owedMinor: number, countedMinor?: number): number {
+  // Owner 2026-12-14 (cash split, contract.json#cardPayments): a card ride where the rider pays the part above the card
+  // holds in the car. At the end (trip not ended yet) the cash is what is owed above the holds; once ended (creditTrip)
+  // the amount passed is that cash already.
+  if (trip.payment_method !== "cash" && trip.card_cash_cover_minor !== null && trip.card_cash_cover_minor !== undefined) {
+    if (trip.ended_at) return owedMinor;
+    const split = Math.max(0, owedMinor - Number(trip.card_cash_cover_minor));
+    return countedMinor === undefined ? split : Math.min(countedMinor, split);
+  }
   return trip.payment_method === "cash" ? (countedMinor ?? owedMinor) : 0;
 }
 

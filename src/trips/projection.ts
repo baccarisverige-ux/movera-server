@@ -210,6 +210,17 @@ const unpaidEndShareOf = (row: Pick<TripRow, "cancellation" | "commission_minor"
 const creditOf = (row: Pick<TripRow, "payment_method" | "movera_credit_minor" | "fare_minor" | "wallet_applied_minor">): number =>
   row.payment_method === "cash" ? Math.max(0, Math.min(Number(row.movera_credit_minor ?? 0), Number(row.fare_minor ?? 0) - Number(row.wallet_applied_minor ?? 0))) : 0;
 
+/**
+ * Owner 2026-12-14 (cash split, contract.json#cardPayments): a card ride where the rider pays the part above the card
+ * holds in the car: the cash to collect is fare − wallet − what the holds cover (after the end: the cash counted).
+ * null = not a split trip.
+ */
+const splitCashOf = (row: TripRow): number | null => {
+  if (row.payment_method === "cash" || row.card_cash_cover_minor === null || row.card_cash_cover_minor === undefined) return null;
+  if (row.ended_at && row.cash_collected_minor !== null && row.cash_collected_minor !== undefined) return Number(row.cash_collected_minor);
+  return Math.max(0, Number(row.fare_minor ?? 0) - Number(row.wallet_applied_minor ?? 0) - Number(row.card_cash_cover_minor));
+};
+
 /** An ended trip with a fare the driver collected or the rider paid (complete, the rider's early end, a driver cancel on board). */
 const FINISH_COMMANDS = new Set(["complete", "end_early"]);
 function finishOf(row: TripRow, viewer: Viewer): Record<string, unknown> | null {
@@ -221,14 +232,14 @@ function finishOf(row: TripRow, viewer: Viewer): Record<string, unknown> | null 
   const end = endInfoOf(row);
   const rating = viewer === "driver" ? row.driver_rating_status : row.rating_status;
   // v0.18.99 BQ-M25b (contract.json#priceDisplay.nonCashZero): nothing is collected in the car on a trip not paid there.
-  const cashToCollect = row.payment_method === "cash" ? Math.max(0, fare - Number(row.wallet_applied_minor ?? 0) - creditOf(row)) : 0;
+  const cashToCollect = row.payment_method === "cash" ? Math.max(0, fare - Number(row.wallet_applied_minor ?? 0) - creditOf(row)) : (splitCashOf(row) ?? 0);
   const driverTotal = driverTotalOf(row);
   // v0.18.89 §90 (priceDisplay.owedToMovera, "the cash he collected for the trip"; supervisor must-fix 2026-11-14): the cash
   // he holds = the cash he counted (cash_collected_minor, else fare − walletApplied) on a pay-in-car trip, else 0, plus a
   // cash tip (TripTip method cash, in his hand). The same cash the ledger books (creditTrip cash, the tip's cash entry).
   const tip = row.tip as { amount?: Money; method?: string } | null;
   const cashHeld =
-    (row.payment_method === "cash" ? (row.cash_collected_minor === null || row.cash_collected_minor === undefined ? cashToCollect : Number(row.cash_collected_minor)) : 0) +
+    (row.payment_method === "cash" ? (row.cash_collected_minor === null || row.cash_collected_minor === undefined ? cashToCollect : Number(row.cash_collected_minor)) : (splitCashOf(row) ?? 0)) +
     (tip?.method === "cash" ? Number(tip.amount?.amountMinor ?? 0) : 0);
   return {
     endedEarly: end.endedEarly,
@@ -529,6 +540,9 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
   if (viewer !== "rider" && row.payment_method === "cash" && row.driver_id && row.accepted_at) {
     projection["cashToCollect"] = money(Math.max(0, Number(row.fare_minor) - wallet - creditOf(row)), currency);
   }
+  // Owner 2026-12-14 (cash split): every viewer gets the cash part of a card ride paid partly in the car.
+  const split = splitCashOf(row);
+  if (split !== null) projection["cashToCollect"] = money(split, currency);
   // The rider's latest waiting step, while searching or offered, and the busy message on an expired trip (§3.6).
   if (viewer !== "driver" && row.search_step && ["searching", "offered", "expired"].includes(row.status)) projection["searchStep"] = row.search_step;
   // Admins only: the driver sent no position for 30 minutes with the rider on board (owner decision 2026-10-26).
