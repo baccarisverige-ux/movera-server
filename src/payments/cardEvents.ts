@@ -79,21 +79,25 @@ export async function handleCardEvent(trx: Trx, event: { type: string; data: { o
         // and the trip in card_dispute_adjustments. Never the same money twice.
         const heldItems = await trx.selectFrom("card_transfer_items").select(["payout_id", "amount_minor"]).where("trip_id", "=", trip.trip_id).where("held", "=", true).where("outcome", "is", null).orderBy("payout_id").forUpdate().execute();
         let left = share;
+        // v0.18.225 (driverPayoutDetails.disputes): the payout whose transfer held the kept share, named once on the row.
+        let heldPayoutId: string | null = null;
         for (const item of heldItems) {
           const keep = Math.min(left, Number(item.amount_minor));
           left -= keep;
+          if (keep > 0 && heldPayoutId === null) heldPayoutId = item.payout_id;
           const all = keep === Number(item.amount_minor);
           await trx.updateTable("card_transfer_items").set(all ? { forfeited_minor: keep, outcome: "forfeited", released_at: now } : { forfeited_minor: keep }).where("payout_id", "=", item.payout_id).where("trip_id", "=", trip.trip_id).execute();
         }
         const take = left;
+        let entryId: string | null = null;
         if (take > 0) {
-          await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "adjustment", currency: trip.currency, amount: -take }, now);
+          entryId = (await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "adjustment", currency: trip.currency, amount: -take }, now)) ?? null;
           await trx.updateTable("trips").set({ driver_adjustments_minor: sql`driver_adjustments_minor - ${take}` }).where("trip_id", "=", trip.trip_id).execute();
         }
         if (share > 0) {
           await trx
             .insertInto("card_dispute_adjustments")
-            .values({ dispute_id: disputeId, driver_id: trip.driver_id, trip_id: trip.trip_id, currency: trip.currency, held_kept_minor: share - take, payout_line_minor: take, reason: "card_dispute_lost", created_at: now })
+            .values({ dispute_id: disputeId, driver_id: trip.driver_id, trip_id: trip.trip_id, currency: trip.currency, held_kept_minor: share - take, payout_line_minor: take, reason: "card_dispute_lost", created_at: now, entry_id: entryId, held_payout_id: share - take > 0 ? heldPayoutId : null })
             .onConflict((oc) => oc.column("dispute_id").doNothing())
             .execute();
         }

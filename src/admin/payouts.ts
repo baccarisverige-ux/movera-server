@@ -15,6 +15,7 @@ import { frozenPartsOf, moveraPartsOf, type MoveraPart } from "./payoutParts.js"
 import { notify } from "../notifications/service.js";
 import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 import { moneyShown } from "../rules/money.js";
+import { payoutDetails, type PayoutDetails } from "./payoutDetails.js";
 
 /**
  * Payouts (contract v0.9.0 §16, contract.json#payouts, fixtures/payouts.json; owner decisions of 2026-10-27).
@@ -105,7 +106,7 @@ type PayoutRow = {
 };
 
 /** The Payout an admin sees (with the lines), or the driver (totals only); v0.18.89 §90: both with summary (two amounts). */
-export function payoutView(row: PayoutRow, viewer: "admin" | "driver", summary?: PayoutSummary, moveraParts?: readonly MoveraPart[]) {
+export function payoutView(row: PayoutRow, viewer: "admin" | "driver", summary?: PayoutSummary, moveraParts?: readonly MoveraPart[], details?: PayoutDetails, dueLocal?: string | null) {
   const money = (minor: number | string) => ({ amountMinor: Number(minor), currency: row.currency });
   const lines = (row.lines as { code: string; amountMinor: number; count?: number }[]).map((line) => ({ code: line.code, amount: money(line.amountMinor), ...(line.count !== undefined ? { count: line.count } : {}) }));
   return {
@@ -124,6 +125,10 @@ export function payoutView(row: PayoutRow, viewer: "admin" | "driver", summary?:
     ...(summary ? { summary } : {}),
     // v0.18.209 (contract.json#moveraCredit.payoutParts): each Movera part (driver and admin), only with movera_credit entries.
     ...(moveraParts?.length ? { moveraParts } : {}),
+    // v0.18.225 (contract.json#driverPayoutDetails): the lines of the week and its "Other" items, both views.
+    ...(details ? { breakdown: details.breakdown, adjustments: details.adjustments } : {}),
+    // v0.18.225 (driverPayoutDetails.payoutDueLocal): driver view, unpaid payout, his next payout moment (wall clock).
+    ...(viewer === "driver" && dueLocal && row.status !== "paid" ? { payoutDueLocal: dueLocal } : {}),
     ...(viewer === "admin"
       ? {
           lines,
@@ -249,11 +254,13 @@ async function paidAfterPeriod(trx: Trx, driverId: string, currency: string, per
 }
 
 /** payoutView for a page of payouts, each with its summary (one batched read for the page). */
-export async function payoutViews(ex: Executor, rows: readonly PayoutRow[], viewer: "admin" | "driver") {
+export async function payoutViews(ex: Executor, rows: readonly PayoutRow[], viewer: "admin" | "driver", dueLocal: string | null = null) {
   const summaries = await payoutSummaries(ex, rows, viewer);
   // v0.18.209 (moveraCredit.payoutParts.frozen): a paid payout's frozen rows, else read live (entries never move).
   const live = await moveraPartsOf(ex, rows.filter((r) => frozenPartsOf(r) === undefined).map((r) => r.payout_id));
-  return rows.map((row) => payoutView(row, viewer, summaries.get(row.payout_id), frozenPartsOf(row) ?? live.get(row.payout_id)));
+  // v0.18.225 (driverPayoutDetails.breakdown): moveraGets is the viewer's Payout.summary.moveraGets.
+  const details = await payoutDetails(ex, rows, viewer, (id) => summaries.get(id)?.moveraGets);
+  return rows.map((row) => payoutView(row, viewer, summaries.get(row.payout_id), frozenPartsOf(row) ?? live.get(row.payout_id), details.get(row.payout_id), dueLocal));
 }
 
 /** The first payout of makePayouts (kept for callers that make one period of one currency). */
@@ -477,7 +484,21 @@ export async function driverPayouts(ex: Executor, driverId: string, input: { cur
   const page = rows.slice(0, input.limit);
   const last = page[page.length - 1];
   const next = await nextPayoutOf(ex, driverId, now);
-  return { items: await payoutViews(ex, page as PayoutRow[], "driver"), nextCursor: rows.length > input.limit && last ? cursorOf(last.created_at, last.payout_id) : null, ...(next ?? {}) };
+  return { items: await payoutViews(ex, page as PayoutRow[], "driver", next?.nextPayoutLocal ?? null), nextCursor: rows.length > input.limit && last ? cursorOf(last.created_at, last.payout_id) : null, ...(next ?? {}) };
+}
+
+/**
+ * GET /driver/payouts/week?periodStart= (v0.18.225, contract.json#driverPayoutDetails.weekRead): his payout whose period
+ * starts at that instant, the same view as one item of GET /driver/payouts. Two currencies that week: `currency` picks
+ * one, else the newest. None: 404 payout_not_found.
+ */
+export async function driverPayoutWeek(ex: Executor, driverId: string, input: { periodStart: string; currency?: string }, now: Date = new Date()) {
+  let q = ex.selectFrom("payouts").selectAll().where("driver_id", "=", driverId).where("period_start", "=", new Date(input.periodStart));
+  if (input.currency) q = q.where("currency", "=", input.currency);
+  const row = await q.orderBy("created_at", "desc").orderBy("payout_id", "desc").limit(1).executeTakeFirst();
+  if (row === undefined) throw notFound("No payout for that week.", "payout_not_found");
+  const next = await nextPayoutOf(ex, driverId, now);
+  return (await payoutViews(ex, [row as PayoutRow], "driver", next?.nextPayoutLocal ?? null))[0]!;
 }
 
 async function payoutForAdmin(ex: Executor, who: Principal, payoutId: string, lock = false): Promise<PayoutRow> {
