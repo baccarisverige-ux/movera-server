@@ -96,3 +96,12 @@ for _name in ("PaymentMethod", "ZonePaymentMethod", "TipMethod"):
     if "google_pay" not in _enum:
         _enum.insert(_enum.index("apple_pay") + 1, "google_pay")
     S[_name]["description"] = (S[_name].get("description", "") + " " + _V223 + _CP["googlePay"]).strip()
+
+# Switch how the ride is paid (server #396 at 09524136): PATCH /trips/{tripId} { expectedVersion, paymentMethod, paymentMethodId? }.
+_PT["description"] = _PT["description"] + " " + _V223 + _CP["switchMethod"]
+_PT["responses"]["402"]["description"] += " Also a payment method switch to card / apple_pay / google_pay whose hold is refused (cardPayments.switchMethod); the ride keeps its old method."
+_PT["responses"]["409"]["description"] = (_PT["responses"]["409"].get("description", "") + " " + _V223 + "an ended ride cannot switch its payment method (invalid_transition, reason trip_ended).").strip()
+_PT["responses"]["400"]["description"] = (_PT["responses"]["400"].get("description", "") + " " + _V223 + "payment method switch: payment_method_locked (card / apple_pay / google_pay to cash), payment_method_off, payment_method_not_available, card_not_found.").strip()
+for _f in ("paymentMethod", "paymentMethodId"):
+    _prop = S["UpdateTripRequest"]["properties"][_f]
+    _prop["description"] = (_prop.get("description", "") + " " + _V223 + "switch how the ride is paid (cardPayments.switchMethod); send without routeQuoteId or pickup.").strip()

@@ -995,6 +995,8 @@ paths:
                 $ref: '#/components/schemas/TripProjection'
         '400':
           $ref: '#/components/responses/BadRequest'
+          description: 'v0.18.223 (contract.json#cardPayments): payment method switch: payment_method_locked (card / apple_pay
+            / google_pay to cash), payment_method_off, payment_method_not_available, card_not_found.'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -1003,13 +1005,16 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+          description: 'v0.18.223 (contract.json#cardPayments): an ended ride cannot switch its payment method (invalid_transition,
+            reason trip_ended).'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
         '402':
           description: 'v0.18.223 (contract.json#cardPayments): route change on a card ride: payment_declined | payment_action_required
-            (code conflict; decide by reason); the change is not made.'
+            (code conflict; decide by reason); the change is not made. Also a payment method switch to card / apple_pay /
+            google_pay whose hold is refused (cardPayments.switchMethod); the ride keeps its old method.'
           headers:
             X-Request-Id:
               description: Echo of the request id (server-generated if absent).
@@ -1059,7 +1064,16 @@ paths:
         and if it is refused the ride keeps its old method. The server refuses a switch from card/Apple Pay/Google Pay to
         pay in car with HTTP 400, code invalid_request, reason payment_method_locked. A ride paid from the Movera wallet balance
         IS allowed to switch to pay in car (owner 2026-12-14); only card/Apple Pay/Google Pay rides are locked against switching
-        to cash.'
+        to cash. v0.18.223 (contract.json#cardPayments): After booking and during the ride the rider may change how the ride
+        is paid: PATCH /trips/{tripId} { expectedVersion, paymentMethod, paymentMethodId? } (without routeQuoteId or pickup).
+        To card / apple_pay / google_pay (from cash, the wallet or another non-cash method): the server first places a hold
+        of the current price (less the wallet part) × (100 + holdPercent) / 100 on the new method (off-session; one idempotency
+        key per switch); refused = HTTP 402 conflict reason payment_declined; the bank asks for a check = HTTP 402 conflict
+        reason payment_action_required; in both cases the ride keeps its old method. On success Trip.paymentMethod (and the
+        card) change, Trip.version + 1, and the old hold is released. The same method and card again changes nothing. To cash:
+        never from card / apple_pay / google_pay (400 invalid_request reason payment_method_locked); from the wallet it is
+        allowed. An ended ride cannot switch (409 invalid_transition reason trip_ended). The zone''s method rules apply as
+        at booking (payment_method_off / payment_method_not_available / card_not_found).'
   /trips/{tripId}/route-quote:
     post:
       operationId: quoteRouteChange
@@ -26780,11 +26794,16 @@ paths:
       description: 'v0.18.223 (contract.json#cardPayments): POST /webhooks/stripe-connect (no sign-in; Stripe calls it): the
         Connect account events (account.updated, transfer and payout events), signature checked with its OWN secret STRIPE_CONNECT_WEBHOOK_SECRET
         (never the platform STRIPE_WEBHOOK_SECRET of POST /webhooks/stripe). Values never in code, config or logs. Disputes
-        follow disputeHold: while a dispute is open the driver''s share of that ride is held out of his weekly transfer; a
-        lost dispute means Movera keeps the held share and claws back only the part above it (a payout line, or drivers.owes
-        when no later payout comes), never the same money twice; a won dispute takes nothing and the held share is sent once
-        the dispute closes and the money is settled. Disputes, failed refunds, reversed or failed transfers and a low Stripe
-        balance raise a payment_failed alert for the admin.'
+        follow disputeHold: while a dispute is open the driver''s share of that ride is held out of his weekly transfer; (lost:
+        see below); a won dispute takes nothing and the held share is sent once the dispute closes and the money is settled.
+        Lost dispute (owner, server #396 at 09524136): When Movera loses a dispute the rider gets the disputed amount back
+        through Stripe, and the driver loses ONLY his share of that amount (disputed amount × his earnings ÷ fare), never
+        the whole ride. If his share of that ride is still held back for the dispute, Movera keeps only that amount from it
+        and the rest is paid to him; anything not covered by a held share is one ''Other'' line (an adjustment) on his next
+        weekly payout (drivers.owes when none comes), recorded with its reason (card_dispute_lost) and the trip, so the driver
+        Wallet can show it. Example: a 300 kr ride, 30 kr disputed and lost, his share 80 %: 24 kr is taken, nothing else.
+        Disputes, failed refunds, reversed or failed transfers and a low Stripe balance raise a payment_failed alert for the
+        admin.'
       tags:
       - System
       x-actor: []
@@ -39600,8 +39619,12 @@ components:
             $ref: '#/components/schemas/Place'
         paymentMethod:
           $ref: '#/components/schemas/PaymentMethod'
+          description: 'v0.18.223 (contract.json#cardPayments): switch how the ride is paid (cardPayments.switchMethod); send
+            without routeQuoteId or pickup.'
         paymentMethodId:
           $ref: '#/components/schemas/Id'
+          description: 'v0.18.223 (contract.json#cardPayments): switch how the ride is paid (cardPayments.switchMethod); send
+            without routeQuoteId or pickup.'
         pickup:
           allOf:
           - $ref: '#/components/schemas/Place'
@@ -55406,17 +55429,22 @@ components:
         the rider''s card is refunded by Movera. The driver''s share is taken back only when the admin ticks ''Take from driver'':
         it is then a line on his next weekly payout (subtracted from the transfer); with no later payout it becomes a drivers.owes
         debt. Never a Stripe transfer reversal. Disputes follow disputeHold: while a dispute is open the driver''s share of
-        that ride is held out of his weekly transfer; a lost dispute means Movera keeps the held share and claws back only
-        the part above it (a payout line, or drivers.owes when no later payout comes), never the same money twice; a won dispute
-        takes nothing and the held share is sent once the dispute closes and the money is settled. Disputes, failed refunds,
-        reversed or failed transfers and a low Stripe balance raise a payment_failed alert for the admin. Drivers are paid
-        only from settled funds. Each ride''s card money becomes available in Movera''s Stripe balance at the charge''s balance_transaction.available_on
-        (7 days assumed when Stripe does not say). A card ride whose money is not yet available is held out of that week''s
-        transfer (server-only: card_transfer_items, hold_reason unsettled) and sent in a separate transfer as soon as it is
-        available. The driver''s payout lists the ride as paid; the held part stays in his money until it is sent. While a
-        card ride has an open dispute, the driver''s share of that ride is held out of his weekly transfer (hold_reason dispute).
-        Won: the held share is sent once the dispute closes and the ride''s money is settled. Lost: Movera keeps the held
-        share; only the part of the clawback above it is taken back (a payout line, or drivers.owes when no later payout comes).
+        that ride is held out of his weekly transfer; (lost: see below); a won dispute takes nothing and the held share is
+        sent once the dispute closes and the money is settled. Lost dispute (owner, server #396 at 09524136): When Movera
+        loses a dispute the rider gets the disputed amount back through Stripe, and the driver loses ONLY his share of that
+        amount (disputed amount × his earnings ÷ fare), never the whole ride. If his share of that ride is still held back
+        for the dispute, Movera keeps only that amount from it and the rest is paid to him; anything not covered by a held
+        share is one ''Other'' line (an adjustment) on his next weekly payout (drivers.owes when none comes), recorded with
+        its reason (card_dispute_lost) and the trip, so the driver Wallet can show it. Example: a 300 kr ride, 30 kr disputed
+        and lost, his share 80 %: 24 kr is taken, nothing else. Disputes, failed refunds, reversed or failed transfers and
+        a low Stripe balance raise a payment_failed alert for the admin. Drivers are paid only from settled funds. Each ride''s
+        card money becomes available in Movera''s Stripe balance at the charge''s balance_transaction.available_on (7 days
+        assumed when Stripe does not say). A card ride whose money is not yet available is held out of that week''s transfer
+        (server-only: card_transfer_items, hold_reason unsettled) and sent in a separate transfer as soon as it is available.
+        The driver''s payout lists the ride as paid; the held part stays in his money until it is sent. While a card ride
+        has an open dispute, the driver''s share of that ride is held out of his weekly transfer (hold_reason dispute). Won:
+        the held share is sent once the dispute closes and the ride''s money is settled. Lost: Movera keeps the held share;
+        only the part of the clawback above it is taken back (a payout line, or drivers.owes when no later payout comes).
         The same money is never taken twice. A ride under dispute is never sent to the driver while the dispute is open.'
       required:
       - status
