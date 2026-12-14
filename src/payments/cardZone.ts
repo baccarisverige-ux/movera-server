@@ -7,7 +7,8 @@ import { contract } from "../contract/contract.js";
  */
 const CP = (contract as unknown as { cardPayments: { cashOnlyCountries: string[]; defaults: { on: boolean; holdPercent: number; holdPercentMin: number; holdPercentMax: number } } }).cardPayments;
 
-export const CARD_METHODS: readonly string[] = ["card", "apple_pay"];
+/** Owner 2026-12-14: Google Pay is back for the launch; it is taken exactly like Apple Pay (a one-time pm_ from the wallet sheet). */
+export const CARD_METHODS: readonly string[] = ["card", "apple_pay", "google_pay"];
 export const CASH_ONLY_COUNTRIES: readonly string[] = CP.cashOnlyCountries;
 export const CARD_DEFAULTS = CP.defaults;
 export const isCardMethod = (method: string | null | undefined): boolean => CARD_METHODS.includes(method ?? "");

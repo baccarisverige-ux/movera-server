@@ -166,7 +166,7 @@ describe("1 zone gate (RULED-HIDE-PAYMENTS fixed first)", () => {
     expect(paymentOptionsOf({ ...doc, cardPayments: { on: true } }, all, "SE").map((o) => o.status)).toEqual(["available", "available", "available"]);
     expect(paymentOptionsOf({ ...doc, cardPayments: { on: true } }, supportedPaymentMethods([], () => undefined, false), "SE").map((o) => o.status)).toEqual(["available", "coming_soon", "coming_soon"]);
     expect(supportedPaymentMethods([], () => undefined, false)).toEqual(["cash"]);
-    expect(supportedPaymentMethods(["apple_pay"], () => undefined, true)).toEqual(["cash", "card"]);
+    expect(supportedPaymentMethods(["apple_pay"], () => undefined, true)).toEqual(["cash", "card", "google_pay"]);
     expect(cardSettingsOf({ cardPayments: { on: true, holdPercent: 101 } }, "SE")).toEqual({ on: true, holdPercent: 20 });
     expect(cardPublishProblem({ cardPayments: { on: true } }, "TN")).toBe("card_payments_cash_only");
     expect(cardPublishProblem({ cardPayments: { on: false } }, "TN")).toBeNull();
@@ -1015,5 +1015,28 @@ describe("owner 2026-12-14 (final): after booking only a switch TO pay in car is
     const toCard = await rider.send("PATCH", `/trips/${cashTrip}`, { expectedVersion: v, routeQuoteId: "rq_x", paymentMethod: "card", paymentMethodId: pm });
     expect(toCard.body["reason"]).not.toBe("payment_method_locked");
     expect((await tripRow(cashTrip)).payment_method).toBe("cash"); // the switch flow itself is not built yet
+  });
+});
+
+describe("owner 2026-12-14: Google Pay is taken like Apple Pay", () => {
+  it("booking holds it (wallet pm_, purpose ride_fare), the end captures it, cashToCollect 0; a switch to cash is refused", async () => {
+    await endAll();
+    await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card", "apple_pay", "google_pay"], cardPayments: { on: true, holdPercent: 20 } }));
+    calls.length = 0;
+    const g = await bookCard("google_pay", "pm_googlepay_token");
+    expect(g.status, JSON.stringify(g.body)).toBe(201);
+    const tripId = g.body["tripId"] as string;
+    expect(ops("hold")).toEqual([expect.objectContaining({ paymentMethodId: "pm_googlepay_token", metadata: expect.objectContaining({ purpose: "ride_fare", tripId }) })]);
+    expect(await tripRow(tripId)).toMatchObject({ payment_method: "google_pay", card_state: "held", payment_status: "authorized" });
+    const v = (await rider.get(`/trips/${tripId}`)).body["version"];
+    const toCash = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, routeQuoteId: "rq_x", paymentMethod: "cash" });
+    expect(toCash.body["reason"]).toBe("payment_method_locked");
+    await sim.database.db.updateTable("trips").set({ status: "completed", ended_at: sim.clock.now, payment_status: "captured", fare_minor: 1000, wallet_applied_minor: 0 }).where("trip_id", "=", tripId).execute();
+    calls.length = 0;
+    await sweep();
+    expect(ops("capture")).toEqual([expect.objectContaining({ amountMinor: 1000, idempotencyKey: `ride_capture:${tripId}` })]);
+    expect((await tripRow(tripId)).card_state).toBe("captured");
+    declineHold = true;
+    expect((await bookCard("google_pay", "pm_googlepay_token")).body["reason"]).toBe("payment_declined");
   });
 });

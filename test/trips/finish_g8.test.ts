@@ -166,31 +166,33 @@ async function finished() {
 }
 
 describe("payment methods: cash 'Pay in car', card, Apple Pay; no Google Pay (owner item 2)", () => {
-  it("the contract and the served documents carry no google_pay; options say what the server takes (SE and FR)", async () => {
+  // v0.18.223 (cardPayments.googlePay, owner 2026-12-14): Google Pay is back after Apple Pay; listed only like card.
+  it("the contract and the served documents carry google_pay again; options say what the server takes (SE and FR)", async () => {
     const contract = JSON.parse(readFileSync(`${CONTRACTS_DIR}/contract.json`, "utf8"));
-    expect(contract.zonePaymentMethods.values).toEqual(["cash", "card", "apple_pay"]);
-    expect(contract.paymentMethods).not.toContain("google_pay");
+    expect(contract.zonePaymentMethods.values).toEqual(["cash", "card", "apple_pay", "google_pay"]);
+    expect(contract.paymentMethods).toContain("google_pay");
     expect(contract.finish.paymentMethods.texts.cash).toEqual({ sv: "Betala i bilen", fr: "Payer à bord", en: "Pay in car" });
-    // A document still listing google_pay (published before the change) is served without it.
+    // A document listing google_pay is served with it.
     await publish("rider_app_config", "Z001", riderDoc({ paymentMethods: ["cash", "google_pay", "apple_pay", "card"] }));
     const se = (await call(app, "GET", "/rider/config?zoneId=Z001", rider)).json();
-    expect(se.paymentMethods).toEqual(["cash", "apple_pay", "card"]);
+    expect(se.paymentMethods).toEqual(["cash", "google_pay", "apple_pay", "card"]);
     // v0.18.223 (cardPayments.served, RULED-HIDE-PAYMENTS): card / Apple Pay are not listed while the zone's switch is off.
     expect(se.paymentOptions).toEqual([{ method: "cash", status: "available" }]);
     const fr = (await call(app, "GET", "/driver/config?zoneId=FR-PC", driverA.headers)).json();
     expect(fr.paymentOptions.map((o: { method: string }) => o.method)).toEqual(["cash"]);
-    expect(adminMethodsOf(undefined)).toEqual(["cash", "card", "apple_pay"]);
+    expect(adminMethodsOf(undefined)).toEqual(["cash", "card", "apple_pay", "google_pay"]);
     expect(paymentOptionsOf({ paymentMethods: ["card"], cardPayments: { on: true } }, ["cash", "card"], "SE")).toEqual([{ method: "card", status: "available" }]);
   });
 
-  it("booking: Apple Pay → coming soon, Google Pay → not available, cash off in admin → off; never a silent fail (SE and FR)", async () => {
+  it("booking: Apple Pay → not available, Google Pay → off in this zone, cash off in admin → off; never a silent fail (SE and FR)", async () => {
     const apple = await book(NORRMALM, SODERMALM, "apple_pay");
     expect(apple.statusCode).toBe(400);
     // v0.18.223 (cardPayments.served, RULED-HIDE-PAYMENTS): card / Apple Pay are not listed while the zone's switch is off.
     expect(apple.json()).toMatchObject({ code: "invalid_request", reason: "payment_method_not_available" });
     const google = await book(NORRMALM, SODERMALM, "google_pay");
     expect(google.statusCode).toBe(400);
-    expect(google.json()).toMatchObject({ reason: "payment_method_not_available" });
+    // v0.18.223 (cardPayments.googlePay): a known method again; this zone's admin list does not have it → off.
+    expect(google.json()).toMatchObject({ reason: "payment_method_off" });
     await publish("rider_app_config", "FR-PC", riderDoc({ paymentMethods: ["card"] }, true));
     const offInParis = await book(PARIS, PARIS_DROP, "cash");
     expect(offInParis.statusCode).toBe(400);

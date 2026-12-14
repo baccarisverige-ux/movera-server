@@ -1,6 +1,6 @@
 -- v0.18.223 (contract.json#cardPayments; CARD-APPLEPAY, owner 2026-12-14, Stripe TEST mode): ride fares by card or
 -- Apple Pay. Additive only (Rule 21): nullable columns on trips (no table rewrite) and new tables. Nothing is renamed or
--- dropped. trips_payment_method_check already takes card and apple_pay (migration 0045), so it is not touched here.
+-- dropped. trips_payment_method_check already takes card and apple_pay (migration 0045); google_pay is added below.
 -- Only Stripe ids, the card's brand and last 4 digits are stored: never a card number, a CVC or a key.
 
 -- The trip's card hold (manual-capture PaymentIntent) and its card state. trips.payment_status keeps the contract's
@@ -171,6 +171,13 @@ CREATE INDEX IF NOT EXISTS trip_card_holds_trip ON trip_card_holds (trip_id);
 CREATE INDEX IF NOT EXISTS trip_card_holds_release ON trip_card_holds (created_at) WHERE status = 'to_release';
 
 -- DROP TABLE IF EXISTS trip_card_holds; DROP TABLE IF EXISTS card_job_failures; DROP TABLE IF EXISTS card_transfer_items; DROP TABLE IF EXISTS card_ops;
+
+-- Owner 2026-12-14 (cardPayments.googlePay): Google Pay is back; trips.payment_method also takes google_pay (only widened).
+ALTER TABLE trips DROP CONSTRAINT IF EXISTS trips_payment_method_check;
+ALTER TABLE trips ADD CONSTRAINT trips_payment_method_check CHECK (payment_method IN ('card', 'apple_pay', 'google_pay', 'cash', 'wallet')) NOT VALID;
+ALTER TABLE trips VALIDATE CONSTRAINT trips_payment_method_check;
+-- Undo: ALTER TABLE trips DROP CONSTRAINT trips_payment_method_check;
+--   ALTER TABLE trips ADD CONSTRAINT trips_payment_method_check CHECK (payment_method IN ('card', 'apple_pay', 'cash', 'wallet'));
 
 -- DROP TABLE IF EXISTS card_alerts; DROP TABLE IF EXISTS card_disputes; DROP TABLE IF EXISTS card_transfers;
 -- DROP TABLE IF EXISTS driver_payout_accounts; DROP TABLE IF EXISTS rider_card_debts; DROP TABLE IF EXISTS rider_cards;

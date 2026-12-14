@@ -194,7 +194,7 @@ export function rideTypeOf(trip: { category_id: string; distance_meters: number 
 }
 
 /** contract.json#bookLater.card (owner Q4 "Charge at booking"): a booked ride paid by card is charged in full when it is booked. */
-export const chargedAtBooking = (kind: string, paymentMethod: string): boolean => kind === "scheduled" && (paymentMethod === "card" || paymentMethod === "apple_pay");
+export const chargedAtBooking = (kind: string, paymentMethod: string): boolean => kind === "scheduled" && (paymentMethod === "card" || paymentMethod === "apple_pay" || paymentMethod === "google_pay");
 
 /** Owner (v0.18.19 leaveOnTime): when to start driving so the driver arrives arriveEarlyMin before the pickup. */
 export function leaveAtOf(scheduledAt: Date, driveSeconds: number, arriveEarlyMin: number): Date {
