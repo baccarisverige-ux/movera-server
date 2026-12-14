@@ -28919,14 +28919,16 @@ components:
             of THIS quote''s circle = radius.rule resolved for the pricing document that priced it, at its time (own, else
             country standard, else 300). 0 = off. Absent (an older server) = off: the app then re-prices every move as before.
             The server stores it with the quote (quotes.pickup_lock_meters) and uses that stored value at booking. Rider app,
-            Set pickup: centre = the pickup point of the quote whose price is shown (first the point Set pickup opened with);
-            radius = that quote''s pickupLockMeters. A visible circle of that radius is drawn on the map (only when the radius
-            > 0). When the pin rests at a straight-line (haversine) distance <= radius from the centre: no POST /quotes, no
-            reverse geocode, the address text and the price stay; Confirm books the SAME quote with the pin''s exact position
-            (CreateTripRequest.pickup = the pin, its address = the address text shown). When the pin rests outside: reverse
-            geocode + POST /quotes as before; once the new price is shown, its point is the new centre and its pickupLockMeters
-            the new radius. My location / a pickup spot / an address search that lands inside the circle is treated the same
-            (no quote; a search the rider typed is the rider''s own lookup and stays).'
+            Set pickup: centre = the point Set pickup opened with (the pickup of the first quote shown); radius = that quote''s
+            pickupLockMeters; the circle stays around the first pickup point. A visible circle of that radius is drawn on
+            the map (only when the radius > 0). When the pin rests at a straight-line (haversine) distance <= radius from
+            the centre: no POST /quotes, no reverse geocode, the address text stays; Confirm books the first quote with the
+            pin''s exact position (CreateTripRequest.pickup = the pin, its address = the address text shown). When the pin
+            rests outside: reverse geocode + POST /quotes as before; the new price is shown but the centre does not move.
+            When the pin rests back inside the first circle: no call, the first quote''s price shows and Confirm books the
+            first quote (if it has expired, the pin is priced again). My location / a pickup spot / an address search that
+            lands inside the circle is treated the same (no quote; a search the rider typed is the rider''s own lookup and
+            stays). At an enabled airport there is no circle: the terminal is chosen (contract.json#airportPickup).'
     RouteQuote:
       type: object
       description: 'Price for a route change after request; apply with PATCH /trips/{tripId}. Priced from the booking (owner
