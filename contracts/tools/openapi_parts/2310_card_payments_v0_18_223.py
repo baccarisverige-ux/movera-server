@@ -83,9 +83,16 @@ op("get", "/rider/card-debts", "listRiderCardDebts", "The rider's open card debt
    ok=(200, "CardDebtList"), read_only=True, desc=_V223 + _CP["cardDebts"] + " " + _CP["debtNoBlock"])
 S["DriverPayoutAccount"]["description"] += " " + _CP["refunds"] + " " + _CP["disputes"] + " " + _CP["settledFunds"] + " " + _CP["disputeHold"]
 
-# Route change on a card ride (owner 2026-12-14): extra hold; payment method locked for the whole ride.
+# Route change on a card ride (owner 2026-12-14): extra hold; never back to pay in car after booking.
 _PT = PATHS["/trips/{tripId}"]["patch"]
 _PT["description"] = (_PT.get("description", "") + " " + _V223 + _CP["routeChangeHold"] + " " + _CP["methodLocked"]).strip()
 _PT["responses"]["402"] = {"description": _V223 + "route change on a card ride: payment_declined | payment_action_required (code conflict; decide by reason); the change is not made.",
                            "headers": HDR_REQ, "content": {"application/json": {"schema": ref("Error")}}}
 assert "payExtraInCar" not in S["UpdateTripRequest"]["properties"]
+
+# Google Pay back (owner 2026-12-14): Android only, treated exactly like apple_pay.
+for _name in ("PaymentMethod", "ZonePaymentMethod", "TipMethod"):
+    _enum = S[_name]["enum"]
+    if "google_pay" not in _enum:
+        _enum.insert(_enum.index("apple_pay") + 1, "google_pay")
+    S[_name]["description"] = (S[_name].get("description", "") + " " + _V223 + _CP["googlePay"]).strip()

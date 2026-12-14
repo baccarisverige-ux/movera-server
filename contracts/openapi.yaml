@@ -1048,9 +1048,10 @@ paths:
         the extra hold is cancelled). If refused, the rider must use another card or Apple Pay; otherwise the change is not
         made. A change that is refused, withdrawn or expires releases its extra hold. At the end the final price is captured
         across the holds, oldest first; holds not needed are released; anything above them is charged off-session (refused
-        = card debt). Server-only: trip_card_holds. Payment method locked (owner 2026-12-14): the payment method is locked
-        for the whole ride: a card/Apple Pay ride can never switch to pay in car (after a stop or at the end), and a pay-in-car
-        ride can never switch to card/Apple Pay.'
+        = card debt). Server-only: trip_card_holds. Payment method after booking (owner 2026-12-14, final): after booking,
+        a ride can NEVER switch to pay in car (cash) from card/Apple Pay/Google Pay. A pay-in-car ride CAN switch to card/Apple
+        Pay/Google Pay, and non-cash methods can switch between each other; the new method gets its hold first, and if it
+        is refused the ride keeps its old method.'
   /trips/{tripId}/route-quote:
     post:
       operationId: quoteRouteChange
@@ -27443,22 +27444,41 @@ components:
       enum:
       - card
       - apple_pay
+      - google_pay
       - cash
       - wallet
       x-aliases:
         apple: apple_pay
-      description: Payment method kind. A saved card is `card` + `paymentMethodId`. `wallet` is the rider's balance in one
-        currency (used first); v0.3 ids are accepted on read as x-aliases for one release.
+      description: 'Payment method kind. A saved card is `card` + `paymentMethodId`. `wallet` is the rider''s balance in one
+        currency (used first); v0.3 ids are accepted on read as x-aliases for one release. v0.18.223 (contract.json#cardPayments):
+        Google Pay back (owner 2026-12-14, launch with payments): google_pay is again a PaymentMethod, ZonePaymentMethod and
+        TipMethod value (it was removed in v0.18.10), Android only (the rider app offers it only on Android, as Apple Pay
+        only on iPhone). It is treated exactly like apple_pay everywhere in cardPayments and the finish rules: the same hold
+        (price + holdPercent), capture at the end, saved off-session for the extra holds, retries and card debt, Business
+        allowed, cashToCollect 0 (''Paid by card – collect nothing'' for the driver) and it can never switch to pay in car.
+        Wherever a cardPayments text says ''card or apple_pay'' or ''card/Apple Pay'' it includes google_pay. The admin shows
+        Google Pay wherever it shows Apple Pay (Settings › Payment methods, filters, trip details); the driver app names it
+        ''Google Pay'' as it names ''Apple Pay''. Shown as text only, no logo.'
     ZonePaymentMethod:
       type: string
       enum:
       - cash
       - card
       - apple_pay
+      - google_pay
       description: 'Owner Q7, changed by owner G8 item 2 (2026-10-29, v0.18.10): every country offers at most these methods,
         in this order: cash (shown as ''Pay in car''), card, Apple Pay. Google Pay is removed everywhere. config paymentMethods
         is the admin''s per-country / per-zone on list (a subset); the server adds what it can take today (finish.paymentMethods.served).
-        No swish, no d17. The wallet is not a method here: it is one balance per currency, used first (features.wallet, wallet.usedFirst).'
+        No swish, no d17. The wallet is not a method here: it is one balance per currency, used first (features.wallet, wallet.usedFirst).
+        v0.18.223 (cardPayments.googlePay, owner 2026-12-14): google_pay is back after apple_pay, Android only. v0.18.223
+        (contract.json#cardPayments): Google Pay back (owner 2026-12-14, launch with payments): google_pay is again a PaymentMethod,
+        ZonePaymentMethod and TipMethod value (it was removed in v0.18.10), Android only (the rider app offers it only on
+        Android, as Apple Pay only on iPhone). It is treated exactly like apple_pay everywhere in cardPayments and the finish
+        rules: the same hold (price + holdPercent), capture at the end, saved off-session for the extra holds, retries and
+        card debt, Business allowed, cashToCollect 0 (''Paid by card – collect nothing'' for the driver) and it can never
+        switch to pay in car. Wherever a cardPayments text says ''card or apple_pay'' or ''card/Apple Pay'' it includes google_pay.
+        The admin shows Google Pay wherever it shows Apple Pay (Settings › Payment methods, filters, trip details); the driver
+        app names it ''Google Pay'' as it names ''Apple Pay''. Shown as text only, no logo.'
     Language:
       type: string
       enum:
@@ -45138,10 +45158,18 @@ components:
       - cash
       - card
       - apple_pay
+      - google_pay
       description: 'v0.18.10: One tip per trip. Allowed when the trip is completed, or ended early by the rider (end_early).
         amount must be one of the zone''s enabled tip amounts, in the trip''s currency. method cash: the rider gives the tip
         in the driver''s hand; card / apple_pay only when that method is available (finish.paymentMethods.served), else payment_method_coming_soon
-        / payment_method_off.'
+        / payment_method_off. v0.18.223 (contract.json#cardPayments): Google Pay back (owner 2026-12-14, launch with payments):
+        google_pay is again a PaymentMethod, ZonePaymentMethod and TipMethod value (it was removed in v0.18.10), Android only
+        (the rider app offers it only on Android, as Apple Pay only on iPhone). It is treated exactly like apple_pay everywhere
+        in cardPayments and the finish rules: the same hold (price + holdPercent), capture at the end, saved off-session for
+        the extra holds, retries and card debt, Business allowed, cashToCollect 0 (''Paid by card – collect nothing'' for
+        the driver) and it can never switch to pay in car. Wherever a cardPayments text says ''card or apple_pay'' or ''card/Apple
+        Pay'' it includes google_pay. The admin shows Google Pay wherever it shows Apple Pay (Settings › Payment methods,
+        filters, trip details); the driver app names it ''Google Pay'' as it names ''Apple Pay''. Shown as text only, no logo.'
     TripTip:
       type: object
       description: 'v0.18.10: TripProjection.tip { amount, method, at } on the rider, driver and admin views once given (event

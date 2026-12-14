@@ -64,19 +64,21 @@
   "paymentMethods": [
     "card",
     "apple_pay",
+    "google_pay",
     "cash",
     "wallet"
   ],
   "paymentMethodAliases": {
-    "note": "Read-only aliases accepted for one release (v0.3 ids). Never sent. v0.18.10: google / google_pay removed (owner G8 item 2: no Google Pay).",
+    "note": "Read-only aliases accepted for one release (v0.3 ids). Never sent. v0.18.10: google / google_pay removed (owner G8 item 2: no Google Pay). v0.18.223: google_pay is a PaymentMethod again (cardPayments.googlePay); the alias 'google' stays removed.",
     "apple": "apple_pay"
   },
   "zonePaymentMethods": {
-    "note": "Owner Q7, changed by owner G8 item 2 (2026-10-29, v0.18.10): every country offers at most these methods, in this order: cash (shown as 'Pay in car'), card, Apple Pay. Google Pay is removed everywhere. config paymentMethods is the admin's per-country / per-zone on list (a subset); the server adds what it can take today (finish.paymentMethods.served). No swish, no d17. The wallet is not a method here: it is one balance per currency, used first (features.wallet, wallet.usedFirst).",
+    "note": "Owner Q7, changed by owner G8 item 2 (2026-10-29, v0.18.10): every country offers at most these methods, in this order: cash (shown as 'Pay in car'), card, Apple Pay. Google Pay is removed everywhere. config paymentMethods is the admin's per-country / per-zone on list (a subset); the server adds what it can take today (finish.paymentMethods.served). No swish, no d17. The wallet is not a method here: it is one balance per currency, used first (features.wallet, wallet.usedFirst). v0.18.223 (cardPayments.googlePay, owner 2026-12-14): google_pay is back after apple_pay, Android only.",
     "values": [
       "cash",
       "card",
-      "apple_pay"
+      "apple_pay",
+      "google_pay"
     ]
   },
   "languages": {
@@ -7740,11 +7742,13 @@
       "values": [
         "cash",
         "card",
-        "apple_pay"
+        "apple_pay",
+        "google_pay"
       ],
       "removed": [
         "google_pay"
       ],
+      "restored": "v0.18.223 (owner 2026-12-14, cardPayments.googlePay): google_pay is back, Android only, treated exactly like apple_pay.",
       "adminSetting": "RiderAppConfig.paymentMethods (and DriverAppConfig.paymentMethods, same list) of the zone or the country standard = the methods the admin turned ON (Admin › Settings › Payment methods, per country, every zone of it or one zone). Default: cash, card, apple_pay.",
       "serverSupport": "The server takes only the methods it has a payment company for (today: cash only; card and Apple Pay need a payment company, owner 'Coming soon until a payment company is chosen'). v0.18.13 (audit M5, rule 2 'admin settings must really work'): this list is in the server's code, not a deployment setting, so the admin's per-zone switches decide what riders see; the old PAYMENT_METHODS environment list is no longer read. The only server-side override is the emergency kill-switch environment variable PAYMENT_METHODS_PAUSED (comma list, default empty): cash can never be paused (listed cash is ignored and logged); any other method listed there is served as coming_soon and refused with payment_method_coming_soon even if the admin turned it on, until it is taken off the list.",
       "served": "GET /rider/config and GET /driver/config add paymentOptions: [{ method, status: available | coming_soon }] in the admin's order, one per method the admin turned on: available = the server takes it now, coming_soon = on in admin but not taken yet. A method the admin turned off is not listed. The rider app shows available methods to pick and coming_soon ones greyed with texts.comingSoon; it never shows a method that is not listed.",
@@ -7795,6 +7799,11 @@
           "sv": "Det här betalsättet går inte att använda. Välj ett annat.",
           "fr": "Ce moyen de paiement ne peut pas être utilisé. Choisissez-en un autre.",
           "en": "This payment method cannot be used. Choose another one."
+        },
+        "google_pay": {
+          "sv": "Google Pay",
+          "fr": "Google Pay",
+          "en": "Google Pay"
         }
       }
     },
@@ -15156,7 +15165,8 @@
     "debt": "If the card declines after the ride the rider owes the amount as a card debt but is NOT blocked: she can still book. The server retries the same card automatically after 1 h, 24 h and 72 h; after that the debt is next_payment and is charged together with her next CARD ride (captured with it). Adding it to a pay-in-car ride comes LATER (after wallet #380 / promotions #388), not in this version. The rider app shows a notice with 'Pay now' (another card) and 'Later' (GET /rider/card-debts).",
     "debtNoBlock": "A card debt (a capture or extra charge declined after the ride) never counts toward CountryRules.maxRiderDebt and never makes POST /trips answer rider_debt_above_max; it never blocks booking (owner 2026-12-14: debt, no block). Only the older pay-in-car debts count there, as before.",
     "routeChangeHold": "Route change on a card ride (owner 2026-12-14): when the rider adds a stop or changes the destination (PATCH /trips/{tripId} with routeQuoteId) and the new card price (fare minus wallet part) is above what the ride's holds cover, the server places an EXTRA hold at once, before the change is applied or sent to the driver: ceil(newPrice × (100 + holdPercent) / 100) minus the amount already held, on the trip's card, off-session, one idempotency key per change. Refused = HTTP 402, code conflict, reason payment_declined. The bank asks for a check (3-D Secure) = HTTP 402, code conflict, reason payment_action_required (no paymentIntentId; the extra hold is cancelled). If refused, the rider must use another card or Apple Pay; otherwise the change is not made. A change that is refused, withdrawn or expires releases its extra hold. At the end the final price is captured across the holds, oldest first; holds not needed are released; anything above them is charged off-session (refused = card debt). Server-only: trip_card_holds.",
-    "methodLocked": "Payment method locked (owner 2026-12-14): the payment method is locked for the whole ride: a card/Apple Pay ride can never switch to pay in car (after a stop or at the end), and a pay-in-car ride can never switch to card/Apple Pay.",
+    "methodLocked": "Payment method after booking (owner 2026-12-14, final): after booking, a ride can NEVER switch to pay in car (cash) from card/Apple Pay/Google Pay. A pay-in-car ride CAN switch to card/Apple Pay/Google Pay, and non-cash methods can switch between each other; the new method gets its hold first, and if it is refused the ride keeps its old method.",
+    "googlePay": "Google Pay back (owner 2026-12-14, launch with payments): google_pay is again a PaymentMethod, ZonePaymentMethod and TipMethod value (it was removed in v0.18.10), Android only (the rider app offers it only on Android, as Apple Pay only on iPhone). It is treated exactly like apple_pay everywhere in cardPayments and the finish rules: the same hold (price + holdPercent), capture at the end, saved off-session for the extra holds, retries and card debt, Business allowed, cashToCollect 0 ('Paid by card – collect nothing' for the driver) and it can never switch to pay in car. Wherever a cardPayments text says 'card or apple_pay' or 'card/Apple Pay' it includes google_pay. The admin shows Google Pay wherever it shows Apple Pay (Settings › Payment methods, filters, trip details); the driver app names it 'Google Pay' as it names 'Apple Pay'. Shown as text only, no logo.",
     "savedCards": "Rider only. POST /rider/cards/setup-intent → { setupIntentId, clientSecret, customerId, customerSessionClientSecret, publishableKey, consentText } for Stripe's PaymentSheet (setup mode, Link ON); consentText is shown above the save button. POST /rider/cards { paymentMethodId: pm_..., consent: true } saves the confirmed card → SavedCard (consent must be true, else 400 invalid_request); GET /rider/cards → { cards: SavedCard[] } (active cards only); DELETE /rider/cards/{paymentMethodId} → 204, detaches it at Stripe, the row is kept (deletedAt), never removed; 409 conflict reason card_in_use while the card holds an open ride or a card debt. Limits: setup-intent 429 rate_limited reason card_setup_rate_limited (5 per rider per hour, 20 per IP per hour); at most 10 saved cards: 409 conflict reason card_limit_reached. GET /rider/cards/intents/{paymentIntentId} → { paymentIntentId, clientSecret, status } of the rider's own ride hold only (3-D Secure). POST /trips with paymentMethod card needs paymentMethodId = one of the rider's saved, not deleted cards: missing → 400 invalid_request reason payment_method_required; unknown, deleted or another rider's → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time pm_ from the Apple Pay sheet as paymentMethodId (not saved).",
     "consentText": "By saving this card you allow Movera to charge it for the final price of your rides and for any amount you still owe after a ride, also when you are not in the app.",
     "statementDescriptor": "MOVERA RIDE",
