@@ -1,0 +1,146 @@
+import type { FastifyInstance } from "fastify";
+import { sql } from "kysely";
+import { z } from "zod";
+import { authenticateAdmin, adminCoversZone, type Principal } from "../auth/guard.js";
+import type { Db, Executor } from "../db/db.js";
+import { ApiError } from "../http/errors.js";
+import { API_PREFIX } from "../http/prefix.js";
+import { parseBody } from "../http/validate.js";
+import { cardRefundState } from "../payments/cardRefund.js";
+import { audit } from "./audit.js";
+import "../payments/cardSchema.js";
+
+/**
+ * Fable 2 M8 (Rule 0: what the server does with money, the admin sees; contract.json#cardPayments.adminViews):
+ *   - GET /admin/payments/card: card debts, disputes, held driver shares, Connect transfers, drivers' Connect accounts
+ *     and the open card alerts (newest 200 each), within the admin's zones;
+ *   - POST /admin/payments/card-alerts/{alertKey}/close: the admin closes a card alert (who and when are kept, audited);
+ *   - cardPaymentOf: the card state of one trip (admin trip read and admin receipt).
+ */
+const LIMIT = 200;
+const money = (amountMinor: number | string, currency: string) => ({ amountMinor: Number(amountMinor), currency });
+const at = (d: Date | null) => (d ? d.toISOString() : null);
+
+/** The admin's zones as a SQL filter on a zone column (every zone = no filter). */
+const inZones = (who: Principal, column: string) => (who.zones.includes("*") ? sql<boolean>`true` : sql<boolean>`${sql.ref(column)} = any(${who.zones})`);
+
+export async function cardMoneyOverview(ex: Executor, who: Principal) {
+  const debts = await ex
+    .selectFrom("rider_card_debts as d")
+    .innerJoin("trips as t", "t.trip_id", "d.trip_id")
+    .select(["d.trip_id", "d.rider_id", "d.currency", "d.amount_minor", "d.status", "d.retries", "d.next_retry_at", "d.created_at", "d.paid_at"])
+    .where(inZones(who, "t.zone_id"))
+    .orderBy("d.created_at", "desc")
+    .limit(LIMIT)
+    .execute();
+  const disputes = await ex
+    .selectFrom("card_disputes as d")
+    .leftJoin("trips as t", "t.trip_id", "d.trip_id")
+    .leftJoin("card_dispute_adjustments as a", "a.dispute_id", "d.dispute_id")
+    .select(["d.dispute_id", "d.trip_id", "d.currency", "d.amount_minor", "d.reason", "d.status", "d.created_at", "d.closed_at", "d.clawed_back_minor", "t.zone_id"])
+    .where(inZones(who, "t.zone_id"))
+    .orderBy("d.created_at", "desc")
+    .limit(LIMIT)
+    .execute();
+  const held = await ex
+    .selectFrom("card_transfer_items as i")
+    .innerJoin("payouts as p", "p.payout_id", "i.payout_id")
+    .select(["i.payout_id", "i.trip_id", "i.driver_id", "i.currency", "i.amount_minor", "i.forfeited_minor", "i.hold_reason", "i.outcome", "i.released_at", "i.created_at"])
+    .where("i.held", "=", true)
+    .where(inZones(who, "p.zone_id"))
+    .orderBy("i.created_at", "desc")
+    .limit(LIMIT)
+    .execute();
+  const transfers = await ex
+    .selectFrom("card_transfers as c")
+    .innerJoin("payouts as p", "p.payout_id", "c.payout_id")
+    .select(["c.payout_id", "c.driver_id", "c.transfer_id", "c.currency", "c.amount_minor", "c.reversed_minor", "c.created_at"])
+    .where(inZones(who, "p.zone_id"))
+    .orderBy("c.created_at", "desc")
+    .limit(LIMIT)
+    .execute();
+  const accounts = await ex
+    .selectFrom("driver_payout_accounts as a")
+    .innerJoin("drivers as d", "d.driver_id", "a.driver_id")
+    .select(["a.driver_id", "d.first_name", "a.status", "a.created_at", "a.updated_at"])
+    .where(who.zones.includes("*") ? sql<boolean>`true` : sql<boolean>`d.zone_ids && ${who.zones}::text[]`)
+    .orderBy("a.updated_at", "desc")
+    .limit(LIMIT)
+    .execute();
+  const alerts = await ex
+    .selectFrom("card_alerts")
+    .select(["alert_key", "zone_id", "trip_id", "driver_id", "title", "detail", "created_at"])
+    .where("solved_at", "is", null)
+    .where(who.zones.includes("*") ? sql<boolean>`true` : sql<boolean>`(zone_id is null or zone_id = any(${who.zones}))`)
+    .orderBy("created_at", "desc")
+    .limit(LIMIT)
+    .execute();
+  return {
+    debts: debts.map((d) => ({ tripId: d.trip_id, riderId: d.rider_id, amount: money(d.amount_minor, d.currency), status: d.status, retries: d.retries, nextRetryAt: at(d.status === "open" ? d.next_retry_at : null), createdAt: d.created_at.toISOString(), paidAt: at(d.paid_at) })),
+    disputes: disputes.map((d) => ({ disputeId: d.dispute_id, tripId: d.trip_id, amount: money(d.amount_minor, d.currency), reason: d.reason, status: d.status, createdAt: d.created_at.toISOString(), closedAt: at(d.closed_at), driverShareTaken: money(d.clawed_back_minor, d.currency) })),
+    heldShares: held.map((h) => ({ payoutId: h.payout_id, tripId: h.trip_id, driverId: h.driver_id, amount: money(h.amount_minor, h.currency), kept: money(h.forfeited_minor, h.currency), reason: h.hold_reason, outcome: h.outcome, releasedAt: at(h.released_at), createdAt: h.created_at.toISOString() })),
+    transfers: transfers.map((t) => ({ payoutId: t.payout_id, driverId: t.driver_id, transferId: t.transfer_id, amount: money(t.amount_minor, t.currency), reversed: money(t.reversed_minor, t.currency), createdAt: t.created_at.toISOString() })),
+    accounts: accounts.map((a) => ({ driverId: a.driver_id, firstName: a.first_name, status: a.status, createdAt: a.created_at.toISOString(), updatedAt: a.updated_at.toISOString() })),
+    alerts: alerts.map(alertView),
+  };
+}
+
+const alertView = (a: { alert_key: string; zone_id: string | null; trip_id: string | null; driver_id: string | null; title: string; detail: string | null; created_at: Date; solved_at?: Date | null }) => ({
+  alertKey: a.alert_key,
+  zoneId: a.zone_id,
+  tripId: a.trip_id,
+  driverId: a.driver_id,
+  title: a.title,
+  detail: a.detail,
+  createdAt: a.created_at.toISOString(),
+  closedAt: at(a.solved_at ?? null),
+});
+
+/** The admin closes a card alert (kept with who and when; audited). Another zone's alert = 403. */
+export async function closeCardAlert(db: Db, who: Principal, alertKey: string, note: string | null, now: Date) {
+  return db.transaction().execute(async (trx) => {
+    const row = await trx.selectFrom("card_alerts").selectAll().where("alert_key", "=", alertKey).forUpdate().executeTakeFirst();
+    if (!row) throw new ApiError("not_found", "No such alert.", { reason: "alert_not_found" });
+    if (row.zone_id && !adminCoversZone(who, row.zone_id)) throw new ApiError("forbidden", "This alert is outside your zones.", { reason: "zone_out_of_scope" });
+    if (!row.solved_at) {
+      await trx.updateTable("card_alerts").set({ solved_at: now, solved_by: who.subjectId }).where("alert_key", "=", alertKey).execute();
+      await audit(trx, { adminId: who.subjectId, action: "card_alert.close", targetType: "card_alert", targetId: alertKey, zoneId: row.zone_id, detail: { note }, at: now });
+    }
+    return alertView((await trx.selectFrom("card_alerts").selectAll().where("alert_key", "=", alertKey).executeTakeFirstOrThrow()));
+  });
+}
+
+/** The card state of one trip (admin trip read, admin receipt). Null when the trip was never held on a card. */
+export async function cardPaymentOf(ex: Executor, trip: { trip_id: string; currency: string; card_state?: string | null; hold_amount_minor?: string | number | null; card_captured_minor?: string | number | null; card_available_on?: Date | null }) {
+  if (!trip.card_state) return null;
+  const refunds = await cardRefundState(ex, trip.trip_id);
+  const debt = await ex.selectFrom("rider_card_debts").select(["amount_minor", "status"]).where("trip_id", "=", trip.trip_id).executeTakeFirst();
+  const open = await ex.selectFrom("card_disputes").select((eb) => eb.fn.countAll<string>().as("n")).where("trip_id", "=", trip.trip_id).where("closed_at", "is", null).executeTakeFirstOrThrow();
+  const c = trip.currency;
+  return {
+    state: trip.card_state,
+    hold: trip.hold_amount_minor === null || trip.hold_amount_minor === undefined ? null : money(trip.hold_amount_minor, c),
+    captured: trip.card_captured_minor === null || trip.card_captured_minor === undefined ? null : money(trip.card_captured_minor, c),
+    availableOn: at(trip.card_available_on ?? null),
+    refundQueued: money(refunds.queuedMinor, c),
+    refundSent: money(refunds.sentMinor, c),
+    refundRefused: money(refunds.refusedMinor, c),
+    debt: debt ? { amount: money(debt.amount_minor, c), status: debt.status } : null,
+    openDisputes: Number(open.n),
+  };
+}
+
+export async function cardAdminRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret: string; clock?: () => Date }) {
+  const guard = { db: deps.db, jwtSecret: deps.jwtSecret, ...(deps.clock ? { clock: deps.clock } : {}) };
+  const now = () => deps.clock?.() ?? new Date();
+  app.get(`${API_PREFIX}/admin/payments/card`, async (request) => {
+    const who = await authenticateAdmin(request, guard, "finance.read");
+    return cardMoneyOverview(deps.db, who);
+  });
+  app.post(`${API_PREFIX}/admin/payments/card-alerts/:alertKey/close`, async (request) => {
+    const who = await authenticateAdmin(request, guard, "finance.edit");
+    const { alertKey } = parseBody(z.object({ alertKey: z.string().min(1).max(300) }), request.params);
+    const body = parseBody(z.object({ note: z.string().trim().max(1000).optional() }), request.body ?? {});
+    return closeCardAlert(deps.db, who, alertKey, body.note ?? null, now());
+  });
+}

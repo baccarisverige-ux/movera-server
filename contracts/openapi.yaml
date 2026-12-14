@@ -26891,6 +26891,115 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /admin/payments/card:
+    get:
+      operationId: adminCardMoney
+      summary: 'Card money: debts, disputes, held shares, transfers, Connect accounts, open card alerts'
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14, Rule 0): the admin
+        sees what the server does with card money. GET /admin/payments/card (finance.read) → CardMoneyOverview: card debts
+        (open, next_payment, paid, waived), disputes (with the driver''s share taken), held driver shares (dispute / unsettled;
+        kept part and outcome), Connect transfers (with what was reversed), drivers'' Connect accounts (pending / active)
+        and the open card alerts, newest 200 each, within the admin''s zones. POST /admin/payments/card-alerts/{alertKey}/close
+        (finance.edit, body { note? }) closes a card alert (who and when kept, audited; another zone''s alert 403 zone_out_of_scope);
+        a closed alert is no longer served as a payment_failed alert. The admin trip read (GET /admin/trips/{tripId}) and
+        the admin receipt (GET /admin/trips/{tripId}/receipt) carry cardPayment (CardPaymentState) on a ride that was ever
+        held on a card: state, hold, captured, availableOn, refundQueued / refundSent / refundRefused, the card debt and the
+        number of open disputes.'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: finance.read
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardMoneyOverview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/payments/card-alerts/{alertKey}/close:
+    post:
+      operationId: adminCloseCardAlert
+      summary: Close a card alert
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14, Rule 0): the admin
+        sees what the server does with card money. GET /admin/payments/card (finance.read) → CardMoneyOverview: card debts
+        (open, next_payment, paid, waived), disputes (with the driver''s share taken), held driver shares (dispute / unsettled;
+        kept part and outcome), Connect transfers (with what was reversed), drivers'' Connect accounts (pending / active)
+        and the open card alerts, newest 200 each, within the admin''s zones. POST /admin/payments/card-alerts/{alertKey}/close
+        (finance.edit, body { note? }) closes a card alert (who and when kept, audited; another zone''s alert 403 zone_out_of_scope);
+        a closed alert is no longer served as a payment_failed alert. The admin trip read (GET /admin/trips/{tripId}) and
+        the admin receipt (GET /admin/trips/{tripId}/receipt) carry cardPayment (CardPaymentState) on a ride that was ever
+        held on a card: state, hold, captured, availableOn, refundQueued / refundSent / refundRefused, the card debt and the
+        number of open disputes.'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: finance.edit
+      parameters:
+      - name: alertKey
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 300
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloseCardAlertRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardAlert'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -28915,6 +29024,10 @@ components:
             line. A trip that never showed it (setting off, no Movera discount at accept) never gets the field. Absent on
             a trip cancelled without a paid end. OFF (the default): TripProjection.taximeter and CompletePreview.taximeter
             are absent; every answer is byte-identical to the setting not existing.'
+        cardPayment:
+          allOf:
+          - $ref: '#/components/schemas/CardPaymentState'
+          description: 'v0.18.223 Fable 2 (contract.json#cardPayments): admin trip read only; a ride ever held on a card.'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
@@ -45540,6 +45653,10 @@ components:
             the next number is taken in the paid end''s transaction, so a rolled-back completion takes none: the numbers of
             a country and year are 1, 2, 3, … with no gap and no number twice (unique), also under parallel completions. Trips
             paid before the server''s migration have no number: the field is absent (never invented).'
+        cardPayment:
+          allOf:
+          - $ref: '#/components/schemas/CardPaymentState'
+          description: 'v0.18.223 Fable 2 (contract.json#cardPayments): admin receipt only; a ride ever held on a card.'
     ReceiptResendCommand:
       type: object
       required:
@@ -55697,4 +55814,352 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CardDebt'
+      additionalProperties: false
+    CardPaymentState:
+      type: object
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14, Rule 0): the admin
+        sees what the server does with card money. GET /admin/payments/card (finance.read) → CardMoneyOverview: card debts
+        (open, next_payment, paid, waived), disputes (with the driver''s share taken), held driver shares (dispute / unsettled;
+        kept part and outcome), Connect transfers (with what was reversed), drivers'' Connect accounts (pending / active)
+        and the open card alerts, newest 200 each, within the admin''s zones. POST /admin/payments/card-alerts/{alertKey}/close
+        (finance.edit, body { note? }) closes a card alert (who and when kept, audited; another zone''s alert 403 zone_out_of_scope);
+        a closed alert is no longer served as a payment_failed alert. The admin trip read (GET /admin/trips/{tripId}) and
+        the admin receipt (GET /admin/trips/{tripId}/receipt) carry cardPayment (CardPaymentState) on a ride that was ever
+        held on a card: state, hold, captured, availableOn, refundQueued / refundSent / refundRefused, the card debt and the
+        number of open disputes.'
+      required:
+      - state
+      - hold
+      - captured
+      - availableOn
+      - refundQueued
+      - refundSent
+      - refundRefused
+      - debt
+      - openDisputes
+      properties:
+        state:
+          type: string
+          enum:
+          - held
+          - captured
+          - released
+          - debt
+          description: The ride's card state.
+        hold:
+          oneOf:
+          - $ref: '#/components/schemas/Money'
+          - type: 'null'
+          description: The main hold.
+        captured:
+          oneOf:
+          - $ref: '#/components/schemas/Money'
+          - type: 'null'
+          description: What the card paid (captures and charges).
+        availableOn:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+        refundQueued:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Card refunds waiting to be sent (Stripe off or not yet run).
+        refundSent:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Card refunds sent to Stripe.
+        refundRefused:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Card refunds Stripe refused (an alert is raised).
+        debt:
+          oneOf:
+          - type: object
+            required:
+            - amount
+            - status
+            properties:
+              amount:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: Owed.
+              status:
+                type: string
+                enum:
+                - open
+                - next_payment
+                - paid
+                - waived
+            additionalProperties: false
+          - type: 'null'
+        openDisputes:
+          type: integer
+          minimum: 0
+      additionalProperties: false
+    CardAlert:
+      type: object
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): a card money problem for the admin.'
+      required:
+      - alertKey
+      - zoneId
+      - tripId
+      - driverId
+      - title
+      - detail
+      - createdAt
+      - closedAt
+      properties:
+        alertKey:
+          type: string
+          minLength: 1
+        zoneId:
+          type:
+          - string
+          - 'null'
+        tripId:
+          type:
+          - string
+          - 'null'
+        driverId:
+          type:
+          - string
+          - 'null'
+        title:
+          type: string
+        detail:
+          type:
+          - string
+          - 'null'
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        closedAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+      additionalProperties: false
+    CardMoneyOverview:
+      type: object
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14, Rule 0): the admin
+        sees what the server does with card money. GET /admin/payments/card (finance.read) → CardMoneyOverview: card debts
+        (open, next_payment, paid, waived), disputes (with the driver''s share taken), held driver shares (dispute / unsettled;
+        kept part and outcome), Connect transfers (with what was reversed), drivers'' Connect accounts (pending / active)
+        and the open card alerts, newest 200 each, within the admin''s zones. POST /admin/payments/card-alerts/{alertKey}/close
+        (finance.edit, body { note? }) closes a card alert (who and when kept, audited; another zone''s alert 403 zone_out_of_scope);
+        a closed alert is no longer served as a payment_failed alert. The admin trip read (GET /admin/trips/{tripId}) and
+        the admin receipt (GET /admin/trips/{tripId}/receipt) carry cardPayment (CardPaymentState) on a ride that was ever
+        held on a card: state, hold, captured, availableOn, refundQueued / refundSent / refundRefused, the card debt and the
+        number of open disputes.'
+      required:
+      - debts
+      - disputes
+      - heldShares
+      - transfers
+      - accounts
+      - alerts
+      properties:
+        debts:
+          type: array
+          items:
+            type: object
+            required:
+            - tripId
+            - riderId
+            - amount
+            - status
+            - retries
+            - nextRetryAt
+            - createdAt
+            - paidAt
+            properties:
+              tripId:
+                $ref: '#/components/schemas/Id'
+              riderId:
+                $ref: '#/components/schemas/Id'
+              amount:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: Owed.
+              status:
+                type: string
+                enum:
+                - open
+                - next_payment
+                - paid
+                - waived
+              retries:
+                type: integer
+                minimum: 0
+              nextRetryAt:
+                oneOf:
+                - $ref: '#/components/schemas/Timestamp'
+                - type: 'null'
+              createdAt:
+                $ref: '#/components/schemas/Timestamp'
+              paidAt:
+                oneOf:
+                - $ref: '#/components/schemas/Timestamp'
+                - type: 'null'
+            additionalProperties: false
+        disputes:
+          type: array
+          items:
+            type: object
+            required:
+            - disputeId
+            - tripId
+            - amount
+            - reason
+            - status
+            - createdAt
+            - closedAt
+            - driverShareTaken
+            properties:
+              disputeId:
+                type: string
+                minLength: 1
+              tripId:
+                type:
+                - string
+                - 'null'
+              amount:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: Disputed.
+              reason:
+                type:
+                - string
+                - 'null'
+              status:
+                type: string
+              createdAt:
+                $ref: '#/components/schemas/Timestamp'
+              closedAt:
+                oneOf:
+                - $ref: '#/components/schemas/Timestamp'
+                - type: 'null'
+              driverShareTaken:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: The driver's share of a lost dispute (0 otherwise).
+            additionalProperties: false
+        heldShares:
+          type: array
+          items:
+            type: object
+            required:
+            - payoutId
+            - tripId
+            - driverId
+            - amount
+            - kept
+            - reason
+            - outcome
+            - releasedAt
+            - createdAt
+            properties:
+              payoutId:
+                $ref: '#/components/schemas/Id'
+              tripId:
+                $ref: '#/components/schemas/Id'
+              driverId:
+                $ref: '#/components/schemas/Id'
+              amount:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: The driver's share held out.
+              kept:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: What Movera kept after a lost dispute.
+              reason:
+                type:
+                - string
+                - 'null'
+                enum:
+                - dispute
+                - unsettled
+                - null
+              outcome:
+                type:
+                - string
+                - 'null'
+                enum:
+                - released
+                - forfeited
+                - null
+              releasedAt:
+                oneOf:
+                - $ref: '#/components/schemas/Timestamp'
+                - type: 'null'
+              createdAt:
+                $ref: '#/components/schemas/Timestamp'
+            additionalProperties: false
+        transfers:
+          type: array
+          items:
+            type: object
+            required:
+            - payoutId
+            - driverId
+            - transferId
+            - amount
+            - reversed
+            - createdAt
+            properties:
+              payoutId:
+                $ref: '#/components/schemas/Id'
+              driverId:
+                $ref: '#/components/schemas/Id'
+              transferId:
+                type: string
+                minLength: 1
+              amount:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: Sent.
+              reversed:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: Taken back by Stripe.
+              createdAt:
+                $ref: '#/components/schemas/Timestamp'
+            additionalProperties: false
+        accounts:
+          type: array
+          items:
+            type: object
+            required:
+            - driverId
+            - firstName
+            - status
+            - createdAt
+            - updatedAt
+            properties:
+              driverId:
+                $ref: '#/components/schemas/Id'
+              firstName:
+                type: string
+              status:
+                type: string
+                enum:
+                - pending
+                - active
+              createdAt:
+                $ref: '#/components/schemas/Timestamp'
+              updatedAt:
+                $ref: '#/components/schemas/Timestamp'
+            additionalProperties: false
+        alerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/CardAlert'
+      additionalProperties: false
+    CloseCardAlertRequest:
+      type: object
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): close a card alert.'
+      properties:
+        note:
+          type: string
+          maxLength: 1000
+          description: Why it is closed.
       additionalProperties: false

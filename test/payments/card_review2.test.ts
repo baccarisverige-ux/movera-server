@@ -338,3 +338,36 @@ describe("M4 business profile, M5 contract shapes, M7 texts, SHOULD Tunisia onbo
     }
   });
 });
+
+describe("M8 admin card views (Rule 0); B2 the lost-dispute text", () => {
+  it("M8: GET /admin/payments/card lists debts, disputes, held shares, transfers, accounts and open alerts; an alert can be closed; the trip and the receipt show the card state", async () => {
+    const { schemaProblem } = await import("../../src/contract/schemas.js");
+    const { tripId } = await endedCardTrip(200, 150);
+    fake.state.declineCharge = true;
+    await sweep();
+    await hook({ id: `evt_m8_${tripId}`, type: "refund.failed", data: { object: { id: `re_m8_${tripId}`, payment_intent: (await tripRow(tripId)).payment_intent_id, failure_reason: "x" } } });
+    const view = await owner.get("/admin/payments/card");
+    expect(view.status, JSON.stringify(view.body)).toBe(200);
+    expect(schemaProblem("CardMoneyOverview", view.body)).toBeNull();
+    expect(view.body["debts"]).toEqual(expect.arrayContaining([expect.objectContaining({ tripId, amount: sek(50), status: "open" })]));
+    const alert = (view.body["alerts"] as Array<Record<string, unknown>>).find((a) => a["alertKey"] === `refund_failed:re_m8_${tripId}`);
+    expect(alert).toBeTruthy();
+    const closed = await owner.post(`/admin/payments/card-alerts/${encodeURIComponent(`refund_failed:re_m8_${tripId}`)}/close`, { note: "checked with Stripe" });
+    expect(closed.status, JSON.stringify(closed.body)).toBe(200);
+    expect(closed.body["closedAt"]).toEqual(expect.any(String));
+    expect(((await owner.get("/admin/payments/card")).body["alerts"] as Array<Record<string, unknown>>).some((a) => a["alertKey"] === `refund_failed:re_m8_${tripId}`)).toBe(false);
+    const trip = await owner.get(`/admin/trips/${tripId}`);
+    expect(trip.body["cardPayment"]).toMatchObject({ state: "debt", captured: sek(150), debt: { amount: sek(50), status: "open" }, openDisputes: 0 });
+    const receipt = await owner.get(`/admin/trips/${tripId}/receipt`);
+    expect(receipt.body["cardPayment"]).toMatchObject({ state: "debt" });
+    expect(schemaProblem("CardPaymentState", receipt.body["cardPayment"])).toBeNull();
+  });
+  it("B2: contract.json#cardPayments.disputeHold says the driver loses only his share (24 kr example); the old text is kept as disputeHoldBefore", async () => {
+    const { contract } = await import("../../src/contract/contract.js");
+    const cp = (contract as unknown as { cardPayments: Record<string, string> }).cardPayments;
+    expect(cp["disputeHold"]).not.toMatch(/Movera keeps the held share/);
+    expect(cp["disputeHold"]).toMatch(/ONLY his share of the disputed amount/);
+    expect(cp["disputeHold"]).toMatch(/24 kr/);
+    expect(cp["disputeHoldBefore"]).toMatch(/Movera keeps the held share/);
+  });
+});
