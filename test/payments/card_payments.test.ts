@@ -1067,3 +1067,107 @@ describe("owner 2026-12-14: only card methods are locked against cash; the lock 
     expect(other.status).toBe(404);
   });
 });
+
+describe("owner 2026-12-14: switch the payment method during a ride (a hold on the new method first)", () => {
+  const sw = async (tripId: string, body: object) => {
+    const v = (await rider.get(`/trips/${tripId}`)).body["version"];
+    return rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, ...body });
+  };
+  const onAll = () => sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card", "apple_pay", "google_pay"], cardPayments: { on: true, holdPercent: 20 } }));
+
+  it("cash -> card: hold (price + zone %) first, then the method changes; the same request again changes nothing", async () => {
+    await endAll();
+    await onAll();
+    const pm = await savedCard();
+    const tripId = (await rider.book()).tripId;
+    calls.length = 0;
+    const res = await sw(tripId, { paymentMethod: "card", paymentMethodId: pm });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body["paymentMethod"]).toBe("card");
+    const row = await tripRow(tripId);
+    expect(row).toMatchObject({ payment_method: "card", payment_method_id: pm, card_state: "held", payment_status: "authorized" });
+    expect(ops("hold")).toEqual([expect.objectContaining({ paymentMethodId: pm, amountMinor: holdAmountOf(Number(row.fare_minor) - Number(row.wallet_applied_minor ?? 0), 20), idempotencyKey: expect.stringMatching(new RegExp(`^ride_switch:${tripId}:`)) })]);
+    expect((await sw(tripId, { paymentMethod: "card", paymentMethodId: pm })).status).toBe(200);
+    expect(ops("hold")).toHaveLength(1);
+  });
+
+  it("card -> Google Pay: a new hold, the old one released by the card job; refused / 3-D Secure = 402 and the old method stays", async () => {
+    await endAll();
+    await onAll();
+    const pm = await savedCard();
+    const { body } = await bookCard("card", pm);
+    const tripId = body["tripId"] as string;
+    const old = (await tripRow(tripId)).payment_intent_id!;
+    declineHold = true;
+    const refused = await sw(tripId, { paymentMethod: "google_pay", paymentMethodId: "pm_gpay_sw" });
+    expect([refused.status, refused.body["reason"]]).toEqual([402, "payment_declined"]);
+    declineHold = false;
+    holdStatus = "requires_action";
+    const check = await sw(tripId, { paymentMethod: "apple_pay", paymentMethodId: "pm_apay_sw" });
+    expect([check.status, check.body["reason"]]).toEqual([402, "payment_action_required"]);
+    holdStatus = "requires_capture";
+    expect(await tripRow(tripId)).toMatchObject({ payment_method: "card", payment_intent_id: old });
+    const ok = await sw(tripId, { paymentMethod: "google_pay", paymentMethodId: "pm_gpay_sw" });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    const row = await tripRow(tripId);
+    expect(row.payment_method).toBe("google_pay");
+    expect(row.payment_intent_id).not.toBe(old);
+    calls.length = 0;
+    await sweep();
+    expect(ops("cancel").map((c) => c["id"])).toContain(old);
+  });
+
+  it("a wallet ride may switch to cash; a card ride may not; an ended ride cannot switch", async () => {
+    await endAll();
+    await onAll();
+    const tripId = (await rider.book()).tripId;
+    await sim.database.db.updateTable("trips").set({ payment_method: "wallet" }).where("trip_id", "=", tripId).execute();
+    const res = await sw(tripId, { paymentMethod: "cash" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect((await tripRow(tripId)).payment_method).toBe("cash");
+    await endAll();
+    const pm = await savedCard();
+    const { body } = await bookCard("card", pm);
+    expect((await sw(body["tripId"] as string, { paymentMethod: "cash" })).body["reason"]).toBe("payment_method_locked");
+    await endAll();
+    expect((await sw(body["tripId"] as string, { paymentMethod: "apple_pay", paymentMethodId: "pm_x" })).body["reason"]).toBe("trip_ended");
+  });
+});
+
+describe("owner 2026-12-14: a lost dispute takes ONLY the driver's share of the disputed amount", () => {
+  it("300 kr ride, 30 kr disputed and lost: Movera keeps 24 kr of his held 240 kr, the other 216 kr is released; no payout line", async () => {
+    const db = sim.database.db;
+    const { handleCardEvent } = await import("../../src/payments/cardEvents.js");
+    const d = await sim.driver(2, null);
+    await db.insertInto("driver_payout_accounts").values({ driver_id: d.id, account_id: `acct_${d.id}`, status: "active", created_at: sim.clock.now, updated_at: sim.clock.now }).onConflict((oc) => oc.column("driver_id").doUpdateSet({ status: "active" })).execute();
+    await endAll();
+    const tripId = (await rider.book()).tripId;
+    await endAll();
+    await db.updateTable("trips").set({ driver_id: d.id, payment_method: "card", payment_status: "captured", fare_minor: 30000, driver_earnings_minor: 24000, payment_intent_id: `pi_dp30_${tripId}`, card_state: "captured", card_captured_minor: 30000, card_available_on: null }).where("trip_id", "=", tripId).execute();
+    const payoutId = newId("pyt", sim.clock.now.getTime() + 71);
+    await db.insertInto("payouts").values({ payout_id: payoutId, driver_id: d.id, zone_id: "Z001", currency: "SEK", amount_minor: 24000, lines: JSON.stringify([]), trip_count: 1, source: "weekly", status: "paid", period_start: new Date("2026-11-16T00:00:00Z"), period_end: new Date("2026-11-23T00:00:00Z"), created_at: sim.clock.now } as never).execute();
+    await db.insertInto("card_transfer_items").values({ payout_id: payoutId, trip_id: tripId, driver_id: d.id, currency: "SEK", amount_minor: 24000, held: true, hold_reason: "dispute", created_at: sim.clock.now }).execute();
+    const dispute = { id: `dp30_${tripId}`, amount: 3000, currency: "sek", payment_intent: `pi_dp30_${tripId}` };
+    await db.transaction().execute((trx) => handleCardEvent(trx, { type: "charge.dispute.created", data: { object: { ...dispute, status: "needs_response" } } }, sim.clock.now));
+    await db.transaction().execute((trx) => handleCardEvent(trx, { type: "charge.dispute.closed", data: { object: { ...dispute, status: "lost" } } }, sim.clock.now));
+    expect(await db.selectFrom("card_transfer_items").select(["forfeited_minor", "outcome"]).where("payout_id", "=", payoutId).executeTakeFirstOrThrow()).toEqual({ forfeited_minor: "2400", outcome: null });
+    expect(await db.selectFrom("card_dispute_adjustments").select(["held_kept_minor", "payout_line_minor", "reason", "trip_id"]).where("dispute_id", "=", dispute.id).executeTakeFirstOrThrow()).toEqual({ held_kept_minor: "2400", payout_line_minor: "0", reason: "card_dispute_lost", trip_id: tripId });
+    expect(await db.selectFrom("earnings_entries").select("amount_minor").where("trip_id", "=", tripId).where("kind", "=", "adjustment").execute()).toEqual([]);
+    calls.length = 0;
+    await cardJobRun(db, sim.clock.now);
+    expect(ops("transfer").filter((c) => c["destination"] === `acct_${d.id}`).map((c) => c["amountMinor"])).toEqual([21600]);
+  });
+
+  it("no held share: only his share of the disputed amount is one adjustment line (reason + trip kept)", async () => {
+    const db = sim.database.db;
+    const { handleCardEvent } = await import("../../src/payments/cardEvents.js");
+    await endAll();
+    const tripId = (await rider.book()).tripId;
+    await endAll();
+    await db.updateTable("trips").set({ driver_id: driver.id, payment_method: "card", payment_status: "captured", fare_minor: 30000, driver_earnings_minor: 24000, payment_intent_id: `pi_dq30_${tripId}`, card_state: "captured", card_captured_minor: 30000 }).where("trip_id", "=", tripId).execute();
+    const dispute = { id: `dq30_${tripId}`, amount: 3000, currency: "sek", payment_intent: `pi_dq30_${tripId}` };
+    await db.transaction().execute((trx) => handleCardEvent(trx, { type: "charge.dispute.closed", data: { object: { ...dispute, status: "lost" } } }, sim.clock.now));
+    expect(await db.selectFrom("earnings_entries").select("amount_minor").where("trip_id", "=", tripId).where("kind", "=", "adjustment").execute()).toEqual([{ amount_minor: "-2400" }]);
+    expect(await db.selectFrom("card_dispute_adjustments").select(["payout_line_minor", "reason"]).where("dispute_id", "=", dispute.id).executeTakeFirstOrThrow()).toEqual({ payout_line_minor: "2400", reason: "card_dispute_lost" });
+  });
+});

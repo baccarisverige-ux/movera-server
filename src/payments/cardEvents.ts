@@ -72,14 +72,30 @@ export async function handleCardEvent(trx: Trx, event: { type: string; data: { o
         const row = await trx.selectFrom("card_disputes").select("clawed_back_minor").where("dispute_id", "=", disputeId).forUpdate().executeTakeFirstOrThrow();
         const fare = Number(trip.fare_minor ?? 0);
         const share = Number(row.clawed_back_minor) > 0 || fare <= 0 ? 0 : Math.min(Number(trip.driver_earnings_minor ?? 0), Math.round((Math.min(Number(o["amount"] ?? 0), fare) * Number(trip.driver_earnings_minor ?? 0)) / fare));
-        // Fable deep audit H2: a share held out of his transfer for this dispute was never sent; Movera keeps it
-        // (forfeited) and only the rest is taken back, never the same money twice.
-        const heldItems = await trx.updateTable("card_transfer_items").set({ outcome: "forfeited", released_at: now }).where("trip_id", "=", trip.trip_id).where("held", "=", true).where("outcome", "is", null).returning("amount_minor").execute();
-        const heldOut = heldItems.reduce((sum, i) => sum + Number(i.amount_minor), 0);
-        const take = Math.max(0, share - heldOut);
+        // Owner 2026-12-14 (lost dispute = only the disputed amount; e.g. a 300 kr ride, 30 kr disputed): the rider gets
+        // the disputed money back through Stripe; the driver loses ONLY his share of that amount. From a share held out
+        // of his transfer Movera keeps up to that (forfeited_minor); the rest is released to him by the card job. What
+        // the held share does not cover is one "Other" line on his next payout (an adjustment), named with the reason
+        // and the trip in card_dispute_adjustments. Never the same money twice.
+        const heldItems = await trx.selectFrom("card_transfer_items").select(["payout_id", "amount_minor"]).where("trip_id", "=", trip.trip_id).where("held", "=", true).where("outcome", "is", null).orderBy("payout_id").forUpdate().execute();
+        let left = share;
+        for (const item of heldItems) {
+          const keep = Math.min(left, Number(item.amount_minor));
+          left -= keep;
+          const all = keep === Number(item.amount_minor);
+          await trx.updateTable("card_transfer_items").set(all ? { forfeited_minor: keep, outcome: "forfeited", released_at: now } : { forfeited_minor: keep }).where("payout_id", "=", item.payout_id).where("trip_id", "=", trip.trip_id).execute();
+        }
+        const take = left;
         if (take > 0) {
           await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "adjustment", currency: trip.currency, amount: -take }, now);
           await trx.updateTable("trips").set({ driver_adjustments_minor: sql`driver_adjustments_minor - ${take}` }).where("trip_id", "=", trip.trip_id).execute();
+        }
+        if (share > 0) {
+          await trx
+            .insertInto("card_dispute_adjustments")
+            .values({ dispute_id: disputeId, driver_id: trip.driver_id, trip_id: trip.trip_id, currency: trip.currency, held_kept_minor: share - take, payout_line_minor: take, reason: "card_dispute_lost", created_at: now })
+            .onConflict((oc) => oc.column("dispute_id").doNothing())
+            .execute();
         }
         if (share > 0) {
           await trx.updateTable("card_disputes").set({ clawed_back_minor: share }).where("dispute_id", "=", disputeId).execute();

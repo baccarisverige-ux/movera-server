@@ -76,7 +76,7 @@ export async function holdPercentOf(ex: Executor, zoneId: string): Promise<numbe
  * amountMinor = what the card pays (the fare less the wallet part). A refused card throws 402 payment_declined, so the
  * booking rolls back and nothing is booked.
  */
-export async function cardHoldAtBooking(trx: Trx, trip: { tripId: string; riderId: string; zoneId: string; method: string; paymentMethodId: string | null; currency: string; amountMinor: number }, now: Date): Promise<string | null> {
+export async function cardHoldAtBooking(trx: Trx, trip: { tripId: string; riderId: string; zoneId: string; method: string; paymentMethodId: string | null; currency: string; amountMinor: number; idempotencyKey?: string }, now: Date): Promise<string | null> {
   if (!isCardMethod(trip.method)) return null;
   const card = cardFlows();
   if (!card) throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });
@@ -103,7 +103,7 @@ export async function cardHoldAtBooking(trx: Trx, trip: { tripId: string; riderI
     }
     const customerId = await customerOf(trx, card, trip.riderId, now);
     try {
-      intent = await card.hold({ amountMinor: holdMinor, currency: trip.currency, customerId, paymentMethodId: trip.paymentMethodId, metadata: { purpose: "ride_fare", tripId: trip.tripId, riderId: trip.riderId }, idempotencyKey: `ride_hold:${trip.tripId}` });
+      intent = await card.hold({ amountMinor: holdMinor, currency: trip.currency, customerId, paymentMethodId: trip.paymentMethodId, metadata: { purpose: "ride_fare", tripId: trip.tripId, riderId: trip.riderId }, idempotencyKey: trip.idempotencyKey ?? `ride_hold:${trip.tripId}` });
     } catch (e) {
       if (e instanceof CardDeclined) throw declined();
       throw e;

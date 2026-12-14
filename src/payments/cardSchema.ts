@@ -28,9 +28,10 @@ export interface CardDisputesTable { dispute_id: string; trip_id: string | null;
 export interface CardAlertsTable { alert_key: string; zone_id: string | null; trip_id: string | null; driver_id: string | null; title: string; detail: string | null; created_at: At; solved_at: MaybeAt }
 
 export interface CardOpsTable { op_key: string; kind: string; ref_id: string; status: "pending" | "done" | "declined"; stripe_id: string | null; result: ColumnType<unknown, string | null | undefined, string | null>; payload: ColumnType<unknown, string | null | undefined, string | null>; created_at: At; done_at: MaybeAt }
-export interface CardTransferItemsTable { payout_id: string; trip_id: string; driver_id: string; currency: string; amount_minor: Money; held: ColumnType<boolean, boolean | undefined, boolean>; hold_reason: ColumnType<"dispute" | "unsettled" | null, "dispute" | "unsettled" | null | undefined, "dispute" | "unsettled" | null>; outcome: ColumnType<"released" | "forfeited" | null, "released" | "forfeited" | null | undefined, "released" | "forfeited" | null>; release_transfer_id: ColumnType<string | null, string | null | undefined, string | null>; released_at: MaybeAt; created_at: At }
+export interface CardTransferItemsTable { payout_id: string; trip_id: string; driver_id: string; currency: string; amount_minor: Money; held: ColumnType<boolean, boolean | undefined, boolean>; forfeited_minor: ColumnType<string, number | string | undefined, number | string>; hold_reason: ColumnType<"dispute" | "unsettled" | null, "dispute" | "unsettled" | null | undefined, "dispute" | "unsettled" | null>; outcome: ColumnType<"released" | "forfeited" | null, "released" | "forfeited" | null | undefined, "released" | "forfeited" | null>; release_transfer_id: ColumnType<string | null, string | null | undefined, string | null>; released_at: MaybeAt; created_at: At }
 export interface CardJobFailuresTable { ref_id: string; tries: number; next_try_at: At; last_error: string | null; updated_at: At }
 export interface TripCardHoldsTable { payment_intent_id: string; trip_id: string; change_id: string; amount_minor: Money; hold_expires_at: At; status: "held" | "to_release" | "captured" | "released"; captured_minor: ColumnType<string, number | string | undefined, number | string>; created_at: At }
+export interface CardDisputeAdjustmentsTable { dispute_id: string; driver_id: string; trip_id: string; currency: string; held_kept_minor: Money; payout_line_minor: Money; reason: string; created_at: At }
 
 declare module "../db/schema.js" {
   interface Database {
@@ -45,5 +46,6 @@ declare module "../db/schema.js" {
     card_transfer_items: CardTransferItemsTable;
     card_job_failures: CardJobFailuresTable;
     trip_card_holds: TripCardHoldsTable;
+    card_dispute_adjustments: CardDisputeAdjustmentsTable;
   }
 }

@@ -134,6 +134,8 @@ CREATE TABLE IF NOT EXISTS card_transfer_items (
   currency     char(3) NOT NULL,
   amount_minor bigint NOT NULL,
   held         boolean NOT NULL DEFAULT false,
+  -- Owner 2026-12-14 (lost dispute = only the disputed amount): the part of a held share Movera keeps; the rest is sent.
+  forfeited_minor bigint NOT NULL DEFAULT 0,
   hold_reason  text CHECK (hold_reason IN ('dispute', 'unsettled')),
   outcome      text CHECK (outcome IN ('released', 'forfeited')),
   release_transfer_id text,
@@ -170,7 +172,20 @@ CREATE TABLE IF NOT EXISTS trip_card_holds (
 CREATE INDEX IF NOT EXISTS trip_card_holds_trip ON trip_card_holds (trip_id);
 CREATE INDEX IF NOT EXISTS trip_card_holds_release ON trip_card_holds (created_at) WHERE status = 'to_release';
 
--- DROP TABLE IF EXISTS trip_card_holds; DROP TABLE IF EXISTS card_job_failures; DROP TABLE IF EXISTS card_transfer_items; DROP TABLE IF EXISTS card_ops;
+-- Owner 2026-12-14: a lost dispute takes from the driver ONLY his share of the disputed amount; this names the line
+-- (reason + trip) so the driver Wallet can show it ("Other"). One per dispute.
+CREATE TABLE IF NOT EXISTS card_dispute_adjustments (
+  dispute_id   text PRIMARY KEY,
+  driver_id    text NOT NULL,
+  trip_id      text NOT NULL,
+  currency     char(3) NOT NULL,
+  held_kept_minor bigint NOT NULL,
+  payout_line_minor bigint NOT NULL,
+  reason       text NOT NULL,
+  created_at   timestamptz NOT NULL
+);
+
+-- DROP TABLE IF EXISTS card_dispute_adjustments; DROP TABLE IF EXISTS trip_card_holds; DROP TABLE IF EXISTS card_job_failures; DROP TABLE IF EXISTS card_transfer_items; DROP TABLE IF EXISTS card_ops;
 
 -- Owner 2026-12-14 (cardPayments.googlePay): Google Pay is back; trips.payment_method also takes google_pay (only widened).
 ALTER TABLE trips DROP CONSTRAINT IF EXISTS trips_payment_method_check;

@@ -1,4 +1,5 @@
 import { markRiderSeen } from "../riders/presence.js";
+import { switchPaymentMethod } from "../payments/switchMethod.js";
 import { isCardMethod } from "../payments/cardZone.js";
 import { wantsLegacyGeometry } from "../maps/routes.js";
 import { confirmUpgrade, upgradeQuote } from "./upgrade.js";
@@ -41,6 +42,7 @@ import { activeTrip, createTrip, getTrip, movePickup, raisePrice, riderCancel, r
 
 const NearbyQuery = z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) });
 
+const SwitchMethodBody = z.object({ expectedVersion: z.number().int().min(1), paymentMethod: z.string().max(40), paymentMethodId: z.string().max(200).optional() });
 const RouteChangeBody = z.object({ expectedVersion: z.number().int().min(1), routeQuoteId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
 const RouteChangeAnswer = z.object({ expectedVersion: z.number().int().min(1), changeId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
 
@@ -141,8 +143,13 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
       }
     }
     // v0.18.9 (contract.json#onTrip.routeChange): with routeQuoteId the rider confirms a route change.
+    // Owner 2026-12-14 (contract.json#cardPayments.switchMethod): { expectedVersion, paymentMethod, paymentMethodId? }
+    // alone switches the ride's payment method (a hold on the new non-cash method first).
+    const switching = typeof raw["paymentMethod"] === "string" && raw["routeQuoteId"] === undefined && raw["pickup"] === undefined;
     const run = (trx: Parameters<typeof movePickup>[0]) =>
-      typeof raw["routeQuoteId"] === "string" && raw["pickup"] === undefined
+      switching
+        ? switchPaymentMethod(trx, who.subjectId, id, parseBody(SwitchMethodBody, raw), deps.paymentMethods, now())
+        : typeof raw["routeQuoteId"] === "string" && raw["pickup"] === undefined
         ? requestRouteChange(trx, who.subjectId, id, parseBody(RouteChangeBody, raw), now())
         : movePickup(trx, who.subjectId, id, raw, now());
     const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await run(trx), "rider", { now: now() }) }));

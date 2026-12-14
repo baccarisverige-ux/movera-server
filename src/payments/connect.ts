@@ -206,18 +206,18 @@ export async function transferDriver(db: Db, card: StripeCardApi, driverId: stri
 
 /**
  * Fable deep audit H2: a held-out ride share is sent once its money is settled (trips.card_available_on reached) and no
- * dispute of that ride is open and none was lost (a lost one marks it forfeited, cardEvents.ts). Outbox key
+ * dispute of that ride is open; after a lost dispute only its rest (amount − forfeited_minor) is sent (cardEvents.ts). Outbox key
  * card_hold_release:<payout>:<trip>.
  */
 export async function releaseHeldShares(db: Db, card: StripeCardApi, now: Date, limit = 50): Promise<number> {
   const items = await db
     .selectFrom("card_transfer_items as i")
     .innerJoin("driver_payout_accounts as a", "a.driver_id", "i.driver_id")
-    .select(["i.payout_id", "i.trip_id", "i.driver_id", "i.currency", "i.amount_minor", "a.account_id"])
+    .select(["i.payout_id", "i.trip_id", "i.driver_id", "i.currency", "i.amount_minor", "i.forfeited_minor", "a.account_id"])
     .where("i.held", "=", true)
     .where("i.outcome", "is", null)
     .where("a.status", "=", "active")
-    .where(({ not, exists, selectFrom }) => not(exists(selectFrom("card_disputes as d").select("d.dispute_id").whereRef("d.trip_id", "=", "i.trip_id").where((eb) => eb.or([eb("d.closed_at", "is", null), eb("d.status", "=", "lost")])))))
+    .where(({ not, exists, selectFrom }) => not(exists(selectFrom("card_disputes as d").select("d.dispute_id").whereRef("d.trip_id", "=", "i.trip_id").where("d.closed_at", "is", null))))
     .where(sql<boolean>`not exists (select 1 from trips t where t.trip_id = i.trip_id and t.card_available_on > ${now})`)
     .where(notBackedOff(sql<string>`'release:' || i.payout_id || ':' || i.trip_id`, now))
     .limit(limit)
@@ -227,7 +227,8 @@ export async function releaseHeldShares(db: Db, card: StripeCardApi, now: Date, 
     const key = `card_hold_release:${item.payout_id}:${item.trip_id}`;
     const ref = `release:${item.payout_id}:${item.trip_id}`;
     try {
-      const amount = Number(item.amount_minor);
+      // Owner 2026-12-14: after a lost dispute only the part Movera kept (forfeited_minor) stays; the rest is sent.
+      const amount = Number(item.amount_minor) - Number(item.forfeited_minor);
       let transferId: string | null = null;
       if (amount > 0) {
         const op = await stripeOnce(
