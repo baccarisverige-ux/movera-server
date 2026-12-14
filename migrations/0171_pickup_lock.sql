@@ -9,10 +9,15 @@ ALTER TABLE quotes ADD COLUMN IF NOT EXISTS batch_id text;
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS lock_root_id text;
 -- The surge end the quote showed (Quote.surge.until, as shown), so a kept price shows the root's surge exactly.
 ALTER TABLE quotes ADD COLUMN IF NOT EXISTS surge_until text;
+-- 2026-12-14 (contract.json#pickupLock.circle.quoteField, owner order: a 300 m circle on Set pickup): the radius of the
+-- quote's own circle, resolved when it was made (0 = off). POST /trips books the same quote at a pin moved within it.
+-- Null (a quote made before this migration) = off: booked exactly as before.
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS pickup_lock_meters integer;
 CREATE INDEX CONCURRENTLY IF NOT EXISTS quotes_batch ON quotes (batch_id) WHERE batch_id IS NOT NULL;
 
 -- undo:
 -- DROP INDEX CONCURRENTLY IF EXISTS quotes_batch;
+-- ALTER TABLE quotes DROP COLUMN IF EXISTS pickup_lock_meters;
 -- ALTER TABLE quotes DROP COLUMN IF EXISTS surge_until;
 -- ALTER TABLE quotes DROP COLUMN IF EXISTS lock_root_id;
 -- ALTER TABLE quotes DROP COLUMN IF EXISTS batch_id;

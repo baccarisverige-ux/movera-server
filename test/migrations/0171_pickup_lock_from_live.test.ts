@@ -44,12 +44,13 @@ describe("0171_pickup_lock on a database at 0170 (the live server)", () => {
 
     expect(await migrate(database.pool)).toEqual(["0171_pickup_lock.sql"]);
     const after = (await q(`SELECT * FROM quotes ORDER BY quote_id`)).rows;
-    expect(after).toEqual(before.map((r) => ({ ...r, batch_id: null, lock_root_id: null, surge_until: null })));
+    expect(after).toEqual(before.map((r) => ({ ...r, batch_id: null, lock_root_id: null, surge_until: null, pickup_lock_meters: null })));
     const cols = await columns(q);
-    expect(cols.filter((c) => ["batch_id", "lock_root_id", "surge_until"].includes(c["column_name"] as string))).toEqual([
+    expect(cols.filter((c) => ["batch_id", "lock_root_id", "pickup_lock_meters", "surge_until"].includes(c["column_name"] as string))).toEqual([
       { column_name: "batch_id", data_type: "text", is_nullable: "YES", column_default: null },
       { column_name: "lock_root_id", data_type: "text", is_nullable: "YES", column_default: null },
       { column_name: "surge_until", data_type: "text", is_nullable: "YES", column_default: null },
+      { column_name: "pickup_lock_meters", data_type: "integer", is_nullable: "YES", column_default: null },
     ]);
     const index = async () => (await q(`SELECT i.indisvalid AS valid, pg_get_indexdef(i.indexrelid) AS def FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = 'quotes_batch'`)).rows;
     expect(await index()).toEqual([{ valid: true, def: "CREATE INDEX quotes_batch ON public.quotes USING btree (batch_id) WHERE (batch_id IS NOT NULL)" }]);
@@ -64,7 +65,7 @@ describe("0171_pickup_lock on a database at 0170 (the live server)", () => {
       .split(";")
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
-    expect(statements).toHaveLength(4);
+    expect(statements).toHaveLength(5);
     for (const statement of statements) await q(statement);
     expect(await columns(q)).toEqual(cols);
     expect(await index()).toHaveLength(1);

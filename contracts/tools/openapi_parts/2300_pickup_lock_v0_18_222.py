@@ -24,3 +24,9 @@ _QO = PATHS["/quotes"]["post"]
 _QO["description"] = (_QO.get("description", "") + " " + _V222 + _PL["request"] + " " + _PL["routing"] + " " + _PL["notLocked"] + " " + _QR["lifetime"]).strip()
 _TO = PATHS["/trips"]["post"]
 _TO["description"] = (_TO.get("description", "") + " " + _V222 + _QR["exactMatch"] + " " + _QR["order"] + " Reasons: " + "; ".join(k + " = " + v for k, v in _QR["reasons"].items()) + " " + _PL["booking"]).strip()
+# Amended 2026-12-14 (owner order: a 300 m circle on Set pickup, no new price and no Google call inside it):
+# Quote.pickupLockMeters (the quote's circle) and POST /trips books the same quote at a pin moved within it.
+_CI = _PL["circle"]
+assert "pickupLockMeters" not in S["Quote"]["properties"]
+S["Quote"]["properties"]["pickupLockMeters"] = i(_V222 + _CI["quoteField"] + " " + _CI["riderApp"], minimum=_RG["min"], maximum=_RG["max"])
+_TO["description"] = (_TO["description"] + " v0.18.222 (contract.json#pickupLock.circle, owner 2026-12-14): " + _CI["booking"]).strip()

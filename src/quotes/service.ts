@@ -20,7 +20,7 @@ import { surgeFor, type DocSurge } from "../pricing/surge.js";
 import { haversineKm } from "../maps/routing.js";
 import { checkMinTrip, minTripMetersOf } from "./minTrip.js";
 import { quoteDiscounter, type QuoteDiscountView } from "../promotions/wire.js";
-import { discountViewOf, lockConditions, lockResult, lockRootOf, riderPays, rowRiderPays, type LockCheck, type LockRoot, type PriceLock } from "./pickupLock.js";
+import { discountViewOf, quotePickupLockMeters, lockConditions, lockResult, lockRootOf, riderPays, rowRiderPays, type LockCheck, type LockRoot, type PriceLock } from "./pickupLock.js";
 
 /**
  * POST /quotes (contract §3.5, §7): a price per category for one route, from the pickup zone's published pricing
@@ -71,6 +71,8 @@ export type QuoteView = {
   appliedDiscount?: QuoteDiscountView;
   /** v0.18.222 (contract.json#pickupLock): present only on a category where the lock conditions a-d held. */
   priceLock?: PriceLock;
+  /** v0.18.222 amended 2026-12-14 (contract.json#pickupLock.circle.quoteField): this quote's circle; absent = 0 = off. */
+  pickupLockMeters?: number;
 };
 
 export type QuoteWarning = { reason: "same_pickup_dropoff"; meters: number; limitMeters: number };
@@ -180,6 +182,8 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
   // v0.18.222 (contract.json#pickupLock): one id for the quotes of this answer (its batch), so a later pin move can
   // name any of them and find the whole root answer.
   const batchId = newId("qbt", now.getTime());
+  // 2026-12-14 (contract.json#pickupLock.circle): every quote of the answer carries the radius of its circle.
+  const lockMeters = await quotePickupLockMeters(trx, zone.zoneId, pricing.scope ?? zone.zoneId, pricing.document);
   const discounter = await quoteDiscounter(trx, { riderId, zoneId: zone.zoneId, currency: pricing.document.currency, paymentMethod: body.paymentMethod, pickupAt: kind === "scheduled" ? new Date(body.scheduledAt!) : null, now });
   for (const categoryId of wanted) {
     const category = pricing.document.categories[categoryId];
@@ -229,6 +233,7 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
         used_at: null,
         batch_id: batchId,
         surge_until: fare.surgeMultiplier > 1 && surge.until ? surge.until : null,
+        pickup_lock_meters: lockMeters,
         created_at: now,
       })
       .execute();
@@ -259,6 +264,8 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
       ...(fare.surgeMultiplier > 1 ? { surge: { multiplier: fare.surgeMultiplier, ...(surge.until ? { until: surge.until } : {}) } } : {}),
       ...walletDebt,
       ...(appliedDiscount ? { appliedDiscount } : {}),
+      // Only when on: with the radius 0 the answer is exactly today's (test/e2e/43_pickup_lock_meters0).
+      ...(lockMeters > 0 ? { pickupLockMeters: lockMeters } : {}),
     });
   }
   if (body.lockFromQuoteId !== undefined) await applyPickupLock(trx, body, riderId, zone, extras, quotes, now);

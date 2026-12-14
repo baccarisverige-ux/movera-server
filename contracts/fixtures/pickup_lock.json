@@ -849,5 +849,171 @@
         "source": "own"
       }
     ]
+  },
+  "circle": {
+    "note": "v0.18.222 amended 2026-12-14 (contract.json#pickupLock.circle): POST /trips of the quote below with the pin as CreateTripRequest.pickup (everything else exact). app = what the rider app asks when the pin rests there (Set pickup).",
+    "quote": {
+      "pickup": {
+        "lat": 59.33,
+        "lng": 18.06
+      },
+      "pickupLockMeters": 300,
+      "zoneId": "Z001",
+      "pickupInAirportZone": false,
+      "totalMinor": 23100,
+      "discountMinor": 0
+    },
+    "cases": [
+      {
+        "name": "inside_100m_booked_same_price",
+        "pin": {
+          "lat": 59.3308993,
+          "lng": 18.06
+        },
+        "zoneId": "Z001",
+        "pickupInAirportZone": false,
+        "expect": {
+          "booking": "booked",
+          "totalMinor": 23100,
+          "tripPickup": "pin"
+        },
+        "app": {
+          "quoteCalls": 0,
+          "geocodeCalls": 0
+        }
+      },
+      {
+        "name": "inside_299m_booked_same_price",
+        "pin": {
+          "lat": 59.332689,
+          "lng": 18.06
+        },
+        "zoneId": "Z001",
+        "pickupInAirportZone": false,
+        "expect": {
+          "booking": "booked",
+          "totalMinor": 23100,
+          "tripPickup": "pin"
+        },
+        "app": {
+          "quoteCalls": 0,
+          "geocodeCalls": 0
+        }
+      },
+      {
+        "name": "outside_301m_quote_mismatch",
+        "pin": {
+          "lat": 59.332707,
+          "lng": 18.06
+        },
+        "zoneId": "Z001",
+        "pickupInAirportZone": false,
+        "expect": {
+          "booking": "quote_mismatch",
+          "details": [
+            "pickupLock:distance"
+          ]
+        },
+        "app": {
+          "quoteCalls": 1,
+          "geocodeCalls": 1
+        }
+      },
+      {
+        "name": "outside_400m_quote_mismatch",
+        "pin": {
+          "lat": 59.3335973,
+          "lng": 18.06
+        },
+        "zoneId": "Z001",
+        "pickupInAirportZone": false,
+        "expect": {
+          "booking": "quote_mismatch",
+          "details": [
+            "pickupLock:distance"
+          ]
+        },
+        "app": {
+          "quoteCalls": 1,
+          "geocodeCalls": 1
+        }
+      },
+      {
+        "name": "inside_other_zone_quote_mismatch",
+        "pin": {
+          "lat": 59.3308993,
+          "lng": 18.06
+        },
+        "zoneId": "Z002",
+        "pickupInAirportZone": false,
+        "expect": {
+          "booking": "quote_mismatch",
+          "details": [
+            "pickupLock:zone"
+          ]
+        },
+        "app": {
+          "quoteCalls": 0,
+          "geocodeCalls": 0
+        }
+      },
+      {
+        "name": "inside_into_airport_quote_mismatch",
+        "pin": {
+          "lat": 59.3308993,
+          "lng": 18.06
+        },
+        "zoneId": "Z001",
+        "pickupInAirportZone": true,
+        "expect": {
+          "booking": "quote_mismatch",
+          "details": [
+            "pickupLock:airport"
+          ]
+        },
+        "app": {
+          "quoteCalls": 0,
+          "geocodeCalls": 0
+        }
+      },
+      {
+        "name": "meters_0_off_quote_mismatch",
+        "pin": {
+          "lat": 59.3308993,
+          "lng": 18.06
+        },
+        "zoneId": "Z001",
+        "pickupInAirportZone": false,
+        "pickupLockMeters": 0,
+        "expect": {
+          "booking": "quote_mismatch",
+          "details": [
+            "pickupLock:off"
+          ]
+        },
+        "app": {
+          "quoteCalls": 1,
+          "geocodeCalls": 1
+        }
+      },
+      {
+        "name": "same_place_booked",
+        "pin": {
+          "lat": 59.33,
+          "lng": 18.06
+        },
+        "zoneId": "Z001",
+        "pickupInAirportZone": false,
+        "expect": {
+          "booking": "booked",
+          "totalMinor": 23100,
+          "tripPickup": "pin"
+        },
+        "app": {
+          "quoteCalls": 0,
+          "geocodeCalls": 0
+        }
+      }
+    ]
   }
 }

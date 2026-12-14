@@ -256,3 +256,38 @@ export async function servedPickupLock<T extends { doc: string; document: unknow
   }
   return { ...view, document: { ...document, pickupLock: served } };
 }
+
+/**
+ * v0.18.222 amended 2026-12-14 (contract.json#pickupLock.circle; owner order "On set location, put like circle of 300
+ * meters ... It only make a call after 300 meters"): may POST /trips book the quote at a pickup moved from its own?
+ * `origin` = the quote's pickup (its ROOT's pickup when the quote was itself made by a lock, so the circle never walks),
+ * `meters` = the radius stored with the quote (0 = off). The same price area = the open zone at the new pickup is the
+ * quote's, and so is its airport-zone membership. Pure: the caller hands in the zone and airport facts.
+ */
+export type CircleQuote = { origin: LatLng; meters: number; zoneId: string; pickupInAirportZone: boolean };
+export type CircleAsk = { pickup: LatLng; zoneId: string | null; zoneOpen: boolean; pickupInAirportZone: boolean };
+export type CircleCheck = { ok: true; meters: number } | { ok: false; why: "off" | "distance" | "zone" | "airport" };
+export function circleBooking(quote: CircleQuote, ask: CircleAsk): CircleCheck {
+  if (samePlace(quote.origin, ask.pickup) && ask.zoneId === quote.zoneId && ask.zoneOpen && ask.pickupInAirportZone === quote.pickupInAirportZone) return { ok: true, meters: 0 };
+  if (quote.meters <= 0) return { ok: false, why: "off" };
+  const meters = lockDistanceMeters(quote.origin, ask.pickup);
+  if (meters > quote.meters) return { ok: false, why: "distance" };
+  if (ask.zoneId !== quote.zoneId || !ask.zoneOpen) return { ok: false, why: "zone" };
+  if (ask.pickupInAirportZone !== quote.pickupInAirportZone) return { ok: false, why: "airport" };
+  return { ok: true, meters };
+}
+
+/**
+ * v0.18.222 amended 2026-12-14 (contract.json#pickupLock.circle.quoteField): the radius of a quote made now with the
+ * live pricing document `doc` of `scope` (a zone id or standard-<country>): its own stored value, else (a zone's own
+ * document) the country standard's live stored value, else 300.
+ */
+export async function quotePickupLockMeters(ex: Executor, zoneId: string, scope: string, doc: unknown): Promise<number> {
+  const own = storedPickupLockMeters(doc);
+  if (own !== null) return own;
+  if (scope.startsWith("standard-")) return PICKUP_LOCK_DEFAULT_METERS;
+  const zone = await ex.selectFrom("zones").select("country").where("zone_id", "=", zoneId).executeTakeFirst();
+  if (zone === undefined) return PICKUP_LOCK_DEFAULT_METERS;
+  const standard = await ex.selectFrom("config_live").select("document").where("doc", "=", "pricing").where("zone_id", "=", `standard-${zone.country}`).executeTakeFirst();
+  return pickupLockMetersOf(null, standard?.document ?? null);
+}

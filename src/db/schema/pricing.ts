@@ -75,6 +75,8 @@ export interface QuotesTable {
   lock_root_id: ColumnType<string | null, string | null | undefined, string | null>;
   /** v0.18.222 (migration 0171): Quote.surge.until exactly as the quote showed it; null without one. */
   surge_until: ColumnType<string | null, string | null | undefined, string | null>;
+  /** v0.18.222 (migration 0171, contract.json#pickupLock.circle): the radius of this quote's circle (0 = off); null before 0171. */
+  pickup_lock_meters: ColumnType<number | null, number | null | undefined, number | null>;
   created_at: Timestamp;
 }
 

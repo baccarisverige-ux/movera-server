@@ -845,15 +845,27 @@ paths:
         the quote only when categoryId, kind, pickup, dropoff and every stop (same order) and the extras are the quote''s
         exactly: places compare equal when both latitude and longitude differ by less than 1e-7 degrees (samePlace). Anything
         else is 400 invalid_request reason quote_mismatch ("The ride does not match its price. Ask for a new one."). A pin
-        moved on the confirm sheet is booked with a new quote (a locked one within pickupLock). POST /trips checks, in order:
-        quote_not_found, quote_used, quote_expired, quote_mismatch, then priceChangeAsk and the booking rules. Reasons: quote_not_found
-        = 404 not_found: no such quote, a quote of another rider, or an upgrade price (it belongs to its searching trip).;
-        quote_used = 409 conflict: the quote already booked a trip.; quote_expired = 409 conflict: the quote is past its expiresAt;
-        ask a new one.; quote_mismatch = 400 invalid_request: the ride does not match its price (exactMatch); also an agreed
-        quote of another rider, category or kind (priceChangeAsk.agreedQuote). POST /trips is unchanged and strict (quoteRules.exactMatch):
-        the rider books the quote of the new pin (kept or lowered), whose pickup is the new pin. The root is not marked used
-        by a lock. priceChangeAsk: booking sends agreedQuoteId = the quote whose price the rider last saw; a kept quote has
-        the same total (no rise), a lowered one is a drop (booked silently).'
+        moved on the confirm sheet within the quote''s circle is booked with the SAME quote (pickupLock.circle.booking); outside
+        it with a new quote. POST /trips checks, in order: quote_not_found, quote_used, quote_expired, quote_mismatch, then
+        priceChangeAsk and the booking rules. Reasons: quote_not_found = 404 not_found: no such quote, a quote of another
+        rider, or an upgrade price (it belongs to its searching trip).; quote_used = 409 conflict: the quote already booked
+        a trip.; quote_expired = 409 conflict: the quote is past its expiresAt; ask a new one.; quote_mismatch = 400 invalid_request:
+        the ride does not match its price (exactMatch); also an agreed quote of another rider, category or kind (priceChangeAsk.agreedQuote).
+        POST /trips (circle.booking, owner 2026-12-14): a quote books at the pickup it was priced for exactly (quoteRules.exactMatch)
+        OR at a pickup moved within the quote''s own circle (circle.booking). The root is not marked used by a lock. priceChangeAsk:
+        booking sends agreedQuoteId = the quote whose price the rider last saw; a kept quote has the same total (no rise),
+        a lowered one is a drop (booked silently). v0.18.222 (contract.json#pickupLock.circle, owner 2026-12-14): POST /trips
+        with a quote whose pickup differs from CreateTripRequest.pickup (not samePlace), everything else matching exactly
+        (category, kind, dropoff, stops, extras): booked when ALL hold: (1) the quote''s stored pickupLockMeters > 0; (2)
+        haversine(quote pickup, request pickup) <= pickupLockMeters, measured from the quote''s ROOT pickup when the quote
+        was itself made by a lock (priceLock), so the circle never walks; (3) the same price area as the quote (priceArea:
+        the open zone at the request pickup is the quote''s zone, and its airport-zone membership is the quote''s). Then the
+        trip is booked at the quote''s money exactly (fare lines, total, discount, surge, earnings; never more, never re-priced,
+        no routing call) and Trip.pickup = the request''s pickup (position and address): the final pin. The quote''s route
+        fields (distance, duration, polyline) are kept. Otherwise 400 invalid_request reason quote_mismatch as today, with
+        details ["pickupLock:distance"], ["pickupLock:zone"], ["pickupLock:airport"] or ["pickupLock:off"] when only the pickup
+        differed: the app asks a new price from the pin and shows it (a rise is asked as in priceChangeAsk, a drop books silently),
+        so a move into another price area is always re-priced.'
   /trips/{tripId}:
     get:
       operationId: getTrip
@@ -28653,6 +28665,22 @@ components:
             the root''s lines with a fresh discount. A kept price whose root discount came from a promotion that has ended
             or is used up still meets 409 discount_not_available at POST /trips as today (contract.json#promotions.wiring.booking);
             the app then asks again.'
+        pickupLockMeters:
+          type: integer
+          minimum: 0
+          maximum: 1000
+          description: 'v0.18.222 (contract.json#pickupLock): Quote.pickupLockMeters (optional integer 0-1000): the radius
+            of THIS quote''s circle = radius.rule resolved for the pricing document that priced it, at its time (own, else
+            country standard, else 300). 0 = off. Absent (an older server) = off: the app then re-prices every move as before.
+            The server stores it with the quote (quotes.pickup_lock_meters) and uses that stored value at booking. Rider app,
+            Set pickup: centre = the pickup point of the quote whose price is shown (first the point Set pickup opened with);
+            radius = that quote''s pickupLockMeters. A visible circle of that radius is drawn on the map (only when the radius
+            > 0). When the pin rests at a straight-line (haversine) distance <= radius from the centre: no POST /quotes, no
+            reverse geocode, the address text and the price stay; Confirm books the SAME quote with the pin''s exact position
+            (CreateTripRequest.pickup = the pin, its address = the address text shown). When the pin rests outside: reverse
+            geocode + POST /quotes as before; once the new price is shown, its point is the new centre and its pickupLockMeters
+            the new radius. My location / a pickup spot / an address search that lands inside the circle is treated the same
+            (no quote; a search the rider typed is the rider''s own lookup and stays).'
     RouteQuote:
       type: object
       description: 'Price for a route change after request; apply with PATCH /trips/{tripId}. Priced from the booking (owner
@@ -35778,27 +35806,28 @@ components:
             with the pricing document (PUT /admin/config/pricing + publish, settings.publish, the existing config.publish
             audit), with history and Undo / Restore; not in pricingHistory.restoreKeeps. meters 0 = off: every quote is priced
             exactly as before v0.18.222 (lockFromQuoteId is read but nothing is locked). Admin: Pricing, "Pin move before
-            booking: price never higher within X m", shown next to Dispatch › Booking "Pickup move after accept" (booking.maxPickupMoveMeters,
-            the move AFTER booking, a separate setting). Default 300: the rule is ON in every country as soon as the server
-            and the apps that carry this version ship (an admin sets 0 to switch it off per country or zone); the owner chose
-            300. pickupLock is a kept key for whole-document saves, but a Restore of a version without it removes it (the
-            old state comes back exactly; no stored value then reads through the fallback: country standard''s value, else
-            300). The radius used for a lock = resolved from the pricing document that priced the ROOT, at the ROOT quote''s
-            time: its own stored pickupLock.meters; else the stored pickupLock.meters of its country''s STANDARD pricing document
-            live at that time; else the default 300 (configDefaults.pickupLock). A zone document saved before v0.18.222 has
-            no key and so follows its country. The server may store the resolved value with the root quote. "Use country standard"
-            on a zone = PUT /admin/config/pricing?zoneId=… without pickupLock and with removeKeys ["pickupLock"] (configDocs.keptKeys.removeKeys);
-            the zone then follows its country again. A save that just leaves the key out keeps the zone''s stored value (keptKeys.pricing).
-            Admin: the Pricing setting "Pin move before booking: price never higher within X m" (0-1000, default 300, 0 =
-            off), next to the after-booking pickup move setting. From v0.18.222 the server ALWAYS returns pickupLock { meters,
-            source } in the pricing document it serves to the admin (GET /admin/config/pricing, draft and live, every scope):
-            meters = the value radius.rule resolves for that document, source = own (the document stores it) | standard (a
-            zone document without it, its country standard stores it) | default (neither stores it, 300). On the country standard
-            itself source is own or default. source is served only: never stored, and a PUT that carries it has it dropped
-            before the document is saved (never refused for it, never stored). The admin panel edits the setting only when
-            pickupLock is present and never sends it otherwise, so an older server is never sent a key its schema could refuse.
-            A save that leaves the key out writes nothing for it (configDocs.keptKeys.pricing: a stored value is kept; with
-            none stored, none is written and the fallback still applies).'
+            booking: Set pickup circle: price kept, no new lookup within X m", shown next to Dispatch › Rides & stops "Pickup
+            move after accept" (booking.maxPickupMoveMeters, the move AFTER booking, a separate setting). Default 300: the
+            rule is ON in every country as soon as the server and the apps that carry this version ship (an admin sets 0 to
+            switch it off per country or zone); the owner chose 300. pickupLock is a kept key for whole-document saves, but
+            a Restore of a version without it removes it (the old state comes back exactly; no stored value then reads through
+            the fallback: country standard''s value, else 300). The radius used for a lock = resolved from the pricing document
+            that priced the ROOT, at the ROOT quote''s time: its own stored pickupLock.meters; else the stored pickupLock.meters
+            of its country''s STANDARD pricing document live at that time; else the default 300 (configDefaults.pickupLock).
+            A zone document saved before v0.18.222 has no key and so follows its country. The server may store the resolved
+            value with the root quote. "Use country standard" on a zone = PUT /admin/config/pricing?zoneId=… without pickupLock
+            and with removeKeys ["pickupLock"] (configDocs.keptKeys.removeKeys); the zone then follows its country again.
+            A save that just leaves the key out keeps the zone''s stored value (keptKeys.pricing). Admin: the Pricing setting
+            "Set pickup circle: price kept, no new lookup within X m" (was "Pin move before booking: price never higher within
+            X m"; 0-1000, default 300, 0 = off), next to the after-booking pickup move setting. From v0.18.222 the server
+            ALWAYS returns pickupLock { meters, source } in the pricing document it serves to the admin (GET /admin/config/pricing,
+            draft and live, every scope): meters = the value radius.rule resolves for that document, source = own (the document
+            stores it) | standard (a zone document without it, its country standard stores it) | default (neither stores it,
+            300). On the country standard itself source is own or default. source is served only: never stored, and a PUT
+            that carries it has it dropped before the document is saved (never refused for it, never stored). The admin panel
+            edits the setting only when pickupLock is present and never sends it otherwise, so an older server is never sent
+            a key its schema could refuse. A save that leaves the key out writes nothing for it (configDocs.keptKeys.pricing:
+            a stored value is kept; with none stored, none is written and the fallback still applies).'
           required:
           - meters
           properties:
@@ -38165,11 +38194,12 @@ components:
             outside 5 to 60 or not a whole number is invalid_document (400 invalid_request, contract.json#staleFix.setting);
             no new reason. v0.18.222 reasons written down (contract.json#pickupLock.quoteRules.reasons, behaviour unchanged):
             quote_not_found (404 not_found), quote_used (409 conflict), quote_expired (409 conflict), quote_mismatch (400
-            invalid_request). v0.18.109 reason: fleet_other_country (409 conflict, the driver''s country is not the fleet''s;
-            contract.json#driverOnboarding.fleetInvitations.oneCountry). v0.18.174 (contract.json#priceChangeAsk): price_changed_ask
-            (409 conflict, POST /trips and POST /trips/{tripId}/reschedule with agreedQuoteId): 409 conflict: the fresh price
-            is higher than the agreed one and the rider has not accepted it; ask with the fresh quote''s price, then send
-            again with priceAccepted true.'
+            invalid_request). v0.18.222 (2026-12-14, contract.json#pickupLock.circle.booking): quote_mismatch may carry details
+            pickupLock:distance | pickupLock:zone | pickupLock:airport | pickupLock:off when only the pickup differed; no
+            new reason. v0.18.109 reason: fleet_other_country (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
+            v0.18.174 (contract.json#priceChangeAsk): price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule
+            with agreedQuoteId): 409 conflict: the fresh price is higher than the agreed one and the rider has not accepted
+            it; ask with the fresh quote''s price, then send again with priceAccepted true.'
         details:
           type: array
           items:

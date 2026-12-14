@@ -77,10 +77,11 @@ describe("booking a kept quote", () => {
     const kept = quoteOf(locked.body);
     expect(kept["priceLock"]).toMatchObject({ result: "kept", meters: 150, maxMeters: 300 });
     expect(kept["total"]["amountMinor"]).toBe(Number(rootRow.total_minor));
-    // POST /trips is unchanged and strict: the kept quote books at the NEW pin.
-    const wrongPin = await book(rider, kept, ROOT_PICKUP);
+    // 2026-12-14 (pickupLock.circle.booking): a kept quote books at a pin within its circle measured from the ROOT's
+    // pickup; a pin beyond it (450 m from the root, 300 m from the kept quote's own pickup) is quote_mismatch.
+    const wrongPin = await book(rider, kept, { lat: 59.334047, lng: 18.06 });
     expect(wrongPin.status).toBe(400);
-    expect(wrongPin.body).toMatchObject({ reason: "quote_mismatch" });
+    expect(wrongPin.body).toMatchObject({ reason: "quote_mismatch", details: ["pickupLock:distance"] });
     // A driver online now, near the new pin (a driver silent for 35 s is left out of offers, v0.18.220).
     driver = await sim.driver(1, { lat: 59.3315, lng: 18.061 });
     const booked = await book(rider, kept, NORTH_150);
