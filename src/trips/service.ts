@@ -1,3 +1,4 @@
+import { resolveAirportPlaces } from "../airports/service.js";
 import { holdAtBooking } from "../promotions/wire.js";
 import { maxRiderDebtOf, riderDebt } from "../riders/debt.js";
 import { writeAutoMessage } from "./messages.js";
@@ -113,6 +114,8 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   const problem = schemaProblem("CreateTripRequest", request);
   if (problem !== null) throw badRequest(`The trip request is not valid: ${problem}.`, "invalid_body");
   const body = request as CreateTrip;
+  // v0.18.224 (contract.json#airportPickup.validation): an airport point must be real and within 30 m; the server labels it.
+  [body.pickup, body.dropoff] = (await resolveAirportPlaces(trx, [body.pickup, body.dropoff])) as [typeof body.pickup, typeof body.dropoff];
   const now = options.now;
 
   const quote = await trx.selectFrom("quotes").selectAll().where("quote_id", "=", body.quoteId).forUpdate().executeTakeFirst();

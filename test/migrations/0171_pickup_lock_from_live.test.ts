@@ -42,7 +42,7 @@ describe("0171_pickup_lock on a database at 0170 (the live server)", () => {
     }
     const before = (await q(`SELECT * FROM quotes ORDER BY quote_id`)).rows;
 
-    expect(await migrate(database.pool)).toEqual(["0171_pickup_lock.sql"]);
+    expect(await migrate(database.pool)).toEqual(["0171_pickup_lock.sql", "0173_airport_pickups.sql"]);
     const after = (await q(`SELECT * FROM quotes ORDER BY quote_id`)).rows;
     expect(after).toEqual(before.map((r) => ({ ...r, batch_id: null, lock_root_id: null, surge_until: null, pickup_lock_meters: null })));
     const cols = await columns(q);
