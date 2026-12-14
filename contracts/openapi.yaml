@@ -1002,6 +1002,18 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+        '402':
+          description: 'v0.18.223 (contract.json#cardPayments): route change on a card ride: payment_declined | payment_action_required
+            (code conflict; decide by reason); the change is not made.'
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       description: 'v0.18.9: 2. Rider confirms: PATCH /trips/{tripId} { expectedVersion, routeQuoteId } → 200 TripProjection
         with routeChange { status: pending } (version + 1, trip_projection event). With driverCanRefuse false the route changes
         in the same call. v0.18.7: { expectedVersion, pickup } moves the pickup. v0.18.14: v0.18.14 (live sweep H-1): a pending
@@ -1027,7 +1039,19 @@ paths:
         same price, event pickup_moved). Owner 2026-11-20 "But the price apply to zone from where booking is": while searching,
         a pickup change keeps the booked zone''s pricing (and its rules and currency); drivers from any zone. The new pickup
         must only be inside some open service area; else route-quote answers 403 forbidden, reason service_not_available ("Movera
-        is not available at this pickup.").'
+        is not available at this pickup."). v0.18.223 (contract.json#cardPayments): Route change on a card ride (owner 2026-12-14):
+        when the rider adds a stop or changes the destination (PATCH /trips/{tripId} with routeQuoteId) and the new card price
+        (fare minus wallet part) is above what the ride''s holds cover, the server places an EXTRA hold at once, before the
+        change is applied or sent to the driver: ceil(newPrice × (100 + holdPercent) / 100) minus the amount already held,
+        on the trip''s card, off-session, one idempotency key per change. Refused = HTTP 402, code conflict, reason payment_declined.
+        The bank asks for a check (3-D Secure) = HTTP 402, code conflict, reason payment_action_required (no paymentIntentId;
+        the extra hold is cancelled). In both cases the change is NOT made; the app offers another card or paying that part
+        in the car. A change that is refused, withdrawn or expires releases its extra hold. At the end the final price is
+        captured across the holds, oldest first; holds not needed are released; anything above them is charged off-session
+        (refused = card debt). Server-only: trip_card_holds. Pay in car instead (owner choice): an optional request field
+        payExtraInCar: true on that PATCH skips the extra hold; the trip then carries the extra cash part, and the driver''s
+        trip gets cashToCollect = the final price minus what the card holds cover (never charged to the card, never a card
+        debt).'
   /trips/{tripId}/route-quote:
     post:
       operationId: quoteRouteChange
@@ -39555,6 +39579,13 @@ components:
           allOf:
           - $ref: '#/components/schemas/Place'
           description: 'v0.5.1, optional: move the pickup, at most booking.maxPickupMoveMeters after accept.'
+        payExtraInCar:
+          type: boolean
+          description: 'v0.18.223 (contract.json#cardPayments): Pay in car instead (owner choice): an optional request field
+            payExtraInCar: true on that PATCH skips the extra hold; the trip then carries the extra cash part, and the driver''s
+            trip gets cashToCollect = the final price minus what the card holds cover (never charged to the card, never a
+            card debt).'
+          default: false
     RouteQuoteRequest:
       type: object
       required:
