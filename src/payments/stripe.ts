@@ -191,9 +191,18 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
       return stored(await get(`payment_intents/${encodeURIComponent(id)}`));
     },
     async openHolds({ createdAfter, createdBefore }) {
-      const q = new URLSearchParams({ limit: "100", "created[gte]": String(Math.floor(createdAfter.getTime() / 1000)), "created[lte]": String(Math.floor(createdBefore.getTime() / 1000)) });
-      const list = (await get(`payment_intents?${q.toString()}`))["data"];
-      return (Array.isArray(list) ? (list as Array<Record<string, unknown>>) : []).map(stored).filter((p) => p.status === "requires_capture" || p.status === "requires_action");
+      // Fable money fix 2: every page (starting_after), not only the first 100.
+      const out: StoredIntent[] = [];
+      let after: string | null = null;
+      for (let page = 0; page < 1000; page++) {
+        const q = new URLSearchParams({ limit: "100", "created[gte]": String(Math.floor(createdAfter.getTime() / 1000)), "created[lte]": String(Math.floor(createdBefore.getTime() / 1000)), ...(after ? { starting_after: after } : {}) });
+        const body = await get(`payment_intents?${q.toString()}`);
+        const list = Array.isArray(body["data"]) ? (body["data"] as Array<Record<string, unknown>>) : [];
+        for (const p of list.map(stored)) if (p.status === "requires_capture" || p.status === "requires_action") out.push(p);
+        if (body["has_more"] !== true || list.length === 0) break;
+        after = String(list[list.length - 1]!["id"]);
+      }
+      return out;
     },
     async createAccount({ driverId, country, idempotencyKey }) {
       const form = { type: "express", country, "capabilities[transfers][requested]": "true", "metadata[driverId]": driverId };

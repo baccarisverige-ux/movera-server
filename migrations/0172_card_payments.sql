@@ -14,6 +14,8 @@ ALTER TABLE trips DROP CONSTRAINT IF EXISTS trips_card_state_check;
 ALTER TABLE trips ADD CONSTRAINT trips_card_state_check CHECK (card_state IS NULL OR card_state IN ('held', 'captured', 'released', 'debt')) NOT VALID;
 -- The sweep reads only trips that still hold money on a card.
 CREATE INDEX IF NOT EXISTS trips_card_held ON trips (hold_expires_at) WHERE card_state = 'held';
+-- One trip per card hold (Fable money fix 3): two bookings can never claim the same 3-D Secure hold.
+CREATE UNIQUE INDEX IF NOT EXISTS trips_payment_intent_once ON trips (payment_intent_id) WHERE payment_intent_id IS NOT NULL;
 
 -- One Stripe customer per rider (saved cards live on it at Stripe).
 CREATE TABLE IF NOT EXISTS rider_stripe_customers (
@@ -77,7 +79,7 @@ CREATE TABLE IF NOT EXISTS card_transfers (
 -- undo:
 -- DROP TABLE IF EXISTS card_transfers;
 -- DROP TABLE IF EXISTS driver_payout_accounts; DROP TABLE IF EXISTS rider_card_debts; DROP TABLE IF EXISTS rider_cards;
--- DROP TABLE IF EXISTS rider_stripe_customers; DROP INDEX IF EXISTS trips_card_held;
+-- DROP TABLE IF EXISTS rider_stripe_customers; DROP INDEX IF EXISTS trips_card_held; DROP INDEX IF EXISTS trips_payment_intent_once;
 -- ALTER TABLE trips DROP CONSTRAINT IF EXISTS trips_card_state_check;
 -- ALTER TABLE trips DROP COLUMN IF EXISTS card_captured_minor, DROP COLUMN IF EXISTS card_state,
 --   DROP COLUMN IF EXISTS hold_expires_at, DROP COLUMN IF EXISTS hold_amount_minor, DROP COLUMN IF EXISTS payment_intent_id;

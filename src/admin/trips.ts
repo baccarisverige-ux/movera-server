@@ -591,8 +591,6 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
   const { paid, left } = await refundRoom(trx, trip, p.amount);
   const refundId = newId("rfd", now.getTime());
   await trx.insertInto("refunds").values({ refund_id: refundId, trip_id: trip.trip_id, rider_id: trip.rider_id, currency: trip.currency, amount_minor: p.amount.amountMinor, reason: p.reason, status: "done", approval_id: null, from_driver: p.fromDriver === true, destination: null, payout_to: null, payout_status: null, created_by: createdBy, created_at: now }).execute();
-  // v0.18.223 (contract.json#cardPayments.refunds): on a card trip the card part goes back to the card.
-  await refundCardPart(trip, p.amount.amountMinor, refundId);
   // "Take from driver": the driver loses their share of the refunded money (owner decision 31).
   if (p.fromDriver && trip.driver_id && paid > 0) {
     // Deep fix 2026-11-02 (g7-g9 M1): the rider's old debt collected on this trip is not part of the ride the driver earned on.
@@ -622,6 +620,11 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
   const row = await trx.selectFrom("refunds").selectAll().where("refund_id", "=", refundId).executeTakeFirstOrThrow();
   // Deep fix 2026-11-02 (g7-g9 P2-M5): the rider hears about it (bell + push, his language).
   await noticeRefund(trx, trip, p.amount, now);
+  // v0.18.223 (contract.json#cardPayments.refunds; Fable money fix 1): on a card trip the card part goes back to the card,
+  // LAST (after every write of this refund), with a key from the trip, the amount and the refunds made before this one:
+  // a transaction that fails after it and is tried again sends the same key, so Stripe refunds once.
+  const before = await trx.selectFrom("refunds").select((eb) => eb.fn.countAll<string>().as("n")).where("trip_id", "=", trip.trip_id).where("refund_id", "<>", refundId).executeTakeFirstOrThrow();
+  await refundCardPart(trip, p.amount.amountMinor, Number(before.n));
   return refundView(row);
 }
 

@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import { liveDocument } from "../config/service.js";
 import type { Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
@@ -104,11 +105,21 @@ export async function cardHoldAtBooking(trx: Trx, trip: { tripId: string; riderI
       throw declined();
     }
   }
-  await trx
+  // Fable money fix 3: trips_payment_intent_once (0172) keeps one trip per hold; a second booking racing for the same
+  // 3-D Secure hold is declined (a savepoint keeps the booking transaction usable for that answer).
+  await sql`SAVEPOINT card_hold_claim`.execute(trx);
+  try {
+    await trx
     .updateTable("trips")
     .set({ payment_intent_id: intent.id, payment_method_id: paymentMethodId, hold_amount_minor: holdMinor, hold_expires_at: new Date(now.getTime() + HOLD_LIFETIME_MS), card_state: "held", payment_status: "authorized" })
     .where("trip_id", "=", trip.tripId)
     .execute();
+    await sql`RELEASE SAVEPOINT card_hold_claim`.execute(trx);
+  } catch (error) {
+    await sql`ROLLBACK TO SAVEPOINT card_hold_claim`.execute(trx);
+    if ((error as { constraint?: string }).constraint === "trips_payment_intent_once") throw declined();
+    throw error;
+  }
   return intent.id;
 }
 
@@ -283,10 +294,10 @@ export async function riderCardDebts(ex: Executor, riderId: string) {
  * refund). The driver's share of a refund taken from him is netted from his next weekly transfer (the existing
  * "Take from driver" adjustment), which reverses his part of the ride's transfer.
  */
-export async function refundCardPart(trip: { trip_id: string; payment_intent_id?: string | null; card_state?: string | null; card_captured_minor?: string | number | null }, refundMinor: number, refundId: string): Promise<void> {
+export async function refundCardPart(trip: { trip_id: string; payment_intent_id?: string | null; card_state?: string | null; card_captured_minor?: string | number | null }, refundMinor: number, priorRefunds: number): Promise<void> {
   if (!trip.payment_intent_id || trip.card_state !== "captured" && trip.card_state !== "debt") return;
   const stripe = cardServer();
   const onCard = Math.min(refundMinor, Number(trip.card_captured_minor ?? 0));
   if (!stripe || onCard <= 0) return;
-  await stripe.refund({ paymentIntentId: trip.payment_intent_id, amountMinor: onCard, idempotencyKey: `card_refund:${refundId}` });
+  await stripe.refund({ paymentIntentId: trip.payment_intent_id, amountMinor: onCard, idempotencyKey: `card_refund:${trip.trip_id}:${onCard}:${priorRefunds}` });
 }

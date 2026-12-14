@@ -63,7 +63,8 @@ const fake: StripeApi = {
   webhookSecret: HOOK,
   async createPaymentIntent() { throw new Error("not used by card flows"); },
   async cancelPaymentIntent() {},
-  async refund(i) { refunds.push(i); return { id: `re_${i.paymentIntentId}` }; },
+  // Like Stripe: one refund per idempotency key.
+  async refund(i) { if (!refunds.some((x) => x.idempotencyKey === i.idempotencyKey)) refunds.push(i); return { id: `re_${i.idempotencyKey}` }; },
   card,
 };
 
@@ -379,7 +380,7 @@ describe("8 webhooks and refunds; 10 keys", () => {
     const version = (await owner.trip(tripId))["version"];
     const res = await owner.post(`/admin/trips/${tripId}/refund`, { amount: sek(5000), reason: "test refund", expectedVersion: version });
     expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
-    expect(refunds).toEqual([expect.objectContaining({ paymentIntentId: "pi_refund_me", amountMinor: 5000, idempotencyKey: expect.stringMatching(/^card_refund:rfd_/) })]);
+    expect(refunds).toEqual([expect.objectContaining({ paymentIntentId: "pi_refund_me", amountMinor: 5000, idempotencyKey: `card_refund:${tripId}:5000:0` })]);
   });
   it("a live secret key outside production refuses to start; production takes it", () => {
     expect(() => refuseLiveKeysOutsideProduction({ MOVERA_ENV: "staging", STRIPE_SECRET_KEY: "sk_live_FAKE" })).toThrow(/refused to start/);
@@ -491,5 +492,59 @@ describe("Fable fixes 2026-12-14", () => {
       expect((await sim.app.inject({ method: "POST", url: "/api/v1/webhooks/stripe", headers: { "content-type": "application/json", "stripe-signature": stripeSignatureHeader(event, HOOK, sim.clock.now) }, payload: event })).statusCode).toBe(200);
     }
     expect(await db.selectFrom("stripe_payments").selectAll().execute()).toEqual(before);
+  });
+});
+
+describe("Fable money fixes 2", () => {
+  it("(1) a refund whose transaction fails after the Stripe call and is tried again refunds the card once (stable key, call last)", async () => {
+    const tripId = (await rider.book()).tripId;
+    await sim.database.db.updateTable("trips").set({ status: "completed", ended_at: sim.clock.now, payment_method: "card", payment_status: "captured", fare_minor: 20000, payment_intent_id: "pi_refund_twice", card_state: "captured", card_captured_minor: 20000 }).where("trip_id", "=", tripId).execute();
+    // The first commit fails (a deferred check at commit, after the Stripe call), the retry goes through.
+    await sim.database.pool.query(`CREATE SEQUENCE card_test_once;
+      CREATE OR REPLACE FUNCTION card_test_commit_fail() RETURNS trigger AS $$ BEGIN IF nextval('card_test_once') = 1 THEN RAISE EXCEPTION 'commit failed'; END IF; RETURN NULL; END $$ LANGUAGE plpgsql;
+      CREATE CONSTRAINT TRIGGER card_test_commit_fail AFTER INSERT ON refunds DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION card_test_commit_fail();`);
+    try {
+      refunds.length = 0;
+      const version = (await owner.trip(tripId))["version"];
+      const first = await owner.post(`/admin/trips/${tripId}/refund`, { amount: sek(5000), reason: "test refund", expectedVersion: version });
+      expect(first.status).toBeGreaterThanOrEqual(500);
+      const second = await owner.post(`/admin/trips/${tripId}/refund`, { amount: sek(5000), reason: "test refund", expectedVersion: version });
+      expect(second.status, JSON.stringify(second.body)).toBeLessThan(300);
+      expect(refunds).toEqual([expect.objectContaining({ paymentIntentId: "pi_refund_twice", amountMinor: 5000, idempotencyKey: `card_refund:${tripId}:5000:0` })]);
+      expect((await sim.database.db.selectFrom("refunds").select("refund_id").where("trip_id", "=", tripId).execute()).length).toBe(1);
+    } finally {
+      await sim.database.pool.query(`DROP TRIGGER card_test_commit_fail ON refunds; DROP FUNCTION card_test_commit_fail(); DROP SEQUENCE card_test_once;`);
+    }
+  });
+  it("(2) the leftover-hold list reads every page (250 intents, starting_after)", async () => {
+    const { stripeFromEnv } = await import("../../src/payments/stripe.js");
+    const all = Array.from({ length: 250 }, (_, i) => ({ id: `pi_p${String(i).padStart(3, "0")}`, status: i % 2 ? "requires_capture" : "succeeded", amount: 100, currency: "sek", payment_method: "pm_x", metadata: { purpose: "ride_fare" } }));
+    const asked: string[] = [];
+    const fetcher = (async (url: string) => {
+      asked.push(url);
+      const after = new URL(url).searchParams.get("starting_after");
+      const start = after ? all.findIndex((p) => p.id === after) + 1 : 0;
+      const data = all.slice(start, start + 100);
+      return new Response(JSON.stringify({ data, has_more: start + 100 < all.length }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const s = stripeFromEnv({ MOVERA_ENV: "staging", STRIPE_SECRET_KEY: "sk_test_FAKE", STRIPE_PUBLISHABLE_KEY: "pk_test_FAKE", STRIPE_WEBHOOK_SECRET: "whsec_FAKE" }, fetcher)!;
+    const holds = await s.card!.openHolds({ createdAfter: new Date(0), createdBefore: new Date() });
+    expect(asked).toHaveLength(3);
+    expect(holds).toHaveLength(125);
+    expect(holds.at(-1)!.id).toBe("pi_p249");
+  });
+  it("(3) two bookings claiming the same 3-D Secure hold at once: one books, the other is 402 payment_declined", async () => {
+    const db = sim.database.db;
+    const { insertTrip } = await import("../support/seed.js");
+    const pi = "pi_race_1";
+    stripeHolds.push({ id: pi, status: "requires_capture", amountMinor: 999_999, currency: "SEK", paymentMethodId: "pm_race", metadata: { purpose: "ride_fare", riderId: rider.id } });
+    const ids = [await insertTrip(db, rider.id, { status: "cancelled_by_admin" }), await insertTrip(db, rider.id, { status: "cancelled_by_admin" })];
+    await db.updateTable("trips").set({ zone_id: "Z001" }).where("trip_id", "in", ids).execute();
+    await cardSwitch(true);
+    const results = await Promise.allSettled(ids.map((tripId) => db.transaction().execute((trx) => cardHoldAtBooking(trx, { tripId, riderId: rider.id, zoneId: "Z001", method: "card", paymentMethodId: pi, currency: "SEK", amountMinor: 1000 }, sim.clock.now))));
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const lost = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(lost.reason).toMatchObject({ status: 402, options: { reason: "payment_declined" } });
+    expect((await db.selectFrom("trips").select("trip_id").where("payment_intent_id", "=", pi).execute()).length).toBe(1);
   });
 });
