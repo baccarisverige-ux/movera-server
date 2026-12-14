@@ -26747,10 +26747,12 @@ paths:
       summary: Stripe Connect events (own secret, no sign-in)
       description: 'v0.18.223 (contract.json#cardPayments): POST /webhooks/stripe-connect (no sign-in; Stripe calls it): the
         Connect account events (account.updated, transfer and payout events), signature checked with its OWN secret STRIPE_CONNECT_WEBHOOK_SECRET
-        (never the platform STRIPE_WEBHOOK_SECRET of POST /webhooks/stripe). Values never in code, config or logs. A lost
-        dispute claws the driver''s share back on his next weekly payout (a payout line; owed to Movera as drivers.owes when
-        there is no later payout); a won dispute takes nothing. Disputes, failed refunds, reversed or failed transfers and
-        a low Stripe balance raise a payment_failed alert for the admin.'
+        (never the platform STRIPE_WEBHOOK_SECRET of POST /webhooks/stripe). Values never in code, config or logs. Disputes
+        follow disputeHold: while a dispute is open the driver''s share of that ride is held out of his weekly transfer; a
+        lost dispute means Movera keeps the held share and claws back only the part above it (a payout line, or drivers.owes
+        when no later payout comes), never the same money twice; a won dispute takes nothing and the held share is sent once
+        the dispute closes and the money is settled. Disputes, failed refunds, reversed or failed transfers and a low Stripe
+        balance raise a payment_failed alert for the admin.'
       tags:
       - System
       x-actor: []
@@ -55344,18 +55346,19 @@ components:
         hand: the admin ''mark paid'' answers 409 conflict reason paid_by_card_transfer. Admin only (existing refund flow);
         the rider''s card is refunded by Movera. The driver''s share is taken back only when the admin ticks ''Take from driver'':
         it is then a line on his next weekly payout (subtracted from the transfer); with no later payout it becomes a drivers.owes
-        debt. Never a Stripe transfer reversal. A lost dispute claws the driver''s share back on his next weekly payout (a
-        payout line; owed to Movera as drivers.owes when there is no later payout); a won dispute takes nothing. Disputes,
-        failed refunds, reversed or failed transfers and a low Stripe balance raise a payment_failed alert for the admin.
-        Drivers are paid only from settled funds. Each ride''s card money becomes available in Movera''s Stripe balance at
-        the charge''s balance_transaction.available_on (7 days assumed when Stripe does not say). A card ride whose money
-        is not yet available is held out of that week''s transfer (server-only: card_transfer_items, hold_reason unsettled)
-        and sent in a separate transfer as soon as it is available. The driver''s payout lists the ride as paid; the held
-        part stays in his money until it is sent. While a card ride has an open dispute, the driver''s share of that ride
-        is held out of his weekly transfer (hold_reason dispute). Won: the held share is sent once the dispute closes and
-        the ride''s money is settled. Lost: Movera keeps the held share; only the part of the clawback above it is taken back
-        (a payout line, or drivers.owes when no later payout comes). The same money is never taken twice. A ride under dispute
-        is never sent to the driver while the dispute is open.'
+        debt. Never a Stripe transfer reversal. Disputes follow disputeHold: while a dispute is open the driver''s share of
+        that ride is held out of his weekly transfer; a lost dispute means Movera keeps the held share and claws back only
+        the part above it (a payout line, or drivers.owes when no later payout comes), never the same money twice; a won dispute
+        takes nothing and the held share is sent once the dispute closes and the money is settled. Disputes, failed refunds,
+        reversed or failed transfers and a low Stripe balance raise a payment_failed alert for the admin. Drivers are paid
+        only from settled funds. Each ride''s card money becomes available in Movera''s Stripe balance at the charge''s balance_transaction.available_on
+        (7 days assumed when Stripe does not say). A card ride whose money is not yet available is held out of that week''s
+        transfer (server-only: card_transfer_items, hold_reason unsettled) and sent in a separate transfer as soon as it is
+        available. The driver''s payout lists the ride as paid; the held part stays in his money until it is sent. While a
+        card ride has an open dispute, the driver''s share of that ride is held out of his weekly transfer (hold_reason dispute).
+        Won: the held share is sent once the dispute closes and the ride''s money is settled. Lost: Movera keeps the held
+        share; only the part of the clawback above it is taken back (a payout line, or drivers.owes when no later payout comes).
+        The same money is never taken twice. A ride under dispute is never sent to the driver while the dispute is open.'
       required:
       - status
       - heldBalance
