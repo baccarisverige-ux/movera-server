@@ -43,6 +43,8 @@ import { supportedPaymentMethods } from "./trips/finish.js";
 import { adminTripRoutes } from "./admin/tripRoutes.js";
 import { setServerStripeStatus, stripeFromEnv, stripeKeyStatus, type StripeApi } from "./payments/stripe.js";
 import { stripeWebhookRoutes } from "./payments/stripeWebhook.js";
+import { setCardStripe } from "./payments/rideCard.js";
+import { cardRoutes } from "./payments/cardRoutes.js";
 import { riderFeeUse } from "./riders/feeStripe.js";
 import { driverInvoiceUse } from "./drivers/payMoveraStripe.js";
 import { realDataRoutes } from "./admin/realdataRoutes.js";
@@ -378,7 +380,15 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     await bonusRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     // v0.18.213 (contract.json#promotions): rider promotions + vouchers; OFF until CountryRules.promotions.enabled.
     await promotionRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
-    await configRoutes(app, { db, jwtSecret, defaultZoneId: env.DEFAULT_ZONE_ID, smsConnected: sosSms !== undefined, paymentMethods: supportedPaymentMethods(env.PAYMENT_METHODS_PAUSED), ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
+    // v0.18.136 (DRAFT, contract.json#stripeFees): one Stripe module (test or live keys); the rider fee is its first use.
+    const payments = stripe !== undefined ? stripe : stripeFromEnv(env);
+    // Live mode (contract.json#stripeFees.status): the admin status and the system_health alert read this copy's mode.
+    setServerStripeStatus(stripe === undefined ? stripeKeyStatus(env) : stripe ? { mode: stripe.mode ?? "test" } : { mode: "off", reason: "no_keys" });
+    // v0.18.223 (contract.json#cardPayments): the card flows read the same client; card / Apple Pay are taken only with it
+    // and then only in a zone whose cardPayments.on is true (finish.ts paymentOptionsOf / paymentMethodProblem).
+    setCardStripe(payments);
+    const paymentMethods = supportedPaymentMethods(env.PAYMENT_METHODS_PAUSED, undefined, Boolean(payments?.card));
+    await configRoutes(app, { db, jwtSecret, defaultZoneId: env.DEFAULT_ZONE_ID, smsConnected: sosSms !== undefined, paymentMethods, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
     // v0.18.163 (owner 2026-11-25 "We cannot use data for open street map"): no OSRM any more, whatever OSRM_URL says
     // (the variable is left as it is; OsrmRouter stays in maps/routing.ts, unused, Rule 21). Roads = the straight-line
     // estimate; trip times come from Google live traffic (below) where the zone has it on.
@@ -431,18 +441,16 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     for (const problem of mapCarRoads.load.problems) app.log.error({ event: "road_file_problem" }, problem);
     if (mapCarRoads.load.loaded.length > 0) app.log.info({ event: "road_files_loaded", files: mapCarRoads.load.loaded.map((f) => f.file) }, "map cars on roads: road files loaded");
     await mapCarsAdminRoutes(app, { db, jwtSecret, nearbyRoads: mapCarRoads, ...(clock ? { clock } : {}) });
-    await tripRoutes(app, { db, jwtSecret, nearbyRoads: mapCarRoads, router: roads, ...(trafficRoads ? { traffic: trafficRoads } : {}), paymentMethods: supportedPaymentMethods(env.PAYMENT_METHODS_PAUSED), currency: "SEK", nearbyCacheMs: env.NEARBY_CACHE_MS, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
-    // v0.18.136 (DRAFT, contract.json#stripeFees): one Stripe module (test or live keys); the rider fee is its first use.
-    const payments = stripe !== undefined ? stripe : stripeFromEnv(env);
-    // Live mode (contract.json#stripeFees.status): the admin status and the system_health alert read this copy's mode.
-    setServerStripeStatus(stripe === undefined ? stripeKeyStatus(env) : stripe ? { mode: stripe.mode ?? "test" } : { mode: "off", reason: "no_keys" });
+    await tripRoutes(app, { db, jwtSecret, nearbyRoads: mapCarRoads, router: roads, ...(trafficRoads ? { traffic: trafficRoads } : {}), paymentMethods, currency: "SEK", nearbyCacheMs: env.NEARBY_CACHE_MS, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
     await stripeWebhookRoutes(app, { db, stripe: payments, uses: { rider_fee: riderFeeUse, driver_invoice: driverInvoiceUse }, ...(clock ? { clock } : {}) });
+    // v0.18.223: saved cards, card debts, the driver's payout account (Stripe Connect Express).
+    await cardRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     await adminTripRoutes(app, { db, jwtSecret, currency: "SEK", stripe: payments, ...(clock ? { clock } : {}) });
     // v0.18.38 §62: in-app call steps (answer, end, signal) and the admin call log.
     await callRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     // v0.18.56 §78 (G9 part 2): chat options, translate (503 coming_soon without a provider), admin chats + Message.
     await chatRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}), ...(translator ? { translator } : {}) });
-    await rideRoutes(app, { db, jwtSecret, currency: "SEK", timeZone: "Europe/Stockholm", paymentMethods: supportedPaymentMethods(env.PAYMENT_METHODS_PAUSED), ...(clock ? { clock } : {}) });
+    await rideRoutes(app, { db, jwtSecret, currency: "SEK", timeZone: "Europe/Stockholm", paymentMethods, ...(clock ? { clock } : {}) });
     const documentKey = documentKeyFrom(env, jwtSecret);
     await driverRoutes(app, { db, jwtSecret, documentKey, invites, router: roads, stripe: payments, ...(clock ? { clock } : {}) });
     await adminPeopleRoutes(app, { db, jwtSecret, documentKey, invites, ...(clock ? { clock } : {}) });

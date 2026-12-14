@@ -11,6 +11,7 @@ import { seedCarCatalogue } from "./carCatalogue/seed.js";
 import { guardProcess, waitForDatabase } from "./db/ready.js";
 import { readEnv, startupWarnings } from "./env.js";
 import { refuseLiveKeysOutsideProduction } from "./payments/stripe.js";
+import { ensureCardSweepTimer } from "./jobs/cardSweep.js";
 import { seedTestPhones, testPhonesFor } from "./auth/testPhones.js";
 import { NIGHTLY, SWEEP_IDEMPOTENCY_KEYS, ensureMaintenanceTimers } from "./jobs/maintenance.js";
 import { HOUSEKEEPING_KINDS } from "./jobs/housekeeping.js";
@@ -125,6 +126,8 @@ if (db !== undefined) {
     .then((frozen) => (frozen > 0 ? app.log.info({ frozen }, "paid payout summaries frozen") : undefined))
     .catch((err: unknown) => app.log.error({ err }, "freezing paid payout summaries failed (served live until the next start)"));
   await ensureMaintenanceTimers(db);
+  // v0.18.223 (contract.json#cardPayments): the card job, only while this server has Stripe card flows.
+  await ensureCardSweepTimer(db);
   await ensurePricingTimers(db);
   // v0.18.23 (contract.json#alertDesk.serverDetection): the server finds the admin alerts every 30 s.
   await ensureAlertSweep(db);

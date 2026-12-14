@@ -60,44 +60,22 @@ CREATE TABLE IF NOT EXISTS driver_payout_accounts (
   created_at  timestamptz NOT NULL,
   updated_at  timestamptz NOT NULL
 );
--- The driver's share of each card ride (fare minus commission), and its reversal on a refund. payout_id null = not paid
--- out yet: the held balance of a driver without an active account.
-CREATE TABLE IF NOT EXISTS driver_card_ledger (
-  entry_id     text PRIMARY KEY,
-  driver_id    text NOT NULL REFERENCES drivers (driver_id),
-  trip_id      text NOT NULL REFERENCES trips (trip_id),
-  kind         text NOT NULL CHECK (kind IN ('earning', 'refund')),
-  currency     char(3) NOT NULL,
-  amount_minor bigint NOT NULL,
-  payout_id    text,
-  created_at   timestamptz NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS driver_card_ledger_once ON driver_card_ledger (trip_id, kind);
-CREATE INDEX IF NOT EXISTS driver_card_ledger_unpaid ON driver_card_ledger (driver_id, currency) WHERE payout_id IS NULL;
--- Weekly card payouts (Stripe transfers). One per driver, week and currency (the payouts_weekly_once rule of 0025/0048).
-CREATE TABLE IF NOT EXISTS card_payouts (
-  payout_id     text PRIMARY KEY,
-  driver_id     text NOT NULL REFERENCES drivers (driver_id),
-  currency      char(3) NOT NULL,
-  period_start  timestamptz NOT NULL,
-  gross_minor   bigint NOT NULL,
-  owes_netted_minor bigint NOT NULL DEFAULT 0 CHECK (owes_netted_minor >= 0),
-  amount_minor  bigint NOT NULL CHECK (amount_minor >= 0),
-  transfer_id   text,
-  created_at    timestamptz NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS card_payouts_weekly_once ON card_payouts (driver_id, period_start, currency);
--- Each ride's own transfer part, so a refund can reverse that ride's part of the transfer.
-CREATE TABLE IF NOT EXISTS card_payout_trips (
-  payout_id    text NOT NULL REFERENCES card_payouts (payout_id),
-  trip_id      text NOT NULL REFERENCES trips (trip_id),
-  amount_minor bigint NOT NULL,
-  reversed_at  timestamptz,
-  PRIMARY KEY (payout_id, trip_id)
+-- v0.18.223 (cardPayments.payout): the weekly Stripe transfer pays an existing weekly payout row (payouts: fare minus
+-- commission minus the cash the driver owes, one per driver, period and currency by payouts_weekly_once of 0025/0048).
+-- One transfer per payout (the primary key keeps it once); reversed_minor = what refunds took back from it.
+CREATE TABLE IF NOT EXISTS card_transfers (
+  payout_id      text PRIMARY KEY REFERENCES payouts (payout_id),
+  driver_id      text NOT NULL REFERENCES drivers (driver_id),
+  account_id     text NOT NULL,
+  transfer_id    text NOT NULL UNIQUE,
+  currency       char(3) NOT NULL,
+  amount_minor   bigint NOT NULL CHECK (amount_minor > 0),
+  reversed_minor bigint NOT NULL DEFAULT 0 CHECK (reversed_minor >= 0),
+  created_at     timestamptz NOT NULL
 );
 
 -- undo:
--- DROP TABLE IF EXISTS card_payout_trips; DROP TABLE IF EXISTS card_payouts; DROP TABLE IF EXISTS driver_card_ledger;
+-- DROP TABLE IF EXISTS card_transfers;
 -- DROP TABLE IF EXISTS driver_payout_accounts; DROP TABLE IF EXISTS rider_card_debts; DROP TABLE IF EXISTS rider_cards;
 -- DROP TABLE IF EXISTS rider_stripe_customers; DROP INDEX IF EXISTS trips_card_held;
 -- ALTER TABLE trips DROP CONSTRAINT IF EXISTS trips_card_state_check;

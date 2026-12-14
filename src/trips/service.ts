@@ -5,6 +5,7 @@ import { checkOpenBookedCap, checkWindow, planBookedRide } from "../reservations
 import { LIST_HELD } from "../reservations/view.js";
 import { appendTripEvent } from "../db/tripLog.js";
 import { checkPaymentMethod } from "./finish.js";
+import { cardHoldAtBooking } from "../payments/rideCard.js";
 import { commissionOf } from "../rules/commission.js";
 import { TERMS_REASON, termsAccepted } from "../content/routes.js";
 import { sql } from "kysely";
@@ -250,6 +251,9 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
     }
     throw error;
   }
+  // v0.18.223 (contract.json#cardPayments.hold): a card / Apple Pay ride (now or booked) is HELD now, never captured at
+  // booking; a refused card is 402 payment_declined and this whole booking rolls back (nothing is booked).
+  await cardHoldAtBooking(trx, { tripId, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - walletApplied }, now);
   await trx.updateTable("quotes").set({ used_at: now }).where("quote_id", "=", quote.quote_id).execute();
 
   let trip = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();

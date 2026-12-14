@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { API_PREFIX } from "../http/prefix.js";
 import type { Db, Trx } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
+import { accountUpdated } from "./connect.js";
 import { verifyStripeSignature, type StripeApi, type StripeEvent, type StripePaymentsTable, type StripePurpose } from "./stripe.js";
 
 /**
@@ -27,6 +28,9 @@ export async function handleStripeEvent(trx: Trx, uses: Partial<Record<StripePur
   const first = await trx.insertInto("stripe_events").values({ event_id: event.id, type: event.type, received_at: now }).onConflict((oc) => oc.column("event_id").doNothing()).returning("event_id").executeTakeFirst();
   if (!first) return; // a repeat: changes nothing
   const object = event.data?.object ?? {};
+  // v0.18.223 (contract.json#cardPayments.payout): a driver's Stripe Connect account was updated (payouts on = active).
+  // Ride holds and captures are not stripe_payments rows, so their events end below without touching fee or invoice.
+  if (event.type === "account.updated") return accountUpdated(trx, object, now);
   const intentId = String(event.type.startsWith("charge.") ? object["payment_intent"] ?? "" : object["id"] ?? "");
   if (!intentId) return;
   const seen = await trx.selectFrom("stripe_payments").select(["purpose", "subject_id"]).where("payment_intent_id", "=", intentId).executeTakeFirst();

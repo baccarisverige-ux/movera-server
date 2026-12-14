@@ -23,9 +23,7 @@ export interface RiderCardDebtsTable {
   paid_at: MaybeAt;
 }
 export interface DriverPayoutAccountsTable { driver_id: string; account_id: string; status: "pending" | "active"; created_at: At; updated_at: At }
-export interface DriverCardLedgerTable { entry_id: string; driver_id: string; trip_id: string; kind: "earning" | "refund"; currency: string; amount_minor: Money; payout_id: ColumnType<string | null, string | null | undefined, string | null>; created_at: At }
-export interface CardPayoutsTable { payout_id: string; driver_id: string; currency: string; period_start: At; gross_minor: Money; owes_netted_minor: Money; amount_minor: Money; transfer_id: ColumnType<string | null, string | null | undefined, string | null>; created_at: At }
-export interface CardPayoutTripsTable { payout_id: string; trip_id: string; amount_minor: Money; reversed_at: MaybeAt }
+export interface CardTransfersTable { payout_id: string; driver_id: string; account_id: string; transfer_id: string; currency: string; amount_minor: Money; reversed_minor: ColumnType<string, number | string | undefined, number | string>; created_at: At }
 
 declare module "../db/schema.js" {
   interface Database {
@@ -33,8 +31,6 @@ declare module "../db/schema.js" {
     rider_cards: RiderCardsTable;
     rider_card_debts: RiderCardDebtsTable;
     driver_payout_accounts: DriverPayoutAccountsTable;
-    driver_card_ledger: DriverCardLedgerTable;
-    card_payouts: CardPayoutsTable;
-    card_payout_trips: CardPayoutTripsTable;
+    card_transfers: CardTransfersTable;
   }
 }

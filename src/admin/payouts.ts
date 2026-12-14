@@ -594,7 +594,7 @@ type Lang = "sv" | "fr" | "en";
 const PAYOUT_SENT = (contract as unknown as { driverNoticeGroups: { payoutSent: { kind: string; deepLink: string; texts: { title: Record<Lang, string>; body: Record<Lang, string> } } } }).driverNoticeGroups.payoutSent;
 
 /** v0.18.202 step 4c: one payout_sent notice for a payout to the driver (never one of 0 or less: he owes Movera). */
-async function payoutSentNotice(trx: Trx, row: { payout_id: string; driver_id: string; amount_minor: number | string; currency: string }, now: Date): Promise<void> {
+export async function payoutSentNotice(trx: Trx, row: { payout_id: string; driver_id: string; amount_minor: number | string; currency: string }, now: Date): Promise<void> {
   const amount = { amountMinor: Number(row.amount_minor), currency: row.currency };
   if (!(amount.amountMinor > 0)) return;
   const driver = await trx.selectFrom("drivers").select("language").where("driver_id", "=", row.driver_id).executeTakeFirst();

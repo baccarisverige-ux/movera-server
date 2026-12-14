@@ -59,13 +59,14 @@ export class ApiError extends Error {
   constructor(
     readonly code: ErrorCode,
     message: string,
-    readonly options: { reason?: string; projection?: unknown; details?: string[]; retryAfterSeconds?: number; preview?: unknown } = {},
+    readonly options: { reason?: string; projection?: unknown; details?: string[]; retryAfterSeconds?: number; preview?: unknown; httpStatus?: number } = {},
   ) {
     super(message);
     this.name = "ApiError";
     if (!ERROR_CODES.includes(code)) throw new Error(`Error code ${code} is not in contract.json#errors.codes`);
     if (options.reason !== undefined && !REASON.test(options.reason)) throw new Error(`Error reason ${options.reason} is not snake_case`);
-    this.status = STATUS_OF[code];
+    // v0.18.223 (contract.json#cardPayments.errors): 402 payment_declined has no own code in errors.codes; it keeps one.
+    this.status = options.httpStatus ?? STATUS_OF[code];
     this.retryable = RETRYABLE.has(code);
   }
 

@@ -1,4 +1,5 @@
 import { exponentOf, moneyText, type CurrencyCode } from "../rules/money.js";
+import { refundCardPart } from "../payments/rideCard.js";
 import { tripTerms } from "../trips/ride.js";
 import { notify } from "../notifications/service.js";
 import { sql } from "kysely";
@@ -590,6 +591,8 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
   const { paid, left } = await refundRoom(trx, trip, p.amount);
   const refundId = newId("rfd", now.getTime());
   await trx.insertInto("refunds").values({ refund_id: refundId, trip_id: trip.trip_id, rider_id: trip.rider_id, currency: trip.currency, amount_minor: p.amount.amountMinor, reason: p.reason, status: "done", approval_id: null, from_driver: p.fromDriver === true, destination: null, payout_to: null, payout_status: null, created_by: createdBy, created_at: now }).execute();
+  // v0.18.223 (contract.json#cardPayments.refunds): on a card trip the card part goes back to the card.
+  await refundCardPart(trip, p.amount.amountMinor, refundId);
   // "Take from driver": the driver loses their share of the refunded money (owner decision 31).
   if (p.fromDriver && trip.driver_id && paid > 0) {
     // Deep fix 2026-11-02 (g7-g9 M1): the rider's old debt collected on this trip is not part of the ride the driver earned on.
