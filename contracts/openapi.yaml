@@ -1045,13 +1045,12 @@ paths:
         change is applied or sent to the driver: ceil(newPrice × (100 + holdPercent) / 100) minus the amount already held,
         on the trip''s card, off-session, one idempotency key per change. Refused = HTTP 402, code conflict, reason payment_declined.
         The bank asks for a check (3-D Secure) = HTTP 402, code conflict, reason payment_action_required (no paymentIntentId;
-        the extra hold is cancelled). In both cases the change is NOT made; the app offers another card or paying that part
-        in the car. A change that is refused, withdrawn or expires releases its extra hold. At the end the final price is
-        captured across the holds, oldest first; holds not needed are released; anything above them is charged off-session
-        (refused = card debt). Server-only: trip_card_holds. Pay in car instead (owner choice): an optional request field
-        payExtraInCar: true on that PATCH skips the extra hold; the trip then carries the extra cash part, and the driver''s
-        trip gets cashToCollect = the final price minus what the card holds cover (never charged to the card, never a card
-        debt).'
+        the extra hold is cancelled). If refused, the rider must use another card or Apple Pay; otherwise the change is not
+        made. A change that is refused, withdrawn or expires releases its extra hold. At the end the final price is captured
+        across the holds, oldest first; holds not needed are released; anything above them is charged off-session (refused
+        = card debt). Server-only: trip_card_holds. Payment method locked (owner 2026-12-14): the payment method is locked
+        for the whole ride: a card/Apple Pay ride can never switch to pay in car (after a stop or at the end), and a pay-in-car
+        ride can never switch to card/Apple Pay.'
   /trips/{tripId}/route-quote:
     post:
       operationId: quoteRouteChange
@@ -39579,13 +39578,6 @@ components:
           allOf:
           - $ref: '#/components/schemas/Place'
           description: 'v0.5.1, optional: move the pickup, at most booking.maxPickupMoveMeters after accept.'
-        payExtraInCar:
-          type: boolean
-          description: 'v0.18.223 (contract.json#cardPayments): Pay in car instead (owner choice): an optional request field
-            payExtraInCar: true on that PATCH skips the extra hold; the trip then carries the extra cash part, and the driver''s
-            trip gets cashToCollect = the final price minus what the card holds cover (never charged to the card, never a
-            card debt).'
-          default: false
     RouteQuoteRequest:
       type: object
       required:

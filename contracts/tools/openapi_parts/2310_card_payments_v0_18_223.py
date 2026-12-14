@@ -83,10 +83,9 @@ op("get", "/rider/card-debts", "listRiderCardDebts", "The rider's open card debt
    ok=(200, "CardDebtList"), read_only=True, desc=_V223 + _CP["cardDebts"] + " " + _CP["debtNoBlock"])
 S["DriverPayoutAccount"]["description"] += " " + _CP["refunds"] + " " + _CP["disputes"] + " " + _CP["settledFunds"] + " " + _CP["disputeHold"]
 
-# Route change on a card ride (owner 2026-12-14): extra hold, or pay the extra part in the car.
+# Route change on a card ride (owner 2026-12-14): extra hold; payment method locked for the whole ride.
 _PT = PATHS["/trips/{tripId}"]["patch"]
-_PT["description"] = (_PT.get("description", "") + " " + _V223 + _CP["routeChangeHold"] + " " + _CP["payExtraInCar"]).strip()
+_PT["description"] = (_PT.get("description", "") + " " + _V223 + _CP["routeChangeHold"] + " " + _CP["methodLocked"]).strip()
 _PT["responses"]["402"] = {"description": _V223 + "route change on a card ride: payment_declined | payment_action_required (code conflict; decide by reason); the change is not made.",
                            "headers": HDR_REQ, "content": {"application/json": {"schema": ref("Error")}}}
 assert "payExtraInCar" not in S["UpdateTripRequest"]["properties"]
-S["UpdateTripRequest"]["properties"]["payExtraInCar"] = {**b(_V223 + _CP["payExtraInCar"]), "default": False}
