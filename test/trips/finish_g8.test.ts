@@ -175,17 +175,19 @@ describe("payment methods: cash 'Pay in car', card, Apple Pay; no Google Pay (ow
     await publish("rider_app_config", "Z001", riderDoc({ paymentMethods: ["cash", "google_pay", "apple_pay", "card"] }));
     const se = (await call(app, "GET", "/rider/config?zoneId=Z001", rider)).json();
     expect(se.paymentMethods).toEqual(["cash", "apple_pay", "card"]);
-    expect(se.paymentOptions).toEqual([{ method: "cash", status: "available" }, { method: "apple_pay", status: "coming_soon" }, { method: "card", status: "coming_soon" }]);
+    // v0.18.223 (cardPayments.served, RULED-HIDE-PAYMENTS): card / Apple Pay are not listed while the zone's switch is off.
+    expect(se.paymentOptions).toEqual([{ method: "cash", status: "available" }]);
     const fr = (await call(app, "GET", "/driver/config?zoneId=FR-PC", driverA.headers)).json();
-    expect(fr.paymentOptions.map((o: { method: string }) => o.method)).toEqual(["cash", "card", "apple_pay"]);
+    expect(fr.paymentOptions.map((o: { method: string }) => o.method)).toEqual(["cash"]);
     expect(adminMethodsOf(undefined)).toEqual(["cash", "card", "apple_pay"]);
-    expect(paymentOptionsOf({ paymentMethods: ["card"] }, ["cash", "card"])).toEqual([{ method: "card", status: "available" }]);
+    expect(paymentOptionsOf({ paymentMethods: ["card"], cardPayments: { on: true } }, ["cash", "card"], "SE")).toEqual([{ method: "card", status: "available" }]);
   });
 
   it("booking: Apple Pay → coming soon, Google Pay → not available, cash off in admin → off; never a silent fail (SE and FR)", async () => {
     const apple = await book(NORRMALM, SODERMALM, "apple_pay");
     expect(apple.statusCode).toBe(400);
-    expect(apple.json()).toMatchObject({ code: "invalid_request", reason: "payment_method_coming_soon" });
+    // v0.18.223 (cardPayments.served, RULED-HIDE-PAYMENTS): card / Apple Pay are not listed while the zone's switch is off.
+    expect(apple.json()).toMatchObject({ code: "invalid_request", reason: "payment_method_not_available" });
     const google = await book(NORRMALM, SODERMALM, "google_pay");
     expect(google.statusCode).toBe(400);
     expect(google.json()).toMatchObject({ reason: "payment_method_not_available" });
@@ -193,7 +195,7 @@ describe("payment methods: cash 'Pay in car', card, Apple Pay; no Google Pay (ow
     const offInParis = await book(PARIS, PARIS_DROP, "cash");
     expect(offInParis.statusCode).toBe(400);
     expect(offInParis.json()).toMatchObject({ reason: "payment_method_off" });
-    expect((await book(PARIS, PARIS_DROP, "card")).json()).toMatchObject({ reason: "payment_method_coming_soon" });
+    expect((await book(PARIS, PARIS_DROP, "card")).json()).toMatchObject({ reason: "payment_method_not_available" });
     expect((await book(NORRMALM, SODERMALM, "cash")).statusCode).toBe(201);
   });
 });
@@ -229,7 +231,7 @@ describe("tips per country, 100 % to the driver (owner item 1)", () => {
     const odd = await call(app, "POST", `/trips/${trip.tripId}/tip`, rider, { amount: { amountMinor: 1500, currency: "SEK" }, method: "cash" });
     expect([odd.statusCode, odd.json().reason]).toEqual([400, "tip_amount_not_allowed"]);
     const card = await call(app, "POST", `/trips/${trip.tripId}/tip`, rider, { amount: { amountMinor: 1000, currency: "SEK" }, method: "card" });
-    expect([card.statusCode, card.json().reason]).toEqual([400, "payment_method_coming_soon"]);
+    expect([card.statusCode, card.json().reason]).toEqual([400, "payment_method_not_available"]);
     await publish("rider_app_config", "Z001", riderDoc({ tips: sample("rider_app_config").tips.map((t: Doc) => ({ ...t, enabled: false })) }));
     const off = await call(app, "POST", `/trips/${trip.tripId}/tip`, rider, { amount: { amountMinor: 1000, currency: "SEK" }, method: "cash" });
     expect([off.statusCode, off.json().reason]).toEqual([400, "tips_not_available"]);
