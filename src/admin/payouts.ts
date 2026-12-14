@@ -617,6 +617,10 @@ export async function payoutSentNotice(trx: Trx, row: { payout_id: string; drive
 async function cardPaysPayout(ex: Executor, payoutId: string, driverId: string): Promise<boolean> {
   const sent = await ex.selectFrom("card_transfers").select("payout_id").where("payout_id", "=", payoutId).executeTakeFirst();
   if (sent) return true;
+  // Fable 2 (SHOULD, mark-as-paid race): a transfer the card job has claimed (outbox row pending or done) is in flight,
+  // even if the driver's account turned pending since: never marked paid by hand beside it.
+  const claimed = await ex.selectFrom("card_ops").select("status").where("op_key", "=", `card_payout:${payoutId}`).where("status", "in", ["pending", "done"]).executeTakeFirst();
+  if (claimed) return true;
   const account = await ex.selectFrom("driver_payout_accounts").select("status").where("driver_id", "=", driverId).executeTakeFirst();
   return account?.status === "active";
 }

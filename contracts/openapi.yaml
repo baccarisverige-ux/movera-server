@@ -26817,7 +26817,13 @@ paths:
         weekly payout (drivers.owes when none comes), recorded with its reason (card_dispute_lost) and the trip, so the driver
         Wallet can show it. Example: a 300 kr ride, 30 kr disputed and lost, his share 80 %: 24 kr is taken, nothing else.
         Disputes, failed refunds, reversed or failed transfers and a low Stripe balance raise a payment_failed alert for the
-        admin.'
+        admin. v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14): besides account.updated,
+        the Connect endpoint acts on payout.failed (a driver''s bank refused his payout: a payment_failed alert naming the
+        driver); the platform endpoint acts on charge.refunded of a ride charge (more refunded at Stripe than Movera sent
+        = a refund made outside Movera: an alert on the trip). A Connect transfer the card job has claimed (in flight) is
+        never marked paid by hand (409 paid_by_card_transfer), even if the driver''s account turned pending since. A Stripe
+        answer HTTP 400 (invalid request, e.g. a capture of a hold that is gone) is a refusal, not an outage: a refused capture
+        is charged off-session at once.'
       tags:
       - System
       x-actor: []

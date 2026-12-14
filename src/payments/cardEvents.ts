@@ -42,6 +42,13 @@ async function tripOfIntent(trx: Trx, intentId: string | null) {
   return tripId ? trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirst() : undefined;
 }
 
+/** Fable 2 (SHOULD): Connect payout.failed (the driver's bank refused his payout): one alert per payout. */
+export async function connectPayoutFailed(trx: Executor, event: { account?: string; data: { object: Obj } }, now: Date): Promise<void> {
+  const o = event.data?.object ?? {};
+  const account = event.account ? await trx.selectFrom("driver_payout_accounts").select("driver_id").where("account_id", "=", event.account).executeTakeFirst() : undefined;
+  await alertOnce(trx, `payout_failed:${String(o["id"] ?? "")}`, { driverId: account?.driver_id ?? null, title: "A driver's bank payout failed", detail: `${event.account ?? ""} · ${String(o["failure_code"] ?? o["failure_message"] ?? "")}` }, now);
+}
+
 export async function handleCardEvent(trx: Trx, event: { type: string; data: { object: Obj } }, now: Date): Promise<boolean> {
   const o = event.data?.object ?? {};
   switch (event.type) {
@@ -136,6 +143,18 @@ export async function handleCardEvent(trx: Trx, event: { type: string; data: { o
       const trip = await tripOfIntent(trx, str(o["payment_intent"]));
       if (!trip) return false;
       await alertOnce(trx, `refund_failed:${String(o["id"])}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: "A card refund failed", detail: `${String(o["id"])} · ${o["failure_reason"] ?? ""}` }, now);
+      return true;
+    }
+    case "charge.refunded": {
+      // Fable 2 (SHOULD): a ride charge refunded. More refunded at Stripe than Movera sent (a refund made outside Movera,
+      // e.g. in Stripe's dashboard) is an alert, so the admin's books follow Stripe.
+      const intentId = str(o["payment_intent"]);
+      const trip = await tripOfIntent(trx, intentId);
+      if (!trip || !intentId) return false;
+      const ours = await trx.selectFrom("card_ops").select(["payload"]).where("kind", "=", "refund").where("ref_id", "=", trip.trip_id).where("status", "in", ["pending", "done"]).execute();
+      const known = ours.reduce((sum, r) => sum + ((r.payload as { paymentIntentId?: string; amountMinor?: number } | null)?.paymentIntentId === intentId ? Number((r.payload as { amountMinor?: number }).amountMinor ?? 0) : 0), 0);
+      const refunded = Number(o["amount_refunded"] ?? 0);
+      if (refunded > known) await alertOnce(trx, `refund_outside:${String(o["id"])}:${refunded}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: "A card refund was made outside Movera", detail: `${intentId} · ${refunded} refunded at Stripe, ${known} by Movera` }, now);
       return true;
     }
     case "transfer.reversed":

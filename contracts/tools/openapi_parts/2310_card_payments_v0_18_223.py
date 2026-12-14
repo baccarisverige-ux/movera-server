@@ -163,3 +163,4 @@ op("get", "/admin/payments/card", "adminCardMoney", "Card money: debts, disputes
 op("post", "/admin/payments/card-alerts/{alertKey}/close", "adminCloseCardAlert", "Close a card alert", ["admin"], "Admin · Money",
    params=[{"name": "alertKey", "in": "path", "required": True, "schema": s(minLength=1, maxLength=300)}],
    body="CloseCardAlertRequest", ok=(200, "CardAlert"), mutation=True, permission="finance.edit", desc=_F2 + _CP["adminViews"])
+_cw["description"] += " " + _F2 + _CP["moneyEvents"]

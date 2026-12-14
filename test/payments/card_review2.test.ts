@@ -371,3 +371,37 @@ describe("M8 admin card views (Rule 0); B2 the lost-dispute text", () => {
     expect(cp["disputeHoldBefore"]).toMatch(/Movera keeps the held share/);
   });
 });
+
+describe("SHOULD: payout.failed and charge.refunded events; the mark-as-paid race", () => {
+  it("payout.failed on a driver's Connect account raises an alert naming the driver", async () => {
+    const { buildApp } = await import("../../src/app.js");
+    const { readEnv } = await import("../../src/env.js");
+    const { stripeSignatureHeader } = await import("../../src/payments/stripe.js");
+    await sim.database.db.insertInto("driver_payout_accounts").values({ driver_id: driver.id, account_id: `acct_pf_${driver.id}`, status: "active", created_at: sim.clock.now, updated_at: sim.clock.now }).onConflict((oc) => oc.column("driver_id").doUpdateSet({ account_id: `acct_pf_${driver.id}` })).execute();
+    const app2 = await buildApp({ env: readEnv({ MOVERA_ENV: "staging", DATABASE_URL: sim.database.url, JWT_SECRET: "a".repeat(64), STRIPE_CONNECT_WEBHOOK_SECRET: "whsec_connect_pf" }), logger: false, db: sim.database.db, clock: () => sim.clock.now, stripe: fake.api });
+    try {
+      const raw = JSON.stringify({ id: "evt_po_failed", type: "payout.failed", livemode: false, account: `acct_pf_${driver.id}`, data: { object: { id: "po_bank_1", failure_code: "account_closed" } } });
+      const res = await app2.inject({ method: "POST", url: "/api/v1/webhooks/stripe-connect", headers: { "content-type": "application/json", "stripe-signature": stripeSignatureHeader(raw, "whsec_connect_pf", sim.clock.now) }, payload: raw });
+      expect(res.statusCode).toBe(200);
+    } finally {
+      await app2.close();
+      setCardStripe(fake.api);
+    }
+    expect(await sim.database.db.selectFrom("card_alerts").select(["driver_id"]).where("alert_key", "=", "payout_failed:po_bank_1").executeTakeFirst()).toEqual({ driver_id: driver.id });
+  });
+  it("charge.refunded with more refunded at Stripe than Movera sent raises an alert on the trip", async () => {
+    const { tripId, pi } = await endedCardTrip(200, 300);
+    await sweep();
+    expect((await hook({ id: `evt_cr_${tripId}`, type: "charge.refunded", data: { object: { id: `ch_${tripId}`, payment_intent: pi, amount_refunded: 200 } } })).statusCode).toBe(200);
+    expect((await sim.database.db.selectFrom("card_alerts").select("trip_id").where("alert_key", "=", `refund_outside:ch_${tripId}:200`).executeTakeFirst())?.trip_id).toBe(tripId);
+  });
+  it("mark-as-paid race: a payout whose Connect transfer is claimed (in flight) is never marked paid by hand", async () => {
+    const db = sim.database.db;
+    const payoutId = `po_race_${Date.now()}`;
+    await db.insertInto("payouts").values({ payout_id: payoutId, driver_id: driver.id, zone_id: "Z001", currency: "SEK", amount_minor: 1500, lines: JSON.stringify([]), trip_count: 1, source: "manual", status: "pending", period_start: new Date("2026-10-12T00:00:00Z"), period_end: new Date("2026-10-13T00:00:00Z"), created_at: sim.clock.now } as never).execute();
+    await db.updateTable("driver_payout_accounts").set({ status: "pending" }).where("driver_id", "=", driver.id).execute();
+    await db.insertInto("card_ops").values({ op_key: `card_payout:${payoutId}`, kind: "transfer", ref_id: payoutId, status: "pending", stripe_id: null, result: null, payload: JSON.stringify({ amount: 1500 }), created_at: sim.clock.now, done_at: null }).execute();
+    const res = await owner.post(`/admin/payouts/${payoutId}/paid`, {});
+    expect([res.status, res.body["reason"]], JSON.stringify(res.body)).toEqual([409, "paid_by_card_transfer"]);
+  });
+});

@@ -3,7 +3,7 @@ import { API_PREFIX } from "../http/prefix.js";
 import type { Db, Trx } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
 import { accountUpdated } from "./connect.js";
-import { handleCardEvent } from "./cardEvents.js";
+import { connectPayoutFailed, handleCardEvent } from "./cardEvents.js";
 import { verifyStripeSignature, type StripeApi, type StripeEvent, type StripePaymentsTable, type StripePurpose } from "./stripe.js";
 
 /**
@@ -124,6 +124,8 @@ export async function stripeWebhookRoutes(app: FastifyInstance, deps: { db: Db; 
       await deps.db.transaction().execute(async (trx) => {
         const first = await trx.insertInto("stripe_events").values({ event_id: event.id, type: event.type, received_at: now() }).onConflict((oc) => oc.column("event_id").doNothing()).returning("event_id").executeTakeFirst();
         if (first && event.type === "account.updated") await accountUpdated(trx, event.data?.object ?? {}, now());
+        // Fable 2 (SHOULD): a payout from a driver's Connect account to his bank failed: an alert for the admin.
+        if (first && event.type === "payout.failed") await connectPayoutFailed(trx, event, now());
       });
       return { received: true };
     });

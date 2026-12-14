@@ -366,7 +366,7 @@ export function stripeSignatureHeader(rawBody: string, secret: string, at: Date)
   return `t=${t},v1=${createHmac("sha256", secret).update(`${t}.${rawBody}`).digest("hex")}`;
 }
 
-export type StripeEvent = { id: string; type: string; livemode?: unknown; data: { object: Record<string, unknown> } };
+export type StripeEvent = { id: string; type: string; livemode?: unknown; account?: string; data: { object: Record<string, unknown> } };
 
 /**
  * Money review (4): when what a payment pays for stops being owed another way (Mark as paid, waive, paid with a ride),
