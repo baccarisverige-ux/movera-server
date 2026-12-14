@@ -13,7 +13,7 @@ export type Call = { op: string; [k: string]: unknown };
 
 export function cardFake() {
   const calls: Call[] = [];
-  const holds: Array<{ id: string; status: string; amountMinor: number; currency: string; paymentMethodId: string | null; metadata: Record<string, string> }> = [];
+  const holds: Array<{ id: string; status: string; amountMinor: number; currency: string; paymentMethodId: string | null; metadata: Record<string, string>; clientSecret: string }> = [];
   const made: Array<{ key: string; id: string; status: string }> = [];
   const refunds: Array<{ paymentIntentId: string; amountMinor?: number | undefined; idempotencyKey: string }> = [];
   /** Money that really left the rider's card: captures and charges that went through (by Stripe key, once). */
@@ -43,7 +43,7 @@ export function cardFake() {
       if (state.probe) await state.probe("hold");
       if (state.declineHold) throw new CardDeclined("insufficient_funds");
       const pi: CardIntent = { id: `pi_${++state.n}`, status: state.holdStatus, amountMinor: i.amountMinor, clientSecret: `pi_${state.n}_secret` } as CardIntent;
-      holds.push({ id: pi.id, status: state.holdStatus, amountMinor: i.amountMinor, currency: i.currency, paymentMethodId: i.paymentMethodId, metadata: i.metadata });
+      holds.push({ id: pi.id, status: state.holdStatus, amountMinor: i.amountMinor, currency: i.currency, paymentMethodId: i.paymentMethodId, metadata: i.metadata, clientSecret: `${pi.id}_secret` });
       made.push({ key: i.idempotencyKey, id: pi.id, status: state.holdStatus });
       return pi;
     },

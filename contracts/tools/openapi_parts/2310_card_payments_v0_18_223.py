@@ -105,3 +105,15 @@ _PT["responses"]["400"]["description"] = (_PT["responses"]["400"].get("descripti
 for _f in ("paymentMethod", "paymentMethodId"):
     _prop = S["UpdateTripRequest"]["properties"][_f]
     _prop["description"] = (_prop.get("description", "") + " " + _V223 + "switch how the ride is paid (cardPayments.switchMethod); send without routeQuoteId or pickup.").strip()
+
+# Fable 2 payment review (2026-12-14, same version, still in PR): business profile, error texts, refunds, switch limit.
+_F2 = "v0.18.223 Fable 2 (contract.json#cardPayments): "
+assert "rideProfile" not in S["CreateTripRequest"]["properties"]
+S["CreateTripRequest"]["properties"]["rideProfile"] = s(_F2 + _CP["businessProfile"], enum=["personal", "business"], default="personal")
+_TP["description"] += " " + _F2 + _CP["businessProfile"]
+_TP["responses"]["400"]["description"] = (_TP["responses"]["400"].get("description", "") + " " + _F2 + "business_profile_card_only (a business ride with cash or the wallet).").strip()
+_PT["responses"]["409"]["description"] += " " + _F2 + _CP["switchLimit"]
+_PT["description"] += " " + _F2 + _CP["noCarOffer"]
+S["CardSetupIntent"]["properties"]["consentText"]["description"] += " " + _F2 + _CP["consentTextLanguage"]
+S["Error"]["description"] = (S["Error"].get("description", "") + " " + _F2 + _CP["errorTextsRule"]).strip()
+PATHS["/driver/payout-account/onboarding-link"]["post"]["description"] += " " + _F2 + _CP["driverPayoutCountries"]

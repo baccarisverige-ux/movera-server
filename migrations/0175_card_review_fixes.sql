@@ -17,7 +17,22 @@ ALTER TABLE card_ops ADD COLUMN IF NOT EXISTS lease_until timestamptz;
 -- M8: who closed a card alert in the admin panel (solved_at already exists).
 ALTER TABLE card_alerts ADD COLUMN IF NOT EXISTS solved_by text;
 
+-- M5: SavedCard has expMonth / expYear (contract); read from Stripe when the card is saved (nullable: older rows are
+-- filled from Stripe the first time they are listed).
+ALTER TABLE rider_cards ADD COLUMN IF NOT EXISTS exp_month smallint;
+ALTER TABLE rider_cards ADD COLUMN IF NOT EXISTS exp_year smallint;
+
+-- M4: the ride's profile (personal | business). A business ride is paid by card / Apple Pay / Google Pay only, never
+-- cash. Null = personal (every ride before this migration).
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS ride_profile text;
+ALTER TABLE trips ADD CONSTRAINT trips_ride_profile_check CHECK (ride_profile IS NULL OR ride_profile IN ('personal', 'business')) NOT VALID;
+ALTER TABLE trips VALIDATE CONSTRAINT trips_ride_profile_check;
+
 -- undo:
+-- ALTER TABLE trips DROP CONSTRAINT IF EXISTS trips_ride_profile_check;
+-- ALTER TABLE trips DROP COLUMN IF EXISTS ride_profile;
+-- ALTER TABLE rider_cards DROP COLUMN IF EXISTS exp_year;
+-- ALTER TABLE rider_cards DROP COLUMN IF EXISTS exp_month;
 -- ALTER TABLE card_alerts DROP COLUMN IF EXISTS solved_by;
 -- ALTER TABLE card_ops DROP COLUMN IF EXISTS lease_until;
 -- ALTER TABLE rider_card_debts DROP CONSTRAINT IF EXISTS rider_card_debts_status_check;

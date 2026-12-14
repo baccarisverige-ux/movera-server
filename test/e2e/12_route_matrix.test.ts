@@ -23,15 +23,6 @@ const EXTRA: Record<string, Op> = {
   // docs/contract-notes/map-cars-roads.md §5 (the contracts repo has its own queue).
   "GET /admin/maps/cars-on-roads": { actors: ["admin"], permission: "settings.read" },
   "PUT /admin/maps/cars-on-roads": { actors: ["admin"], permission: "settings.publish" },
-  // v0.18.223 CARD-APPLEPAY (contract.json#cardPayments.riderApp: saved cards, debt notice); not in openapi.yaml yet.
-  "POST /rider/cards/setup-intent": { actors: ["rider"] },
-  "POST /rider/cards": { actors: ["rider"] },
-  "GET /rider/cards": { actors: ["rider"] },
-  "DELETE /rider/cards/:paymentMethodId": { actors: ["rider"] },
-  "GET /rider/card-debts": { actors: ["rider"] },
-  "GET /rider/cards/intents/:paymentIntentId": { actors: ["rider"] },
-  // Stripe Connect events (signed with STRIPE_CONNECT_WEBHOOK_SECRET; no sign-in, like /webhooks/stripe).
-  "POST /webhooks/stripe-connect": { actors: [], public: true },
 };
 const contractOps = () => contractOpsOf(EXTRA);
 

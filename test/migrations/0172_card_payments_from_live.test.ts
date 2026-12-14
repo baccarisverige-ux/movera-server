@@ -33,13 +33,13 @@ describe("0171 then 0172 on a database at 0170 (the live server)", () => {
 
     expect(await migrate(database.pool)).toEqual(["0171_pickup_lock.sql", "0172_card_payments.sql", "0175_card_review_fixes.sql"]);
     const after = (await q(`SELECT * FROM trips ORDER BY trip_id`)).rows;
-    expect(after).toEqual(before.map((r) => ({ ...r, payment_intent_id: null, hold_amount_minor: null, hold_expires_at: null, card_state: null, card_captured_minor: null, card_available_on: null })));
+    expect(after).toEqual(before.map((r) => ({ ...r, payment_intent_id: null, hold_amount_minor: null, hold_expires_at: null, card_state: null, card_captured_minor: null, card_available_on: null, ride_profile: null })));
     for (const table of ["rider_stripe_customers", "rider_cards", "rider_card_debts", "driver_payout_accounts", "card_transfers", "card_disputes", "card_alerts", "card_ops", "card_transfer_items", "card_job_failures", "trip_card_holds", "card_dispute_adjustments"]) {
       expect((await q(`SELECT count(*)::int AS n FROM ${table}`)).rows).toEqual([{ n: 0 }]);
     }
     // No card number / CVC column anywhere: ids, brand and last 4 only.
     const cardCols = (await q(`SELECT column_name FROM information_schema.columns WHERE table_name = 'rider_cards' ORDER BY ordinal_position`)).rows.map((r) => r["column_name"]);
-    expect(cardCols).toEqual(["payment_method_id", "rider_id", "brand", "last4", "created_at", "removed_at", "consent_text", "consent_at"]);
+    expect(cardCols).toEqual(["payment_method_id", "rider_id", "brand", "last4", "created_at", "removed_at", "consent_text", "consent_at", "exp_month", "exp_year"]);
     // The card state CHECK holds (and leaves the old payment_status values alone).
     await expect(q(`UPDATE trips SET card_state = 'nonsense' WHERE trip_id = 'trp_live_card'`)).rejects.toThrow();
 

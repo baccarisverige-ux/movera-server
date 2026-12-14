@@ -203,7 +203,7 @@ describe("M10 no Stripe call while the trip row is locked; M3 no pay-in-car offe
   async function savedCard(): Promise<string> {
     const pm = `pm_card__${rider.id}`;
     const there = await sim.database.db.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", pm).where("removed_at", "is", null).executeTakeFirst();
-    if (!there) expect((await rider.post("/rider/cards", { paymentMethodId: pm, consent: true })).status).toBe(200);
+    if (!there) expect((await rider.post("/rider/cards", { paymentMethodId: pm, consent: true })).status).toBe(201);
     return pm;
   }
   const sw = async (tripId: string, body: object) => {
@@ -277,5 +277,64 @@ describe("M10 no Stripe call while the trip row is locked; M3 no pay-in-car offe
     const fourth = await sw(tripId, { paymentMethod: "google_pay", paymentMethodId: `pm_gp2_${tripId}` });
     expect([fourth.status, fourth.body["reason"]]).toEqual([409, "payment_switch_limit"]);
     expect(fake.ops("hold")).toEqual([]);
+  });
+});
+
+describe("M4 business profile, M5 contract shapes, M7 texts, SHOULD Tunisia onboarding", () => {
+  const onAll = () => sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card", "apple_pay", "google_pay"], cardPayments: { on: true, holdPercent: 20 } }));
+  it("M4: a business ride with cash is refused (business_profile_card_only); by card it books, and never switches to cash", async () => {
+    await onAll();
+    const quotes = await rider.quote({ categoryIds: ["economy"] });
+    const base = { quoteId: quotes.body["quotes"][0].quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", rideProfile: "business" };
+    const cash = await rider.post("/trips", { ...base, paymentMethod: "cash" });
+    expect([cash.status, cash.body["reason"]], JSON.stringify(cash.body)).toEqual([400, "business_profile_card_only"]);
+    const pm = `pm_card__${rider.id}`;
+    if (!(await sim.database.db.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", pm).where("removed_at", "is", null).executeTakeFirst())) await rider.post("/rider/cards", { paymentMethodId: pm, consent: true });
+    const card = await rider.post("/trips", { ...base, paymentMethod: "card", paymentMethodId: pm });
+    expect(card.status, JSON.stringify(card.body)).toBe(201);
+    expect((await tripRow(card.body["tripId"] as string)).ride_profile).toBe("business");
+  });
+  it("M5: the card answers match the contract (SavedCard 201, 204 on remove, CardPaymentIntentSecret.status, CardDebt)", async () => {
+    const { schemaProblem } = await import("../../src/contract/schemas.js");
+    await onAll();
+    const pm = `pm_m5__${rider.id}`;
+    const saved = await rider.post("/rider/cards", { paymentMethodId: pm, consent: true });
+    expect(saved.status).toBe(201);
+    expect(schemaProblem("SavedCard", saved.body)).toBeNull();
+    const list = await rider.get("/rider/cards");
+    expect(schemaProblem("SavedCardList", list.body)).toBeNull();
+    const del = await rider.send("DELETE", `/rider/cards/${pm}`);
+    expect(del.status).toBe(204);
+    const { tripId } = await endedCardTrip(200, 150);
+    fake.state.declineCharge = true;
+    await sweep();
+    const debts = await rider.get("/rider/card-debts");
+    expect(debts.body["debts"]).toEqual(expect.arrayContaining([expect.objectContaining({ tripId })]));
+    expect(schemaProblem("CardDebtList", debts.body)).toBeNull();
+    fake.state.holdStatus = "requires_action";
+    const pi = (await fake.card.hold({ amountMinor: 100, currency: "SEK", customerId: "c", paymentMethodId: "pm", metadata: { purpose: "ride_fare", riderId: rider.id }, idempotencyKey: `m5:${tripId}` })).id;
+    const secret = await rider.get(`/rider/cards/intents/${pi}`);
+    expect(secret.body["status"]).toBe("requires_action");
+    expect(schemaProblem("CardPaymentIntentSecret", secret.body)).toBeNull();
+  });
+  it("M7: the consent text is served in the rider's language (sv), and every payment error reason has en / sv / fr", async () => {
+    const { contract } = await import("../../src/contract/contract.js");
+    const cp = (contract as unknown as { cardPayments: { consentTexts: Record<string, string>; errors: Record<string, string>; errorTexts: Record<string, Record<string, string>> } }).cardPayments;
+    const setup = await rider.post("/rider/cards/setup-intent", {});
+    expect(setup.status, JSON.stringify(setup.body)).toBe(200);
+    expect(setup.body["consentText"]).toBe(cp.consentTexts["sv"]);
+    for (const reason of [...Object.keys(cp.errors), "payment_method_locked", "payment_declined", "payment_action_required"]) {
+      for (const lang of ["en", "sv", "fr"]) expect(cp.errorTexts[reason]?.[lang], `${reason} ${lang}`).toEqual(expect.any(String));
+    }
+  });
+  it("SHOULD: a Tunisia driver cannot start Stripe onboarding (409 payout_country_not_supported), nothing made at Stripe", async () => {
+    await sim.database.db.updateTable("drivers").set({ country: "TN" } as never).where("driver_id", "=", driver.id).execute();
+    try {
+      const res = await driver.post("/driver/payout-account/onboarding-link", {});
+      expect([res.status, res.body["reason"]], JSON.stringify(res.body)).toEqual([409, "payout_country_not_supported"]);
+      expect(fake.ops("account")).toEqual([]);
+    } finally {
+      await sim.database.db.updateTable("drivers").set({ country: "SE" } as never).where("driver_id", "=", driver.id).execute();
+    }
   });
 });

@@ -112,7 +112,7 @@ export interface StripeCardApi {
   createCustomerSession(input: { customerId: string }): Promise<{ clientSecret: string }>;
   /** The platform's available balance in a currency (minor units), for the check before the weekly transfers. */
   availableBalance(currency: string): Promise<number>;
-  paymentMethod(id: string): Promise<{ id: string; customerId: string | null; brand: string; last4: string }>;
+  paymentMethod(id: string): Promise<{ id: string; customerId: string | null; brand: string; last4: string; expMonth?: number; expYear?: number }>;
   detachPaymentMethod(id: string): Promise<void>;
   /** A manual-capture hold, confirmed now (the rider is in the app). */
   hold(input: { amountMinor: number; currency: string; customerId: string; paymentMethodId: string; metadata: Record<string, string>; idempotencyKey: string }): Promise<CardIntent>;
@@ -214,7 +214,7 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     async paymentMethod(id) {
       const pm = await get(`payment_methods/${encodeURIComponent(id)}`);
       const c = (pm["card"] ?? {}) as Record<string, unknown>;
-      return { id: String(pm["id"]), customerId: pm["customer"] ? String(pm["customer"]) : null, brand: String(c["brand"] ?? "card"), last4: String(c["last4"] ?? "0000") };
+      return { id: String(pm["id"]), customerId: pm["customer"] ? String(pm["customer"]) : null, brand: String(c["brand"] ?? "card"), last4: String(c["last4"] ?? "0000"), ...(typeof c["exp_month"] === "number" ? { expMonth: c["exp_month"] } : {}), ...(typeof c["exp_year"] === "number" ? { expYear: c["exp_year"] } : {}) };
     },
     async detachPaymentMethod(id) {
       await post(`payment_methods/${encodeURIComponent(id)}/detach`, {});

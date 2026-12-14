@@ -51,6 +51,8 @@ export interface TripsTable {
   card_state: ColumnType<"held" | "captured" | "released" | "debt" | null, "held" | "captured" | "released" | "debt" | null | undefined, "held" | "captured" | "released" | "debt" | null>;
   card_captured_minor: ColumnType<string | null, number | string | null | undefined, number | string | null>;
   card_available_on: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** Fable 2 M4 (migration 0175): personal | business; null = personal. A business ride is never paid in cash. */
+  ride_profile: ColumnType<"personal" | "business" | null, "personal" | "business" | null | undefined, "personal" | "business" | null>;
   rating_status: Generated<string>;
   waiting: Json | null;
   cancellation: Json | null;

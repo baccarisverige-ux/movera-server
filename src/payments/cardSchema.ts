@@ -6,7 +6,7 @@ type At = ColumnType<Date, Date, Date>;
 type MaybeAt = ColumnType<Date | null, Date | null | undefined, Date | null>;
 
 export interface RiderStripeCustomersTable { rider_id: string; customer_id: string; created_at: At }
-export interface RiderCardsTable { payment_method_id: string; rider_id: string; brand: string; last4: string; created_at: At; removed_at: MaybeAt; consent_text: ColumnType<string | null, string | null | undefined, string | null>; consent_at: MaybeAt }
+export interface RiderCardsTable { payment_method_id: string; rider_id: string; brand: string; last4: string; created_at: At; removed_at: MaybeAt; consent_text: ColumnType<string | null, string | null | undefined, string | null>; consent_at: MaybeAt; exp_month: ColumnType<number | null, number | null | undefined, number | null>; exp_year: ColumnType<number | null, number | null | undefined, number | null> }
 export interface RiderCardDebtsTable {
   debt_id: string;
   rider_id: string;

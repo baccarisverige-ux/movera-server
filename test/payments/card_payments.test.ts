@@ -117,7 +117,8 @@ async function savedCard(): Promise<string> {
   const there = await sim.database.db.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", pm).where("removed_at", "is", null).executeTakeFirst();
   if (there) return pm;
   const res = await rider.post("/rider/cards", { paymentMethodId: pm, consent: true });
-  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  // Fable 2 M5: 201 SavedCard (contract).
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
   return pm;
 }
 async function bookCard(method = "card", pmId?: string): Promise<{ status: number; body: Json; quote: Json }> {
@@ -354,18 +355,18 @@ describe("6 saved cards: Stripe customer + SetupIntent; only ids, brand, last 4"
   it("setup-intent, save, list, remove (kept with removed_at)", async () => {
     const setup = await rider.post("/rider/cards/setup-intent", {});
     expect(setup.status, JSON.stringify(setup.body)).toBe(200);
-    expect(setup.body).toMatchObject({ clientSecret: expect.stringMatching(/^seti_/), customerId: `cus_${rider.id}`, customerSessionClientSecret: "cuss_test_fake", publishableKey: "pk_test_fake", consentText: expect.stringContaining("charge it") });
+    expect(setup.body).toMatchObject({ clientSecret: expect.stringMatching(/^seti_/), customerId: `cus_${rider.id}`, customerSessionClientSecret: "cuss_test_fake", publishableKey: "pk_test_fake", consentText: expect.stringMatching(/charge it|debitera/) });
     expect(ops("setup")).toEqual([expect.objectContaining({ metadata: { riderId: rider.id, ip: expect.any(String) } })]);
     expect((await rider.post("/rider/cards", { paymentMethodId: "pm_noconsent" })).status).toBe(400);
     const pm = await savedCard();
     expect((await rider.post("/rider/cards", { paymentMethodId: "pm_other_x", consent: true })).body["reason"]).toBe("card_not_found");
     const list = (await rider.get("/rider/cards")).body["cards"] as Json[];
-    expect(list.find((c) => c["paymentMethodId"] === pm)).toEqual({ paymentMethodId: pm, brand: "visa", last4: "4242", createdAt: expect.any(String) });
+    expect(list.find((c) => c["paymentMethodId"] === pm)).toEqual({ paymentMethodId: pm, brand: "visa", last4: "4242", expMonth: expect.any(Number), expYear: expect.any(Number), createdAt: expect.any(String) });
     const cols = await sim.database.pool.query(`SELECT column_name FROM information_schema.columns WHERE table_name = 'rider_cards' ORDER BY ordinal_position`);
-    expect(cols.rows.map((r) => r.column_name)).toEqual(["payment_method_id", "rider_id", "brand", "last4", "created_at", "removed_at", "consent_text", "consent_at"]);
-    expect(await sim.database.db.selectFrom("rider_cards").select(["consent_text", "consent_at"]).where("payment_method_id", "=", pm).executeTakeFirstOrThrow()).toMatchObject({ consent_text: expect.stringContaining("charge it"), consent_at: expect.any(Date) });
+    expect(cols.rows.map((r) => r.column_name)).toEqual(["payment_method_id", "rider_id", "brand", "last4", "created_at", "removed_at", "consent_text", "consent_at", "exp_month", "exp_year"]);
+    expect(await sim.database.db.selectFrom("rider_cards").select(["consent_text", "consent_at"]).where("payment_method_id", "=", pm).executeTakeFirstOrThrow()).toMatchObject({ consent_text: expect.stringMatching(/charge it|debitera/), consent_at: expect.any(Date) });
     const del = await rider.send("DELETE", `/rider/cards/${pm}`);
-    expect(del.status).toBe(200);
+    expect(del.status).toBe(204);
     expect(ops("detach")).toEqual([{ op: "detach", id: pm }]);
     expect(((await rider.get("/rider/cards")).body["cards"] as Json[]).some((c) => c["paymentMethodId"] === pm)).toBe(false);
     expect(await sim.database.db.selectFrom("rider_cards").select("removed_at").where("payment_method_id", "=", pm).executeTakeFirst()).toBeTruthy();
@@ -459,7 +460,7 @@ describe("Fable fixes 2026-12-14", () => {
     const piId = (first.body["details"] as string[]).find((d) => d.startsWith("paymentIntentId:"))!.split(":")[1]!;
     // Fable security 6: never the secret in the error; the app reads it from its own intent.
     expect(JSON.stringify(first.body)).not.toContain("secret");
-    expect((await rider.get(`/rider/cards/intents/${piId}`)).body).toEqual({ paymentIntentId: piId, clientSecret: `${piId}_secret` });
+    expect((await rider.get(`/rider/cards/intents/${piId}`)).body).toEqual({ paymentIntentId: piId, clientSecret: `${piId}_secret`, status: "requires_action" });
     const otherRider = await sim.rider(2);
     expect((await otherRider.get(`/rider/cards/intents/${piId}`)).status).toBe(404);
     expect(ops("cancel")).toEqual([]);

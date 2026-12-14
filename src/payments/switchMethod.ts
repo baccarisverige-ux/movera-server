@@ -59,7 +59,7 @@ export async function switchPaymentMethod(trx: Trx, riderId: string, tripId: str
   if (wanted === trip.payment_method && (body.paymentMethodId ?? null) === (trip.payment_method_id ?? null)) return trip;
   if (trip.ended_at !== null) throw new ApiError("invalid_transition", "This ride has ended.", { reason: "trip_ended" });
   if (wanted === "cash") {
-    if (isCardMethod(trip.payment_method)) throw badRequest("A ride paid by card, Apple Pay or Google Pay is always paid that way.", "payment_method_locked");
+    if (isCardMethod(trip.payment_method) || trip.ride_profile === "business") throw badRequest("A ride paid by card, Apple Pay or Google Pay is always paid that way.", "payment_method_locked");
     await checkPaymentMethod(trx, trip.zone_id, "cash", supported);
     return touchTrip(trx, trip, { payment_method: "cash", payment_method_id: null }, now);
   }

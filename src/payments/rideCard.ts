@@ -531,8 +531,10 @@ export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settle
 
 /** GET for the rider app's debt notice: the open card debts (contract.json#cardPayments.debt). */
 export async function riderCardDebts(ex: Executor, riderId: string) {
-  const rows = await ex.selectFrom("rider_card_debts").select(["debt_id", "trip_id", "currency", "amount_minor", "retries", "status"]).where("rider_id", "=", riderId).where("status", "<>", "paid").orderBy("created_at").execute();
-  return rows.map((r) => ({ debtId: r.debt_id, tripId: r.trip_id, amount: { amountMinor: Number(r.amount_minor), currency: r.currency }, retries: r.retries, status: r.status }));
+  // Fable 2 M5: CardDebt as the contract has it ({ amount, tripId, status, createdAt, nextRetryAt }); paid and waived
+  // debts are not listed.
+  const rows = await ex.selectFrom("rider_card_debts").select(["trip_id", "currency", "amount_minor", "status", "created_at", "next_retry_at"]).where("rider_id", "=", riderId).where("status", "in", ["open", "next_payment"]).orderBy("created_at").execute();
+  return rows.map((r) => ({ amount: { amountMinor: Number(r.amount_minor), currency: r.currency }, tripId: r.trip_id, status: r.status as "open" | "next_payment", createdAt: r.created_at.toISOString(), nextRetryAt: r.status === "open" && r.next_retry_at ? r.next_retry_at.toISOString() : null }));
 }
 
 /**
