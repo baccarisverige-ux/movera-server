@@ -9,6 +9,8 @@ export type StripeKeyStatus = { mode: StripeMode } | { mode: "off"; reason: Stri
 export type StripeEnv = { MOVERA_ENV?: "development" | "staging" | "production" | undefined; STRIPE_SECRET_KEY?: string | undefined; STRIPE_PUBLISHABLE_KEY?: string | undefined; STRIPE_WEBHOOK_SECRET?: string | undefined };
 
 const keyMode = (key: string, kind: "sk" | "pk"): StripeMode | null => (key.startsWith(`${kind}_test_`) ? "test" : key.startsWith(`${kind}_live_`) ? "live" : null);
+/** Fable 2 M9: the secret may be a restricted key (rk_test_ / rk_live_), Stripe's advice for a server. */
+const secretMode = (key: string): StripeMode | null => keyMode(key, "sk") ?? (key.startsWith("rk_test_") ? "test" : key.startsWith("rk_live_") ? "live" : null);
 
 /** contract.json#stripeFees.keys: the server's Stripe mode from its env (MOVERA_ENV missing = production, as env.ts). */
 export function stripeKeyStatus(env: StripeEnv): StripeKeyStatus {
@@ -16,12 +18,13 @@ export function stripeKeyStatus(env: StripeEnv): StripeKeyStatus {
   const off = (reason: StripeOffReason): StripeKeyStatus => ({ mode: "off", reason });
   if (!secret && !publishable && !hook) return off("no_keys");
   if (!secret || !publishable || !hook) return off("keys_incomplete");
-  const mode = keyMode(secret, "sk");
+  const mode = secretMode(secret);
   if (mode === null || keyMode(publishable, "pk") !== mode) return off("mixed_keys");
   if (!hook.startsWith("whsec_") || hook.length <= "whsec_".length) return off("bad_webhook_secret");
-  const production = (env.MOVERA_ENV ?? "production") === "production";
-  if (production && mode === "test") return off("test_keys_in_production");
-  if (!production && mode === "live") return off("live_keys_outside_production");
+  // Test keys are refused in production (MOVERA_ENV missing counts as production for that, as env.ts); live keys only
+  // with an EXPLICIT MOVERA_ENV=production (Fable 2 M9: a missing MOVERA_ENV never allows live keys).
+  if ((env.MOVERA_ENV ?? "production") === "production" && mode === "test") return off("test_keys_in_production");
+  if (env.MOVERA_ENV !== "production" && mode === "live") return off("live_keys_outside_production");
   return { mode };
 }
 

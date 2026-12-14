@@ -275,7 +275,7 @@ describe("4 capture at the end; 9 cashToCollect 0", () => {
     calls.length = 0;
     await sweep();
     expect(ops("capture")).toEqual([expect.objectContaining({ amountMinor: fare - 500 })]);
-    expect(ops("charge")).toEqual([expect.objectContaining({ amountMinor: 500, idempotencyKey: `ride_extra:${tripId}` })]);
+    expect(ops("charge")).toEqual([expect.objectContaining({ amountMinor: 500, idempotencyKey: `ride_extra:${tripId}:500` })]);
     expect((await tripRow(tripId)).card_state).toBe("debt");
     const debt = await sim.database.db.selectFrom("rider_card_debts").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
     expect(debt).toMatchObject({ amount_minor: "500", status: "open", retries: 0 });
@@ -424,7 +424,10 @@ describe("8 webhooks and refunds; 10 keys", () => {
     const version = (await owner.trip(tripId))["version"];
     const res = await owner.post(`/admin/trips/${tripId}/refund`, { amount: sek(5000), reason: "test refund", expectedVersion: version });
     expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
-    expect(refunds).toEqual([expect.objectContaining({ paymentIntentId: "pi_refund_me", amountMinor: 5000, idempotencyKey: `card_refund:${tripId}:5000:0` })]);
+    // Fable 2 M1 / M10: queued in the refund's transaction, sent by the card job (no transaction open).
+    expect(refunds).toEqual([]);
+    await sweep();
+    expect(refunds).toEqual([expect.objectContaining({ paymentIntentId: "pi_refund_me", amountMinor: 5000, idempotencyKey: `card_refund:${tripId}:pi_refund_me:1` })]);
   });
   it("a live secret key outside production refuses to start; production takes it", () => {
     expect(() => refuseLiveKeysOutsideProduction({ MOVERA_ENV: "staging", STRIPE_SECRET_KEY: "sk_live_FAKE" })).toThrow(/refused to start/);
@@ -585,7 +588,9 @@ describe("Fable money fixes 2", () => {
       expect(first.status).toBeGreaterThanOrEqual(500);
       const second = await owner.post(`/admin/trips/${tripId}/refund`, { amount: sek(5000), reason: "test refund", expectedVersion: version });
       expect(second.status, JSON.stringify(second.body)).toBeLessThan(300);
-      expect(refunds).toEqual([expect.objectContaining({ paymentIntentId: "pi_refund_twice", amountMinor: 5000, idempotencyKey: `card_refund:${tripId}:5000:0` })]);
+      await sweep();
+      await sweep();
+      expect(refunds).toEqual([expect.objectContaining({ paymentIntentId: "pi_refund_twice", amountMinor: 5000, idempotencyKey: `card_refund:${tripId}:pi_refund_twice:1` })]);
       expect((await sim.database.db.selectFrom("refunds").select("refund_id").where("trip_id", "=", tripId).execute()).length).toBe(1);
     } finally {
       await sim.database.pool.query(`DROP TRIGGER card_test_commit_fail ON refunds; DROP FUNCTION card_test_commit_fail(); DROP SEQUENCE card_test_once;`);
@@ -680,7 +685,7 @@ describe("Fable security research fixes", () => {
     calls.length = 0;
     await sweep();
     expect(ops("capture")).toEqual([]);
-    expect(ops("charge")).toEqual([expect.objectContaining({ amountMinor: 3000, idempotencyKey: `ride_extra:${tripId}` })]);
+    expect(ops("charge")).toEqual([expect.objectContaining({ amountMinor: 3000, idempotencyKey: `ride_extra:${tripId}:3000` })]);
   });
   it("(3, 10) a dispute: evidence pack + alert; lost: the driver's share is taken back once (a payout line); won: nothing", async () => {
     const db = sim.database.db;

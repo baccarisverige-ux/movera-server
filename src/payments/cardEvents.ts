@@ -26,9 +26,20 @@ export async function alertOnce(trx: Executor, key: string, row: { zoneId?: stri
     .execute();
 }
 
+/**
+ * The ride a PaymentIntent belongs to. Fable 2 M6: not only the trip's main hold but also an extra hold of a route
+ * change or an old switched-away hold (trip_card_holds), and an off-session charge of the ride's rest or of its card
+ * debt (card_ops: the charge's id with ref = the trip, or the debt whose trip it is).
+ */
 async function tripOfIntent(trx: Trx, intentId: string | null) {
   if (!intentId) return undefined;
-  return trx.selectFrom("trips").selectAll().where("payment_intent_id", "=", intentId).executeTakeFirst();
+  const main = await trx.selectFrom("trips").selectAll().where("payment_intent_id", "=", intentId).executeTakeFirst();
+  if (main) return main;
+  const extra = await trx.selectFrom("trip_card_holds").select("trip_id").where("payment_intent_id", "=", intentId).executeTakeFirst();
+  const op = extra ? undefined : await trx.selectFrom("card_ops").select(["ref_id"]).where("stripe_id", "=", intentId).where("kind", "in", ["charge", "capture"]).executeTakeFirst();
+  const debtTrip = op?.ref_id.startsWith("cdb") ? await trx.selectFrom("rider_card_debts").select("trip_id").where("debt_id", "=", op.ref_id).executeTakeFirst() : undefined;
+  const tripId = extra?.trip_id ?? debtTrip?.trip_id ?? op?.ref_id;
+  return tripId ? trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirst() : undefined;
 }
 
 export async function handleCardEvent(trx: Trx, event: { type: string; data: { object: Obj } }, now: Date): Promise<boolean> {
@@ -42,6 +53,10 @@ export async function handleCardEvent(trx: Trx, event: { type: string; data: { o
       if (!trip && !intentId) return false;
       const disputeId = String(o["id"]);
       const status = String(o["status"] ?? "needs_response");
+      // Fable 2 N1: a dispute is closed once. A second charge.dispute.closed (Stripe may send it again under a new event
+      // id) changes nothing: the share kept the first time stays kept, nothing is taken twice or given back.
+      const known = await trx.selectFrom("card_disputes").select(["closed_at"]).where("dispute_id", "=", disputeId).forUpdate().executeTakeFirst();
+      if (known?.closed_at) return true;
       const evidence = trip
         ? {
             tripId: trip.trip_id,
@@ -77,13 +92,17 @@ export async function handleCardEvent(trx: Trx, event: { type: string; data: { o
         // of his transfer Movera keeps up to that (forfeited_minor); the rest is released to him by the card job. What
         // the held share does not cover is one "Other" line on his next payout (an adjustment), named with the reason
         // and the trip in card_dispute_adjustments. Never the same money twice.
-        const heldItems = await trx.selectFrom("card_transfer_items").select(["payout_id", "amount_minor"]).where("trip_id", "=", trip.trip_id).where("held", "=", true).where("outcome", "is", null).orderBy("payout_id").forUpdate().execute();
+        // Fable 2 N2: the kept part is ADDED to what an earlier lost dispute of this ride kept (never overwritten), and
+        // never more than the share still held (CHECK card_transfer_items_forfeit_range, migration 0175).
+        const heldItems = await trx.selectFrom("card_transfer_items").select(["payout_id", "amount_minor", "forfeited_minor"]).where("trip_id", "=", trip.trip_id).where("held", "=", true).where("outcome", "is", null).orderBy("payout_id").forUpdate().execute();
         let left = share;
         for (const item of heldItems) {
-          const keep = Math.min(left, Number(item.amount_minor));
+          const room = Number(item.amount_minor) - Number(item.forfeited_minor);
+          const keep = Math.min(left, room);
+          if (keep <= 0) continue;
           left -= keep;
-          const all = keep === Number(item.amount_minor);
-          await trx.updateTable("card_transfer_items").set(all ? { forfeited_minor: keep, outcome: "forfeited", released_at: now } : { forfeited_minor: keep }).where("payout_id", "=", item.payout_id).where("trip_id", "=", trip.trip_id).execute();
+          const all = keep === room;
+          await trx.updateTable("card_transfer_items").set(all ? { forfeited_minor: sql`forfeited_minor + ${keep}`, outcome: "forfeited", released_at: now } : { forfeited_minor: sql`forfeited_minor + ${keep}` }).where("payout_id", "=", item.payout_id).where("trip_id", "=", trip.trip_id).execute();
         }
         const take = left;
         if (take > 0) {
