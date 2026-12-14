@@ -169,8 +169,8 @@ type HeldTrip = Pick<TripRow, "trip_id" | "rider_id" | "zone_id" | "status" | "c
 
 const PAID_END = new Set(["captured", "partially_refunded", "refunded"]);
 /** What the card owes at the end: the fare less the wallet part on a paid end (complete, fee, early end), else 0. */
-export const cardDueOf = (trip: Pick<HeldTrip, "status" | "payment_status" | "fare_minor" | "wallet_applied_minor"> & { cash_collected_minor?: string | number | null }): number =>
-  trip.status === "completed" || PAID_END.has(trip.payment_status ?? "") ? Math.max(0, Number(trip.fare_minor ?? 0) - Number(trip.wallet_applied_minor ?? 0) - Number(trip.cash_collected_minor ?? 0)) : 0;
+export const cardDueOf = (trip: Pick<HeldTrip, "status" | "payment_status" | "fare_minor" | "wallet_applied_minor">): number =>
+  trip.status === "completed" || PAID_END.has(trip.payment_status ?? "") ? Math.max(0, Number(trip.fare_minor ?? 0) - Number(trip.wallet_applied_minor ?? 0)) : 0;
 
 async function openDebt(trx: Trx, trip: HeldTrip, amountMinor: number, now: Date): Promise<void> {
   await trx
@@ -390,7 +390,7 @@ export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now
   return taken;
 }
 
-const HELD_COLUMNS = ["trip_id", "rider_id", "zone_id", "status", "currency", "fare_minor", "wallet_applied_minor", "payment_status", "payment_method_id", "ended_at", "payment_intent_id", "hold_amount_minor", "hold_expires_at", "cash_collected_minor"] as const;
+const HELD_COLUMNS = ["trip_id", "rider_id", "zone_id", "status", "currency", "fare_minor", "wallet_applied_minor", "payment_status", "payment_method_id", "ended_at", "payment_intent_id", "hold_amount_minor", "hold_expires_at"] as const;
 
 /** One item of the sweep: its failure is logged by id, backed off (cardOps.noteFailure) and never stops the others. */
 export async function each<T>(db: Db, now: Date, items: readonly T[], id: (item: T) => string, work: (item: T) => Promise<boolean>): Promise<number> {

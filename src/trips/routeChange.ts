@@ -306,7 +306,7 @@ async function applyChange(trx: Trx, trip: TripRow, change: RouteChange, answere
 }
 
 /** PATCH /trips/{tripId} { expectedVersion, routeQuoteId } (rider): the change goes to the driver (or applies at once). */
-export async function requestRouteChange(trx: Trx, riderId: string, tripId: string, body: { expectedVersion: number; routeQuoteId: string; payExtraInCar?: boolean | undefined }, now: Date): Promise<TripRow> {
+export async function requestRouteChange(trx: Trx, riderId: string, tripId: string, body: { expectedVersion: number; routeQuoteId: string }, now: Date): Promise<TripRow> {
   const trip = await lockOwnTrip(trx, tripId, { actor: "rider", subjectId: riderId });
   expectVersion(trip, body.expectedVersion, "rider");
   const quote = await trx.selectFrom("route_quotes").selectAll().where("route_quote_id", "=", body.routeQuoteId).where("trip_id", "=", tripId).forUpdate().executeTakeFirst();
@@ -342,8 +342,7 @@ export async function requestRouteChange(trx: Trx, riderId: string, tripId: stri
   };
   // Owner rule 2026-12-14 (contract.json#cardPayments.routeChangeHold): a card ride priced above its holds gets an
   // extra hold first; refused / 3-D Secure = 402 and the change is not made (this transaction rolls back).
-  // payExtraInCar (owner 2026-12-14, cash split): no extra hold; the part above the holds is paid in the car.
-  await extraHoldForChange(trx, trip, Number(quote.total_minor), change.changeId, now, { payExtraInCar: body.payExtraInCar === true });
+  await extraHoldForChange(trx, trip, Number(quote.total_minor), change.changeId, now);
   // v0.18.143 (whileSearching): no driver yet: the change applies now and the search starts again (change_route).
   if (whileSearching(trip)) return applyWhileSearching(trx, trip, quote, { ...change, answerBy: change.askedAt }, now);
   // Admin "Driver can refuse" off: the change applies now and the driver is told.

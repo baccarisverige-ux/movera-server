@@ -968,37 +968,6 @@ describe("owner rule: a stop / new destination on a card ride above its hold get
     expect(await sim.database.db.selectFrom("trip_card_holds").select("payment_intent_id").where("trip_id", "=", tripId).execute()).toEqual([]);
   });
 
-  it("cash split: payExtraInCar skips the extra hold; the driver collects the part above the holds; the card takes only its cover", async () => {
-    const { tripProjection } = await import("../../src/trips/projection.js");
-    const { cashPart } = await import("../../src/trips/ride/money.js");
-    const tripId = await cardTrip();
-    const before = await tripRow(tripId);
-    const hold = Number(before.hold_amount_minor);
-    const v = (await rider.get(`/trips/${tripId}`)).body["version"];
-    const quote = (await rider.post(`/trips/${tripId}/route-quote`, { expectedVersion: v, dropoff: FAR, stops: [] })).body;
-    calls.length = 0;
-    const res = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, routeQuoteId: quote["routeQuoteId"], payExtraInCar: true });
-    expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(ops("hold")).toEqual([]);
-    const total = Number(quote["total"]["amountMinor"]);
-    const row = await tripRow(tripId);
-    expect([Number(row.fare_minor), Number(row.card_cash_cover_minor)]).toEqual([total, hold]);
-    expect(tripProjection(row, "driver")["cashToCollect"]).toEqual(sek(total - hold));
-    // The end (what complete writes: cashPart on the trip before it ended, then creditTrip on the ended row).
-    const cash = cashPart(row, total);
-    expect(cash).toBe(total - hold);
-    expect(cashPart({ ...row, ended_at: sim.clock.now }, cash)).toBe(cash);
-    await sim.database.db.updateTable("trips").set({ status: "completed", ended_at: sim.clock.now, ended_by_command: "complete", payment_status: "captured", cash_collected_minor: cash, wallet_applied_minor: 0 }).where("trip_id", "=", tripId).execute();
-    calls.length = 0;
-    await sweep();
-    expect(ops("capture").map((c) => [c["paymentIntentId"], c["amountMinor"]])).toEqual([[before.payment_intent_id, hold]]);
-    expect(ops("charge")).toEqual([]);
-    expect(await sim.database.db.selectFrom("rider_card_debts").select("debt_id").where("trip_id", "=", tripId).execute()).toEqual([]);
-    const ended = await tripRow(tripId);
-    expect(ended.card_state).toBe("captured");
-    expect((tripProjection(ended, "driver")["finish"] as Json)["cashToCollect"]).toEqual(sek(total - hold));
-  });
-
   it("an unused extra hold is released at the end (fare back under the first hold); a refused change's hold is cancelled by the job", async () => {
     const tripId = await cardTrip();
     const { res } = await changeTo(tripId, FAR);

@@ -16,19 +16,13 @@ import "./cardSchema.js";
  * in the car). Made inside PATCH /trips (its 402 must undo the change, as the booking hold); a hold left by a rolled
  * back change is cancelled by the orphan sweep. At the end settleTrip captures across the holds, unused ones released.
  */
-export async function extraHoldForChange(trx: Trx, trip: TripRow, newTotalMinor: number, changeId: string, now: Date, options: { payExtraInCar?: boolean } = {}): Promise<string | null> {
+export async function extraHoldForChange(trx: Trx, trip: TripRow, newTotalMinor: number, changeId: string, now: Date): Promise<string | null> {
   if (trip.card_state !== "held" || !trip.payment_intent_id) return null;
   const extras = await trx.selectFrom("trip_card_holds").select(["amount_minor", "hold_expires_at"]).where("trip_id", "=", trip.trip_id).where("status", "=", "held").execute();
   const mainLive = trip.hold_expires_at === null || trip.hold_expires_at.getTime() > now.getTime();
   const cover = (mainLive ? Number(trip.hold_amount_minor ?? 0) : 0) + extras.filter((x) => x.hold_expires_at.getTime() > now.getTime()).reduce((sum, x) => sum + Number(x.amount_minor), 0);
   const newDue = Math.max(0, newTotalMinor - Number(trip.wallet_applied_minor ?? 0));
   if (newDue <= cover) return null;
-  // Owner 2026-12-14 (cash split): the rider pays the part above the holds in the car. The holds' cover is recorded
-  // once (a later split keeps it); the driver's cashToCollect is the final price minus it; never charged off-session.
-  if (options.payExtraInCar) {
-    if (trip.card_cash_cover_minor === null) await trx.updateTable("trips").set({ card_cash_cover_minor: cover }).where("trip_id", "=", trip.trip_id).execute();
-    return null;
-  }
   const amount = holdAmountOf(newDue, await holdPercentOf(trx, trip.zone_id)) - cover;
   if (amount <= 0) return null;
   const card = cardFlows();
@@ -53,8 +47,6 @@ export async function extraHoldForChange(trx: Trx, trip: TripRow, newTotalMinor:
     .insertInto("trip_card_holds")
     .values({ payment_intent_id: intent.id, trip_id: trip.trip_id, change_id: changeId, amount_minor: amount, hold_expires_at: intent.captureBefore ?? new Date(now.getTime() + HOLD_LIFETIME_MS), status: "held", created_at: now })
     .execute();
-  // A split recorded before: the new hold covers more of the price by card.
-  if (trip.card_cash_cover_minor !== null) await trx.updateTable("trips").set({ card_cash_cover_minor: Number(trip.card_cash_cover_minor) + amount }).where("trip_id", "=", trip.trip_id).execute();
   await recordOp(trx, key, { id: intent.id, ok: true }, now);
   return intent.id;
 }
