@@ -128,6 +128,17 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     const who = await authenticate(request, guard, ["rider"]);
     const id = parseBody(z.object({ tripId: ID }), request.params).tripId;
     const raw = (request.body ?? {}) as Record<string, unknown>;
+    // Owner 2026-12-14 (final): after booking a ride paid by card / Apple Pay / Google Pay never switches to pay in car
+    // (cash), not even a part of it (payExtraInCar): refused, never ignored. Switches TO a non-cash method (from cash or
+    // between non-cash methods) are allowed by the rule but need the new method's hold first; that switch flow is not
+    // built yet (the request is answered as before and the ride keeps its method).
+    if (raw["payExtraInCar"] !== undefined || typeof raw["paymentMethod"] === "string") {
+      const row = await deps.db.selectFrom("trips").select("payment_method").where("trip_id", "=", id).executeTakeFirst();
+      const wanted = raw["payExtraInCar"] !== undefined ? "cash" : String(raw["paymentMethod"]);
+      if (row && row.payment_method !== "cash" && wanted === "cash") {
+        throw badRequest("A ride paid by card cannot switch to paying in the car.", "payment_method_locked");
+      }
+    }
     // v0.18.9 (contract.json#onTrip.routeChange): with routeQuoteId the rider confirms a route change.
     const run = (trx: Parameters<typeof movePickup>[0]) =>
       typeof raw["routeQuoteId"] === "string" && raw["pickup"] === undefined

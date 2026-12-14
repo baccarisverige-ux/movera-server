@@ -991,3 +991,29 @@ describe("owner rule: a stop / new destination on a card ride above its hold get
     expect((await sim.database.db.selectFrom("trip_card_holds").select("status").where("payment_intent_id", "=", row.payment_intent_id).executeTakeFirstOrThrow()).status).toBe("released");
   });
 });
+
+describe("owner 2026-12-14 (final): after booking only a switch TO pay in car is refused", () => {
+  it("card ride -> cash or payExtraInCar: 400 payment_method_locked; cash ride -> card and card -> apple_pay are not refused as locked", async () => {
+    await endAll();
+    await cardSwitch(true);
+    const pm = await savedCard();
+    const { body } = await bookCard("card", pm);
+    const cardTrip = body["tripId"] as string;
+    for (const change of [{ paymentMethod: "cash" }, { payExtraInCar: true }]) {
+      const v = (await rider.get(`/trips/${cardTrip}`)).body["version"];
+      const res = await rider.send("PATCH", `/trips/${cardTrip}`, { expectedVersion: v, routeQuoteId: "rq_x", ...change });
+      expect(res.status, JSON.stringify(change)).toBe(400);
+      expect(res.body["reason"]).toBe("payment_method_locked");
+    }
+    const v0 = (await rider.get(`/trips/${cardTrip}`)).body["version"];
+    const nonCash = await rider.send("PATCH", `/trips/${cardTrip}`, { expectedVersion: v0, routeQuoteId: "rq_x", paymentMethod: "apple_pay" });
+    expect(nonCash.body["reason"]).not.toBe("payment_method_locked");
+    expect(await tripRow(cardTrip)).toMatchObject({ payment_method: "card", payment_method_id: pm });
+    await endAll();
+    const cashTrip = (await rider.book()).tripId;
+    const v = (await rider.get(`/trips/${cashTrip}`)).body["version"];
+    const toCard = await rider.send("PATCH", `/trips/${cashTrip}`, { expectedVersion: v, routeQuoteId: "rq_x", paymentMethod: "card", paymentMethodId: pm });
+    expect(toCard.body["reason"]).not.toBe("payment_method_locked");
+    expect((await tripRow(cashTrip)).payment_method).toBe("cash"); // the switch flow itself is not built yet
+  });
+});
