@@ -1,11 +1,11 @@
-# Movera API v0.18.223 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.225 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.223
+  version: 0.18.225
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.223 in this folder; this file must agree with them.
+    v0.18.225 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.223
+  version: 0.18.225
   source: contract.json
 paths:
   /auth/otp/request:
@@ -5486,7 +5486,9 @@ paths:
       description: 'Results are limited to the zones in the admin''s token scope. v0.17.2 (contract.json#adminListFilters):
         zoneId, zoneIds and country narrow the list inside those zones; an unknown query key → 400 invalid_request (reason
         unknown_filter). v0.18.78: the page carries total (v0.18.78 (owner 2026-11-12 ~17:30 item 5 "Yes, build"): admin lists
-        show "50 of N". contract.json#adminListFilters.total).'
+        show "50 of N". contract.json#adminListFilters.total). v0.18.225 (contract.json#driverPayoutDetails): GET /admin/payouts?driverId=<id>
+        (finance.read, existing list, v0.9.0) is the driver page''s weekly payouts: every item carries breakdown and adjustments
+        (with payoutId) as above; nothing else changes.'
       tags:
       - Admin · Lists
       x-actor:
@@ -26877,6 +26879,121 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /driver/payouts/week:
+    get:
+      operationId: getDriverPayoutWeek
+      summary: One week of his payouts with its lines
+      description: 'v0.18.225 (contract.json#driverPayoutDetails): GET /driver/payouts/week?periodStart=<timestamp> (driver):
+        his payout whose period starts at that moment (Payout.periodStart, compared as an instant), with breakdown and adjustments,
+        the same view as one item of GET /driver/payouts. Optional currency=SEK|EUR|TND when he has payouts of that week in
+        two currencies (else the newest one). None: 404 not_found reason payout_not_found. periodStart missing or not a timestamp:
+        400 invalid_request. Read only.'
+      tags:
+      - Driver · Money
+      x-actor:
+      - driver
+      x-read-only: true
+      parameters:
+      - name: periodStart
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/Timestamp'
+        description: Payout.periodStart of the week (compared as an instant).
+      - name: currency
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - SEK
+          - EUR
+          - TND
+        description: Only when that week has payouts in two currencies; else the newest one.
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payout'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/drivers/{driverId}/payout-adjustments:
+    post:
+      operationId: adminDriverPayoutAdjustment
+      summary: Add or take money on the driver's next payout
+      description: 'v0.18.225 (contract.json#driverPayoutDetails): POST /admin/drivers/{driverId}/payout-adjustments (finance.edit;
+        Idempotency-Key required: the same key and body answer the first result again and write nothing; audited as driver.payout_adjustment
+        with the type, amount, reason, trip and the admin) body { type: dispute | bonus | correction, amount: Money (signed
+        minor units, not 0: + adds to his money, - takes), reason: 3..300 characters, tripId? }. The money goes into his NEXT
+        payout (the payout of the period that holds the moment it is saved; one earnings entry, kind adjustment, with no trip,
+        so it is never a ride''s pay change) and shows in his wallet under Other with the reason. 201 PayoutAdjustment (payoutId
+        null). Refusals: 400 invalid_request reason reason_required (reason not 3..300 after trimming), invalid_amount (0,
+        not a whole number, or more than 100000000 minor units either way), unknown_currency (not SEK, EUR or TND), trip_not_found
+        (tripId given but not one of this driver''s trips); 404 not_found reason driver_not_found; 403 forbidden reason zone_out_of_scope
+        (the driver''s zone is outside the admin''s). Nothing is written on a refusal. New reasons: payout_not_found (404,
+        the week read), reason_required, invalid_amount, unknown_currency, trip_not_found (400, the adjustment); driver_not_found
+        and zone_out_of_scope as every admin driver route.'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: finance.edit
+      parameters:
+      - $ref: '#/components/parameters/DriverId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayoutAdjustmentCommand'
+      responses:
+        '201':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayoutAdjustment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -32191,7 +32308,10 @@ components:
         createdAt:
           $ref: '#/components/schemas/Timestamp'
         paidAt:
-          $ref: '#/components/schemas/Timestamp'
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 'v0.18.225 (contract.json#driverPayoutDetails): unchanged since v0.9.0: when the payout was paid (Stripe
+            transfer or Mark as paid); absent while unpaid.'
         source:
           type: string
           enum:
@@ -32241,6 +32361,33 @@ components:
             The admin payout detail downloads the rows as a CSV built by the admin app from Payout.moveraParts (no new server
             route): columns payoutId;tripId;endedAt;receiptNumber;amount;currency, UTF-8 with BOM, '';'' separated, the amount
             in major units with the currency''s decimals, text cells through the CSV formula guard; file movera-payout-<payoutId>-movera-parts.csv.'
+        breakdown:
+          allOf:
+          - $ref: '#/components/schemas/PayoutBreakdown'
+          description: 'v0.18.225 (contract.json#driverPayoutDetails): Payout gains (driver and admin views, every payout):
+            breakdown (PayoutBreakdown), adjustments (PayoutAdjustment[], may be empty) and, in the driver view of an unpaid
+            payout, payoutDueLocal. Payout.paidAt (v0.9.0) is unchanged: when the payout was paid (by Stripe transfer or an
+            admin''s Mark as paid); absent while unpaid. Older servers send none of the new fields: the driver app then shows
+            the week card it showed before.'
+        adjustments:
+          type: array
+          items:
+            $ref: '#/components/schemas/PayoutAdjustment'
+          description: 'v0.18.225 (contract.json#driverPayoutDetails): oldest first; may be empty. A lost card dispute (cardPayments.disputes,
+            card_dispute_adjustments, one row per dispute) is listed as type dispute, label card_dispute_lost, with its trip:
+            its payout line part (payout_line_minor, the earnings entry written when the dispute was lost) in the payout that
+            holds that entry, adjustmentId ''dsp_'' + disputeId; its held part (held_kept_minor, what Movera kept from his
+            share held out of a card transfer) in the payout whose transfer held that share, adjustmentId ''dsp_'' + disputeId
+            + ''_held''. Each part is listed once, with the amount of card_dispute_adjustments: the held part is never also
+            counted from card_transfer_items.forfeited_minor, and the payout line entry is never also in rides. Only the driver''s
+            share of the disputed amount is ever taken (cardPayments.lostDispute); a part of 0 is not listed.'
+        payoutDueLocal:
+          type: string
+          pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$
+          description: 'v0.18.225 (contract.json#driverPayoutDetails): Driver view, unpaid payout only (pending; pending_approval
+            is shown to him as pending): when it is paid at the latest, as the wall clock of his payout time zone ''YYYY-MM-DDTHH:MM''
+            (no offset), the same moment as GET /driver/payouts nextPayoutLocal (payouts.schedule.nextPayout). Absent while
+            his payouts are paused, and on a paid payout (paidAt is there).'
       description: 'v0.18.13: v0.18.13 (audit M1): one payout is in ONE currency: the unpaid entries of a driver''s period
         are paid per currency (a driver with kr and € entries gets two payouts); amounts of different currencies are never
         added.'
@@ -55655,4 +55802,169 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CardDebt'
+      additionalProperties: false
+    PayoutDebt:
+      type: object
+      description: 'v0.18.225 (contract.json#driverPayoutDetails): breakdown.debt { amount, state } (absent when there is
+        nothing to say; at most one): carried = this payout is below 0 and still open (pending or pending_approval): amount
+        = minus the rest he still owes for it (Payout.amount + the ''Driver paid Movera'' money linked to it after it was
+        made, debtModel.driverOwes.owed), i.e. negative; it moves to his next payout(s). fromLastWeek = the older open payouts
+        below 0 that this payout pays (card payouts: the transfer''s netted owes, cardPayments.payout ''Only drivers.owes
+        from OLDER periods''): amount = minus that money (negative); on an unpaid payout of a driver with an active payout
+        account it is what the transfer will net now (at most Payout.amount), on a paid one what it netted; Payout.amount
+        is not changed by it (the transfer is Payout.amount - fromLastWeek - held shares). settled = his debt of this week
+        settled: amount = plus the ''Driver paid Movera'' money that brought this payout to 0 or above (its own paid_to_movera
+        line, J8b) or, for a payout below 0 that was later paid that way, the money that paid it (positive). Order when several
+        apply: carried, then fromLastWeek, then settled.'
+      required:
+      - amount
+      - state
+      properties:
+        amount:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'Signed: carried and fromLastWeek are negative (owed), settled is positive (the money that settled
+            it).'
+        state:
+          type: string
+          enum:
+          - settled
+          - carried
+          - fromLastWeek
+          description: carried | fromLastWeek | settled (contract.json#driverPayoutDetails.debt).
+      additionalProperties: false
+    PayoutBreakdown:
+      type: object
+      description: 'v0.18.225 (contract.json#driverPayoutDetails): PayoutBreakdown { rides, tips, ridesAndTips, other?, cashReceived,
+        debt?, moveraGets } in the payout''s currency, read from the payout''s OWN earnings entries (earnings_entries.payout_id;
+        an entry is in one payout only). rides = the sum of its trip, waiting, pickup pay, bonus, fee share, Movera credit
+        and pay-change (adjustment) entries, LESS the entries that are adjustments[] items (an admin''s payout adjustment,
+        the payout line of a lost dispute), which are in other instead, never in both. tips = the sum of its tip entries (cash
+        tips included). ridesAndTips = rides + tips. other = the sum of adjustments[].amount (signed); absent when the payout
+        has no adjustments. cashReceived = the cash he collected in the car on its trip and tip entries, 0 or above (the apps
+        show it with a minus). moveraGets = Payout.summary.moveraGets of the same viewer (priceDisplay.payoutSummary; 0 without
+        a summary). For a payout whose adjustments are all inside it: Payout.amount = ridesAndTips + other - cashReceived
+        + (debt.amount when debt.state is settled). The lost-dispute part held out of this payout''s card transfer (heldPart)
+        is the one exception: it was inside Payout.amount when the payout was made and was never sent; other shows it once,
+        here.'
+      required:
+      - rides
+      - tips
+      - ridesAndTips
+      - cashReceived
+      - moveraGets
+      properties:
+        rides:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Trips, waiting, pickup pay, bonuses, fee shares, Movera credit and pay changes of the payout (adjustments[]
+            items excluded).
+        tips:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: The payout's tips (cash tips included).
+        ridesAndTips:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: rides + tips.
+        other:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Sum of adjustments[].amount (signed); absent when there are none.
+        cashReceived:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Cash he collected in the car on its trips and tips; 0 or above (shown with a minus).
+        debt:
+          allOf:
+          - $ref: '#/components/schemas/PayoutDebt'
+          description: Absent when there is nothing to say.
+        moveraGets:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Payout.summary.moveraGets of the same viewer.
+      additionalProperties: false
+    PayoutAdjustment:
+      type: object
+      description: 'v0.18.225 (contract.json#driverPayoutDetails): PayoutAdjustment { adjustmentId, type, label, tripId?,
+        tripDate?, amount, createdAt } in the payout''s currency, oldest first. type: dispute | bonus | correction. label
+        = the reason as written (an admin''s reason; a lost dispute: ''card_dispute_lost''); the apps name the type themselves
+        (sv Tvist / Bonus / Rättelse, en Dispute / Bonus / Correction, fr Litige / Bonus / Correction) and, with tripDate,
+        add the trip day (''Tvist, resa 12 dec''). tripId and tripDate (the trip''s end, else its booking time) only when
+        the item names a trip. amount is signed (+ added to his money, - taken). Admin view only: payoutId (the payout it
+        is in; null while not in a payout yet). A lost card dispute (cardPayments.disputes, card_dispute_adjustments, one
+        row per dispute) is listed as type dispute, label card_dispute_lost, with its trip: its payout line part (payout_line_minor,
+        the earnings entry written when the dispute was lost) in the payout that holds that entry, adjustmentId ''dsp_'' +
+        disputeId; its held part (held_kept_minor, what Movera kept from his share held out of a card transfer) in the payout
+        whose transfer held that share, adjustmentId ''dsp_'' + disputeId + ''_held''. Each part is listed once, with the
+        amount of card_dispute_adjustments: the held part is never also counted from card_transfer_items.forfeited_minor,
+        and the payout line entry is never also in rides. Only the driver''s share of the disputed amount is ever taken (cardPayments.lostDispute);
+        a part of 0 is not listed.'
+      required:
+      - adjustmentId
+      - type
+      - label
+      - amount
+      - createdAt
+      properties:
+        adjustmentId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The admin adjustment's id, or dsp_<disputeId> / dsp_<disputeId>_held for a lost dispute.
+        type:
+          type: string
+          enum:
+          - dispute
+          - bonus
+          - correction
+        label:
+          type: string
+          maxLength: 300
+          description: The reason as written (card_dispute_lost for a lost dispute).
+        tripId:
+          $ref: '#/components/schemas/Id'
+        tripDate:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: The trip's end, else its booking time; only with tripId.
+        amount:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'Signed: + added to his money, - taken.'
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        payoutId:
+          oneOf:
+          - $ref: '#/components/schemas/Id'
+          - type: 'null'
+          description: 'Admin view only: the payout it is in; null while in none yet.'
+      additionalProperties: false
+    PayoutAdjustmentCommand:
+      type: object
+      description: 'v0.18.225 (contract.json#driverPayoutDetails): Add or take money (admin driver page).'
+      required:
+      - type
+      - amount
+      - reason
+      properties:
+        type:
+          type: string
+          enum:
+          - dispute
+          - bonus
+          - correction
+        amount:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'Signed minor units, not 0: + adds to his money, - takes; SEK, EUR or TND.'
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 300
+          description: 3..300 characters (trimmed).
+        tripId:
+          allOf:
+          - $ref: '#/components/schemas/Id'
+          description: 'Optional: one of this driver''s trips.'
       additionalProperties: false
