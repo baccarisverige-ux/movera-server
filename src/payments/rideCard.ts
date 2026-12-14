@@ -12,7 +12,7 @@ import "./cardSchema.js";
 
 /**
  * v0.18.223 (contract.json#cardPayments; CARD-APPLEPAY, owner 2026-12-14, Stripe TEST mode). Ride fares by card or
- * Apple Pay, next to pay in car:
+ * Apple Pay (Google Pay), next to pay in car (a ride booked by card is always paid by card: never switched to the car):
  *   - hold: at booking (live and booked rides) a manual-capture PaymentIntent of ceil(price × (100 + holdPercent) / 100)
  *     on the rider's card; refused = 402 payment_declined and nothing is booked (the booking transaction rolls back);
  *   - renewal: a hold that would end before the ride is placed again (a new hold, then the old one is cancelled);
@@ -54,7 +54,7 @@ export async function cancelLogged(card: StripeCardApi, intentId: string): Promi
 export const DEBT_RETRY_HOURS: readonly number[] = [1, 24, 72];
 const HOUR_MS = 60 * 60 * 1000;
 
-export const declined = () => new ApiError("conflict", "Your card was declined. Choose another card or pay in the car.", { reason: "payment_declined", httpStatus: 402 });
+export const declined = () => new ApiError("conflict", "Your card was declined. Choose another card.", { reason: "payment_declined", httpStatus: 402 });
 
 /** The rider's Stripe customer, made once (the idempotency key and the unique row keep it one). */
 export async function customerOf(trx: Executor, card: StripeCardApi, riderId: string, now: Date): Promise<string> {
@@ -72,18 +72,22 @@ export async function holdPercentOf(ex: Executor, zoneId: string): Promise<numbe
   return cardSettingsOf(doc?.document, zone?.country).holdPercent;
 }
 
+/** A hold placed at Stripe and not yet recorded on the trip (Fable 2 M10: placed with no transaction open where it can). */
+export type PlacedHold = { intentId: string; paymentMethodId: string; holdMinor: number; holdEnd: Date };
+type HoldInput = { tripId: string; riderId: string; zoneId: string; method: string; paymentMethodId: string | null; currency: string; amountMinor: number; idempotencyKey?: string };
+
 /**
- * POST /trips (contract.json#cardPayments.hold): the hold on a card / Apple Pay trip just inserted in this transaction.
- * amountMinor = what the card pays (the fare less the wallet part). A refused card throws 402 payment_declined, so the
- * booking rolls back and nothing is booked.
+ * The Stripe step of a ride hold (contract.json#cardPayments.hold): checks, then a manual-capture PaymentIntent of
+ * price + zone %. A refused card throws 402 payment_declined, 3-D Secure 402 payment_action_required. Returns null when
+ * the card pays nothing (the wallet pays it all) or the method is not a card method.
  */
-export async function cardHoldAtBooking(trx: Trx, trip: { tripId: string; riderId: string; zoneId: string; method: string; paymentMethodId: string | null; currency: string; amountMinor: number; idempotencyKey?: string }, now: Date): Promise<string | null> {
+export async function placeCardHold(ex: Executor, trip: HoldInput, now: Date): Promise<PlacedHold | null> {
   if (!isCardMethod(trip.method)) return null;
   const card = cardFlows();
   if (!card) throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });
   if (!STRIPE_CURRENCIES.has(trip.currency)) throw badRequest("This payment method cannot be used. Choose another one.", "payment_method_not_available");
   if (!trip.paymentMethodId) throw badRequest("Choose a card first.", "payment_method_required");
-  const holdMinor = holdAmountOf(Math.max(0, trip.amountMinor), await holdPercentOf(trx, trip.zoneId));
+  const holdMinor = holdAmountOf(Math.max(0, trip.amountMinor), await holdPercentOf(ex, trip.zoneId));
   if (holdMinor <= 0) return null; // the wallet pays it all: nothing to hold
   let intent: CardIntent;
   let paymentMethodId = trip.paymentMethodId;
@@ -93,16 +97,16 @@ export async function cardHoldAtBooking(trx: Trx, trip: { tripId: string; riderI
     // the hold of THIS price; it is adopted, never placed twice.
     const held = await card.retrieveIntent(trip.paymentMethodId);
     if (held.metadata["riderId"] !== trip.riderId || held.metadata["purpose"] !== "ride_fare" || held.status !== "requires_capture" || held.amountMinor < holdMinor || held.currency !== trip.currency || !held.paymentMethodId) throw declined();
-    const taken = await trx.selectFrom("trips").select("trip_id").where("payment_intent_id", "=", held.id).executeTakeFirst();
+    const taken = await ex.selectFrom("trips").select("trip_id").where("payment_intent_id", "=", held.id).executeTakeFirst();
     if (taken) throw declined();
     intent = held;
     paymentMethodId = held.paymentMethodId;
   } else {
     if (trip.method === "card") {
-      const saved = await trx.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", trip.paymentMethodId).where("rider_id", "=", trip.riderId).where("removed_at", "is", null).executeTakeFirst();
+      const saved = await ex.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", trip.paymentMethodId).where("rider_id", "=", trip.riderId).where("removed_at", "is", null).executeTakeFirst();
       if (!saved) throw badRequest("This card is not one of your saved cards.", "card_not_found");
     }
-    const customerId = await customerOf(trx, card, trip.riderId, now);
+    const customerId = await customerOf(ex, card, trip.riderId, now);
     try {
       intent = await card.hold({ amountMinor: holdMinor, currency: trip.currency, customerId, paymentMethodId: trip.paymentMethodId, metadata: { purpose: "ride_fare", tripId: trip.tripId, riderId: trip.riderId }, idempotencyKey: trip.idempotencyKey ?? `ride_hold:${trip.tripId}` });
     } catch (e) {
@@ -120,22 +124,38 @@ export async function cardHoldAtBooking(trx: Trx, trip: { tripId: string; riderI
       throw declined();
     }
   }
+  return { intentId: intent.id, paymentMethodId, holdMinor, holdEnd: holdEndOf(intent, now) };
+}
+
+/** Records a placed hold on its trip (in the caller's transaction; the trip row is locked or just inserted there). */
+export async function recordCardHold(trx: Trx, tripId: string, placed: PlacedHold): Promise<void> {
   // Fable money fix 3: trips_payment_intent_once (0172) keeps one trip per hold; a second booking racing for the same
   // 3-D Secure hold is declined (a savepoint keeps the booking transaction usable for that answer).
   await sql`SAVEPOINT card_hold_claim`.execute(trx);
   try {
     await trx
-    .updateTable("trips")
-    .set({ payment_intent_id: intent.id, payment_method_id: paymentMethodId, hold_amount_minor: holdMinor, hold_expires_at: holdEndOf(intent, now), card_state: "held", payment_status: "authorized" })
-    .where("trip_id", "=", trip.tripId)
-    .execute();
+      .updateTable("trips")
+      .set({ payment_intent_id: placed.intentId, payment_method_id: placed.paymentMethodId, hold_amount_minor: placed.holdMinor, hold_expires_at: placed.holdEnd, card_state: "held", payment_status: "authorized" })
+      .where("trip_id", "=", tripId)
+      .execute();
     await sql`RELEASE SAVEPOINT card_hold_claim`.execute(trx);
   } catch (error) {
     await sql`ROLLBACK TO SAVEPOINT card_hold_claim`.execute(trx);
     if ((error as { constraint?: string }).constraint === "trips_payment_intent_once") throw declined();
     throw error;
   }
-  return intent.id;
+}
+
+/**
+ * POST /trips (contract.json#cardPayments.hold): the hold on a card / Apple Pay trip just inserted in this transaction.
+ * amountMinor = what the card pays (the fare less the wallet part). A refused card throws 402 payment_declined, so the
+ * booking rolls back and nothing is booked.
+ */
+export async function cardHoldAtBooking(trx: Trx, trip: HoldInput, now: Date): Promise<string | null> {
+  const placed = await placeCardHold(trx, trip, now);
+  if (!placed) return null;
+  await recordCardHold(trx, trip.tripId, placed);
+  return placed.intentId;
 }
 
 /** SHOULD (retry failed hold cancels): a hold of a trip whose cancel fails goes to the job's release queue (retried). */
@@ -198,10 +218,7 @@ const chargeAnswer = (i: CardIntent | StoredIntentLike): OpAnswer => ({ id: i.id
 export const SETTLE_FALLBACK_MS = 7 * 24 * 60 * 60 * 1000;
 type StoredIntentLike = { id: string; status: string };
 
-/** Off-session charge through the outbox (contract.json#cardPayments; Fable deep audit C1); true when paid. */
-async function chargeOnce(db: Db, card: StripeCardApi, key: string, ref: string, input: ChargeInput, now: Date): Promise<boolean> {
-  return (await chargeOnceOp(db, card, key, ref, input, now)).status === "done";
-}
+/** Off-session charge through the outbox (contract.json#cardPayments; Fable deep audit C1). */
 type ChargeInput = Omit<Parameters<StripeCardApi["charge"]>[0], "idempotencyKey">;
 /**
  * Fable 2 B1: the charge's input is stored with its key (card_ops.payload) the first time; every later run sends the

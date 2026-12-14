@@ -196,3 +196,86 @@ describe("SHOULD: a 400 on a capture is a refusal, not an outage", () => {
     expect(await sim.database.db.selectFrom("card_job_failures").selectAll().where("ref_id", "=", tripId).execute()).toEqual([]);
   });
 });
+
+describe("M10 no Stripe call while the trip row is locked; M3 no pay-in-car offer; SHOULD switch limit", () => {
+  const FAR = { address: "Bromma", lat: 59.3544, lng: 17.9415 };
+  const onAll = () => sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card", "apple_pay", "google_pay"], cardPayments: { on: true, holdPercent: 20 } }));
+  async function savedCard(): Promise<string> {
+    const pm = `pm_card__${rider.id}`;
+    const there = await sim.database.db.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", pm).where("removed_at", "is", null).executeTakeFirst();
+    if (!there) expect((await rider.post("/rider/cards", { paymentMethodId: pm, consent: true })).status).toBe(200);
+    return pm;
+  }
+  const sw = async (tripId: string, body: object) => {
+    const v = (await rider.get(`/trips/${tripId}`)).body["version"];
+    return rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, ...body });
+  };
+  /** While "Stripe" answers: can another connection lock the trip row at once (NOWAIT)? */
+  const lockedDuringStripe = (tripId: () => string) => {
+    const seen: boolean[] = [];
+    fake.state.probe = async (op) => {
+      if (op !== "hold") return;
+      try {
+        await sim.database.db.transaction().execute(async (trx) => {
+          await trx.selectFrom("trips").select("trip_id").where("trip_id", "=", tripId()).forUpdate().noWait().execute();
+        });
+        seen.push(false);
+      } catch {
+        seen.push(true);
+      }
+    };
+    return seen;
+  };
+  it("M10 switch cash → card: the hold is placed with the trip row NOT locked", async () => {
+    await onAll();
+    const pm = await savedCard();
+    const tripId = (await rider.book()).tripId;
+    const seen = lockedDuringStripe(() => tripId);
+    const res = await sw(tripId, { paymentMethod: "card", paymentMethodId: pm });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(seen).toEqual([false]);
+    expect((await tripRow(tripId)).card_state).toBe("held");
+  });
+  it("M10 route change on a card ride: the extra hold is placed with the trip row NOT locked, and recorded", async () => {
+    await onAll();
+    const pm = await savedCard();
+    const quotes = await rider.quote({ categoryIds: ["economy"] });
+    const booked = await rider.post("/trips", { quoteId: quotes.body["quotes"][0].quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "card", paymentMethodId: pm });
+    expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+    const tripId = booked.body["tripId"] as string;
+    const v = (await rider.get(`/trips/${tripId}`)).body["version"];
+    const quote = await rider.post(`/trips/${tripId}/route-quote`, { expectedVersion: v, dropoff: FAR, stops: [] });
+    expect(quote.status, JSON.stringify(quote.body)).toBe(201);
+    const seen = lockedDuringStripe(() => tripId);
+    const res = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, routeQuoteId: quote.body["routeQuoteId"] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(seen).toEqual([false]);
+    expect((await sim.database.db.selectFrom("trip_card_holds").select("status").where("trip_id", "=", tripId).execute()).map((r) => r.status)).toEqual(["held"]);
+  });
+  it("M3: a declined card / a locked switch never offers paying in the car", async () => {
+    await onAll();
+    const pm = await savedCard();
+    const tripId = (await rider.book()).tripId;
+    fake.state.declineHold = true;
+    const res = await sw(tripId, { paymentMethod: "card", paymentMethodId: pm });
+    expect([res.status, res.body["reason"]]).toEqual([402, "payment_declined"]);
+    expect(String(res.body["message"])).not.toMatch(/in the car/i);
+    fake.state.declineHold = false;
+    expect((await sw(tripId, { paymentMethod: "card", paymentMethodId: pm })).status).toBe(200);
+    const locked = await sw(tripId, { paymentMethod: "cash" });
+    expect([locked.status, locked.body["reason"]]).toEqual([400, "payment_method_locked"]);
+    expect(String(locked.body["message"])).not.toMatch(/paying in the car/i);
+  });
+  it("SHOULD: at most 3 card switches per ride (409 payment_switch_limit), nothing held for the 4th", async () => {
+    await onAll();
+    const pm = await savedCard();
+    const tripId = (await rider.book()).tripId;
+    expect((await sw(tripId, { paymentMethod: "card", paymentMethodId: pm })).status).toBe(200);
+    const methods = ["apple_pay", "google_pay", "apple_pay"] as const;
+    for (const m of methods) expect((await sw(tripId, { paymentMethod: m, paymentMethodId: `pm_${m}_${tripId}` })).status).toBe(200);
+    fake.reset();
+    const fourth = await sw(tripId, { paymentMethod: "google_pay", paymentMethodId: `pm_gp2_${tripId}` });
+    expect([fourth.status, fourth.body["reason"]]).toEqual([409, "payment_switch_limit"]);
+    expect(fake.ops("hold")).toEqual([]);
+  });
+});

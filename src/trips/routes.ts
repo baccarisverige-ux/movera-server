@@ -1,5 +1,6 @@
 import { markRiderSeen } from "../riders/presence.js";
-import { switchPaymentMethod } from "../payments/switchMethod.js";
+import { dropUnusedSwitchHold, prepareSwitchHold, switchPaymentMethod } from "../payments/switchMethod.js";
+import { dropUnusedExtraHold, prepareExtraHold } from "../payments/extraHold.js";
 import { isCardMethod } from "../payments/cardZone.js";
 import { wantsLegacyGeometry } from "../maps/routes.js";
 import { confirmUpgrade, upgradeQuote } from "./upgrade.js";
@@ -139,7 +140,7 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
       const row = await readOwnTrip(deps.db, id, { actor: "rider", subjectId: who.subjectId });
       const wanted = raw["payExtraInCar"] !== undefined ? "cash" : String(raw["paymentMethod"]);
       if (isCardMethod(row.payment_method) && wanted === "cash") {
-        throw badRequest("A ride paid by card cannot switch to paying in the car.", "payment_method_locked");
+        throw badRequest("A ride paid by card, Apple Pay or Google Pay is always paid that way.", "payment_method_locked");
       }
     }
     // v0.18.9 (contract.json#onTrip.routeChange): with routeQuoteId the rider confirms a route change.
@@ -151,14 +152,27 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     if (switching && (raw["routeQuoteId"] !== undefined || raw["pickup"] !== undefined)) {
       throw badRequest("Change the payment method on its own, without a route change or a pickup move.");
     }
+    const routeChanging = !switching && typeof raw["routeQuoteId"] === "string" && raw["pickup"] === undefined;
+    const switchBody = switching ? parseBody(SwitchMethodBody, raw) : null;
+    const routeBody = routeChanging ? parseBody(RouteChangeBody, raw) : null;
+    // Fable 2 M10: the Stripe hold of a switch / a route change is placed HERE, with no transaction open and no row
+    // lock; the transaction below locks the trip and only records it. Not recorded (an error, a changed trip) =
+    // cancelled at once (and by the orphan sweep).
+    const placed = switchBody ? await prepareSwitchHold(deps.db, who.subjectId, id, switchBody, deps.paymentMethods, now()) : null;
+    const extra = routeBody ? await prepareExtraHold(deps.db, who.subjectId, id, routeBody.routeQuoteId, now()) : null;
     const run = (trx: Parameters<typeof movePickup>[0]) =>
-      switching
-        ? switchPaymentMethod(trx, who.subjectId, id, parseBody(SwitchMethodBody, raw), deps.paymentMethods, now())
-        : typeof raw["routeQuoteId"] === "string" && raw["pickup"] === undefined
-        ? requestRouteChange(trx, who.subjectId, id, parseBody(RouteChangeBody, raw), now())
+      switchBody
+        ? switchPaymentMethod(trx, who.subjectId, id, switchBody, deps.paymentMethods, now(), placed)
+        : routeBody
+        ? requestRouteChange(trx, who.subjectId, id, routeBody, now(), extra)
         : movePickup(trx, who.subjectId, id, raw, now());
-    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await run(trx), "rider", { now: now() }) }));
-    return result.body;
+    try {
+      const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await run(trx), "rider", { now: now() }) }));
+      return result.body;
+    } finally {
+      await dropUnusedSwitchHold(deps.db, id, placed);
+      await dropUnusedExtraHold(deps.db, extra);
+    }
   });
 
   // v0.18.9 (contract.json#onTrip.routeChange): the price of a new route, then the driver's answer (or the rider's withdraw).
