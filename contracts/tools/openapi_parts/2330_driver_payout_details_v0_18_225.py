@@ -22,7 +22,7 @@ S["PayoutBreakdown"] = obj(OrderedDict([
 S["PayoutAdjustment"] = obj(OrderedDict([
     ("adjustmentId", s("The admin adjustment's id, or dsp_<disputeId> / dsp_<disputeId>_held for a lost dispute.", minLength=1, maxLength=128)),
     ("type", s(enum=["dispute", "bonus", "correction"])),
-    ("label", s("The reason as written (card_dispute_lost for a lost dispute).", maxLength=300)),
+    ("label", s("The reason as written; a lost dispute: the server's text in the driver's language (Kortbetalning bestriden / Card payment disputed / Paiement par carte contesté).", maxLength=300)),
     ("tripId", ref("Id")),
     ("tripDate", {"allOf": [ref("Timestamp")], "description": "The trip's end, else its booking time; only with tripId."}),
     ("amount", money("Signed: + added to his money, - taken.")),
