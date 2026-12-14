@@ -115,7 +115,7 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     // LIVE pricing document, whatever the app document says (a driver in Paris reads French terms in euro), and the
     // rider app gets the zone's "cancel after arrival = no-show" switch from the driver document.
     document = await withLivePricing(deps.db, doc, zoneId, document);
-    // v0.18.10 (contract.json#finish.paymentMethods.served): the admin's methods (never google_pay) and what the server takes.
+    // v0.18.10 (contract.json#finish.paymentMethods.served): the admin's methods and what the server takes.
     document = withPaymentOptions(document, deps.paymentMethods ?? ["cash"], zone.country);
     // Live G8 5a: tip rules saved without every field (no customMax) are served whole, with the defaults the server checks
     // (SE 200 kr / FR 20 €), so the rider app shows "Other amount" when the admin allows it.

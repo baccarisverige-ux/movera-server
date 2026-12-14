@@ -1,4 +1,5 @@
 import { markRiderSeen } from "../riders/presence.js";
+import { isCardMethod } from "../payments/cardZone.js";
 import { wantsLegacyGeometry } from "../maps/routes.js";
 import { confirmUpgrade, upgradeQuote } from "./upgrade.js";
 import { appClientOf } from "../config/appUpdate.js";
@@ -129,13 +130,13 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     const id = parseBody(z.object({ tripId: ID }), request.params).tripId;
     const raw = (request.body ?? {}) as Record<string, unknown>;
     // Owner 2026-12-14 (final): after booking a ride paid by card / Apple Pay / Google Pay never switches to pay in car
-    // (cash), not even a part of it (payExtraInCar): refused, never ignored. Switches TO a non-cash method (from cash or
-    // between non-cash methods) are allowed by the rule but need the new method's hold first; that switch flow is not
-    // built yet (the request is answered as before and the ride keeps its method).
+    // (cash), not even a part of it (payExtraInCar): refused, never ignored. A ride paid from the Movera wallet may.
+    // Switches TO a non-cash method need the new method's hold first; that switch flow is not built yet (the request is
+    // answered as before and the ride keeps its method). Checked after the ownership check (another rider gets 404).
     if (raw["payExtraInCar"] !== undefined || typeof raw["paymentMethod"] === "string") {
-      const row = await deps.db.selectFrom("trips").select("payment_method").where("trip_id", "=", id).executeTakeFirst();
+      const row = await readOwnTrip(deps.db, id, { actor: "rider", subjectId: who.subjectId });
       const wanted = raw["payExtraInCar"] !== undefined ? "cash" : String(raw["paymentMethod"]);
-      if (row && row.payment_method !== "cash" && wanted === "cash") {
+      if (isCardMethod(row.payment_method) && wanted === "cash") {
         throw badRequest("A ride paid by card cannot switch to paying in the car.", "payment_method_locked");
       }
     }

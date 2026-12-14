@@ -29,7 +29,7 @@ const C = contract as unknown as {
   configDefaults: { driverPayChangeMax: Record<string, Money>; countries: Record<string, { tips?: Money[] }>; tipRules: { cashAfterTrip: boolean; cashInCarMinutes: number; customAmount: boolean; customMax: Record<string, Money> } };
   finish: { receipt: { texts: Record<string, Record<string, string>> }; driverMoney: { texts: Record<string, Record<string, string>> } };
 };
-/** The methods a country may offer at all (cash, card, apple_pay; no google_pay). */
+/** The methods a country may offer at all (cash, card, apple_pay, google_pay: v0.18.223 cardPayments.googlePay). */
 export const ZONE_METHODS: readonly string[] = C.zonePaymentMethods.values;
 const TEXTS_RECEIPT = C.finish.receipt.texts;
 const TEXTS_MONEY = C.finish.driverMoney.texts;
@@ -67,7 +67,7 @@ export function paymentOptionsOf(doc: unknown, supported: readonly string[], cou
   return adminMethodsOf(doc).filter((m) => !isCardMethod(m) || cardOn).map((method) => ({ method, status: supported.includes(method) ? ("available" as const) : ("coming_soon" as const) }));
 }
 
-/** GET /rider/config, GET /driver/config: the served document with paymentOptions (without google_pay). */
+/** GET /rider/config, GET /driver/config: the served document with paymentOptions (card methods only while the zone switch is on). */
 export function withPaymentOptions(document: Record<string, unknown>, supported: readonly string[], country?: string | null): Record<string, unknown> {
   return { ...document, paymentMethods: adminMethodsOf(document), paymentOptions: paymentOptionsOf(document, supported, country), cardPayments: cardSettingsOf(document, country) };
 }

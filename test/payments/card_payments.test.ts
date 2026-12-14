@@ -501,7 +501,9 @@ describe("Fable fixes 2026-12-14", () => {
     expect(res.body["reason"]).toBe("paid_by_card_transfer");
     calls.length = 0;
     await Promise.all([0, 1].map(() => transferRun(db, sim.clock.now)));
-    expect(ops("transfer").filter((c) => (c["metadata"] as Record<string, string>)["payoutId"] === payoutId)).toHaveLength(1);
+    // Two runs at once may both send the outbox's one key (Stripe answers the same transfer for it): one key, one row.
+    expect(new Set(ops("transfer").filter((c) => (c["metadata"] as Record<string, string>)["payoutId"] === payoutId).map((c) => c["idempotencyKey"]))).toEqual(new Set([`card_payout:${payoutId}`]));
+    expect(await db.selectFrom("card_transfers").select("transfer_id").where("payout_id", "=", payoutId).execute()).toHaveLength(1);
   });
   it("(4) cash and card rides in the same week: transfer = the payout (card share less this week's cash) less OLDER owes only", async () => {
     const db = sim.database.db;
@@ -1038,5 +1040,30 @@ describe("owner 2026-12-14: Google Pay is taken like Apple Pay", () => {
     expect((await tripRow(tripId)).card_state).toBe("captured");
     declineHold = true;
     expect((await bookCard("google_pay", "pm_googlepay_token")).body["reason"]).toBe("payment_declined");
+  });
+});
+
+describe("owner 2026-12-14: only card methods are locked against cash; the lock comes after the ownership check", () => {
+  const patch = async (tripId: string, body: object, who: Rider = rider) => {
+    const v = (await rider.get(`/trips/${tripId}`)).body["version"];
+    return who.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, routeQuoteId: "rq_x", ...body });
+  };
+  it("apple_pay / google_pay -> cash refused; a wallet ride -> cash is not refused as locked; another rider gets 404", async () => {
+    await endAll();
+    await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card", "apple_pay", "google_pay"], cardPayments: { on: true, holdPercent: 20 } }));
+    for (const method of ["apple_pay", "google_pay"]) {
+      await endAll();
+      const { status, body } = await bookCard(method, `pm_${method}_token`);
+      expect(status, JSON.stringify(body)).toBe(201);
+      const res = await patch(body["tripId"] as string, { paymentMethod: "cash" });
+      expect([res.status, res.body["reason"]], method).toEqual([400, "payment_method_locked"]);
+    }
+    await endAll();
+    const walletTrip = (await rider.book()).tripId;
+    await sim.database.db.updateTable("trips").set({ payment_method: "wallet" }).where("trip_id", "=", walletTrip).execute();
+    expect((await patch(walletTrip, { paymentMethod: "cash" })).body["reason"]).not.toBe("payment_method_locked");
+    const someone = await sim.rider(1);
+    const other = await patch(walletTrip, { paymentMethod: "cash" }, someone);
+    expect(other.status).toBe(404);
   });
 });

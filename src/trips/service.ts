@@ -101,8 +101,8 @@ async function quotedPricing(ex: Executor, quote: { zone_id: string; pricing_ver
 const PAYMENT_METHODS = (contract as unknown as { paymentMethods: string[] }).paymentMethods;
 
 export async function createTrip(trx: Trx, riderId: string, request: unknown, options: { paymentMethods: readonly string[]; now: Date; app?: AppClient | null }): Promise<TripRow> {
-  // v0.18.10 (contract.json#finish.paymentMethods.booking): a method that no longer exists (google_pay) gets its clear
-  // reason, not a schema error.
+  // v0.18.10 (contract.json#finish.paymentMethods.booking): a method that does not exist (wallet, unknown) gets its clear
+  // reason, not a schema error. (google_pay is a method again since v0.18.223, cardPayments.googlePay.)
   const asked = (request as { paymentMethod?: unknown } | null)?.paymentMethod;
   if (typeof asked === "string" && !PAYMENT_METHODS.includes(asked)) throw badRequest("This payment method cannot be used. Choose another one.", "payment_method_not_available");
   // v0.18.205 (contract.json#guestBooking): the guest name is checked and normalised first (its own reason; the message
