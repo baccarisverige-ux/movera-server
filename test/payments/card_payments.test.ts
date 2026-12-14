@@ -22,20 +22,24 @@ let declineHold = false;
 let declineCharge = false;
 let declineCapture = false;
 let holdStatus = "requires_capture";
-const stripeHolds: Array<{ id: string; status: string; amountMinor: number; currency: string; paymentMethodId: string | null; metadata: Record<string, string> }> = [];
+let captureBefore: Date | undefined;
+let balance = 1_000_000_000;
+const stripeHolds: Array<{ id: string; status: string; amountMinor: number; currency: string; paymentMethodId: string | null; metadata: Record<string, string>; clientSecret?: string }> = [];
 let n = 0;
 const card: StripeCardApi = {
   async createCustomer(i) { calls.push({ op: "customer", ...i }); return { id: `cus_${i.riderId}` }; },
   async createSetupIntent(i) { calls.push({ op: "setup", ...i }); return { id: `seti_${++n}`, clientSecret: `seti_${n}_secret` }; },
   async createEphemeralKey(i) { calls.push({ op: "ephkey", ...i }); return { secret: "ek_test_fake" }; },
+  async createCustomerSession(i) { calls.push({ op: "custsession", ...i }); return { clientSecret: "cuss_test_fake" }; },
+  async availableBalance() { return balance; },
   async paymentMethod(id) { return { id, customerId: id.startsWith("pm_other") ? "cus_someone" : `cus_${id.split("__")[1] ?? ""}`, brand: "visa", last4: "4242" }; },
   async detachPaymentMethod(id) { calls.push({ op: "detach", id }); },
   async hold(i) {
     calls.push({ op: "hold", ...i });
     if (declineHold) throw new CardDeclined("insufficient_funds");
-    const pi = { id: `pi_${++n}`, status: holdStatus, amountMinor: i.amountMinor, clientSecret: `pi_${n}_secret` };
+    const pi = { id: `pi_${++n}`, status: holdStatus, amountMinor: i.amountMinor, clientSecret: `pi_${n}_secret`, ...(captureBefore ? { captureBefore } : {}) };
     intents.set(pi.id, pi);
-    stripeHolds.push({ id: pi.id, status: holdStatus, amountMinor: i.amountMinor, currency: i.currency, paymentMethodId: i.paymentMethodId, metadata: i.metadata });
+    stripeHolds.push({ id: pi.id, status: holdStatus, amountMinor: i.amountMinor, currency: i.currency, paymentMethodId: i.paymentMethodId, metadata: i.metadata, clientSecret: pi.clientSecret });
     return pi;
   },
   async capture(i) {
@@ -80,7 +84,10 @@ async function cardSwitch(on: boolean, holdPercent = 20) {
 }
 async function savedCard(): Promise<string> {
   const pm = `pm_card__${rider.id}`;
-  const res = await rider.post("/rider/cards", { paymentMethodId: pm });
+  // Saved once (card saves are rate-limited per rider and hour, Fable security 4).
+  const there = await sim.database.db.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", pm).where("removed_at", "is", null).executeTakeFirst();
+  if (there) return pm;
+  const res = await rider.post("/rider/cards", { paymentMethodId: pm, consent: true });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return pm;
 }
@@ -109,6 +116,8 @@ beforeEach(async () => {
   refunds.length = 0;
   declineHold = declineCharge = declineCapture = false;
   holdStatus = "requires_capture";
+  captureBefore = undefined;
+  balance = 1_000_000_000;
   for (const h of stripeHolds) h.status = "canceled";
   // Earlier tests' trips: ended and settled, their debts paid, so each test sees only its own.
   await sim.database.db.updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now }).where("ended_at", "is", null).execute();
@@ -313,13 +322,16 @@ describe("6 saved cards: Stripe customer + SetupIntent; only ids, brand, last 4"
   it("setup-intent, save, list, remove (kept with removed_at)", async () => {
     const setup = await rider.post("/rider/cards/setup-intent", {});
     expect(setup.status, JSON.stringify(setup.body)).toBe(200);
-    expect(setup.body).toMatchObject({ clientSecret: expect.stringMatching(/^seti_/), customerId: `cus_${rider.id}`, ephemeralKey: "ek_test_fake", publishableKey: "pk_test_fake" });
+    expect(setup.body).toMatchObject({ clientSecret: expect.stringMatching(/^seti_/), customerId: `cus_${rider.id}`, customerSessionClientSecret: "cuss_test_fake", publishableKey: "pk_test_fake", consentText: expect.stringContaining("charge it") });
+    expect(ops("setup")).toEqual([expect.objectContaining({ metadata: { riderId: rider.id, ip: expect.any(String) } })]);
+    expect((await rider.post("/rider/cards", { paymentMethodId: "pm_noconsent" })).status).toBe(400);
     const pm = await savedCard();
-    expect((await rider.post("/rider/cards", { paymentMethodId: "pm_other_x" })).body["reason"]).toBe("card_not_found");
+    expect((await rider.post("/rider/cards", { paymentMethodId: "pm_other_x", consent: true })).body["reason"]).toBe("card_not_found");
     const list = (await rider.get("/rider/cards")).body["cards"] as Json[];
     expect(list.find((c) => c["paymentMethodId"] === pm)).toEqual({ paymentMethodId: pm, brand: "visa", last4: "4242", createdAt: expect.any(String) });
     const cols = await sim.database.pool.query(`SELECT column_name FROM information_schema.columns WHERE table_name = 'rider_cards' ORDER BY ordinal_position`);
-    expect(cols.rows.map((r) => r.column_name)).toEqual(["payment_method_id", "rider_id", "brand", "last4", "created_at", "removed_at"]);
+    expect(cols.rows.map((r) => r.column_name)).toEqual(["payment_method_id", "rider_id", "brand", "last4", "created_at", "removed_at", "consent_text", "consent_at"]);
+    expect(await sim.database.db.selectFrom("rider_cards").select(["consent_text", "consent_at"]).where("payment_method_id", "=", pm).executeTakeFirstOrThrow()).toMatchObject({ consent_text: expect.stringContaining("charge it"), consent_at: expect.any(Date) });
     const del = await rider.send("DELETE", `/rider/cards/${pm}`);
     expect(del.status).toBe(200);
     expect(ops("detach")).toEqual([{ op: "detach", id: pm }]);
@@ -410,7 +422,11 @@ describe("Fable fixes 2026-12-14", () => {
     expect(first.status).toBe(402);
     expect(first.body["reason"]).toBe("payment_action_required");
     const piId = (first.body["details"] as string[]).find((d) => d.startsWith("paymentIntentId:"))!.split(":")[1]!;
-    expect(first.body["details"]).toContain(`clientSecret:${piId}_secret`);
+    // Fable security 6: never the secret in the error; the app reads it from its own intent.
+    expect(JSON.stringify(first.body)).not.toContain("secret");
+    expect((await rider.get(`/rider/cards/intents/${piId}`)).body).toEqual({ paymentIntentId: piId, clientSecret: `${piId}_secret` });
+    const otherRider = await sim.rider(2);
+    expect((await otherRider.get(`/rider/cards/intents/${piId}`)).status).toBe(404);
     expect(ops("cancel")).toEqual([]);
     // The rider finished the bank's check in Stripe's sheet: the intent is held now.
     stripeHolds.find((h) => h.id === piId)!.status = "requires_capture";
@@ -546,5 +562,145 @@ describe("Fable money fixes 2", () => {
     const lost = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
     expect(lost.reason).toMatchObject({ status: 402, options: { reason: "payment_declined" } });
     expect((await db.selectFrom("trips").select("trip_id").where("payment_intent_id", "=", pi).execute()).length).toBe(1);
+  });
+});
+
+describe("Fable security research fixes", () => {
+  const hook = (body: object, secret = HOOK, url = "/api/v1/webhooks/stripe") => {
+    const raw = JSON.stringify({ livemode: false, ...body });
+    return sim.app.inject({ method: "POST", url, headers: { "content-type": "application/json", "stripe-signature": stripeSignatureHeader(raw, secret, sim.clock.now) }, payload: raw });
+  };
+  it("(1, 2, 9, 12) the hold form: off-session saved, capture_before read back, MOVERA RIDE, keyed cancel", async () => {
+    const { stripeFromEnv } = await import("../../src/payments/stripe.js");
+    const sent: Array<{ url: string; body: string; key: string | null }> = [];
+    const fetcher = (async (url: string, init: RequestInit) => {
+      const headers = init.headers as Record<string, string>;
+      sent.push({ url, body: String(init.body ?? ""), key: headers["idempotency-key"] ?? null });
+      return new Response(JSON.stringify({ id: "pi_h", status: "requires_capture", amount: 120, latest_charge: { payment_method_details: { card: { capture_before: 1_800_000_000 } } } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const s = stripeFromEnv({ MOVERA_ENV: "staging", STRIPE_SECRET_KEY: "sk_test_FAKE", STRIPE_PUBLISHABLE_KEY: "pk_test_FAKE", STRIPE_WEBHOOK_SECRET: "whsec_FAKE" }, fetcher)!;
+    const held = await s.card!.hold({ amountMinor: 120, currency: "SEK", customerId: "cus_1", paymentMethodId: "pm_1", metadata: { purpose: "ride_fare" }, idempotencyKey: "ride_hold:t" });
+    const form = new URLSearchParams(sent[0]!.body);
+    expect(form.get("setup_future_usage")).toBe("off_session");
+    expect(form.get("capture_method")).toBe("manual");
+    expect(form.get("statement_descriptor_suffix")).toBe("RIDE");
+    expect(form.get("expand[]")).toBe("latest_charge");
+    expect(held.captureBefore).toEqual(new Date(1_800_000_000_000));
+    await s.card!.cancel("pi_h");
+    expect(sent[1]!.key).toBe("cancel:pi_h");
+  });
+  it("(2) the hold ends at capture_before; a booked ride gets ONE new hold about a day before pickup", async () => {
+    await cardSwitch(true);
+    const pm = await savedCard();
+    captureBefore = new Date(sim.clock.now.getTime() + 5 * 86_400_000);
+    const { body } = await bookCard("card", pm);
+    const tripId = body["tripId"] as string;
+    expect((await tripRow(tripId)).hold_expires_at).toEqual(captureBefore);
+    const db = sim.database.db;
+    // A booked ride 3 days away whose hold ends in 2 days: nothing yet (no chain of renewals).
+    await db.updateTable("trips").set({ kind: "scheduled", scheduled_at: new Date(sim.clock.now.getTime() + 3 * 86_400_000), hold_expires_at: new Date(sim.clock.now.getTime() + 2 * 86_400_000) }).where("trip_id", "=", tripId).execute();
+    calls.length = 0;
+    expect((await sweep()).renewed).toBe(0);
+    // About a day before pickup: one new hold, then no more.
+    // (its hold ends 25 h from now: it would not cover a pickup in 20 h plus the ride)
+    await db.updateTable("trips").set({ scheduled_at: new Date(sim.clock.now.getTime() + 20 * 3_600_000), hold_expires_at: new Date(sim.clock.now.getTime() + 25 * 3_600_000) }).where("trip_id", "=", tripId).execute();
+    captureBefore = new Date(sim.clock.now.getTime() + 5 * 86_400_000);
+    expect((await sweep()).renewed).toBe(1);
+    expect((await sweep()).renewed).toBe(0);
+    expect(ops("hold")).toHaveLength(1);
+  });
+  it("(3) a hold Stripe cancelled (expired): the end charges the whole price off-session, no capture", async () => {
+    await cardSwitch(true);
+    const pm = await savedCard();
+    const { body } = await bookCard("card", pm);
+    const tripId = body["tripId"] as string;
+    const pi = (await tripRow(tripId)).payment_intent_id!;
+    expect((await hook({ id: "evt_pi_cxl", type: "payment_intent.canceled", data: { object: { id: pi } } })).statusCode).toBe(200);
+    expect((await tripRow(tripId)).hold_expires_at).toEqual(sim.clock.now);
+    await sim.database.db.updateTable("trips").set({ status: "no_show", ended_at: sim.clock.now, payment_status: "captured", fare_minor: 3000, wallet_applied_minor: 0 }).where("trip_id", "=", tripId).execute();
+    calls.length = 0;
+    await sweep();
+    expect(ops("capture")).toEqual([]);
+    expect(ops("charge")).toEqual([expect.objectContaining({ amountMinor: 3000, idempotencyKey: `ride_extra:${tripId}` })]);
+  });
+  it("(3, 10) a dispute: evidence pack + alert; lost: the driver's share is taken back once (a payout line); won: nothing", async () => {
+    const db = sim.database.db;
+    const tripId = (await rider.book()).tripId;
+    await db.updateTable("trips").set({ status: "completed", ended_at: sim.clock.now, driver_id: driver.id, payment_method: "card", payment_status: "captured", fare_minor: 20000, driver_earnings_minor: 15000, payment_intent_id: "pi_disputed", card_state: "captured", card_captured_minor: 20000 }).where("trip_id", "=", tripId).execute();
+    const dispute = { id: "dp_1", amount: 20000, currency: "sek", reason: "fraudulent", payment_intent: "pi_disputed" };
+    expect((await hook({ id: "evt_dp_1", type: "charge.dispute.created", data: { object: { ...dispute, status: "needs_response" } } })).statusCode).toBe(200);
+    const row = await db.selectFrom("card_disputes").selectAll().where("dispute_id", "=", "dp_1").executeTakeFirstOrThrow();
+    expect(row.evidence).toMatchObject({ tripId, driverId: driver.id, finalPrice: sek(20000), priceAccepted: expect.any(Object), pickup: expect.any(Object), dropoff: expect.any(Object) });
+    const { findCauses } = await import("../../src/alerts/detector.js");
+    expect((await findCauses(db, sim.clock.now)).some((c) => c.key === "card:dispute:dp_1" && c.kind === "payment_failed")).toBe(true);
+    await hook({ id: "evt_dp_2", type: "charge.dispute.closed", data: { object: { ...dispute, status: "lost" } } });
+    await hook({ id: "evt_dp_3", type: "charge.dispute.closed", data: { object: { ...dispute, status: "lost" } } });
+    const adj = await db.selectFrom("earnings_entries").select("amount_minor").where("trip_id", "=", tripId).where("kind", "=", "adjustment").execute();
+    expect(adj.map((a) => Number(a.amount_minor))).toEqual([-15000]);
+    // Won: nothing taken, the alert is solved.
+    await hook({ id: "evt_dp_w1", type: "charge.dispute.created", data: { object: { ...dispute, id: "dp_2", status: "needs_response" } } });
+    await hook({ id: "evt_dp_w2", type: "charge.dispute.closed", data: { object: { ...dispute, id: "dp_2", status: "won" } } });
+    expect((await db.selectFrom("card_disputes").select("clawed_back_minor").where("dispute_id", "=", "dp_2").executeTakeFirstOrThrow()).clawed_back_minor).toBe("0");
+    expect((await db.selectFrom("card_alerts").select("solved_at").where("alert_key", "=", "dispute:dp_2").executeTakeFirstOrThrow()).solved_at).not.toBeNull();
+    // A failed refund and a reversed transfer are alerts too.
+    await hook({ id: "evt_rf", type: "refund.failed", data: { object: { id: "re_x", payment_intent: "pi_disputed", status: "failed", failure_reason: "expired_or_canceled_card" } } });
+    expect(await db.selectFrom("card_alerts").select("alert_key").where("alert_key", "=", "refund_failed:re_x").executeTakeFirst()).toBeTruthy();
+  });
+  it("(5) Connect events come to their own endpoint with their own secret; payouts off sets the account back to pending", async () => {
+    const accountId = `acct_${driver.id}`;
+    const body = { id: "evt_conn_1", type: "account.updated", data: { object: { id: accountId, payouts_enabled: false, requirements: { disabled_reason: "requirements.past_due" } } } };
+    // Without STRIPE_CONNECT_WEBHOOK_SECRET on this server: 503.
+    expect((await hook(body, "whsec_connect_x", "/api/v1/webhooks/stripe-connect")).statusCode).toBe(503);
+    const { accountUpdated } = await import("../../src/payments/connect.js");
+    await sim.database.db.transaction().execute((trx) => accountUpdated(trx, body.data.object, sim.clock.now));
+    expect((await sim.database.db.selectFrom("driver_payout_accounts").select("status").where("account_id", "=", accountId).executeTakeFirstOrThrow()).status).toBe("pending");
+    await sim.database.db.transaction().execute((trx) => accountUpdated(trx, { id: accountId, payouts_enabled: true, requirements: {} }, sim.clock.now));
+    expect((await sim.database.db.selectFrom("driver_payout_accounts").select("status").where("account_id", "=", accountId).executeTakeFirstOrThrow()).status).toBe("active");
+  });
+  it("(5) with the Connect secret set: signed with it = handled once; signed with the platform secret = refused", async () => {
+    const { buildApp } = await import("../../src/app.js");
+    const { readEnv } = await import("../../src/env.js");
+    const app2 = await buildApp({ env: readEnv({ MOVERA_ENV: "staging", DATABASE_URL: sim.database.url, JWT_SECRET: "a".repeat(64), STRIPE_CONNECT_WEBHOOK_SECRET: "whsec_connect_only" }), logger: false, db: sim.database.db, clock: () => sim.clock.now, stripe: fake });
+    try {
+      const raw = JSON.stringify({ id: "evt_conn_2", type: "account.updated", livemode: false, data: { object: { id: `acct_${driver.id}`, payouts_enabled: true } } });
+      const send = (secret: string) => app2.inject({ method: "POST", url: "/api/v1/webhooks/stripe-connect", headers: { "content-type": "application/json", "stripe-signature": stripeSignatureHeader(raw, secret, sim.clock.now) }, payload: raw });
+      expect((await send(HOOK)).statusCode).toBe(400);
+      expect((await send("whsec_connect_only")).statusCode).toBe(200);
+    } finally {
+      await app2.close();
+      setCardStripe(fake);
+    }
+  });
+  it("(4) setups and saves are rate-limited per rider (429) and saved cards are capped (409)", async () => {
+    const r2 = await sim.rider(1);
+    const codes: number[] = [];
+    for (let i = 0; i < 6; i++) codes.push((await r2.post("/rider/cards/setup-intent", {})).status);
+    expect(codes).toEqual([200, 200, 200, 200, 200, 429]);
+    const { CARD_LIMITS } = await import("../../src/payments/cardRoutes.js");
+    await sim.database.db.insertInto("rider_cards").values(Array.from({ length: CARD_LIMITS.savedCards }, (_, i) => ({ payment_method_id: `pm_cap_${i}`, rider_id: rider.id, brand: "visa", last4: "0000", created_at: sim.clock.now, removed_at: null }))).execute();
+    sim.clock.now = new Date(sim.clock.now.getTime() + 2 * 3_600_000);
+    expect((await rider.post("/rider/cards/setup-intent", {})).body["reason"]).toBe("card_limit_reached");
+    await sim.database.db.updateTable("rider_cards").set({ removed_at: sim.clock.now }).where("payment_method_id", "like", "pm_cap_%").execute();
+  });
+  it("(8) a card that holds a ride or owes a debt cannot be removed (409 card_in_use)", async () => {
+    await cardSwitch(true);
+    const pm = await savedCard();
+    await bookCard("card", pm);
+    const res = await rider.send("DELETE", `/rider/cards/${pm}`);
+    expect(res.status).toBe(409);
+    expect(res.body["reason"]).toBe("card_in_use");
+  });
+  it("(10) the platform balance below the planned transfers: an alert and no transfer of that currency", async () => {
+    const db = sim.database.db;
+    await db.updateTable("driver_payout_accounts").set({ status: "active" }).where("driver_id", "=", driver.id).execute();
+    const payoutId = newId("pyt", sim.clock.now.getTime() + 7);
+    await db.insertInto("payouts").values({ payout_id: payoutId, driver_id: driver.id, zone_id: "Z001", currency: "SEK", amount_minor: 9000, lines: JSON.stringify([]), trip_count: 1, source: "weekly", status: "pending", period_start: new Date("2026-09-28T00:00:00Z"), period_end: new Date("2026-10-05T00:00:00Z"), created_at: sim.clock.now } as never).execute();
+    balance = 100;
+    calls.length = 0;
+    expect(await db.transaction().execute((trx) => transferRun(trx, sim.clock.now))).toBe(0);
+    expect(ops("transfer")).toEqual([]);
+    expect(await db.selectFrom("card_alerts").select("alert_key").where("alert_key", "like", "low_balance:SEK:%").executeTakeFirst()).toBeTruthy();
+    balance = 1_000_000_000;
+    expect(await db.transaction().execute((trx) => transferRun(trx, sim.clock.now))).toBeGreaterThanOrEqual(1);
   });
 });

@@ -3,6 +3,7 @@ import { API_PREFIX } from "../http/prefix.js";
 import type { Db, Trx } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
 import { accountUpdated } from "./connect.js";
+import { handleCardEvent } from "./cardEvents.js";
 import { verifyStripeSignature, type StripeApi, type StripeEvent, type StripePaymentsTable, type StripePurpose } from "./stripe.js";
 
 /**
@@ -31,6 +32,8 @@ export async function handleStripeEvent(trx: Trx, uses: Partial<Record<StripePur
   // v0.18.223 (contract.json#cardPayments.payout): a driver's Stripe Connect account was updated (payouts on = active).
   // Ride holds and captures are not stripe_payments rows, so their events end below without touching fee or invoice.
   if (event.type === "account.updated") return accountUpdated(trx, object, now);
+  // Fable security 3: ride fares and driver transfers (disputes, expired holds, failed refunds, transfer problems).
+  if (await handleCardEvent(trx, event, now)) return;
   const intentId = String(event.type.startsWith("charge.") ? object["payment_intent"] ?? "" : object["id"] ?? "");
   if (!intentId) return;
   const seen = await trx.selectFrom("stripe_payments").select(["purpose", "subject_id"]).where("payment_intent_id", "=", intentId).executeTakeFirst();
@@ -77,7 +80,7 @@ export async function handleStripeEvent(trx: Trx, uses: Partial<Record<StripePur
   }
 }
 
-export async function stripeWebhookRoutes(app: FastifyInstance, deps: { db: Db; stripe: StripeApi | null; uses: Partial<Record<StripePurpose, StripeUse>>; clock?: () => Date }) {
+export async function stripeWebhookRoutes(app: FastifyInstance, deps: { db: Db; stripe: StripeApi | null; uses: Partial<Record<StripePurpose, StripeUse>>; clock?: () => Date; connectSecret?: string | undefined }) {
   const now = deps.clock ?? (() => new Date());
   await app.register(async (scope) => {
     // The signature is over the exact bytes Stripe sent: this scope keeps the body as text.
@@ -99,6 +102,29 @@ export async function stripeWebhookRoutes(app: FastifyInstance, deps: { db: Db; 
       // Live mode (contract.json#stripeFees.webhook): an event of the other mode than the keys' is refused (wrong_mode).
       if (event.livemode !== ((deps.stripe.mode ?? "test") === "live")) throw new ApiError("invalid_request", "The Stripe event is of the other mode (test or live) than this server.", { reason: "wrong_mode" });
       await deps.db.transaction().execute((trx) => handleStripeEvent(trx, deps.uses, event, now(), (msg, data) => request.log.warn(data, msg)));
+      return { received: true };
+    });
+    // v0.18.223 (Fable security 5): Stripe Connect events (from the drivers' connected accounts) come to their own
+    // endpoint, signed with its own secret (STRIPE_CONNECT_WEBHOOK_SECRET). Only account.updated is acted on; each event
+    // id once (stripe_events). Without that secret the endpoint answers 503 (the app asks Stripe again on GET).
+    scope.post(`${API_PREFIX}/webhooks/stripe-connect`, async (request) => {
+      const raw = typeof request.body === "string" ? request.body : "";
+      const secret = deps.connectSecret ?? "";
+      if (!deps.stripe || !secret.startsWith("whsec_")) throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });
+      const header = request.headers["stripe-signature"];
+      if (!verifyStripeSignature(raw, typeof header === "string" ? header : undefined, secret, now())) throw new ApiError("invalid_request", "The Stripe signature is not valid.", { reason: "bad_signature" });
+      let event: StripeEvent;
+      try {
+        event = JSON.parse(raw) as StripeEvent;
+      } catch {
+        throw new ApiError("invalid_request", "The Stripe event is not valid.", { reason: "bad_signature" });
+      }
+      if (typeof event?.id !== "string" || typeof event.type !== "string") throw new ApiError("invalid_request", "The Stripe event is not valid.", { reason: "bad_signature" });
+      if (event.livemode !== ((deps.stripe.mode ?? "test") === "live")) throw new ApiError("invalid_request", "The Stripe event is of the other mode (test or live) than this server.", { reason: "wrong_mode" });
+      await deps.db.transaction().execute(async (trx) => {
+        const first = await trx.insertInto("stripe_events").values({ event_id: event.id, type: event.type, received_at: now() }).onConflict((oc) => oc.column("event_id").doNothing()).returning("event_id").executeTakeFirst();
+        if (first && event.type === "account.updated") await accountUpdated(trx, event.data?.object ?? {}, now());
+      });
       return { received: true };
     });
   });

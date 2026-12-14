@@ -160,6 +160,8 @@ const schema = z.object({
   STRIPE_SECRET_KEY: z.string().max(300).optional(),
   STRIPE_PUBLISHABLE_KEY: z.string().max(300).optional(),
   STRIPE_WEBHOOK_SECRET: z.string().max(300).optional(),
+  /** v0.18.223 (Fable security 5): the signing secret of the Stripe Connect webhook endpoint (drivers' accounts). */
+  STRIPE_CONNECT_WEBHOOK_SECRET: z.string().max(300).optional(),
   PAYMENT_METHODS_PAUSED: z
     .string()
     .default("")

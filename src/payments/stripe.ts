@@ -80,8 +80,13 @@ export interface StripeApi {
   readonly card?: StripeCardApi;
 }
 
+/** One Stripe API version for every call (Fable security 7). */
+export const STRIPE_API_VERSION = "2024-06-20";
+/** Fable security 9: the card statement reads "MOVERA RIDE" (the account's descriptor MOVERA + this suffix). */
+export const STATEMENT_SUFFIX = "RIDE";
+
 /** A PaymentIntent's state as the card flows read it (requires_capture = held; succeeded = charged). */
-export type CardIntent = { id: string; status: string; amountMinor: number; clientSecret?: string };
+export type CardIntent = { id: string; status: string; amountMinor: number; clientSecret?: string; /** The card network's last moment to capture (Charge.payment_method_details.card.capture_before). */ captureBefore?: Date };
 export type StoredIntent = CardIntent & { currency: string; paymentMethodId: string | null; metadata: Record<string, string> };
 /**
  * contract.json#cardPayments (Stripe TEST mode until the owner connects the real account). Holds are manual-capture
@@ -89,8 +94,13 @@ export type StoredIntent = CardIntent & { currency: string; paymentMethodId: str
  */
 export interface StripeCardApi {
   createCustomer(input: { riderId: string; idempotencyKey: string }): Promise<{ id: string }>;
-  createSetupIntent(input: { customerId: string; idempotencyKey: string }): Promise<{ id: string; clientSecret: string }>;
+  /** metadata: Radar signals (riderId, the caller's IP) on the setup. */
+  createSetupIntent(input: { customerId: string; idempotencyKey: string; metadata?: Record<string, string> }): Promise<{ id: string; clientSecret: string }>;
   createEphemeralKey(input: { customerId: string }): Promise<{ secret: string }>;
+  /** Fable security 7: the PaymentSheet's customer access (CustomerSession, mobile payment element, save / remove). */
+  createCustomerSession(input: { customerId: string }): Promise<{ clientSecret: string }>;
+  /** The platform's available balance in a currency (minor units), for the check before the weekly transfers. */
+  availableBalance(currency: string): Promise<number>;
   paymentMethod(id: string): Promise<{ id: string; customerId: string | null; brand: string; last4: string }>;
   detachPaymentMethod(id: string): Promise<void>;
   /** A manual-capture hold, confirmed now (the rider is in the app). */
@@ -120,7 +130,7 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
   const post = async (path: string, form: Record<string, string>, idempotencyKey?: string) => {
     const res = await fetcher(`https://api.stripe.com/v1/${path}`, {
       method: "POST",
-      headers: { authorization: `Bearer ${secret}`, "content-type": "application/x-www-form-urlencoded", ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}) },
+      headers: { authorization: `Bearer ${secret}`, "content-type": "application/x-www-form-urlencoded", "stripe-version": STRIPE_API_VERSION, ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}) },
       body: new URLSearchParams(form).toString(),
       signal: AbortSignal.timeout(15_000),
     });
@@ -135,12 +145,21 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     return body;
   };
   const get = async (path: string) => {
-    const res = await fetcher(`https://api.stripe.com/v1/${path}`, { headers: { authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(15_000) });
+    const res = await fetcher(`https://api.stripe.com/v1/${path}`, { headers: { authorization: `Bearer ${secret}`, "stripe-version": STRIPE_API_VERSION }, signal: AbortSignal.timeout(15_000) });
     const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) throw new ApiError("unavailable", "The card payment service did not answer.", { reason: "payments_unavailable" });
     return body;
   };
-  const intent = (pi: Record<string, unknown>): CardIntent => ({ id: String(pi["id"]), status: String(pi["status"]), amountMinor: Number(pi["amount"]), ...(pi["client_secret"] ? { clientSecret: String(pi["client_secret"]) } : {}) });
+  const captureBeforeOf = (pi: Record<string, unknown>): Date | null => {
+    const charge = pi["latest_charge"];
+    const card = charge && typeof charge === "object" ? (((charge as Record<string, unknown>)["payment_method_details"] as Record<string, unknown> | undefined)?.["card"] as Record<string, unknown> | undefined) : undefined;
+    const at = Number(card?.["capture_before"]);
+    return Number.isFinite(at) && at > 0 ? new Date(at * 1000) : null;
+  };
+  const intent = (pi: Record<string, unknown>): CardIntent => {
+    const before = captureBeforeOf(pi);
+    return { id: String(pi["id"]), status: String(pi["status"]), amountMinor: Number(pi["amount"]), ...(pi["client_secret"] ? { clientSecret: String(pi["client_secret"]) } : {}), ...(before ? { captureBefore: before } : {}) };
+  };
   const stored = (pi: Record<string, unknown>): StoredIntent => ({ ...intent(pi), currency: String(pi["currency"] ?? "").toUpperCase(), paymentMethodId: pi["payment_method"] ? String(pi["payment_method"]) : null, metadata: (pi["metadata"] ?? {}) as Record<string, string> });
   const meta = (form: Record<string, string>, metadata: Record<string, string>) => {
     for (const [k, v] of Object.entries(metadata)) form[`metadata[${k}]`] = v;
@@ -150,14 +169,14 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     async createCustomer({ riderId, idempotencyKey }) {
       return { id: String((await post("customers", { "metadata[riderId]": riderId }, idempotencyKey))["id"]) };
     },
-    async createSetupIntent({ customerId, idempotencyKey }) {
-      const si = await post("setup_intents", { customer: customerId, usage: "off_session", "automatic_payment_methods[enabled]": "true" }, idempotencyKey);
+    async createSetupIntent({ customerId, idempotencyKey, metadata }) {
+      const si = await post("setup_intents", { customer: customerId, usage: "off_session", "automatic_payment_methods[enabled]": "true", ...(metadata ? Object.fromEntries(Object.entries(metadata).map(([k, v]) => [`metadata[${k}]`, v])) : {}) }, idempotencyKey);
       return { id: String(si["id"]), clientSecret: String(si["client_secret"]) };
     },
     async createEphemeralKey({ customerId }) {
       const res = await fetcher("https://api.stripe.com/v1/ephemeral_keys", {
         method: "POST",
-        headers: { authorization: `Bearer ${secret}`, "content-type": "application/x-www-form-urlencoded", "stripe-version": "2024-06-20" },
+        headers: { authorization: `Bearer ${secret}`, "content-type": "application/x-www-form-urlencoded", "stripe-version": STRIPE_API_VERSION },
         body: new URLSearchParams({ customer: customerId }).toString(),
         signal: AbortSignal.timeout(15_000),
       });
@@ -174,18 +193,36 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
       await post(`payment_methods/${encodeURIComponent(id)}/detach`, {});
     },
     async hold({ amountMinor, currency, customerId, paymentMethodId, metadata, idempotencyKey }) {
-      const form = meta({ amount: String(amountMinor), currency: currency.toLowerCase(), customer: customerId, payment_method: paymentMethodId, capture_method: "manual", confirm: "true", "automatic_payment_methods[enabled]": "true", "automatic_payment_methods[allow_redirects]": "never" }, metadata);
+      // Fable security 1, 2, 9: saved for later off-session charges (extra above the hold, debt retries, re-hold), the
+      // network's capture deadline read back (capture_before), and "RIDE" after the account's descriptor (MOVERA RIDE).
+      const form = meta({ amount: String(amountMinor), currency: currency.toLowerCase(), customer: customerId, payment_method: paymentMethodId, capture_method: "manual", confirm: "true", setup_future_usage: "off_session", statement_descriptor_suffix: STATEMENT_SUFFIX, "expand[]": "latest_charge", "automatic_payment_methods[enabled]": "true", "automatic_payment_methods[allow_redirects]": "never" }, metadata);
       return intent(await post("payment_intents", form, idempotencyKey));
     },
     async capture({ paymentIntentId, amountMinor, idempotencyKey }) {
       return intent(await post(`payment_intents/${encodeURIComponent(paymentIntentId)}/capture`, { amount_to_capture: String(amountMinor) }, idempotencyKey));
     },
     async charge({ amountMinor, currency, customerId, paymentMethodId, metadata, idempotencyKey }) {
-      const form = meta({ amount: String(amountMinor), currency: currency.toLowerCase(), customer: customerId, payment_method: paymentMethodId, off_session: "true", confirm: "true" }, metadata);
+      const form = meta({ amount: String(amountMinor), currency: currency.toLowerCase(), customer: customerId, payment_method: paymentMethodId, off_session: "true", confirm: "true", statement_descriptor_suffix: STATEMENT_SUFFIX }, metadata);
       return intent(await post("payment_intents", form, idempotencyKey));
     },
     async cancel(paymentIntentId) {
-      await post(`payment_intents/${encodeURIComponent(paymentIntentId)}/cancel`, {});
+      // Fable security 12: one key per intent, so a repeated cancel is the same request.
+      await post(`payment_intents/${encodeURIComponent(paymentIntentId)}/cancel`, {}, `cancel:${paymentIntentId}`);
+    },
+    async createCustomerSession({ customerId }) {
+      const form = {
+        customer: customerId,
+        "components[mobile_payment_element][enabled]": "true",
+        "components[mobile_payment_element][features][payment_method_save]": "enabled",
+        "components[mobile_payment_element][features][payment_method_remove]": "enabled",
+        "components[mobile_payment_element][features][payment_method_redisplay]": "enabled",
+      };
+      return { clientSecret: String((await post("customer_sessions", form))["client_secret"]) };
+    },
+    async availableBalance(currency) {
+      const list = (await get("balance"))["available"];
+      const row = (Array.isArray(list) ? (list as Array<Record<string, unknown>>) : []).find((b) => String(b["currency"]).toUpperCase() === currency.toUpperCase());
+      return Number(row?.["amount"] ?? 0);
     },
     async retrieveIntent(id) {
       return stored(await get(`payment_intents/${encodeURIComponent(id)}`));

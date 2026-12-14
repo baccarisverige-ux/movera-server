@@ -29,6 +29,9 @@ const EXTRA: Record<string, Op> = {
   "GET /rider/cards": { actors: ["rider"] },
   "DELETE /rider/cards/:paymentMethodId": { actors: ["rider"] },
   "GET /rider/card-debts": { actors: ["rider"] },
+  "GET /rider/cards/intents/:paymentIntentId": { actors: ["rider"] },
+  // Stripe Connect events (signed with STRIPE_CONNECT_WEBHOOK_SECRET; no sign-in, like /webhooks/stripe).
+  "POST /webhooks/stripe-connect": { actors: [], public: true },
 };
 const contractOps = () => contractOpsOf(EXTRA);
 

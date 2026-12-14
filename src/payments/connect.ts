@@ -7,6 +7,7 @@ import { sql } from "kysely";
 import { moveraBalanceOf, owedByDriver, PAID_AFTER_PAYOUT } from "../drivers/owes.js";
 import { ApiError } from "../http/errors.js";
 import { cardFlows } from "./rideCard.js";
+import { alertOnce } from "./cardEvents.js";
 import type { StripeCardApi } from "./stripe.js";
 import "./cardSchema.js";
 
@@ -84,12 +85,15 @@ export async function onboardingLink(trx: Trx, driverId: string, urls: { refresh
 /** Stripe's account.updated webhook: payouts on = the account is active. */
 export async function accountUpdated(trx: Trx, object: Record<string, unknown>, now: Date): Promise<void> {
   const id = String(object["id"] ?? "");
-  if (!id || object["payouts_enabled"] !== true) return;
-  await trx.updateTable("driver_payout_accounts").set({ status: "active", updated_at: now }).where("account_id", "=", id).where("status", "=", "pending").execute();
+  if (!id) return;
+  // Fable security 5: Stripe asking for more (disabled_reason) or payouts off sets the account back to pending.
+  const requirements = (object["requirements"] ?? {}) as Record<string, unknown>;
+  const on = object["payouts_enabled"] === true && !requirements["disabled_reason"];
+  await trx.updateTable("driver_payout_accounts").set({ status: on ? "active" : "pending", updated_at: now }).where("account_id", "=", id).where("status", "=", on ? "pending" : "active").execute();
 }
 
 /** One driver's transfers (driver row locked first, as the payout step and "Driver paid Movera"). */
-export async function transferDriver(trx: Trx, card: StripeCardApi, driverId: string, now: Date): Promise<number> {
+export async function transferDriver(trx: Trx, card: StripeCardApi, driverId: string, now: Date, skipCurrencies: ReadonlySet<string> = new Set()): Promise<number> {
   const driver = await trx.selectFrom("drivers").select(["driver_id", "zone_ids"]).where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
   const account = await trx.selectFrom("driver_payout_accounts").selectAll().where("driver_id", "=", driverId).executeTakeFirst();
   if (!driver || account?.status !== "active") return 0;
@@ -97,7 +101,7 @@ export async function transferDriver(trx: Trx, card: StripeCardApi, driverId: st
   for (const listed of await pendingPayouts(trx, driverId)) {
     // Fable 2026-12-14 (3): the payout row locked and read again (an admin "Mark as paid" in between wins, never both).
     const payout = await trx.selectFrom("payouts").select(["payout_id", "zone_id", "currency", "amount_minor", "period_start", "status"]).where("payout_id", "=", listed.payout_id).forUpdate().executeTakeFirst();
-    if (!payout || payout.status !== "pending" || Number(payout.amount_minor) <= 0) continue;
+    if (!payout || payout.status !== "pending" || Number(payout.amount_minor) <= 0 || skipCurrencies.has(payout.currency)) continue;
     if (await trx.selectFrom("card_transfers").select("payout_id").where("payout_id", "=", payout.payout_id).executeTakeFirst()) continue;
     const gross = Number(payout.amount_minor);
     // Fable 2026-12-14 (4): the payout already has this period's cash taken off; only OLDER owes (negative payouts of
@@ -149,7 +153,27 @@ export async function transferRun(trx: Trx, now: Date, limit = 50): Promise<numb
     .where("p.amount_minor", ">", "0")
     .limit(limit)
     .execute();
+  // Fable security 10: the platform balance must cover the planned transfers of each currency; if not, an alert for the
+  // admin and that currency waits for the next run (never a half run).
+  const planned = await trx
+    .selectFrom("payouts as p")
+    .innerJoin("driver_payout_accounts as a", "a.driver_id", "p.driver_id")
+    .select(["p.currency", sql<string>`sum(p.amount_minor)`.as("sum")])
+    .where("a.status", "=", "active")
+    .where("p.status", "=", "pending")
+    .where("p.amount_minor", ">", "0")
+    .where(({ not, exists, selectFrom }) => not(exists(selectFrom("card_transfers").select("card_transfers.payout_id").whereRef("card_transfers.payout_id", "=", "p.payout_id"))))
+    .groupBy("p.currency")
+    .execute();
+  const short = new Set<string>();
+  for (const row of planned) {
+    const available = await card.availableBalance(row.currency);
+    if (available < Number(row.sum)) {
+      short.add(row.currency);
+      await alertOnce(trx, `low_balance:${row.currency}:${now.toISOString().slice(0, 10)}`, { title: "Stripe balance is below the planned driver card payouts", detail: `${row.currency}: available ${available}, planned ${row.sum}` }, now);
+    }
+  }
   let sent = 0;
-  for (const d of drivers) sent += await transferDriver(trx, card, d.driver_id, now);
+  for (const d of drivers) sent += await transferDriver(trx, card, d.driver_id, now, short);
   return sent;
 }

@@ -288,6 +288,15 @@ async function moneyCauses(ctx: Ctx): Promise<Cause[]> {
     const k = settingsOf(ctx, country).kind("refund_approval");
     if (k.on) out.push({ key: `refund_approval:${f.refund_id}`, kind: "refund_approval", country, zoneId: f.zone_id, level: k.level, title: T("A refund of {0} waits for approval", [major(f.amount_minor, f.currency)]), detail: T("{0}", [f.trip_id]), ref: { refundId: f.refund_id, tripId: f.trip_id } });
   }
+  // v0.18.223 (Fable security 3, 10): card money problems (disputes, failed refunds, transfers, low platform balance)
+  // are served as payment_failed alerts while open.
+  const cardAlerts = await sql<{ alert_key: string; zone_id: string | null; trip_id: string | null; driver_id: string | null; title: string; detail: string | null }>`
+    SELECT alert_key, zone_id, trip_id, driver_id, title, detail FROM card_alerts WHERE solved_at IS NULL ORDER BY created_at LIMIT 500`.execute(ctx.ex);
+  for (const c of cardAlerts.rows) {
+    const country = countryOf(ctx, c.zone_id);
+    const k = settingsOf(ctx, country).kind("payment_failed");
+    if (k.on) out.push({ key: `card:${c.alert_key}`, kind: "payment_failed", country, zoneId: c.zone_id, level: k.level, title: T(c.title, []), detail: T("{0}", [c.detail ?? c.alert_key]), ref: { ...(c.trip_id ? { tripId: c.trip_id } : {}), ...(c.driver_id ? { driverId: c.driver_id } : {}) } });
+  }
   const floor = payoutFloorMinor(ctx);
   const payouts = floor === null ? { rows: [] } : await sql<{ payout_id: string; driver_id: string; zone_id: string | null; amount_minor: string; currency: string; first_name: string; country: string | null }>`
     SELECT p.payout_id, p.driver_id, coalesce(p.zone_id, d.zone_ids[1]) AS zone_id, p.amount_minor, p.currency, d.first_name, d.country

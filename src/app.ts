@@ -442,7 +442,7 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     if (mapCarRoads.load.loaded.length > 0) app.log.info({ event: "road_files_loaded", files: mapCarRoads.load.loaded.map((f) => f.file) }, "map cars on roads: road files loaded");
     await mapCarsAdminRoutes(app, { db, jwtSecret, nearbyRoads: mapCarRoads, ...(clock ? { clock } : {}) });
     await tripRoutes(app, { db, jwtSecret, nearbyRoads: mapCarRoads, router: roads, ...(trafficRoads ? { traffic: trafficRoads } : {}), paymentMethods, currency: "SEK", nearbyCacheMs: env.NEARBY_CACHE_MS, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
-    await stripeWebhookRoutes(app, { db, stripe: payments, uses: { rider_fee: riderFeeUse, driver_invoice: driverInvoiceUse }, ...(clock ? { clock } : {}) });
+    await stripeWebhookRoutes(app, { db, stripe: payments, uses: { rider_fee: riderFeeUse, driver_invoice: driverInvoiceUse }, connectSecret: env.STRIPE_CONNECT_WEBHOOK_SECRET, ...(clock ? { clock } : {}) });
     // v0.18.223: saved cards, card debts, the driver's payout account (Stripe Connect Express).
     await cardRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     await adminTripRoutes(app, { db, jwtSecret, currency: "SEK", stripe: payments, ...(clock ? { clock } : {}) });

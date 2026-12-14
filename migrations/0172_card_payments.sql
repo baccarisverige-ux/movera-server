@@ -30,7 +30,10 @@ CREATE TABLE IF NOT EXISTS rider_cards (
   brand       text NOT NULL,
   last4       char(4) NOT NULL CHECK (last4 ~ '^[0-9]{4}$'),
   created_at  timestamptz NOT NULL,
-  removed_at  timestamptz
+  removed_at  timestamptz,
+  -- Fable security 9: the standing agreement for off-session charges the rider accepted when saving the card.
+  consent_text text,
+  consent_at  timestamptz
 );
 CREATE INDEX IF NOT EXISTS rider_cards_rider ON rider_cards (rider_id) WHERE removed_at IS NULL;
 
@@ -76,8 +79,35 @@ CREATE TABLE IF NOT EXISTS card_transfers (
   created_at     timestamptz NOT NULL
 );
 
--- undo:
--- DROP TABLE IF EXISTS card_transfers;
+-- Fable security 3: card disputes (chargebacks) of ride fares, with the evidence pack built when Stripe opens them.
+CREATE TABLE IF NOT EXISTS card_disputes (
+  dispute_id   text PRIMARY KEY,
+  trip_id      text REFERENCES trips (trip_id),
+  payment_intent_id text NOT NULL,
+  currency     char(3) NOT NULL,
+  amount_minor bigint NOT NULL,
+  reason       text,
+  status       text NOT NULL,
+  evidence     jsonb NOT NULL,
+  clawed_back_minor bigint NOT NULL DEFAULT 0,
+  created_at   timestamptz NOT NULL,
+  closed_at    timestamptz
+);
+-- Card money problems the admin must see (disputes, failed refunds, reversed or failed transfers, low platform
+-- balance): served as payment_failed alerts until solved_at.
+CREATE TABLE IF NOT EXISTS card_alerts (
+  alert_key  text PRIMARY KEY,
+  zone_id    text,
+  trip_id    text,
+  driver_id  text,
+  title      text NOT NULL,
+  detail     text,
+  created_at timestamptz NOT NULL,
+  solved_at  timestamptz
+);
+CREATE INDEX IF NOT EXISTS card_alerts_open ON card_alerts (created_at) WHERE solved_at IS NULL;
+
+-- DROP TABLE IF EXISTS card_alerts; DROP TABLE IF EXISTS card_disputes; DROP TABLE IF EXISTS card_transfers;
 -- DROP TABLE IF EXISTS driver_payout_accounts; DROP TABLE IF EXISTS rider_card_debts; DROP TABLE IF EXISTS rider_cards;
 -- DROP TABLE IF EXISTS rider_stripe_customers; DROP INDEX IF EXISTS trips_card_held; DROP INDEX IF EXISTS trips_payment_intent_once;
 -- ALTER TABLE trips DROP CONSTRAINT IF EXISTS trips_card_state_check;

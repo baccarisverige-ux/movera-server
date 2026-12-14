@@ -6,7 +6,7 @@ type At = ColumnType<Date, Date, Date>;
 type MaybeAt = ColumnType<Date | null, Date | null | undefined, Date | null>;
 
 export interface RiderStripeCustomersTable { rider_id: string; customer_id: string; created_at: At }
-export interface RiderCardsTable { payment_method_id: string; rider_id: string; brand: string; last4: string; created_at: At; removed_at: MaybeAt }
+export interface RiderCardsTable { payment_method_id: string; rider_id: string; brand: string; last4: string; created_at: At; removed_at: MaybeAt; consent_text: ColumnType<string | null, string | null | undefined, string | null>; consent_at: MaybeAt }
 export interface RiderCardDebtsTable {
   debt_id: string;
   rider_id: string;
@@ -24,6 +24,8 @@ export interface RiderCardDebtsTable {
 }
 export interface DriverPayoutAccountsTable { driver_id: string; account_id: string; status: "pending" | "active"; created_at: At; updated_at: At }
 export interface CardTransfersTable { payout_id: string; driver_id: string; account_id: string; transfer_id: string; currency: string; amount_minor: Money; reversed_minor: ColumnType<string, number | string | undefined, number | string>; created_at: At }
+export interface CardDisputesTable { dispute_id: string; trip_id: string | null; payment_intent_id: string; currency: string; amount_minor: Money; reason: string | null; status: string; evidence: ColumnType<unknown, string, string>; clawed_back_minor: ColumnType<string, number | string | undefined, number | string>; created_at: At; closed_at: MaybeAt }
+export interface CardAlertsTable { alert_key: string; zone_id: string | null; trip_id: string | null; driver_id: string | null; title: string; detail: string | null; created_at: At; solved_at: MaybeAt }
 
 declare module "../db/schema.js" {
   interface Database {
@@ -32,5 +34,7 @@ declare module "../db/schema.js" {
     rider_card_debts: RiderCardDebtsTable;
     driver_payout_accounts: DriverPayoutAccountsTable;
     card_transfers: CardTransfersTable;
+    card_disputes: CardDisputesTable;
+    card_alerts: CardAlertsTable;
   }
 }
