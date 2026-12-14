@@ -115,7 +115,11 @@ export interface StripeCardApi {
   createAccount(input: { driverId: string; country: string; idempotencyKey: string }): Promise<{ id: string }>;
   accountLink(input: { accountId: string; refreshUrl: string; returnUrl: string }): Promise<{ url: string; expiresAt: Date }>;
   account(id: string): Promise<{ payoutsEnabled: boolean }>;
-  transfer(input: { amountMinor: number; currency: string; destination: string; metadata: Record<string, string>; idempotencyKey: string }): Promise<{ id: string }>;
+  transfer(input: { amountMinor: number; currency: string; destination: string; metadata: Record<string, string>; idempotencyKey: string; transferGroup?: string }): Promise<{ id: string }>;
+  /** Fable deep audit C1: a PaymentIntent made with metadata op = this card_ops key (search), or null. */
+  findIntentByOp(opKey: string): Promise<StoredIntent | null>;
+  /** Fable deep audit C1: the transfer made with transfer_group = this card_ops key, or null. */
+  findTransferByGroup(group: string): Promise<{ id: string } | null>;
   reverseTransfer(input: { transferId: string; amountMinor: number; idempotencyKey: string }): Promise<{ id: string }>;
 }
 
@@ -252,8 +256,20 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     async account(id) {
       return { payoutsEnabled: (await get(`accounts/${encodeURIComponent(id)}`))["payouts_enabled"] === true };
     },
-    async transfer({ amountMinor, currency, destination, metadata, idempotencyKey }) {
-      return { id: String((await post("transfers", meta({ amount: String(amountMinor), currency: currency.toLowerCase(), destination }, metadata), idempotencyKey))["id"]) };
+    async transfer({ amountMinor, currency, destination, metadata, idempotencyKey, transferGroup }) {
+      return { id: String((await post("transfers", meta({ amount: String(amountMinor), currency: currency.toLowerCase(), destination, ...(transferGroup ? { transfer_group: transferGroup } : {}) }, metadata), idempotencyKey))["id"]) };
+    },
+    async findIntentByOp(opKey) {
+      const q = new URLSearchParams({ query: `metadata['op']:'${opKey.replace(/'/g, "")}'`, limit: "1" });
+      const list = (await get(`payment_intents/search?${q.toString()}`))["data"];
+      const first = Array.isArray(list) ? (list as Array<Record<string, unknown>>)[0] : undefined;
+      return first ? stored(first) : null;
+    },
+    async findTransferByGroup(group) {
+      const q = new URLSearchParams({ transfer_group: group, limit: "1" });
+      const list = (await get(`transfers?${q.toString()}`))["data"];
+      const first = Array.isArray(list) ? (list as Array<Record<string, unknown>>)[0] : undefined;
+      return first ? { id: String(first["id"]) } : null;
     },
     async reverseTransfer({ transferId, amountMinor, idempotencyKey }) {
       return { id: String((await post(`transfers/${encodeURIComponent(transferId)}/reversals`, { amount: String(amountMinor) }, idempotencyKey))["id"]) };

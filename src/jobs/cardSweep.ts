@@ -1,5 +1,5 @@
-import type { Executor } from "../db/db.js";
-import { transferRun } from "../payments/connect.js";
+import type { Db, Executor } from "../db/db.js";
+import { releaseHeldShares, transferRun } from "../payments/connect.js";
 import { cancelOrphanHolds, cardFlows, cardSweep } from "../payments/rideCard.js";
 import type { TimerHandler } from "./timers.js";
 
@@ -12,17 +12,43 @@ import type { TimerHandler } from "./timers.js";
 export const CARD_SWEEP = "card_sweep";
 export const CARD_SWEEP_EVERY_MS = 60_000;
 
-export const cardSweepHandler: TimerHandler = async (trx, timer) => {
-  const now = timer.firedAt;
-  await cardSweep(trx, now);
-  await transferRun(trx, now);
-  await cancelOrphanHolds(trx, now);
+/**
+ * Fable deep audit C1 / H3: all the work is in `prepare`, which the timer runner calls with NO transaction and NO lock;
+ * each item there is its own claim → Stripe call → short record transaction (cardOps.ts outbox). The handler itself
+ * (inside the timer's transaction) only books the next run, so one item's failure never rolls back another's record.
+ */
+const handler: TimerHandler = async (trx, timer) => {
   await trx
     .insertInto("timers")
-    .values({ kind: CARD_SWEEP, ref_id: "all", due_at: new Date(now.getTime() + CARD_SWEEP_EVERY_MS) })
+    .values({ kind: CARD_SWEEP, ref_id: "all", due_at: new Date(timer.firedAt.getTime() + CARD_SWEEP_EVERY_MS) })
     .onConflict((conflict) => conflict.columns(["kind", "ref_id"]).doNothing())
     .execute();
 };
+handler.prepare = async (db, timer) => {
+  await cardJobRun(db, timer.firedAt);
+  return true;
+};
+export const cardSweepHandler: TimerHandler = handler;
+
+/** One run of the card job (also what tests call): settle / renew / retry, transfers, held shares, orphan holds. */
+export async function cardJobRun(db: Db, now: Date): Promise<void> {
+  const parts: Array<[string, () => Promise<unknown>]> = [
+    ["sweep", () => cardSweep(db, now)],
+    ["transfers", () => transferRun(db, now)],
+    ["release", async () => {
+      const card = cardFlows();
+      return card ? releaseHeldShares(db, card, now) : 0;
+    }],
+    ["orphans", () => cancelOrphanHolds(db, now)],
+  ];
+  for (const [name, run] of parts) {
+    try {
+      await run();
+    } catch (error) {
+      console.warn(JSON.stringify({ msg: "card job: part failed; the next run tries again", part: name, error: (error as Error).message.slice(0, 200) }));
+    }
+  }
+}
 
 export async function ensureCardSweepTimer(ex: Executor, now: Date = new Date()): Promise<void> {
   if (!cardFlows()) return;

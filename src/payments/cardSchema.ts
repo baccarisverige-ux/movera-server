@@ -27,6 +27,9 @@ export interface CardTransfersTable { payout_id: string; driver_id: string; acco
 export interface CardDisputesTable { dispute_id: string; trip_id: string | null; payment_intent_id: string; currency: string; amount_minor: Money; reason: string | null; status: string; evidence: ColumnType<unknown, string, string>; clawed_back_minor: ColumnType<string, number | string | undefined, number | string>; created_at: At; closed_at: MaybeAt }
 export interface CardAlertsTable { alert_key: string; zone_id: string | null; trip_id: string | null; driver_id: string | null; title: string; detail: string | null; created_at: At; solved_at: MaybeAt }
 
+export interface CardOpsTable { op_key: string; kind: string; ref_id: string; status: "pending" | "done" | "declined"; stripe_id: string | null; result: ColumnType<unknown, string | null | undefined, string | null>; payload: ColumnType<unknown, string | null | undefined, string | null>; created_at: At; done_at: MaybeAt }
+export interface CardTransferItemsTable { payout_id: string; trip_id: string; driver_id: string; currency: string; amount_minor: Money; held: ColumnType<boolean, boolean | undefined, boolean>; outcome: ColumnType<"released" | "forfeited" | null, "released" | "forfeited" | null | undefined, "released" | "forfeited" | null>; release_transfer_id: ColumnType<string | null, string | null | undefined, string | null>; released_at: MaybeAt; created_at: At }
+
 declare module "../db/schema.js" {
   interface Database {
     rider_stripe_customers: RiderStripeCustomersTable;
@@ -36,5 +39,7 @@ declare module "../db/schema.js" {
     card_transfers: CardTransfersTable;
     card_disputes: CardDisputesTable;
     card_alerts: CardAlertsTable;
+    card_ops: CardOpsTable;
+    card_transfer_items: CardTransferItemsTable;
   }
 }

@@ -1,11 +1,12 @@
 import { sql } from "kysely";
 import { liveDocument } from "../config/service.js";
-import type { Executor, Trx } from "../db/db.js";
+import type { Db, Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { cardSettingsOf, holdAmountOf, isCardMethod } from "./cardZone.js";
 import { CardDeclined, STRIPE_CURRENCIES, type CardIntent, type StripeApi, type StripeCardApi } from "./stripe.js";
+import { stripeOnce, type OpAnswer } from "./cardOps.js";
 import "./cardSchema.js";
 
 /**
@@ -19,7 +20,8 @@ import "./cardSchema.js";
  *   - debt: what the card refused after the ride is a card debt (rider_card_debts): never in the wallet balance, so it
  *     never counts toward maxRiderDebt and never blocks booking; retried after 1 h, 24 h, 72 h (one idempotency key per
  *     try, so a repeated run never charges twice), then charged with the rider's next card payment.
- * Every Stripe call is made inside the caller's transaction, after the row lock, with a key that names the trip or debt.
+ * The job's Stripe calls go through the card_ops outbox with no transaction open (cardOps.ts); the booking hold is made
+ * inside POST /trips (its 402 must undo the booking) and is cancelled again if that transaction fails.
  * The fee (rider_fee) and driver invoice (driver_invoice) flows are not touched.
  */
 
@@ -54,7 +56,7 @@ const HOUR_MS = 60 * 60 * 1000;
 const declined = () => new ApiError("conflict", "Your card was declined. Choose another card or pay in the car.", { reason: "payment_declined", httpStatus: 402 });
 
 /** The rider's Stripe customer, made once (the idempotency key and the unique row keep it one). */
-export async function customerOf(trx: Trx, card: StripeCardApi, riderId: string, now: Date): Promise<string> {
+export async function customerOf(trx: Executor, card: StripeCardApi, riderId: string, now: Date): Promise<string> {
   const row = await trx.selectFrom("rider_stripe_customers").select("customer_id").where("rider_id", "=", riderId).executeTakeFirst();
   if (row) return row.customer_id;
   const made = await card.createCustomer({ riderId, idempotencyKey: `customer:${riderId}` });
@@ -176,122 +178,193 @@ async function openDebt(trx: Trx, trip: HeldTrip, amountMinor: number, now: Date
     .execute();
 }
 
-/** Off-session charge; true when paid. A refused card is false (never an exception). */
-async function chargeOk(card: StripeCardApi, input: Parameters<StripeCardApi["charge"]>[0]): Promise<boolean> {
-  try {
-    return (await card.charge(input)).status === "succeeded";
-  } catch (e) {
-    if (e instanceof CardDeclined) return false;
-    throw e;
-  }
+/** The answer of an off-session charge as the outbox records it (succeeded = paid; anything else = refused). */
+const chargeAnswer = (i: CardIntent | StoredIntentLike): OpAnswer => ({ id: i.id, ok: i.status === "succeeded" });
+type StoredIntentLike = { id: string; status: string };
+
+/** Off-session charge through the outbox (contract.json#cardPayments; Fable deep audit C1); true when paid. */
+async function chargeOnce(db: Db, card: StripeCardApi, key: string, ref: string, input: Omit<Parameters<StripeCardApi["charge"]>[0], "idempotencyKey">, now: Date): Promise<boolean> {
+  const op = await stripeOnce(
+    db,
+    { key, kind: "charge", ref },
+    now,
+    async () => chargeAnswer(await card.charge({ ...input, metadata: { ...input.metadata, op: key }, idempotencyKey: key })),
+    async () => {
+      const found = await card.findIntentByOp(key);
+      return found ? chargeAnswer(found) : null;
+    },
+  );
+  return op.status === "done";
 }
 
 /**
- * contract.json#cardPayments.capture: one ended trip whose card is still held (row locked by the caller). Final ≤ hold:
- * capture final, the rest is released. Final > hold: capture the hold, charge the difference off-session; refused = debt.
- * 0 (free cancel): the hold is cancelled. A capture Stripe refuses (an expired hold) is charged off-session instead.
+ * contract.json#cardPayments.capture: one ended trip whose card is still held. Final ≤ hold: capture final, the rest is
+ * released. Final > hold: capture the hold, charge the difference off-session; refused = debt. 0 (free cancel): the
+ * hold is cancelled. A capture Stripe refuses (an expired hold) is charged off-session instead.
+ * Fable deep audit C1 / H3: every Stripe call goes through the outbox with no transaction open; the trip is then locked
+ * in one short transaction, checked to be still this hold, and the result recorded.
  */
-export async function settleTrip(trx: Trx, card: StripeCardApi, trip: HeldTrip, now: Date): Promise<"captured" | "released" | "debt"> {
+export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, now: Date): Promise<"captured" | "released" | "debt" | "skipped"> {
   const intentId = trip.payment_intent_id!;
   // A hold past its deadline (or cancelled by Stripe) captures nothing: the whole price is charged off-session.
   const holdGone = trip.hold_expires_at !== null && trip.hold_expires_at.getTime() <= now.getTime();
   const hold = holdGone ? 0 : Number(trip.hold_amount_minor ?? 0);
   const due = cardDueOf(trip);
-  const done = async (state: "captured" | "released" | "debt", captured: number) => {
-    await trx.updateTable("trips").set({ card_state: state, card_captured_minor: captured }).where("trip_id", "=", trip.trip_id).execute();
-    return state;
-  };
+  const record = (state: "captured" | "released" | "debt", captured: number) =>
+    db.transaction().execute(async (trx) => {
+      const row = await trx.selectFrom("trips").select(["card_state", "payment_intent_id"]).where("trip_id", "=", trip.trip_id).forUpdate().executeTakeFirst();
+      if (row?.card_state !== "held" || row.payment_intent_id !== intentId) return "skipped" as const;
+      await trx.updateTable("trips").set({ card_state: state, card_captured_minor: captured }).where("trip_id", "=", trip.trip_id).execute();
+      if (state === "debt") await openDebt(trx, trip, due - captured, now);
+      return state;
+    });
   if (due <= 0) {
     if (!holdGone) await cancelLogged(card, intentId);
-    return done("released", 0);
+    return record("released", 0);
   }
-  const customerId = await customerOf(trx, card, trip.rider_id, now);
+  const customerId = await customerOf(db, card, trip.rider_id, now);
   const take = Math.min(due, hold);
   let captured = 0;
-  if (take > 0) try {
-    const c = await card.capture({ paymentIntentId: intentId, amountMinor: take, idempotencyKey: `ride_capture:${trip.trip_id}` });
-    if (c.status === "succeeded") captured = take;
-  } catch (e) {
-    if (!(e instanceof CardDeclined)) throw e;
+  if (take > 0) {
+    const key = `ride_capture:${trip.trip_id}`;
+    const op = await stripeOnce(
+      db,
+      { key, kind: "capture", ref: trip.trip_id },
+      now,
+      async () => {
+        const c = await card.capture({ paymentIntentId: intentId, amountMinor: take, idempotencyKey: key });
+        return { id: c.id, ok: c.status === "succeeded" };
+      },
+      async () => {
+        const i = await card.retrieveIntent(intentId);
+        return i.status === "succeeded" ? { id: i.id, ok: true } : i.status === "canceled" ? { id: i.id, ok: false } : null;
+      },
+    );
+    if (op.status === "done") captured = take;
   }
   const rest = due - captured;
   if (rest > 0 && trip.payment_method_id) {
-    if (await chargeOk(card, { amountMinor: rest, currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_extra", tripId: trip.trip_id }, idempotencyKey: `ride_extra:${trip.trip_id}` })) captured += rest;
+    if (await chargeOnce(db, card, `ride_extra:${trip.trip_id}`, trip.trip_id, { amountMinor: rest, currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_extra", tripId: trip.trip_id } }, now)) captured += rest;
   }
-  if (captured < due) {
-    await openDebt(trx, trip, due - captured, now);
-    return done("debt", captured);
-  }
+  if (captured < due) return record("debt", captured);
+  const state = await record("captured", captured);
   // contract.json#cardPayments.debt: an old card debt past its retries is taken with this next card payment.
-  await chargeNextPaymentDebts(trx, card, trip, customerId, now);
-  return done("captured", captured);
+  if (state === "captured") await chargeNextPaymentDebts(db, card, trip, customerId, now);
+  return state;
 }
 
-async function chargeNextPaymentDebts(trx: Trx, card: StripeCardApi, trip: HeldTrip, customerId: string, now: Date): Promise<void> {
+/**
+ * Debts past their retries, charged with this trip's card payment. Each debt is claimed first (paid_by = claim:<trip>,
+ * one short write), so two trips never charge the same debt; a refused charge gives the claim back.
+ */
+async function chargeNextPaymentDebts(db: Db, card: StripeCardApi, trip: HeldTrip, customerId: string, now: Date): Promise<void> {
   if (!trip.payment_method_id) return;
-  const debts = await trx.selectFrom("rider_card_debts").selectAll().where("rider_id", "=", trip.rider_id).where("currency", "=", trip.currency).where("status", "=", "next_payment").forUpdate().skipLocked().execute();
+  const claim = `claim:${trip.trip_id}`;
+  const debts = await db
+    .updateTable("rider_card_debts")
+    .set({ paid_by: claim })
+    .where("rider_id", "=", trip.rider_id)
+    .where("currency", "=", trip.currency)
+    .where("status", "=", "next_payment")
+    .where((eb) => eb.or([eb("paid_by", "is", null), eb("paid_by", "=", claim)]))
+    .returning(["debt_id", "amount_minor", "currency"])
+    .execute();
   for (const d of debts) {
-    const ok = await chargeOk(card, { amountMinor: Number(d.amount_minor), currency: d.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_debt", debtId: d.debt_id, tripId: trip.trip_id }, idempotencyKey: `card_debt:${d.debt_id}:next:${trip.trip_id}` });
-    if (ok) await trx.updateTable("rider_card_debts").set({ status: "paid", paid_at: now, paid_by: trip.trip_id }).where("debt_id", "=", d.debt_id).execute();
+    const ok = await chargeOnce(db, card, `card_debt:${d.debt_id}:next:${trip.trip_id}`, d.debt_id, { amountMinor: Number(d.amount_minor), currency: d.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_debt", debtId: d.debt_id, tripId: trip.trip_id } }, now);
+    await db
+      .updateTable("rider_card_debts")
+      .set(ok ? { status: "paid", paid_at: now, paid_by: trip.trip_id } : { paid_by: null })
+      .where("debt_id", "=", d.debt_id)
+      .where("status", "=", "next_payment")
+      .where("paid_by", "=", claim)
+      .execute();
   }
 }
 
-/** One debt retry (row locked by the caller). Retries 1, 2, 3 at 1 h, 24 h, 72 h; after the third: the next payment. */
-export async function retryDebt(trx: Trx, card: StripeCardApi, debt: { debt_id: string; rider_id: string; currency: string; amount_minor: string; payment_method_id: string | null; retries: number; created_at: Date }, now: Date): Promise<"paid" | "open" | "next_payment"> {
-  const customerId = await customerOf(trx, card, debt.rider_id, now);
+/** One debt retry. Retries 1, 2, 3 at 1 h, 24 h, 72 h; after the third: the next payment. Recorded only once per try. */
+export async function retryDebt(db: Db, card: StripeCardApi, debt: { debt_id: string; rider_id: string; currency: string; amount_minor: string; payment_method_id: string | null; retries: number; created_at: Date }, now: Date): Promise<"paid" | "open" | "next_payment" | "skipped"> {
+  const customerId = await customerOf(db, card, debt.rider_id, now);
   const ok = debt.payment_method_id
-    ? await chargeOk(card, { amountMinor: Number(debt.amount_minor), currency: debt.currency, customerId, paymentMethodId: debt.payment_method_id, metadata: { purpose: "ride_debt", debtId: debt.debt_id }, idempotencyKey: `card_debt:${debt.debt_id}:${debt.retries}` })
+    ? await chargeOnce(db, card, `card_debt:${debt.debt_id}:${debt.retries}`, debt.debt_id, { amountMinor: Number(debt.amount_minor), currency: debt.currency, customerId, paymentMethodId: debt.payment_method_id, metadata: { purpose: "ride_debt", debtId: debt.debt_id } }, now)
     : false;
-  if (ok) {
-    await trx.updateTable("rider_card_debts").set({ status: "paid", paid_at: now, paid_by: "retry", retries: debt.retries + 1, next_retry_at: null }).where("debt_id", "=", debt.debt_id).execute();
-    return "paid";
-  }
   const retries = debt.retries + 1;
   const nextHours = DEBT_RETRY_HOURS[retries];
-  const status = nextHours === undefined ? "next_payment" : "open";
-  await trx.updateTable("rider_card_debts").set({ retries, status, next_retry_at: nextHours === undefined ? null : new Date(debt.created_at.getTime() + nextHours * HOUR_MS) }).where("debt_id", "=", debt.debt_id).execute();
-  return status;
+  const status = ok ? "paid" : nextHours === undefined ? "next_payment" : "open";
+  const done = await db
+    .updateTable("rider_card_debts")
+    .set(ok ? { status: "paid", paid_at: now, paid_by: "retry", retries, next_retry_at: null } : { retries, status, next_retry_at: nextHours === undefined ? null : new Date(debt.created_at.getTime() + nextHours * HOUR_MS) })
+    .where("debt_id", "=", debt.debt_id)
+    .where("status", "=", "open")
+    .where("retries", "=", debt.retries)
+    .executeTakeFirst();
+  return Number(done.numUpdatedRows) > 0 ? status : "skipped";
 }
 
-/** A hold that ends before its (booked) ride is placed again; the old one is cancelled once the new one holds. */
-export async function renewHold(trx: Trx, card: StripeCardApi, trip: HeldTrip, now: Date): Promise<boolean> {
-  const customerId = await customerOf(trx, card, trip.rider_id, now);
+/** A hold that ends before its (booked) ride is placed again; the old one is cancelled once the new one is recorded. */
+export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now: Date): Promise<boolean> {
   if (!trip.payment_method_id || !trip.hold_expires_at) return false;
-  let intent;
-  try {
-    intent = await card.hold({ amountMinor: Number(trip.hold_amount_minor), currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_fare", tripId: trip.trip_id, riderId: trip.rider_id, renewal: "1" }, idempotencyKey: `ride_hold:${trip.trip_id}:${trip.hold_expires_at.getTime()}` });
-  } catch (e) {
-    if (e instanceof CardDeclined) return false;
-    throw e;
-  }
-  if (intent.status !== "requires_capture") {
-    await cancelLogged(card, intent.id);
+  const customerId = await customerOf(db, card, trip.rider_id, now);
+  const key = `ride_hold:${trip.trip_id}:${trip.hold_expires_at.getTime()}`;
+  const answer = (i: CardIntent | StoredIntentLike & { captureBefore?: Date }): OpAnswer => ({ id: i.id, ok: i.status === "requires_capture", result: { status: i.status, captureBefore: i.captureBefore?.toISOString() ?? null } });
+  const op = await stripeOnce(
+    db,
+    { key, kind: "hold", ref: trip.trip_id },
+    now,
+    async () => answer(await card.hold({ amountMinor: Number(trip.hold_amount_minor), currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id!, metadata: { purpose: "ride_fare", tripId: trip.trip_id, riderId: trip.rider_id, renewal: "1", op: key }, idempotencyKey: key })),
+    async () => {
+      const found = await card.findIntentByOp(key);
+      return found ? answer(found) : null;
+    },
+  );
+  if (op.status !== "done" || !op.stripeId) {
+    if (op.stripeId) await cancelLogged(card, op.stripeId);
     return false;
   }
-  await cancelLogged(card, trip.payment_intent_id!);
-  await trx.updateTable("trips").set({ payment_intent_id: intent.id, hold_expires_at: holdEndOf(intent, now) }).where("trip_id", "=", trip.trip_id).execute();
-  return true;
+  const newId_ = op.stripeId;
+  const until = typeof op.result["captureBefore"] === "string" ? new Date(op.result["captureBefore"]) : new Date(now.getTime() + HOLD_LIFETIME_MS);
+  const taken = await db.transaction().execute(async (trx) => {
+    const row = await trx.selectFrom("trips").select(["card_state", "payment_intent_id", "ended_at"]).where("trip_id", "=", trip.trip_id).forUpdate().executeTakeFirst();
+    if (row?.payment_intent_id === newId_) return true; // recorded by an earlier run
+    if (row?.card_state !== "held" || row.payment_intent_id !== trip.payment_intent_id || row.ended_at !== null) return false;
+    await trx.updateTable("trips").set({ payment_intent_id: newId_, hold_expires_at: until }).where("trip_id", "=", trip.trip_id).execute();
+    return true;
+  });
+  // After the commit: the hold that is no longer the trip's is cancelled (the new one when the trip moved on).
+  await cancelLogged(card, taken ? trip.payment_intent_id! : newId_);
+  return taken;
 }
 
 const HELD_COLUMNS = ["trip_id", "rider_id", "zone_id", "status", "currency", "fare_minor", "wallet_applied_minor", "payment_status", "payment_method_id", "ended_at", "payment_intent_id", "hold_amount_minor", "hold_expires_at"] as const;
 
+/** One item of the sweep: its failure is logged by id and never stops (or undoes) the others. */
+async function each<T>(items: readonly T[], id: (item: T) => string, work: (item: T) => Promise<boolean>): Promise<number> {
+  let n = 0;
+  for (const item of items) {
+    try {
+      if (await work(item)) n++;
+    } catch (error) {
+      console.warn(JSON.stringify({ msg: "card sweep: item failed; the next run tries again", ref: id(item), error: (error as Error).message.slice(0, 200) }));
+    }
+  }
+  return n;
+}
+
 /**
  * The card sweep (one run): ended trips still held are settled, holds about to end are renewed, debts due are retried.
- * Each row is taken with FOR UPDATE SKIP LOCKED, so two copies never work on the same trip or debt.
+ * Fable deep audit C1 / H3: run with NO transaction (the timer's prepare step). Candidates are read without locks;
+ * each item is its own claim (outbox row), Stripe call and short record transaction, so a failure of one item never
+ * undoes another and no row lock is held while Stripe answers.
  */
-export async function cardSweep(trx: Trx, now: Date, limit = 50): Promise<{ settled: number; renewed: number; retried: number }> {
+export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settled: number; renewed: number; retried: number }> {
   const card = cardFlows();
   const out = { settled: 0, renewed: 0, retried: 0 };
   if (!card) return out;
-  const ended = await trx.selectFrom("trips").select(HELD_COLUMNS).where("card_state", "=", "held").where("ended_at", "is not", null).orderBy("ended_at").limit(limit).forUpdate().skipLocked().execute();
-  for (const trip of ended) {
-    await settleTrip(trx, card, trip as HeldTrip, now);
-    out.settled++;
-  }
+  const ended = await db.selectFrom("trips").select(HELD_COLUMNS).where("card_state", "=", "held").where("ended_at", "is not", null).orderBy("ended_at").limit(limit).execute();
+  out.settled = await each(ended, (t) => t.trip_id, async (trip) => (await settleTrip(db, card, trip as HeldTrip, now)) !== "skipped");
   // A live ride: a new hold a day before its hold ends. A booked ride: ONE new hold about a day before pickup, only when
   // the booking hold would not cover the ride (Fable security 2); before that its booking hold may simply run out.
   const soon = new Date(now.getTime() + RENEW_BEFORE_MS);
-  const ending = await trx
+  const ending = await db
     .selectFrom("trips")
     .select(HELD_COLUMNS)
     .where("card_state", "=", "held")
@@ -303,15 +376,10 @@ export async function cardSweep(trx: Trx, now: Date, limit = 50): Promise<{ sett
       ]),
     )
     .limit(limit)
-    .forUpdate()
-    .skipLocked()
     .execute();
-  for (const trip of ending) if (await renewHold(trx, card, trip as HeldTrip, now)) out.renewed++;
-  const due = await trx.selectFrom("rider_card_debts").select(["debt_id", "rider_id", "currency", "amount_minor", "payment_method_id", "retries", "created_at"]).where("status", "=", "open").where("next_retry_at", "<=", now).limit(limit).forUpdate().skipLocked().execute();
-  for (const debt of due) {
-    await retryDebt(trx, card, debt, now);
-    out.retried++;
-  }
+  out.renewed = await each(ending, (t) => t.trip_id, (trip) => renewHold(db, card, trip as HeldTrip, now));
+  const due = await db.selectFrom("rider_card_debts").select(["debt_id", "rider_id", "currency", "amount_minor", "payment_method_id", "retries", "created_at"]).where("status", "=", "open").where("next_retry_at", "<=", now).limit(limit).execute();
+  out.retried = await each(due, (d) => d.debt_id, async (debt) => (await retryDebt(db, card, debt, now)) !== "skipped");
   return out;
 }
 

@@ -1,5 +1,5 @@
 import { sql } from "kysely";
-import type { Trx } from "../db/db.js";
+import type { Executor, Trx } from "../db/db.js";
 import { credit } from "../trips/ride/money.js";
 import "./cardSchema.js";
 
@@ -18,7 +18,7 @@ import "./cardSchema.js";
 type Obj = Record<string, unknown>;
 const str = (v: unknown): string | null => (typeof v === "string" && v ? v : v && typeof v === "object" && typeof (v as Obj)["id"] === "string" ? String((v as Obj)["id"]) : null);
 
-export async function alertOnce(trx: Trx, key: string, row: { zoneId?: string | null; tripId?: string | null; driverId?: string | null; title: string; detail?: string | null }, now: Date) {
+export async function alertOnce(trx: Executor, key: string, row: { zoneId?: string | null; tripId?: string | null; driverId?: string | null; title: string; detail?: string | null }, now: Date) {
   await trx
     .insertInto("card_alerts")
     .values({ alert_key: key, zone_id: row.zoneId ?? null, trip_id: row.tripId ?? null, driver_id: row.driverId ?? null, title: row.title.slice(0, 200), detail: row.detail?.slice(0, 500) ?? null, created_at: now, solved_at: null })
@@ -72,9 +72,16 @@ export async function handleCardEvent(trx: Trx, event: { type: string; data: { o
         const row = await trx.selectFrom("card_disputes").select("clawed_back_minor").where("dispute_id", "=", disputeId).forUpdate().executeTakeFirstOrThrow();
         const fare = Number(trip.fare_minor ?? 0);
         const share = Number(row.clawed_back_minor) > 0 || fare <= 0 ? 0 : Math.min(Number(trip.driver_earnings_minor ?? 0), Math.round((Math.min(Number(o["amount"] ?? 0), fare) * Number(trip.driver_earnings_minor ?? 0)) / fare));
+        // Fable deep audit H2: a share held out of his transfer for this dispute was never sent; Movera keeps it
+        // (forfeited) and only the rest is taken back, never the same money twice.
+        const heldItems = await trx.updateTable("card_transfer_items").set({ outcome: "forfeited", released_at: now }).where("trip_id", "=", trip.trip_id).where("held", "=", true).where("outcome", "is", null).returning("amount_minor").execute();
+        const heldOut = heldItems.reduce((sum, i) => sum + Number(i.amount_minor), 0);
+        const take = Math.max(0, share - heldOut);
+        if (take > 0) {
+          await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "adjustment", currency: trip.currency, amount: -take }, now);
+          await trx.updateTable("trips").set({ driver_adjustments_minor: sql`driver_adjustments_minor - ${take}` }).where("trip_id", "=", trip.trip_id).execute();
+        }
         if (share > 0) {
-          await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "adjustment", currency: trip.currency, amount: -share }, now);
-          await trx.updateTable("trips").set({ driver_adjustments_minor: sql`driver_adjustments_minor - ${share}` }).where("trip_id", "=", trip.trip_id).execute();
           await trx.updateTable("card_disputes").set({ clawed_back_minor: share }).where("dispute_id", "=", disputeId).execute();
         }
       } else {

@@ -107,6 +107,42 @@ CREATE TABLE IF NOT EXISTS card_alerts (
 );
 CREATE INDEX IF NOT EXISTS card_alerts_open ON card_alerts (created_at) WHERE solved_at IS NULL;
 
+-- Fable deep audit C1 (outbox): every Stripe money call of the card job is written here FIRST (op_key = the Stripe
+-- idempotency key), then sent, then its answer recorded. A run that dies after Stripe answered finds the row; a row
+-- older than ~20 h (Stripe keeps keys 24 h) is checked against Stripe's real state before anything is sent again.
+CREATE TABLE IF NOT EXISTS card_ops (
+  op_key     text PRIMARY KEY,
+  kind       text NOT NULL,
+  ref_id     text NOT NULL,
+  status     text NOT NULL CHECK (status IN ('pending', 'done', 'declined')),
+  stripe_id  text,
+  result     jsonb,
+  payload    jsonb,
+  created_at timestamptz NOT NULL,
+  done_at    timestamptz
+);
+CREATE INDEX IF NOT EXISTS card_ops_pending ON card_ops (created_at) WHERE status = 'pending';
+
+-- Fable deep audit H2: each driver transfer tied to its rides; a ride with an open dispute is held out (held) and sent
+-- later when the dispute is won (release_transfer_id), or kept by Movera when it is lost (outcome forfeited).
+CREATE TABLE IF NOT EXISTS card_transfer_items (
+  payout_id    text NOT NULL REFERENCES payouts (payout_id),
+  trip_id      text NOT NULL,
+  driver_id    text NOT NULL,
+  currency     char(3) NOT NULL,
+  amount_minor bigint NOT NULL,
+  held         boolean NOT NULL DEFAULT false,
+  outcome      text CHECK (outcome IN ('released', 'forfeited')),
+  release_transfer_id text,
+  released_at  timestamptz,
+  created_at   timestamptz NOT NULL,
+  PRIMARY KEY (payout_id, trip_id)
+);
+CREATE INDEX IF NOT EXISTS card_transfer_items_trip ON card_transfer_items (trip_id);
+CREATE INDEX IF NOT EXISTS card_transfer_items_held ON card_transfer_items (trip_id) WHERE held AND outcome IS NULL;
+
+-- DROP TABLE IF EXISTS card_transfer_items; DROP TABLE IF EXISTS card_ops;
+
 -- DROP TABLE IF EXISTS card_alerts; DROP TABLE IF EXISTS card_disputes; DROP TABLE IF EXISTS card_transfers;
 -- DROP TABLE IF EXISTS driver_payout_accounts; DROP TABLE IF EXISTS rider_card_debts; DROP TABLE IF EXISTS rider_cards;
 -- DROP TABLE IF EXISTS rider_stripe_customers; DROP INDEX IF EXISTS trips_card_held; DROP INDEX IF EXISTS trips_payment_intent_once;
