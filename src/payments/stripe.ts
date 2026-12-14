@@ -7,6 +7,13 @@ import { stripeKeyStatus, type StripeEnv, type StripeMode } from "./stripeKeys.j
 export { serverStripeStatus, setServerStripeStatus, stripeKeyStatus, type StripeKeyStatus, type StripeMode, type StripeOffReason } from "./stripeKeys.js";
 
 class AlreadyRefunded extends Error {}
+/** v0.18.223 (contract.json#cardPayments): Stripe refused the card (HTTP 402 card_error). Never an outage. */
+export class CardDeclined extends Error {
+  constructor(readonly declineCode: string) {
+    super(`card declined: ${declineCode}`);
+    this.name = "CardDeclined";
+  }
+}
 
 /**
  * Contract v0.18.136 `stripeFees` (DRAFT, Stripe test or live keys; owner 2026-11-20 "So we use stripe" + "Stripe is used
@@ -69,6 +76,33 @@ export interface StripeApi {
   cancelPaymentIntent(id: string): Promise<void>;
   /** amountMinor: a part refund (the overpaid part); missing = the whole payment. */
   refund(input: { paymentIntentId: string; idempotencyKey: string; amountMinor?: number }): Promise<{ id: string }>;
+  /** v0.18.223 (contract.json#cardPayments): ride fares by card / Apple Pay. Optional: the fee-only fakes leave them out (card off). */
+  readonly card?: StripeCardApi;
+}
+
+/** A PaymentIntent's state as the card flows read it (requires_capture = held; succeeded = charged). */
+export type CardIntent = { id: string; status: string; amountMinor: number };
+/**
+ * contract.json#cardPayments (Stripe TEST mode until the owner connects the real account). Holds are manual-capture
+ * PaymentIntents; Connect Express with separate charges and transfers. A refused card throws CardDeclined.
+ */
+export interface StripeCardApi {
+  createCustomer(input: { riderId: string; idempotencyKey: string }): Promise<{ id: string }>;
+  createSetupIntent(input: { customerId: string; idempotencyKey: string }): Promise<{ id: string; clientSecret: string }>;
+  createEphemeralKey(input: { customerId: string }): Promise<{ secret: string }>;
+  paymentMethod(id: string): Promise<{ id: string; customerId: string | null; brand: string; last4: string }>;
+  detachPaymentMethod(id: string): Promise<void>;
+  /** A manual-capture hold, confirmed now (the rider is in the app). */
+  hold(input: { amountMinor: number; currency: string; customerId: string; paymentMethodId: string; metadata: Record<string, string>; idempotencyKey: string }): Promise<CardIntent>;
+  capture(input: { paymentIntentId: string; amountMinor: number; idempotencyKey: string }): Promise<CardIntent>;
+  /** An off-session charge on a saved card (the difference above the hold, a debt retry). */
+  charge(input: { amountMinor: number; currency: string; customerId: string; paymentMethodId: string; metadata: Record<string, string>; idempotencyKey: string }): Promise<CardIntent>;
+  cancel(paymentIntentId: string): Promise<void>;
+  createAccount(input: { driverId: string; country: string; idempotencyKey: string }): Promise<{ id: string }>;
+  accountLink(input: { accountId: string; refreshUrl: string; returnUrl: string }): Promise<{ url: string; expiresAt: Date }>;
+  account(id: string): Promise<{ payoutsEnabled: boolean }>;
+  transfer(input: { amountMinor: number; currency: string; destination: string; metadata: Record<string, string>; idempotencyKey: string }): Promise<{ id: string }>;
+  reverseTransfer(input: { transferId: string; amountMinor: number; idempotencyKey: string }): Promise<{ id: string }>;
 }
 
 /** The Stripe client from the server env, or null (off) unless stripeKeyStatus gives test or live. */
@@ -88,16 +122,89 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     });
     const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) {
-      const code = String(((body["error"] ?? {}) as Record<string, unknown>)["code"] ?? "");
+      const error = (body["error"] ?? {}) as Record<string, unknown>;
+      const code = String(error["code"] ?? "");
       if (code === "charge_already_refunded") throw new AlreadyRefunded();
+      if (res.status === 402 || error["type"] === "card_error") throw new CardDeclined(String(error["decline_code"] ?? code ?? "card_declined"));
       throw new ApiError("unavailable", "The card payment service did not answer.", { reason: "payments_unavailable" });
     }
     return body;
+  };
+  const get = async (path: string) => {
+    const res = await fetcher(`https://api.stripe.com/v1/${path}`, { headers: { authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(15_000) });
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) throw new ApiError("unavailable", "The card payment service did not answer.", { reason: "payments_unavailable" });
+    return body;
+  };
+  const intent = (pi: Record<string, unknown>): CardIntent => ({ id: String(pi["id"]), status: String(pi["status"]), amountMinor: Number(pi["amount"]) });
+  const meta = (form: Record<string, string>, metadata: Record<string, string>) => {
+    for (const [k, v] of Object.entries(metadata)) form[`metadata[${k}]`] = v;
+    return form;
+  };
+  const card: StripeCardApi = {
+    async createCustomer({ riderId, idempotencyKey }) {
+      return { id: String((await post("customers", { "metadata[riderId]": riderId }, idempotencyKey))["id"]) };
+    },
+    async createSetupIntent({ customerId, idempotencyKey }) {
+      const si = await post("setup_intents", { customer: customerId, usage: "off_session", "automatic_payment_methods[enabled]": "true" }, idempotencyKey);
+      return { id: String(si["id"]), clientSecret: String(si["client_secret"]) };
+    },
+    async createEphemeralKey({ customerId }) {
+      const res = await fetcher("https://api.stripe.com/v1/ephemeral_keys", {
+        method: "POST",
+        headers: { authorization: `Bearer ${secret}`, "content-type": "application/x-www-form-urlencoded", "stripe-version": "2024-06-20" },
+        body: new URLSearchParams({ customer: customerId }).toString(),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok) throw new ApiError("unavailable", "The card payment service did not answer.", { reason: "payments_unavailable" });
+      return { secret: String(body["secret"]) };
+    },
+    async paymentMethod(id) {
+      const pm = await get(`payment_methods/${encodeURIComponent(id)}`);
+      const c = (pm["card"] ?? {}) as Record<string, unknown>;
+      return { id: String(pm["id"]), customerId: pm["customer"] ? String(pm["customer"]) : null, brand: String(c["brand"] ?? "card"), last4: String(c["last4"] ?? "0000") };
+    },
+    async detachPaymentMethod(id) {
+      await post(`payment_methods/${encodeURIComponent(id)}/detach`, {});
+    },
+    async hold({ amountMinor, currency, customerId, paymentMethodId, metadata, idempotencyKey }) {
+      const form = meta({ amount: String(amountMinor), currency: currency.toLowerCase(), customer: customerId, payment_method: paymentMethodId, capture_method: "manual", confirm: "true", "automatic_payment_methods[enabled]": "true", "automatic_payment_methods[allow_redirects]": "never" }, metadata);
+      return intent(await post("payment_intents", form, idempotencyKey));
+    },
+    async capture({ paymentIntentId, amountMinor, idempotencyKey }) {
+      return intent(await post(`payment_intents/${encodeURIComponent(paymentIntentId)}/capture`, { amount_to_capture: String(amountMinor) }, idempotencyKey));
+    },
+    async charge({ amountMinor, currency, customerId, paymentMethodId, metadata, idempotencyKey }) {
+      const form = meta({ amount: String(amountMinor), currency: currency.toLowerCase(), customer: customerId, payment_method: paymentMethodId, off_session: "true", confirm: "true" }, metadata);
+      return intent(await post("payment_intents", form, idempotencyKey));
+    },
+    async cancel(paymentIntentId) {
+      await post(`payment_intents/${encodeURIComponent(paymentIntentId)}/cancel`, {});
+    },
+    async createAccount({ driverId, country, idempotencyKey }) {
+      const form = { type: "express", country, "capabilities[transfers][requested]": "true", "metadata[driverId]": driverId };
+      return { id: String((await post("accounts", form, idempotencyKey))["id"]) };
+    },
+    async accountLink({ accountId, refreshUrl, returnUrl }) {
+      const link = await post("account_links", { account: accountId, refresh_url: refreshUrl, return_url: returnUrl, type: "account_onboarding" });
+      return { url: String(link["url"]), expiresAt: new Date(Number(link["expires_at"]) * 1000) };
+    },
+    async account(id) {
+      return { payoutsEnabled: (await get(`accounts/${encodeURIComponent(id)}`))["payouts_enabled"] === true };
+    },
+    async transfer({ amountMinor, currency, destination, metadata, idempotencyKey }) {
+      return { id: String((await post("transfers", meta({ amount: String(amountMinor), currency: currency.toLowerCase(), destination }, metadata), idempotencyKey))["id"]) };
+    },
+    async reverseTransfer({ transferId, amountMinor, idempotencyKey }) {
+      return { id: String((await post(`transfers/${encodeURIComponent(transferId)}/reversals`, { amount: String(amountMinor) }, idempotencyKey))["id"]) };
+    },
   };
   return {
     mode,
     publishableKey,
     webhookSecret,
+    card,
     async createPaymentIntent({ amountMinor, currency, metadata, idempotencyKey }) {
       const form: Record<string, string> = { amount: String(amountMinor), currency: currency.toLowerCase(), "automatic_payment_methods[enabled]": "true" };
       for (const [k, v] of Object.entries(metadata)) form[`metadata[${k}]`] = v;
@@ -118,6 +225,15 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
       }
     },
   };
+}
+
+/**
+ * v0.18.223 (cardPayments.testMode; Fable 2026-12-14 item 8): a server copy outside production never starts with a live
+ * secret key. main.ts calls this before anything else (buildApp itself only turns Stripe off, as stripeFees.status says).
+ */
+export function refuseLiveKeysOutsideProduction(env: StripeEnv): void {
+  const production = (env.MOVERA_ENV ?? "production") === "production";
+  if (!production && (env.STRIPE_SECRET_KEY ?? "").startsWith("sk_live_")) throw new Error("A live Stripe secret key (sk_live_) is set outside production: refused to start.");
 }
 
 /** Off (stripeKeyStatus not test or live): the Stripe routes answer 503 payments_unavailable. */

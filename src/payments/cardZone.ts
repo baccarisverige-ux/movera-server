@@ -1,0 +1,33 @@
+import { contract } from "../contract/contract.js";
+
+/**
+ * v0.18.223 (contract.json#cardPayments.zoneSwitch / served; RULED-HIDE-PAYMENTS): card and Apple Pay are taken in a
+ * zone only when its own document says cardPayments.on true (missing = OFF), the country is not cash only (TN) and the
+ * server has Stripe. A leaf module: finish.ts, config and the card flows read the same rule.
+ */
+const CP = (contract as unknown as { cardPayments: { cashOnlyCountries: string[]; defaults: { on: boolean; holdPercent: number; holdPercentMin: number; holdPercentMax: number } } }).cardPayments;
+
+export const CARD_METHODS: readonly string[] = ["card", "apple_pay"];
+export const CASH_ONLY_COUNTRIES: readonly string[] = CP.cashOnlyCountries;
+export const CARD_DEFAULTS = CP.defaults;
+export const isCardMethod = (method: string | null | undefined): boolean => CARD_METHODS.includes(method ?? "");
+
+export type CardSettings = { on: boolean; holdPercent: number };
+
+/** RiderAppConfig / DriverAppConfig.cardPayments of a zone document, with the defaults; always off in a cash-only country. */
+export function cardSettingsOf(doc: unknown, country: string | null | undefined): CardSettings {
+  const raw = (doc as { cardPayments?: { on?: unknown; holdPercent?: unknown } } | null | undefined)?.cardPayments ?? {};
+  const pct = raw.holdPercent;
+  const holdPercent = typeof pct === "number" && Number.isInteger(pct) && pct >= CP.defaults.holdPercentMin && pct <= CP.defaults.holdPercentMax ? pct : CP.defaults.holdPercent;
+  const on = raw.on === true && !CASH_ONLY_COUNTRIES.includes(country ?? "");
+  return { on, holdPercent };
+}
+
+/** contract.json#cardPayments.hold: ceil(price × (100 + holdPercent) / 100), in minor units. */
+export const holdAmountOf = (priceMinor: number, holdPercent: number): number => Math.ceil((priceMinor * (100 + holdPercent)) / 100);
+
+/** The admin's publish: 400 card_payments_cash_only when cardPayments.on is true in a cash-only country. */
+export function cardPublishProblem(doc: unknown, country: string | null | undefined): string | null {
+  const on = (doc as { cardPayments?: { on?: unknown } } | null | undefined)?.cardPayments?.on === true;
+  return on && CASH_ONLY_COUNTRIES.includes(country ?? "") ? "card_payments_cash_only" : null;
+}

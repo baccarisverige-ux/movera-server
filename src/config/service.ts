@@ -38,6 +38,7 @@ import { checkRiderFeeStripeSetting } from "./riderFeeStripeSetting.js";
 import { perMinWithAppFee } from "../rules/fare.js";
 import { pricingStepsProblem } from "../rules/commissionSteps.js";
 import { randomBytes } from "node:crypto";
+import { cardPublishProblem } from "../payments/cardZone.js";
 import { defaultSettings, prepareSettings, settingsProblems, type OnboardingSettings } from "../drivers/onboardingSettings.js";
 import { DEFAULT_RAISE_MAX_FACTOR, raiseMaxFactor, validFactor, withRaiseLimit } from "./raiseLimit.js";
 
@@ -234,6 +235,8 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (!RULES_DOCS.includes(doc) && !COUNTRY_ONLY_DOCS.includes(doc) && own.zoneId !== zone.zoneId) throw badRequest(`The document is for zone ${own.zoneId}, not ${zone.zoneId}.`, "zone_mismatch");
   if (own.currency !== undefined && own.currency !== zone.currency) throw badRequest(`Zone ${zone.zoneId} uses ${zone.currency}.`, "currency_mismatch");
   if (own.country !== undefined && own.country !== zone.country) throw badRequest(`Zone ${zone.zoneId} is in ${zone.country}.`, "country_mismatch");
+  // v0.18.223 (contract.json#cardPayments.zoneSwitch): card + Apple Pay never turn on in a cash-only country (TN).
+  if ((doc === "rider_app_config" || doc === "driver_app_config") && cardPublishProblem(document, zone.country) !== null) throw badRequest("Card and Apple Pay cannot be turned on in this country (cash only).", "card_payments_cash_only");
   if (doc === "onboarding") {
     const problems = settingsProblems(document);
     if (problems.length > 0) throw badRequest(`The onboarding settings are not valid: ${problems.join("; ")}.`, "invalid_document");

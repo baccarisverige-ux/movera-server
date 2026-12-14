@@ -14,6 +14,7 @@ import { expectVersion, lockOwnTrip, readOwnTrip, touchTrip } from "./commands.j
 import { debtPaidEnd, driverTotalOf, endInfoOf, tripProjection } from "./projection.js";
 import { credit } from "./ride.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
+import { CARD_METHODS, cardSettingsOf, isCardMethod } from "../payments/cardZone.js";
 
 /**
  * v0.18.10 (driver group 8 "Finish & cash", contract.json#finish, CONTRACT.md §36): which payment methods a zone offers
@@ -42,10 +43,14 @@ const TEXTS_MONEY = C.finish.driverMoney.texts;
 export const SERVER_PAYMENT_METHODS: readonly string[] = ["cash"];
 
 /** What the server takes now: its own methods less the ones paused by the PAYMENT_METHODS_PAUSED kill-switch. */
-export function supportedPaymentMethods(paused: readonly string[], warn: (message: string) => void = (m) => console.warn(m)): string[] {
+export function supportedPaymentMethods(paused: readonly string[], warn: (message: string) => void = (m) => console.warn(m), cardReady = false): string[] {
   // Checker 2: cash ("Pay in car") can never be paused — riders would have no way to pay at all.
   if (paused.includes("cash")) warn("PAYMENT_METHODS_PAUSED lists cash; ignored (cash can never be paused).");
-  return SERVER_PAYMENT_METHODS.filter((m) => m === "cash" || !paused.includes(m));
+  // v0.18.223 (contract.json#cardPayments.served; RULED-HIDE-PAYMENTS fixed first): card and Apple Pay are taken only by a
+  // server with Stripe card flows (cardReady), and even then only in a zone whose cardPayments.on is true (cardSettingsOf,
+  // default OFF, never in a cash-only country). SERVER_PAYMENT_METHODS itself stays cash for every zone.
+  const methods = cardReady ? [...SERVER_PAYMENT_METHODS, ...CARD_METHODS] : SERVER_PAYMENT_METHODS;
+  return methods.filter((m) => m === "cash" || !paused.includes(m));
 }
 
 /** The admin's on list of a rider document (default: every method), in the admin's order, known methods only. */
@@ -56,13 +61,15 @@ export function adminMethodsOf(doc: unknown): string[] {
 }
 
 /** contract.json#finish.paymentMethods.served: { method, status } per method the admin turned on. */
-export function paymentOptionsOf(doc: unknown, supported: readonly string[]) {
-  return adminMethodsOf(doc).map((method) => ({ method, status: supported.includes(method) ? ("available" as const) : ("coming_soon" as const) }));
+export function paymentOptionsOf(doc: unknown, supported: readonly string[], country?: string | null) {
+  // v0.18.223 (cardPayments.served): card / Apple Pay are listed only while the zone's switch is on (never greyed).
+  const cardOn = cardSettingsOf(doc, country).on;
+  return adminMethodsOf(doc).filter((m) => !isCardMethod(m) || cardOn).map((method) => ({ method, status: supported.includes(method) ? ("available" as const) : ("coming_soon" as const) }));
 }
 
 /** GET /rider/config, GET /driver/config: the served document with paymentOptions (without google_pay). */
-export function withPaymentOptions(document: Record<string, unknown>, supported: readonly string[]): Record<string, unknown> {
-  return { ...document, paymentMethods: adminMethodsOf(document), paymentOptions: paymentOptionsOf(document, supported) };
+export function withPaymentOptions(document: Record<string, unknown>, supported: readonly string[], country?: string | null): Record<string, unknown> {
+  return { ...document, paymentMethods: adminMethodsOf(document), paymentOptions: paymentOptionsOf(document, supported, country), cardPayments: cardSettingsOf(document, country) };
 }
 
 /**
@@ -73,6 +80,11 @@ export async function paymentMethodProblem(ex: Executor, zoneId: string, method:
   if (!ZONE_METHODS.includes(method)) return "payment_method_not_available";
   const doc = await liveDocument(ex, "rider_app_config", zoneId);
   if (!adminMethodsOf(doc?.document).includes(method)) return "payment_method_off";
+  // v0.18.223 (cardPayments.served): the zone switch is off (default), or a cash-only country: not available here.
+  if (isCardMethod(method)) {
+    const zone = await ex.selectFrom("zones").select("country").where("zone_id", "=", zoneId).executeTakeFirst();
+    if (!cardSettingsOf(doc?.document, zone?.country).on) return "payment_method_not_available";
+  }
   if (!supported.includes(method)) return "payment_method_coming_soon";
   return null;
 }
@@ -147,7 +159,8 @@ export async function giveTip(trx: Trx, riderId: string, tripId: string, body: u
   if (tip.method === "cash" && !rules.cashAfterTrip && trip.ended_at && now.getTime() > trip.ended_at.getTime() + rules.cashInCarMinutes * 60_000) {
     throw new ApiError("conflict", "A cash tip can only be given in the car.", { reason: "tip_cash_after_trip_off", projection: tripProjection(trip, "rider") });
   }
-  await checkPaymentMethod(trx, trip.zone_id, tip.method, supported);
+  // v0.18.223 (Fable design: no tips by card): a tip is never charged to a card; card / Apple Pay tips are coming soon.
+  await checkPaymentMethod(trx, trip.zone_id, tip.method, supported.filter((m) => !isCardMethod(m)));
   const value = { amount: { amountMinor: tip.amount.amountMinor, currency: trip.currency }, method: tip.method, driverShare: { amountMinor: tip.amount.amountMinor, currency: trip.currency }, at: now.toISOString() };
   await trx.updateTable("trips").set({ tip: JSON.stringify(value) }).where("trip_id", "=", tripId).execute();
   await credit(trx, { driverId: trip.driver_id, tripId, kind: "tip", currency: trip.currency, amount: tip.amount.amountMinor, cash: tip.method === "cash" ? tip.amount.amountMinor : 0 }, now);
