@@ -132,9 +132,12 @@ export async function handleCardEvent(trx: Trx, event: { type: string; data: { o
       return true;
     }
     case "payment_intent.canceled": {
-      const trip = await tripOfIntent(trx, str(o["id"]));
+      const cancelled = str(o["id"]);
+      const trip = await tripOfIntent(trx, cancelled);
       if (!trip) return false; // not a ride hold: the fee / invoice handling goes on
-      if (trip.card_state === "held") await trx.updateTable("trips").set({ hold_expires_at: now }).where("trip_id", "=", trip.trip_id).execute();
+      // Fable final review (BLOCKER): only the trip's CURRENT hold being cancelled means its hold is gone. The cancel of an
+      // old hold (after a card ↔ card switch) or of an extra hold (a refused / withdrawn / expired stop) never touches it.
+      if (trip.card_state === "held" && trip.payment_intent_id === cancelled) await trx.updateTable("trips").set({ hold_expires_at: now }).where("trip_id", "=", trip.trip_id).execute();
       return true;
     }
     case "refund.failed":

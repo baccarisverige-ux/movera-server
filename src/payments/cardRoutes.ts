@@ -120,7 +120,8 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
     if (!row) throw new ApiError("not_found", "No such card.", { reason: "card_not_found" });
     // Fable security 8: a card that still holds a ride or owes a card debt stays until that is settled.
     const held = await deps.db.selectFrom("trips").select("trip_id").where("payment_method_id", "=", paymentMethodId).where("card_state", "=", "held").executeTakeFirst();
-    const owed = await deps.db.selectFrom("rider_card_debts").select("debt_id").where("payment_method_id", "=", paymentMethodId).where("status", "<>", "paid").executeTakeFirst();
+    // Fable final review (SHOULD): only a debt still to be charged (open / next_payment) keeps the card; a waived one does not.
+    const owed = await deps.db.selectFrom("rider_card_debts").select("debt_id").where("payment_method_id", "=", paymentMethodId).where("status", "in", ["open", "next_payment"]).executeTakeFirst();
     if (held || owed) throw new ApiError("conflict", "This card is used by a ride or an amount you owe. Remove it after that is paid.", { reason: "card_in_use" });
     await card.detachPaymentMethod(paymentMethodId);
     await deps.db.updateTable("rider_cards").set({ removed_at: now() }).where("payment_method_id", "=", paymentMethodId).execute();

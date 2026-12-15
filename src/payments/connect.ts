@@ -239,11 +239,12 @@ export async function releaseHeldShares(db: Db, card: StripeCardApi, now: Date, 
       const amount = Number(item.amount_minor) - Number(item.forfeited_minor);
       let transferId: string | null = null;
       if (amount > 0) {
-        const op = await stripeOnce(
+        // Fable final review (SHOULD): the release amount is stored with its key; a rerun sends the stored amount.
+        const op = await stripeOnce<{ amountMinor: number }>(
           db,
-          { key, kind: "transfer", ref: item.payout_id },
+          { key, kind: "transfer", ref: item.payout_id, payload: { amountMinor: amount } },
           now,
-          async () => ({ id: (await card.transfer({ amountMinor: amount, currency: item.currency, destination: item.account_id, metadata: { purpose: "driver_payout_release", payoutId: item.payout_id, tripId: item.trip_id, driverId: item.driver_id, op: key }, idempotencyKey: key, transferGroup: key })).id, ok: true }),
+          async (p) => ({ id: (await card.transfer({ amountMinor: p.amountMinor, currency: item.currency, destination: item.account_id, metadata: { purpose: "driver_payout_release", payoutId: item.payout_id, tripId: item.trip_id, driverId: item.driver_id, op: key }, idempotencyKey: key, transferGroup: key })).id, ok: true }),
           async () => {
             const found = await card.findTransferByGroup(key);
             return found ? { id: found.id, ok: true } : null;
