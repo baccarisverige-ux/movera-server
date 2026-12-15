@@ -336,6 +336,11 @@ const schema = z.object({
   if (env.MOVERA_ENV !== "development" && env.DATABASE_URL === undefined) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["DATABASE_URL"], message: `required when MOVERA_ENV is ${env.MOVERA_ENV}` });
   }
+  // Fable security M7: production talks to its database over TLS only (sslmode require / verify-ca / verify-full in the
+  // URL); a loopback address (a database on the same machine) is the one exception.
+  if (env.MOVERA_ENV === "production" && env.DATABASE_URL !== undefined && !databaseUrlUsesTls(env.DATABASE_URL)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["DATABASE_URL"], message: "must require TLS in production (add ?sslmode=require, verify-ca or verify-full)" });
+  }
   if (env.MOVERA_ENV === "production" && env.DOCUMENT_FILES_KEY === undefined) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["DOCUMENT_FILES_KEY"], message: "required when MOVERA_ENV is production" });
   }
@@ -365,6 +370,18 @@ export type Env = z.infer<typeof schema>;
  * are both (the load test). `off`: env 0 turns that limit off whatever the admin says.
  */
 export type WriteLimitEnv = { fallback: number; floor: number; off: boolean };
+/** Fable security M7: the database URL asks for TLS (or names this machine). */
+export function databaseUrlUsesTls(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (["localhost", "127.0.0.1", "[::1]", "::1"].includes(parsed.hostname)) return true;
+  return ["require", "verify-ca", "verify-full"].includes(parsed.searchParams.get("sslmode") ?? "");
+}
+
 export function writeLimitsFrom(env: Env): { user: WriteLimitEnv; address: WriteLimitEnv; copies: number } {
   const production = env.MOVERA_ENV === "production";
   const part = (given: number | undefined, prodDefault: number, testDefault: number): WriteLimitEnv => {

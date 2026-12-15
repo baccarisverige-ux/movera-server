@@ -3,6 +3,7 @@ import type { Db } from "../db/db.js";
 import { alertOnce } from "./cardEvents.js";
 import { cardSettingsOf } from "./cardZone.js";
 import { cardFlows } from "./rideCard.js";
+import { clearStripeAuthRefused, stripeAuthRefusedAt } from "./stripe.js";
 
 /**
  * Fable security M9 (2026-12-15): a card health check of the card job. Card payments on in a zone while the Connect
@@ -14,8 +15,15 @@ export function setConnectSecretSet(set: boolean): void {
   connectSecretSet = set;
 }
 
-/** True when the alert is (or already was) raised. */
+/** True when an alert is (or already was) raised. */
 export async function cardHealth(db: Db, now: Date): Promise<boolean> {
+  // Fable security M8: Stripe refused this server's key (401 / 403): one alert per day it happens.
+  const refused = stripeAuthRefusedAt();
+  if (refused) {
+    await alertOnce(db, `stripe_auth_refused:${refused.toISOString().slice(0, 10)}`, { title: "Stripe refused this server's key (401 / 403)", detail: "Check STRIPE_SECRET_KEY (expired, rolled or missing a right). Card payments fail until it is fixed." }, now);
+    clearStripeAuthRefused();
+    return true;
+  }
   if (connectSecretSet || !cardFlows()) return false;
   const zones = await db.selectFrom("zones").select(["zone_id", "country"]).execute();
   for (const zone of zones) {

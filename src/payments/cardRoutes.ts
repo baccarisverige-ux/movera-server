@@ -1,3 +1,4 @@
+import { WriteLimiter } from "../http/rateLimit.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { authenticate } from "../auth/guard.js";
@@ -10,6 +11,9 @@ import { cardFlows, cardServer, customerOf, riderCardDebts } from "./rideCard.js
 import { contract } from "../contract/contract.js";
 import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
 import "./cardSchema.js";
+
+/** Fable security M13: reads of the rider cards / intents (each may call Stripe) per rider per minute. */
+export const CARD_READS_PER_MINUTE = 30;
 
 /**
  * v0.18.223 (contract.json#cardPayments.riderApp / driverApp). Rider: saved cards through a Stripe customer and a
@@ -106,8 +110,15 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
     reply.code(201);
     return cardView(row);
   });
+  // Fable security M13: the two rider reads that call Stripe have a read limit per rider (in this server copy).
+  const reads = new WriteLimiter(60_000);
+  const readLimit = (riderId: string) => {
+    const wait = reads.take(`card_read:${riderId}`, CARD_READS_PER_MINUTE, now().getTime());
+    if (wait > 0) throw new ApiError("rate_limited", "Too many requests. Wait a moment and try again.", { reason: "card_read_rate_limited", retryAfterSeconds: wait });
+  };
   app.get(`${API_PREFIX}/rider/cards`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
+    readLimit(who.subjectId);
     const rows = await deps.db.selectFrom("rider_cards").selectAll().where("rider_id", "=", who.subjectId).where("removed_at", "is", null).orderBy("created_at").execute();
     return { cards: (await Promise.all(rows.map(withExpiry))).map(cardView) };
   });
@@ -132,6 +143,7 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
   // id, so the secret is never in an error, a log or Sentry).
   app.get(`${API_PREFIX}/rider/cards/intents/:paymentIntentId`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
+    readLimit(who.subjectId);
     const { paymentIntentId } = request.params as { paymentIntentId: string };
     if (!/^pi_[A-Za-z0-9_]{1,120}$/.test(paymentIntentId)) throw new ApiError("not_found", "No such payment.", { reason: "payment_not_found" });
     const { card } = needCard();

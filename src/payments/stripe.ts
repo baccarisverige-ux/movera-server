@@ -83,6 +83,8 @@ export interface StripeApi {
   readonly mode?: StripeMode;
   readonly publishableKey: string;
   readonly webhookSecret: string;
+  /** Fable security M11: this server's environment, put on every hold (metadata env); the orphan sweep keeps to it. */
+  readonly envTag?: string;
   createPaymentIntent(input: { amountMinor: number; currency: string; metadata: Record<string, string>; idempotencyKey: string }): Promise<PaymentIntent>;
   cancelPaymentIntent(id: string): Promise<void>;
   /** amountMinor: a part refund (the overpaid part); missing = the whole payment. */
@@ -153,18 +155,44 @@ export interface StripeCardApi {
 export function stripeFromEnv(env: StripeEnv, fetcher: typeof fetch = fetch): StripeApi | null {
   const status = stripeKeyStatus(env);
   if (status.mode === "off") return null;
-  return stripeHttp(status.mode, env.STRIPE_SECRET_KEY!, env.STRIPE_PUBLISHABLE_KEY!, env.STRIPE_WEBHOOK_SECRET!, fetcher);
+  return stripeHttp(status.mode, env.STRIPE_SECRET_KEY!, env.STRIPE_PUBLISHABLE_KEY!, env.STRIPE_WEBHOOK_SECRET!, fetcher, env.MOVERA_ENV ?? "production");
 }
 
-function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, webhookSecret: string, fetcher: typeof fetch): StripeApi {
+/**
+ * Fable security M8: Stripe's 401 / 403 (the key was refused or lacks a right) is remembered here; the card job's health
+ * check (cardHealth.ts) turns it into one admin alert.
+ */
+let authRefusedAt: Date | null = null;
+export const stripeAuthRefusedAt = (): Date | null => authRefusedAt;
+export const clearStripeAuthRefused = (): void => {
+  authRefusedAt = null;
+};
+
+/**
+ * Fable security M8: one Stripe HTTP call. A failure is logged with the status, Stripe's error type and code and its
+ * request id (never the body: it can hold card or person data). 429 and 5xx are tried ONCE more with the same
+ * idempotency key (Stripe answers a repeated key the same, so nothing is done twice).
+ */
+async function stripeCall(fetcher: typeof fetch, path: string, init: RequestInit): Promise<{ res: Response; body: Record<string, unknown> }> {
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetcher(`https://api.stripe.com/v1/${path}`, { ...init, signal: AbortSignal.timeout(15_000) });
+    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (res.ok) return { res, body };
+    const error = (body["error"] ?? {}) as Record<string, unknown>;
+    console.warn(JSON.stringify({ msg: "stripe: request failed", method: init.method ?? "GET", path: path.split("?")[0]!.split("/")[0], status: res.status, type: error["type"] ?? null, code: error["code"] ?? null, declineCode: error["decline_code"] ?? null, requestId: res.headers.get("request-id"), attempt }));
+    if (res.status === 401 || res.status === 403) authRefusedAt = new Date();
+    if (attempt < 2 && (res.status === 429 || res.status >= 500)) continue;
+    return { res, body };
+  }
+}
+
+function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, webhookSecret: string, fetcher: typeof fetch, envTag?: string): StripeApi {
   const post = async (path: string, form: Record<string, string>, idempotencyKey?: string) => {
-    const res = await fetcher(`https://api.stripe.com/v1/${path}`, {
+    const { res, body } = await stripeCall(fetcher, path, {
       method: "POST",
       headers: { authorization: `Bearer ${secret}`, "content-type": "application/x-www-form-urlencoded", "stripe-version": STRIPE_API_VERSION, ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}) },
       body: new URLSearchParams(form).toString(),
-      signal: AbortSignal.timeout(15_000),
     });
-    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok) {
       const error = (body["error"] ?? {}) as Record<string, unknown>;
       const code = String(error["code"] ?? "");
@@ -176,13 +204,12 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     return body;
   };
   const get = async (path: string) => {
-    const res = await fetcher(`https://api.stripe.com/v1/${path}`, { headers: { authorization: `Bearer ${secret}`, "stripe-version": STRIPE_API_VERSION }, signal: AbortSignal.timeout(15_000) });
-    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    const { res, body } = await stripeCall(fetcher, path, { headers: { authorization: `Bearer ${secret}`, "stripe-version": STRIPE_API_VERSION } });
     if (!res.ok) throw new ApiError("unavailable", "The card payment service did not answer.", { reason: "payments_unavailable" });
     return body;
   };
   const del = async (path: string) => {
-    const res = await fetcher(`https://api.stripe.com/v1/${path}`, { method: "DELETE", headers: { authorization: `Bearer ${secret}`, "stripe-version": STRIPE_API_VERSION }, signal: AbortSignal.timeout(15_000) });
+    const { res } = await stripeCall(fetcher, path, { method: "DELETE", headers: { authorization: `Bearer ${secret}`, "stripe-version": STRIPE_API_VERSION } });
     // Already deleted (404 resource_missing) is the same result: the customer is gone.
     if (!res.ok && res.status !== 404) throw new ApiError("unavailable", "The card payment service did not answer.", { reason: "payments_unavailable" });
   };
@@ -243,7 +270,8 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
       // network's capture deadline read back (capture_before), and "RIDE" after the account's descriptor (MOVERA RIDE).
       // Fable security H3 / M2: a hold made while the rider is not in the app (renewal) is off_session, never a setup.
       const usage: Record<string, string> = offSession ? { off_session: "true" } : { setup_future_usage: "off_session" };
-      const form = meta({ amount: String(amountMinor), currency: currency.toLowerCase(), customer: customerId, payment_method: paymentMethodId, capture_method: "manual", confirm: "true", ...usage, statement_descriptor_suffix: STATEMENT_SUFFIX, "expand[]": "latest_charge", "automatic_payment_methods[enabled]": "true", "automatic_payment_methods[allow_redirects]": "never" }, metadata);
+      // Fable security M11: every hold names this server's environment (the orphan sweep cancels only its own).
+      const form = meta({ amount: String(amountMinor), currency: currency.toLowerCase(), customer: customerId, payment_method: paymentMethodId, capture_method: "manual", confirm: "true", ...usage, statement_descriptor_suffix: STATEMENT_SUFFIX, "expand[]": "latest_charge", "automatic_payment_methods[enabled]": "true", "automatic_payment_methods[allow_redirects]": "never" }, { ...(envTag ? { env: envTag } : {}), ...metadata });
       return intent(await post("payment_intents", form, idempotencyKey));
     },
     async capture({ paymentIntentId, amountMinor, idempotencyKey }) {
@@ -321,6 +349,7 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
   };
   return {
     mode,
+    ...(envTag ? { envTag } : {}),
     publishableKey,
     webhookSecret,
     card,

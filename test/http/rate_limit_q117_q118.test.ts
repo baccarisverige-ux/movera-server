@@ -99,7 +99,7 @@ describe("Q118: sign-in and refresh keyed by phone + address / session + address
   // Production counts sign-in calls (staging and development leave them out for the load test).
   const build = () =>
     buildApp({
-      env: readEnv({ MOVERA_ENV: "production", DATABASE_URL: "postgres://u:p@h/db", JWT_SECRET: SECRET, DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64"), MIGRATE_ON_START: "false", TRUST_PROXY_HOPS: "1", RATE_LIMIT_WRITES_PER_ADDRESS_PER_MINUTE: "2" }),
+      env: readEnv({ MOVERA_ENV: "production", DATABASE_URL: "postgres://u:p@h/db?sslmode=require", JWT_SECRET: SECRET, DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64"), MIGRATE_ON_START: "false", TRUST_PROXY_HOPS: "1", RATE_LIMIT_WRITES_PER_ADDRESS_PER_MINUTE: "2" }),
       logger: false,
       db: database.db,
       clock: () => at,

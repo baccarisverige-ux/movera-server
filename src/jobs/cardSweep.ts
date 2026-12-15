@@ -14,6 +14,9 @@ import type { TimerHandler } from "./timers.js";
  */
 export const CARD_SWEEP = "card_sweep";
 export const CARD_SWEEP_EVERY_MS = 60_000;
+/** Fable security M11: the orphan-hold sweep part runs at most this often (per server copy). */
+export const ORPHAN_SWEEP_EVERY_MS = 15 * 60_000;
+let lastOrphanSweep: number | null = null;
 
 /**
  * Fable deep audit C1 / H3: all the work is in `prepare`, which the timer runner calls with NO transaction and NO lock;
@@ -52,7 +55,12 @@ async function cardJobParts(db: Db, now: Date): Promise<void> {
       const card = cardFlows();
       return card ? releaseHeldShares(db, card, now) : 0;
     }],
-    ["orphans", () => cancelOrphanHolds(db, now)],
+    // Fable security M11: orphan holds are looked for every 15 minutes (a Stripe list call), not every minute.
+    ["orphans", async () => {
+      if (lastOrphanSweep !== null && now.getTime() >= lastOrphanSweep && now.getTime() - lastOrphanSweep < ORPHAN_SWEEP_EVERY_MS) return 0;
+      lastOrphanSweep = now.getTime();
+      return cancelOrphanHolds(db, now);
+    }],
     // Fable security M9: card payments on without the Connect webhook secret = one card alert.
     ["health", () => cardHealth(db, now)],
     // Fable research M6: erased riders' Stripe customers are deleted (not while a card debt or held ride is open).

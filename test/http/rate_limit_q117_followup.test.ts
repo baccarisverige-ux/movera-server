@@ -38,7 +38,7 @@ describe("Q117 follow-up (SF-1, SF-2): sign-in and refresh keys", () => {
     buildApp({
       env: readEnv({
         MOVERA_ENV: "production",
-        DATABASE_URL: "postgres://u:p@h/db",
+        DATABASE_URL: "postgres://u:p@h/db?sslmode=require",
         JWT_SECRET: SECRET,
         DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64"),
         MIGRATE_ON_START: "false",

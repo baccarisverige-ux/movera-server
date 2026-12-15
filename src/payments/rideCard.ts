@@ -203,6 +203,8 @@ export async function cancelOrphanHolds(ex: Executor, now: Date): Promise<number
   let cancelled = 0;
   for (const h of await card.openHolds({ createdBefore: new Date(now.getTime() - ORPHAN_AFTER_MS), createdAfter: new Date(now.getTime() - 8 * 24 * 60 * 60 * 1000) })) {
     if (h.metadata["purpose"] !== "ride_fare" && h.metadata["purpose"] !== "ride_fare_extra") continue;
+    // Fable security M11: another environment's hold (a test server on the same Stripe account) is never touched.
+    if (server?.envTag && h.metadata["env"] !== server.envTag) continue;
     const trip = h.metadata["purpose"] === "ride_fare"
       ? await ex.selectFrom("trips").select("trip_id").where("payment_intent_id", "=", h.id).executeTakeFirst()
       : await ex.selectFrom("trip_card_holds").select("trip_id").where("payment_intent_id", "=", h.id).executeTakeFirst();
