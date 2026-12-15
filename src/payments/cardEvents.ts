@@ -93,7 +93,15 @@ export async function handleCardEvent(trx: Trx, event: { type: string; data: { o
       if (status === "lost" && trip?.driver_id) {
         const row = await trx.selectFrom("card_disputes").select("clawed_back_minor").where("dispute_id", "=", disputeId).forUpdate().executeTakeFirstOrThrow();
         const fare = Number(trip.fare_minor ?? 0);
-        const share = Number(row.clawed_back_minor) > 0 || fare <= 0 ? 0 : Math.min(Number(trip.driver_earnings_minor ?? 0), Math.round((Math.min(Number(o["amount"] ?? 0), fare) * Number(trip.driver_earnings_minor ?? 0)) / fare));
+        // Fable security M10: never more than he still has on this trip: his total there (earnings, pay, bonus, tip and
+        // the adjustments already taken, e.g. a refund "taken from the driver" or an earlier lost dispute's payout line)
+        // less what earlier lost disputes kept from his held share (not an adjustment, so not in that total).
+        const keptBefore = await trx.selectFrom("card_dispute_adjustments").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("held_kept_minor"), sql<string>`0`).as("n")).where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
+        // Loaded here, not at the top: trips/projection pulls in the incident and alert modules, and a static import
+        // from this card module makes a start-up import cycle (main.ts).
+        const { driverTotalOf } = await import("../trips/projection.js");
+        const stillHas = Math.max(0, driverTotalOf(trip) - Number(keptBefore.n));
+        const share = Number(row.clawed_back_minor) > 0 || fare <= 0 ? 0 : Math.min(stillHas, Number(trip.driver_earnings_minor ?? 0), Math.round((Math.min(Number(o["amount"] ?? 0), fare) * Number(trip.driver_earnings_minor ?? 0)) / fare));
         // Owner 2026-12-14 (lost dispute = only the disputed amount; e.g. a 300 kr ride, 30 kr disputed): the rider gets
         // the disputed money back through Stripe; the driver loses ONLY his share of that amount. From a share held out
         // of his transfer Movera keeps up to that (forfeited_minor); the rest is released to him by the card job. What
