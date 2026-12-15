@@ -29,7 +29,9 @@ Fill every row of the table (the check "Rule 0: all 5 parts" fails otherwise). S
 
 ## Checklist
 
-- [ ] Contract first: `contracts/` is synced from a merged, tagged contract version, never edited by hand (Rule 43(4)).
+- [ ] Base is main, and this branch sits on today's main (no unexpected commits).
+- [ ] Contract first: the contract is merged, or the contract copy check is green. `contracts/` is never edited by hand, never merged red, never re-synced to make it green (Rule 43(4)).
+- [ ] Owner's typed yes for this merge, Fable GO, and CI green on the commit ids named in the GO (a new commit needs a new GO and a new yes).
 - [ ] Supervisor check before and after the merge (Rule 45).
 - [ ] Every touched hand-written file is under 1,500 lines (Rule 25).
 - [ ] No secrets, codes, phone numbers or e-mail addresses in the text.

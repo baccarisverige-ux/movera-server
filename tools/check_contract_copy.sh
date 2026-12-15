@@ -30,6 +30,20 @@ how_to_sync() {
   echo "change movera-contracts first (scripts/checksums.sh), merge it, then sync."
 }
 fail() { note error "contract copy: $1"; how_to_sync "${2:-}"; exit 1; }
+not_on_main() {
+  note error "contract copy: contracts/ (claims $version) is not on $repo main (main is $head_version at ${head_sha:0:7})"
+  echo
+  echo "What this means:"
+  echo "  - If $version is NEWER than $head_version: the contract change is not merged yet."
+  echo "    This is normal while the contracts pull request is open."
+  echo "    Next step: merge the contracts PR first (owner's yes), then re-run this check."
+  echo "    Do NOT re-sync now: a re-sync would replace your contract change with the old one."
+  echo "  - If $version is OLDER than or the same as $head_version: the copy is out of date or was edited by hand."
+  how_to_sync "$head_sha"
+  echo
+  echo "Never merge while this check is red (Rules repo, RELEASE-ORDER.md)."
+  exit 1
+}
 
 [ -f "$dir/CHECKSUMS" ] || fail "contracts/CHECKSUMS is missing"
 [ -f "$dir/contract.json" ] || fail "contracts/contract.json is missing"
@@ -75,7 +89,7 @@ for c in $(git -C "$src" rev-list "$main" -- CHECKSUMS); do
   if [ "$(git -C "$src" show "$c:CHECKSUMS" | sha256sum)" = "$ours" ]; then match="$c"; break; fi
 done
 if [ -z "$match" ]; then
-  fail "contracts/ (claims $version) matches no commit on $repo main (main is $head_version at ${head_sha:0:7})" "$head_sha"
+  not_on_main
 fi
 match_version="$(git -C "$src" show "$match:contract.json" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')"
 [ "$match_version" = "$version" ] || fail "contracts/ equals $repo ${match:0:7} ($match_version) but contract.json claims $version" "$head_sha"
