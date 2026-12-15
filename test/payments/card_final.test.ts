@@ -349,3 +349,21 @@ describe("Fable re-review 7: the rider-cancel fee on a card ride, real flow", ()
     expect(await tripRow(tripId)).toMatchObject({ card_state: "captured", card_captured_minor: String(fee) });
   });
 });
+
+describe("Fable round 3 E: Stripe's 400 on the pre-booking hold is a refusal for the rider", () => {
+  it("the hold request answers HTTP 400: 402 payment_declined (not 503), nothing booked, the quote unused", async () => {
+    await onAll();
+    const pm = await savedCard();
+    const q = (await rider.quote({ categoryIds: ["economy"] })).body["quotes"][0].quoteId as string;
+    const { StripeRefused } = await import("../../src/payments/stripe.js");
+    const realHold = fake.card.hold;
+    fake.card.hold = async () => { throw new StripeRefused("payment_method_not_available"); };
+    try {
+      const res = await rider.post("/trips", { quoteId: q, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "card", paymentMethodId: pm });
+      expect([res.status, res.body["reason"]], JSON.stringify(res.body)).toEqual([402, "payment_declined"]);
+    } finally {
+      fake.card.hold = realHold;
+    }
+    expect(await sim.database.db.selectFrom("quotes").select("used_at").where("quote_id", "=", q).executeTakeFirstOrThrow()).toEqual({ used_at: null });
+  });
+});
