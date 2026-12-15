@@ -147,6 +147,9 @@ export async function listRefunds(ex: Executor, who: Principal, input: { cursor?
       status: r.status,
       ...(r.approval_id ? { approvalId: r.approval_id } : {}),
       createdAt: r.created_at.toISOString(),
+      // Fable security C1 (contract.json#cardPayments.refundDestinationCard): where the money goes (card = back to the
+      // card; null = the rider has not chosen yet), so a refund split into a card row and a choosable rest reads clearly.
+      destination: r.destination,
     })),
     nextCursor: rows.length > input.limit && last ? cursorOf(last.created_at, last.refund_id) : null,
   }, await totalAfterPage(counting));
