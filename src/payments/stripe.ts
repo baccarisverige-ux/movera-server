@@ -86,7 +86,12 @@ export interface StripeApi {
   createPaymentIntent(input: { amountMinor: number; currency: string; metadata: Record<string, string>; idempotencyKey: string }): Promise<PaymentIntent>;
   cancelPaymentIntent(id: string): Promise<void>;
   /** amountMinor: a part refund (the overpaid part); missing = the whole payment. */
-  refund(input: { paymentIntentId: string; idempotencyKey: string; amountMinor?: number }): Promise<{ id: string }>;
+  refund(input: { paymentIntentId: string; idempotencyKey: string; amountMinor?: number; metadata?: Record<string, string> }): Promise<{ id: string }>;
+  /**
+   * Fable security M2: the refund of this PaymentIntent that carries metadata op = opKey, or null. The card outbox asks
+   * it before re-sending a refund older than Stripe's idempotency memory (cardOps.RECHECK_AFTER_MS).
+   */
+  findRefundByOp?(paymentIntentId: string, opKey: string): Promise<{ id: string } | null>;
   /** v0.18.223 (contract.json#cardPayments): ride fares by card / Apple Pay. Optional: the fee-only fakes leave them out (card off). */
   readonly card?: StripeCardApi;
 }
@@ -318,15 +323,20 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     async cancelPaymentIntent(id) {
       await post(`payment_intents/${encodeURIComponent(id)}/cancel`, {});
     },
-    async refund({ paymentIntentId, idempotencyKey, amountMinor }) {
+    async refund({ paymentIntentId, idempotencyKey, amountMinor, metadata }) {
       try {
-        const r = await post("refunds", { payment_intent: paymentIntentId, ...(amountMinor !== undefined ? { amount: String(amountMinor) } : {}) }, idempotencyKey);
+        const r = await post("refunds", meta({ payment_intent: paymentIntentId, ...(amountMinor !== undefined ? { amount: String(amountMinor) } : {}) }, metadata ?? {}), idempotencyKey);
         return { id: String(r["id"]) };
       } catch (e) {
         // Money review (5): a refund already done (e.g. a first try whose database step rolled back) counts as done.
         if (e instanceof AlreadyRefunded) return { id: "already_refunded" };
         throw e;
       }
+    },
+    async findRefundByOp(paymentIntentId, opKey) {
+      const list = await get(`refunds?payment_intent=${encodeURIComponent(paymentIntentId)}&limit=100`);
+      const found = ((list["data"] ?? []) as Array<Record<string, unknown>>).find((r) => ((r["metadata"] ?? {}) as Record<string, unknown>)["op"] === opKey);
+      return found ? { id: String(found["id"]) } : null;
     },
   };
 }

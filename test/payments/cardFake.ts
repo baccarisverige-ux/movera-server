@@ -20,7 +20,7 @@ export function cardFake() {
   /** Transfers by idempotency key (made / refused), replayed like Stripe. */
   const transfersMade = new Map<string, string>();
   const refusedTransferKeys = new Set<string>();
-  const refunds: Array<{ paymentIntentId: string; amountMinor?: number | undefined; idempotencyKey: string }> = [];
+  const refunds: Array<{ paymentIntentId: string; amountMinor?: number | undefined; idempotencyKey: string; metadata?: Record<string, string> }> = [];
   /** Money that really left the rider's card: captures and charges that went through (by Stripe key, once). */
   const paid = new Map<string, number>();
   const state = {
@@ -123,6 +123,12 @@ export function cardFake() {
     async createPaymentIntent() { throw new Error("not used by card flows"); },
     async cancelPaymentIntent() {},
     async refund(i) { calls.push({ op: "refund", ...i }); if (!refunds.some((x) => x.idempotencyKey === i.idempotencyKey)) refunds.push(i); return { id: `re_${refunds.length}` }; },
+    // Fable security M2 (step 8): the refunds of a PaymentIntent, found by the outbox key they carry (metadata op).
+    async findRefundByOp(paymentIntentId: string, opKey: string) {
+      calls.push({ op: "refund_search", paymentIntentId, opKey });
+      const i = refunds.findIndex((r) => r.paymentIntentId === paymentIntentId && (r as { metadata?: Record<string, string> }).metadata?.["op"] === opKey);
+      return i >= 0 ? { id: `re_${i + 1}` } : null;
+    },
     card,
   };
   const reset = () => {

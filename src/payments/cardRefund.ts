@@ -129,8 +129,13 @@ export async function sendQueuedRefunds(db: Db, server: StripeApi | null, now: D
       db,
       { key: q.op_key, kind: "refund", ref: q.ref_id, payload: p },
       now,
-      async (stored) => ({ id: (await server.refund({ paymentIntentId: stored.paymentIntentId, amountMinor: stored.amountMinor, idempotencyKey: q.op_key })).id, ok: true }),
-      async () => null,
+      // Fable security M2: the refund names its outbox key (metadata op); a row older than Stripe's key memory looks for
+      // it among the PaymentIntent's refunds first (found = done, never a second refund).
+      async (stored) => ({ id: (await server.refund({ paymentIntentId: stored.paymentIntentId, amountMinor: stored.amountMinor, idempotencyKey: q.op_key, metadata: { op: q.op_key } })).id, ok: true }),
+      async () => {
+        const found = server.findRefundByOp ? await server.findRefundByOp(p.paymentIntentId, q.op_key) : null;
+        return found ? { id: found.id, ok: true } : null;
+      },
     );
     if (op.status === "done") sent++;
     if (op.status === "declined") {
