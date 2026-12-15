@@ -101,6 +101,12 @@ export async function stripeWebhookRoutes(app: FastifyInstance, deps: { db: Db; 
       if (typeof event?.id !== "string" || typeof event.type !== "string") throw new ApiError("invalid_request", "The Stripe event is not valid.", { reason: "bad_signature" });
       // Live mode (contract.json#stripeFees.webhook): an event of the other mode than the keys' is refused (wrong_mode).
       if (event.livemode !== ((deps.stripe.mode ?? "test") === "live")) throw new ApiError("invalid_request", "The Stripe event is of the other mode (test or live) than this server.", { reason: "wrong_mode" });
+      // Fable security M9: a connected account's event (it carries account) belongs to the Connect endpoint and its own
+      // secret; here it is answered and ignored (never acted on, never stored as seen).
+      if (typeof event.account === "string" && event.account !== "") {
+        request.log.warn({ type: event.type }, "a Connect event reached the platform webhook; ignored");
+        return { received: true };
+      }
       await deps.db.transaction().execute((trx) => handleStripeEvent(trx, deps.uses, event, now(), (msg, data) => request.log.warn(data, msg)));
       return { received: true };
     });

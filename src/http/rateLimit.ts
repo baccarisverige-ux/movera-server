@@ -67,6 +67,13 @@ export const SAFETY_WRITE_ROUTES: ReadonlySet<string> = new Set(
   ].map((route) => `POST ${API_PREFIX}${route}`),
 );
 
+/**
+ * Fable security M1 (2026-12-15): Stripe's two webhook endpoints are never counted by the write limit. Stripe sends many
+ * signed events from few addresses; a 429 makes it retry and in the end turn the endpoint off. Each event is checked by
+ * its signature (stripeWebhook.ts) and stored once (stripe_events).
+ */
+export const WEBHOOK_ROUTES: ReadonlySet<string> = new Set(["/webhooks/stripe", "/webhooks/stripe-connect"].map((path) => `POST ${API_PREFIX}${path}`));
+
 /** B1.22: the apps' telemetry lines have their own budget per address (telemetry/routes.ts), never this one. */
 export const OWN_BUDGET_ROUTES: ReadonlySet<string> = new Set(["logs", "analytics", "crashes"].map((kind) => `POST ${API_PREFIX}/telemetry/${kind}`));
 
@@ -224,7 +231,7 @@ export function registerWriteLimit(
     // sign 1000 accounts in from a few machines. Its own OTP limits (per phone, per address, countryLimits) still apply.
     if (deps.exemptPaths?.includes(request.url.split("?")[0]!)) return;
     const route = `${request.method} ${request.routeOptions.url ?? ""}`;
-    if (OWN_BUDGET_ROUTES.has(route)) return;
+    if (OWN_BUDGET_ROUTES.has(route) || WEBHOOK_ROUTES.has(route)) return;
     const now = deps.clock?.() ?? new Date();
     // SF-1: the four sign-in / refresh calls never read the token; they are keyed by the body and the address.
     const signIn = OTP_ROUTES.has(route) || REFRESH_ROUTES.has(route);

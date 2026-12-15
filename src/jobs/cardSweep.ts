@@ -1,3 +1,4 @@
+import { cardHealth } from "../payments/cardHealth.js";
 import type { Db, Executor } from "../db/db.js";
 import { CARD_JOB_LOCK, withRunLock } from "../payments/cardOps.js";
 import { releaseHeldShares, transferRunLocked } from "../payments/connect.js";
@@ -51,6 +52,8 @@ async function cardJobParts(db: Db, now: Date): Promise<void> {
       return card ? releaseHeldShares(db, card, now) : 0;
     }],
     ["orphans", () => cancelOrphanHolds(db, now)],
+    // Fable security M9: card payments on without the Connect webhook secret = one card alert.
+    ["health", () => cardHealth(db, now)],
   ];
   for (const [name, run] of parts) {
     try {

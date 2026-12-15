@@ -399,5 +399,7 @@ export function startupWarnings(env: Env): string[] {
   // Live mode (contract.json#stripeFees.keys): a Stripe key setup mistake is named (the reason only, never a key).
   const stripe = stripeKeyStatus(env);
   if (stripe.mode === "off" && stripe.reason !== "no_keys") out.push(`Stripe keys are not usable (${stripe.reason}): card payments are off.`);
+  // Fable security M9: card flows can run but the Connect endpoint has no secret: driver account and payout events are lost.
+  if (stripe.mode !== "off" && !env.STRIPE_CONNECT_WEBHOOK_SECRET) out.push("STRIPE_CONNECT_WEBHOOK_SECRET is not set: Stripe Connect events (driver accounts, payouts) are not received while card payments are on.");
   return out;
 }

@@ -355,6 +355,11 @@ export const SIGNATURE_TOLERANCE_S = 300;
  * for a matching v1 and t at most SIGNATURE_TOLERANCE_S from now.
  */
 export function verifyStripeSignature(rawBody: string, header: string | undefined, secret: string, now: Date): boolean {
+  // Fable security M9 (rotation): the secret setting may hold a comma-separated list (new first, the old one kept until
+  // Stripe no longer signs with it); any one of them verifies.
+  const secrets = secret.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+  if (secrets.length > 1) return secrets.some((one) => verifyStripeSignature(rawBody, header, one, now));
+  secret = secrets[0] ?? "";
   if (!header || !secret) return false;
   const parts = header.split(",").map((p) => p.trim().split("=", 2) as [string, string | undefined]);
   const t = Number(parts.find(([k]) => k === "t")?.[1]);

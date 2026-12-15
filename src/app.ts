@@ -44,6 +44,7 @@ import { adminTripRoutes } from "./admin/tripRoutes.js";
 import { setServerStripeStatus, stripeFromEnv, stripeKeyStatus, type StripeApi } from "./payments/stripe.js";
 import { stripeWebhookRoutes } from "./payments/stripeWebhook.js";
 import { setCardStripe } from "./payments/rideCard.js";
+import { setConnectSecretSet } from "./payments/cardHealth.js";
 import { cardRoutes } from "./payments/cardRoutes.js";
 import { riderFeeUse } from "./riders/feeStripe.js";
 import { driverInvoiceUse } from "./drivers/payMoveraStripe.js";
@@ -387,6 +388,8 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     // v0.18.223 (contract.json#cardPayments): the card flows read the same client; card / Apple Pay are taken only with it
     // and then only in a zone whose cardPayments.on is true (finish.ts paymentOptionsOf / paymentMethodProblem).
     setCardStripe(payments);
+    // Fable security M9: the card job's health check names a missing Connect webhook secret.
+    setConnectSecretSet(Boolean(env.STRIPE_CONNECT_WEBHOOK_SECRET));
     const paymentMethods = supportedPaymentMethods(env.PAYMENT_METHODS_PAUSED, undefined, Boolean(payments?.card));
     await configRoutes(app, { db, jwtSecret, defaultZoneId: env.DEFAULT_ZONE_ID, smsConnected: sosSms !== undefined, paymentMethods, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
     // v0.18.163 (owner 2026-11-25 "We cannot use data for open street map"): no OSRM any more, whatever OSRM_URL says
