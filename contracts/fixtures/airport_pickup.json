@@ -1,0 +1,681 @@
+{
+  "note": "UNCONFIRMED seed (audits/airport-pickup-spots-2026-12-14.md): approximate terminal-building point, confidence LOW (100-300 m); take the real pin on site before launch; the admin edits it.",
+  "tones": {
+    "black": [
+      "#000000",
+      "#FFFFFF"
+    ],
+    "blue": [
+      "#3D72EE",
+      "#FFFFFF"
+    ],
+    "lightBlue": [
+      "#6E97F2",
+      "#FFFFFF"
+    ],
+    "darkBlue": [
+      "#2A5BD7",
+      "#FFFFFF"
+    ],
+    "grey": [
+      "#6B7280",
+      "#FFFFFF"
+    ],
+    "nearBlack": [
+      "#1D252C",
+      "#FFFFFF"
+    ],
+    "lightGrey": [
+      "#F1F3F5",
+      "#000000"
+    ],
+    "white": [
+      "#FFFFFF",
+      "#000000",
+      "#E5E7EB"
+    ]
+  },
+  "airports": [
+    {
+      "airportId": "ARN",
+      "code": "ARN",
+      "name": "Stockholm Arlanda",
+      "city": "Stockholm",
+      "center": {
+        "lat": 59.6498,
+        "lng": 17.93
+      },
+      "radiusMeters": 2500,
+      "enabled": false,
+      "points": [
+        {
+          "pointId": "arn_t2_3",
+          "label": "Terminals 2 & 3",
+          "lat": 59.6467,
+          "lng": 17.9373,
+          "walkNote": "Förbokad pickup across the street from T2 arrivals",
+          "sortOrder": 1,
+          "confirmed": false
+        },
+        {
+          "pointId": "arn_t4",
+          "label": "Terminal 4",
+          "lat": 59.6485,
+          "lng": 17.929,
+          "walkNote": "Pickup at Terminal 5 side (T4 is part of T5)",
+          "sortOrder": 2,
+          "confirmed": false
+        },
+        {
+          "pointId": "arn_t5",
+          "label": "Terminal 5",
+          "lat": 59.6498,
+          "lng": 17.9237,
+          "walkNote": "\"Appride on demand\" sign across the car park",
+          "sortOrder": 3,
+          "confirmed": false
+        }
+      ],
+      "airlines": [
+        {
+          "airlineId": "sas",
+          "name": "SAS",
+          "initials": "SK",
+          "tone": "black",
+          "pointIds": [
+            "arn_t5"
+          ],
+          "popular": true,
+          "confirmed": false
+        },
+        {
+          "airlineId": "norwegian",
+          "name": "Norwegian",
+          "initials": "N",
+          "tone": "blue",
+          "pointIds": [
+            "arn_t2_3"
+          ],
+          "popular": true,
+          "confirmed": false
+        },
+        {
+          "airlineId": "lufthansa",
+          "name": "Lufthansa",
+          "initials": "LH",
+          "tone": "darkBlue",
+          "pointIds": [
+            "arn_t5"
+          ],
+          "popular": true,
+          "confirmed": false
+        },
+        {
+          "airlineId": "klm",
+          "name": "KLM",
+          "initials": "KL",
+          "tone": "lightBlue",
+          "pointIds": [
+            "arn_t5"
+          ],
+          "popular": false,
+          "confirmed": false
+        },
+        {
+          "airlineId": "finnair",
+          "name": "Finnair",
+          "initials": "F",
+          "tone": "grey",
+          "pointIds": [
+            "arn_t2_3"
+          ],
+          "popular": false,
+          "confirmed": false
+        },
+        {
+          "airlineId": "air_france",
+          "name": "Air France",
+          "initials": "AF",
+          "tone": "nearBlack",
+          "pointIds": [
+            "arn_t5"
+          ],
+          "popular": false,
+          "confirmed": false
+        },
+        {
+          "airlineId": "turkish",
+          "name": "Turkish Airlines",
+          "initials": "TK",
+          "tone": "lightGrey",
+          "pointIds": [
+            "arn_t5"
+          ],
+          "popular": false,
+          "confirmed": false
+        },
+        {
+          "airlineId": "wizz",
+          "name": "Wizz Air",
+          "initials": "W",
+          "tone": "white",
+          "pointIds": [
+            "arn_t2_3"
+          ],
+          "popular": false,
+          "confirmed": false
+        },
+        {
+          "airlineId": "bra",
+          "name": "BRA",
+          "initials": "B",
+          "tone": "blue",
+          "pointIds": [
+            "arn_t4"
+          ],
+          "popular": false,
+          "confirmed": false
+        }
+      ]
+    },
+    {
+      "airportId": "BMA",
+      "code": "BMA",
+      "name": "Stockholm Bromma",
+      "city": "Stockholm",
+      "center": {
+        "lat": 59.3546,
+        "lng": 17.9413
+      },
+      "radiusMeters": 1500,
+      "enabled": false,
+      "points": [
+        {
+          "pointId": "bma_main",
+          "label": "Bromma Airport",
+          "lat": 59.3546,
+          "lng": 17.9413,
+          "walkNote": "Ride-hail pickup outside the arrivals exit",
+          "sortOrder": 1,
+          "confirmed": false
+        }
+      ],
+      "airlines": [
+        {
+          "airlineId": "bra",
+          "name": "BRA",
+          "initials": "B",
+          "tone": "blue",
+          "pointIds": [
+            "bma_main"
+          ],
+          "popular": true,
+          "confirmed": false
+        },
+        {
+          "airlineId": "sas",
+          "name": "SAS",
+          "initials": "SK",
+          "tone": "black",
+          "pointIds": [
+            "bma_main"
+          ],
+          "popular": false,
+          "confirmed": false
+        }
+      ]
+    },
+    {
+      "airportId": "CDG",
+      "code": "CDG",
+      "name": "Charles de Gaulle",
+      "city": "Paris",
+      "center": {
+        "lat": 49.0097,
+        "lng": 2.5479
+      },
+      "radiusMeters": 3500,
+      "enabled": false,
+      "points": [
+        {
+          "pointId": "cdg_t1",
+          "label": "Terminal 1",
+          "lat": 49.0146,
+          "lng": 2.5419,
+          "walkNote": "Zone VTC, arrivals level",
+          "sortOrder": 1,
+          "confirmed": false
+        },
+        {
+          "pointId": "cdg_2a",
+          "label": "Terminal 2A",
+          "lat": 49.0032,
+          "lng": 2.5605,
+          "walkNote": "Arrivals drop-off, door 5",
+          "sortOrder": 2,
+          "confirmed": false
+        },
+        {
+          "pointId": "cdg_2b",
+          "label": "Terminal 2B",
+          "lat": 49.0045,
+          "lng": 2.563,
+          "walkNote": "VTC arrivals",
+          "sortOrder": 3,
+          "confirmed": false
+        },
+        {
+          "pointId": "cdg_2c",
+          "label": "Terminal 2C",
+          "lat": 49.003,
+          "lng": 2.559,
+          "walkNote": "Arrivals drop-off, door 12",
+          "sortOrder": 4,
+          "confirmed": false
+        },
+        {
+          "pointId": "cdg_2d",
+          "label": "Terminal 2D",
+          "lat": 49.005,
+          "lng": 2.565,
+          "walkNote": "Arrivals drop-off, door 6",
+          "sortOrder": 5,
+          "confirmed": false
+        },
+        {
+          "pointId": "cdg_2e",
+          "label": "Terminal 2E",
+          "lat": 49.0042,
+          "lng": 2.5714,
+          "walkNote": "Arrivée-minute 2E",
+          "sortOrder": 6,
+          "confirmed": false
+        },
+        {
+          "pointId": "cdg_2f",
+          "label": "Terminal 2F",
+          "lat": 49.008,
+          "lng": 2.5665,
+          "walkNote": "Drop-off door 10",
+          "sortOrder": 7,
+          "confirmed": false
+        },
+        {
+          "pointId": "cdg_2g",
+          "label": "Terminal 2G",
+          "lat": 49.013,
+          "lng": 2.586,
+          "walkNote": "Forecourt in front of 2G",
+          "sortOrder": 8,
+          "confirmed": false
+        },
+        {
+          "pointId": "cdg_t3",
+          "label": "Terminal 3",
+          "lat": 49.013,
+          "lng": 2.541,
+          "walkNote": "Zone VTC arrivals",
+          "sortOrder": 9,
+          "confirmed": false
+        }
+      ],
+      "airlines": [
+        {
+          "airlineId": "air_france",
+          "name": "Air France",
+          "initials": "AF",
+          "tone": "black",
+          "pointIds": [
+            "cdg_2f",
+            "cdg_2e"
+          ],
+          "popular": true,
+          "confirmed": false
+        },
+        {
+          "airlineId": "easyjet",
+          "name": "easyJet",
+          "initials": "EJ",
+          "tone": "lightBlue",
+          "pointIds": [
+            "cdg_2d"
+          ],
+          "popular": true,
+          "confirmed": false
+        },
+        {
+          "airlineId": "air_algerie",
+          "name": "Air Algérie",
+          "initials": "AA",
+          "tone": "lightGrey",
+          "pointIds": [
+            "cdg_2d"
+          ],
+          "popular": true,
+          "confirmed": false
+        },
+        {
+          "airlineId": "delta",
+          "name": "Delta",
+          "initials": "D",
+          "tone": "darkBlue",
+          "pointIds": [
+            "cdg_2e"
+          ],
+          "popular": true,
+          "confirmed": false
+        },
+        {
+          "airlineId": "british_airways",
+          "name": "British Airways",
+          "initials": "BA",
+          "tone": "grey",
+          "pointIds": [
+            "cdg_2c"
+          ],
+          "popular": true,
+          "confirmed": false
+        },
+        {
+          "airlineId": "sas",
+          "name": "SAS",
+          "initials": "SK",
+          "tone": "nearBlack",
+          "pointIds": [
+            "cdg_2d"
+          ],
+          "popular": true,
+          "confirmed": false
+        },
+        {
+          "airlineId": "turkish",
+          "name": "Turkish Airlines",
+          "initials": "TK",
+          "tone": "white",
+          "pointIds": [
+            "cdg_t1"
+          ],
+          "popular": true,
+          "confirmed": false
+        },
+        {
+          "airlineId": "royal_air_maroc",
+          "name": "Royal Air Maroc",
+          "initials": "RM",
+          "tone": "blue",
+          "pointIds": [
+            "cdg_2b"
+          ],
+          "popular": true,
+          "confirmed": false
+        },
+        {
+          "airlineId": "iberia",
+          "name": "Iberia",
+          "initials": "IB",
+          "tone": "grey",
+          "pointIds": [
+            "cdg_2b",
+            "cdg_t3"
+          ],
+          "popular": false,
+          "confirmed": false
+        },
+        {
+          "airlineId": "air_canada",
+          "name": "Air Canada",
+          "initials": "AC",
+          "tone": "black",
+          "pointIds": [
+            "cdg_2c"
+          ],
+          "popular": false,
+          "confirmed": false
+        },
+        {
+          "airlineId": "emirates",
+          "name": "Emirates",
+          "initials": "E",
+          "tone": "darkBlue",
+          "pointIds": [
+            "cdg_2c"
+          ],
+          "popular": false,
+          "confirmed": false
+        },
+        {
+          "airlineId": "klm",
+          "name": "KLM",
+          "initials": "KL",
+          "tone": "lightBlue",
+          "pointIds": [
+            "cdg_2f"
+          ],
+          "popular": false,
+          "confirmed": false
+        },
+        {
+          "airlineId": "lufthansa",
+          "name": "Lufthansa",
+          "initials": "LH",
+          "tone": "nearBlack",
+          "pointIds": [
+            "cdg_t1"
+          ],
+          "popular": false,
+          "confirmed": false
+        },
+        {
+          "airlineId": "qatar",
+          "name": "Qatar Airways",
+          "initials": "QA",
+          "tone": "grey",
+          "pointIds": [
+            "cdg_t1"
+          ],
+          "popular": false,
+          "confirmed": false
+        }
+      ]
+    },
+    {
+      "airportId": "ORY",
+      "code": "ORY",
+      "name": "Paris Orly",
+      "city": "Paris",
+      "center": {
+        "lat": 48.7262,
+        "lng": 2.3652
+      },
+      "radiusMeters": 2500,
+      "enabled": false,
+      "points": [
+        {
+          "pointId": "ory_1",
+          "label": "Orly 1",
+          "lat": 48.7292,
+          "lng": 2.366,
+          "walkNote": "VTC - Taxis réservés, door 10a (level 0)",
+          "sortOrder": 1,
+          "confirmed": false
+        },
+        {
+          "pointId": "ory_2",
+          "label": "Orly 2",
+          "lat": 48.7288,
+          "lng": 2.365,
+          "walkNote": "VTC - Taxis réservés, door 10a (level 0)",
+          "sortOrder": 2,
+          "confirmed": false
+        },
+        {
+          "pointId": "ory_3",
+          "label": "Orly 3",
+          "lat": 48.73,
+          "lng": 2.364,
+          "walkNote": "Parking Pro 3, level 0 via door 33a",
+          "sortOrder": 3,
+          "confirmed": false
+        },
+        {
+          "pointId": "ory_4",
+          "label": "Orly 4",
+          "lat": 48.7255,
+          "lng": 2.36,
+          "walkNote": "VTC - Taxis réservés, door 48a (level 0)",
+          "sortOrder": 4,
+          "confirmed": false
+        }
+      ],
+      "airlines": [
+        {
+          "airlineId": "transavia",
+          "name": "Transavia France",
+          "initials": "TF",
+          "tone": "blue",
+          "pointIds": [
+            "ory_3"
+          ],
+          "popular": true,
+          "confirmed": false
+        },
+        {
+          "airlineId": "easyjet",
+          "name": "easyJet",
+          "initials": "EJ",
+          "tone": "lightBlue",
+          "pointIds": [
+            "ory_1"
+          ],
+          "popular": true,
+          "confirmed": false
+        },
+        {
+          "airlineId": "vueling",
+          "name": "Vueling",
+          "initials": "V",
+          "tone": "grey",
+          "pointIds": [
+            "ory_1"
+          ],
+          "popular": true,
+          "confirmed": false
+        },
+        {
+          "airlineId": "royal_air_maroc",
+          "name": "Royal Air Maroc",
+          "initials": "RM",
+          "tone": "black",
+          "pointIds": [
+            "ory_4"
+          ],
+          "popular": true,
+          "confirmed": false
+        },
+        {
+          "airlineId": "tap",
+          "name": "TAP Air Portugal",
+          "initials": "TP",
+          "tone": "darkBlue",
+          "pointIds": [
+            "ory_1"
+          ],
+          "popular": false,
+          "confirmed": false
+        },
+        {
+          "airlineId": "air_algerie",
+          "name": "Air Algérie",
+          "initials": "AA",
+          "tone": "lightGrey",
+          "pointIds": [
+            "ory_4"
+          ],
+          "popular": true,
+          "confirmed": false
+        },
+        {
+          "airlineId": "tunisair",
+          "name": "Tunisair",
+          "initials": "TU",
+          "tone": "nearBlack",
+          "pointIds": [
+            "ory_4"
+          ],
+          "popular": false,
+          "confirmed": false
+        },
+        {
+          "airlineId": "corsair",
+          "name": "Corsair",
+          "initials": "C",
+          "tone": "white",
+          "pointIds": [
+            "ory_4"
+          ],
+          "popular": false,
+          "confirmed": false
+        }
+      ]
+    }
+  ],
+  "validation": [
+    {
+      "name": "on the point",
+      "airport": "CDG",
+      "pickup": {
+        "lat": 49.008,
+        "lng": 2.5665,
+        "airportPointId": "cdg_2f"
+      },
+      "enabled": true,
+      "ok": true,
+      "label": "CDG · Terminal 2F"
+    },
+    {
+      "name": "unknown point",
+      "airport": "CDG",
+      "pickup": {
+        "lat": 49.008,
+        "lng": 2.5665,
+        "airportPointId": "cdg_9z"
+      },
+      "enabled": true,
+      "ok": false
+    },
+    {
+      "name": "far from the point",
+      "airport": "CDG",
+      "pickup": {
+        "lat": 49.018,
+        "lng": 2.5665,
+        "airportPointId": "cdg_2f"
+      },
+      "enabled": true,
+      "ok": false
+    },
+    {
+      "name": "airport off",
+      "airport": "CDG",
+      "pickup": {
+        "lat": 49.008,
+        "lng": 2.5665,
+        "airportPointId": "cdg_2f"
+      },
+      "enabled": false,
+      "ok": false
+    },
+    {
+      "name": "within 30 m",
+      "airport": "ARN",
+      "pickup": {
+        "lat": 59.64685,
+        "lng": 17.9373,
+        "airportPointId": "arn_t2_3"
+      },
+      "enabled": true,
+      "ok": true,
+      "label": "ARN · Terminals 2 & 3"
+    }
+  ]
+}
