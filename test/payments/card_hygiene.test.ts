@@ -135,3 +135,40 @@ describe("M13: a read limit on the rider GETs that call Stripe", () => {
     expect([last.status, last.body["reason"]]).toEqual([429, "card_read_rate_limited"]);
   });
 });
+
+describe("Fable step 14 follow-ups", () => {
+  it("a POST without an idempotency key is never retried; a read (GET) and a DELETE are", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const a = scripted([{ status: 500, body: {} }]);
+    await expect(a.api.card!.detachPaymentMethod("pm_x")).rejects.toBeTruthy();
+    expect(a.seen).toHaveLength(1);
+    const b = scripted([{ status: 503, body: {} }, { status: 200, body: { id: "pi_r", status: "requires_capture", amount: 1, metadata: {} } }]);
+    expect((await b.api.card!.retrieveIntent("pi_r")).id).toBe("pi_r");
+    expect(b.seen.map((s) => s.method)).toEqual(["GET", "GET"]);
+    const c = scripted([{ status: 502, body: {} }, { status: 200, body: {} }]);
+    await c.api.card!.deleteCustomer!("cus_r");
+    expect(c.seen.map((s) => s.method)).toEqual(["DELETE", "DELETE"]);
+  });
+  it("a 429 with Retry-After waits that long (at most a few seconds) before the one retry", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const times: number[] = [];
+    const fetcher = (async () => {
+      times.push(Date.now());
+      return times.length === 1
+        ? new Response(JSON.stringify({ error: { type: "rate_limit_error" } }), { status: 429, headers: { "content-type": "application/json", "retry-after": "1" } })
+        : new Response(JSON.stringify({ id: "pi_ok", status: "requires_capture", amount: 100 }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const api = stripeFromEnv(KEYS, fetcher)!;
+    await api.card!.hold(hold);
+    expect(times).toHaveLength(2);
+    expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(900);
+  });
+  it("GET /driver/payout-account (it reads Stripe) has the read limit too: 429 card_read_rate_limited", async () => {
+    const driver = await sim.driver(1, PLACES.nearSergels);
+    const codes: number[] = [];
+    for (let i = 0; i < 31; i++) codes.push((await driver.get("/driver/payout-account")).status);
+    expect(codes.slice(0, 30).every((c) => c !== 429)).toBe(true);
+    const last = await driver.get("/driver/payout-account");
+    expect([last.status, last.body["reason"]]).toEqual([429, "card_read_rate_limited"]);
+  });
+});

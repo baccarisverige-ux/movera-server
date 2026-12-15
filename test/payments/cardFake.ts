@@ -38,6 +38,8 @@ export function cardFake() {
     transferOutages: 0,
     /** The next N transfers are refused with HTTP 400 (Fable security H1); like Stripe, that key keeps the refusal. */
     transferRefusals: 0,
+    /** The next N customer deletes fail with an outage (Fable step 11 follow-up). */
+    deleteOutages: 0,
     /** Captures answer HTTP 400 (the hold is gone). */
     refuseCapture: false,
     /** Called inside every hold / capture / charge (to look at the database while Stripe answers). */
@@ -51,7 +53,13 @@ export function cardFake() {
     async availableBalance() { return 1_000_000_000; },
     async paymentMethod(id) { return { id, customerId: `cus_${id.split("__")[1] ?? ""}`, brand: "visa", last4: "4242" }; },
     async detachPaymentMethod(id) { calls.push({ op: "detach", id }); },
-    async deleteCustomer(id) { calls.push({ op: "customer_delete", id }); },
+    async deleteCustomer(id) {
+      calls.push({ op: "customer_delete", id });
+      if (state.deleteOutages > 0) {
+        state.deleteOutages--;
+        throw new Error("stripe outage");
+      }
+    },
     async hold(i) {
       calls.push({ op: "hold", ...i });
       // Like Stripe: a key used before replays the FIRST answer, even if that hold was cancelled since.
@@ -136,7 +144,7 @@ export function cardFake() {
     calls.length = 0;
     refunds.length = 0;
     paid.clear();
-    Object.assign(state, { declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
+    Object.assign(state, { declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
     refusedTransferKeys.clear();
   };
   const totalPaid = () => [...paid.values()].reduce((a, b) => a + b, 0);

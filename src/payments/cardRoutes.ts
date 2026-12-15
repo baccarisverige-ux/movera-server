@@ -159,6 +159,8 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
 
   app.get(`${API_PREFIX}/driver/payout-account`, async (request) => {
     const who = await authenticate(request, guard, ["driver"]);
+    // Fable follow-up (M13): this read may call Stripe (the account), so it has the read limit too.
+    readLimit(who.subjectId);
     return driverPayoutAccount(deps.db, who.subjectId, now());
   });
   app.post(`${API_PREFIX}/driver/payout-account/onboarding-link`, async (request) => {

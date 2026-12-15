@@ -1,6 +1,6 @@
 import { sql } from "kysely";
 import type { Db } from "../db/db.js";
-import { notBackedOff, stripeOnce } from "./cardOps.js";
+import { noteFailure, noteSuccess, notBackedOff, stripeOnce } from "./cardOps.js";
 import { cardFlows } from "./rideCard.js";
 import "./cardSchema.js";
 
@@ -29,16 +29,25 @@ export async function eraseStripeCustomers(db: Db, now: Date, limit = 50): Promi
   for (const row of due) {
     const customerId = String(((row.payload ?? {}) as { customerId?: unknown }).customerId ?? "");
     if (!customerId) continue;
-    const op = await stripeOnce(db, { key: row.op_key, kind: "customer_delete", ref: row.ref_id }, now, async () => {
-      await card.deleteCustomer!(customerId);
-      return { id: customerId, ok: true };
-    }, async () => null);
-    if (op.status !== "done") continue;
-    await db.transaction().execute(async (trx) => {
-      await trx.deleteFrom("rider_stripe_customers").where("rider_id", "=", row.ref_id).where("customer_id", "=", customerId).execute();
-      await trx.updateTable("rider_cards").set({ removed_at: now }).where("rider_id", "=", row.ref_id).where("removed_at", "is", null).execute();
-    });
-    deleted++;
+    try {
+      const op = await stripeOnce(db, { key: row.op_key, kind: "customer_delete", ref: row.ref_id }, now, async () => {
+        await card.deleteCustomer!(customerId);
+        return { id: customerId, ok: true };
+      }, async () => null);
+      if (op.status !== "done") continue;
+      await db.transaction().execute(async (trx) => {
+        await trx.deleteFrom("rider_stripe_customers").where("rider_id", "=", row.ref_id).where("customer_id", "=", customerId).execute();
+        // Fable follow-up: her card rows keep no card details (the rows stay as records, removed; last4 "0000" because
+        // the column must hold four digits, CHECK in 0172).
+        await trx.updateTable("rider_cards").set({ brand: "", last4: "0000", exp_month: null, exp_year: null, consent_text: null, removed_at: sql`coalesce(removed_at, ${now})` }).where("rider_id", "=", row.ref_id).execute();
+      });
+      await noteSuccess(db, row.op_key);
+      deleted++;
+    } catch (error) {
+      // Fable follow-up: a failure waits for the card job's normal back-off (card_job_failures), one item never stops the others.
+      await noteFailure(db, row.op_key, error, now).catch(() => 0);
+      console.warn(JSON.stringify({ msg: "card erase: customer delete failed; tried again after the back-off", ref: row.op_key, error: (error as Error).message.slice(0, 200) }));
+    }
   }
   return deleted;
 }

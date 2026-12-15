@@ -163,6 +163,8 @@ export function stripeFromEnv(env: StripeEnv, fetcher: typeof fetch = fetch): St
  * check (cardHealth.ts) turns it into one admin alert.
  */
 let authRefusedAt: Date | null = null;
+/** The longest Retry-After waited before the one retry of a Stripe call. */
+export const RETRY_WAIT_MAX_MS = 5_000;
 export const stripeAuthRefusedAt = (): Date | null => authRefusedAt;
 export const clearStripeAuthRefused = (): void => {
   authRefusedAt = null;
@@ -174,6 +176,11 @@ export const clearStripeAuthRefused = (): void => {
  * idempotency key (Stripe answers a repeated key the same, so nothing is done twice).
  */
 async function stripeCall(fetcher: typeof fetch, path: string, init: RequestInit): Promise<{ res: Response; body: Record<string, unknown> }> {
+  // Fable follow-up: only a call that cannot do a thing twice is tried again: a read, a delete, or a write with an
+  // idempotency key (Stripe answers the repeated key the same).
+  const method = init.method ?? "GET";
+  const headers = (init.headers ?? {}) as Record<string, string>;
+  const repeatable = method === "GET" || method === "DELETE" || Boolean(headers["idempotency-key"]);
   for (let attempt = 1; ; attempt++) {
     const res = await fetcher(`https://api.stripe.com/v1/${path}`, { ...init, signal: AbortSignal.timeout(15_000) });
     const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
@@ -181,7 +188,12 @@ async function stripeCall(fetcher: typeof fetch, path: string, init: RequestInit
     const error = (body["error"] ?? {}) as Record<string, unknown>;
     console.warn(JSON.stringify({ msg: "stripe: request failed", method: init.method ?? "GET", path: path.split("?")[0]!.split("/")[0], status: res.status, type: error["type"] ?? null, code: error["code"] ?? null, declineCode: error["decline_code"] ?? null, requestId: res.headers.get("request-id"), attempt }));
     if (res.status === 401 || res.status === 403) authRefusedAt = new Date();
-    if (attempt < 2 && (res.status === 429 || res.status >= 500)) continue;
+    if (repeatable && attempt < 2 && (res.status === 429 || res.status >= 500)) {
+      // Fable follow-up: Stripe's Retry-After (seconds) is waited, at most RETRY_WAIT_MAX_MS.
+      const after = Number(res.headers.get("retry-after"));
+      if (Number.isFinite(after) && after > 0) await new Promise((resolve) => setTimeout(resolve, Math.min(after * 1000, RETRY_WAIT_MAX_MS)));
+      continue;
+    }
     return { res, body };
   }
 }
