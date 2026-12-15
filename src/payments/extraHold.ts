@@ -5,7 +5,7 @@ import { readOwnTrip } from "../trips/commands.js";
 import { claimOp, recordOp } from "./cardOps.js";
 import { holdAmountOf } from "./cardZone.js";
 import { cancelHoldQuietly, cancelLogged, cardFlows, customerOf, declined, HOLD_LIFETIME_MS, holdPercentOf } from "./rideCard.js";
-import { CardDeclined, type CardIntent } from "./stripe.js";
+import { CardDeclined, type CardIntent, type StoredIntent } from "./stripe.js";
 import "./cardSchema.js";
 
 /**
@@ -32,8 +32,14 @@ async function neededExtra(ex: Executor, trip: TripRow, newTotalMinor: number, n
   return Math.max(0, holdAmountOf(newDue, await holdPercentOf(ex, trip.zone_id)) - cover);
 }
 
-/** The Stripe step of a route change's extra hold, with no transaction open. Null when no extra hold is needed. */
-export async function prepareExtraHold(db: Db, riderId: string, tripId: string, routeQuoteId: string, now: Date): Promise<PreparedExtra | null> {
+/**
+ * The Stripe step of a route change's extra hold, with no transaction open. Null when no extra hold is needed.
+ * Fable security M3 (contract.json#cardPayments.routeChangeHold): the rider is in the app, so a bank check (3-D Secure)
+ * is NOT cancelled: 402 payment_action_required names the PaymentIntent; the app finishes the check in Stripe's sheet and
+ * repeats PATCH with paymentIntentId, which is adopted only when it is this rider's, this trip's and this route quote's
+ * held extra hold covering the amount (else 402 payment_declined). A check never finished is cancelled by the orphan sweep.
+ */
+export async function prepareExtraHold(db: Db, riderId: string, tripId: string, routeQuoteId: string, now: Date, paymentIntentId?: string): Promise<PreparedExtra | null> {
   const trip = await readOwnTrip(db, tripId, { actor: "rider", subjectId: riderId });
   const quote = await db.selectFrom("route_quotes").select(["total_minor", "used_at"]).where("route_quote_id", "=", routeQuoteId).where("trip_id", "=", tripId).executeTakeFirst();
   if (!quote || quote.used_at !== null) return null; // the transaction gives the answer
@@ -43,6 +49,7 @@ export async function prepareExtraHold(db: Db, riderId: string, tripId: string, 
   if (!card) throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });
   if (!trip.payment_method_id) throw declined();
   const customerId = await customerOf(db, card, trip.rider_id, now);
+  if (paymentIntentId) return adoptExtraHold(db, card, trip, routeQuoteId, amount, paymentIntentId, now);
   const key = `ride_hold_extra:${trip.trip_id}:${routeQuoteId}`;
   await claimOp(db, { key, kind: "hold_extra", ref: trip.trip_id, payload: { amountMinor: amount } }, now);
   let intent: CardIntent;
@@ -52,13 +59,33 @@ export async function prepareExtraHold(db: Db, riderId: string, tripId: string, 
     if (e instanceof CardDeclined) throw declined();
     throw e;
   }
+  if (intent.status === "requires_action") {
+    // Fable security M3: kept open for the app to finish (never cancelled here); only the id is named, never the secret.
+    throw new ApiError("conflict", "Your bank asks you to confirm this payment.", { reason: "payment_action_required", httpStatus: 402, details: [`paymentIntentId:${intent.id}`] });
+  }
   if (intent.status !== "requires_capture") {
     await cancelLogged(card, intent.id);
-    if (intent.status === "requires_action") throw new ApiError("conflict", "Your bank asks you to confirm this payment. Choose another card.", { reason: "payment_action_required", httpStatus: 402 });
     throw declined();
   }
   await recordOp(db, key, { id: intent.id, ok: true }, now);
   return { intentId: intent.id, amountMinor: amount, holdEnd: intent.captureBefore ?? new Date(now.getTime() + HOLD_LIFETIME_MS) };
+}
+
+/** The repeat after a finished bank check: the named hold must be exactly this change's (Fable security M3). */
+async function adoptExtraHold(db: Db, card: NonNullable<ReturnType<typeof cardFlows>>, trip: TripRow, routeQuoteId: string, amount: number, paymentIntentId: string, now: Date): Promise<PreparedExtra> {
+  let held: StoredIntent;
+  try {
+    held = await card.retrieveIntent(paymentIntentId);
+  } catch {
+    throw declined();
+  }
+  const m = held.metadata;
+  if (m["purpose"] !== "ride_fare_extra" || m["tripId"] !== trip.trip_id || m["riderId"] !== trip.rider_id || m["routeQuoteId"] !== routeQuoteId) throw declined();
+  if (held.status !== "requires_capture" || held.amountMinor < amount || held.currency !== trip.currency) throw declined();
+  if (await db.selectFrom("trip_card_holds").select("payment_intent_id").where("payment_intent_id", "=", held.id).executeTakeFirst()) throw declined();
+  const key = `ride_hold_extra:${trip.trip_id}:${routeQuoteId}`;
+  await recordOp(db, key, { id: held.id, ok: true }, now);
+  return { intentId: held.id, amountMinor: held.amountMinor, holdEnd: held.captureBefore ?? new Date(now.getTime() + HOLD_LIFETIME_MS) };
 }
 
 /**

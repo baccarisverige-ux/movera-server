@@ -136,7 +136,8 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
     if (!/^pi_[A-Za-z0-9_]{1,120}$/.test(paymentIntentId)) throw new ApiError("not_found", "No such payment.", { reason: "payment_not_found" });
     const { card } = needCard();
     const pi = await card.retrieveIntent(paymentIntentId);
-    if (pi.metadata["riderId"] !== who.subjectId || pi.metadata["purpose"] !== "ride_fare" || pi.status !== "requires_action" || !pi.clientSecret) throw new ApiError("not_found", "No such payment.", { reason: "payment_not_found" });
+    // Fable security M3: also her own route-change hold (ride_fare_extra), whose check the app finishes the same way.
+    if (pi.metadata["riderId"] !== who.subjectId || !["ride_fare", "ride_fare_extra"].includes(pi.metadata["purpose"] ?? "") || pi.status !== "requires_action" || !pi.clientSecret) throw new ApiError("not_found", "No such payment.", { reason: "payment_not_found" });
     return { paymentIntentId: pi.id, clientSecret: pi.clientSecret, status: pi.status };
   });
   app.get(`${API_PREFIX}/rider/card-debts`, async (request) => {

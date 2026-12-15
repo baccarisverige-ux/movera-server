@@ -172,3 +172,8 @@ S["Refund"]["properties"]["destination"] = {"oneOf": [ref("RiderRefundDestinatio
 S["PayoutPaidCommand"]["properties"]["reason"] = s("Required only to close a Connect transfer Stripe refused: how the payout was paid. " + _CP["transferRefused"], minLength=5, maxLength=500)
 _mp = PATHS["/admin/payouts/{payoutId}/paid"]["post"]
 _mp["description"] = _mp.get("description", "") + " " + _CP["transferRefused"]
+# Fable security H3 / M3 (2026-12-15, contract.json#cardPayments.routeChangeHold / holdRenewal): the route change's
+# 3-D Secure check is finished in the app and the PATCH repeated with the PaymentIntent id.
+assert "paymentIntentId" not in S["UpdateTripRequest"]["properties"]
+S["UpdateTripRequest"]["properties"]["paymentIntentId"] = s("Fable security M3: with routeQuoteId, after 402 payment_action_required: the extra hold whose bank check the app finished (adopted only for this rider, trip and route quote; else 402 payment_declined). " + _CP["routeChangeHold"], pattern=r"^pi_[A-Za-z0-9_]{1,120}$")
+_ri["description"] = _ri.get("description", "") + " Fable security M3: also the rider's own route-change hold (purpose ride_fare_extra). " + _CP["holdRenewal"]

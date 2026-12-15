@@ -114,8 +114,12 @@ export interface StripeCardApi {
   availableBalance(currency: string): Promise<number>;
   paymentMethod(id: string): Promise<{ id: string; customerId: string | null; brand: string; last4: string; expMonth?: number; expYear?: number }>;
   detachPaymentMethod(id: string): Promise<void>;
-  /** A manual-capture hold, confirmed now (the rider is in the app). */
-  hold(input: { amountMinor: number; currency: string; customerId: string; paymentMethodId: string; metadata: Record<string, string>; idempotencyKey: string }): Promise<CardIntent>;
+  /**
+   * A manual-capture hold, confirmed now. Without offSession the rider is in the app (booking, route change, switch) and
+   * the card is saved for later off-session use (setup_future_usage). Fable security H3 / M2: offSession = the rider is
+   * NOT in the app (the hold renewal): off_session=true and no setup_future_usage.
+   */
+  hold(input: { amountMinor: number; currency: string; customerId: string; paymentMethodId: string; metadata: Record<string, string>; idempotencyKey: string; offSession?: boolean }): Promise<CardIntent>;
   capture(input: { paymentIntentId: string; amountMinor: number; idempotencyKey: string }): Promise<CardIntent>;
   /** An off-session charge on a saved card (the difference above the hold, a debt retry). */
   charge(input: { amountMinor: number; currency: string; customerId: string; paymentMethodId: string; metadata: Record<string, string>; idempotencyKey: string }): Promise<CardIntent>;
@@ -219,10 +223,12 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     async detachPaymentMethod(id) {
       await post(`payment_methods/${encodeURIComponent(id)}/detach`, {});
     },
-    async hold({ amountMinor, currency, customerId, paymentMethodId, metadata, idempotencyKey }) {
+    async hold({ amountMinor, currency, customerId, paymentMethodId, metadata, idempotencyKey, offSession }) {
       // Fable security 1, 2, 9: saved for later off-session charges (extra above the hold, debt retries, re-hold), the
       // network's capture deadline read back (capture_before), and "RIDE" after the account's descriptor (MOVERA RIDE).
-      const form = meta({ amount: String(amountMinor), currency: currency.toLowerCase(), customer: customerId, payment_method: paymentMethodId, capture_method: "manual", confirm: "true", setup_future_usage: "off_session", statement_descriptor_suffix: STATEMENT_SUFFIX, "expand[]": "latest_charge", "automatic_payment_methods[enabled]": "true", "automatic_payment_methods[allow_redirects]": "never" }, metadata);
+      // Fable security H3 / M2: a hold made while the rider is not in the app (renewal) is off_session, never a setup.
+      const usage: Record<string, string> = offSession ? { off_session: "true" } : { setup_future_usage: "off_session" };
+      const form = meta({ amount: String(amountMinor), currency: currency.toLowerCase(), customer: customerId, payment_method: paymentMethodId, capture_method: "manual", confirm: "true", ...usage, statement_descriptor_suffix: STATEMENT_SUFFIX, "expand[]": "latest_charge", "automatic_payment_methods[enabled]": "true", "automatic_payment_methods[allow_redirects]": "never" }, metadata);
       return intent(await post("payment_intents", form, idempotencyKey));
     },
     async capture({ paymentIntentId, amountMinor, idempotencyKey }) {

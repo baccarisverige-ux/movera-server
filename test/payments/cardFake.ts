@@ -26,6 +26,8 @@ export function cardFake() {
   const state = {
     n: 0,
     declineHold: false,
+    /** The decline code of a declined hold (Fable security H3: authentication_required on an off-session renewal). */
+    holdDeclineCode: "insufficient_funds",
     holdStatus: "requires_capture",
     declineCharge: false,
     /** The next N charges fail with an outage before Stripe makes them. */
@@ -55,7 +57,7 @@ export function cardFake() {
       const replay = answers.get(i.idempotencyKey);
       if (replay) return { ...replay };
       if (state.probe) await state.probe("hold");
-      if (state.declineHold) throw new CardDeclined("insufficient_funds");
+      if (state.declineHold) throw new CardDeclined(state.holdDeclineCode);
       const pi: CardIntent = { id: `pi_${++state.n}`, status: state.holdStatus, amountMinor: i.amountMinor, clientSecret: `pi_${state.n}_secret` } as CardIntent;
       holds.push({ id: pi.id, status: state.holdStatus, amountMinor: i.amountMinor, currency: i.currency, paymentMethodId: i.paymentMethodId, metadata: i.metadata, clientSecret: `${pi.id}_secret` });
       made.push({ key: i.idempotencyKey, id: pi.id, status: state.holdStatus });
@@ -126,7 +128,7 @@ export function cardFake() {
     calls.length = 0;
     refunds.length = 0;
     paid.clear();
-    Object.assign(state, { declineHold: false, holdStatus: "requires_capture", declineCharge: false, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
+    Object.assign(state, { declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
     refusedTransferKeys.clear();
   };
   const totalPaid = () => [...paid.values()].reduce((a, b) => a + b, 0);
@@ -134,5 +136,7 @@ export function cardFake() {
     const raw = JSON.stringify({ livemode: false, ...body });
     return { raw, header: stripeSignatureHeader(raw, HOOK, now) };
   };
-  return { api, card, calls, holds, refunds, paid, state, reset, totalPaid, signed, ops: (op: string) => calls.filter((c) => c.op === op) };
+  /** The rider finished the bank's check in Stripe's sheet: the hold is now held. */
+  const confirm3ds = (id: string) => { const h = holds.find((x) => x.id === id); if (h) h.status = "requires_capture"; };
+  return { api, card, calls, holds, refunds, confirm3ds, paid, state, reset, totalPaid, signed, ops: (op: string) => calls.filter((c) => c.op === op) };
 }

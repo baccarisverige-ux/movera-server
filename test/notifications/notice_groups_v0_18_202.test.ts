@@ -30,7 +30,8 @@ const DRIVER_BELL_KINDS = [
 // v0.18.220 (contract.json#silentWhileOnline.push): + still_online, the one push to a driver who went silent while online.
 const PUSH_ONLY = ["new_offer", "call_ringing", "biometric_invite", "still_online"];
 /** Rider-only kinds (rider notices never get a group). */
-const RIDER_ONLY = ["refund", "receipt", "wallet_credit"];
+// Fable security H3 (contract.json#cardPayments.holdRenewal): card_confirm_needed, the rider is asked to confirm a renewed hold.
+const RIDER_ONLY = ["refund", "receipt", "wallet_credit", "card_confirm_needed"];
 
 let database: TestDatabase;
 let app: Awaited<ReturnType<typeof testWorld>>;

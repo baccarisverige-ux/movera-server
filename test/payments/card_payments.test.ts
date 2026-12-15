@@ -1011,7 +1011,11 @@ describe("owner rule: a stop / new destination on a card ride above its hold get
     const check = (await changeTo(tripId, FAR)).res;
     expect(check.status).toBe(402);
     expect(check.body["reason"]).toBe("payment_action_required");
-    expect(ops("cancel").length).toBeGreaterThanOrEqual(1);
+    // Fable security M3 (replaces "the extra hold is cancelled"): the 402 names the PaymentIntent and it stays open for
+    // the app to finish the bank's check (card_sca_flags.test.ts covers the repeat).
+    const checkPi = (check.body["details"] as string[]).find((d) => d.startsWith("paymentIntentId:"))!.split(":")[1];
+    expect(checkPi).toMatch(/^pi_/);
+    expect(ops("cancel").map((c) => c["id"])).not.toContain(checkPi);
     const after = await tripRow(tripId);
     expect([after.fare_minor, JSON.stringify(after.dropoff)]).toEqual([before.fare_minor, JSON.stringify(before.dropoff)]);
     expect(await sim.database.db.selectFrom("trip_card_holds").select("payment_intent_id").where("trip_id", "=", tripId).execute()).toEqual([]);

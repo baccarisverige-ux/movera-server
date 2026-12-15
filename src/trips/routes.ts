@@ -44,7 +44,8 @@ import { activeTrip, createTrip, dropUnusedBookingHold, prepareBookingHold, getT
 const NearbyQuery = z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) });
 
 const SwitchMethodBody = z.object({ expectedVersion: z.number().int().min(1), paymentMethod: z.string().max(40), paymentMethodId: z.string().max(200).optional() });
-const RouteChangeBody = z.object({ expectedVersion: z.number().int().min(1), routeQuoteId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
+// Fable security M3: paymentIntentId = the extra hold whose bank check the app finished (402 payment_action_required).
+const RouteChangeBody = z.object({ expectedVersion: z.number().int().min(1), routeQuoteId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), paymentIntentId: z.string().regex(/^pi_[A-Za-z0-9_]{1,120}$/).optional() });
 const RouteChangeAnswer = z.object({ expectedVersion: z.number().int().min(1), changeId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
 
 export type TripDeps = { db: Db; router?: Router; traffic?: Router; jwtSecret: string; paymentMethods: readonly string[]; currency: string; hub?: NotificationHub; clock?: () => Date; telephony?: TelephonyProvider; nearbyCacheMs?: number; nearbyRoads?: NearbyRoads };
@@ -166,7 +167,7 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     // lock; the transaction below locks the trip and only records it. Not recorded (an error, a changed trip) =
     // cancelled at once (and by the orphan sweep).
     const placed = switchBody ? await prepareSwitchHold(deps.db, who.subjectId, id, switchBody, deps.paymentMethods, now()) : null;
-    const extra = routeBody ? await prepareExtraHold(deps.db, who.subjectId, id, routeBody.routeQuoteId, now()) : null;
+    const extra = routeBody ? await prepareExtraHold(deps.db, who.subjectId, id, routeBody.routeQuoteId, now(), routeBody.paymentIntentId) : null;
     const run = (trx: Parameters<typeof movePickup>[0]) =>
       switchBody
         ? switchPaymentMethod(trx, who.subjectId, id, switchBody, deps.paymentMethods, now(), placed)

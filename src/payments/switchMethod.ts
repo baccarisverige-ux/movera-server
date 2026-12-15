@@ -42,7 +42,7 @@ export async function prepareSwitchHold(db: Db, riderId: string, tripId: string,
   if (body.paymentMethod === trip.payment_method && (body.paymentMethodId ?? null) === (trip.payment_method_id ?? null)) return null;
   await checkPaymentMethod(db, trip.zone_id, body.paymentMethod, supported);
   if (trip.card_state === "held" && (await switchesOf(db, trip.trip_id)) >= MAX_SWITCHES) throw limitReached();
-  return placeCardHold(db, { tripId: trip.trip_id, riderId, zoneId: trip.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: trip.currency, amountMinor: Number(trip.fare_minor ?? 0) - Number(trip.wallet_applied_minor ?? 0), idempotencyKey: switchKey(trip, body) }, now);
+  return placeCardHold(db, { tripId: trip.trip_id, riderId, zoneId: trip.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: trip.currency, amountMinor: Number(trip.fare_minor ?? 0) - Number(trip.wallet_applied_minor ?? 0), idempotencyKey: switchKey(trip, body), bindToTrip: true }, now);
 }
 
 /** Cancels a prepared switch hold when its transaction did not record it (never throws). */

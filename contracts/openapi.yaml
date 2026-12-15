@@ -1062,11 +1062,16 @@ paths:
         when the rider adds a stop or changes the destination (PATCH /trips/{tripId} with routeQuoteId) and the new card price
         (fare minus wallet part) is above what the ride''s holds cover, the server places an EXTRA hold at once, before the
         change is applied or sent to the driver: ceil(newPrice × (100 + holdPercent) / 100) minus the amount already held,
-        on the trip''s card, off-session, one idempotency key per change. Refused = HTTP 402, code conflict, reason payment_declined.
-        The bank asks for a check (3-D Secure) = HTTP 402, code conflict, reason payment_action_required (no paymentIntentId;
-        the extra hold is cancelled). If refused, the rider must use another card, Apple Pay or Google Pay; otherwise the
-        change is not made. A change that is refused, withdrawn or expires releases its extra hold. At the end the final price
-        is captured across the holds, oldest first; holds not needed are released; anything above them is charged off-session
+        on the trip''s card, made while the rider is in the app (on-session, the card saved for later), one idempotency key
+        per change. Refused = HTTP 402, code conflict, reason payment_declined. The bank asks for a check (3-D Secure) = HTTP
+        402, code conflict, reason payment_action_required, details ["paymentIntentId:<pi_...>"] only (never the client secret);
+        the extra hold is NOT cancelled. The app reads the client secret from GET /rider/cards/intents/{paymentIntentId} (purpose
+        ride_fare_extra is served to its rider too), finishes the check in Stripe''s own sheet and repeats PATCH /trips/{tripId}
+        { expectedVersion, routeQuoteId, paymentIntentId }. The server adopts it only when it is this rider''s held extra
+        hold of THIS trip and THIS route quote and covers the amount; otherwise 402 payment_declined. A check never finished
+        is cancelled by the orphan sweep. If refused, the rider must use another card, Apple Pay or Google Pay; otherwise
+        the change is not made. A change that is refused, withdrawn or expires releases its extra hold. At the end the final
+        price is captured across the holds, oldest first; holds not needed are released; anything above them is charged off-session
         (refused = card debt). Server-only: trip_card_holds. Payment method after booking (owner 2026-12-14, final): after
         booking, a ride can NEVER switch to pay in car (cash) from card/Apple Pay/Google Pay. A pay-in-car ride CAN switch
         to card/Apple Pay/Google Pay, and non-cash methods can switch between each other; the new method gets its hold first,
@@ -1076,16 +1081,18 @@ paths:
         to cash. v0.18.223 (contract.json#cardPayments): After booking and during the ride the rider may change how the ride
         is paid: PATCH /trips/{tripId} { expectedVersion, paymentMethod, paymentMethodId? } (without routeQuoteId or pickup).
         To card / apple_pay / google_pay (from cash, the wallet or another non-cash method): the server first places a hold
-        of the current price (less the wallet part) × (100 + holdPercent) / 100 on the new method (off-session; one idempotency
-        key per switch); refused = HTTP 402 conflict reason payment_declined; the bank asks for a check = HTTP 402 conflict
-        reason payment_action_required; in both cases the ride keeps its old method. On success Trip.paymentMethod (and the
-        card) change, Trip.version + 1, and the old hold is released. The same method and card again changes nothing. To cash:
-        never from card / apple_pay / google_pay (400 invalid_request reason payment_method_locked); from the wallet it is
-        allowed. An ended ride cannot switch (409 invalid_transition reason trip_ended). The zone''s method rules apply as
-        at booking (payment_method_off / payment_method_not_available / card_not_found). v0.18.223 Fable 2 (contract.json#cardPayments):
-        Fable 2 payment review (2026-12-14): Owner rule: card, Apple Pay and Google Pay can never switch to pay in car, so
-        no card-ride text (a decline, a 3-D Secure check, a refused switch, an extra hold of a route change) offers paying
-        in the car; the rider is asked to choose another card.'
+        of the current price (less the wallet part) × (100 + holdPercent) / 100 on the new method (made while the rider is
+        in the app; one idempotency key per switch); refused = HTTP 402 conflict reason payment_declined; the bank asks for
+        a check = HTTP 402 conflict reason payment_action_required with details ["paymentIntentId:<pi_...>"] (the app finishes
+        the check and repeats the switch with paymentMethodId = that pi_ id, adopted only for the same trip, else 402 payment_declined);
+        in both cases the ride keeps its old method. On success Trip.paymentMethod (and the card) change, Trip.version + 1,
+        and the old hold is released. The same method and card again changes nothing. To cash: never from card / apple_pay
+        / google_pay (400 invalid_request reason payment_method_locked); from the wallet it is allowed. An ended ride cannot
+        switch (409 invalid_transition reason trip_ended). The zone''s method rules apply as at booking (payment_method_off
+        / payment_method_not_available / card_not_found). v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment
+        review (2026-12-14): Owner rule: card, Apple Pay and Google Pay can never switch to pay in car, so no card-ride text
+        (a decline, a 3-D Secure check, a refused switch, an extra hold of a route change) offers paying in the car; the rider
+        is asked to choose another card.'
   /trips/{tripId}/route-quote:
     post:
       operationId: quoteRouteChange
@@ -26774,7 +26781,13 @@ paths:
         (the rider''s own hold only; another rider''s or unknown = 404), finishes the check in Stripe''s own sheet and sends
         POST /trips again with paymentMethodId = the pi_ id. The server adopts that hold only if it belongs to the same rider,
         its purpose is ride_fare, it is held (requires_capture) and its amount covers the holdAmount; otherwise 402 payment_declined.
-        A check not finished is cancelled by the server after 30 minutes.'
+        A check not finished is cancelled by the server after 30 minutes. Fable security M3: also the rider''s own route-change
+        hold (purpose ride_fare_extra). Fable security H3 / research M2 (2026-12-15): the ONE new hold of a booked ride before
+        pickup (and any renewal of a hold that ends) is made while the rider is NOT in the app: off-session (Stripe off_session=true,
+        no setup_future_usage). Holds made while she is in the app (booking, route change, switch) keep setup_future_usage
+        off_session. A renewal the bank refuses because it wants the rider to confirm (authentication_required) sends her
+        ONE push + bell notice per ride (kind card_confirm_needed, renewalConfirm texts, opens movera://trips/{tripId}); the
+        renewal is tried again as before and the end charges off-session as before.'
       tags:
       - Rider · Payments
       x-actor:
@@ -40013,6 +40026,25 @@ components:
           allOf:
           - $ref: '#/components/schemas/Place'
           description: 'v0.5.1, optional: move the pickup, at most booking.maxPickupMoveMeters after accept.'
+        paymentIntentId:
+          type: string
+          pattern: ^pi_[A-Za-z0-9_]{1,120}$
+          description: 'Fable security M3: with routeQuoteId, after 402 payment_action_required: the extra hold whose bank
+            check the app finished (adopted only for this rider, trip and route quote; else 402 payment_declined). Route change
+            on a card ride (owner 2026-12-14): when the rider adds a stop or changes the destination (PATCH /trips/{tripId}
+            with routeQuoteId) and the new card price (fare minus wallet part) is above what the ride''s holds cover, the
+            server places an EXTRA hold at once, before the change is applied or sent to the driver: ceil(newPrice × (100
+            + holdPercent) / 100) minus the amount already held, on the trip''s card, made while the rider is in the app (on-session,
+            the card saved for later), one idempotency key per change. Refused = HTTP 402, code conflict, reason payment_declined.
+            The bank asks for a check (3-D Secure) = HTTP 402, code conflict, reason payment_action_required, details ["paymentIntentId:<pi_...>"]
+            only (never the client secret); the extra hold is NOT cancelled. The app reads the client secret from GET /rider/cards/intents/{paymentIntentId}
+            (purpose ride_fare_extra is served to its rider too), finishes the check in Stripe''s own sheet and repeats PATCH
+            /trips/{tripId} { expectedVersion, routeQuoteId, paymentIntentId }. The server adopts it only when it is this
+            rider''s held extra hold of THIS trip and THIS route quote and covers the amount; otherwise 402 payment_declined.
+            A check never finished is cancelled by the orphan sweep. If refused, the rider must use another card, Apple Pay
+            or Google Pay; otherwise the change is not made. A change that is refused, withdrawn or expires releases its extra
+            hold. At the end the final price is captured across the holds, oldest first; holds not needed are released; anything
+            above them is charged off-session (refused = card debt). Server-only: trip_card_holds.'
     RouteQuoteRequest:
       type: object
       required:

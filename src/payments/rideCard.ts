@@ -10,6 +10,11 @@ import { noteFailure, noteSuccess, notBackedOff, plannedOp, stripeOnce, type OpA
 import { queueCardRefund, queueRefundOn, sendQueuedRefunds } from "./cardRefund.js";
 import { alertOnce } from "./cardEvents.js";
 import "./cardSchema.js";
+import { contract } from "../contract/contract.js";
+import { notify } from "../notifications/service.js";
+import { noticeLanguage } from "../notifications/noticeLanguage.js";
+
+type Lang = "en" | "sv" | "fr";
 
 /**
  * v0.18.223 (contract.json#cardPayments; CARD-APPLEPAY, owner 2026-12-14, Stripe TEST mode). Ride fares by card or
@@ -75,7 +80,7 @@ export async function holdPercentOf(ex: Executor, zoneId: string): Promise<numbe
 
 /** A hold placed at Stripe and not yet recorded on the trip (Fable 2 M10: placed with no transaction open where it can). */
 export type PlacedHold = { intentId: string; paymentMethodId: string; holdMinor: number; holdEnd: Date };
-type HoldInput = { tripId: string | null; riderId: string; zoneId: string; method: string; paymentMethodId: string | null; currency: string; amountMinor: number; idempotencyKey?: string; quoteId?: string };
+type HoldInput = { tripId: string | null; riderId: string; zoneId: string; method: string; paymentMethodId: string | null; currency: string; amountMinor: number; idempotencyKey?: string; quoteId?: string; /** Fable security M3: a switch adopts only a 3-D Secure hold that names this trip. */ bindToTrip?: boolean };
 
 /**
  * The Stripe step of a ride hold (contract.json#cardPayments.hold): checks, then a manual-capture PaymentIntent of
@@ -98,6 +103,8 @@ export async function placeCardHold(ex: Executor, trip: HoldInput, now: Date): P
     // the hold of THIS price; it is adopted, never placed twice.
     const held = await card.retrieveIntent(trip.paymentMethodId);
     if (held.metadata["riderId"] !== trip.riderId || held.metadata["purpose"] !== "ride_fare" || held.status !== "requires_capture" || held.amountMinor < holdMinor || held.currency !== trip.currency || !held.paymentMethodId) throw declined();
+    // Fable security M3: a switch's hold (it names its trip) is adopted only for that trip.
+    if (trip.bindToTrip && (!trip.tripId || held.metadata["tripId"] !== trip.tripId)) throw declined();
     const taken = await ex.selectFrom("trips").select("trip_id").where("payment_intent_id", "=", held.id).executeTakeFirst();
     if (taken) throw declined();
     intent = held;
@@ -462,7 +469,16 @@ export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now
     db,
     { key, kind: "hold", ref: trip.trip_id },
     now,
-    async () => answer(await card.hold({ amountMinor: Number(trip.hold_amount_minor), currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id!, metadata: { purpose: "ride_fare", tripId: trip.trip_id, riderId: trip.rider_id, renewal: "1", op: key }, idempotencyKey: key })),
+    async () => {
+      // Fable security H3 / M2: the rider is not in the app: the renewal is off-session. A bank that wants the rider to
+      // confirm (authentication_required) is a refusal that names why, so the rider is asked to open the app.
+      try {
+        return answer(await card.hold({ amountMinor: Number(trip.hold_amount_minor), currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id!, metadata: { purpose: "ride_fare", tripId: trip.trip_id, riderId: trip.rider_id, renewal: "1", op: key }, idempotencyKey: key, offSession: true }));
+      } catch (e) {
+        if (e instanceof CardDeclined && e.declineCode === "authentication_required") return { id: "", ok: false, result: { declineCode: e.declineCode } };
+        throw e;
+      }
+    },
     async () => {
       const found = await card.findIntentByOp(key);
       return found ? answer(found) : null;
@@ -473,6 +489,7 @@ export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now
     // Fable final review (SHOULD): a refused renewal is tried again (a new key per try, RENEW_TRIES at most), spaced by
     // the job's back-off (the throw below); after the last try an alert, and the end charges off-session as before.
     if (op.status === "declined") {
+      if (op.result["declineCode"] === "authentication_required") await askRiderToConfirm(db, trip, now);
       const tries = (await db.selectFrom("card_ops").select("op_key").where("ref_id", "=", trip.trip_id).where("kind", "=", "hold").where("status", "=", "declined").where("op_key", "like", `ride_hold:${trip.trip_id}:${trip.hold_expires_at.getTime()}%`).execute()).length;
       if (tries < RENEW_TRIES) throw new Error(`hold renewal refused (try ${tries} of ${RENEW_TRIES}); tried again later`);
       await alertOnce(db, `renewal_refused:${trip.trip_id}:${trip.hold_expires_at.getTime()}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: "A card hold could not be renewed", detail: `${trip.trip_id}: refused ${tries} times` }, now);
@@ -491,6 +508,18 @@ export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now
   // After the commit: the hold that is no longer the trip's is cancelled (the new one when the trip moved on).
   await cancelLogged(card, taken ? trip.payment_intent_id! : newId_);
   return taken;
+}
+
+/**
+ * Fable security H3 (contract.json#cardPayments.renewalConfirm): the bank wants the rider to confirm the renewed hold
+ * (off-session, authentication_required): one push + bell notice per trip, in her language, opening the trip.
+ */
+async function askRiderToConfirm(db: Db, trip: HeldTrip, now: Date): Promise<void> {
+  const sent = await db.selectFrom("notifications").select("notification_id").where("subject_id", "=", trip.rider_id).where("kind", "=", "card_confirm_needed").where("trip_id", "=", trip.trip_id).executeTakeFirst();
+  if (sent) return;
+  const texts = (contract as unknown as { cardPayments: { renewalConfirm: { title: Record<Lang, string>; body: Record<Lang, string> } } }).cardPayments.renewalConfirm;
+  const lang = await noticeLanguage(db, { actor: "rider", id: trip.rider_id }, trip.zone_id);
+  await notify(db, { audience: "rider", subjectId: trip.rider_id, kind: "card_confirm_needed", title: texts.title[lang], body: texts.body[lang], deepLink: `movera://trips/${trip.trip_id}`, tripId: trip.trip_id, data: { tripId: trip.trip_id } }, now);
 }
 
 const HELD_COLUMNS = ["trip_id", "rider_id", "zone_id", "status", "currency", "fare_minor", "wallet_applied_minor", "payment_status", "payment_method_id", "ended_at", "payment_intent_id", "hold_amount_minor", "hold_expires_at", "refunded_minor"] as const;
