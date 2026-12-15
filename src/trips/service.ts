@@ -439,7 +439,8 @@ export async function riderCancel(
   const cancelled = await applyCommand(trx, trip, { command: "cancel", actor: "rider", now, set: { ...money, cancellation: JSON.stringify(cancellation), ended_by_command: "cancel", ended_at: now, search_step: null, driver_adjustments_minor: 0 } });
   await stopSearch(trx, cancelled, now);
   await afterRiderCancel(trx, trip, cancelled, charged, now);
-  return cancelled;
+  // A card fee is marked paid by card in afterRiderCancel (chargeRiderFee): the answer shows the row as it is now.
+  return trx.selectFrom("trips").selectAll().where("trip_id", "=", cancelled.trip_id).executeTakeFirstOrThrow();
 }
 
 /** POST /trips/{id}/cancel-reason (v0.4.4): the reason after a cancel-first; no version change, no event. */

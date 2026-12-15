@@ -143,6 +143,15 @@ export async function refreshOutstanding(trx: Trx, riderId: string, now: Date) {
  * entry), down to the database floor (0102); the rider_fees row is its history.
  */
 export async function chargeRiderFee(trx: Trx, trip: TripRow, kind: "cancel" | "no_show", fee: Money, now: Date) {
+  // Fable final review (MUST, contract.json#cardPayments.capture "Cancel or no-show: capture only the owed fee"): on a
+  // card ride whose card is held the fee is CAPTURED from that hold by the card job (paid end: payment_status captured,
+  // the card pays the whole fee, the rest of the hold is released). It never goes into the wallet as a debt.
+  if (trip.card_state === "held" && trip.payment_intent_id) {
+    await trx.insertInto("rider_fees").values({ trip_id: trip.trip_id, rider_id: trip.rider_id, kind, currency: fee.currency, amount_minor: fee.amountMinor, status: "paid", created_at: now }).execute();
+    const cancellation = (trip.cancellation ?? {}) as Record<string, unknown>;
+    await trx.updateTable("trips").set({ payment_status: "captured", wallet_applied_minor: 0, cancellation: JSON.stringify({ ...cancellation, feeStatus: "paid" }) }).where("trip_id", "=", trip.trip_id).execute();
+    return;
+  }
   await trx.insertInto("rider_fees").values({ trip_id: trip.trip_id, rider_id: trip.rider_id, kind, currency: fee.currency, amount_minor: fee.amountMinor, status: "owed", created_at: now }).execute();
   await feeIntoWallet(trx, { tripId: trip.trip_id, riderId: trip.rider_id, amount: fee, at: now }, now);
   // Credit in the wallet pays it at once (must-fix 5): the row says paid, the trip's feeStatus too.

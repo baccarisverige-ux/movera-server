@@ -25,6 +25,8 @@ export function cardFake() {
     declineCharge: false,
     /** The next N charges fail with an outage before Stripe makes them. */
     chargeOutages: 0,
+    /** The next N transfers fail with an outage before Stripe makes them. */
+    transferOutages: 0,
     /** Captures answer HTTP 400 (the hold is gone). */
     refuseCapture: false,
     /** Called inside every hold / capture / charge (to look at the database while Stripe answers). */
@@ -72,7 +74,14 @@ export function cardFake() {
     async createAccount(i) { calls.push({ op: "account", ...i }); return { id: `acct_${i.driverId}` }; },
     async accountLink(i) { calls.push({ op: "link", ...i }); return { url: "https://connect.stripe.test/setup/x", expiresAt: new Date("2026-12-14T12:05:00Z") }; },
     async account() { return { payoutsEnabled: false }; },
-    async transfer(i) { calls.push({ op: "transfer", ...i }); return { id: `tr_${++state.n}` }; },
+    async transfer(i) {
+      calls.push({ op: "transfer", ...i });
+      if (state.transferOutages > 0) {
+        state.transferOutages--;
+        throw new Error("stripe outage");
+      }
+      return { id: `tr_${++state.n}` };
+    },
     async reverseTransfer(i) { calls.push({ op: "reverse", ...i }); return { id: `trr_${++state.n}` }; },
     async findIntentByOp(key) { const m = made.find((x) => x.key === key); return m ? { id: m.id, status: m.status, amountMinor: 0, currency: "SEK", paymentMethodId: null, metadata: { op: key } } : null; },
     async findTransferByGroup() { return null; },
@@ -89,7 +98,7 @@ export function cardFake() {
     calls.length = 0;
     refunds.length = 0;
     paid.clear();
-    Object.assign(state, { declineHold: false, holdStatus: "requires_capture", declineCharge: false, chargeOutages: 0, refuseCapture: false, probe: null });
+    Object.assign(state, { declineHold: false, holdStatus: "requires_capture", declineCharge: false, chargeOutages: 0, transferOutages: 0, refuseCapture: false, probe: null });
   };
   const totalPaid = () => [...paid.values()].reduce((a, b) => a + b, 0);
   const signed = (body: object, now: Date) => {

@@ -1,7 +1,11 @@
+-- movera: no-transaction
 -- v0.18.223 (contract.json#cardPayments; CARD-APPLEPAY, owner 2026-12-14, Stripe TEST mode): ride fares by card or
 -- Apple Pay. Additive only (Rule 21): nullable columns on trips (no table rewrite) and new tables. Nothing is renamed or
 -- dropped. trips_payment_method_check already takes card and apple_pay (migration 0045); google_pay is added below.
 -- Only Stripe ids, the card's brand and last 4 digits are stored: never a card number, a CVC or a key.
+-- Fable final review (Rule 46): no-transaction, so the two indexes on the live trips table are built CONCURRENTLY (no
+-- table lock); every statement is IF NOT EXISTS / IF EXISTS, so a start that stopped half-way runs the file again safely.
+-- (Never applied anywhere yet: main and the test server stop at 0170.)
 
 -- The trip's card hold (manual-capture PaymentIntent) and its card state. trips.payment_status keeps the contract's
 -- PaymentStatus values (authorized while held, captured, failed when a debt is left); card_state is the finer state.
@@ -15,9 +19,9 @@ ALTER TABLE trips ADD COLUMN IF NOT EXISTS card_available_on timestamptz;
 ALTER TABLE trips DROP CONSTRAINT IF EXISTS trips_card_state_check;
 ALTER TABLE trips ADD CONSTRAINT trips_card_state_check CHECK (card_state IS NULL OR card_state IN ('held', 'captured', 'released', 'debt')) NOT VALID;
 -- The sweep reads only trips that still hold money on a card.
-CREATE INDEX IF NOT EXISTS trips_card_held ON trips (hold_expires_at) WHERE card_state = 'held';
+CREATE INDEX CONCURRENTLY IF NOT EXISTS trips_card_held ON trips (hold_expires_at) WHERE card_state = 'held';
 -- One trip per card hold (Fable money fix 3): two bookings can never claim the same 3-D Secure hold.
-CREATE UNIQUE INDEX IF NOT EXISTS trips_payment_intent_once ON trips (payment_intent_id) WHERE payment_intent_id IS NOT NULL;
+CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS trips_payment_intent_once ON trips (payment_intent_id) WHERE payment_intent_id IS NOT NULL;
 
 -- One Stripe customer per rider (saved cards live on it at Stripe).
 CREATE TABLE IF NOT EXISTS rider_stripe_customers (
@@ -196,7 +200,7 @@ ALTER TABLE trips VALIDATE CONSTRAINT trips_payment_method_check;
 
 -- DROP TABLE IF EXISTS card_alerts; DROP TABLE IF EXISTS card_disputes; DROP TABLE IF EXISTS card_transfers;
 -- DROP TABLE IF EXISTS driver_payout_accounts; DROP TABLE IF EXISTS rider_card_debts; DROP TABLE IF EXISTS rider_cards;
--- DROP TABLE IF EXISTS rider_stripe_customers; DROP INDEX IF EXISTS trips_card_held; DROP INDEX IF EXISTS trips_payment_intent_once;
+-- DROP TABLE IF EXISTS rider_stripe_customers; DROP INDEX CONCURRENTLY IF EXISTS trips_card_held; DROP INDEX CONCURRENTLY IF EXISTS trips_payment_intent_once;
 -- ALTER TABLE trips DROP CONSTRAINT IF EXISTS trips_card_state_check;
 -- ALTER TABLE trips DROP COLUMN IF EXISTS card_available_on, DROP COLUMN IF EXISTS card_captured_minor, DROP COLUMN IF EXISTS card_state,
 --   DROP COLUMN IF EXISTS hold_expires_at, DROP COLUMN IF EXISTS hold_amount_minor, DROP COLUMN IF EXISTS payment_intent_id;

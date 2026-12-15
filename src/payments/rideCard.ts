@@ -8,6 +8,7 @@ import { cardSettingsOf, holdAmountOf, isCardMethod } from "./cardZone.js";
 import { CardDeclined, STRIPE_CURRENCIES, type CardIntent, type StripeApi, type StripeCardApi } from "./stripe.js";
 import { noteFailure, noteSuccess, notBackedOff, plannedOp, stripeOnce, type OpAnswer } from "./cardOps.js";
 import { queueCardRefund, queueRefundOn, sendQueuedRefunds } from "./cardRefund.js";
+import { alertOnce } from "./cardEvents.js";
 import "./cardSchema.js";
 
 /**
@@ -370,11 +371,15 @@ export const DEBT_CLAIM_MS = 10 * 60 * 1000;
  */
 async function chargeNextPaymentDebts(db: Db, card: StripeCardApi, trip: HeldTrip, customerId: string, now: Date): Promise<void> {
   if (!trip.payment_method_id) return;
-  const claim = `claim:${trip.trip_id}:${now.getTime() + DEBT_CLAIM_MS}`;
+  const claimFor = (keyTrip: string) => `claim:${trip.trip_id}:${now.getTime() + DEBT_CLAIM_MS}:${keyTrip}`;
   const open = await db.selectFrom("rider_card_debts").select(["debt_id", "paid_by"]).where("rider_id", "=", trip.rider_id).where("currency", "=", trip.currency).where("status", "=", "next_payment").execute();
   for (const d0 of open) {
     const old = d0.paid_by?.startsWith("claim:") ? d0.paid_by.split(":") : null;
     if (old && old[1] !== trip.trip_id && Number(old[2] ?? 0) > now.getTime()) continue; // another run holds it now
+    // Fable final review (SHOULD): the charge key is the FIRST claimer's, carried in every later claim (4th part), so a
+    // debt taken over twice (A dies, B takes over and dies, C takes over) is still charged under A's one key.
+    const keyTrip = old ? (old[3] ?? old[1]!) : trip.trip_id;
+    const claim = claimFor(keyTrip);
     const got = await db
       .updateTable("rider_card_debts")
       .set({ paid_by: claim })
@@ -384,7 +389,6 @@ async function chargeNextPaymentDebts(db: Db, card: StripeCardApi, trip: HeldTri
       .returning(["debt_id", "amount_minor", "currency"])
       .executeTakeFirst();
     if (!got) continue;
-    const keyTrip = old?.[1] ?? trip.trip_id;
     const key = `card_debt:${got.debt_id}:next:${keyTrip}`;
     const op = await chargeOnceOp(db, card, key, got.debt_id, { amountMinor: Number(got.amount_minor), currency: got.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_debt", debtId: got.debt_id, tripId: keyTrip } }, now);
     const charged = (await plannedOp(db, key))?.amountMinor ?? Number(got.amount_minor);
@@ -430,11 +434,15 @@ export async function retryDebt(db: Db, card: StripeCardApi, debt: { debt_id: st
   return Number(done.numUpdatedRows) > 0 ? status : "skipped";
 }
 
+/** A refused hold renewal is tried at most this many times (one key each). */
+export const RENEW_TRIES = 3;
 /** A hold that ends before its (booked) ride is placed again; the old one is cancelled once the new one is recorded. */
 export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now: Date): Promise<boolean> {
   if (!trip.payment_method_id || !trip.hold_expires_at) return false;
   const customerId = await customerOf(db, card, trip.rider_id, now);
-  const key = `ride_hold:${trip.trip_id}:${trip.hold_expires_at.getTime()}`;
+  const refused = (await db.selectFrom("card_ops").select("op_key").where("ref_id", "=", trip.trip_id).where("kind", "=", "hold").where("status", "=", "declined").where("op_key", "like", `ride_hold:${trip.trip_id}:${trip.hold_expires_at.getTime()}%`).execute()).length;
+  if (refused >= RENEW_TRIES) return false;
+  const key = `ride_hold:${trip.trip_id}:${trip.hold_expires_at.getTime()}${refused > 0 ? `:${refused}` : ""}`;
   const answer = (i: CardIntent | StoredIntentLike & { captureBefore?: Date }): OpAnswer => ({ id: i.id, ok: i.status === "requires_capture", result: { status: i.status, captureBefore: i.captureBefore?.toISOString() ?? null } });
   const op = await stripeOnce(
     db,
@@ -448,6 +456,13 @@ export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now
   );
   if (op.status !== "done" || !op.stripeId) {
     if (op.stripeId) await cancelLogged(card, op.stripeId);
+    // Fable final review (SHOULD): a refused renewal is tried again (a new key per try, RENEW_TRIES at most), spaced by
+    // the job's back-off (the throw below); after the last try an alert, and the end charges off-session as before.
+    if (op.status === "declined") {
+      const tries = (await db.selectFrom("card_ops").select("op_key").where("ref_id", "=", trip.trip_id).where("kind", "=", "hold").where("status", "=", "declined").where("op_key", "like", `ride_hold:${trip.trip_id}:${trip.hold_expires_at.getTime()}%`).execute()).length;
+      if (tries < RENEW_TRIES) throw new Error(`hold renewal refused (try ${tries} of ${RENEW_TRIES}); tried again later`);
+      await alertOnce(db, `renewal_refused:${trip.trip_id}:${trip.hold_expires_at.getTime()}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: "A card hold could not be renewed", detail: `${trip.trip_id}: refused ${tries} times` }, now);
+    }
     return false;
   }
   const newId_ = op.stripeId;

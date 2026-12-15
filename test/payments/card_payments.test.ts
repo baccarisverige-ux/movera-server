@@ -304,15 +304,29 @@ describe("4 capture at the end; 9 cashToCollect 0", () => {
     expect(ops("cancel")).toHaveLength(1);
     expect((await tripRow(body["tripId"])).card_state).toBe("released");
   });
-  it("cancel / no-show fee: only the fee is captured", async () => {
+  it("cancel / no-show fee: the REAL no-show captures only the fee from the card hold (never a wallet debt), the rest released", async () => {
     await cardSwitch(true);
     const pm = await savedCard();
     const { body } = await bookCard("card", pm);
-    // The trip as the cancel step leaves it with a fee: paid end, fare = the fee.
-    await sim.database.db.updateTable("trips").set({ status: "no_show", ended_at: sim.clock.now, payment_status: "captured", fare_minor: 4500, wallet_applied_minor: 0 }).where("trip_id", "=", body["tripId"]).execute();
+    const tripId = body["tripId"] as string;
+    await sim.tick();
+    const offer = await driver.offerFor(tripId);
+    expect((await driver.accept(offer!)).status).toBe(200);
+    await drive(driver, tripId, "arrived");
+    await sim.advance(6 * 60);
+    const res = await driver.command(tripId, "no-show", { reasonCode: "rider_no_show" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const fee = Number((res.body["cancellation"] as Json)["fee"]["amountMinor"]);
+    expect(fee).toBeGreaterThan(0);
+    expect(res.body["cancellation"]).toMatchObject({ feeStatus: "paid" });
+    // Never into the wallet: the rider owes nothing outside the card.
+    expect(await sim.database.db.selectFrom("rider_fees").select(["status"]).where("trip_id", "=", tripId).execute()).toEqual([{ status: "paid" }]);
+    expect(await sim.database.db.selectFrom("wallet_entries").selectAll().where("trip_id", "=", tripId).execute()).toEqual([]);
     calls.length = 0;
     await sweep();
-    expect(ops("capture")).toEqual([expect.objectContaining({ amountMinor: 4500 })]);
+    expect(ops("capture")).toEqual([expect.objectContaining({ amountMinor: fee, idempotencyKey: `ride_capture:${tripId}` })]);
+    expect(ops("charge")).toEqual([]);
+    expect(await tripRow(tripId)).toMatchObject({ card_state: "captured", card_captured_minor: String(fee) });
   });
 });
 
