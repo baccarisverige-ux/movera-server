@@ -48,11 +48,12 @@ async function pendingPayouts(ex: Executor, driverId: string, currency?: string)
 }
 
 /** GET /driver/payout-account (DriverPayoutAccount). A pending account is asked again at Stripe (it may be done now). */
-export async function driverPayoutAccount(trx: Trx, driverId: string, now: Date) {
+/** GET /driver/payout-account. Fable final review (M10): no transaction open while Stripe answers (plain reads, one write). */
+export async function driverPayoutAccount(trx: Executor, driverId: string, now: Date) {
   let account = await trx.selectFrom("driver_payout_accounts").selectAll().where("driver_id", "=", driverId).executeTakeFirst();
   const card = cardFlows();
   if (account?.status === "pending" && card && (await card.account(account.account_id)).payoutsEnabled) {
-    await trx.updateTable("driver_payout_accounts").set({ status: "active", updated_at: now }).where("driver_id", "=", driverId).execute();
+    await trx.updateTable("driver_payout_accounts").set({ status: "active", updated_at: now }).where("driver_id", "=", driverId).where("status", "=", "pending").execute();
     account = { ...account, status: "active" };
   }
   const status: PayoutAccountStatus = account?.status ?? "none";

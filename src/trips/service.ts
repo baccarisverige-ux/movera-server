@@ -5,14 +5,14 @@ import { checkOpenBookedCap, checkWindow, planBookedRide } from "../reservations
 import { LIST_HELD } from "../reservations/view.js";
 import { appendTripEvent } from "../db/tripLog.js";
 import { checkPaymentMethod } from "./finish.js";
-import { cancelHoldQuietly, cardHoldAtBooking } from "../payments/rideCard.js";
+import { cancelHoldQuietly, cardHoldAtBooking, placeCardHold, type PlacedHold } from "../payments/rideCard.js";
 import { isCardMethod } from "../payments/cardZone.js";
 import { commissionOf } from "../rules/commission.js";
 import { TERMS_REASON, termsAccepted } from "../content/routes.js";
 import { sql } from "kysely";
 import { contract } from "../contract/contract.js";
 import { schemaProblem } from "../contract/schemas.js";
-import type { Executor, Trx } from "../db/db.js";
+import type { Db, Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { riderBlocked, suspendedError } from "../riders/moderation.js";
@@ -101,7 +101,44 @@ async function quotedPricing(ex: Executor, quote: { zone_id: string; pricing_ver
  */
 const PAYMENT_METHODS = (contract as unknown as { paymentMethods: string[] }).paymentMethods;
 
-export async function createTrip(trx: Trx, riderId: string, request: unknown, options: { paymentMethods: readonly string[]; now: Date; app?: AppClient | null }): Promise<TripRow> {
+/**
+ * Fable final review (SHOULD, M10): the card hold of a booking is placed BEFORE POST /trips opens its transaction (no
+ * row lock while Stripe answers), keyed by the quote (a quote books once). The transaction records it (createTrip);
+ * a hold it did not record (an error, a refused booking) is cancelled at once (dropUnusedBookingHold) and by the orphan
+ * sweep. Undefined = nothing prepared (not a card booking, or the quote is already used / expired / not this rider's:
+ * the transaction answers that).
+ */
+export async function prepareBookingHold(db: Db, riderId: string, request: unknown, supported: readonly string[], now: Date): Promise<PlacedHold | null | undefined> {
+  const body = (request ?? {}) as Partial<CreateTrip>;
+  if (typeof body.paymentMethod !== "string" || !isCardMethod(body.paymentMethod) || typeof body.quoteId !== "string") return undefined;
+  const quote = await db.selectFrom("quotes").selectAll().where("quote_id", "=", body.quoteId).executeTakeFirst();
+  if (!quote || quote.rider_id !== riderId || quote.used_at !== null || quote.expires_at.getTime() <= now.getTime()) return undefined;
+  if ((quote as { upgrade_for_trip_id?: string | null }).upgrade_for_trip_id) return undefined;
+  if (body.kind !== "live" && body.kind !== "scheduled") return undefined;
+  const debt = await riderDebt(db, riderId, quote.currency);
+  const rules = await bookingRulesFor(db, quote.zone_id, body.kind, String(body.categoryId ?? quote.category_id), await quotedPricing(db, quote), debt > 0 ? true : body.walletFirst);
+  const wallet = rules.walletFirst ? await walletCovers(db, riderId, quote.currency, Number(quote.total_minor)) : 0;
+  try {
+    await checkPaymentMethod(db, quote.zone_id, body.paymentMethod, supported);
+    return await placeCardHold(db, { tripId: null, quoteId: quote.quote_id, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - wallet, idempotencyKey: `ride_hold:quote:${quote.quote_id}` }, now);
+  } catch (error) {
+    // Only Stripe's answers (402 declined / bank check) come from here; any other problem (method off, card not saved,
+    // card payments not available) is left to the booking transaction, which answers it in its usual order.
+    const reason = error instanceof ApiError ? error.options.reason : undefined;
+    if (reason === "payment_declined" || reason === "payment_action_required") throw error;
+    if (error instanceof ApiError) return undefined;
+    throw error;
+  }
+}
+
+/** A prepared booking hold no trip took (the booking failed or was refused) is cancelled at once (never throws). */
+export async function dropUnusedBookingHold(db: Db, placed: PlacedHold | null | undefined): Promise<void> {
+  if (!placed) return;
+  const taken = await db.selectFrom("trips").select("trip_id").where("payment_intent_id", "=", placed.intentId).executeTakeFirst();
+  if (!taken) await cancelHoldQuietly(placed.intentId);
+}
+
+export async function createTrip(trx: Trx, riderId: string, request: unknown, options: { paymentMethods: readonly string[]; now: Date; app?: AppClient | null; placedHold?: PlacedHold | null }): Promise<TripRow> {
   // v0.18.10 (contract.json#finish.paymentMethods.booking): a method that does not exist (wallet, unknown) gets its clear
   // reason, not a schema error. (google_pay is a method again since v0.18.223, cardPayments.googlePay.)
   const asked = (request as { paymentMethod?: unknown } | null)?.paymentMethod;
@@ -259,7 +296,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   }
   // v0.18.223 (contract.json#cardPayments.hold): a card / Apple Pay ride (now or booked) is HELD now, never captured at
   // booking; a refused card is 402 payment_declined and this whole booking rolls back (nothing is booked).
-  const heldIntent = await cardHoldAtBooking(trx, { tripId, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - walletApplied }, now);
+  const heldIntent = await cardHoldAtBooking(trx, { tripId, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - walletApplied }, now, options.placedHold);
   // Fable 2026-12-14 (2): any error after the hold rolls the booking back; the hold is cancelled at once (and the orphan
   // sweep cancels one whose transaction failed later, at commit).
   try {
@@ -276,7 +313,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
     }
     return trip;
   } catch (error) {
-    if (heldIntent) await cancelHoldQuietly(heldIntent);
+    if (heldIntent && heldIntent !== options.placedHold?.intentId) await cancelHoldQuietly(heldIntent);
     throw error;
   }
 }

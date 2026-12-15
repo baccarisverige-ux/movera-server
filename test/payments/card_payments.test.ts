@@ -199,7 +199,7 @@ describe("2-3 hold at booking", () => {
     const { status, body, quote } = await bookCard("card", pm);
     expect(status, JSON.stringify(body)).toBe(201);
     const price = quote["total"]["amountMinor"] as number;
-    expect(ops("hold")).toEqual([expect.objectContaining({ amountMinor: Math.ceil((price * 120) / 100), currency: "SEK", paymentMethodId: pm, idempotencyKey: `ride_hold:${body["tripId"]}` })]);
+    expect(ops("hold")).toEqual([expect.objectContaining({ amountMinor: Math.ceil((price * 120) / 100), currency: "SEK", paymentMethodId: pm, idempotencyKey: `ride_hold:quote:${quote["quoteId"]}` })]);
     const row = await tripRow(body["tripId"]);
     expect(row).toMatchObject({ card_state: "held", payment_status: "authorized", hold_amount_minor: String(Math.ceil((price * 120) / 100)) });
     expect(row.hold_expires_at!.getTime()).toBe(sim.clock.now.getTime() + HOLD_LIFETIME_MS);
@@ -499,7 +499,8 @@ describe("Fable fixes 2026-12-14", () => {
       const res = await bookCard("card", pm);
       expect(res.status).toBe(500);
       const held = ops("hold")[0]!;
-      const pi = stripeHolds.find((h) => h.metadata["tripId"] === (held["metadata"] as Record<string, string>)["tripId"])!;
+      // Fable final review (M10): the hold is placed before the booking transaction, keyed by the quote.
+      const pi = stripeHolds.find((h) => h.metadata["quoteId"] === (held["metadata"] as Record<string, string>)["quoteId"])!;
       expect(ops("cancel")).toEqual([{ op: "cancel", id: pi.id }]);
     } finally {
       await sim.database.pool.query(`DROP TRIGGER card_test_fail ON trips; DROP FUNCTION card_test_fail()`);
@@ -1087,7 +1088,7 @@ describe("owner 2026-12-14: Google Pay is taken like Apple Pay", () => {
     const g = await bookCard("google_pay", "pm_googlepay_token");
     expect(g.status, JSON.stringify(g.body)).toBe(201);
     const tripId = g.body["tripId"] as string;
-    expect(ops("hold")).toEqual([expect.objectContaining({ paymentMethodId: "pm_googlepay_token", metadata: expect.objectContaining({ purpose: "ride_fare", tripId }) })]);
+    expect(ops("hold")).toEqual([expect.objectContaining({ paymentMethodId: "pm_googlepay_token", metadata: expect.objectContaining({ purpose: "ride_fare", riderId: rider.id }), idempotencyKey: expect.stringMatching(/^ride_hold:quote:/) })]);
     expect(await tripRow(tripId)).toMatchObject({ payment_method: "google_pay", card_state: "held", payment_status: "authorized" });
     const v = (await rider.get(`/trips/${tripId}`)).body["version"];
     const toCash = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, routeQuoteId: "rq_x", paymentMethod: "cash" });

@@ -146,7 +146,7 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
 
   app.get(`${API_PREFIX}/driver/payout-account`, async (request) => {
     const who = await authenticate(request, guard, ["driver"]);
-    return deps.db.transaction().execute((trx) => driverPayoutAccount(trx, who.subjectId, now()));
+    return driverPayoutAccount(deps.db, who.subjectId, now());
   });
   app.post(`${API_PREFIX}/driver/payout-account/onboarding-link`, async (request) => {
     const who = await authenticate(request, guard, ["driver"]);
