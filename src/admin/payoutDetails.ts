@@ -234,7 +234,9 @@ export async function createPayoutAdjustment(trx: Trx, who: Principal, driverId:
   if (zone && !adminCoversZone(who, zone)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
   // Fable final review (SHOULD): the money is in the driver's own currency (his country's), never another one, which
   // would sit in a payout of a currency he is never paid in.
-  const home = driver.country ? await countryHome(trx, driver.country) : null;
+  // Fable re-review: a driver with no country yet takes his zone's country.
+  const country = driver.country ?? (zone ? (await trx.selectFrom("zones").select("country").where("zone_id", "=", zone).executeTakeFirst())?.country ?? null : null);
+  const home = country ? await countryHome(trx, country) : null;
   if (home && home.currency !== currency) throw badRequest(`The amount must be in ${home.currency}, the driver's currency.`, "currency_mismatch");
   let tripDate: Date | undefined;
   if (body.tripId !== undefined) {
@@ -242,6 +244,21 @@ export async function createPayoutAdjustment(trx: Trx, who: Principal, driverId:
     if (!trip) throw badRequest("That trip is not one of this driver's trips.", "trip_not_found");
     tripDate = trip.ended_at ?? trip.created_at;
   }
+  // Fable re-review (SHOULD, double entry): the same adjustment (type, amount, reason, trip) still waiting for his next
+  // payout is refused (409 duplicate_adjustment): two admins, or one admin twice with a new Idempotency-Key.
+  const twin = await trx
+    .selectFrom("payout_adjustments as a")
+    .innerJoin("earnings_entries as e", "e.entry_id", "a.entry_id")
+    .select("a.adjustment_id")
+    .where("a.driver_id", "=", driverId)
+    .where("a.type", "=", body.type)
+    .where("a.reason", "=", reason)
+    .where("a.currency", "=", currency)
+    .where("a.amount_minor", "=", String(amountMinor))
+    .where((eb) => (body.tripId === undefined ? eb("a.trip_id", "is", null) : eb("a.trip_id", "=", body.tripId)))
+    .where("e.payout_id", "is", null)
+    .executeTakeFirst();
+  if (twin) throw new ApiError("conflict", "This adjustment is already waiting for the driver's next payout.", { reason: "duplicate_adjustment", details: [`adjustmentId:${twin.adjustment_id}`] });
   const entryId = newId("ern", now.getTime());
   const adjustmentId = newId("adj", now.getTime());
   await trx.insertInto("earnings_entries").values({ entry_id: entryId, driver_id: driverId, trip_id: null, kind: "adjustment", currency, amount_minor: amountMinor, gross_minor: null, commission_minor: null, cash_minor: null, at: now }).execute();
@@ -249,4 +266,37 @@ export async function createPayoutAdjustment(trx: Trx, who: Principal, driverId:
   const amount = { amountMinor, currency };
   await audit(trx, { adminId: who.subjectId, action: "driver.payout_adjustment", targetType: "driver", targetId: driverId, zoneId: zone, detail: { adjustmentId, entryId, type: body.type, amount, reason, tripId: body.tripId ?? null }, at: now });
   return { adjustmentId, type: body.type, label: reason, ...(body.tripId !== undefined ? { tripId: body.tripId, tripDate: iso(tripDate!) } : {}), amount, createdAt: now.toISOString(), payoutId: null };
+}
+
+/**
+ * Fable re-review (SHOULD): GET /admin/drivers/{driverId}/payout-adjustments (finance.read): the driver's admin
+ * adjustments not yet in a payout (payoutId null), newest first, so a reload or another admin sees them before the run.
+ */
+export async function pendingPayoutAdjustments(ex: Executor, who: Principal, driverId: string): Promise<{ items: PayoutAdjustmentView[] }> {
+  const driver = await ex.selectFrom("drivers").select(["zone_ids"]).where("driver_id", "=", driverId).executeTakeFirst();
+  if (!driver) throw notFound("No such driver.", "driver_not_found");
+  const zone = driver.zone_ids[0] ?? null;
+  if (zone && !adminCoversZone(who, zone)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+  const rows = await ex
+    .selectFrom("payout_adjustments as a")
+    .innerJoin("earnings_entries as e", "e.entry_id", "a.entry_id")
+    .leftJoin("trips as t", "t.trip_id", "a.trip_id")
+    .select(["a.adjustment_id", "a.type", "a.reason", "a.trip_id", "a.currency", "a.amount_minor", "a.created_at", "t.ended_at", "t.created_at as trip_created_at"])
+    .where("a.driver_id", "=", driverId)
+    .where("e.payout_id", "is", null)
+    .orderBy("a.created_at", "desc")
+    .orderBy("a.adjustment_id", "desc")
+    .limit(200)
+    .execute();
+  return {
+    items: rows.map((r) => ({
+      adjustmentId: r.adjustment_id,
+      type: r.type,
+      label: r.reason,
+      ...(r.trip_id ? { tripId: r.trip_id, tripDate: iso((r.ended_at ?? r.trip_created_at)!) } : {}),
+      amount: { amountMinor: Number(r.amount_minor), currency: r.currency },
+      createdAt: iso(r.created_at),
+      payoutId: null,
+    })),
+  };
 }

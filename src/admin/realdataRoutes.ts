@@ -22,7 +22,7 @@ import { kpis } from "./kpis.js";
 import { cursorOf, readCursor, zonesOf } from "./lists.js";
 import { firstPageTotal, TotalQuery, totalAfterPage, withTotal } from "./listTotal.js";
 import { approvePayoutRun, createPayout, driverPayouts, driverPayoutWeek, holdDriverPayouts, listPayouts, markPayoutPaid } from "./payouts.js";
-import { ADJUSTMENT_TYPES, createPayoutAdjustment, type AdjustmentType } from "./payoutDetails.js";
+import { ADJUSTMENT_TYPES, createPayoutAdjustment, pendingPayoutAdjustments, type AdjustmentType } from "./payoutDetails.js";
 import { driverView, loadDriver } from "../drivers/service.js";
 import { listRatings, moderateRating } from "./ratings.js";
 import { riskSignals } from "./risk.js";
@@ -217,6 +217,11 @@ export async function realDataRoutes(app: FastifyInstance, deps: RealDataDeps): 
     const body = parseBody(PayoutAdjustmentBody, request.body);
     const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 201, body: await createPayoutAdjustment(trx, who, driverId, clean(body), now()) }));
     return reply.status(result.status).send(result.body);
+  });
+  // Fable re-review (driverPayoutDetails.adminAdjustPending): the adjustments not yet in a payout.
+  app.get(`${API_PREFIX}/admin/drivers/:driverId/payout-adjustments`, async (request) => {
+    const who = await authenticateAdmin(request, guard, "finance.read");
+    return pendingPayoutAdjustments(deps.db, who, param(request, "driverId"));
   });
   // v0.18.225 (driverPayoutDetails.weekRead): one week of his payouts with its lines.
   app.get(`${API_PREFIX}/driver/payouts/week`, async (request) => {

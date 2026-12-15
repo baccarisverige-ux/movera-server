@@ -128,6 +128,40 @@ describe("POST /admin/drivers/{driverId}/payout-adjustments (finance.edit, idemp
   });
 });
 
+describe("Fable re-review: the waiting adjustments from the server, no double entry, currency from the zone", () => {
+  let third: string;
+  const pending = (driver: string, headers = admin.headers) => call(app, "GET", `/admin/drivers/${driver}/payout-adjustments`, headers);
+  it("GET lists the adjustments not yet in a payout (newest first); a reload / another admin sees them", async () => {
+    const made = await database.db.transaction().execute((trx) => seedDriver(trx, { phone: TEST_PHONES[5]!, firstName: "Pay 3", make: "Volvo", model: "V60", year: 2021, color: "Black", plate: "PDT003", categoryIds: ["economy"], zoneIds: ["Z001"] }, clock.now));
+    third = made.driverId;
+    await database.db.updateTable("drivers").set({ country: "SE" }).where("driver_id", "=", third).execute();
+    expect((await pending(third)).json()).toEqual({ items: [] });
+    const a = (await adjust(third, { type: "bonus", amount: sek(2000), reason: "Helg" }, "pd-pending-key-000001")).json();
+    clock.now = new Date(clock.now.getTime() + 1000);
+    const b = (await adjust(third, { type: "correction", amount: sek(-500), reason: "Fel" }, "pd-pending-key-000002")).json();
+    const other = await adminSession(app, database.db, "finance", { now: clock.now });
+    const listed = (await pending(third, other.headers)).json();
+    expect(listed).toEqual({ items: [b, a] });
+    const noFinance = await adminSession(app, database.db, "dispatcher", { now: clock.now });
+    expect((await pending(third, noFinance.headers)).statusCode).toBe(403);
+    expect((await pending("drv_nobody")).statusCode).toBe(404);
+  });
+  it("the same waiting adjustment again (new Idempotency-Key) is 409 duplicate_adjustment and writes nothing", async () => {
+    const before = await database.db.selectFrom("payout_adjustments").select("adjustment_id").where("driver_id", "=", third).execute();
+    const twin = await adjust(third, { type: "bonus", amount: sek(2000), reason: "Helg" }, "pd-pending-key-000003");
+    expect([twin.statusCode, twin.json().reason]).toEqual([409, "duplicate_adjustment"]);
+    expect(await database.db.selectFrom("payout_adjustments").select("adjustment_id").where("driver_id", "=", third).execute()).toEqual(before);
+    // Another amount is not a twin.
+    expect((await adjust(third, { type: "bonus", amount: sek(2100), reason: "Helg" }, "pd-pending-key-000004")).statusCode).toBe(201);
+  });
+  it("a driver with no country: the currency is checked against his zone's country", async () => {
+    await database.db.updateTable("drivers").set({ country: null }).where("driver_id", "=", third).execute();
+    const res = await adjust(third, { type: "bonus", amount: { amountMinor: 100, currency: "TND" }, reason: "Fel valuta" }, "pd-pending-key-000005");
+    expect([res.statusCode, res.json().reason]).toEqual([400, "currency_mismatch"]);
+    await database.db.updateTable("drivers").set({ country: "SE" }).where("driver_id", "=", third).execute();
+  });
+});
+
 describe("Payout.breakdown / adjustments: the week's lines, each amount once", () => {
   let week1: string;
   let week2: string;

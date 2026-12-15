@@ -49,3 +49,9 @@ S["PayoutAdjustmentCommand"] = obj(OrderedDict([
 op("post", "/admin/drivers/{driverId}/payout-adjustments", "adminDriverPayoutAdjustment", "Add or take money on the driver's next payout", ["admin"], "Admin · Money",
    params=[pref("DriverId")], body="PayoutAdjustmentCommand", ok=(201, "PayoutAdjustment"), mutation=True, permission="finance.edit",
    desc=_V225 + _DPD["adminAdjust"] + " " + _DPD["adminAdjustCurrency"] + " " + _DPD["reasons"])
+
+# Fable re-review (2026-12-15): the adjustments not yet in a payout; a waiting twin is refused.
+S["PayoutAdjustmentList"] = obj({"items": arr(ref("PayoutAdjustment"))}, ["items"], _V225 + _DPD["adminAdjustPending"], addl=False)
+op("get", "/admin/drivers/{driverId}/payout-adjustments", "adminDriverPendingPayoutAdjustments", "The driver's adjustments not yet in a payout", ["admin"], "Admin · Money",
+   params=[pref("DriverId")], ok=(200, "PayoutAdjustmentList"), read_only=True, permission="finance.read", desc=_V225 + _DPD["adminAdjustPending"])
+PATHS["/admin/drivers/{driverId}/payout-adjustments"]["post"]["description"] += " " + _DPD["adminAdjustDuplicate"]

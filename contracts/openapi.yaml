@@ -27079,10 +27079,13 @@ paths:
         not a whole number, or more than 100000000 minor units either way), unknown_currency (not SEK, EUR or TND), trip_not_found
         (tripId given but not one of this driver''s trips); 404 not_found reason driver_not_found; 403 forbidden reason zone_out_of_scope
         (the driver''s zone is outside the admin''s). Nothing is written on a refusal. Fable final review (2026-12-15): the
-        adjustment''s currency must also be the driver''s own currency (his country''s: SE SEK, FR EUR, TN TND); another known
-        currency is refused with 400 invalid_request reason currency_mismatch and nothing is written. New reasons: payout_not_found
-        (404, the week read), reason_required, invalid_amount, unknown_currency, trip_not_found (400, the adjustment); driver_not_found
-        and zone_out_of_scope as every admin driver route.'
+        adjustment''s currency must also be the driver''s own currency (his country''s, or his zone''s country when he has
+        none: SE SEK, FR EUR, TN TND); another known currency is refused with 400 invalid_request reason currency_mismatch
+        and nothing is written. New reasons: payout_not_found (404, the week read), reason_required, invalid_amount, unknown_currency,
+        trip_not_found (400, the adjustment); driver_not_found and zone_out_of_scope as every admin driver route. Fable re-review
+        (2026-12-15): the same adjustment (type, amount, reason and trip) still waiting for the driver''s next payout is refused
+        with 409 conflict reason duplicate_adjustment, details ["adjustmentId:<the waiting one>"]; nothing is written (two
+        admins, or one admin twice with a new Idempotency-Key).'
       tags:
       - Admin · Money
       x-actor:
@@ -27121,6 +27124,47 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    get:
+      operationId: adminDriverPendingPayoutAdjustments
+      summary: The driver's adjustments not yet in a payout
+      description: 'v0.18.225 (contract.json#driverPayoutDetails): Fable re-review (2026-12-15): GET /admin/drivers/{driverId}/payout-adjustments
+        (finance.read) → { items: PayoutAdjustment[] }: the driver''s admin adjustments NOT yet in a payout (payoutId null),
+        newest first (at most 200), so a reload or another admin sees them before the payout run; 404 driver_not_found, 403
+        zone_out_of_scope. Once a payout takes one it is listed in that payout''s adjustments instead.'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: finance.read
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/DriverId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayoutAdjustmentList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -56485,4 +56529,18 @@ components:
           allOf:
           - $ref: '#/components/schemas/Id'
           description: 'Optional: one of this driver''s trips.'
+      additionalProperties: false
+    PayoutAdjustmentList:
+      type: object
+      description: 'v0.18.225 (contract.json#driverPayoutDetails): Fable re-review (2026-12-15): GET /admin/drivers/{driverId}/payout-adjustments
+        (finance.read) → { items: PayoutAdjustment[] }: the driver''s admin adjustments NOT yet in a payout (payoutId null),
+        newest first (at most 200), so a reload or another admin sees them before the payout run; 404 driver_not_found, 403
+        zone_out_of_scope. Once a payout takes one it is listed in that payout''s adjustments instead.'
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PayoutAdjustment'
       additionalProperties: false
