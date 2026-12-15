@@ -56405,7 +56405,14 @@ components:
         a summary). For a payout whose adjustments are all inside it: Payout.amount = ridesAndTips + other - cashReceived
         + (debt.amount when debt.state is settled). The lost-dispute part held out of this payout''s card transfer (heldPart)
         is the one exception: it was inside Payout.amount when the payout was made and was never sent; other shows it once,
-        here.'
+        here. Fable round 3 (2026-12-15): what the driver is shown as paid / to be paid for a payout (driver app: Wallet week
+        card ''Utbetalas / Utbetalt'' and the week detail total; admin: the driver page''s Payout column and Payments › Payouts
+        ''Driver gets'' when the payout has a breakdown) = Payout.amount + breakdown.debt.amount when breakdown.debt.state
+        is fromLastWeek (negative) + the sum of adjustments[].amount whose adjustmentId ends with ''_held'' (the lost-dispute
+        part held out of the card transfer, negative), only amounts in the payout''s currency. This is what the transfer sends
+        (debt: ''the transfer is Payout.amount - fromLastWeek - held shares''). It replaces Payout.amount in driverPayoutDetails.apps.driver
+        and Payout.summary.driverGets in priceDisplay.payoutSummary for those places (those texts are kept, Rule 21); a payout
+        with no breakdown (an older server) keeps them. Payout.amount itself is unchanged.'
       required:
       - rides
       - tips

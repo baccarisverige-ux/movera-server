@@ -15314,6 +15314,7 @@
       "admin": "Driver page › Weekly payouts (GET /admin/payouts?driverId=&limit=12) and Add or take money (+/-, type, reason, optional trip) after a confirm dialog (POST /admin/drivers/{driverId}/payout-adjustments). Admin PR Admin-panel-movera-dispatch#454.",
       "server": "migration payout_adjustments + card_dispute_adjustments.entry_id / held_payout_id (additive, after 0173 and the card migrations); src/admin/payoutDetails.ts.",
       "rider": "not affected."
-    }
+    },
+    "shownAmount": "Fable round 3 (2026-12-15): what the driver is shown as paid / to be paid for a payout (driver app: Wallet week card 'Utbetalas / Utbetalt' and the week detail total; admin: the driver page's Payout column and Payments › Payouts 'Driver gets' when the payout has a breakdown) = Payout.amount + breakdown.debt.amount when breakdown.debt.state is fromLastWeek (negative) + the sum of adjustments[].amount whose adjustmentId ends with '_held' (the lost-dispute part held out of the card transfer, negative), only amounts in the payout's currency. This is what the transfer sends (debt: 'the transfer is Payout.amount - fromLastWeek - held shares'). It replaces Payout.amount in driverPayoutDetails.apps.driver and Payout.summary.driverGets in priceDisplay.payoutSummary for those places (those texts are kept, Rule 21); a payout with no breakdown (an older server) keeps them. Payout.amount itself is unchanged."
   }
 }

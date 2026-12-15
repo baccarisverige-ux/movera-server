@@ -55,3 +55,6 @@ S["PayoutAdjustmentList"] = obj({"items": arr(ref("PayoutAdjustment"))}, ["items
 op("get", "/admin/drivers/{driverId}/payout-adjustments", "adminDriverPendingPayoutAdjustments", "The driver's adjustments not yet in a payout", ["admin"], "Admin · Money",
    params=[pref("DriverId")], ok=(200, "PayoutAdjustmentList"), read_only=True, permission="finance.read", desc=_V225 + _DPD["adminAdjustPending"])
 PATHS["/admin/drivers/{driverId}/payout-adjustments"]["post"]["description"] += " " + _DPD["adminAdjustDuplicate"]
+
+# Fable round 3 (2026-12-15): the amount shown as paid / to be paid (driver app and admin).
+S["PayoutBreakdown"]["description"] += " " + _DPD["shownAmount"]
