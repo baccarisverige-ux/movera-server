@@ -199,7 +199,7 @@ describe("2-3 hold at booking", () => {
     const { status, body, quote } = await bookCard("card", pm);
     expect(status, JSON.stringify(body)).toBe(201);
     const price = quote["total"]["amountMinor"] as number;
-    expect(ops("hold")).toEqual([expect.objectContaining({ amountMinor: Math.ceil((price * 120) / 100), currency: "SEK", paymentMethodId: pm, idempotencyKey: `ride_hold:quote:${quote["quoteId"]}` })]);
+    expect(ops("hold")).toEqual([expect.objectContaining({ amountMinor: Math.ceil((price * 120) / 100), currency: "SEK", paymentMethodId: pm, idempotencyKey: expect.stringMatching(new RegExp(`^ride_hold:quote:${quote["quoteId"]}:`)) })]);
     const row = await tripRow(body["tripId"]);
     expect(row).toMatchObject({ card_state: "held", payment_status: "authorized", hold_amount_minor: String(Math.ceil((price * 120) / 100)) });
     expect(row.hold_expires_at!.getTime()).toBe(sim.clock.now.getTime() + HOLD_LIFETIME_MS);

@@ -293,10 +293,11 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
   };
   const record = (captured: number) =>
     db.transaction().execute(async (trx) => {
-      const row = await trx.selectFrom("trips").select(["card_state", "payment_intent_id", "refunded_minor"]).where("trip_id", "=", trip.trip_id).forUpdate().executeTakeFirst();
+      const row = await trx.selectFrom("trips").select(["card_state", "payment_intent_id", "refunded_minor", "status", "payment_status", "fare_minor", "wallet_applied_minor"]).where("trip_id", "=", trip.trip_id).forUpdate().executeTakeFirst();
       if (row?.card_state !== "held" || row.payment_intent_id !== intentId) return "skipped" as const;
-      // A refund recorded while this run was at Stripe: what was taken above the new due goes back (queued, M1).
-      const dueNow = dueOf(Number(row.refunded_minor ?? 0));
+      // A refund, a reversed no-show (fare 0) or any change recorded while this run was at Stripe: the due is read again
+      // under the lock; what was taken above it goes back (queued, M1).
+      const dueNow = Math.max(0, cardDueOf(row) - Number(row.refunded_minor ?? 0));
       const state = captured <= 0 && dueNow <= 0 ? "released" : captured < dueNow ? "debt" : "captured";
       await trx.updateTable("trips").set({ card_state: state, card_captured_minor: captured, card_available_on: captured > 0 ? availableOn : null }).where("trip_id", "=", trip.trip_id).execute();
       if (state === "debt") await openDebt(trx, trip, dueNow - captured, now);

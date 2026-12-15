@@ -15,5 +15,9 @@ describe("card migrations follow Rule 46", () => {
     expect(sql.split("\n")[0]).toBe("-- movera: no-transaction");
     expect(sql).toMatch(/CREATE INDEX CONCURRENTLY IF NOT EXISTS trips_card_held ON trips/);
     expect(sql).toMatch(/CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS trips_payment_intent_once ON trips/);
+    // Fable re-review: 0175 is no-transaction too, so the trips CHECK is committed NOT VALID before its VALIDATE scan.
+    const s175 = readFileSync("migrations/0175_card_review_fixes.sql", "utf8");
+    expect(s175.split("\n")[0]).toBe("-- movera: no-transaction");
+    expect(s175).toMatch(/ADD CONSTRAINT trips_ride_profile_check[^;]*NOT VALID;\s*ALTER TABLE trips VALIDATE CONSTRAINT trips_ride_profile_check;/);
   });
 });
