@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { holdAtBooking } from "../promotions/wire.js";
 import { maxRiderDebtOf, riderDebt } from "../riders/debt.js";
 import { writeAutoMessage } from "./messages.js";
@@ -103,7 +104,9 @@ const PAYMENT_METHODS = (contract as unknown as { paymentMethods: string[] }).pa
 
 /**
  * Fable final review (SHOULD, M10): the card hold of a booking is placed BEFORE POST /trips opens its transaction (no
- * row lock while Stripe answers), keyed by the quote (a quote books once). The transaction records it (createTrip);
+ * row lock while Stripe answers). Fable re-review (MUST): one idempotency key PER TRY (ride_hold:quote:<quote>:<try id>):
+ * a booking that failed after its hold (its hold cancelled) and is sent again never gets Stripe's replay of the
+ * cancelled hold. The transaction records it (createTrip);
  * a hold it did not record (an error, a refused booking) is cancelled at once (dropUnusedBookingHold) and by the orphan
  * sweep. Undefined = nothing prepared (not a card booking, or the quote is already used / expired / not this rider's:
  * the transaction answers that).
@@ -120,14 +123,16 @@ export async function prepareBookingHold(db: Db, riderId: string, request: unkno
   const wallet = rules.walletFirst ? await walletCovers(db, riderId, quote.currency, Number(quote.total_minor)) : 0;
   try {
     await checkPaymentMethod(db, quote.zone_id, body.paymentMethod, supported);
-    return await placeCardHold(db, { tripId: null, quoteId: quote.quote_id, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - wallet, idempotencyKey: `ride_hold:quote:${quote.quote_id}` }, now);
+    return await placeCardHold(db, { tripId: null, quoteId: quote.quote_id, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - wallet, idempotencyKey: `ride_hold:quote:${quote.quote_id}:${randomBytes(8).toString("hex")}` }, now);
   } catch (error) {
     // Only Stripe's answers (402 declined / bank check) come from here; any other problem (method off, card not saved,
     // card payments not available) is left to the booking transaction, which answers it in its usual order.
     const reason = error instanceof ApiError ? error.options.reason : undefined;
     if (reason === "payment_declined" || reason === "payment_action_required") throw error;
-    if (error instanceof ApiError) return undefined;
-    throw error;
+    // Fable re-review (SHOULD): no answer from Stripe (an outage, a timeout) fails the booking at once with
+    // payments_unavailable; it is never tried again inside the booking transaction.
+    if (reason === "payments_unavailable" || !(error instanceof ApiError)) throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });
+    return undefined;
   }
 }
 

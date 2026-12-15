@@ -243,6 +243,10 @@ export async function completeTrip(trx: Trx, who: { actor: "driver" | "admin"; s
   // v0.18.99 BQ-M25b (contract.json#priceDisplay.nonCashZero.complete): only on a cash trip. On any other trip no cash is
   // taken (cashPart 0), so its cashDue 0 or an older app's fare − wallet is not compared.
   if (previewed && trip.payment_method === "cash" && body.cashCollected && body.cashCollected.amountMinor !== owed) throw new PriceChanged(trip.trip_id);
+  // Fable re-review (MUST): an app with a preview that sends NO cash on a cash trip did not show the cash to collect (the
+  // ride was switched to pay in car after its preview, e.g. wallet -> cash): never complete with cash nobody counted;
+  // 409 price_changed with a fresh preview, so the app shows the cash sheet.
+  if (previewed && trip.payment_method === "cash" && !body.cashCollected && owed > 0) throw new PriceChanged(trip.trip_id);
   // The rider owes the fare (outstanding fees included) less what the wallet paid; more cash than that is a miscount,
   // and it would raise the driver's cash balance and the trip's refund room above the fare.
   if (body.cashCollected && body.cashCollected.amountMinor > owed) {

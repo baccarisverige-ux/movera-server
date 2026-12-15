@@ -409,6 +409,14 @@ export async function adminReverseNoShow(trx: Trx, who: Principal, tripId: strin
     await flagCardPaymentsForRefund(trx, trip.trip_id); // v0.18.136: card money of a waived fee goes back by card
     await refreshOutstanding(trx, trip.rider_id, now);
     feeStatus = "waived";
+  } else if (fee && fee.status === "paid" && trip.card_state) {
+    // Fable re-review (MUST): a card ride's fee was taken from the card hold (chargeRiderFee), never the wallet. Held
+    // (not captured yet): the fare goes to 0 below, so the card job releases the hold and takes nothing. Captured or a
+    // card debt: the debt is waived first and what the card really took goes back to the card (queued); never the wallet.
+    if (trip.card_state !== "held") await queueTripRefund(trx, trip, Number(fee.amount_minor), now);
+    await trx.updateTable("rider_fees").set({ status: trip.card_state === "held" ? "waived" : "refunded", settled_at: now, settled_in_wallet: false }).where("trip_id", "=", trip.trip_id).execute();
+    feeStatus = "waived";
+    refunded = trip.card_state !== "held";
   } else if (fee && fee.status === "paid") {
     // v0.18.136 (money review 4): the part paid by card goes back by card, never also into the wallet: those payments
     // are flagged paidTwice (overpaid = what they took off) for the admin's Refund; the wallet gets the rest only.
@@ -430,7 +438,7 @@ export async function adminReverseNoShow(trx: Trx, who: Principal, tripId: strin
   }
   const earnings = takeBack ? 0 : share;
   const reversal = { at: now.toISOString(), by: who.subjectId, reason: body.reason, driverShareTakenBack: takeBack };
-  const next = { ...cancellation, ...(feeStatus ? { feeStatus } : {}), ...(refunded ? { refundedAt: now.toISOString(), refundedToWallet: true } : {}), reversal };
+  const next = { ...cancellation, ...(feeStatus ? { feeStatus } : {}), ...(refunded ? { refundedAt: now.toISOString(), refundedToWallet: !trip.card_state } : {}), reversal };
   const done = await touchTrip(trx, trip, { cancellation: JSON.stringify(next), fare_minor: 0, fare_lines: JSON.stringify([]), driver_earnings_minor: earnings, commission_minor: -earnings }, now);
   await audit(trx, { adminId: who.subjectId, action: "trip.reverse_no_show", targetType: "trip", targetId: tripId, zoneId: trip.zone_id, detail: { reason: body.reason, takeBackDriverShare: takeBack, feeStatus: feeStatus ?? null, driverShare: share }, at: now });
   await resumTripDay(trx, trip.trip_id, now);

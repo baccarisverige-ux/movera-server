@@ -15,6 +15,8 @@ export function cardFake() {
   const calls: Call[] = [];
   const holds: Array<{ id: string; status: string; amountMinor: number; currency: string; paymentMethodId: string | null; metadata: Record<string, string>; clientSecret: string }> = [];
   const made: Array<{ key: string; id: string; status: string }> = [];
+  /** The first answer per idempotency key (Stripe keeps it about 24 h and replays it). */
+  const answers = new Map<string, CardIntent>();
   const refunds: Array<{ paymentIntentId: string; amountMinor?: number | undefined; idempotencyKey: string }> = [];
   /** Money that really left the rider's card: captures and charges that went through (by Stripe key, once). */
   const paid = new Map<string, number>();
@@ -44,11 +46,15 @@ export function cardFake() {
     async detachPaymentMethod(id) { calls.push({ op: "detach", id }); },
     async hold(i) {
       calls.push({ op: "hold", ...i });
+      // Like Stripe: a key used before replays the FIRST answer, even if that hold was cancelled since.
+      const replay = answers.get(i.idempotencyKey);
+      if (replay) return { ...replay };
       if (state.probe) await state.probe("hold");
       if (state.declineHold) throw new CardDeclined("insufficient_funds");
       const pi: CardIntent = { id: `pi_${++state.n}`, status: state.holdStatus, amountMinor: i.amountMinor, clientSecret: `pi_${state.n}_secret` } as CardIntent;
       holds.push({ id: pi.id, status: state.holdStatus, amountMinor: i.amountMinor, currency: i.currency, paymentMethodId: i.paymentMethodId, metadata: i.metadata, clientSecret: `${pi.id}_secret` });
       made.push({ key: i.idempotencyKey, id: pi.id, status: state.holdStatus });
+      answers.set(i.idempotencyKey, { ...pi });
       return pi;
     },
     async capture(i) {

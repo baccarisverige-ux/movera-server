@@ -1,8 +1,13 @@
+-- movera: no-transaction
 -- v0.18.226 (Fable 2 payment review, 2026-12-14). Additive only (Rule 21, Rule 46): new nullable columns (no table
 -- rewrite) and CHECKs added NOT VALID, then validated (light lock). Nothing is renamed or dropped except the debt status
--- CHECK, which is only widened (the old values stay allowed).
+-- CHECK, which is only widened (the old values stay allowed). Fable re-review (Rule 46): a no-transaction file, so each
+-- NOT VALID CHECK is committed before its VALIDATE (the validate scan then takes only a light lock); every statement is
+-- IF EXISTS / IF NOT EXISTS or dropped first, so a start that stopped half-way runs the file again safely. (Never applied
+-- anywhere yet: main and the test server stop at 0170.)
 
 -- N2: a held share's kept part is added up (never overwritten) and can never be below 0 or above the share itself.
+ALTER TABLE card_transfer_items DROP CONSTRAINT IF EXISTS card_transfer_items_forfeit_range;
 ALTER TABLE card_transfer_items ADD CONSTRAINT card_transfer_items_forfeit_range CHECK (forfeited_minor >= 0 AND forfeited_minor <= amount_minor) NOT VALID;
 ALTER TABLE card_transfer_items VALIDATE CONSTRAINT card_transfer_items_forfeit_range;
 
@@ -25,6 +30,7 @@ ALTER TABLE rider_cards ADD COLUMN IF NOT EXISTS exp_year smallint;
 -- M4: the ride's profile (personal | business). A business ride is paid by card / Apple Pay / Google Pay only, never
 -- cash. Null = personal (every ride before this migration).
 ALTER TABLE trips ADD COLUMN IF NOT EXISTS ride_profile text;
+ALTER TABLE trips DROP CONSTRAINT IF EXISTS trips_ride_profile_check;
 ALTER TABLE trips ADD CONSTRAINT trips_ride_profile_check CHECK (ride_profile IS NULL OR ride_profile IN ('personal', 'business')) NOT VALID;
 ALTER TABLE trips VALIDATE CONSTRAINT trips_ride_profile_check;
 

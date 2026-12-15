@@ -1,7 +1,7 @@
 import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
-import { PLACES, Sim, type Admin, type Driver, type Rider } from "../e2e/harness.js";
+import { drive, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
 
 /**
@@ -199,5 +199,153 @@ describe("7 SHOULD (M10): no transaction is open while Stripe answers the bookin
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body["status"]).toBe("active");
     expect(seen).toEqual([0]);
+  });
+});
+
+describe("Fable re-review 1 MUST: a booking sent again after it failed post-hold never records a cancelled hold", () => {
+  const bookBody = (quoteId: string, pm: string, extra: Record<string, unknown> = {}) => ({ quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "card", paymentMethodId: pm, ...extra });
+  const heldAtStripe = (tripId: string) => async () => {
+    const pi = (await tripRow(tripId)).payment_intent_id!;
+    return fake.holds.find((h) => h.id === pi)?.status;
+  };
+  it("another ride going (409), that ride ends, the same quote again: the trip's hold is really held at Stripe", async () => {
+    await onAll();
+    const pm = await savedCard();
+    const first = (await rider.book()).tripId;
+    const quotes = await rider.quote({ categoryIds: ["economy"] });
+    const q = quotes.body["quotes"][0].quoteId as string;
+    expect((await rider.post("/trips", bookBody(q, pm))).status).toBe(409);
+    await sim.database.db.updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now }).where("trip_id", "=", first).execute();
+    const again = await rider.post("/trips", bookBody(q, pm));
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+    expect(await heldAtStripe(again.body["tripId"] as string)()).toBe("requires_capture");
+  });
+  it("price_changed_ask, then accepted: the trip's hold is really held at Stripe", async () => {
+    await onAll();
+    const pm = await savedCard();
+    const agreed = (await rider.quote({ categoryIds: ["economy"] })).body["quotes"][0];
+    const fresh = (await rider.quote({ categoryIds: ["economy"] })).body["quotes"][0];
+    await sim.database.db.updateTable("quotes").set({ total_minor: 7930 }).where("quote_id", "=", agreed.quoteId).execute();
+    await sim.database.db.updateTable("quotes").set({ total_minor: 7990 }).where("quote_id", "=", fresh.quoteId).execute();
+    const asked = await rider.post("/trips", bookBody(fresh.quoteId, pm, { agreedQuoteId: agreed.quoteId }));
+    expect(asked.body["reason"]).toBe("price_changed_ask");
+    const yes = await rider.post("/trips", bookBody(fresh.quoteId, pm, { agreedQuoteId: agreed.quoteId, priceAccepted: true }));
+    expect(yes.status, JSON.stringify(yes.body)).toBe(201);
+    expect(await heldAtStripe(yes.body["tripId"] as string)()).toBe("requires_capture");
+  });
+  it("terms not accepted, then accepted: the trip's hold is really held at Stripe", async () => {
+    await onAll();
+    const pm = await savedCard();
+    const legal = await owner.post(`/admin/content/legal/publish`, { zoneIds: ["Z001"], title: "Terms", text: { sv: "Villkor", fr: "Conditions", en: "Terms" }, reaccept: true });
+    expect(legal.status, JSON.stringify(legal.body)).toBeLessThan(300);
+    const q = (await rider.quote({ categoryIds: ["economy"] })).body["quotes"][0].quoteId as string;
+    expect((await rider.post("/trips", bookBody(q, pm))).body["reason"]).toBe("terms_not_accepted");
+    expect((await rider.post("/account/terms/accept", { contentVersion: legal.body["items"][0]["version"] })).status).toBe(204);
+    const again = await rider.post("/trips", bookBody(q, pm));
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+    expect(await heldAtStripe(again.body["tripId"] as string)()).toBe("requires_capture");
+  });
+});
+
+describe("Fable re-review 5 SHOULD: no answer from Stripe before the booking = payments_unavailable, never a hold in the transaction", () => {
+  it("the pre-transaction hold fails with an outage: 503 payments_unavailable, one hold call, nothing booked", async () => {
+    await onAll();
+    const pm = await savedCard();
+    const q = (await rider.quote({ categoryIds: ["economy"] })).body["quotes"][0].quoteId as string;
+    fake.reset();
+    const realHold = fake.card.hold;
+    fake.card.hold = async () => { throw new Error("socket hang up"); };
+    try {
+      const res = await rider.post("/trips", { quoteId: q, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "card", paymentMethodId: pm });
+      expect([res.status, res.body["reason"]], JSON.stringify(res.body)).toEqual([503, "payments_unavailable"]);
+    } finally {
+      fake.card.hold = realHold;
+    }
+    expect(await sim.database.db.selectFrom("quotes").select("used_at").where("quote_id", "=", q).executeTakeFirstOrThrow()).toEqual({ used_at: null });
+  });
+});
+
+describe("Fable re-review 2 MUST: an admin reverse of a card no-show gives back only what the card took, to the card", () => {
+  async function cardNoShow(): Promise<{ tripId: string; fee: number }> {
+    await onAll();
+    const pm = await savedCard();
+    const quotes = await rider.quote({ categoryIds: ["economy"] });
+    const booked = await rider.post("/trips", { quoteId: quotes.body["quotes"][0].quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "card", paymentMethodId: pm });
+    expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+    const tripId = booked.body["tripId"] as string;
+    await sim.tick();
+    const offer = await driver.offerFor(tripId);
+    expect((await driver.accept(offer!)).status).toBe(200);
+    await drive(driver, tripId, "arrived");
+    await sim.advance(6 * 60);
+    const res = await driver.command(tripId, "no-show", { reasonCode: "rider_no_show" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return { tripId, fee: Number((res.body["cancellation"] as Json)["fee"]["amountMinor"]) };
+  }
+  const reverse = async (tripId: string) => {
+    const version = (await owner.trip(tripId))["version"];
+    const res = await owner.post(`/admin/trips/${tripId}/reverse-no-show`, { expectedVersion: version, reason: "rider was there" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  };
+  const walletEntries = (tripId: string) => sim.database.db.selectFrom("wallet_entries").select(["kind", "amount_minor"]).where("trip_id", "=", tripId).execute();
+  it("before the capture: nothing is captured, the hold is released, nothing goes to the wallet", async () => {
+    const { tripId } = await cardNoShow();
+    await reverse(tripId);
+    fake.reset();
+    await sweep();
+    expect(fake.ops("capture")).toEqual([]);
+    expect(fake.ops("charge")).toEqual([]);
+    expect((await tripRow(tripId)).card_state).toBe("released");
+    expect(await walletEntries(tripId)).toEqual([]);
+  });
+  it("after the capture: the fee goes back to the card (queued, sent by the job), never to the wallet", async () => {
+    const { tripId, fee } = await cardNoShow();
+    await sweep();
+    expect((await tripRow(tripId)).card_state).toBe("captured");
+    await reverse(tripId);
+    fake.reset();
+    await sweep();
+    expect(fake.refunds.map((r) => r.amountMinor)).toEqual([fee]);
+    expect(await walletEntries(tripId)).toEqual([]);
+  });
+  it("a failed capture turned into a card debt: the debt is waived, nothing refunded, nothing to the wallet, never charged later", async () => {
+    const { tripId } = await cardNoShow();
+    fake.state.refuseCapture = true;
+    fake.state.declineCharge = true;
+    await sweep();
+    expect((await tripRow(tripId)).card_state).toBe("debt");
+    await reverse(tripId);
+    fake.reset();
+    await sweep(new Date(sim.clock.now.getTime() + 2 * 3_600_000));
+    expect(fake.refunds).toEqual([]);
+    expect(fake.ops("charge")).toEqual([]);
+    expect((await sim.database.db.selectFrom("rider_card_debts").select("status").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).status).toBe("waived");
+    expect(await walletEntries(tripId)).toEqual([]);
+  });
+});
+
+describe("Fable re-review 7: the rider-cancel fee on a card ride, real flow", () => {
+  it("the rider cancels after the free minutes: the fee is captured from the card hold, never a wallet debt", async () => {
+    await onAll();
+    const pm = await savedCard();
+    const quotes = await rider.quote({ categoryIds: ["economy"] });
+    const booked = await rider.post("/trips", { quoteId: quotes.body["quotes"][0].quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "card", paymentMethodId: pm });
+    expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+    const tripId = booked.body["tripId"] as string;
+    await sim.tick();
+    const offer = await driver.offerFor(tripId);
+    expect((await driver.accept(offer!)).status).toBe(200);
+    await drive(driver, tripId, "driver_to_pickup");
+    await sim.advance(5 * 60);
+    const res = await rider.command(tripId, "cancel", { reasonCode: "plans_changed" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const fee = Number((res.body["cancellation"] as Json)["fee"]?.["amountMinor"] ?? 0);
+    expect(fee).toBeGreaterThan(0);
+    expect(res.body["cancellation"]).toMatchObject({ feeStatus: "paid" });
+    expect(await sim.database.db.selectFrom("wallet_entries").selectAll().where("trip_id", "=", tripId).execute()).toEqual([]);
+    fake.reset();
+    await sweep();
+    expect(fake.ops("capture")).toEqual([expect.objectContaining({ amountMinor: fee })]);
+    expect(await tripRow(tripId)).toMatchObject({ card_state: "captured", card_captured_minor: String(fee) });
   });
 });
