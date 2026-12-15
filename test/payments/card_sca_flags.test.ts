@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
+import { cancelOrphanHolds, cardSweep, ORPHAN_AFTER_MS, setCardStripe } from "../../src/payments/rideCard.js";
+import { extraHoldForChange } from "../../src/payments/extraHold.js";
 import { stripeFromEnv } from "../../src/payments/stripe.js";
 import { PLACES, Sim, type Admin, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
@@ -103,7 +104,8 @@ describe("H3 / M2: a hold renewal is off-session; a booking hold is not", () => 
     await cardSweep(db(), sim.clock.now);
     await cardSweep(db(), new Date(sim.clock.now.getTime() + 3 * 3_600_000));
     const notices = await db().selectFrom("notifications").select(["kind", "deep_link"]).where("subject_id", "=", rider.id).where("kind", "=", "card_confirm_needed").execute();
-    expect(notices).toEqual([{ kind: "card_confirm_needed", deep_link: `movera://trips/${tripId}` }]);
+    // Fable 3b (d): the rider app's own scheme, as its receipt and Ride Check pushes.
+    expect(notices).toEqual([{ kind: "card_confirm_needed", deep_link: `movera-rider://trips/${tripId}` }]);
   });
 });
 
@@ -172,5 +174,102 @@ describe("M3: a switch's 3-D Secure hold is bound to its trip", () => {
     const ok = await sw(tripId, { paymentMethod: "google_pay", paymentMethodId: ownPi });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(await tripRow(tripId)).toMatchObject({ payment_method: "google_pay", payment_intent_id: ownPi });
+  });
+});
+
+describe("Fable 3b: after a refused renewal the rider confirms the SAME card again", () => {
+  /** A held card ride whose renewal the bank refused with authentication_required (the rider was not in the app). */
+  async function refusedRenewal(): Promise<{ tripId: string; oldPi: string; ends: Date }> {
+    const tripId = await cardTrip();
+    const ends = new Date(sim.clock.now.getTime() + 3_600_000);
+    await db().updateTable("trips").set({ hold_expires_at: ends }).where("trip_id", "=", tripId).execute();
+    fake.reset();
+    fake.state.declineHold = true;
+    fake.state.holdDeclineCode = "authentication_required";
+    await cardSweep(db(), sim.clock.now);
+    fake.state.declineHold = false;
+    fake.reset();
+    return { tripId, oldPi: (await tripRow(tripId)).payment_intent_id!, ends };
+  }
+  const same = async (tripId: string, extra: object = {}) => {
+    const row = await tripRow(tripId);
+    return rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: (await rider.get(`/trips/${tripId}`)).body["version"], paymentMethod: "card", paymentMethodId: row.payment_method_id, ...extra });
+  };
+
+  it("(a) after authentication_required the renewal is not retried blindly; the alert is raised as before", async () => {
+    const { tripId, ends } = await refusedRenewal();
+    await cardSweep(db(), new Date(sim.clock.now.getTime() + 3 * 3_600_000));
+    await cardSweep(db(), new Date(sim.clock.now.getTime() + 6 * 3_600_000));
+    expect(fake.ops("hold")).toEqual([]);
+    expect(await db().selectFrom("card_alerts").select("alert_key").where("alert_key", "=", `renewal_refused:${tripId}:${ends.getTime()}`).executeTakeFirst()).toBeTruthy();
+  });
+
+  it("the same card again places ONE new on-session hold; the hold end moves; the old hold is released; not a switch", async () => {
+    const { tripId, oldPi, ends } = await refusedRenewal();
+    const res = await same(tripId);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const holds = fake.ops("hold");
+    expect(holds).toHaveLength(1);
+    expect(holds[0]!["offSession"]).toBeUndefined();
+    const row = await tripRow(tripId);
+    expect(row.payment_intent_id).not.toBe(oldPi);
+    expect(row.hold_expires_at!.getTime()).toBeGreaterThan(ends.getTime());
+    const old = await db().selectFrom("trip_card_holds").select(["status", "change_id"]).where("payment_intent_id", "=", oldPi).executeTakeFirstOrThrow();
+    expect(old.status).toBe("to_release");
+    expect(old.change_id).not.toMatch(/^switch:/);
+    await cardSweep(db(), sim.clock.now);
+    expect(fake.ops("cancel").map((c) => c["id"])).toContain(oldPi);
+    // A second same-card PATCH on the now healthy hold changes nothing.
+    fake.reset();
+    const again = await same(tripId);
+    expect(again.status).toBe(200);
+    expect(fake.ops("hold")).toEqual([]);
+    expect((await tripRow(tripId)).payment_intent_id).toBe(row.payment_intent_id);
+  });
+
+  it("the new hold asks for 3-D Secure: 402 names it; the repeat with that pi_ is adopted for this trip", async () => {
+    const { tripId, oldPi } = await refusedRenewal();
+    fake.state.holdStatus = "requires_action";
+    const first = await same(tripId);
+    expect([first.status, first.body["reason"]]).toEqual([402, "payment_action_required"]);
+    const pi = piOf(first.body)!;
+    fake.confirm3ds(pi);
+    fake.state.holdStatus = "requires_capture";
+    const second = await same(tripId, { paymentMethodId: pi });
+    expect(second.status, JSON.stringify(second.body)).toBe(200);
+    expect((await tripRow(tripId)).payment_intent_id).toBe(pi);
+    expect((await db().selectFrom("trip_card_holds").select("status").where("payment_intent_id", "=", oldPi).executeTakeFirstOrThrow()).status).toBe("to_release");
+  });
+
+  it("a healthy hold: the same card again is a no-op (no hold placed)", async () => {
+    const tripId = await cardTrip();
+    const before = await tripRow(tripId);
+    fake.reset();
+    expect((await same(tripId)).status).toBe(200);
+    expect(fake.ops("hold")).toEqual([]);
+    expect((await tripRow(tripId)).payment_intent_id).toBe(before.payment_intent_id);
+  });
+});
+
+describe("Fable 3b small notes", () => {
+  it("(b) a hold already recorded on a change (two adopts racing) is 402 payment_declined, never a database error", async () => {
+    const tripId = await cardTrip();
+    const trip = await tripRow(tripId);
+    await db().insertInto("trip_card_holds").values({ payment_intent_id: "pi_raced", trip_id: tripId, change_id: "chg_first", amount_minor: 100, hold_expires_at: new Date(sim.clock.now.getTime() + 86_400_000), status: "held", created_at: sim.clock.now }).execute();
+    const prepared = { intentId: "pi_raced", amountMinor: 10_000_000, holdEnd: new Date(sim.clock.now.getTime() + 86_400_000) };
+    const run = db().transaction().execute((trx) => extraHoldForChange(trx, trip, 10 * Number(trip.hold_amount_minor), "chg_second", sim.clock.now, prepared));
+    await expect(run).rejects.toMatchObject({ status: 402, options: { reason: "payment_declined" } });
+  });
+
+  it("(c) the orphan sweep cancels an unfinished route-change check and closes its pending card_ops row", async () => {
+    const tripId = await cardTrip();
+    fake.state.holdStatus = "requires_action";
+    const { v, routeQuoteId } = await routeQuote(rider, tripId);
+    const pi = piOf((await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, routeQuoteId })).body)!;
+    const key = `ride_hold_extra:${tripId}:${routeQuoteId}`;
+    expect((await db().selectFrom("card_ops").select("status").where("op_key", "=", key).executeTakeFirstOrThrow()).status).toBe("pending");
+    expect(await cancelOrphanHolds(db(), new Date(sim.clock.now.getTime() + ORPHAN_AFTER_MS + 60_000))).toBeGreaterThanOrEqual(1);
+    expect(fake.ops("cancel").map((c) => c["id"])).toContain(pi);
+    expect((await db().selectFrom("card_ops").select("status").where("op_key", "=", key).executeTakeFirstOrThrow()).status).toBe("declined");
   });
 });

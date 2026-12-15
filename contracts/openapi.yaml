@@ -26786,8 +26786,9 @@ paths:
         pickup (and any renewal of a hold that ends) is made while the rider is NOT in the app: off-session (Stripe off_session=true,
         no setup_future_usage). Holds made while she is in the app (booking, route change, switch) keep setup_future_usage
         off_session. A renewal the bank refuses because it wants the rider to confirm (authentication_required) sends her
-        ONE push + bell notice per ride (kind card_confirm_needed, renewalConfirm texts, opens movera://trips/{tripId}); the
-        renewal is tried again as before and the end charges off-session as before.'
+        ONE push + bell notice per ride (kind card_confirm_needed, renewalConfirm texts, opens movera-rider://trips/{tripId});
+        that renewal is NOT tried again blindly (the payment_failed alert renewal_refused is raised at once) and the server
+        waits for the rider (holdReconfirm); without her the end charges off-session as before.'
       tags:
       - Rider · Payments
       x-actor:

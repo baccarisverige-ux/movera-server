@@ -97,10 +97,14 @@ export async function extraHoldForChange(trx: Trx, trip: TripRow, newTotalMinor:
   const amount = await neededExtra(trx, trip, newTotalMinor, now);
   if (amount <= 0) return null;
   if (!prepared || prepared.amountMinor < amount) throw new ApiError("version_mismatch", "The trip changed since this price. Ask for a new one.");
-  await trx
+  // Fable 3b (b): two requests adopting the same hold: the second finds it taken = 402 payment_declined (never a 500).
+  const taken = await trx
     .insertInto("trip_card_holds")
     .values({ payment_intent_id: prepared.intentId, trip_id: trip.trip_id, change_id: changeId, amount_minor: prepared.amountMinor, hold_expires_at: prepared.holdEnd, status: "held", created_at: now })
-    .execute();
+    .onConflict((oc) => oc.column("payment_intent_id").doNothing())
+    .returning("payment_intent_id")
+    .executeTakeFirst();
+  if (!taken) throw declined();
   return prepared.intentId;
 }
 

@@ -85,7 +85,8 @@ export function cardFake() {
     },
     async cancel(id) { calls.push({ op: "cancel", id }); const h = holds.find((x) => x.id === id); if (h) h.status = "canceled"; },
     async retrieveIntent(id) { const h = holds.find((x) => x.id === id); if (!h) throw new Error("no such intent"); return { ...h }; },
-    async openHolds() { return holds.filter((h) => h.status === "requires_capture").map((h) => ({ ...h })); },
+    // Like the server's openHolds: held AND waiting for the rider's bank check (Fable 3b: an unfinished check is an orphan too).
+    async openHolds() { return holds.filter((h) => h.status === "requires_capture" || h.status === "requires_action").map((h) => ({ ...h })); },
     async createAccount(i) { calls.push({ op: "account", ...i }); return { id: `acct_${i.driverId}` }; },
     async accountLink(i) { calls.push({ op: "link", ...i }); return { url: "https://connect.stripe.test/setup/x", expiresAt: new Date("2026-12-14T12:05:00Z") }; },
     async account() {

@@ -208,6 +208,14 @@ export async function cancelOrphanHolds(ex: Executor, now: Date): Promise<number
       : await ex.selectFrom("trip_card_holds").select("trip_id").where("payment_intent_id", "=", h.id).executeTakeFirst();
     if (trip) continue;
     await cancelLogged(card, h.id);
+    // Fable 3b (c): the outbox row of that hold (left pending while the rider's bank check was open) is closed too.
+    const op = h.metadata["op"];
+    await ex
+      .updateTable("card_ops")
+      .set({ status: "declined", result: JSON.stringify({ orphanCancelled: h.id }), done_at: now })
+      .where("status", "=", "pending")
+      .where((eb) => (op ? eb.or([eb("stripe_id", "=", h.id), eb("op_key", "=", op)]) : eb("stripe_id", "=", h.id)))
+      .execute();
     cancelled++;
   }
   return cancelled;
@@ -461,8 +469,12 @@ export const RENEW_TRIES = 3;
 export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now: Date): Promise<boolean> {
   if (!trip.payment_method_id || !trip.hold_expires_at) return false;
   const customerId = await customerOf(db, card, trip.rider_id, now);
-  const refused = (await db.selectFrom("card_ops").select("op_key").where("ref_id", "=", trip.trip_id).where("kind", "=", "hold").where("status", "=", "declined").where("op_key", "like", `ride_hold:${trip.trip_id}:${trip.hold_expires_at.getTime()}%`).execute()).length;
+  const refusedOps = await renewalRefusals(db, trip.trip_id, trip.hold_expires_at);
+  const refused = refusedOps.length;
   if (refused >= RENEW_TRIES) return false;
+  // Fable 3b (a): the bank wants the rider (authentication_required): no blind retries; the rider confirms in the app
+  // (PATCH the same card, switchMethod.ts), and the alert was raised at that refusal.
+  if (refusedOps.some((o) => (o.result as { declineCode?: string } | null)?.declineCode === "authentication_required")) return false;
   const key = `ride_hold:${trip.trip_id}:${trip.hold_expires_at.getTime()}${refused > 0 ? `:${refused}` : ""}`;
   const answer = (i: CardIntent | StoredIntentLike & { captureBefore?: Date }): OpAnswer => ({ id: i.id, ok: i.status === "requires_capture", result: { status: i.status, captureBefore: i.captureBefore?.toISOString() ?? null } });
   const op = await stripeOnce(
@@ -489,9 +501,10 @@ export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now
     // Fable final review (SHOULD): a refused renewal is tried again (a new key per try, RENEW_TRIES at most), spaced by
     // the job's back-off (the throw below); after the last try an alert, and the end charges off-session as before.
     if (op.status === "declined") {
-      if (op.result["declineCode"] === "authentication_required") await askRiderToConfirm(db, trip, now);
-      const tries = (await db.selectFrom("card_ops").select("op_key").where("ref_id", "=", trip.trip_id).where("kind", "=", "hold").where("status", "=", "declined").where("op_key", "like", `ride_hold:${trip.trip_id}:${trip.hold_expires_at.getTime()}%`).execute()).length;
-      if (tries < RENEW_TRIES) throw new Error(`hold renewal refused (try ${tries} of ${RENEW_TRIES}); tried again later`);
+      const tries = (await renewalRefusals(db, trip.trip_id, trip.hold_expires_at)).length;
+      const waitForRider = op.result["declineCode"] === "authentication_required";
+      if (waitForRider) await askRiderToConfirm(db, trip, now);
+      if (tries < RENEW_TRIES && !waitForRider) throw new Error(`hold renewal refused (try ${tries} of ${RENEW_TRIES}); tried again later`);
       await alertOnce(db, `renewal_refused:${trip.trip_id}:${trip.hold_expires_at.getTime()}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: "A card hold could not be renewed", detail: `${trip.trip_id}: refused ${tries} times` }, now);
     }
     return false;
@@ -510,6 +523,11 @@ export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now
   return taken;
 }
 
+/** The refused renewals of the hold that ends at `holdEnd` (their stored answer names the decline code). */
+export async function renewalRefusals(ex: Executor, tripId: string, holdEnd: Date): Promise<Array<{ op_key: string; result: unknown }>> {
+  return ex.selectFrom("card_ops").select(["op_key", "result"]).where("ref_id", "=", tripId).where("kind", "=", "hold").where("status", "=", "declined").where("op_key", "like", `ride_hold:${tripId}:${holdEnd.getTime()}%`).execute();
+}
+
 /**
  * Fable security H3 (contract.json#cardPayments.renewalConfirm): the bank wants the rider to confirm the renewed hold
  * (off-session, authentication_required): one push + bell notice per trip, in her language, opening the trip.
@@ -519,7 +537,7 @@ async function askRiderToConfirm(db: Db, trip: HeldTrip, now: Date): Promise<voi
   if (sent) return;
   const texts = (contract as unknown as { cardPayments: { renewalConfirm: { title: Record<Lang, string>; body: Record<Lang, string> } } }).cardPayments.renewalConfirm;
   const lang = await noticeLanguage(db, { actor: "rider", id: trip.rider_id }, trip.zone_id);
-  await notify(db, { audience: "rider", subjectId: trip.rider_id, kind: "card_confirm_needed", title: texts.title[lang], body: texts.body[lang], deepLink: `movera://trips/${trip.trip_id}`, tripId: trip.trip_id, data: { tripId: trip.trip_id } }, now);
+  await notify(db, { audience: "rider", subjectId: trip.rider_id, kind: "card_confirm_needed", title: texts.title[lang], body: texts.body[lang], deepLink: `movera-rider://trips/${trip.trip_id}`, tripId: trip.trip_id, data: { tripId: trip.trip_id } }, now);
 }
 
 const HELD_COLUMNS = ["trip_id", "rider_id", "zone_id", "status", "currency", "fare_minor", "wallet_applied_minor", "payment_status", "payment_method_id", "ended_at", "payment_intent_id", "hold_amount_minor", "hold_expires_at", "refunded_minor"] as const;
