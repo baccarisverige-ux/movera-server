@@ -273,3 +273,42 @@ describe("Fable 3b small notes", () => {
     expect((await db().selectFrom("card_ops").select("status").where("op_key", "=", key).executeTakeFirstOrThrow()).status).toBe("declined");
   });
 });
+
+describe("Fable 3b should-fix: a declined re-confirm or switch can be tried again with the same card", () => {
+  it("re-confirm declined, then the same card again: a NEW Stripe key (try number), and it holds", async () => {
+    const tripId = await cardTrip();
+    const ends = new Date(sim.clock.now.getTime() + 3_600_000);
+    await db().updateTable("trips").set({ hold_expires_at: ends }).where("trip_id", "=", tripId).execute();
+    fake.reset();
+    fake.state.declineHold = true;
+    fake.state.holdDeclineCode = "authentication_required";
+    await cardSweep(db(), sim.clock.now);
+    fake.reset();
+    const row = await tripRow(tripId);
+    const send = async () => rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: (await rider.get(`/trips/${tripId}`)).body["version"], paymentMethod: "card", paymentMethodId: row.payment_method_id });
+    fake.state.declineHold = true;
+    const refused = await send();
+    expect([refused.status, refused.body["reason"]]).toEqual([402, "payment_declined"]);
+    fake.state.declineHold = false;
+    const ok = await send();
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    const keys = fake.ops("hold").map((c) => c["idempotencyKey"]);
+    expect(keys).toEqual([`ride_reconfirm:${tripId}:${ends.getTime()}`, `ride_reconfirm:${tripId}:${ends.getTime()}:1`]);
+  });
+  it("switch declined, then the same new card again: a new key, and it switches", async () => {
+    const tripId = await cardTrip();
+    fake.reset();
+    const v = (await rider.get(`/trips/${tripId}`)).body["version"];
+    const body = { expectedVersion: v, paymentMethod: "google_pay", paymentMethodId: `pm_gp_retry_${tripId}` };
+    fake.state.declineHold = true;
+    const refused = await rider.send("PATCH", `/trips/${tripId}`, body);
+    expect([refused.status, refused.body["reason"]]).toEqual([402, "payment_declined"]);
+    fake.state.declineHold = false;
+    const ok = await rider.send("PATCH", `/trips/${tripId}`, body);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    const keys = fake.ops("hold").map((c) => String(c["idempotencyKey"]));
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(`${keys[0]}:1`);
+    expect((await tripRow(tripId)).payment_method).toBe("google_pay");
+  });
+});

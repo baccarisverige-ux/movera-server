@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import type { Db, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { ApiError, badRequest } from "../http/errors.js";
@@ -59,8 +60,19 @@ export async function prepareSwitchHold(db: Db, riderId: string, tripId: string,
   if (sameMethod(trip, body) && !reconfirm) return null;
   await checkPaymentMethod(db, trip.zone_id, body.paymentMethod, supported);
   if (!reconfirm && trip.card_state === "held" && (await switchesOf(db, trip.trip_id)) >= MAX_SWITCHES) throw limitReached();
-  const key = reconfirm ? `ride_reconfirm:${trip.trip_id}:${trip.hold_expires_at!.getTime()}` : switchKey(trip, body);
-  return placeCardHold(db, { tripId: trip.trip_id, riderId, zoneId: trip.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: trip.currency, amountMinor: Number(trip.fare_minor ?? 0) - Number(trip.wallet_applied_minor ?? 0), idempotencyKey: key, bindToTrip: true }, now);
+  const base = reconfirm ? `ride_reconfirm:${trip.trip_id}:${trip.hold_expires_at!.getTime()}` : switchKey(trip, body);
+  // Fable 3b should-fix: Stripe keeps a decline on its key, so each declined try is noted and the next try of the same
+  // card uses a new key (<base>:<declined tries>), as the renewal does.
+  const tries = await db.selectFrom("card_ops").select("op_key").where("kind", "=", "switch_hold").where("ref_id", "=", trip.trip_id).where("status", "=", "declined").where((eb) => eb.or([eb("op_key", "=", base), eb(sql<string>`starts_with(op_key, ${`${base}:`})`, "=", sql<string>`true`)])).execute();
+  const key = tries.length > 0 ? `${base}:${tries.length}` : base;
+  try {
+    return await placeCardHold(db, { tripId: trip.trip_id, riderId, zoneId: trip.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: trip.currency, amountMinor: Number(trip.fare_minor ?? 0) - Number(trip.wallet_applied_minor ?? 0), idempotencyKey: key, bindToTrip: true }, now);
+  } catch (e) {
+    if (e instanceof ApiError && e.options.reason === "payment_declined" && !(body.paymentMethodId ?? "").startsWith("pi_")) {
+      await db.insertInto("card_ops").values({ op_key: key, kind: "switch_hold", ref_id: trip.trip_id, status: "declined", stripe_id: null, result: null, payload: null, created_at: now, done_at: now }).onConflict((oc) => oc.column("op_key").doNothing()).execute();
+    }
+    throw e;
+  }
 }
 
 /** Cancels a prepared switch hold when its transaction did not record it (never throws). */
