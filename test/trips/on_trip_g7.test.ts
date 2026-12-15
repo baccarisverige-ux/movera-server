@@ -816,7 +816,9 @@ describe("J6 round 3: a shorter route after the admin's change never shows a pay
     expect(preview.statusCode, preview.body).toBe(200);
     expect(preview.json().driverTotal).toEqual(SEK(0));
     const current = await view(tripId, driverA.headers);
-    const done = await step(tripId, "complete", current.version, { previewId: preview.json().previewId });
+    // On a cash trip the app sends the cash it showed with the preview (contract.json#completePreview.cashCollected;
+    // Fable re-review: a preview without it is 409 price_changed, never cash recorded that nobody sent).
+    const done = await step(tripId, "complete", current.version, { previewId: preview.json().previewId, cashCollected: preview.json().cashDue });
     expect(done.statusCode, done.body).toBe(200);
     expect(done.json().driverTotal).toEqual(preview.json().driverTotal);
   });
