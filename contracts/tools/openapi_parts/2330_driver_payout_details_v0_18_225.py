@@ -58,3 +58,10 @@ PATHS["/admin/drivers/{driverId}/payout-adjustments"]["post"]["description"] += 
 
 # Fable round 3 (2026-12-15): the amount shown as paid / to be paid (driver app and admin).
 S["PayoutBreakdown"]["description"] += " " + _DPD["shownAmount"]
+
+# Fable round 4 (2026-12-15): the part of a paid payout held out of its card transfer and sent later.
+S["PayoutBreakdown"]["properties"]["held"] = obj(OrderedDict([
+    ("amount", money("What is still held (state held) or what was sent later (state sent).")),
+    ("state", s(enum=["held", "sent"])),
+]), ["amount", "state"], _V225 + _DPD["held"], addl=False)
+S["PayoutBreakdown"]["description"] += " " + _DPD["shownAmountHeld"]

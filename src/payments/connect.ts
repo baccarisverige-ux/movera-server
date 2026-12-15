@@ -205,7 +205,8 @@ export async function transferDriver(db: Db, card: StripeCardApi, driverId: stri
       }
       await trx.updateTable("payouts").set({ status: "paid", paid_at: now, paid_by: "stripe_connect" }).where("payout_id", "=", plan.payoutId).execute();
       await freezePayoutSummary(trx, { payout_id: plan.payoutId, currency: plan.currency });
-      await payoutSentNotice(trx, { payout_id: plan.payoutId, driver_id: driverId, amount_minor: plan.amount, currency: plan.currency }, now);
+      const heldOut = plan.items.filter((i) => i.held).reduce((sum, i) => sum + i.amountMinor, 0);
+      await payoutSentNotice(trx, { payout_id: plan.payoutId, driver_id: driverId, amount_minor: plan.amount, currency: plan.currency, held_minor: heldOut }, now);
       return true;
     });
     if (recorded) sent++;

@@ -56412,7 +56412,9 @@ components:
         part held out of the card transfer, negative), only amounts in the payout''s currency. This is what the transfer sends
         (debt: ''the transfer is Payout.amount - fromLastWeek - held shares''). It replaces Payout.amount in driverPayoutDetails.apps.driver
         and Payout.summary.driverGets in priceDisplay.payoutSummary for those places (those texts are kept, Rule 21); a payout
-        with no breakdown (an older server) keeps them. Payout.amount itself is unchanged.'
+        with no breakdown (an older server) keeps them. Payout.amount itself is unchanged. Fable round 4 (2026-12-15): shownAmount
+        also takes off breakdown.held.amount while breakdown.held.state is held, so ''Paid X'' is what reached the driver''s
+        bank; once the held part is sent (state sent) it is not taken off.'
       required:
       - rides
       - tips
@@ -56449,6 +56451,28 @@ components:
           allOf:
           - $ref: '#/components/schemas/Money'
           description: Payout.summary.moveraGets of the same viewer.
+        held:
+          type: object
+          description: 'v0.18.225 (contract.json#driverPayoutDetails): Fable round 4 (2026-12-15): breakdown.held { amount,
+            state } (absent when nothing was held) = the part of this payout''s card transfer that was held out (cardPayments.settledFunds
+            / disputeHold: an open dispute, or ride money not yet settled) and is sent in a later transfer. state held: some
+            of it is still held; amount = what is still held (less what a lost dispute kept, which is the ''_held'' adjustment).
+            state sent: all of it went out later; amount = what was sent later. The apps show it as a line: held = ''Held,
+            sent later: {amount}'', sent = ''Sent later: {amount}''.'
+          required:
+          - amount
+          - state
+          properties:
+            amount:
+              allOf:
+              - $ref: '#/components/schemas/Money'
+              description: What is still held (state held) or what was sent later (state sent).
+            state:
+              type: string
+              enum:
+              - held
+              - sent
+          additionalProperties: false
       additionalProperties: false
     PayoutAdjustment:
       type: object

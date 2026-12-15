@@ -13827,6 +13827,14 @@
           "fr": "{amount} vous a été versé.",
           "en": "{amount} has been paid out to you."
         }
+      },
+      "textsHeld": {
+        "note": "Fable round 4 (2026-12-15): a card payout (Stripe transfer) with a part held out (driverPayoutDetails.held) uses this body; {amount} = what the transfer sent, {held} = the part held and sent later; data then also has held (Money). The title is texts.title.",
+        "body": {
+          "sv": "{amount} har betalats ut till dig. {held} hålls kvar och skickas senare.",
+          "fr": "{amount} vous a été versé. {held} est retenu et sera versé plus tard.",
+          "en": "{amount} has been paid out to you. {held} is held and sent later."
+        }
       }
     },
     "clientHeader": {
@@ -15315,6 +15323,8 @@
       "server": "migration payout_adjustments + card_dispute_adjustments.entry_id / held_payout_id (additive, after 0173 and the card migrations); src/admin/payoutDetails.ts.",
       "rider": "not affected."
     },
-    "shownAmount": "Fable round 3 (2026-12-15): what the driver is shown as paid / to be paid for a payout (driver app: Wallet week card 'Utbetalas / Utbetalt' and the week detail total; admin: the driver page's Payout column and Payments › Payouts 'Driver gets' when the payout has a breakdown) = Payout.amount + breakdown.debt.amount when breakdown.debt.state is fromLastWeek (negative) + the sum of adjustments[].amount whose adjustmentId ends with '_held' (the lost-dispute part held out of the card transfer, negative), only amounts in the payout's currency. This is what the transfer sends (debt: 'the transfer is Payout.amount - fromLastWeek - held shares'). It replaces Payout.amount in driverPayoutDetails.apps.driver and Payout.summary.driverGets in priceDisplay.payoutSummary for those places (those texts are kept, Rule 21); a payout with no breakdown (an older server) keeps them. Payout.amount itself is unchanged."
+    "shownAmount": "Fable round 3 (2026-12-15): what the driver is shown as paid / to be paid for a payout (driver app: Wallet week card 'Utbetalas / Utbetalt' and the week detail total; admin: the driver page's Payout column and Payments › Payouts 'Driver gets' when the payout has a breakdown) = Payout.amount + breakdown.debt.amount when breakdown.debt.state is fromLastWeek (negative) + the sum of adjustments[].amount whose adjustmentId ends with '_held' (the lost-dispute part held out of the card transfer, negative), only amounts in the payout's currency. This is what the transfer sends (debt: 'the transfer is Payout.amount - fromLastWeek - held shares'). It replaces Payout.amount in driverPayoutDetails.apps.driver and Payout.summary.driverGets in priceDisplay.payoutSummary for those places (those texts are kept, Rule 21); a payout with no breakdown (an older server) keeps them. Payout.amount itself is unchanged.",
+    "held": "Fable round 4 (2026-12-15): breakdown.held { amount, state } (absent when nothing was held) = the part of this payout's card transfer that was held out (cardPayments.settledFunds / disputeHold: an open dispute, or ride money not yet settled) and is sent in a later transfer. state held: some of it is still held; amount = what is still held (less what a lost dispute kept, which is the '_held' adjustment). state sent: all of it went out later; amount = what was sent later. The apps show it as a line: held = 'Held, sent later: {amount}', sent = 'Sent later: {amount}'.",
+    "shownAmountHeld": "Fable round 4 (2026-12-15): shownAmount also takes off breakdown.held.amount while breakdown.held.state is held, so 'Paid X' is what reached the driver's bank; once the held part is sent (state sent) it is not taken off."
   }
 }

@@ -616,21 +616,25 @@ export async function approvePayoutRun(trx: Trx, who: Principal, body: { country
 }
 
 type Lang = "sv" | "fr" | "en";
-const PAYOUT_SENT = (contract as unknown as { driverNoticeGroups: { payoutSent: { kind: string; deepLink: string; texts: { title: Record<Lang, string>; body: Record<Lang, string> } } } }).driverNoticeGroups.payoutSent;
+const PAYOUT_SENT = (contract as unknown as { driverNoticeGroups: { payoutSent: { kind: string; deepLink: string; texts: { title: Record<Lang, string>; body: Record<Lang, string> }; textsHeld: { body: Record<Lang, string> } } } }).driverNoticeGroups.payoutSent;
 
 /** v0.18.202 step 4c: one payout_sent notice for a payout to the driver (never one of 0 or less: he owes Movera). */
-export async function payoutSentNotice(trx: Trx, row: { payout_id: string; driver_id: string; amount_minor: number | string; currency: string }, now: Date): Promise<void> {
+export async function payoutSentNotice(trx: Trx, row: { payout_id: string; driver_id: string; amount_minor: number | string; currency: string; held_minor?: number }, now: Date): Promise<void> {
   const amount = { amountMinor: Number(row.amount_minor), currency: row.currency };
-  if (!(amount.amountMinor > 0)) return;
+  // Fable round 4 (driverNoticeGroups.payoutSent.textsHeld): a card transfer with a part held out names that part, so
+  // the notice says what reached the bank and what comes later (the same as the payout's breakdown.held).
+  const held = row.held_minor && row.held_minor > 0 ? { amountMinor: row.held_minor, currency: row.currency } : null;
+  if (!(amount.amountMinor > 0) && !held) return;
   const driver = await trx.selectFrom("drivers").select("language").where("driver_id", "=", row.driver_id).executeTakeFirst();
   if (!driver) return;
   const lang: Lang = ownLanguage(driver.language) ?? pickNoticeLanguage(null, await personCountry(trx, "driver", row.driver_id));
   const shown = moneyShown(amount);
-  const body = Object.fromEntries(Object.entries(PAYOUT_SENT.texts.body).map(([l, b]) => [l, b.replace("{amount}", shown)])) as Record<Lang, string>;
+  const bodies = held ? PAYOUT_SENT.textsHeld.body : PAYOUT_SENT.texts.body;
+  const body = Object.fromEntries(Object.entries(bodies).map(([l, b]) => [l, b.replace("{amount}", shown).replace("{held}", held ? moneyShown(held) : "")])) as Record<Lang, string>;
   await notify(trx, {
     audience: "driver", subjectId: row.driver_id, kind: PAYOUT_SENT.kind, title: PAYOUT_SENT.texts.title[lang], body: body[lang],
     deepLink: PAYOUT_SENT.deepLink.replace("{payoutId}", row.payout_id),
-    data: { payoutId: row.payout_id, amount, texts: { title: PAYOUT_SENT.texts.title, body } },
+    data: { payoutId: row.payout_id, amount, ...(held ? { held } : {}), texts: { title: PAYOUT_SENT.texts.title, body } },
   }, now);
 }
 

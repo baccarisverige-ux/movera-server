@@ -30,7 +30,8 @@ export type AdjustmentType = "dispute" | "bonus" | "correction";
 export const ADJUSTMENT_TYPES: readonly AdjustmentType[] = ["dispute", "bonus", "correction"];
 export type PayoutAdjustmentView = { adjustmentId: string; type: AdjustmentType; label: string; tripId?: string; tripDate?: string; amount: Money; createdAt: string; payoutId?: string | null };
 export type PayoutDebtView = { amount: Money; state: "settled" | "carried" | "fromLastWeek" };
-export type PayoutBreakdownView = { rides: Money; tips: Money; ridesAndTips: Money; other?: Money; cashReceived: Money; debt?: PayoutDebtView; moveraGets: Money };
+export type PayoutHeldView = { amount: Money; state: "held" | "sent" };
+export type PayoutBreakdownView = { rides: Money; tips: Money; ridesAndTips: Money; other?: Money; cashReceived: Money; debt?: PayoutDebtView; held?: PayoutHeldView; moveraGets: Money };
 export type PayoutDetails = { breakdown: PayoutBreakdownView; adjustments: PayoutAdjustmentView[] };
 
 /** The payout row fields the details need (admin/payouts.ts PayoutRow). */
@@ -149,6 +150,30 @@ async function debtsOf(ex: Executor, rows: readonly PayoutDetailsRow[], linked: 
 }
 
 /**
+ * Fable round 4 (contract driverPayoutDetails.held): the part of a payout's card transfer held out (an open dispute,
+ * money not yet settled: card_transfer_items held) and sent in a later transfer. While some of it is still held: state
+ * held, amount = what is still held (less what a lost dispute kept). Once all of it is released: state sent, amount =
+ * what was sent later. Absent when nothing was held (or all of it was kept by lost disputes).
+ */
+async function heldOf(ex: Executor, ids: readonly string[]): Promise<Map<string, PayoutHeldView>> {
+  const out = new Map<string, PayoutHeldView>();
+  const rows = await ex.selectFrom("card_transfer_items").select(["payout_id", "currency", "amount_minor", "forfeited_minor", "outcome"]).where("payout_id", "in", ids).where("held", "=", true).execute();
+  const by = new Map<string, { currency: string; open: number; sent: number }>();
+  for (const r of rows) {
+    const b = by.get(r.payout_id) ?? { currency: r.currency, open: 0, sent: 0 };
+    const rest = Number(r.amount_minor) - Number(r.forfeited_minor);
+    if (r.outcome === null) b.open += rest;
+    else if (r.outcome === "released") b.sent += rest;
+    by.set(r.payout_id, b);
+  }
+  for (const [id, b] of by) {
+    if (b.open > 0) out.set(id, { amount: { amountMinor: b.open, currency: b.currency }, state: "held" });
+    else if (b.sent > 0) out.set(id, { amount: { amountMinor: b.sent, currency: b.currency }, state: "sent" });
+  }
+  return out;
+}
+
+/**
  * What the card transfer of an unpaid payout will net now (connect.ts claimTransfer: older open payouts below 0, only
  * for a driver with an active payout account and a payout not yet transferred). 0 otherwise.
  */
@@ -191,6 +216,7 @@ export async function payoutDetails(ex: Executor, rows: readonly PayoutDetailsRo
   // J8b: "Driver paid Movera" money linked to a payout after it was made = its paid_to_movera entries less its own line.
   const linked = new Map(rows.map((r) => [r.payout_id, sums.get(r.payout_id)!.paidToMovera - lineOf(r.lines, "paid_to_movera")]));
   const debts = await debtsOf(ex, rows, linked);
+  const helds = await heldOf(ex, ids);
   for (const r of rows) {
     const s = sums.get(r.payout_id)!;
     const money = (amountMinor: number) => ({ amountMinor, currency: r.currency });
@@ -204,6 +230,7 @@ export async function payoutDetails(ex: Executor, rows: readonly PayoutDetailsRo
         ...(list.length ? { other: money(list.reduce((sum, i) => sum + i.amount.amountMinor, 0)) } : {}),
         cashReceived: money(s.cash),
         ...(debt ? { debt } : {}),
+        ...(helds.get(r.payout_id) ? { held: helds.get(r.payout_id)! } : {}),
         moveraGets: moveraGets(r.payout_id) ?? money(0),
       },
       adjustments: list.map((i) => ({ adjustmentId: i.adjustmentId, type: i.type, label: i.label, ...(i.tripId ? { tripId: i.tripId } : {}), ...(i.tripDate ? { tripDate: i.tripDate } : {}), amount: i.amount, createdAt: i.createdAt, ...(viewer === "admin" ? { payoutId: i.payoutId } : {}) })),

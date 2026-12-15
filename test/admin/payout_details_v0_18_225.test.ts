@@ -329,3 +329,23 @@ describe("breakdown.debt: carried, fromLastWeek, settled", () => {
     expect(item.paidAt).toBe(clock.now.toISOString());
   });
 });
+
+describe("Fable round 4: breakdown.held (held out of the card transfer, sent later) and the payout_sent notice", () => {
+  it("held while part of the paid payout is held; sent once it is released; the notice names the held part", async () => {
+    const d = (await database.db.transaction().execute((trx) => seedDriver(trx, { phone: TEST_PHONES[0]!, firstName: "Held", make: "Volvo", model: "V60", year: 2021, color: "Black", plate: "PDT011", categoryIds: ["economy"], zoneIds: ["Z001"] }, clock.now))).driverId;
+    await database.db.updateTable("drivers").set({ country: "SE" }).where("driver_id", "=", d).execute();
+    const tripId = await insertTrip(database.db, riderId, { status: "completed", driverId: d });
+    await entry(d, "trip", 50000, new Date("2026-11-04T10:00:00Z"), { tripId });
+    const p = await pay(d, WEEK1);
+    await database.db.updateTable("payouts").set({ status: "paid", paid_at: clock.now }).where("payout_id", "=", p.payout_id).execute();
+    await database.db.insertInto("card_transfer_items").values({ payout_id: p.payout_id, trip_id: tripId, driver_id: d, currency: "SEK", amount_minor: 30000, held: true, hold_reason: "unsettled", created_at: clock.now }).execute();
+    expect((await adminItem(d, p.payout_id)).breakdown["held"]).toEqual({ amount: sek(30000), state: "held" });
+    await database.db.updateTable("card_transfer_items").set({ outcome: "released", released_at: clock.now }).where("payout_id", "=", p.payout_id).execute();
+    expect((await adminItem(d, p.payout_id)).breakdown["held"]).toEqual({ amount: sek(30000), state: "sent" });
+    const { payoutSentNotice } = await import("../../src/admin/payouts.js");
+    await database.db.transaction().execute((trx) => payoutSentNotice(trx, { payout_id: p.payout_id, driver_id: d, amount_minor: 20000, currency: "SEK", held_minor: 30000 }, clock.now));
+    const n = await database.db.selectFrom("notifications").selectAll().where("subject_id", "=", d).where("kind", "=", "payout_sent").executeTakeFirstOrThrow();
+    expect(n.body).toMatch(/200,00 kr.*300,00 kr/);
+    expect((n.data as { held?: unknown }).held).toEqual(sek(30000));
+  });
+});
