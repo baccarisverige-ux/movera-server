@@ -8,6 +8,7 @@ import { contentRoutes } from "./content/routes.js";
 import { legalRoutes } from "./legal/routes.js";
 import { zoneRoutes } from "./zones/routes.js";
 import { airportQueueRoutes } from "./airportQueue/routes.js";
+import { airportRoutes } from "./airports/routes.js";
 import { blockedPairRoutes } from "./blockedPairs/routes.js";
 import { bonusRoutes } from "./bonuses/routes.js";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -374,6 +375,8 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     await zoneRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     // v0.18.36 §60 (fix job 9): the airport queue.
     await airportQueueRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
+    // v0.18.224 (contract.json#airportPickup): airports with terminal pickup points and airlines.
+    await airportRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     // v0.18.43 §64 fix job 10: blocked pairs (Admin › Trips › Block this pair, Support undo).
     await blockedPairRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     // v0.18.110 BQ-V44 (contract.json#bonusCampaigns): Admin › Drivers › Bonuses and the driver's Campaigns.

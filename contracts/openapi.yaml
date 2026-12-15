@@ -707,7 +707,10 @@ paths:
         that is unknown, of another rider, used or expired: the quote is priced exactly as today with no priceLock. The lock
         is never a refusal and never an error. Every check on the new pickup that a fresh quote makes (zone open, minimum
         trip, maximum stops, the booking window) answers with its own reason as today. A quote is valid for 300 seconds from
-        the server time it was made (Quote.expiresAt) and books at most one trip (single use).'
+        the server time it was made (Quote.expiresAt) and books at most one trip (single use). v0.18.224 (contract.json#airportPickup):
+        POST /quotes and POST /trips: a pickup or drop-off with airportPointId must name a point of an enabled airport and
+        lie within 30 m (haversine) of it, else 400 invalid_request reason airport_point_invalid. A place without airportPointId
+        is unchanged (today exactly).'
       tags:
       - Rider · Booking
       x-actor:
@@ -923,7 +926,10 @@ paths:
         pay in car (cash) and never the wallet. POST /trips takes an optional rideProfile personal | business (default personal);
         a business booking with paymentMethod cash or wallet is 400 invalid_request reason business_profile_card_only, and
         a business ride can never switch to cash (payment_method_locked). The rider app sends rideProfile business while the
-        Business switch is on and shows only card / Apple Pay / Google Pay there.'
+        Business switch is on and shows only card / Apple Pay / Google Pay there. v0.18.224 (contract.json#airportPickup):
+        POST /quotes and POST /trips: a pickup or drop-off with airportPointId must name a point of an enabled airport and
+        lie within 30 m (haversine) of it, else 400 invalid_request reason airport_point_invalid. A place without airportPointId
+        is unchanged (today exactly).'
   /trips/{tripId}:
     get:
       operationId: getTrip
@@ -27008,6 +27014,228 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /rider/airports:
+    get:
+      operationId: listRiderAirports
+      summary: Enabled airports (for the search airport tag)
+      description: 'v0.18.224 (contract.json#airportPickup): GET /rider/airports -> AirportList { items [AirportSummary {
+        airportId, code, name, city, center, radiusMeters }] }: enabled airports only. GET /rider/airports/{airportId} ->
+        AirportPickup (enabled only; a disabled or unknown airport is 404 not_found). Read-only, cacheable 300 s.'
+      tags:
+      - Rider · Booking
+      x-actor:
+      - rider
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AirportList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /rider/airports/{airportId}:
+    get:
+      operationId: getRiderAirport
+      summary: An airport's pickup points and airlines
+      description: 'v0.18.224 (contract.json#airportPickup): GET /rider/airports -> AirportList { items [AirportSummary {
+        airportId, code, name, city, center, radiusMeters }] }: enabled airports only. GET /rider/airports/{airportId} ->
+        AirportPickup (enabled only; a disabled or unknown airport is 404 not_found). Read-only, cacheable 300 s. Search:
+        a result inside an enabled airport (or of type airport) shows a plane icon and an ''Airport'' tag; tapping it as pickup
+        or destination (and Set pickup / Set location with the pin at an airport) opens the airport screen: map + draggable
+        sheet (keeps the top 15% map), title ''<name> (<code>)'', Terminal | Airline switch (Terminal default, selected #3D72EE
+        white text), a 3D wheel with a tick sound and a light haptic per row, an airline A-Z list with Popular and initials
+        circles, a pop-up for airlines with several terminals; the Set location pin (black) snaps only to the points.'
+      tags:
+      - Rider · Booking
+      x-actor:
+      - rider
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/AirportId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AirportPickup'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/airports:
+    get:
+      operationId: adminListAirports
+      summary: Every airport with its enabled switch
+      description: 'v0.18.224 (contract.json#airportPickup): GET /admin/airports (zones.read) -> AirportList of every airport
+        with enabled; GET /admin/airports/{airportId} (zones.read) -> AirportPickup; PUT /admin/airports/{airportId} (zones.edit,
+        audited) AirportPickupUpdate { expectedVersion, name, city, center, radiusMeters, enabled, points, airlines } saves
+        the whole document (409 version_mismatch otherwise; 400 invalid_request with reason airport_document_invalid for a
+        broken shape, a duplicate id or an airline pointing at a missing point). Admin page Airports: map of points, terminals,
+        airlines, enable switch.'
+      tags:
+      - Admin · Zones
+      x-actor:
+      - admin
+      x-permission: zones.read
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AirportList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/airports/{airportId}:
+    get:
+      operationId: adminGetAirport
+      summary: An airport's points and airlines
+      description: 'v0.18.224 (contract.json#airportPickup): GET /admin/airports (zones.read) -> AirportList of every airport
+        with enabled; GET /admin/airports/{airportId} (zones.read) -> AirportPickup; PUT /admin/airports/{airportId} (zones.edit,
+        audited) AirportPickupUpdate { expectedVersion, name, city, center, radiusMeters, enabled, points, airlines } saves
+        the whole document (409 version_mismatch otherwise; 400 invalid_request with reason airport_document_invalid for a
+        broken shape, a duplicate id or an airline pointing at a missing point). Admin page Airports: map of points, terminals,
+        airlines, enable switch.'
+      tags:
+      - Admin · Zones
+      x-actor:
+      - admin
+      x-permission: zones.read
+      parameters:
+      - $ref: '#/components/parameters/AirportId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AirportPickup'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: adminPutAirport
+      summary: Save an airport's points, airlines and enabled switch
+      description: 'v0.18.224 (contract.json#airportPickup): GET /admin/airports (zones.read) -> AirportList of every airport
+        with enabled; GET /admin/airports/{airportId} (zones.read) -> AirportPickup; PUT /admin/airports/{airportId} (zones.edit,
+        audited) AirportPickupUpdate { expectedVersion, name, city, center, radiusMeters, enabled, points, airlines } saves
+        the whole document (409 version_mismatch otherwise; 400 invalid_request with reason airport_document_invalid for a
+        broken shape, a duplicate id or an airline pointing at a missing point). Admin page Airports: map of points, terminals,
+        airlines, enable switch. Additive: one new table airport_pickups (one row per airport, the document as JSON, version,
+        enabled). A never-saved airport reads as the seed (version 0, disabled) on the admin side; PUT with expectedVersion
+        0 creates it. The trip keeps airportPointId / airportLabel inside its pickup / drop-off place (no new trip column).'
+      tags:
+      - Admin · Zones
+      x-actor:
+      - admin
+      x-permission: zones.edit
+      parameters:
+      - $ref: '#/components/parameters/AirportId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AirportPickupUpdate'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AirportPickup'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /driver/payouts/week:
     get:
       operationId: getDriverPayoutWeek
@@ -27570,6 +27798,12 @@ components:
         type: string
         maxLength: 120
         pattern: ^Movera(Rider|Driver)/(\d+\.\d+\.\d+|dev) \((iOS|Android)( \d+(\.\d+){0,2})?\)$
+    AirportId:
+      name: airportId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
   responses:
     BadRequest:
       description: 'invalid_request: malformed body, unknown enum, wrong reasonCode group, bad PIN.'
@@ -27831,6 +28065,19 @@ components:
           type: number
           minimum: -180
           maximum: 180
+        airportPointId:
+          type: string
+          pattern: ^[a-z0-9_]{1,40}$
+          description: 'v0.18.224 (contract.json#airportPickup): Place gains optional airportPointId and airportLabel (pickup,
+            drop-off). The app sends airportPointId with the point''s exact lat/lng; the server writes airportLabel = ''<code>
+            · <point label>'' (a sent label is replaced) and keeps both on the trip. POST /quotes and POST /trips: a pickup
+            or drop-off with airportPointId must name a point of an enabled airport and lie within 30 m (haversine) of it,
+            else 400 invalid_request reason airport_point_invalid. A place without airportPointId is unchanged (today exactly).'
+        airportLabel:
+          type: string
+          maxLength: 60
+          description: 'v0.18.224 (contract.json#airportPickup): server-written ''<code> · <point label>''. Driver app: the
+            trip / offer / pickup card shows pickup.airportLabel (e.g. ''CDG · Terminal 2F'') under the address when present.'
     GeoFix:
       type: object
       description: Device GPS fix (driver location only).
@@ -29526,14 +29773,16 @@ components:
             of THIS quote''s circle = radius.rule resolved for the pricing document that priced it, at its time (own, else
             country standard, else 300). 0 = off. Absent (an older server) = off: the app then re-prices every move as before.
             The server stores it with the quote (quotes.pickup_lock_meters) and uses that stored value at booking. Rider app,
-            Set pickup: centre = the pickup point of the quote whose price is shown (first the point Set pickup opened with);
-            radius = that quote''s pickupLockMeters. A visible circle of that radius is drawn on the map (only when the radius
-            > 0). When the pin rests at a straight-line (haversine) distance <= radius from the centre: no POST /quotes, no
-            reverse geocode, the address text and the price stay; Confirm books the SAME quote with the pin''s exact position
-            (CreateTripRequest.pickup = the pin, its address = the address text shown). When the pin rests outside: reverse
-            geocode + POST /quotes as before; once the new price is shown, its point is the new centre and its pickupLockMeters
-            the new radius. My location / a pickup spot / an address search that lands inside the circle is treated the same
-            (no quote; a search the rider typed is the rider''s own lookup and stays).'
+            Set pickup: centre = the point Set pickup opened with (the pickup of the first quote shown); radius = that quote''s
+            pickupLockMeters; the circle stays around the first pickup point. A visible circle of that radius is drawn on
+            the map (only when the radius > 0). When the pin rests at a straight-line (haversine) distance <= radius from
+            the centre: no POST /quotes, no reverse geocode, the address text stays; Confirm books the first quote with the
+            pin''s exact position (CreateTripRequest.pickup = the pin, its address = the address text shown). When the pin
+            rests outside: reverse geocode + POST /quotes as before; the new price is shown but the centre does not move.
+            When the pin rests back inside the first circle: no call, the first quote''s price shows and Confirm books the
+            first quote (if it has expired, the pin is priced again). My location / a pickup spot / an address search that
+            lands inside the circle is treated the same (no quote; a search the rider typed is the rider''s own lookup and
+            stays). At an enabled airport there is no circle: the terminal is chosen (contract.json#airportPickup).'
     RouteQuote:
       type: object
       description: 'Price for a route change after request; apply with PATCH /trips/{tripId}. Priced from the booking (owner
@@ -39096,10 +39345,13 @@ components:
             quote_not_found (404 not_found), quote_used (409 conflict), quote_expired (409 conflict), quote_mismatch (400
             invalid_request). v0.18.222 (2026-12-14, contract.json#pickupLock.circle.booking): quote_mismatch may carry details
             pickupLock:distance | pickupLock:zone | pickupLock:airport | pickupLock:off when only the pickup differed; no
-            new reason. v0.18.109 reason: fleet_other_country (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
-            v0.18.174 (contract.json#priceChangeAsk): price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule
-            with agreedQuoteId): 409 conflict: the fresh price is higher than the agreed one and the rider has not accepted
-            it; ask with the fresh quote''s price, then send again with priceAccepted true.'
+            new reason. v0.18.224 (contract.json#airportPickup.validation): airport_point_invalid (400 invalid_request) when
+            a pickup or drop-off names an airportPointId that is not a point of an enabled airport or the place is more than
+            30 m from that point. v0.18.109 reason: fleet_other_country (409 conflict, the driver''s country is not the fleet''s;
+            contract.json#driverOnboarding.fleetInvitations.oneCountry). v0.18.174 (contract.json#priceChangeAsk): price_changed_ask
+            (409 conflict, POST /trips and POST /trips/{tripId}/reschedule with agreedQuoteId): 409 conflict: the fresh price
+            is higher than the agreed one and the rider has not accepted it; ask with the fresh quote''s price, then send
+            again with priceAccepted true.'
         details:
           type: array
           items:
@@ -56361,6 +56613,283 @@ components:
           type: string
           maxLength: 1000
           description: Why it is closed.
+      additionalProperties: false
+    AirportPoint:
+      type: object
+      description: 'v0.18.224 (contract.json#airportPickup): AirportPoint { pointId (^[a-z0-9_]{1,40}$, unique in the airport),
+        label (1-40 chars, e.g. ''Terminal 2F'', ''Terminals 2 & 3''), lat, lng, walkNote? (0-120 chars), sortOrder (wheel
+        order), confirmed (false until checked on site) }.'
+      required:
+      - pointId
+      - label
+      - lat
+      - lng
+      - sortOrder
+      - confirmed
+      properties:
+        pointId:
+          type: string
+          pattern: ^[a-z0-9_]{1,40}$
+        label:
+          type: string
+          minLength: 1
+          maxLength: 40
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lng:
+          type: number
+          minimum: -180
+          maximum: 180
+        walkNote:
+          type: string
+          maxLength: 120
+        sortOrder:
+          type: integer
+          minimum: 0
+        confirmed:
+          type: boolean
+          description: false until checked on site.
+      additionalProperties: false
+    AirportAirline:
+      type: object
+      description: 'v0.18.224 (contract.json#airportPickup): AirportAirline { airlineId (^[a-z0-9_]{1,40}$), name (1-60),
+        initials (1-3 capital letters; no real logos), tone (one of tones), pointIds (1-9 points of the same airport; more
+        than one = the rider chooses in a pop-up), popular, confirmed }.'
+      required:
+      - airlineId
+      - name
+      - initials
+      - tone
+      - pointIds
+      - popular
+      - confirmed
+      properties:
+        airlineId:
+          type: string
+          pattern: ^[a-z0-9_]{1,40}$
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        initials:
+          type: string
+          pattern: ^[A-Z]{1,3}$
+        tone:
+          type: string
+          enum:
+          - black
+          - blue
+          - lightBlue
+          - darkBlue
+          - grey
+          - nearBlack
+          - lightGrey
+          - white
+          description: 'black #000000 white text; blue #3D72EE; lightBlue #6E97F2; darkBlue #2A5BD7; grey #6B7280; nearBlack
+            #1D252C (all white text); lightGrey #F1F3F5 black text; white #FFFFFF black text with a #E5E7EB border. Screen
+            colours only.'
+        pointIds:
+          type: array
+          items:
+            type: string
+            pattern: ^[a-z0-9_]{1,40}$
+          minItems: 1
+          maxItems: 9
+        popular:
+          type: boolean
+        confirmed:
+          type: boolean
+      additionalProperties: false
+    AirportSummary:
+      type: object
+      description: 'v0.18.224 (contract.json#airportPickup): GET /rider/airports -> AirportList { items [AirportSummary {
+        airportId, code, name, city, center, radiusMeters }] }: enabled airports only. GET /rider/airports/{airportId} ->
+        AirportPickup (enabled only; a disabled or unknown airport is 404 not_found). Read-only, cacheable 300 s.'
+      required:
+      - airportId
+      - code
+      - name
+      - center
+      - radiusMeters
+      properties:
+        airportId:
+          $ref: '#/components/schemas/Id'
+        code:
+          type: string
+          pattern: ^[A-Z]{3}$
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        city:
+          type: string
+          maxLength: 80
+        center:
+          type: object
+          required:
+          - lat
+          - lng
+          properties:
+            lat:
+              type: number
+              minimum: -90
+              maximum: 90
+            lng:
+              type: number
+              minimum: -180
+              maximum: 180
+          additionalProperties: false
+        radiusMeters:
+          type: integer
+          minimum: 100
+          maximum: 10000
+        enabled:
+          type: boolean
+          description: Admin list only.
+      additionalProperties: false
+    AirportList:
+      type: object
+      description: 'v0.18.224 (contract.json#airportPickup): GET /rider/airports -> AirportList { items [AirportSummary {
+        airportId, code, name, city, center, radiusMeters }] }: enabled airports only. GET /rider/airports/{airportId} ->
+        AirportPickup (enabled only; a disabled or unknown airport is 404 not_found). Read-only, cacheable 300 s.'
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AirportSummary'
+      additionalProperties: false
+    AirportPickup:
+      type: object
+      description: 'v0.18.224 (contract.json#airportPickup): AirportPickup { airportId (the airport zone''s IATA code: ARN,
+        BMA, CDG, ORY), code, name, city, center { lat, lng }, radiusMeters (100-10000; a place within it is ''at the airport''),
+        enabled, points [AirportPoint] (1-30), airlines [AirportAirline] (0-400), version (starts at 1, +1 on every save),
+        updatedAt }. fixtures/airport_pickup.json: ARN (Terminals 2 & 3, Terminal 4, Terminal 5), BMA (one point), CDG (1,
+        2A-2G, 3), ORY (1-4). Every coordinate and airline is UNCONFIRMED (confirmed false); all seeded airports start disabled;
+        the admin edits and enables them.'
+      required:
+      - airportId
+      - code
+      - name
+      - center
+      - radiusMeters
+      - enabled
+      - points
+      - airlines
+      - version
+      properties:
+        airportId:
+          $ref: '#/components/schemas/Id'
+        code:
+          type: string
+          pattern: ^[A-Z]{3}$
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        city:
+          type: string
+          maxLength: 80
+        center:
+          type: object
+          required:
+          - lat
+          - lng
+          properties:
+            lat:
+              type: number
+              minimum: -90
+              maximum: 90
+            lng:
+              type: number
+              minimum: -180
+              maximum: 180
+          additionalProperties: false
+        radiusMeters:
+          type: integer
+          minimum: 100
+          maximum: 10000
+        enabled:
+          type: boolean
+        points:
+          type: array
+          items:
+            $ref: '#/components/schemas/AirportPoint'
+          minItems: 1
+          maxItems: 30
+        airlines:
+          type: array
+          items:
+            $ref: '#/components/schemas/AirportAirline'
+          maxItems: 400
+        version:
+          type: integer
+          minimum: 1
+        updatedAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    AirportPickupUpdate:
+      type: object
+      description: 'v0.18.224 (contract.json#airportPickup): GET /admin/airports (zones.read) -> AirportList of every airport
+        with enabled; GET /admin/airports/{airportId} (zones.read) -> AirportPickup; PUT /admin/airports/{airportId} (zones.edit,
+        audited) AirportPickupUpdate { expectedVersion, name, city, center, radiusMeters, enabled, points, airlines } saves
+        the whole document (409 version_mismatch otherwise; 400 invalid_request with reason airport_document_invalid for a
+        broken shape, a duplicate id or an airline pointing at a missing point). Admin page Airports: map of points, terminals,
+        airlines, enable switch.'
+      required:
+      - expectedVersion
+      - name
+      - center
+      - radiusMeters
+      - enabled
+      - points
+      - airlines
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        city:
+          type: string
+          maxLength: 80
+        center:
+          type: object
+          required:
+          - lat
+          - lng
+          properties:
+            lat:
+              type: number
+              minimum: -90
+              maximum: 90
+            lng:
+              type: number
+              minimum: -180
+              maximum: 180
+          additionalProperties: false
+        radiusMeters:
+          type: integer
+          minimum: 100
+          maximum: 10000
+        enabled:
+          type: boolean
+        points:
+          type: array
+          items:
+            $ref: '#/components/schemas/AirportPoint'
+          minItems: 1
+          maxItems: 30
+        airlines:
+          type: array
+          items:
+            $ref: '#/components/schemas/AirportAirline'
+          maxItems: 400
       additionalProperties: false
     PayoutDebt:
       type: object
