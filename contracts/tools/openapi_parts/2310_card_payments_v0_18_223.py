@@ -168,3 +168,7 @@ _cw["description"] += " " + _F2 + _CP["moneyEvents"]
 # admin label (card = back to the card, set by the server; never a rider choice).
 S["Refund"]["properties"]["destination"] = {"oneOf": [ref("RiderRefundDestination"), {"type": "null"}],
                                            "description": "null until the rider chooses; card = the card part, back to the card. " + _CP["refundDestinationCard"]}
+# Fable security H1 (2026-12-15, contract.json#cardPayments.transferRefused): reason closes a transfer Stripe refused.
+S["PayoutPaidCommand"]["properties"]["reason"] = s("Required only to close a Connect transfer Stripe refused: how the payout was paid. " + _CP["transferRefused"], minLength=5, maxLength=500)
+_mp = PATHS["/admin/payouts/{payoutId}/paid"]["post"]
+_mp["description"] = _mp.get("description", "") + " " + _CP["transferRefused"]

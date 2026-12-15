@@ -529,7 +529,7 @@ export async function createPayout(trx: Trx, who: Principal, body: { driverId: s
 }
 
 /** POST /admin/payouts/{payoutId}/paid: Mark as paid. */
-export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string, body: { note?: string }, now: Date) {
+export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string, body: { note?: string; reason?: string }, now: Date) {
   // J8b round 2 (supervisor SF2; lock order driver → payouts, as "Driver paid Movera", Create payout and the payout
   // step): his driver row first. The payout row is written twice here (paid, then the frozen summary), and the second
   // write takes a key share on his driver row by the foreign key: with the payout locked first, this and a "Driver paid
@@ -542,11 +542,15 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   if (row.status === "pending_approval") throw new ApiError("conflict", "This payout's run is not approved yet.", { reason: "run_not_approved" });
   // v0.18.223 (Fable 2026-12-14, 3): a payout Stripe Connect pays (a transfer made, or the driver's account active) is
   // never marked paid by hand too.
-  if (await cardPaysPayout(trx, payoutId, row.driver_id)) throw new ApiError("conflict", "This payout is paid by card transfer (Stripe Connect).", { reason: "paid_by_card_transfer" });
+  // Fable security H1 (contract.json#cardPayments.transferRefused): a transfer Stripe refused may be closed by the
+  // admin with a required reason (paid another way); the outbox row is closed in this transaction, so the card job never
+  // sends it after. A transfer being sent right now (lease live) or never refused stays 409.
+  const closedTransfer = await closeRefusedTransfer(trx, who, payoutId, body.reason, now);
+  if (!closedTransfer && (await cardPaysPayout(trx, payoutId, row.driver_id))) throw new ApiError("conflict", "This payout is paid by card transfer (Stripe Connect).", { reason: "paid_by_card_transfer" });
   await trx.updateTable("payouts").set({ status: "paid", paid_at: now, paid_by: who.subjectId, ...(body.note ? { note: body.note } : {}) }).where("payout_id", "=", payoutId).execute();
   // v0.18.95 BQ-M26 (payoutSummary.frozenWhenPaid): the numbers at this moment are the payout's numbers from now on.
   await freezePayoutSummary(trx, row);
-  await audit(trx, { adminId: who.subjectId, action: "payout.paid", targetType: "payout", targetId: payoutId, zoneId: row.zone_id, detail: body.note ? { note: body.note } : {}, at: now });
+  await audit(trx, { adminId: who.subjectId, action: "payout.paid", targetType: "payout", targetId: payoutId, zoneId: row.zone_id, detail: { ...(body.note ? { note: body.note } : {}), ...(closedTransfer ? { reason: body.reason, closedTransfer } : {}) }, at: now });
   // v0.18.202 step 4c (contract.json#driverNoticeGroups.payoutSent): the driver is told, in this transaction (push after commit).
   await payoutSentNotice(trx, row, now);
   return (await payoutViews(trx, [await payoutForAdmin(trx, who, payoutId)], "admin"))[0]!;
@@ -636,6 +640,21 @@ export async function payoutSentNotice(trx: Trx, row: { payout_id: string; drive
     deepLink: PAYOUT_SENT.deepLink.replace("{payoutId}", row.payout_id),
     data: { payoutId: row.payout_id, amount, ...(held ? { held } : {}), texts: { title: PAYOUT_SENT.texts.title, body } },
   }, now);
+}
+
+/**
+ * Fable security H1: the payout's Connect transfer was refused by Stripe (op pending, refusals > 0, nothing sent): with
+ * a reason it is closed (status declined, who and why kept) and its key returned; without one, 400 reason_required. Not
+ * refused (or being sent right now): null, and the usual paid_by_card_transfer rule applies.
+ */
+async function closeRefusedTransfer(trx: Trx, who: Principal, payoutId: string, reason: string | undefined, now: Date): Promise<string | null> {
+  const key = `card_payout:${payoutId}`;
+  const op = await trx.selectFrom("card_ops").select(["status", "refusals", "lease_until"]).where("op_key", "=", key).forUpdate().executeTakeFirst();
+  if (!op || op.status !== "pending" || !op.refusals || (op.lease_until && op.lease_until > now)) return null;
+  if (await trx.selectFrom("card_transfers").select("payout_id").where("payout_id", "=", payoutId).executeTakeFirst()) return null;
+  if (!reason) throw badRequest("Stripe refused this payout's transfer: give the reason you mark it paid (how it was paid).", "reason_required");
+  await trx.updateTable("card_ops").set({ status: "declined", done_at: now, result: JSON.stringify({ closedBy: who.subjectId, reason }) }).where("op_key", "=", key).where("status", "=", "pending").execute();
+  return key;
 }
 
 /** v0.18.223: the payout has a Stripe transfer, or its driver's Stripe Connect account is active (the card job pays it). */

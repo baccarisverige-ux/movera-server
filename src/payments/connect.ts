@@ -176,11 +176,13 @@ export async function transferDriver(db: Db, card: StripeCardApi, driverId: stri
         db,
         { key, kind: "transfer", ref: plan.payoutId },
         now,
-        async () => ({ id: (await card.transfer({ amountMinor: plan.amount, currency: plan.currency, destination: plan.accountId, metadata: { purpose: "driver_payout", payoutId: plan.payoutId, driverId, op: key }, idempotencyKey: key, transferGroup: key })).id, ok: true }),
+        async (_p, stripeKey) => ({ id: (await card.transfer({ amountMinor: plan.amount, currency: plan.currency, destination: plan.accountId, metadata: { purpose: "driver_payout", payoutId: plan.payoutId, driverId, op: key }, idempotencyKey: stripeKey, transferGroup: key })).id, ok: true }),
         async () => {
           const found = await card.findTransferByGroup(key);
           return found ? { id: found.id, ok: true } : null;
         },
+        // Fable security H1: a refusal is retried with a new key after the back-off (the driver's), one alert.
+        { alert: { driverId, zoneId: plan.zoneId, title: "Stripe refused a driver card payout transfer" } },
       );
       if (op.status !== "done" || !op.stripeId) continue;
       transferId = op.stripeId;
@@ -246,11 +248,13 @@ export async function releaseHeldShares(db: Db, card: StripeCardApi, now: Date, 
           db,
           { key, kind: "transfer", ref: item.payout_id, payload: { amountMinor: amount } },
           now,
-          async (p) => ({ id: (await card.transfer({ amountMinor: p.amountMinor, currency: item.currency, destination: item.account_id, metadata: { purpose: "driver_payout_release", payoutId: item.payout_id, tripId: item.trip_id, driverId: item.driver_id, op: key }, idempotencyKey: key, transferGroup: key })).id, ok: true }),
+          async (p, stripeKey) => ({ id: (await card.transfer({ amountMinor: p.amountMinor, currency: item.currency, destination: item.account_id, metadata: { purpose: "driver_payout_release", payoutId: item.payout_id, tripId: item.trip_id, driverId: item.driver_id, op: key }, idempotencyKey: stripeKey, transferGroup: key })).id, ok: true }),
           async () => {
             const found = await card.findTransferByGroup(key);
             return found ? { id: found.id, ok: true } : null;
           },
+          // Fable security H1: a refusal is retried with a new key after this item's back-off, one alert.
+          { alert: { driverId: item.driver_id, title: "Stripe refused the release of a held driver share" } },
         );
         if (op.status !== "done") continue;
         transferId = op.stripeId;

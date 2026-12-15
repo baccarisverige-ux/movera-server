@@ -45,6 +45,22 @@ export async function recordOp(db: Executor, key: string, answer: OpAnswer | nul
   return (await read(db, key))!;
 }
 
+/**
+ * Fable security H1 (contract.json#cardPayments.transferRefused): a driver transfer Stripe refused (HTTP 400) is NOT
+ * final. The op stays pending (the claim stays, so no second transfer is planned beside it), its refusals count goes
+ * up, ONE card alert is raised, and this error is thrown so the card job backs off (card_job_failures). Stripe keeps the
+ * refusal on its idempotency key, so the next try sends a NEW key: <op_key>:r<refusals> (opKeyFor).
+ */
+export class TransferRefused extends Error {
+  constructor(key: string, readonly refusals: number) {
+    super(`card transfer ${key} refused by Stripe (${refusals})`);
+    this.name = "TransferRefused";
+  }
+}
+/** The Stripe idempotency key of an op's next send: op_key, then op_key:r1, :r2 … after each refusal (transfers only). */
+export const opKeyFor = (key: string, refusals: number | null | undefined): string => (refusals ? `${key}:r${refusals}` : key);
+export type RefusalRetry = { alert: { driverId?: string | null; zoneId?: string | null; title: string } };
+
 /** A send in progress holds the row this long (a run that died mid-call leaves it to the next run after this). */
 export const LEASE_MS = 5 * 60 * 1000;
 /** Another run is sending this op right now (its lease is live): the item is tried again later (back-off). */
@@ -62,7 +78,14 @@ export class OpBusy extends Error {
  * than RECHECK_AFTER_MS). A refused card is `declined`; any other error leaves the row pending and is thrown (the next
  * run tries again with the same key). The send holds a lease (lease_until) so two runs never send one op at once.
  */
-export async function stripeOnce<P = unknown>(db: Db, op: { key: string; kind: string; ref: string; payload?: P }, now: Date, send: (payload: P) => Promise<OpAnswer>, find: () => Promise<OpAnswer | null>): Promise<OpRow> {
+export async function stripeOnce<P = unknown>(
+  db: Db,
+  op: { key: string; kind: string; ref: string; payload?: P },
+  now: Date,
+  send: (payload: P, stripeKey: string) => Promise<OpAnswer>,
+  find: () => Promise<OpAnswer | null>,
+  retryRefused?: RefusalRetry,
+): Promise<OpRow> {
   const row = await claimOp(db, op, now);
   if (row.status !== "pending") return row;
   const leased = await db
@@ -78,6 +101,7 @@ export async function stripeOnce<P = unknown>(db: Db, op: { key: string; kind: s
     throw new OpBusy(op.key);
   }
   const payload = (row.payload ?? op.payload) as P;
+  const refusals = retryRefused ? Number((await db.selectFrom("card_ops").select("refusals").where("op_key", "=", op.key).executeTakeFirst())?.refusals ?? 0) : 0;
   try {
     if (now.getTime() - row.createdAt.getTime() > RECHECK_AFTER_MS) {
       const found = await find();
@@ -85,8 +109,14 @@ export async function stripeOnce<P = unknown>(db: Db, op: { key: string; kind: s
     }
     let answer: OpAnswer;
     try {
-      answer = await send(payload);
+      answer = await send(payload, opKeyFor(op.key, refusals));
     } catch (e) {
+      if (retryRefused && e instanceof StripeRefused) {
+        // Fable security H1: a refused transfer waits for the back-off and is tried again with a new key (see TransferRefused).
+        await db.updateTable("card_ops").set({ refusals: refusals + 1 }).where("op_key", "=", op.key).where("status", "=", "pending").execute();
+        await alertOnce(db, `transfer_refused:${op.key}`, { driverId: retryRefused.alert.driverId ?? null, zoneId: retryRefused.alert.zoneId ?? null, title: retryRefused.alert.title, detail: `${op.key}: ${e.message}`.slice(0, 500) }, now);
+        throw new TransferRefused(op.key, refusals + 1);
+      }
       // Fable 2 (SHOULD): a 400 Stripe gives to the request (StripeRefused) is a refusal, never an outage to retry.
       if (!(e instanceof CardDeclined) && !(e instanceof StripeRefused)) throw e;
       return await recordOp(db, op.key, null, now);

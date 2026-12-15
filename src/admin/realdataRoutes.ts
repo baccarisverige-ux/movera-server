@@ -53,7 +53,8 @@ const DriverPayoutsQuery = z.object({ ...Page, ...When });
 const DriverPayoutWeekQuery = z.object({ periodStart: z.string().datetime({ offset: true }), currency: z.enum(["SEK", "EUR", "TND"]).optional() });
 const PayoutAdjustmentBody = z.object({ type: z.enum(ADJUSTMENT_TYPES as [AdjustmentType, ...AdjustmentType[]]), amount: z.object({ amountMinor: z.number(), currency: z.string().max(8) }), reason: z.string().max(2000), tripId: ID.optional() });
 const CreatePayoutBody = z.object({ driverId: ID, from: z.string().datetime(), to: z.string().datetime(), note: z.string().max(1000).optional() });
-const PaidBody = z.object({ note: z.string().max(1000).optional() }).default({});
+// Fable security H1: reason closes a transfer Stripe refused (required then; contract.json#cardPayments.transferRefused).
+const PaidBody = z.object({ note: z.string().max(1000).optional(), reason: z.string().trim().min(5).max(500).optional() }).default({});
 const OwingQuery = { cursor: z.string().max(200).optional(), limit: z.coerce.number().int().min(1).max(200).default(50), ...ZoneFilterQuery };
 const MoneyBody = z.object({ amountMinor: z.number().int(), currency: z.string().regex(/^[A-Z]{3}$/) });
 const PaidMoveraBody = z.object({ expectedOwed: MoneyBody, amount: MoneyBody, reason: z.string().max(2000) });

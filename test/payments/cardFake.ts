@@ -17,6 +17,9 @@ export function cardFake() {
   const made: Array<{ key: string; id: string; status: string }> = [];
   /** The first answer per idempotency key (Stripe keeps it about 24 h and replays it). */
   const answers = new Map<string, CardIntent>();
+  /** Transfers by idempotency key (made / refused), replayed like Stripe. */
+  const transfersMade = new Map<string, string>();
+  const refusedTransferKeys = new Set<string>();
   const refunds: Array<{ paymentIntentId: string; amountMinor?: number | undefined; idempotencyKey: string }> = [];
   /** Money that really left the rider's card: captures and charges that went through (by Stripe key, once). */
   const paid = new Map<string, number>();
@@ -31,6 +34,8 @@ export function cardFake() {
     payoutsEnabled: false,
     /** The next N transfers fail with an outage before Stripe makes them. */
     transferOutages: 0,
+    /** The next N transfers are refused with HTTP 400 (Fable security H1); like Stripe, that key keeps the refusal. */
+    transferRefusals: 0,
     /** Captures answer HTTP 400 (the hold is gone). */
     refuseCapture: false,
     /** Called inside every hold / capture / charge (to look at the database while Stripe answers). */
@@ -92,7 +97,18 @@ export function cardFake() {
         state.transferOutages--;
         throw new Error("stripe outage");
       }
-      return { id: `tr_${++state.n}` };
+      // Like Stripe: a key keeps its first answer (a refusal too, about 24 h).
+      if (refusedTransferKeys.has(i.idempotencyKey)) throw new StripeRefused("transfer_refused");
+      const before = transfersMade.get(i.idempotencyKey);
+      if (before) return { id: before };
+      if (state.transferRefusals > 0) {
+        state.transferRefusals--;
+        refusedTransferKeys.add(i.idempotencyKey);
+        throw new StripeRefused("transfer_refused");
+      }
+      const id = `tr_${++state.n}`;
+      transfersMade.set(i.idempotencyKey, id);
+      return { id };
     },
     async reverseTransfer(i) { calls.push({ op: "reverse", ...i }); return { id: `trr_${++state.n}` }; },
     async findIntentByOp(key) { const m = made.find((x) => x.key === key); return m ? { id: m.id, status: m.status, amountMinor: 0, currency: "SEK", paymentMethodId: null, metadata: { op: key } } : null; },
@@ -110,7 +126,8 @@ export function cardFake() {
     calls.length = 0;
     refunds.length = 0;
     paid.clear();
-    Object.assign(state, { declineHold: false, holdStatus: "requires_capture", declineCharge: false, chargeOutages: 0, transferOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
+    Object.assign(state, { declineHold: false, holdStatus: "requires_capture", declineCharge: false, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
+    refusedTransferKeys.clear();
   };
   const totalPaid = () => [...paid.values()].reduce((a, b) => a + b, 0);
   const signed = (body: object, now: Date) => {

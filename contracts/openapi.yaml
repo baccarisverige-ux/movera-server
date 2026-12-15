@@ -6734,7 +6734,15 @@ paths:
     post:
       operationId: adminMarkPayoutPaid
       summary: Mark a payout as paid
-      description: v0.9.0. 409 invalid_transition when it is already paid.
+      description: 'v0.9.0. 409 invalid_transition when it is already paid. Fable security H1 (2026-12-15): a driver Connect
+        transfer (the weekly payout or the release of a held share) that Stripe refuses (HTTP 400) is NOT final. The payout
+        stays pending and keeps its one claim (no second transfer is planned beside it); ONE payment_failed card alert (transfer_refused)
+        names the driver; the card job backs off (1 min, 2, 4 … at most 6 h) and tries again with a NEW Stripe idempotency
+        key (<op>:r1, :r2 …, because Stripe keeps a refusal on its key), the same amount. While it is refused an admin may
+        close it: POST /admin/payouts/{payoutId}/paid with reason (5-500 characters, how it was paid) marks the payout paid
+        and closes the transfer (who and why kept in the audit; the card job never sends it after). Without reason that call
+        is 400 invalid_request reason reason_required. A payout whose transfer was not refused, or is being sent at this moment,
+        stays 409 paid_by_card_transfer.'
       tags:
       - Admin · Money
       x-actor:
@@ -32608,6 +32616,19 @@ components:
         note:
           type: string
           maxLength: 1000
+        reason:
+          type: string
+          minLength: 5
+          maxLength: 500
+          description: 'Required only to close a Connect transfer Stripe refused: how the payout was paid. Fable security
+            H1 (2026-12-15): a driver Connect transfer (the weekly payout or the release of a held share) that Stripe refuses
+            (HTTP 400) is NOT final. The payout stays pending and keeps its one claim (no second transfer is planned beside
+            it); ONE payment_failed card alert (transfer_refused) names the driver; the card job backs off (1 min, 2, 4 …
+            at most 6 h) and tries again with a NEW Stripe idempotency key (<op>:r1, :r2 …, because Stripe keeps a refusal
+            on its key), the same amount. While it is refused an admin may close it: POST /admin/payouts/{payoutId}/paid with
+            reason (5-500 characters, how it was paid) marks the payout paid and closes the transfer (who and why kept in
+            the audit; the card job never sends it after). Without reason that call is 400 invalid_request reason reason_required.
+            A payout whose transfer was not refused, or is being sent at this moment, stays 409 paid_by_card_transfer.'
     RiskSignal:
       type: object
       required:
