@@ -34,6 +34,7 @@ import { withSearchingSheet } from "./searchingSheet.js";
 import { withBusyLabel } from "./busyLabel.js";
 import { attachOfferFeed, offerHead } from "../dispatch/offerFeed.js";
 import { COUNTRY_ONLY_DOCS, CONFIG_DOCS, EDIT_PERMISSION, PUBLISH_PERMISSION, getDraft, getZone, liveDocument, publishDraft, putDraft, useStandard, withLivePricing } from "./service.js";
+import { servedPickupLock } from "../quotes/pickupLock.js";
 
 /** contract §6: rider/driver config reads, admin drafts and publish, approvals (§3.1). */
 
@@ -215,7 +216,7 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     const who = await authenticateAdmin(request, guard, "settings.read");
     const { doc } = parseBody(DocParam, request.params);
     const zoneId = await scopeKey(deps.db, who, parseBody(ScopeQuery, request.query), doc);
-    return getDraft(deps.db, doc, zoneId);
+    return servedPickupLock(deps.db, await getDraft(deps.db, doc, zoneId), zoneId);
   });
 
   app.put(`${API_PREFIX}/admin/config/:doc`, async (request) => {

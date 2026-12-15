@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import { riderDebt, DEBT_MODEL_SINCE } from "../riders/debt.js";
 import { contractAtLeast } from "../drivers/reminders.js";
 import { checkTripLength, checkWindow } from "../reservations/service.js";
@@ -7,6 +8,7 @@ import type { Db, Executor, Trx } from "../db/db.js";
 import { pickupEtaSecondsFor } from "../trips/upgrade.js";
 import { tripTimeRouter } from "../maps/liveTraffic.js";
 import { schemaProblem } from "../contract/schemas.js";
+import { resolveAirportPlaces } from "../airports/service.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { liveDocument } from "../config/service.js";
@@ -19,6 +21,7 @@ import { surgeFor, type DocSurge } from "../pricing/surge.js";
 import { haversineKm } from "../maps/routing.js";
 import { checkMinTrip, minTripMetersOf } from "./minTrip.js";
 import { quoteDiscounter, type QuoteDiscountView } from "../promotions/wire.js";
+import { discountViewOf, quotePickupLockMeters, lockConditions, lockResult, lockRootOf, riderPays, rowRiderPays, type LockCheck, type LockRoot, type PriceLock } from "./pickupLock.js";
 
 /**
  * POST /quotes (contract §3.5, §7): a price per category for one route, from the pickup zone's published pricing
@@ -38,7 +41,7 @@ export function byCatalogOrder(a: string, b: string): number {
 }
 
 type Place = { address?: string; lat: number; lng: number };
-export type QuoteRequest = { pickup: Place; dropoff: Place; stops: Place[]; categoryIds?: string[]; kind?: "live" | "scheduled"; scheduledAt?: string; paymentMethod?: string } & PriceExtras;
+export type QuoteRequest = { pickup: Place; dropoff: Place; stops: Place[]; categoryIds?: string[]; kind?: "live" | "scheduled"; scheduledAt?: string; paymentMethod?: string; lockFromQuoteId?: string } & PriceExtras;
 
 export type QuoteView = {
   quoteId: string;
@@ -67,6 +70,10 @@ export type QuoteView = {
   walletDebt?: { amountMinor: number; currency: string };
   /** v0.18.213 (contract.json#promotions.quote): Movera's discount on this price; `total` stays the full price. Absent = none. */
   appliedDiscount?: QuoteDiscountView;
+  /** v0.18.222 (contract.json#pickupLock): present only on a category where the lock conditions a-d held. */
+  priceLock?: PriceLock;
+  /** v0.18.222 amended 2026-12-14 (contract.json#pickupLock.circle.quoteField): this quote's circle; absent = 0 = off. */
+  pickupLockMeters?: number;
 };
 
 export type QuoteWarning = { reason: "same_pickup_dropoff"; meters: number; limitMeters: number };
@@ -137,6 +144,8 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
   const problem = schemaProblem("QuoteRequest", request);
   if (problem !== null) throw badRequest(`The quote request is not valid: ${problem}.`, "invalid_body");
   const body = request as QuoteRequest;
+  // v0.18.224 (contract.json#airportPickup.validation): an airport point must be real and within 30 m; the server labels it.
+  [body.pickup, body.dropoff] = (await resolveAirportPlaces(trx, [body.pickup, body.dropoff])) as [typeof body.pickup, typeof body.dropoff];
   const kind = body.kind ?? "live";
   if (kind === "scheduled" && body.scheduledAt === undefined) throw badRequest("A scheduled ride needs scheduledAt.", "scheduled_at_missing");
 
@@ -173,6 +182,11 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
   const expiresAt = new Date(now.getTime() + QUOTE_TTL_SECONDS * 1000);
   // v0.18.213 (contract.json#promotions.quote): null while the country's promotions switch is off (default) or the rider
   // has no promotion: then nothing below changes and the quotes are exactly today's.
+  // v0.18.222 (contract.json#pickupLock): one id for the quotes of this answer (its batch), so a later pin move can
+  // name any of them and find the whole root answer.
+  const batchId = newId("qbt", now.getTime());
+  // 2026-12-14 (contract.json#pickupLock.circle): every quote of the answer carries the radius of its circle.
+  const lockMeters = await quotePickupLockMeters(trx, zone.zoneId, pricing.scope ?? zone.zoneId, pricing.document);
   const discounter = await quoteDiscounter(trx, { riderId, zoneId: zone.zoneId, currency: pricing.document.currency, paymentMethod: body.paymentMethod, pickupAt: kind === "scheduled" ? new Date(body.scheduledAt!) : null, now });
   for (const categoryId of wanted) {
     const category = pricing.document.categories[categoryId];
@@ -220,6 +234,9 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
         payment_method: body.paymentMethod ?? null,
         expires_at: expiresAt,
         used_at: null,
+        batch_id: batchId,
+        surge_until: fare.surgeMultiplier > 1 && surge.until ? surge.until : null,
+        pickup_lock_meters: lockMeters,
         created_at: now,
       })
       .execute();
@@ -250,10 +267,91 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
       ...(fare.surgeMultiplier > 1 ? { surge: { multiplier: fare.surgeMultiplier, ...(surge.until ? { until: surge.until } : {}) } } : {}),
       ...walletDebt,
       ...(appliedDiscount ? { appliedDiscount } : {}),
+      // Only when on: with the radius 0 the answer is exactly today's (test/e2e/43_pickup_lock_meters0).
+      ...(lockMeters > 0 ? { pickupLockMeters: lockMeters } : {}),
     });
   }
+  if (body.lockFromQuoteId !== undefined) await applyPickupLock(trx, body, riderId, zone, extras, quotes, now);
   const warning = await samePointWarning(trx, zone.zoneId, body);
   return { quotes, zoneId: zone.zoneId, serverTime: now.toISOString(), ...(warning ? { warnings: [warning] } : {}) };
+}
+
+/**
+ * v0.18.222 (contract.json#pickupLock): the fresh answer is already priced and stored exactly as today (`quotes`);
+ * when the root answer of `lockFromQuoteId` meets conditions a-d, each category the root also had is compared on
+ * riderPays: kept = the stored row takes ALL the root category's money and the root's expiry (its route, pickup and
+ * the view's pickupEtaSeconds / availability / walletDebt stay the fresh ones); lowered = the fresh quote unchanged.
+ * Every quote of a locked answer remembers the root (lock_root_id), so naming any of them later measures from the
+ * same root pickup (no walking the pin away in steps). Anything else: nothing changes, never an error.
+ */
+async function applyPickupLock(trx: Trx, body: QuoteRequest, riderId: string, zone: { zoneId: string; open: boolean }, extras: PriceExtras, quotes: QuoteView[], now: Date): Promise<void> {
+  const root: LockRoot | null = await lockRootOf(trx, body.lockFromQuoteId!, riderId);
+  if (root === null) return;
+  const check: LockCheck = lockConditions(root.facts, {
+    riderId,
+    kind: body.kind ?? "live",
+    scheduledAt: body.scheduledAt === undefined ? null : new Date(body.scheduledAt).getTime(),
+    pickup: body.pickup,
+    dropoff: body.dropoff,
+    stops: body.stops,
+    extras: body as unknown as Record<string, unknown>,
+    zoneId: zone.zoneId,
+    zoneOpen: zone.open,
+    pickupInAirportZone: (extras as { pickupInAirportZone?: boolean }).pickupInAirportZone === true,
+    now: now.getTime(),
+  });
+  if (!check.held) return;
+  const { rootQuoteId, maxMeters } = root.facts;
+  const meters = Math.round(check.meters);
+  for (let i = 0; i < quotes.length; i++) {
+    const fresh = quotes[i]!;
+    const rootRow = root.byCategory.get(fresh.categoryId);
+    if (rootRow === undefined) {
+      // A category the root did not have: priced fresh, no priceLock; it still belongs to the locked answer.
+      await trx.updateTable("quotes").set({ lock_root_id: rootQuoteId }).where("quote_id", "=", fresh.quoteId).execute();
+      continue;
+    }
+    const result = lockResult(rowRiderPays(rootRow), riderPays(fresh.total.amountMinor, fresh.appliedDiscount?.amount.amountMinor));
+    const priceLock: PriceLock = { rootQuoteId, meters, maxMeters, result };
+    if (result === "lowered") {
+      await trx.updateTable("quotes").set({ lock_root_id: rootQuoteId }).where("quote_id", "=", fresh.quoteId).execute();
+      quotes[i] = { ...fresh, priceLock };
+      continue;
+    }
+    await trx
+      .updateTable("quotes")
+      .set({
+        surge_multiplier: rootRow.surge_multiplier,
+        price_extras: JSON.stringify(rootRow.price_extras ?? {}),
+        currency: rootRow.currency,
+        total_minor: rootRow.total_minor,
+        fare_lines: JSON.stringify(rootRow.fare_lines),
+        driver_earnings_minor: rootRow.driver_earnings_minor,
+        pricing_version: rootRow.pricing_version,
+        pricing_scope: rootRow.pricing_scope,
+        expires_at: rootRow.expires_at,
+        lock_root_id: rootQuoteId,
+      })
+      .where("quote_id", "=", fresh.quoteId)
+      .execute();
+    await sql`UPDATE quotes SET applied_discount = ${rootRow.applied_discount === null || rootRow.applied_discount === undefined ? null : JSON.stringify(rootRow.applied_discount)}::jsonb WHERE quote_id = ${fresh.quoteId}`.execute(trx);
+    const surgeMultiplier = Number(rootRow.surge_multiplier);
+    const appliedDiscount = discountViewOf(rootRow);
+    const { surge: _freshSurge, appliedDiscount: _freshDiscount, ...rest } = fresh;
+    void _freshSurge;
+    void _freshDiscount;
+    quotes[i] = {
+      ...rest,
+      total: { amountMinor: Number(rootRow.total_minor), currency: rootRow.currency },
+      fareLines: rootRow.fare_lines as FareLine[],
+      expiresAt: new Date(rootRow.expires_at).toISOString(),
+      surgeMultiplier,
+      // The root's surge exactly as the root showed it (multiplier and its end), never re-derived now.
+      ...(surgeMultiplier > 1 ? { surge: { multiplier: surgeMultiplier, ...(rootRow.surge_until ? { until: rootRow.surge_until } : {}) } } : {}),
+      ...(appliedDiscount ? { appliedDiscount } : {}),
+      priceLock,
+    };
+  }
 }
 
 /** Sweeps quotes nobody used, a day after they expired. */

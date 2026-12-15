@@ -1,0 +1,4158 @@
+[
+ {
+  "status": 201,
+  "body": {
+   "quotes": [
+    {
+     "categoryId": "economy",
+     "total": {
+      "amountMinor": 21700,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 2900,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 9600,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 7207,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 1971,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 22,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:05:00.000Z",
+     "pickup": {
+      "lat": 59.33,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1081,
+     "tripMeters": 8000,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "comfort",
+     "total": {
+      "amountMinor": 27100,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3600,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 12000,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 9008,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2461,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 31,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:05:00.000Z",
+     "pickup": {
+      "lat": 59.33,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1081,
+     "tripMeters": 8000,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "premium",
+     "total": {
+      "amountMinor": 39700,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 5200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 17600,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 12612,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 4249,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 39,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:05:00.000Z",
+     "pickup": {
+      "lat": 59.33,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1081,
+     "tripMeters": 8000,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "priority",
+     "total": {
+      "amountMinor": 28300,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3900,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 12800,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 9008,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2571,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 21,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:05:00.000Z",
+     "pickup": {
+      "lat": 59.33,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1081,
+     "tripMeters": 8000,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "xl",
+     "total": {
+      "amountMinor": 32600,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 4400,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 14400,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 10810,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2961,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 29,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:05:00.000Z",
+     "pickup": {
+      "lat": 59.33,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1081,
+     "tripMeters": 8000,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "electric",
+     "total": {
+      "amountMinor": 22900,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 10400,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 7207,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2081,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 12,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:05:00.000Z",
+     "pickup": {
+      "lat": 59.33,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1081,
+     "tripMeters": 8000,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "pet",
+     "total": {
+      "amountMinor": 25900,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3300,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 11200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 9008,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2351,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 41,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:05:00.000Z",
+     "pickup": {
+      "lat": 59.33,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1081,
+     "tripMeters": 8000,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "child_seat",
+     "total": {
+      "amountMinor": 27700,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3500,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 11200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 9008,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "extras",
+       "amount": {
+        "amountMinor": 1500,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2521,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -29,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:05:00.000Z",
+     "pickup": {
+      "lat": 59.33,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1081,
+     "tripMeters": 8000,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    }
+   ],
+   "zoneId": "Z001",
+   "serverTime": "2026-12-13T10:00:00.000Z"
+  }
+ },
+ {
+  "status": 201,
+  "body": {
+   "quotes": [
+    {
+     "categoryId": "economy",
+     "total": {
+      "amountMinor": 24800,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 2900,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 11219,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 8420,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2254,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 7,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.331349,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1263,
+     "tripMeters": 9349,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "comfort",
+     "total": {
+      "amountMinor": 31000,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3600,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 14024,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 10525,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2815,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 36,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.331349,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1263,
+     "tripMeters": 9349,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "premium",
+     "total": {
+      "amountMinor": 45400,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 5200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 20568,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 14735,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 4860,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 37,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.331349,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1263,
+     "tripMeters": 9349,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "priority",
+     "total": {
+      "amountMinor": 32300,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3900,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 14958,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 10525,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2938,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -21,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.331349,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1263,
+     "tripMeters": 9349,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "xl",
+     "total": {
+      "amountMinor": 37200,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 4400,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 16828,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 12630,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 3386,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -44,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.331349,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1263,
+     "tripMeters": 9349,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "electric",
+     "total": {
+      "amountMinor": 26200,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 12154,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 8420,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2377,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 49,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.331349,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1263,
+     "tripMeters": 9349,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "pet",
+     "total": {
+      "amountMinor": 29600,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3300,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 13089,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 10525,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2691,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -5,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.331349,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1263,
+     "tripMeters": 9349,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "child_seat",
+     "total": {
+      "amountMinor": 31500,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3500,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 13089,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 10525,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "extras",
+       "amount": {
+        "amountMinor": 1500,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2861,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 25,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.331349,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1263,
+     "tripMeters": 9349,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    }
+   ],
+   "zoneId": "Z001",
+   "serverTime": "2026-12-13T10:02:00.000Z"
+  }
+ },
+ {
+  "status": 201,
+  "body": {
+   "quotes": [
+    {
+     "categoryId": "economy",
+     "total": {
+      "amountMinor": 23800,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 2900,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 10679,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 8020,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2160,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 41,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.330899,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1203,
+     "tripMeters": 8899,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "comfort",
+     "total": {
+      "amountMinor": 29700,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3600,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 13349,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 10025,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2697,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 29,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.330899,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1203,
+     "tripMeters": 8899,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "premium",
+     "total": {
+      "amountMinor": 43500,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 5200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 19578,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 14035,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 4658,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 29,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.330899,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1203,
+     "tripMeters": 8899,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "priority",
+     "total": {
+      "amountMinor": 31000,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3900,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 14238,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 10025,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2816,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 21,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.330899,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1203,
+     "tripMeters": 8899,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "xl",
+     "total": {
+      "amountMinor": 35700,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 4400,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 16018,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 12030,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 3245,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 7,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.330899,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1203,
+     "tripMeters": 8899,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "electric",
+     "total": {
+      "amountMinor": 25100,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 11569,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 8020,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2279,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 32,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.330899,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1203,
+     "tripMeters": 8899,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "pet",
+     "total": {
+      "amountMinor": 28400,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3300,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 12459,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 10025,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2578,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 38,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.330899,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1203,
+     "tripMeters": 8899,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "child_seat",
+     "total": {
+      "amountMinor": 30200,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3500,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 12459,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 10025,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "extras",
+       "amount": {
+        "amountMinor": 1500,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2748,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -32,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.330899,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1203,
+     "tripMeters": 8899,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    }
+   ],
+   "zoneId": "Z001",
+   "serverTime": "2026-12-13T10:02:00.000Z"
+  }
+ },
+ {
+  "status": 201,
+  "body": {
+   "quotes": [
+    {
+     "categoryId": "economy",
+     "total": {
+      "amountMinor": 23300,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 2900,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 10463,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 7853,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2122,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -38,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.330719,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1178,
+     "tripMeters": 8719,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "comfort",
+     "total": {
+      "amountMinor": 29100,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3600,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 13079,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 9817,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2650,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -46,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.330719,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1178,
+     "tripMeters": 8719,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "premium",
+     "total": {
+      "amountMinor": 42700,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 5200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 19182,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 13743,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 4575,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.330719,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1178,
+     "tripMeters": 8719,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "priority",
+     "total": {
+      "amountMinor": 30400,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3900,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 13950,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 9817,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2767,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -34,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.330719,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1178,
+     "tripMeters": 8719,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "xl",
+     "total": {
+      "amountMinor": 35100,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 4400,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 15694,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 11780,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 3187,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 39,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.330719,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1178,
+     "tripMeters": 8719,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "electric",
+     "total": {
+      "amountMinor": 24600,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 11335,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 7853,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2239,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -27,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.330719,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1178,
+     "tripMeters": 8719,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "pet",
+     "total": {
+      "amountMinor": 27900,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3300,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 12207,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 9817,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2532,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 44,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.330719,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1178,
+     "tripMeters": 8719,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "child_seat",
+     "total": {
+      "amountMinor": 29700,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3500,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 12207,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 9817,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "extras",
+       "amount": {
+        "amountMinor": 1500,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2702,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -26,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.330719,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1178,
+     "tripMeters": 8719,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    }
+   ],
+   "zoneId": "Z001",
+   "serverTime": "2026-12-13T10:02:00.000Z"
+  }
+ },
+ {
+  "status": 201,
+  "body": {
+   "quotes": [
+    {
+     "categoryId": "economy",
+     "total": {
+      "amountMinor": 21700,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 2900,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 9600,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 7207,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 1971,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 22,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.33,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1081,
+     "tripMeters": 8000,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "comfort",
+     "total": {
+      "amountMinor": 27100,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3600,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 12000,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 9008,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2461,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 31,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.33,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1081,
+     "tripMeters": 8000,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "premium",
+     "total": {
+      "amountMinor": 39700,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 5200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 17600,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 12612,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 4249,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 39,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.33,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1081,
+     "tripMeters": 8000,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "priority",
+     "total": {
+      "amountMinor": 28300,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3900,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 12800,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 9008,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2571,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 21,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.33,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1081,
+     "tripMeters": 8000,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "xl",
+     "total": {
+      "amountMinor": 32600,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 4400,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 14400,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 10810,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2961,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 29,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.33,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1081,
+     "tripMeters": 8000,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "electric",
+     "total": {
+      "amountMinor": 22900,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 10400,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 7207,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2081,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 12,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.33,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1081,
+     "tripMeters": 8000,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "pet",
+     "total": {
+      "amountMinor": 25900,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3300,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 11200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 9008,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2351,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 41,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.33,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1081,
+     "tripMeters": 8000,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "child_seat",
+     "total": {
+      "amountMinor": 27700,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3500,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 11200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 9008,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "extras",
+       "amount": {
+        "amountMinor": 1500,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2521,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -29,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.33,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1081,
+     "tripMeters": 8000,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    }
+   ],
+   "zoneId": "Z001",
+   "serverTime": "2026-12-13T10:02:00.000Z"
+  }
+ },
+ {
+  "status": 201,
+  "body": {
+   "quotes": [
+    {
+     "categoryId": "economy",
+     "total": {
+      "amountMinor": 28300,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 2900,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 13054,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 9800,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2575,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -29,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.332878,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1470,
+     "tripMeters": 10878,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "comfort",
+     "total": {
+      "amountMinor": 35400,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3600,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 16317,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 12250,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 3217,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 16,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.332878,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1470,
+     "tripMeters": 10878,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "premium",
+     "total": {
+      "amountMinor": 51800,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 5200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 23932,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 17150,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 5554,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -36,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.332878,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1470,
+     "tripMeters": 10878,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "priority",
+     "total": {
+      "amountMinor": 36900,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3900,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 17405,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 12250,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 3355,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -10,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.332878,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1470,
+     "tripMeters": 10878,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "xl",
+     "total": {
+      "amountMinor": 42500,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 4400,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 19580,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 14700,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 3868,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -48,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.332878,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1470,
+     "tripMeters": 10878,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "electric",
+     "total": {
+      "amountMinor": 29900,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 14141,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 9800,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2714,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 45,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.332878,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1470,
+     "tripMeters": 10878,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "pet",
+     "total": {
+      "amountMinor": 33900,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3300,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 15229,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 12250,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 3078,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 43,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.332878,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1470,
+     "tripMeters": 10878,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "child_seat",
+     "total": {
+      "amountMinor": 35700,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3500,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 15229,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 12250,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "extras",
+       "amount": {
+        "amountMinor": 1500,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 3248,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -27,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.332878,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1470,
+     "tripMeters": 10878,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    }
+   ],
+   "zoneId": "Z001",
+   "serverTime": "2026-12-13T10:02:00.000Z"
+  }
+ },
+ {
+  "status": 201,
+  "body": {
+   "quotes": [
+    {
+     "categoryId": "economy",
+     "total": {
+      "amountMinor": 31000,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 2900,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 14456,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 10853,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2821,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -30,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.334047,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1628,
+     "tripMeters": 12047,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "comfort",
+     "total": {
+      "amountMinor": 38800,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3600,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 18071,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 13567,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 3524,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 38,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.334047,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1628,
+     "tripMeters": 12047,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "premium",
+     "total": {
+      "amountMinor": 56800,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 5200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 26503,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 18993,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 6084,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 20,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.334047,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1628,
+     "tripMeters": 12047,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "priority",
+     "total": {
+      "amountMinor": 40400,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3900,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 19275,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 13567,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 3674,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -16,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.334047,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1628,
+     "tripMeters": 12047,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "xl",
+     "total": {
+      "amountMinor": 46600,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 4400,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 21685,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 16280,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 4236,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -1,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.334047,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1628,
+     "tripMeters": 12047,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "electric",
+     "total": {
+      "amountMinor": 32700,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 15661,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 10853,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2971,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 15,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.334047,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1628,
+     "tripMeters": 12047,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "pet",
+     "total": {
+      "amountMinor": 37100,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3300,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 16866,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 13567,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 3373,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -6,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.334047,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1628,
+     "tripMeters": 12047,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "child_seat",
+     "total": {
+      "amountMinor": 39000,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3500,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 16866,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 13567,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "extras",
+       "amount": {
+        "amountMinor": 1500,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 3543,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 24,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.334047,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1628,
+     "tripMeters": 12047,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    }
+   ],
+   "zoneId": "Z001",
+   "serverTime": "2026-12-13T10:02:00.000Z"
+  }
+ },
+ {
+  "status": 201,
+  "body": {
+   "quotes": [
+    {
+     "categoryId": "economy",
+     "total": {
+      "amountMinor": 24800,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 2900,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 11219,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 8420,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2254,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 7,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.331349,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1263,
+     "tripMeters": 9349,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "xl",
+     "total": {
+      "amountMinor": 37200,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 4400,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 16828,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 12630,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 3386,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -44,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.331349,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1263,
+     "tripMeters": 9349,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    }
+   ],
+   "zoneId": "Z001",
+   "serverTime": "2026-12-13T10:02:00.000Z"
+  }
+ },
+ {
+  "status": 201,
+  "body": {
+   "quotes": [
+    {
+     "categoryId": "economy",
+     "total": {
+      "amountMinor": 24800,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 2900,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 11219,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 8420,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2254,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 7,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.331349,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1263,
+     "tripMeters": 9349,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "comfort",
+     "total": {
+      "amountMinor": 31000,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3600,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 14024,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 10525,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2815,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 36,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.331349,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1263,
+     "tripMeters": 9349,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "premium",
+     "total": {
+      "amountMinor": 45400,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 5200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 20568,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 14735,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 4860,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 37,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.331349,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1263,
+     "tripMeters": 9349,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "priority",
+     "total": {
+      "amountMinor": 32300,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3900,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 14958,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 10525,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2938,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -21,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.331349,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1263,
+     "tripMeters": 9349,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "xl",
+     "total": {
+      "amountMinor": 37200,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 4400,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 16828,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 12630,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 3386,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -44,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.331349,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1263,
+     "tripMeters": 9349,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "electric",
+     "total": {
+      "amountMinor": 26200,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3200,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 12154,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 8420,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2377,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 49,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.331349,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1263,
+     "tripMeters": 9349,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "pet",
+     "total": {
+      "amountMinor": 29600,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3300,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 13089,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 10525,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2691,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": -5,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.331349,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1263,
+     "tripMeters": 9349,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    },
+    {
+     "categoryId": "child_seat",
+     "total": {
+      "amountMinor": 31500,
+      "currency": "SEK"
+     },
+     "fareLines": [
+      {
+       "code": "base",
+       "amount": {
+        "amountMinor": 3500,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "distance",
+       "amount": {
+        "amountMinor": 13089,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "time",
+       "amount": {
+        "amountMinor": 10525,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "extras",
+       "amount": {
+        "amountMinor": 1500,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "app_fee",
+       "amount": {
+        "amountMinor": 2861,
+        "currency": "SEK"
+       }
+      },
+      {
+       "code": "rounding",
+       "amount": {
+        "amountMinor": 25,
+        "currency": "SEK"
+       }
+      }
+     ],
+     "expiresAt": "2026-12-13T10:07:00.000Z",
+     "pickup": {
+      "lat": 59.331349,
+      "lng": 18.06
+     },
+     "dropoff": {
+      "lat": 59.35,
+      "lng": 18.08
+     },
+     "stops": [],
+     "surgeMultiplier": 1,
+     "pickupAt": null,
+     "tripSeconds": 1263,
+     "tripMeters": 9349,
+     "pickupEtaSeconds": null,
+     "availability": "busy",
+     "routeSource": "osrm"
+    }
+   ],
+   "zoneId": "Z001",
+   "serverTime": "2026-12-13T10:02:00.000Z"
+  }
+ }
+]

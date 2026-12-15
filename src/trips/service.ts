@@ -1,3 +1,4 @@
+import { resolveAirportPlaces } from "../airports/service.js";
 import { holdAtBooking } from "../promotions/wire.js";
 import { maxRiderDebtOf, riderDebt } from "../riders/debt.js";
 import { writeAutoMessage } from "./messages.js";
@@ -16,7 +17,10 @@ import { ApiError, badRequest } from "../http/errors.js";
 import { riderBlocked, suspendedError } from "../riders/moderation.js";
 import { newId } from "../ids.js";
 import { nextStatus, TERMINAL, type TripStatus } from "../rules/transitions.js";
-import { sameExtras, asksSeatOutsideChildSeat } from "../rules/priceExtras.js";
+import { sameExtras, asksSeatOutsideChildSeat, extrasOf } from "../rules/priceExtras.js";
+import { zoneAt } from "../config/zoneLookup.js";
+import { airportExtras } from "../pricing/airport.js";
+import { circleBooking } from "../quotes/pickupLock.js";
 import { fixView } from "../drivers/service.js";
 import { haversineKm } from "../maps/routing.js";
 import { estimateEta, etaForRead } from "./eta.js";
@@ -63,6 +67,26 @@ type CreateTrip = {
 
 const samePlace = (a: Place, b: Place) => Math.abs(a.lat - b.lat) < 1e-7 && Math.abs(a.lng - b.lng) < 1e-7;
 
+/**
+ * v0.18.222 amended 2026-12-14 (contract.json#pickupLock.circle.booking): the moved pickup is within the quote's stored
+ * circle (measured from its ROOT's pickup when the quote was made by a lock) and in the same price area (the open zone
+ * at the new pickup is the quote's, the same airport-zone membership); else quote_mismatch with the pickupLock detail.
+ */
+async function checkPickupCircle(trx: Trx, quote: { pickup: unknown; dropoff: unknown; zone_id: string; price_extras: unknown; pickup_lock_meters: number | null; lock_root_id: string | null }, body: CreateTrip): Promise<void> {
+  let origin = quote.pickup as Place;
+  if (quote.lock_root_id !== null) {
+    const root = await trx.selectFrom("quotes").select("pickup").where("quote_id", "=", quote.lock_root_id).executeTakeFirst();
+    if (root !== undefined) origin = root.pickup as Place;
+  }
+  const zone = await zoneAt(trx, body.pickup);
+  const airport = await airportExtras(trx, body.pickup, body.dropoff);
+  const check = circleBooking(
+    { origin, meters: quote.pickup_lock_meters ?? 0, zoneId: quote.zone_id, pickupInAirportZone: extrasOf(quote.price_extras as Record<string, unknown> | null).pickupInAirportZone === true },
+    { pickup: body.pickup, zoneId: zone?.zoneId ?? null, zoneOpen: zone?.open === true, pickupInAirportZone: airport.pickupInAirportZone === true },
+  );
+  if (!check.ok) throw new ApiError("invalid_request", "The ride does not match its price. Ask for a new one.", { reason: "quote_mismatch", details: [`pickupLock:${check.why}`] });
+}
+
 /** The pricing document a quote was priced with (its version in its scope's history), or null. */
 async function quotedPricing(ex: Executor, quote: { zone_id: string; pricing_version: number; pricing_scope: string | null }): Promise<PricingDocument | null> {
   const row = await ex.selectFrom("config_history").select("document").where("doc", "=", "pricing").where("zone_id", "=", quote.pricing_scope ?? quote.zone_id).where("version", "=", quote.pricing_version).executeTakeFirst();
@@ -90,6 +114,8 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   const problem = schemaProblem("CreateTripRequest", request);
   if (problem !== null) throw badRequest(`The trip request is not valid: ${problem}.`, "invalid_body");
   const body = request as CreateTrip;
+  // v0.18.224 (contract.json#airportPickup.validation): an airport point must be real and within 30 m; the server labels it.
+  [body.pickup, body.dropoff] = (await resolveAirportPlaces(trx, [body.pickup, body.dropoff])) as [typeof body.pickup, typeof body.dropoff];
   const now = options.now;
 
   const quote = await trx.selectFrom("quotes").selectAll().where("quote_id", "=", body.quoteId).forUpdate().executeTakeFirst();
@@ -99,17 +125,22 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   if (quote.used_at !== null) throw new ApiError("conflict", "This price was already used for a ride.", { reason: "quote_used" });
   if (quote.expires_at.getTime() <= now.getTime()) throw new ApiError("conflict", "This price expired. Ask for a new one.", { reason: "quote_expired" });
   const quotedStops = (quote.stops as Place[]) ?? [];
-  const matches =
+  const samePickup = samePlace(quote.pickup as Place, body.pickup);
+  const restMatches =
     quote.category_id === body.categoryId &&
     quote.kind === body.kind &&
-    samePlace(quote.pickup as Place, body.pickup) &&
     samePlace(quote.dropoff as Place, body.dropoff) &&
     quotedStops.length === body.stops.length &&
     quotedStops.every((stop, i) => samePlace(stop, body.stops[i]!)) &&
     // §3.5: the fixed route repeats the quote's (v0.7.1: the airport zones are the server's, seats are never sent).
     sameExtras(quote.price_extras, request as Record<string, unknown>);
   if (asksSeatOutsideChildSeat(request as Record<string, unknown>, body.categoryId)) throw badRequest(`${body.categoryId} has no child seat; book Child Seat.`, "seat_not_offered");
-  if (!matches) throw badRequest("The ride does not match its price. Ask for a new one.", "quote_mismatch");
+  if (!restMatches) throw badRequest("The ride does not match its price. Ask for a new one.", "quote_mismatch");
+  // v0.18.222 amended 2026-12-14 (contract.json#pickupLock.circle.booking; owner order "a circle of 300 meters"): a pin
+  // moved within the quote's circle, in the same price area, books THIS quote at its money (never more, no routing call)
+  // and the trip's pickup is the final pin. Anything else that only differs in the pickup is quote_mismatch as before,
+  // with the pickupLock detail, so the app asks a new price.
+  if (!samePickup) await checkPickupCircle(trx, quote, body);
   // v0.18.174 (contract.json#priceChangeAsk): any rise over the agreed price is asked (409 price_changed_ask), a drop
   // books silently; the fare below stays quote.total_minor (the fresh server row).
   await checkPriceChange(trx, riderId, quote, body);
@@ -178,7 +209,8 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
         scheduled_at: quote.scheduled_at,
         accepted_at: null,
         search_started_at: null,
-        pickup: JSON.stringify(quote.pickup),
+        // 2026-12-14 (pickupLock.circle.booking): the final pin (the quote's own pickup when it was not moved).
+        pickup: JSON.stringify(samePickup ? quote.pickup : body.pickup),
         dropoff: JSON.stringify(quote.dropoff),
         stops: JSON.stringify(quotedStops),
         quote_id: quote.quote_id,
