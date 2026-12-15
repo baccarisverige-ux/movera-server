@@ -119,6 +119,8 @@ export interface StripeCardApi {
   availableBalance(currency: string): Promise<number>;
   paymentMethod(id: string): Promise<{ id: string; customerId: string | null; brand: string; last4: string; expMonth?: number; expYear?: number }>;
   detachPaymentMethod(id: string): Promise<void>;
+  /** Fable research M6 (GDPR erase): deletes the rider's Stripe customer (and her saved cards at Stripe). Gone = done. */
+  deleteCustomer?(customerId: string): Promise<void>;
   /**
    * A manual-capture hold, confirmed now. Without offSession the rider is in the app (booking, route change, switch) and
    * the card is saved for later off-session use (setup_future_usage). Fable security H3 / M2: offSession = the rider is
@@ -179,6 +181,11 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     if (!res.ok) throw new ApiError("unavailable", "The card payment service did not answer.", { reason: "payments_unavailable" });
     return body;
   };
+  const del = async (path: string) => {
+    const res = await fetcher(`https://api.stripe.com/v1/${path}`, { method: "DELETE", headers: { authorization: `Bearer ${secret}`, "stripe-version": STRIPE_API_VERSION }, signal: AbortSignal.timeout(15_000) });
+    // Already deleted (404 resource_missing) is the same result: the customer is gone.
+    if (!res.ok && res.status !== 404) throw new ApiError("unavailable", "The card payment service did not answer.", { reason: "payments_unavailable" });
+  };
   const captureBeforeOf = (pi: Record<string, unknown>): Date | null => {
     const charge = pi["latest_charge"];
     const card = charge && typeof charge === "object" ? (((charge as Record<string, unknown>)["payment_method_details"] as Record<string, unknown> | undefined)?.["card"] as Record<string, unknown> | undefined) : undefined;
@@ -227,6 +234,9 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     },
     async detachPaymentMethod(id) {
       await post(`payment_methods/${encodeURIComponent(id)}/detach`, {});
+    },
+    async deleteCustomer(customerId) {
+      await del(`customers/${encodeURIComponent(customerId)}`);
     },
     async hold({ amountMinor, currency, customerId, paymentMethodId, metadata, idempotencyKey, offSession }) {
       // Fable security 1, 2, 9: saved for later off-session charges (extra above the hold, debt retries, re-hold), the

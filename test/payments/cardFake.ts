@@ -51,6 +51,7 @@ export function cardFake() {
     async availableBalance() { return 1_000_000_000; },
     async paymentMethod(id) { return { id, customerId: `cus_${id.split("__")[1] ?? ""}`, brand: "visa", last4: "4242" }; },
     async detachPaymentMethod(id) { calls.push({ op: "detach", id }); },
+    async deleteCustomer(id) { calls.push({ op: "customer_delete", id }); },
     async hold(i) {
       calls.push({ op: "hold", ...i });
       // Like Stripe: a key used before replays the FIRST answer, even if that hold was cancelled since.
@@ -86,7 +87,7 @@ export function cardFake() {
     async cancel(id) { calls.push({ op: "cancel", id }); const h = holds.find((x) => x.id === id); if (h) h.status = "canceled"; },
     async retrieveIntent(id) { const h = holds.find((x) => x.id === id); if (!h) throw new Error("no such intent"); return { ...h }; },
     // Like the server's openHolds: held AND waiting for the rider's bank check (Fable 3b: an unfinished check is an orphan too).
-    async openHolds() { return holds.filter((h) => h.status === "requires_capture" || h.status === "requires_action").map((h) => ({ ...h })); },
+    async openHolds() { calls.push({ op: "open_holds" }); return holds.filter((h) => h.status === "requires_capture" || h.status === "requires_action").map((h) => ({ ...h })); },
     async createAccount(i) { calls.push({ op: "account", ...i }); return { id: `acct_${i.driverId}` }; },
     async accountLink(i) { calls.push({ op: "link", ...i }); return { url: "https://connect.stripe.test/setup/x", expiresAt: new Date("2026-12-14T12:05:00Z") }; },
     async account() {
