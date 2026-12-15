@@ -6,6 +6,7 @@ name: Rule 0 check
 # Rule 47: seconds, no secrets, read-only token, only the 2 check files are
 # checked out. The PR body reaches the script through an env var only (never
 # pasted into the shell), so text in the body cannot run as a command.
+# Owner 2026-12-15: the same job also checks the release order boxes and the CLAUDE.md block (release_check.py).
 
 on:
   pull_request:
@@ -31,6 +32,9 @@ jobs:
           sparse-checkout: |
             .github/rule0/rule0_check.py
             .github/rule0/test_rule0_check.py
+            .github/rule0/release_check.py
+            .github/rule0/test_release_check.py
+            CLAUDE.md
           sparse-checkout-cone-mode: false
       - name: Check the Rule 0 table in the PR description
         env:
@@ -38,3 +42,9 @@ jobs:
         run: |
           python3 -m unittest discover -q -s .github/rule0 -p 'test_rule0_check.py'
           python3 .github/rule0/rule0_check.py
+      - name: "Release order: 3 boxes + CLAUDE.md block"
+        env:
+          RULE0_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          python3 -m unittest discover -q -s .github/rule0 -p 'test_release_check.py'
+          python3 .github/rule0/release_check.py
