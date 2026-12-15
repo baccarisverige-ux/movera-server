@@ -7,6 +7,8 @@ import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
 import { driverPayoutAccount, onboardingLink } from "./connect.js";
 import { cardFlows, cardServer, customerOf, riderCardDebts } from "./rideCard.js";
+import { contract } from "../contract/contract.js";
+import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
 import "./cardSchema.js";
 
 /**
@@ -21,7 +23,10 @@ export const CARD_LIMITS = { perRiderHour: 5, perAddressHour: 20, savedCards: 10
  * Fable security 9: the standing agreement the rider accepts when saving a card (sent to the app with the setup, stored
  * with the card): Movera may charge this card later without her in the app, for the final price and any amount owed.
  */
-export const OFF_SESSION_CONSENT = "By saving this card you allow Movera to charge it for the final price of your rides and for any amount you still owe after a ride, also when you are not in the app.";
+const CP = (contract as unknown as { cardPayments: { consentText: string; consentTexts: Record<Lang, string> } }).cardPayments;
+export const OFF_SESSION_CONSENT = CP.consentText;
+/** Fable 2 M7 (contract.json#cardPayments.consentTexts): the agreement in the rider's language (sv / fr / en). */
+export const consentTextOf = (lang: Lang): string => CP.consentTexts[lang] ?? CP.consentText;
 
 export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret: string; clock?: () => Date }) {
   const guard = { db: deps.db, jwtSecret: deps.jwtSecret, ...(deps.clock ? { clock: deps.clock } : {}) };
@@ -48,52 +53,66 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
     const saved = await deps.db.selectFrom("rider_cards").select((eb) => eb.fn.countAll<string>().as("n")).where("rider_id", "=", riderId).where("removed_at", "is", null).executeTakeFirstOrThrow();
     if (Number(saved.n) >= CARD_LIMITS.savedCards) throw new ApiError("conflict", `At most ${CARD_LIMITS.savedCards} saved cards.`, { reason: "card_limit_reached" });
   };
-  const cardView = (r: { payment_method_id: string; brand: string; last4: string; created_at: Date }) => ({ paymentMethodId: r.payment_method_id, brand: r.brand, last4: r.last4, createdAt: r.created_at.toISOString() });
+  // Fable 2 M5: SavedCard as the contract has it (expMonth / expYear included; a row saved before 0175 is filled from
+  // Stripe the first time it is listed).
+  type CardRow = { payment_method_id: string; brand: string; last4: string; created_at: Date; exp_month: number | null; exp_year: number | null };
+  const cardView = (r: CardRow) => ({ paymentMethodId: r.payment_method_id, brand: r.brand, last4: r.last4, expMonth: r.exp_month ?? 12, expYear: r.exp_year ?? 2099, createdAt: r.created_at.toISOString() });
+  const withExpiry = async (r: CardRow): Promise<CardRow> => {
+    const card = cardFlows();
+    if ((r.exp_month !== null && r.exp_year !== null) || !card) return r;
+    const pm = await card.paymentMethod(r.payment_method_id).catch(() => null);
+    if (!pm?.expMonth || !pm.expYear) return r;
+    await deps.db.updateTable("rider_cards").set({ exp_month: pm.expMonth, exp_year: pm.expYear }).where("payment_method_id", "=", r.payment_method_id).execute();
+    return { ...r, exp_month: pm.expMonth, exp_year: pm.expYear };
+  };
 
   // Start adding a card: the customer (made once), a SetupIntent for off-session use and the PaymentSheet keys.
   app.post(`${API_PREFIX}/rider/cards/setup-intent`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
     const { card, server } = needCard();
     await guardCardWrite(who.subjectId, request.ip);
-    return deps.db.transaction().execute(async (trx) => {
-      const customerId = await customerOf(trx, card, who.subjectId, now());
-      const count = await trx.selectFrom("rider_cards").select((eb) => eb.fn.countAll<string>().as("n")).where("rider_id", "=", who.subjectId).executeTakeFirstOrThrow();
-      // Radar signals on the setup (Fable security 4): who and from which address.
-      const si = await card.createSetupIntent({ customerId, idempotencyKey: `setup:${who.subjectId}:${count.n}:${now().getTime()}`, metadata: { riderId: who.subjectId, ip: request.ip } });
-      // Fable security 7: PaymentSheet reads the customer through a CustomerSession (not a legacy ephemeral key).
-      const session = await card.createCustomerSession({ customerId });
-      return { setupIntentId: si.id, clientSecret: si.clientSecret, customerId, customerSessionClientSecret: session.clientSecret, publishableKey: server.publishableKey, consentText: OFF_SESSION_CONSENT };
-    });
+    // Fable 2 M10: no transaction open while Stripe answers.
+    const customerId = await customerOf(deps.db, card, who.subjectId, now());
+    const count = await deps.db.selectFrom("rider_cards").select((eb) => eb.fn.countAll<string>().as("n")).where("rider_id", "=", who.subjectId).executeTakeFirstOrThrow();
+    // Radar signals on the setup (Fable security 4): who and from which address.
+    const si = await card.createSetupIntent({ customerId, idempotencyKey: `setup:${who.subjectId}:${count.n}:${now().getTime()}`, metadata: { riderId: who.subjectId, ip: request.ip } });
+    // Fable security 7: PaymentSheet reads the customer through a CustomerSession (not a legacy ephemeral key).
+    const session = await card.createCustomerSession({ customerId });
+    const lang = await noticeLanguage(deps.db, { actor: "rider", id: who.subjectId });
+    return { setupIntentId: si.id, clientSecret: si.clientSecret, customerId, customerSessionClientSecret: session.clientSecret, publishableKey: server.publishableKey, consentText: consentTextOf(lang) };
   });
   // The card the PaymentSheet saved: read from Stripe (it must be on this rider's customer); only id, brand, last 4 kept.
-  app.post(`${API_PREFIX}/rider/cards`, async (request) => {
+  app.post(`${API_PREFIX}/rider/cards`, async (request, reply) => {
     const who = await authenticate(request, guard, ["rider"]);
-    // consent: the rider accepted OFF_SESSION_CONSENT (Fable security 9); stored with the card.
+    // consent: the rider accepted the consent text (Fable security 9); stored with the card, in her language (M7).
     const { paymentMethodId } = parseBody(z.object({ paymentMethodId: z.string().regex(/^pm_[A-Za-z0-9_]{1,120}$/), consent: z.literal(true) }), request.body);
     const { card } = needCard();
     await guardCardWrite(who.subjectId, request.ip);
-    return deps.db.transaction().execute(async (trx) => {
-      const customerId = await customerOf(trx, card, who.subjectId, now());
-      const pm = await card.paymentMethod(paymentMethodId);
-      if (pm.customerId !== customerId) throw badRequest("This card was not added from this account.", "card_not_found");
-      const last4 = /^[0-9]{4}$/.test(pm.last4) ? pm.last4 : "0000";
-      await trx
-        .insertInto("rider_cards")
-        .values({ payment_method_id: pm.id, rider_id: who.subjectId, brand: pm.brand.slice(0, 40), last4, created_at: now(), removed_at: null, consent_text: OFF_SESSION_CONSENT, consent_at: now() })
-        .onConflict((oc) => oc.column("payment_method_id").doUpdateSet({ removed_at: null, consent_text: OFF_SESSION_CONSENT, consent_at: now() }).where("rider_cards.rider_id", "=", who.subjectId))
-        .execute();
-      const row = await trx.selectFrom("rider_cards").selectAll().where("payment_method_id", "=", pm.id).where("rider_id", "=", who.subjectId).executeTakeFirst();
-      if (!row) throw badRequest("This card was not added from this account.", "card_not_found");
-      return cardView(row);
-    });
+    // Fable 2 M10: Stripe is asked first, with no transaction open; then one short write.
+    const customerId = await customerOf(deps.db, card, who.subjectId, now());
+    const pm = await card.paymentMethod(paymentMethodId);
+    if (pm.customerId !== customerId) throw badRequest("This card was not added from this account.", "card_not_found");
+    const last4 = /^[0-9]{4}$/.test(pm.last4) ? pm.last4 : "0000";
+    const consent = consentTextOf(await noticeLanguage(deps.db, { actor: "rider", id: who.subjectId }));
+    const exp = { exp_month: pm.expMonth ?? null, exp_year: pm.expYear ?? null };
+    await deps.db
+      .insertInto("rider_cards")
+      .values({ payment_method_id: pm.id, rider_id: who.subjectId, brand: pm.brand.slice(0, 40), last4, created_at: now(), removed_at: null, consent_text: consent, consent_at: now(), ...exp })
+      .onConflict((oc) => oc.column("payment_method_id").doUpdateSet({ removed_at: null, consent_text: consent, consent_at: now(), ...exp }).where("rider_cards.rider_id", "=", who.subjectId))
+      .execute();
+    const row = await deps.db.selectFrom("rider_cards").selectAll().where("payment_method_id", "=", pm.id).where("rider_id", "=", who.subjectId).executeTakeFirst();
+    if (!row) throw badRequest("This card was not added from this account.", "card_not_found");
+    // Fable 2 M5: 201 with SavedCard (contract).
+    reply.code(201);
+    return cardView(row);
   });
   app.get(`${API_PREFIX}/rider/cards`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
     const rows = await deps.db.selectFrom("rider_cards").selectAll().where("rider_id", "=", who.subjectId).where("removed_at", "is", null).orderBy("created_at").execute();
-    return { cards: rows.map(cardView) };
+    return { cards: (await Promise.all(rows.map(withExpiry))).map(cardView) };
   });
   // Remove a saved card (Rule 21: the row is kept with removed_at; the card is detached at Stripe).
-  app.delete(`${API_PREFIX}/rider/cards/:paymentMethodId`, async (request) => {
+  app.delete(`${API_PREFIX}/rider/cards/:paymentMethodId`, async (request, reply) => {
     const who = await authenticate(request, guard, ["rider"]);
     const { paymentMethodId } = request.params as { paymentMethodId: string };
     const { card } = needCard();
@@ -105,7 +124,8 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
     if (held || owed) throw new ApiError("conflict", "This card is used by a ride or an amount you owe. Remove it after that is paid.", { reason: "card_in_use" });
     await card.detachPaymentMethod(paymentMethodId);
     await deps.db.updateTable("rider_cards").set({ removed_at: now() }).where("payment_method_id", "=", paymentMethodId).execute();
-    return { removed: true };
+    // Fable 2 M5: 204, no body (contract).
+    return reply.code(204).send();
   });
   // Fable security 6: the 3-D Secure client secret of the rider's OWN hold (402 payment_action_required names only the
   // id, so the secret is never in an error, a log or Sentry).
@@ -116,7 +136,7 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
     const { card } = needCard();
     const pi = await card.retrieveIntent(paymentIntentId);
     if (pi.metadata["riderId"] !== who.subjectId || pi.metadata["purpose"] !== "ride_fare" || pi.status !== "requires_action" || !pi.clientSecret) throw new ApiError("not_found", "No such payment.", { reason: "payment_not_found" });
-    return { paymentIntentId: pi.id, clientSecret: pi.clientSecret };
+    return { paymentIntentId: pi.id, clientSecret: pi.clientSecret, status: pi.status };
   });
   app.get(`${API_PREFIX}/rider/card-debts`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
@@ -131,6 +151,6 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
     const who = await authenticate(request, guard, ["driver"]);
     // Stripe sends the driver back here after its pages (an https page of this server's host unless set in the env).
     const back = process.env["STRIPE_CONNECT_RETURN_URL"] ?? `https://${request.hostname}/driver/payout-account/done`;
-    return deps.db.transaction().execute((trx) => onboardingLink(trx, who.subjectId, { refreshUrl: back, returnUrl: back }, now()));
+    return onboardingLink(deps.db, who.subjectId, { refreshUrl: back, returnUrl: back }, now());
   });
 }

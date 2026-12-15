@@ -1,5 +1,6 @@
 import { addTripNote, flagTrip, openTripCase, revealTripContact, tripNotes } from "./tripTools.js";
 import { needStripe, serverStripeStatus, type StripeApi } from "../payments/stripe.js";
+import { cardAdminRoutes, cardPaymentOf } from "./cardAdmin.js";
 import { listFeePayments, refundFeePayment, startFeePayment, StripeRefundBody } from "../riders/feeStripe.js";
 import { adminDriverPay, adminReceipt, resendReceipt } from "../trips/finish.js";
 import { ModerationBody } from "../riders/moderation.js";
@@ -87,7 +88,9 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     // routePolyline = the booked route, legRoute = the leg the live ETA follows (re-routes included). 0 Google calls.
     const leg = riderLegRoute(trip);
     const roads = { ...(trip.route_polyline ? { routePolyline: trip.route_polyline } : {}), ...(leg ? { legRoute: leg } : {}) };
-    return { ...(await withDriverPosition(deps.db, trip, tripProjection(trip, "admin", { now: now(), leg: true }), now())), ...roads, ...(radarZoneSend ? { radarZoneSend } : {}) };
+    // Fable 2 M8: the trip's card state (hold, captured, refunds queued / sent, card debt, open disputes).
+    const cardPayment = await cardPaymentOf(deps.db, trip);
+    return { ...(await withDriverPosition(deps.db, trip, tripProjection(trip, "admin", { now: now(), leg: true }), now())), ...roads, ...(radarZoneSend ? { radarZoneSend } : {}), ...(cardPayment ? { cardPayment } : {}) };
   });
   app.get(`${API_PREFIX}/admin/trips/:tripId/offers`, async (request) => {
     const who = await authenticateAdmin(request, guard, "trips.read");
@@ -189,7 +192,10 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
   // v0.18.10 (contract.json#finish.receipt, finish.driverMoney): receipt, resend it, change the driver's pay.
   app.get(`${API_PREFIX}/admin/trips/:tripId/receipt`, async (request) => {
     const who = await authenticateAdmin(request, guard, "trips.read");
-    return adminReceipt(deps.db, who, tripParam(request));
+    const receipt = await adminReceipt(deps.db, who, tripParam(request));
+    // Fable 2 M8: the receipt shows the card state too (admin only).
+    const cardPayment = await cardPaymentOf(deps.db, await adminTrip(deps.db, who, tripParam(request)));
+    return cardPayment ? { ...receipt, cardPayment } : receipt;
   });
   tool("receipt/resend", "trips.intervene", z.object({ reason: z.string().trim().min(1).max(1000) }), 200, (trx, who, id, body) => resendReceipt(trx, who, id, body, now()));
   // The trip's zone is checked before the body (another zone's admin gets 403, never a body error).
@@ -260,6 +266,8 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     return view;
   });
   // Live mode (contract.json#stripeFees.status): this server's Stripe mode (live, test or off + reason), never a key.
+  // Fable 2 M8: card money views and closing a card alert.
+  await cardAdminRoutes(app, { db: deps.db, jwtSecret: deps.jwtSecret, ...(deps.clock ? { clock: deps.clock } : {}) });
   app.get(`${API_PREFIX}/admin/payments/stripe-status`, async (request) => {
     await authenticateAdmin(request, guard, "finance.read");
     return serverStripeStatus();

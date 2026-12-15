@@ -1,5 +1,6 @@
 import type { Db, Executor } from "../db/db.js";
-import { releaseHeldShares, transferRun } from "../payments/connect.js";
+import { CARD_JOB_LOCK, withRunLock } from "../payments/cardOps.js";
+import { releaseHeldShares, transferRunLocked } from "../payments/connect.js";
 import { cancelOrphanHolds, cardFlows, cardSweep } from "../payments/rideCard.js";
 import type { TimerHandler } from "./timers.js";
 
@@ -30,11 +31,21 @@ handler.prepare = async (db, timer) => {
 };
 export const cardSweepHandler: TimerHandler = handler;
 
-/** One run of the card job (also what tests call): settle / renew / retry, transfers, held shares, orphan holds. */
-export async function cardJobRun(db: Db, now: Date): Promise<void> {
+/**
+ * One run of the card job (also what tests call): settle / renew / retry, transfers, held shares, orphan holds.
+ * Fable review 2026-12-14 (NO-GO 1, transfer race): the whole run holds the card job's run lock (cardOps.ts
+ * withRunLock); a copy that finds it taken skips this run and returns false (the next minute's run tries again).
+ */
+export async function cardJobRun(db: Db, now: Date): Promise<boolean> {
+  const ran = await withRunLock(db, CARD_JOB_LOCK, () => cardJobParts(db, now));
+  if (!ran) console.warn(JSON.stringify({ msg: "card job: another copy is running; this run skipped" }));
+  return ran;
+}
+
+async function cardJobParts(db: Db, now: Date): Promise<void> {
   const parts: Array<[string, () => Promise<unknown>]> = [
     ["sweep", () => cardSweep(db, now)],
-    ["transfers", () => transferRun(db, now)],
+    ["transfers", () => transferRunLocked(db, now)],
     ["release", async () => {
       const card = cardFlows();
       return card ? releaseHeldShares(db, card, now) : 0;

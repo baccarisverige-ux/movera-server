@@ -26,9 +26,27 @@ export async function alertOnce(trx: Executor, key: string, row: { zoneId?: stri
     .execute();
 }
 
+/**
+ * The ride a PaymentIntent belongs to. Fable 2 M6: not only the trip's main hold but also an extra hold of a route
+ * change or an old switched-away hold (trip_card_holds), and an off-session charge of the ride's rest or of its card
+ * debt (card_ops: the charge's id with ref = the trip, or the debt whose trip it is).
+ */
 async function tripOfIntent(trx: Trx, intentId: string | null) {
   if (!intentId) return undefined;
-  return trx.selectFrom("trips").selectAll().where("payment_intent_id", "=", intentId).executeTakeFirst();
+  const main = await trx.selectFrom("trips").selectAll().where("payment_intent_id", "=", intentId).executeTakeFirst();
+  if (main) return main;
+  const extra = await trx.selectFrom("trip_card_holds").select("trip_id").where("payment_intent_id", "=", intentId).executeTakeFirst();
+  const op = extra ? undefined : await trx.selectFrom("card_ops").select(["ref_id"]).where("stripe_id", "=", intentId).where("kind", "in", ["charge", "capture"]).executeTakeFirst();
+  const debtTrip = op?.ref_id.startsWith("cdb") ? await trx.selectFrom("rider_card_debts").select("trip_id").where("debt_id", "=", op.ref_id).executeTakeFirst() : undefined;
+  const tripId = extra?.trip_id ?? debtTrip?.trip_id ?? op?.ref_id;
+  return tripId ? trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirst() : undefined;
+}
+
+/** Fable 2 (SHOULD): Connect payout.failed (the driver's bank refused his payout): one alert per payout. */
+export async function connectPayoutFailed(trx: Executor, event: { account?: string; data: { object: Obj } }, now: Date): Promise<void> {
+  const o = event.data?.object ?? {};
+  const account = event.account ? await trx.selectFrom("driver_payout_accounts").select("driver_id").where("account_id", "=", event.account).executeTakeFirst() : undefined;
+  await alertOnce(trx, `payout_failed:${String(o["id"] ?? "")}`, { driverId: account?.driver_id ?? null, title: "A driver's bank payout failed", detail: `${event.account ?? ""} · ${String(o["failure_code"] ?? o["failure_message"] ?? "")}` }, now);
 }
 
 export async function handleCardEvent(trx: Trx, event: { type: string; data: { object: Obj } }, now: Date): Promise<boolean> {
@@ -42,6 +60,10 @@ export async function handleCardEvent(trx: Trx, event: { type: string; data: { o
       if (!trip && !intentId) return false;
       const disputeId = String(o["id"]);
       const status = String(o["status"] ?? "needs_response");
+      // Fable 2 N1: a dispute is closed once. A second charge.dispute.closed (Stripe may send it again under a new event
+      // id) changes nothing: the share kept the first time stays kept, nothing is taken twice or given back.
+      const known = await trx.selectFrom("card_disputes").select(["closed_at"]).where("dispute_id", "=", disputeId).forUpdate().executeTakeFirst();
+      if (known?.closed_at) return true;
       const evidence = trip
         ? {
             tripId: trip.trip_id,
@@ -77,16 +99,20 @@ export async function handleCardEvent(trx: Trx, event: { type: string; data: { o
         // of his transfer Movera keeps up to that (forfeited_minor); the rest is released to him by the card job. What
         // the held share does not cover is one "Other" line on his next payout (an adjustment), named with the reason
         // and the trip in card_dispute_adjustments. Never the same money twice.
-        const heldItems = await trx.selectFrom("card_transfer_items").select(["payout_id", "amount_minor"]).where("trip_id", "=", trip.trip_id).where("held", "=", true).where("outcome", "is", null).orderBy("payout_id").forUpdate().execute();
+        // Fable 2 N2: the kept part is ADDED to what an earlier lost dispute of this ride kept (never overwritten), and
+        // never more than the share still held (CHECK card_transfer_items_forfeit_range, migration 0175).
+        const heldItems = await trx.selectFrom("card_transfer_items").select(["payout_id", "amount_minor", "forfeited_minor"]).where("trip_id", "=", trip.trip_id).where("held", "=", true).where("outcome", "is", null).orderBy("payout_id").forUpdate().execute();
         let left = share;
         // v0.18.225 (driverPayoutDetails.disputes): the payout whose transfer held the kept share, named once on the row.
         let heldPayoutId: string | null = null;
         for (const item of heldItems) {
-          const keep = Math.min(left, Number(item.amount_minor));
+          const room = Number(item.amount_minor) - Number(item.forfeited_minor);
+          const keep = Math.min(left, room);
+          if (keep <= 0) continue;
           left -= keep;
           if (keep > 0 && heldPayoutId === null) heldPayoutId = item.payout_id;
-          const all = keep === Number(item.amount_minor);
-          await trx.updateTable("card_transfer_items").set(all ? { forfeited_minor: keep, outcome: "forfeited", released_at: now } : { forfeited_minor: keep }).where("payout_id", "=", item.payout_id).where("trip_id", "=", trip.trip_id).execute();
+          const all = keep === room;
+          await trx.updateTable("card_transfer_items").set(all ? { forfeited_minor: sql`forfeited_minor + ${keep}`, outcome: "forfeited", released_at: now } : { forfeited_minor: sql`forfeited_minor + ${keep}` }).where("payout_id", "=", item.payout_id).where("trip_id", "=", trip.trip_id).execute();
         }
         const take = left;
         let entryId: string | null = null;
@@ -121,6 +147,18 @@ export async function handleCardEvent(trx: Trx, event: { type: string; data: { o
       const trip = await tripOfIntent(trx, str(o["payment_intent"]));
       if (!trip) return false;
       await alertOnce(trx, `refund_failed:${String(o["id"])}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: "A card refund failed", detail: `${String(o["id"])} · ${o["failure_reason"] ?? ""}` }, now);
+      return true;
+    }
+    case "charge.refunded": {
+      // Fable 2 (SHOULD): a ride charge refunded. More refunded at Stripe than Movera sent (a refund made outside Movera,
+      // e.g. in Stripe's dashboard) is an alert, so the admin's books follow Stripe.
+      const intentId = str(o["payment_intent"]);
+      const trip = await tripOfIntent(trx, intentId);
+      if (!trip || !intentId) return false;
+      const ours = await trx.selectFrom("card_ops").select(["payload"]).where("kind", "=", "refund").where("ref_id", "=", trip.trip_id).where("status", "in", ["pending", "done"]).execute();
+      const known = ours.reduce((sum, r) => sum + ((r.payload as { paymentIntentId?: string; amountMinor?: number } | null)?.paymentIntentId === intentId ? Number((r.payload as { amountMinor?: number }).amountMinor ?? 0) : 0), 0);
+      const refunded = Number(o["amount_refunded"] ?? 0);
+      if (refunded > known) await alertOnce(trx, `refund_outside:${String(o["id"])}:${refunded}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: "A card refund was made outside Movera", detail: `${intentId} · ${refunded} refunded at Stripe, ${known} by Movera` }, now);
       return true;
     }
     case "transfer.reversed":

@@ -1,7 +1,7 @@
 import { sql, type RawBuilder } from "kysely";
 import type { Db, Executor } from "../db/db.js";
 import { alertOnce } from "./cardEvents.js";
-import { CardDeclined } from "./stripe.js";
+import { CardDeclined, StripeRefused } from "./stripe.js";
 import "./cardSchema.js";
 
 /**
@@ -45,26 +45,64 @@ export async function recordOp(db: Executor, key: string, answer: OpAnswer | nul
   return (await read(db, key))!;
 }
 
+/** A send in progress holds the row this long (a run that died mid-call leaves it to the next run after this). */
+export const LEASE_MS = 5 * 60 * 1000;
+/** Another run is sending this op right now (its lease is live): the item is tried again later (back-off). */
+export class OpBusy extends Error {
+  constructor(key: string) {
+    super(`card op ${key} is being sent by another run`);
+    this.name = "OpBusy";
+  }
+}
+
 /**
- * One Stripe money call through the outbox. `send` makes the call with idempotency key op.key; `find` asks Stripe
- * whether it was already made (used only for a row older than RECHECK_AFTER_MS). A refused card is `declined`; any other
- * error leaves the row pending and is thrown (the next run tries again with the same key).
+ * One Stripe money call through the outbox. `send` makes the call with idempotency key op.key and the STORED payload
+ * (Fable 2 B1: the first payload written wins, so a repeated run sends exactly the same amount under the same key and
+ * can never send a different amount with it); `find` asks Stripe whether it was already made (used only for a row older
+ * than RECHECK_AFTER_MS). A refused card is `declined`; any other error leaves the row pending and is thrown (the next
+ * run tries again with the same key). The send holds a lease (lease_until) so two runs never send one op at once.
  */
-export async function stripeOnce(db: Db, op: { key: string; kind: string; ref: string; payload?: unknown }, now: Date, send: () => Promise<OpAnswer>, find: () => Promise<OpAnswer | null>): Promise<OpRow> {
+export async function stripeOnce<P = unknown>(db: Db, op: { key: string; kind: string; ref: string; payload?: P }, now: Date, send: (payload: P) => Promise<OpAnswer>, find: () => Promise<OpAnswer | null>): Promise<OpRow> {
   const row = await claimOp(db, op, now);
   if (row.status !== "pending") return row;
-  if (now.getTime() - row.createdAt.getTime() > RECHECK_AFTER_MS) {
-    const found = await find();
-    if (found) return recordOp(db, op.key, found, now);
+  const leased = await db
+    .updateTable("card_ops")
+    .set({ lease_until: new Date(now.getTime() + LEASE_MS) })
+    .where("op_key", "=", op.key)
+    .where("status", "=", "pending")
+    .where((eb) => eb.or([eb("lease_until", "is", null), eb("lease_until", "<=", now)]))
+    .executeTakeFirst();
+  if (Number(leased.numUpdatedRows) === 0) {
+    const again = (await read(db, op.key))!;
+    if (again.status !== "pending") return again;
+    throw new OpBusy(op.key);
   }
-  let answer: OpAnswer;
+  const payload = (row.payload ?? op.payload) as P;
   try {
-    answer = await send();
-  } catch (e) {
-    if (!(e instanceof CardDeclined)) throw e;
-    return recordOp(db, op.key, null, now);
+    if (now.getTime() - row.createdAt.getTime() > RECHECK_AFTER_MS) {
+      const found = await find();
+      if (found) return await recordOp(db, op.key, found, now);
+    }
+    let answer: OpAnswer;
+    try {
+      answer = await send(payload);
+    } catch (e) {
+      // Fable 2 (SHOULD): a 400 Stripe gives to the request (StripeRefused) is a refusal, never an outage to retry.
+      if (!(e instanceof CardDeclined) && !(e instanceof StripeRefused)) throw e;
+      return await recordOp(db, op.key, null, now);
+    }
+    return await recordOp(db, op.key, answer, now);
+  } finally {
+    await db.updateTable("card_ops").set({ lease_until: null }).where("op_key", "=", op.key).execute().catch(() => undefined);
   }
-  return recordOp(db, op.key, answer, now);
+}
+
+/** The amount an op was planned with (its stored payload), or null when the op does not exist. */
+export async function plannedOp(db: Executor, key: string): Promise<(OpRow & { amountMinor: number | null }) | null> {
+  const row = await read(db, key);
+  if (!row) return null;
+  const amount = (row.payload as { amountMinor?: unknown } | null)?.amountMinor;
+  return { ...row, amountMinor: typeof amount === "number" ? amount : null };
 }
 
 /**
@@ -101,3 +139,24 @@ export async function noteSuccess(db: Db, ref: string): Promise<void> {
 
 /** Query filter: the item is not waiting on its back-off. `ref` is the SQL expression of the item's ref id. */
 export const notBackedOff = (ref: RawBuilder<string>, now: Date) => sql<boolean>`not exists (select 1 from card_job_failures f where f.ref_id = ${ref} and f.next_try_at > ${now})`;
+
+/**
+ * Fable review 2026-12-14 (NO-GO 1, transfer race): the timer runs the card job's `prepare` with no transaction and no
+ * lock, so two server copies could both send card_payout:<payout>. One card job run at a time across every copy: a
+ * session-level try advisory lock on one dedicated connection, held for the whole run. A copy that finds it taken runs
+ * nothing (returns false). Released in finally, and by Postgres with the connection if that connection dies.
+ */
+export const CARD_JOB_LOCK = "movera_card_job";
+
+export async function withRunLock(db: Db, name: string, work: () => Promise<void>): Promise<boolean> {
+  return db.connection().execute(async (conn) => {
+    const got = await sql<{ ok: boolean }>`SELECT pg_try_advisory_lock(hashtext(${name})) AS ok`.execute(conn);
+    if (got.rows[0]?.ok !== true) return false;
+    try {
+      await work();
+      return true;
+    } finally {
+      await sql`SELECT pg_advisory_unlock(hashtext(${name}))`.execute(conn).catch(() => undefined);
+    }
+  });
+}

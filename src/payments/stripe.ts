@@ -7,6 +7,17 @@ import { stripeKeyStatus, type StripeEnv, type StripeMode } from "./stripeKeys.j
 export { serverStripeStatus, setServerStripeStatus, stripeKeyStatus, type StripeKeyStatus, type StripeMode, type StripeOffReason } from "./stripeKeys.js";
 
 class AlreadyRefunded extends Error {}
+/**
+ * Fable 2 (SHOULD): Stripe refused the REQUEST itself (HTTP 400 invalid_request_error, e.g. a capture of a hold that is
+ * gone or above what it holds). Not an outage: the outbox records it as refused (never retried with the same key).
+ * An idempotency-key conflict (idempotency_error) is not this: it stays an error for the operator.
+ */
+export class StripeRefused extends Error {
+  constructor(readonly code: string) {
+    super(`stripe refused the request: ${code}`);
+    this.name = "StripeRefused";
+  }
+}
 /** v0.18.223 (contract.json#cardPayments): Stripe refused the card (HTTP 402 card_error). Never an outage. */
 export class CardDeclined extends Error {
   constructor(readonly declineCode: string) {
@@ -101,7 +112,7 @@ export interface StripeCardApi {
   createCustomerSession(input: { customerId: string }): Promise<{ clientSecret: string }>;
   /** The platform's available balance in a currency (minor units), for the check before the weekly transfers. */
   availableBalance(currency: string): Promise<number>;
-  paymentMethod(id: string): Promise<{ id: string; customerId: string | null; brand: string; last4: string }>;
+  paymentMethod(id: string): Promise<{ id: string; customerId: string | null; brand: string; last4: string; expMonth?: number; expYear?: number }>;
   detachPaymentMethod(id: string): Promise<void>;
   /** A manual-capture hold, confirmed now (the rider is in the app). */
   hold(input: { amountMinor: number; currency: string; customerId: string; paymentMethodId: string; metadata: Record<string, string>; idempotencyKey: string }): Promise<CardIntent>;
@@ -148,6 +159,7 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
       const code = String(error["code"] ?? "");
       if (code === "charge_already_refunded") throw new AlreadyRefunded();
       if (res.status === 402 || error["type"] === "card_error") throw new CardDeclined(String(error["decline_code"] ?? code ?? "card_declined"));
+      if (res.status === 400 && error["type"] === "invalid_request_error") throw new StripeRefused(code || "invalid_request");
       throw new ApiError("unavailable", "The card payment service did not answer.", { reason: "payments_unavailable" });
     }
     return body;
@@ -202,7 +214,7 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     async paymentMethod(id) {
       const pm = await get(`payment_methods/${encodeURIComponent(id)}`);
       const c = (pm["card"] ?? {}) as Record<string, unknown>;
-      return { id: String(pm["id"]), customerId: pm["customer"] ? String(pm["customer"]) : null, brand: String(c["brand"] ?? "card"), last4: String(c["last4"] ?? "0000") };
+      return { id: String(pm["id"]), customerId: pm["customer"] ? String(pm["customer"]) : null, brand: String(c["brand"] ?? "card"), last4: String(c["last4"] ?? "0000"), ...(typeof c["exp_month"] === "number" ? { expMonth: c["exp_month"] } : {}), ...(typeof c["exp_year"] === "number" ? { expYear: c["exp_year"] } : {}) };
     },
     async detachPaymentMethod(id) {
       await post(`payment_methods/${encodeURIComponent(id)}/detach`, {});
@@ -318,8 +330,11 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
  * secret key. main.ts calls this before anything else (buildApp itself only turns Stripe off, as stripeFees.status says).
  */
 export function refuseLiveKeysOutsideProduction(env: StripeEnv): void {
-  const production = (env.MOVERA_ENV ?? "production") === "production";
-  if (!production && (env.STRIPE_SECRET_KEY ?? "").startsWith("sk_live_")) throw new Error("A live Stripe secret key (sk_live_) is set outside production: refused to start.");
+  // Fable 2 M9: only an EXPLICIT MOVERA_ENV=production may hold a live key (secret sk_live_ or restricted rk_live_); an
+  // unset MOVERA_ENV is not production here (main.ts passes the raw variable, before the env default is applied).
+  const production = env.MOVERA_ENV === "production";
+  const key = env.STRIPE_SECRET_KEY ?? "";
+  if (!production && (key.startsWith("sk_live_") || key.startsWith("rk_live_"))) throw new Error("A live Stripe secret key (sk_live_ / rk_live_) is set outside production: refused to start.");
 }
 
 /** Off (stripeKeyStatus not test or live): the Stripe routes answer 503 payments_unavailable. */
@@ -351,7 +366,7 @@ export function stripeSignatureHeader(rawBody: string, secret: string, at: Date)
   return `t=${t},v1=${createHmac("sha256", secret).update(`${t}.${rawBody}`).digest("hex")}`;
 }
 
-export type StripeEvent = { id: string; type: string; livemode?: unknown; data: { object: Record<string, unknown> } };
+export type StripeEvent = { id: string; type: string; livemode?: unknown; account?: string; data: { object: Record<string, unknown> } };
 
 /**
  * Money review (4): when what a payment pays for stops being owed another way (Mark as paid, waive, paid with a ride),

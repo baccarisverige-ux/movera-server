@@ -41,7 +41,8 @@ import { scrubText } from "./telemetry/scrub.js";
 
 const env = readEnv();
 // v0.18.223 (cardPayments.testMode): never start outside production with a live Stripe secret key.
-refuseLiveKeysOutsideProduction(env);
+// Fable 2 M9: the RAW MOVERA_ENV decides (readEnv defaults a missing one to production; a missing one never allows live keys).
+refuseLiveKeysOutsideProduction({ ...env, MOVERA_ENV: process.env["MOVERA_ENV"]?.trim() === "production" ? "production" : undefined });
 
 // Rule 28: a database error escaping a background promise is logged, never fatal; the logger is the app's once it exists.
 let fatalLog: { error: (data: object, message: string) => void } = { error: (data, message) => console.error(message, scrubText((data as { err?: Error }).err?.message ?? "")) };

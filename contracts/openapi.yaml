@@ -783,6 +783,8 @@ paths:
                 $ref: '#/components/schemas/TripProjection'
         '400':
           $ref: '#/components/responses/BadRequest'
+          description: 'v0.18.223 Fable 2 (contract.json#cardPayments): business_profile_card_only (a business ride with cash
+            or the wallet).'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -916,7 +918,12 @@ paths:
         → { paymentIntentId, clientSecret, status } of the rider''s own ride hold only (3-D Secure). POST /trips with paymentMethod
         card needs paymentMethodId = one of the rider''s saved, not deleted cards: missing → 400 invalid_request reason payment_method_required;
         unknown, deleted or another rider''s → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time
-        pm_ from the Apple Pay sheet as paymentMethodId (not saved).'
+        pm_ from the Apple Pay sheet as paymentMethodId (not saved). v0.18.223 Fable 2 (contract.json#cardPayments): Fable
+        2 payment review (2026-12-14): Owner rule: the Business profile is paid by card, Apple Pay or Google Pay ONLY, never
+        pay in car (cash) and never the wallet. POST /trips takes an optional rideProfile personal | business (default personal);
+        a business booking with paymentMethod cash or wallet is 400 invalid_request reason business_profile_card_only, and
+        a business ride can never switch to cash (payment_method_locked). The rider app sends rideProfile business while the
+        Business switch is on and shows only card / Apple Pay / Google Pay there.'
   /trips/{tripId}:
     get:
       operationId: getTrip
@@ -1006,7 +1013,9 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
           description: 'v0.18.223 (contract.json#cardPayments): an ended ride cannot switch its payment method (invalid_transition,
-            reason trip_ended).'
+            reason trip_ended). v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14): A ride''s
+            payment method can be switched to a card method at most 3 times while a card hold is open (each switch places
+            a new hold); the 4th is 409 conflict reason payment_switch_limit and nothing is held.'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -1073,7 +1082,10 @@ paths:
         card) change, Trip.version + 1, and the old hold is released. The same method and card again changes nothing. To cash:
         never from card / apple_pay / google_pay (400 invalid_request reason payment_method_locked); from the wallet it is
         allowed. An ended ride cannot switch (409 invalid_transition reason trip_ended). The zone''s method rules apply as
-        at booking (payment_method_off / payment_method_not_available / card_not_found).'
+        at booking (payment_method_off / payment_method_not_available / card_not_found). v0.18.223 Fable 2 (contract.json#cardPayments):
+        Fable 2 payment review (2026-12-14): Owner rule: card, Apple Pay and Google Pay can never switch to pay in car, so
+        no card-ride text (a decline, a 3-D Secure check, a refused switch, an extra hold of a route change) offers paying
+        in the car; the rider is asked to choose another card.'
   /trips/{tripId}/route-quote:
     post:
       operationId: quoteRouteChange
@@ -26490,7 +26502,9 @@ paths:
       operationId: createDriverPayoutOnboardingLink
       summary: Start or continue adding the bank (Stripe Connect Express onboarding link)
       description: 'v0.18.223 (contract.json#cardPayments): 503 payout_onboarding_unavailable when Stripe is not configured
-        on this server.'
+        on this server. v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14): Stripe Connect
+        payouts are for drivers of card-payment countries only: a driver of a cash-only country (Tunisia) cannot start Stripe
+        onboarding (POST /driver/payout-account/onboarding-link → 409 conflict reason payout_country_not_supported).'
       tags:
       - Driver · Money
       x-actor:
@@ -26805,7 +26819,13 @@ paths:
         weekly payout (drivers.owes when none comes), recorded with its reason (card_dispute_lost) and the trip, so the driver
         Wallet can show it. Example: a 300 kr ride, 30 kr disputed and lost, his share 80 %: 24 kr is taken, nothing else.
         Disputes, failed refunds, reversed or failed transfers and a low Stripe balance raise a payment_failed alert for the
-        admin.'
+        admin. v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14): besides account.updated,
+        the Connect endpoint acts on payout.failed (a driver''s bank refused his payout: a payment_failed alert naming the
+        driver); the platform endpoint acts on charge.refunded of a ride charge (more refunded at Stripe than Movera sent
+        = a refund made outside Movera: an alert on the trip). A Connect transfer the card job has claimed (in flight) is
+        never marked paid by hand (409 paid_by_card_transfer), even if the driver''s account turned pending since. A Stripe
+        answer HTTP 400 (invalid request, e.g. a capture of a hold that is gone) is a refusal, not an outage: a refused capture
+        is charged off-session at once.'
       tags:
       - System
       x-actor: []
@@ -26875,6 +26895,115 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/payments/card:
+    get:
+      operationId: adminCardMoney
+      summary: 'Card money: debts, disputes, held shares, transfers, Connect accounts, open card alerts'
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14, Rule 0): the admin
+        sees what the server does with card money. GET /admin/payments/card (finance.read) → CardMoneyOverview: card debts
+        (open, next_payment, paid, waived), disputes (with the driver''s share taken), held driver shares (dispute / unsettled;
+        kept part and outcome), Connect transfers (with what was reversed), drivers'' Connect accounts (pending / active)
+        and the open card alerts, newest 200 each, within the admin''s zones. POST /admin/payments/card-alerts/{alertKey}/close
+        (finance.edit, body { note? }) closes a card alert (who and when kept, audited; another zone''s alert 403 zone_out_of_scope);
+        a closed alert is no longer served as a payment_failed alert. The admin trip read (GET /admin/trips/{tripId}) and
+        the admin receipt (GET /admin/trips/{tripId}/receipt) carry cardPayment (CardPaymentState) on a ride that was ever
+        held on a card: state, hold, captured, availableOn, refundQueued / refundSent / refundRefused, the card debt and the
+        number of open disputes.'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: finance.read
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardMoneyOverview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/payments/card-alerts/{alertKey}/close:
+    post:
+      operationId: adminCloseCardAlert
+      summary: Close a card alert
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14, Rule 0): the admin
+        sees what the server does with card money. GET /admin/payments/card (finance.read) → CardMoneyOverview: card debts
+        (open, next_payment, paid, waived), disputes (with the driver''s share taken), held driver shares (dispute / unsettled;
+        kept part and outcome), Connect transfers (with what was reversed), drivers'' Connect accounts (pending / active)
+        and the open card alerts, newest 200 each, within the admin''s zones. POST /admin/payments/card-alerts/{alertKey}/close
+        (finance.edit, body { note? }) closes a card alert (who and when kept, audited; another zone''s alert 403 zone_out_of_scope);
+        a closed alert is no longer served as a payment_failed alert. The admin trip read (GET /admin/trips/{tripId}) and
+        the admin receipt (GET /admin/trips/{tripId}/receipt) carry cardPayment (CardPaymentState) on a ride that was ever
+        held on a card: state, hold, captured, availableOn, refundQueued / refundSent / refundRefused, the card debt and the
+        number of open disputes.'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: finance.edit
+      parameters:
+      - name: alertKey
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 300
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloseCardAlertRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardAlert'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -29018,6 +29147,10 @@ components:
             line. A trip that never showed it (setting off, no Movera discount at accept) never gets the field. Absent on
             a trip cancelled without a paid end. OFF (the default): TripProjection.taximeter and CompletePreview.taximeter
             are absent; every answer is byte-identical to the setting not existing.'
+        cardPayment:
+          allOf:
+          - $ref: '#/components/schemas/CardPaymentState'
+          description: 'v0.18.223 Fable 2 (contract.json#cardPayments): admin trip read only; a ride ever held on a card.'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
@@ -38943,6 +39076,9 @@ components:
           - $ref: '#/components/schemas/CompletePreview'
           description: 'v0.18.1: with reason price_changed on POST /trips/{tripId}/complete, the fresh frozen price to show
             and collect (CONTRACT.md §26).'
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14): errorTexts give every
+        payment error reason in en / sv / fr; the apps show the text of the reason in the rider''s / driver''s language (never
+        the server''s English message). The server''s own message is the en text.'
     ConflictError:
       allOf:
       - $ref: '#/components/schemas/Error'
@@ -39726,6 +39862,18 @@ components:
             minLength: 2
             maxLength: 40
           - type: 'null'
+        rideProfile:
+          type: string
+          enum:
+          - personal
+          - business
+          default: personal
+          description: 'v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14): Owner rule: the
+            Business profile is paid by card, Apple Pay or Google Pay ONLY, never pay in car (cash) and never the wallet.
+            POST /trips takes an optional rideProfile personal | business (default personal); a business booking with paymentMethod
+            cash or wallet is 400 invalid_request reason business_profile_card_only, and a business ride can never switch
+            to cash (payment_method_locked). The rider app sends rideProfile business while the Business switch is on and
+            shows only card / Apple Pay / Google Pay there.'
       not:
         anyOf:
         - required:
@@ -45658,6 +45806,10 @@ components:
             the next number is taken in the paid end''s transaction, so a rolled-back completion takes none: the numbers of
             a country and year are 1, 2, 3, … with no gap and no number twice (unique), also under parallel completions. Trips
             paid before the server''s migration have no number: the field is absent (never invented).'
+        cardPayment:
+          allOf:
+          - $ref: '#/components/schemas/CardPaymentState'
+          description: 'v0.18.223 Fable 2 (contract.json#cardPayments): admin receipt only; a ride ever held on a card.'
     ReceiptResendCommand:
       type: object
       required:
@@ -55573,26 +55725,36 @@ components:
         Stripe fee (never taken from the driver). No account or not yet active: the amount is kept in heldBalance and paid
         in the first weekly payout after the account is active. A payout sent as a Connect transfer is never marked paid by
         hand: the admin ''mark paid'' answers 409 conflict reason paid_by_card_transfer. Admin only (existing refund flow);
-        the rider''s card is refunded by Movera. The driver''s share is taken back only when the admin ticks ''Take from driver'':
-        it is then a line on his next weekly payout (subtracted from the transfer); with no later payout it becomes a drivers.owes
-        debt. Never a Stripe transfer reversal. Disputes follow disputeHold: while a dispute is open the driver''s share of
-        that ride is held out of his weekly transfer; (lost: see below); a won dispute takes nothing and the held share is
-        sent once the dispute closes and the money is settled. Lost dispute (owner, server #396 at 09524136): When Movera
-        loses a dispute the rider gets the disputed amount back through Stripe, and the driver loses ONLY his share of that
-        amount (disputed amount × his earnings ÷ fare), never the whole ride. If his share of that ride is still held back
-        for the dispute, Movera keeps only that amount from it and the rest is paid to him; anything not covered by a held
-        share is one ''Other'' line (an adjustment) on his next weekly payout (drivers.owes when none comes), recorded with
-        its reason (card_dispute_lost) and the trip, so the driver Wallet can show it. Example: a 300 kr ride, 30 kr disputed
-        and lost, his share 80 %: 24 kr is taken, nothing else. Disputes, failed refunds, reversed or failed transfers and
-        a low Stripe balance raise a payment_failed alert for the admin. Drivers are paid only from settled funds. Each ride''s
-        card money becomes available in Movera''s Stripe balance at the charge''s balance_transaction.available_on (7 days
-        assumed when Stripe does not say). A card ride whose money is not yet available is held out of that week''s transfer
-        (server-only: card_transfer_items, hold_reason unsettled) and sent in a separate transfer as soon as it is available.
-        The driver''s payout lists the ride as paid; the held part stays in his money until it is sent. While a card ride
-        has an open dispute, the driver''s share of that ride is held out of his weekly transfer (hold_reason dispute). Won:
-        the held share is sent once the dispute closes and the ride''s money is settled. Lost: Movera keeps the held share;
-        only the part of the clawback above it is taken back (a payout line, or drivers.owes when no later payout comes).
-        The same money is never taken twice. A ride under dispute is never sent to the driver while the dispute is open.'
+        the rider''s card is refunded by Movera. Fable 2 payment review (2026-12-14): the card gets back at most what it paid:
+        a refund is spread over every card payment of the ride (the captured hold, the extra holds of route changes, the off-session
+        charge of the rest and the charges of its card debt), each less the refunds made on it before. A refund while the
+        card is still held is not a Stripe refund: the end of the ride captures that much less. A refund first lowers the
+        ride''s open card debt (waived when nothing is left: it is then never charged). The card refund is queued with the
+        refund and sent by the server''s card job, with no database transaction open; while Stripe is off it waits and is
+        never shown as sent; a refund Stripe refuses is a payment_failed alert. The driver''s share is taken back only when
+        the admin ticks ''Take from driver'': it is then a line on his next weekly payout (subtracted from the transfer);
+        with no later payout it becomes a drivers.owes debt. Never a Stripe transfer reversal. Disputes follow disputeHold:
+        while a dispute is open the driver''s share of that ride is held out of his weekly transfer; (lost: see below); a
+        won dispute takes nothing and the held share is sent once the dispute closes and the money is settled. Lost dispute
+        (owner, server #396 at 09524136): When Movera loses a dispute the rider gets the disputed amount back through Stripe,
+        and the driver loses ONLY his share of that amount (disputed amount × his earnings ÷ fare), never the whole ride.
+        If his share of that ride is still held back for the dispute, Movera keeps only that amount from it and the rest is
+        paid to him; anything not covered by a held share is one ''Other'' line (an adjustment) on his next weekly payout
+        (drivers.owes when none comes), recorded with its reason (card_dispute_lost) and the trip, so the driver Wallet can
+        show it. Example: a 300 kr ride, 30 kr disputed and lost, his share 80 %: 24 kr is taken, nothing else. Disputes,
+        failed refunds, reversed or failed transfers and a low Stripe balance raise a payment_failed alert for the admin.
+        Drivers are paid only from settled funds. Each ride''s card money becomes available in Movera''s Stripe balance at
+        the charge''s balance_transaction.available_on (7 days assumed when Stripe does not say). A card ride whose money
+        is not yet available is held out of that week''s transfer (server-only: card_transfer_items, hold_reason unsettled)
+        and sent in a separate transfer as soon as it is available. The driver''s payout lists the ride as paid; the held
+        part stays in his money until it is sent. While a card ride has an open dispute, the driver''s share of that ride
+        is held out of his weekly transfer (hold_reason dispute). Won: the held share is sent once the dispute closes and
+        the ride''s money is settled. Lost (owner 2026-12-14): the driver loses ONLY his share of the disputed amount (disputed
+        amount × his earnings ÷ fare), never the whole held share: e.g. a 300 kr ride, 30 kr disputed and lost, his share
+        80 %: 24 kr. Movera keeps that much from his held share and the rest is sent to him; only what the held share does
+        not cover is one ''Other'' line on his next weekly payout (drivers.owes when no later payout comes). Two lost disputes
+        of one ride add up; a dispute closed again (the same dispute sent twice) changes nothing. The same money is never
+        taken twice. A ride under dispute is never sent to the driver while the dispute is open.'
       required:
       - status
       - heldBalance
@@ -55716,7 +55878,10 @@ components:
           type: string
           minLength: 1
           description: 'Shown above the save button: By saving this card you allow Movera to charge it for the final price
-            of your rides and for any amount you still owe after a ride, also when you are not in the app.'
+            of your rides and for any amount you still owe after a ride, also when you are not in the app. v0.18.223 Fable
+            2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14): POST /rider/cards/setup-intent answers consentText
+            in the rider''s language (consentTexts sv / fr / en, the notice-language rule: her language, else the zone country''s,
+            else en); the text she saw is stored with the card.'
       additionalProperties: false
     SaveCardRequest:
       type: object
@@ -55802,6 +55967,354 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CardDebt'
+      additionalProperties: false
+    CardPaymentState:
+      type: object
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14, Rule 0): the admin
+        sees what the server does with card money. GET /admin/payments/card (finance.read) → CardMoneyOverview: card debts
+        (open, next_payment, paid, waived), disputes (with the driver''s share taken), held driver shares (dispute / unsettled;
+        kept part and outcome), Connect transfers (with what was reversed), drivers'' Connect accounts (pending / active)
+        and the open card alerts, newest 200 each, within the admin''s zones. POST /admin/payments/card-alerts/{alertKey}/close
+        (finance.edit, body { note? }) closes a card alert (who and when kept, audited; another zone''s alert 403 zone_out_of_scope);
+        a closed alert is no longer served as a payment_failed alert. The admin trip read (GET /admin/trips/{tripId}) and
+        the admin receipt (GET /admin/trips/{tripId}/receipt) carry cardPayment (CardPaymentState) on a ride that was ever
+        held on a card: state, hold, captured, availableOn, refundQueued / refundSent / refundRefused, the card debt and the
+        number of open disputes.'
+      required:
+      - state
+      - hold
+      - captured
+      - availableOn
+      - refundQueued
+      - refundSent
+      - refundRefused
+      - debt
+      - openDisputes
+      properties:
+        state:
+          type: string
+          enum:
+          - held
+          - captured
+          - released
+          - debt
+          description: The ride's card state.
+        hold:
+          oneOf:
+          - $ref: '#/components/schemas/Money'
+          - type: 'null'
+          description: The main hold.
+        captured:
+          oneOf:
+          - $ref: '#/components/schemas/Money'
+          - type: 'null'
+          description: What the card paid (captures and charges).
+        availableOn:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+        refundQueued:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Card refunds waiting to be sent (Stripe off or not yet run).
+        refundSent:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Card refunds sent to Stripe.
+        refundRefused:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Card refunds Stripe refused (an alert is raised).
+        debt:
+          oneOf:
+          - type: object
+            required:
+            - amount
+            - status
+            properties:
+              amount:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: Owed.
+              status:
+                type: string
+                enum:
+                - open
+                - next_payment
+                - paid
+                - waived
+            additionalProperties: false
+          - type: 'null'
+        openDisputes:
+          type: integer
+          minimum: 0
+      additionalProperties: false
+    CardAlert:
+      type: object
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): a card money problem for the admin.'
+      required:
+      - alertKey
+      - zoneId
+      - tripId
+      - driverId
+      - title
+      - detail
+      - createdAt
+      - closedAt
+      properties:
+        alertKey:
+          type: string
+          minLength: 1
+        zoneId:
+          type:
+          - string
+          - 'null'
+        tripId:
+          type:
+          - string
+          - 'null'
+        driverId:
+          type:
+          - string
+          - 'null'
+        title:
+          type: string
+        detail:
+          type:
+          - string
+          - 'null'
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        closedAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+      additionalProperties: false
+    CardMoneyOverview:
+      type: object
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14, Rule 0): the admin
+        sees what the server does with card money. GET /admin/payments/card (finance.read) → CardMoneyOverview: card debts
+        (open, next_payment, paid, waived), disputes (with the driver''s share taken), held driver shares (dispute / unsettled;
+        kept part and outcome), Connect transfers (with what was reversed), drivers'' Connect accounts (pending / active)
+        and the open card alerts, newest 200 each, within the admin''s zones. POST /admin/payments/card-alerts/{alertKey}/close
+        (finance.edit, body { note? }) closes a card alert (who and when kept, audited; another zone''s alert 403 zone_out_of_scope);
+        a closed alert is no longer served as a payment_failed alert. The admin trip read (GET /admin/trips/{tripId}) and
+        the admin receipt (GET /admin/trips/{tripId}/receipt) carry cardPayment (CardPaymentState) on a ride that was ever
+        held on a card: state, hold, captured, availableOn, refundQueued / refundSent / refundRefused, the card debt and the
+        number of open disputes.'
+      required:
+      - debts
+      - disputes
+      - heldShares
+      - transfers
+      - accounts
+      - alerts
+      properties:
+        debts:
+          type: array
+          items:
+            type: object
+            required:
+            - tripId
+            - riderId
+            - amount
+            - status
+            - retries
+            - nextRetryAt
+            - createdAt
+            - paidAt
+            properties:
+              tripId:
+                $ref: '#/components/schemas/Id'
+              riderId:
+                $ref: '#/components/schemas/Id'
+              amount:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: Owed.
+              status:
+                type: string
+                enum:
+                - open
+                - next_payment
+                - paid
+                - waived
+              retries:
+                type: integer
+                minimum: 0
+              nextRetryAt:
+                oneOf:
+                - $ref: '#/components/schemas/Timestamp'
+                - type: 'null'
+              createdAt:
+                $ref: '#/components/schemas/Timestamp'
+              paidAt:
+                oneOf:
+                - $ref: '#/components/schemas/Timestamp'
+                - type: 'null'
+            additionalProperties: false
+        disputes:
+          type: array
+          items:
+            type: object
+            required:
+            - disputeId
+            - tripId
+            - amount
+            - reason
+            - status
+            - createdAt
+            - closedAt
+            - driverShareTaken
+            properties:
+              disputeId:
+                type: string
+                minLength: 1
+              tripId:
+                type:
+                - string
+                - 'null'
+              amount:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: Disputed.
+              reason:
+                type:
+                - string
+                - 'null'
+              status:
+                type: string
+              createdAt:
+                $ref: '#/components/schemas/Timestamp'
+              closedAt:
+                oneOf:
+                - $ref: '#/components/schemas/Timestamp'
+                - type: 'null'
+              driverShareTaken:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: The driver's share of a lost dispute (0 otherwise).
+            additionalProperties: false
+        heldShares:
+          type: array
+          items:
+            type: object
+            required:
+            - payoutId
+            - tripId
+            - driverId
+            - amount
+            - kept
+            - reason
+            - outcome
+            - releasedAt
+            - createdAt
+            properties:
+              payoutId:
+                $ref: '#/components/schemas/Id'
+              tripId:
+                $ref: '#/components/schemas/Id'
+              driverId:
+                $ref: '#/components/schemas/Id'
+              amount:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: The driver's share held out.
+              kept:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: What Movera kept after a lost dispute.
+              reason:
+                type:
+                - string
+                - 'null'
+                enum:
+                - dispute
+                - unsettled
+                - null
+              outcome:
+                type:
+                - string
+                - 'null'
+                enum:
+                - released
+                - forfeited
+                - null
+              releasedAt:
+                oneOf:
+                - $ref: '#/components/schemas/Timestamp'
+                - type: 'null'
+              createdAt:
+                $ref: '#/components/schemas/Timestamp'
+            additionalProperties: false
+        transfers:
+          type: array
+          items:
+            type: object
+            required:
+            - payoutId
+            - driverId
+            - transferId
+            - amount
+            - reversed
+            - createdAt
+            properties:
+              payoutId:
+                $ref: '#/components/schemas/Id'
+              driverId:
+                $ref: '#/components/schemas/Id'
+              transferId:
+                type: string
+                minLength: 1
+              amount:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: Sent.
+              reversed:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: Taken back by Stripe.
+              createdAt:
+                $ref: '#/components/schemas/Timestamp'
+            additionalProperties: false
+        accounts:
+          type: array
+          items:
+            type: object
+            required:
+            - driverId
+            - firstName
+            - status
+            - createdAt
+            - updatedAt
+            properties:
+              driverId:
+                $ref: '#/components/schemas/Id'
+              firstName:
+                type: string
+              status:
+                type: string
+                enum:
+                - pending
+                - active
+              createdAt:
+                $ref: '#/components/schemas/Timestamp'
+              updatedAt:
+                $ref: '#/components/schemas/Timestamp'
+            additionalProperties: false
+        alerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/CardAlert'
+      additionalProperties: false
+    CloseCardAlertRequest:
+      type: object
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): close a card alert.'
+      properties:
+        note:
+          type: string
+          maxLength: 1000
+          description: Why it is closed.
       additionalProperties: false
     PayoutDebt:
       type: object

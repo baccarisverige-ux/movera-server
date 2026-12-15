@@ -44,7 +44,8 @@ describe("0174_payout_adjustments on a database at 0172", () => {
     const entriesBefore = (await q(`SELECT * FROM earnings_entries ORDER BY entry_id`)).rows;
     const itemsBefore = (await q(`SELECT * FROM card_transfer_items ORDER BY trip_id`)).rows;
 
-    expect(await migrate(database.pool)).toEqual(["0174_payout_adjustments.sql"]);
+    // 0175_card_review_fixes (v0.18.223 Fable 2 card fixes) follows in the same start.
+    expect(await migrate(database.pool)).toEqual(["0174_payout_adjustments.sql", "0175_card_review_fixes.sql"]);
     const rows = (await q(`SELECT dispute_id, entry_id, held_payout_id FROM card_dispute_adjustments ORDER BY dispute_id`)).rows;
     expect(rows).toEqual([
       { dispute_id: "dp_held", entry_id: null, held_payout_id: "pyt_old" },

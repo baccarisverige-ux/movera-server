@@ -224,6 +224,39 @@ describe("Payout.breakdown / adjustments: the week's lines, each amount once", (
   });
 });
 
+describe("two lost disputes on one held ride (v0.18.223 N2: forfeited_minor is added, never overwritten)", () => {
+  it("each dispute's held part is listed once with its own amount; together they are the item's forfeited_minor, never counted again", async () => {
+    const saved = clock.now;
+    clock.now = new Date("2026-11-04T10:00:00Z");
+    const tripId = await cardTrip(otherDriverId, { fare: 10000, earnings: 8000, intent: "pi_pd_two", endedAt: RIDES_END });
+    await entry(otherDriverId, "trip", 8000, clock.now, { tripId });
+    const p = await pay(otherDriverId, WEEK1);
+    await database.db.insertInto("card_transfer_items").values({ payout_id: p.payout_id, trip_id: tripId, driver_id: otherDriverId, currency: "SEK", amount_minor: 8000, held: true, hold_reason: "dispute", created_at: WEEK1.to }).execute();
+    clock.now = new Date("2026-11-11T09:00:00Z");
+    // 2000 of 10000 disputed: his share 1600; then another dispute of 3000: his share 2400. Both kept from the held 8000.
+    await loseDispute("dp_two_a", "pi_pd_two", 2000);
+    await loseDispute("dp_two_b", "pi_pd_two", 3000);
+    await loseDispute("dp_two_a", "pi_pd_two", 2000); // N1: a repeated close takes nothing more
+    const item = await database.db.selectFrom("card_transfer_items").select(["forfeited_minor", "outcome"]).where("payout_id", "=", p.payout_id).executeTakeFirstOrThrow();
+    expect([Number(item.forfeited_minor), item.outcome]).toEqual([4000, null]);
+    const rows = await database.db.selectFrom("card_dispute_adjustments").select(["dispute_id", "held_kept_minor", "payout_line_minor", "held_payout_id"]).where("trip_id", "=", tripId).orderBy("dispute_id").execute();
+    expect(rows.map((r) => [r.dispute_id, Number(r.held_kept_minor), Number(r.payout_line_minor), r.held_payout_id])).toEqual([
+      ["dp_two_a", 1600, 0, p.payout_id],
+      ["dp_two_b", 2400, 0, p.payout_id],
+    ]);
+    const w = await adminItem(otherDriverId, p.payout_id);
+    const disputes = w.adjustments.filter((a) => a["type"] === "dispute");
+    expect(disputes.map((a) => [a["adjustmentId"], a["amount"]])).toEqual([
+      ["dsp_dp_two_a_held", sek(-1600)],
+      ["dsp_dp_two_b_held", sek(-2400)],
+    ]);
+    // Listed once: −4000 in all (= forfeited_minor), not −1600 − 2400 − 4000 again from forfeited_minor.
+    expect(w.breakdown["other"]).toEqual(sek(-4000));
+    expect(w.breakdown["rides"]).toEqual(sek(8000));
+    clock.now = saved;
+  });
+});
+
 describe("breakdown.debt: carried, fromLastWeek, settled", () => {
   it("a week below 0 carries his debt; paid later by 'Driver paid Movera' it is settled", async () => {
     const d = (await database.db.transaction().execute((trx) => seedDriver(trx, { phone: TEST_PHONES[3]!, firstName: "Debt", make: "Volvo", model: "V60", year: 2021, color: "Black", plate: "PDT009", categoryIds: ["economy"], zoneIds: ["Z001"] }, clock.now))).driverId;

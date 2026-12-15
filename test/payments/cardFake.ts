@@ -1,0 +1,100 @@
+import * as stripeModule from "../../src/payments/stripe.js";
+import { CardDeclined, stripeSignatureHeader, type CardIntent, type StripeApi, type StripeCardApi } from "../../src/payments/stripe.js";
+
+/** Stripe's HTTP 400 refusal (also usable on an older server copy without it, so the proof tests can run there). */
+const StripeRefused: new (code: string) => Error = (stripeModule as unknown as { StripeRefused?: new (code: string) => Error }).StripeRefused ?? class extends Error {};
+
+/**
+ * A Stripe TEST fake for the card flows (Fable 2 payment review tests). It records every call and keeps what "Stripe"
+ * holds and charged, so a test can sum what the rider really paid.
+ */
+export const HOOK = "whsec_test_card_fake2";
+export type Call = { op: string; [k: string]: unknown };
+
+export function cardFake() {
+  const calls: Call[] = [];
+  const holds: Array<{ id: string; status: string; amountMinor: number; currency: string; paymentMethodId: string | null; metadata: Record<string, string>; clientSecret: string }> = [];
+  const made: Array<{ key: string; id: string; status: string }> = [];
+  const refunds: Array<{ paymentIntentId: string; amountMinor?: number | undefined; idempotencyKey: string }> = [];
+  /** Money that really left the rider's card: captures and charges that went through (by Stripe key, once). */
+  const paid = new Map<string, number>();
+  const state = {
+    n: 0,
+    declineHold: false,
+    holdStatus: "requires_capture",
+    declineCharge: false,
+    /** The next N charges fail with an outage before Stripe makes them. */
+    chargeOutages: 0,
+    /** Captures answer HTTP 400 (the hold is gone). */
+    refuseCapture: false,
+    /** Called inside every hold / capture / charge (to look at the database while Stripe answers). */
+    probe: null as null | ((op: string) => Promise<void>),
+  };
+  const card: StripeCardApi = {
+    async createCustomer(i) { calls.push({ op: "customer", ...i }); return { id: `cus_${i.riderId}` }; },
+    async createSetupIntent(i) { calls.push({ op: "setup", ...i }); return { id: `seti_${++state.n}`, clientSecret: `seti_${state.n}_secret` }; },
+    async createEphemeralKey() { return { secret: "ek_test_fake" }; },
+    async createCustomerSession() { return { clientSecret: "cuss_test_fake" }; },
+    async availableBalance() { return 1_000_000_000; },
+    async paymentMethod(id) { return { id, customerId: `cus_${id.split("__")[1] ?? ""}`, brand: "visa", last4: "4242" }; },
+    async detachPaymentMethod(id) { calls.push({ op: "detach", id }); },
+    async hold(i) {
+      calls.push({ op: "hold", ...i });
+      if (state.probe) await state.probe("hold");
+      if (state.declineHold) throw new CardDeclined("insufficient_funds");
+      const pi: CardIntent = { id: `pi_${++state.n}`, status: state.holdStatus, amountMinor: i.amountMinor, clientSecret: `pi_${state.n}_secret` } as CardIntent;
+      holds.push({ id: pi.id, status: state.holdStatus, amountMinor: i.amountMinor, currency: i.currency, paymentMethodId: i.paymentMethodId, metadata: i.metadata, clientSecret: `${pi.id}_secret` });
+      made.push({ key: i.idempotencyKey, id: pi.id, status: state.holdStatus });
+      return pi;
+    },
+    async capture(i) {
+      calls.push({ op: "capture", ...i });
+      if (state.probe) await state.probe("capture");
+      if (state.refuseCapture) throw new StripeRefused("payment_intent_unexpected_state");
+      if (!paid.has(i.idempotencyKey)) paid.set(i.idempotencyKey, i.amountMinor);
+      return { id: i.paymentIntentId, status: "succeeded", amountMinor: i.amountMinor };
+    },
+    async charge(i) {
+      calls.push({ op: "charge", ...i });
+      if (state.chargeOutages > 0) {
+        state.chargeOutages--;
+        throw new Error("stripe outage");
+      }
+      if (state.declineCharge) throw new CardDeclined("card_declined");
+      const id = `pi_${++state.n}`;
+      if (!paid.has(i.idempotencyKey)) paid.set(i.idempotencyKey, i.amountMinor);
+      made.push({ key: i.idempotencyKey, id, status: "succeeded" });
+      return { id, status: "succeeded", amountMinor: i.amountMinor };
+    },
+    async cancel(id) { calls.push({ op: "cancel", id }); const h = holds.find((x) => x.id === id); if (h) h.status = "canceled"; },
+    async retrieveIntent(id) { const h = holds.find((x) => x.id === id); if (!h) throw new Error("no such intent"); return { ...h }; },
+    async openHolds() { return holds.filter((h) => h.status === "requires_capture").map((h) => ({ ...h })); },
+    async createAccount(i) { calls.push({ op: "account", ...i }); return { id: `acct_${i.driverId}` }; },
+    async accountLink(i) { calls.push({ op: "link", ...i }); return { url: "https://connect.stripe.test/setup/x", expiresAt: new Date("2026-12-14T12:05:00Z") }; },
+    async account() { return { payoutsEnabled: false }; },
+    async transfer(i) { calls.push({ op: "transfer", ...i }); return { id: `tr_${++state.n}` }; },
+    async reverseTransfer(i) { calls.push({ op: "reverse", ...i }); return { id: `trr_${++state.n}` }; },
+    async findIntentByOp(key) { const m = made.find((x) => x.key === key); return m ? { id: m.id, status: m.status, amountMinor: 0, currency: "SEK", paymentMethodId: null, metadata: { op: key } } : null; },
+    async findTransferByGroup() { return null; },
+  };
+  const api: StripeApi = {
+    publishableKey: "pk_test_fake",
+    webhookSecret: HOOK,
+    async createPaymentIntent() { throw new Error("not used by card flows"); },
+    async cancelPaymentIntent() {},
+    async refund(i) { calls.push({ op: "refund", ...i }); if (!refunds.some((x) => x.idempotencyKey === i.idempotencyKey)) refunds.push(i); return { id: `re_${refunds.length}` }; },
+    card,
+  };
+  const reset = () => {
+    calls.length = 0;
+    refunds.length = 0;
+    paid.clear();
+    Object.assign(state, { declineHold: false, holdStatus: "requires_capture", declineCharge: false, chargeOutages: 0, refuseCapture: false, probe: null });
+  };
+  const totalPaid = () => [...paid.values()].reduce((a, b) => a + b, 0);
+  const signed = (body: object, now: Date) => {
+    const raw = JSON.stringify({ livemode: false, ...body });
+    return { raw, header: stripeSignatureHeader(raw, HOOK, now) };
+  };
+  return { api, card, calls, holds, refunds, paid, state, reset, totalPaid, signed, ops: (op: string) => calls.filter((c) => c.op === op) };
+}

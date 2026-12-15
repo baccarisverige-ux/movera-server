@@ -43,11 +43,12 @@ describe("stripeKeyStatus: one mode at a time, production = live, staging = test
     expect(stripeFromEnv({ MOVERA_ENV: "staging", ...LIVE })).toBeNull();
   });
 
-  it("a mix of test and live keys → off (mixed_keys) on every server; a restricted key counts as a mix", () => {
+  it("a mix of test and live keys → off (mixed_keys) on every server; a restricted key of the OTHER mode counts as a mix", () => {
     for (const env of ["production", "staging"] as const) {
       expect(stripeKeyStatus({ MOVERA_ENV: env, ...TEST, STRIPE_PUBLISHABLE_KEY: LIVE.STRIPE_PUBLISHABLE_KEY })).toEqual({ mode: "off", reason: "mixed_keys" });
       expect(stripeKeyStatus({ MOVERA_ENV: env, ...LIVE, STRIPE_PUBLISHABLE_KEY: TEST.STRIPE_PUBLISHABLE_KEY })).toEqual({ mode: "off", reason: "mixed_keys" });
-      expect(stripeKeyStatus({ MOVERA_ENV: env, ...LIVE, STRIPE_SECRET_KEY: "rk_live_FAKE_restricted" })).toEqual({ mode: "off", reason: "mixed_keys" });
+      expect(stripeKeyStatus({ MOVERA_ENV: env, ...LIVE, STRIPE_SECRET_KEY: "rk_test_FAKE_restricted" })).toEqual({ mode: "off", reason: "mixed_keys" });
+      expect(stripeKeyStatus({ MOVERA_ENV: env, ...TEST, STRIPE_SECRET_KEY: "rk_live_FAKE_restricted" })).toEqual({ mode: "off", reason: "mixed_keys" });
       expect(stripeFromEnv({ MOVERA_ENV: env, ...TEST, STRIPE_PUBLISHABLE_KEY: LIVE.STRIPE_PUBLISHABLE_KEY })).toBeNull();
     }
   });

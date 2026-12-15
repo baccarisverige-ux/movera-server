@@ -105,3 +105,62 @@ _PT["responses"]["400"]["description"] = (_PT["responses"]["400"].get("descripti
 for _f in ("paymentMethod", "paymentMethodId"):
     _prop = S["UpdateTripRequest"]["properties"][_f]
     _prop["description"] = (_prop.get("description", "") + " " + _V223 + "switch how the ride is paid (cardPayments.switchMethod); send without routeQuoteId or pickup.").strip()
+
+# Fable 2 payment review (2026-12-14, same version, still in PR): business profile, error texts, refunds, switch limit.
+_F2 = "v0.18.223 Fable 2 (contract.json#cardPayments): "
+assert "rideProfile" not in S["CreateTripRequest"]["properties"]
+S["CreateTripRequest"]["properties"]["rideProfile"] = s(_F2 + _CP["businessProfile"], enum=["personal", "business"], default="personal")
+_TP["description"] += " " + _F2 + _CP["businessProfile"]
+_TP["responses"]["400"]["description"] = (_TP["responses"]["400"].get("description", "") + " " + _F2 + "business_profile_card_only (a business ride with cash or the wallet).").strip()
+_PT["responses"]["409"]["description"] += " " + _F2 + _CP["switchLimit"]
+_PT["description"] += " " + _F2 + _CP["noCarOffer"]
+S["CardSetupIntent"]["properties"]["consentText"]["description"] += " " + _F2 + _CP["consentTextLanguage"]
+S["Error"]["description"] = (S["Error"].get("description", "") + " " + _F2 + _CP["errorTextsRule"]).strip()
+PATHS["/driver/payout-account/onboarding-link"]["post"]["description"] += " " + _F2 + _CP["driverPayoutCountries"]
+
+# Fable 2 M8 (Rule 0): the admin's card money views, closing a card alert, the trip's card state.
+_ts = lambda: ref("Timestamp")
+_tsn = lambda: {"oneOf": [ref("Timestamp"), {"type": "null"}]}
+_sn = lambda d=None: {"type": ["string", "null"], **({"description": d} if d else {})}
+S["CardPaymentState"] = obj(OrderedDict([
+    ("state", s("The ride's card state.", enum=["held", "captured", "released", "debt"])),
+    ("hold", {"oneOf": [ref("Money"), {"type": "null"}], "description": "The main hold."}),
+    ("captured", {"oneOf": [ref("Money"), {"type": "null"}], "description": "What the card paid (captures and charges)."}),
+    ("availableOn", _tsn()),
+    ("refundQueued", money("Card refunds waiting to be sent (Stripe off or not yet run).")),
+    ("refundSent", money("Card refunds sent to Stripe.")),
+    ("refundRefused", money("Card refunds Stripe refused (an alert is raised).")),
+    ("debt", {"oneOf": [obj(OrderedDict([("amount", money("Owed.")), ("status", s(enum=["open", "next_payment", "paid", "waived"]))]), ["amount", "status"], addl=False), {"type": "null"}]}),
+    ("openDisputes", i(minimum=0)),
+]), ["state", "hold", "captured", "availableOn", "refundQueued", "refundSent", "refundRefused", "debt", "openDisputes"], _F2 + _CP["adminViews"], addl=False)
+S["TripProjection"]["properties"]["cardPayment"] = {"allOf": [ref("CardPaymentState")], "description": _F2 + "admin trip read only; a ride ever held on a card."}
+S["Receipt"]["properties"]["cardPayment"] = {"allOf": [ref("CardPaymentState")], "description": _F2 + "admin receipt only; a ride ever held on a card."}
+S["CardAlert"] = obj(OrderedDict([
+    ("alertKey", s(minLength=1)), ("zoneId", _sn()), ("tripId", _sn()), ("driverId", _sn()),
+    ("title", s()), ("detail", _sn()), ("createdAt", _ts()), ("closedAt", _tsn()),
+]), ["alertKey", "zoneId", "tripId", "driverId", "title", "detail", "createdAt", "closedAt"], _F2 + "a card money problem for the admin.", addl=False)
+S["CardMoneyOverview"] = obj(OrderedDict([
+    ("debts", arr(obj(OrderedDict([("tripId", ref("Id")), ("riderId", ref("Id")), ("amount", money("Owed.")), ("status", s(enum=["open", "next_payment", "paid", "waived"])),
+                                   ("retries", i(minimum=0)), ("nextRetryAt", _tsn()), ("createdAt", _ts()), ("paidAt", _tsn())]),
+                      ["tripId", "riderId", "amount", "status", "retries", "nextRetryAt", "createdAt", "paidAt"], addl=False))),
+    ("disputes", arr(obj(OrderedDict([("disputeId", s(minLength=1)), ("tripId", _sn()), ("amount", money("Disputed.")), ("reason", _sn()), ("status", s()),
+                                      ("createdAt", _ts()), ("closedAt", _tsn()), ("driverShareTaken", money("The driver's share of a lost dispute (0 otherwise)."))]),
+                         ["disputeId", "tripId", "amount", "reason", "status", "createdAt", "closedAt", "driverShareTaken"], addl=False))),
+    ("heldShares", arr(obj(OrderedDict([("payoutId", ref("Id")), ("tripId", ref("Id")), ("driverId", ref("Id")), ("amount", money("The driver's share held out.")),
+                                        ("kept", money("What Movera kept after a lost dispute.")), ("reason", {"type": ["string", "null"], "enum": ["dispute", "unsettled", None]}),
+                                        ("outcome", {"type": ["string", "null"], "enum": ["released", "forfeited", None]}), ("releasedAt", _tsn()), ("createdAt", _ts())]),
+                           ["payoutId", "tripId", "driverId", "amount", "kept", "reason", "outcome", "releasedAt", "createdAt"], addl=False))),
+    ("transfers", arr(obj(OrderedDict([("payoutId", ref("Id")), ("driverId", ref("Id")), ("transferId", s(minLength=1)), ("amount", money("Sent.")),
+                                       ("reversed", money("Taken back by Stripe.")), ("createdAt", _ts())]),
+                          ["payoutId", "driverId", "transferId", "amount", "reversed", "createdAt"], addl=False))),
+    ("accounts", arr(obj(OrderedDict([("driverId", ref("Id")), ("firstName", s()), ("status", s(enum=["pending", "active"])), ("createdAt", _ts()), ("updatedAt", _ts())]),
+                         ["driverId", "firstName", "status", "createdAt", "updatedAt"], addl=False))),
+    ("alerts", arr(ref("CardAlert"))),
+]), ["debts", "disputes", "heldShares", "transfers", "accounts", "alerts"], _F2 + _CP["adminViews"], addl=False)
+S["CloseCardAlertRequest"] = obj({"note": s("Why it is closed.", maxLength=1000)}, (), _F2 + "close a card alert.", addl=False)
+op("get", "/admin/payments/card", "adminCardMoney", "Card money: debts, disputes, held shares, transfers, Connect accounts, open card alerts", ["admin"], "Admin · Money",
+   ok=(200, "CardMoneyOverview"), read_only=True, permission="finance.read", desc=_F2 + _CP["adminViews"])
+op("post", "/admin/payments/card-alerts/{alertKey}/close", "adminCloseCardAlert", "Close a card alert", ["admin"], "Admin · Money",
+   params=[{"name": "alertKey", "in": "path", "required": True, "schema": s(minLength=1, maxLength=300)}],
+   body="CloseCardAlertRequest", ok=(200, "CardAlert"), mutation=True, permission="finance.edit", desc=_F2 + _CP["adminViews"])
+_cw["description"] += " " + _F2 + _CP["moneyEvents"]

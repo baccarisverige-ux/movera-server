@@ -7,8 +7,9 @@ import { sql } from "kysely";
 import { moveraBalanceOf, owedByDriver, PAID_AFTER_PAYOUT } from "../drivers/owes.js";
 import { ApiError } from "../http/errors.js";
 import { cardFlows } from "./rideCard.js";
+import { CASH_ONLY_COUNTRIES } from "./cardZone.js";
 import { alertOnce } from "./cardEvents.js";
-import { noteFailure, noteSuccess, notBackedOff, recordOp, stripeOnce } from "./cardOps.js";
+import { CARD_JOB_LOCK, noteFailure, noteSuccess, notBackedOff, recordOp, stripeOnce, withRunLock } from "./cardOps.js";
 import type { StripeCardApi } from "./stripe.js";
 import "./cardSchema.js";
 
@@ -68,16 +69,23 @@ export async function driverPayoutAccount(trx: Trx, driverId: string, now: Date)
 }
 
 /** POST /driver/payout-account/onboarding-link: the Stripe Express account (made once) and a fresh onboarding link. */
-export async function onboardingLink(trx: Trx, driverId: string, urls: { refreshUrl: string; returnUrl: string }, now: Date) {
+/**
+ * POST /driver/payout-account/onboarding-link. Fable 2 M10: no transaction and no row lock while Stripe answers (the
+ * account is made with a key per driver, so a second call gets the same one; the unique row keeps it one). Fable 2
+ * (SHOULD, contract.json#cardPayments.driverPayoutCountries): a driver of a cash-only country (Tunisia) cannot start
+ * Stripe onboarding (409 payout_country_not_supported).
+ */
+export async function onboardingLink(db: Executor, driverId: string, urls: { refreshUrl: string; returnUrl: string }, now: Date) {
   const card = cardFlows();
   if (!card) throw new ApiError("unavailable", "Adding a bank is not available now.", { reason: "payout_onboarding_unavailable" });
-  await trx.selectFrom("drivers").select("driver_id").where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
-  let account = await trx.selectFrom("driver_payout_accounts").selectAll().where("driver_id", "=", driverId).executeTakeFirst();
+  let account = await db.selectFrom("driver_payout_accounts").selectAll().where("driver_id", "=", driverId).executeTakeFirst();
   if (!account) {
-    const home = await homeOf(trx, driverId);
+    const home = await homeOf(db, driverId);
     if (!home) throw new ApiError("not_found", "No country yet.", { reason: "no_country" });
+    if (CASH_ONLY_COUNTRIES.includes(home.country)) throw new ApiError("conflict", "Bank payouts are not offered in your country.", { reason: "payout_country_not_supported" });
     const made = await card.createAccount({ driverId, country: home.country, idempotencyKey: `connect_account:${driverId}` });
-    account = await trx.insertInto("driver_payout_accounts").values({ driver_id: driverId, account_id: made.id, status: "pending", created_at: now, updated_at: now }).returningAll().executeTakeFirstOrThrow();
+    await db.insertInto("driver_payout_accounts").values({ driver_id: driverId, account_id: made.id, status: "pending", created_at: now, updated_at: now }).onConflict((oc) => oc.column("driver_id").doNothing()).execute();
+    account = await db.selectFrom("driver_payout_accounts").selectAll().where("driver_id", "=", driverId).executeTakeFirstOrThrow();
   }
   const link = await card.accountLink({ accountId: account.account_id, ...urls });
   return { url: link.url, expiresAt: link.expiresAt.toISOString() };
@@ -270,7 +278,21 @@ export async function olderOwes(ex: Executor, driverId: string, currency: string
 }
 
 /** The transfer run: every driver with an active account and a pending payout. */
+/**
+ * The weekly driver transfers on their own (admin / tests). Takes the card job's run lock (cardOps.ts withRunLock), so
+ * it never runs beside a card job run or another transferRun: 0 when the lock is taken. The card job calls
+ * transferRunLocked, inside the lock it already holds.
+ */
 export async function transferRun(db: Db, now: Date, limit = 50): Promise<number> {
+  let sent = 0;
+  await withRunLock(db, CARD_JOB_LOCK, async () => {
+    sent = await transferRunLocked(db, now, limit);
+  });
+  return sent;
+}
+
+/** transferRun's work; the caller holds CARD_JOB_LOCK. */
+export async function transferRunLocked(db: Db, now: Date, limit = 50): Promise<number> {
   const card = cardFlows();
   if (!card) return 0;
   const drivers = await db

@@ -15171,16 +15171,24 @@
     "googlePay": "Google Pay back (owner 2026-12-14, launch with payments): google_pay is again a PaymentMethod, ZonePaymentMethod and TipMethod value (it was removed in v0.18.10), Android only (the rider app offers it only on Android, as Apple Pay only on iPhone). It is treated exactly like apple_pay everywhere in cardPayments and the finish rules: the same hold (price + holdPercent), capture at the end, saved off-session for the extra holds, retries and card debt, Business allowed, cashToCollect 0 ('Paid by card – collect nothing' for the driver) and it can never switch to pay in car. Wherever a cardPayments text says 'card or apple_pay' or 'card/Apple Pay' it includes google_pay. The admin shows Google Pay wherever it shows Apple Pay (Settings › Payment methods, filters, trip details); the driver app names it 'Google Pay' as it names 'Apple Pay'. Shown as text only, no logo.",
     "savedCards": "Rider only. POST /rider/cards/setup-intent → { setupIntentId, clientSecret, customerId, customerSessionClientSecret, publishableKey, consentText } for Stripe's PaymentSheet (setup mode, Link ON); consentText is shown above the save button. POST /rider/cards { paymentMethodId: pm_..., consent: true } saves the confirmed card → SavedCard (consent must be true, else 400 invalid_request); GET /rider/cards → { cards: SavedCard[] } (active cards only); DELETE /rider/cards/{paymentMethodId} → 204, detaches it at Stripe, the row is kept (deletedAt), never removed; 409 conflict reason card_in_use while the card holds an open ride or a card debt. Limits: setup-intent 429 rate_limited reason card_setup_rate_limited (5 per rider per hour, 20 per IP per hour); at most 10 saved cards: 409 conflict reason card_limit_reached. GET /rider/cards/intents/{paymentIntentId} → { paymentIntentId, clientSecret, status } of the rider's own ride hold only (3-D Secure). POST /trips with paymentMethod card needs paymentMethodId = one of the rider's saved, not deleted cards: missing → 400 invalid_request reason payment_method_required; unknown, deleted or another rider's → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time pm_ from the Apple Pay sheet as paymentMethodId (not saved).",
     "consentText": "By saving this card you allow Movera to charge it for the final price of your rides and for any amount you still owe after a ride, also when you are not in the app.",
+    "consentTexts": {
+      "en": "By saving this card you allow Movera to charge it for the final price of your rides and for any amount you still owe after a ride, also when you are not in the app.",
+      "sv": "Genom att spara kortet tillåter du Movera att debitera det för slutpriset på dina resor och för belopp du fortfarande är skyldig efter en resa, även när du inte är i appen.",
+      "fr": "En enregistrant cette carte, vous autorisez Movera à la débiter du prix final de vos courses et de tout montant que vous devez encore après une course, même lorsque vous n'êtes pas dans l'application."
+    },
+    "consentTextLanguage": "Fable 2 payment review (2026-12-14): POST /rider/cards/setup-intent answers consentText in the rider's language (consentTexts sv / fr / en, the notice-language rule: her language, else the zone country's, else en); the text she saw is stored with the card.",
     "statementDescriptor": "MOVERA RIDE",
     "cardDebts": "GET /rider/card-debts (rider) → { debts: CardDebt[] }: the rider's open card debts, status open (retries running) or next_payment (taken with the next card ride), each with amount, tripId, createdAt and nextRetryAt (null when next_payment). Paid debts are not listed.",
     "riderApp": "No new screen design (owner 2026-12-14). The EXISTING Payment tab is used: Payment defaults › Select default payment; Payment methods › Add payment method. Add payment method opens a list: Apple Pay, Add new card. Add new card opens Stripe's own PaymentSheet card form (card number, MM/YY, CVC, scan card, save card) with Stripe Link kept ON. Saved cards: yes (SavedPaymentMethod). On an iPhone that can pay with Apple Pay, Apple Pay is shown and is the DEFAULT. Without Apple Pay: two choices, pay in car or add card; pay in car is the default until a card is added. Only methods in paymentOptions are shown.",
     "driverApp": "On a trip whose paymentMethod is card or apple_pay the driver sees 'Paid by card – collect nothing' (cashToCollect 0, finish rules as v0.18.99) on the collect sheet, the finished ride and the ride list. A driver without a payout account still gets card rides: his share is kept (heldBalance) and everything kept is paid out when he adds his bank. Money › Bank shows 'Add bank to get paid' (GET /driver/payout-account, POST /driver/payout-account/onboarding-link opens Stripe Connect Express onboarding in the browser).",
     "payout": "Stripe Connect Express, separate charges and transfers: Movera charges the rider; weekly the server transfers to each driver with an active account the sum of his card rides (fare minus commission). Only drivers.owes from OLDER periods are subtracted (never the current week's). Movera pays the Stripe fee (never taken from the driver). No account or not yet active: the amount is kept in heldBalance and paid in the first weekly payout after the account is active. A payout sent as a Connect transfer is never marked paid by hand: the admin 'mark paid' answers 409 conflict reason paid_by_card_transfer.",
     "settledFunds": "Drivers are paid only from settled funds. Each ride's card money becomes available in Movera's Stripe balance at the charge's balance_transaction.available_on (7 days assumed when Stripe does not say). A card ride whose money is not yet available is held out of that week's transfer (server-only: card_transfer_items, hold_reason unsettled) and sent in a separate transfer as soon as it is available. The driver's payout lists the ride as paid; the held part stays in his money until it is sent.",
-    "refunds": "Admin only (existing refund flow); the rider's card is refunded by Movera. The driver's share is taken back only when the admin ticks 'Take from driver': it is then a line on his next weekly payout (subtracted from the transfer); with no later payout it becomes a drivers.owes debt. Never a Stripe transfer reversal.",
+    "refunds": "Admin only (existing refund flow); the rider's card is refunded by Movera. Fable 2 payment review (2026-12-14): the card gets back at most what it paid: a refund is spread over every card payment of the ride (the captured hold, the extra holds of route changes, the off-session charge of the rest and the charges of its card debt), each less the refunds made on it before. A refund while the card is still held is not a Stripe refund: the end of the ride captures that much less. A refund first lowers the ride's open card debt (waived when nothing is left: it is then never charged). The card refund is queued with the refund and sent by the server's card job, with no database transaction open; while Stripe is off it waits and is never shown as sent; a refund Stripe refuses is a payment_failed alert. The driver's share is taken back only when the admin ticks 'Take from driver': it is then a line on his next weekly payout (subtracted from the transfer); with no later payout it becomes a drivers.owes debt. Never a Stripe transfer reversal.",
+    "refundsBefore": "Replaced in v0.18.223 (Fable 2 M1; kept, Rule 21): Admin only (existing refund flow); the rider's card is refunded by Movera. The driver's share is taken back only when the admin ticks 'Take from driver': it is then a line on his next weekly payout (subtracted from the transfer); with no later payout it becomes a drivers.owes debt. Never a Stripe transfer reversal.",
     "disputes": "Disputes follow disputeHold: while a dispute is open the driver's share of that ride is held out of his weekly transfer; (lost: see below); a won dispute takes nothing and the held share is sent once the dispute closes and the money is settled. Lost dispute (owner, server #396 at 09524136): When Movera loses a dispute the rider gets the disputed amount back through Stripe, and the driver loses ONLY his share of that amount (disputed amount × his earnings ÷ fare), never the whole ride. If his share of that ride is still held back for the dispute, Movera keeps only that amount from it and the rest is paid to him; anything not covered by a held share is one 'Other' line (an adjustment) on his next weekly payout (drivers.owes when none comes), recorded with its reason (card_dispute_lost) and the trip, so the driver Wallet can show it. Example: a 300 kr ride, 30 kr disputed and lost, his share 80 %: 24 kr is taken, nothing else. Disputes, failed refunds, reversed or failed transfers and a low Stripe balance raise a payment_failed alert for the admin.",
     "disputesBeforeLostRule": "Replaced in v0.18.223 (kept, Rule 21): Disputes follow disputeHold: while a dispute is open the driver's share of that ride is held out of his weekly transfer; a lost dispute means Movera keeps the held share and claws back only the part above it (a payout line, or drivers.owes when no later payout comes), never the same money twice; a won dispute takes nothing and the held share is sent once the dispute closes and the money is settled. Disputes, failed refunds, reversed or failed transfers and a low Stripe balance raise a payment_failed alert for the admin.",
-    "disputeHold": "While a card ride has an open dispute, the driver's share of that ride is held out of his weekly transfer (hold_reason dispute). Won: the held share is sent once the dispute closes and the ride's money is settled. Lost: Movera keeps the held share; only the part of the clawback above it is taken back (a payout line, or drivers.owes when no later payout comes). The same money is never taken twice. A ride under dispute is never sent to the driver while the dispute is open.",
+    "disputeHold": "While a card ride has an open dispute, the driver's share of that ride is held out of his weekly transfer (hold_reason dispute). Won: the held share is sent once the dispute closes and the ride's money is settled. Lost (owner 2026-12-14): the driver loses ONLY his share of the disputed amount (disputed amount × his earnings ÷ fare), never the whole held share: e.g. a 300 kr ride, 30 kr disputed and lost, his share 80 %: 24 kr. Movera keeps that much from his held share and the rest is sent to him; only what the held share does not cover is one 'Other' line on his next weekly payout (drivers.owes when no later payout comes). Two lost disputes of one ride add up; a dispute closed again (the same dispute sent twice) changes nothing. The same money is never taken twice. A ride under dispute is never sent to the driver while the dispute is open.",
+    "disputeHoldBefore": "Replaced in v0.18.223 (Fable 2 B2; kept, Rule 21): While a card ride has an open dispute, the driver's share of that ride is held out of his weekly transfer (hold_reason dispute). Won: the held share is sent once the dispute closes and the ride's money is settled. Lost: Movera keeps the held share; only the part of the clawback above it is taken back (a payout line, or drivers.owes when no later payout comes). The same money is never taken twice. A ride under dispute is never sent to the driver while the dispute is open.",
     "testMode": "Built and tested with Stripe test keys only (sk_test_ / pk_test_). Live keys, Connect platform approval, Apple merchant id + certificate, DPA, lawyer, Radar and VAT (O6) are owner steps at the end.",
     "connectWebhook": "POST /webhooks/stripe-connect (no sign-in; Stripe calls it): the Connect account events (account.updated, transfer and payout events), signature checked with its OWN secret STRIPE_CONNECT_WEBHOOK_SECRET (never the platform STRIPE_WEBHOOK_SECRET of POST /webhooks/stripe). Values never in code, config or logs.",
     "errors": {
@@ -15193,8 +15201,96 @@
       "paid_by_card_transfer": "409 conflict: a Connect payout cannot be marked paid by hand",
       "card_in_use": "409 conflict: DELETE of a card that holds an open ride or a card debt",
       "card_setup_rate_limited": "429 rate_limited: more than 5 setup-intents per rider per hour or 20 per IP",
-      "card_limit_reached": "409 conflict: the rider already has 10 saved cards"
-    }
+      "card_limit_reached": "409 conflict: the rider already has 10 saved cards",
+      "payment_method_locked": "400 invalid_request: a ride paid by card / apple_pay / google_pay cannot switch to cash (methodLocked); the message never offers paying in the car",
+      "payment_switch_limit": "409 conflict: the ride's payment method was already switched to a card method 3 times (switchLimit)",
+      "business_profile_card_only": "400 invalid_request: a business ride (rideProfile business) is paid by card, Apple Pay or Google Pay only, never cash or the wallet (businessProfile)",
+      "payout_country_not_supported": "409 conflict: Stripe payouts are not offered to drivers in this country (Tunisia: cash only)"
+    },
+    "errorTexts": {
+      "payment_declined": {
+        "en": "Your card was declined. Choose another card.",
+        "sv": "Ditt kort nekades. Välj ett annat kort.",
+        "fr": "Votre carte a été refusée. Choisissez une autre carte."
+      },
+      "payment_action_required": {
+        "en": "Your bank asks you to confirm this payment.",
+        "sv": "Din bank ber dig bekräfta betalningen.",
+        "fr": "Votre banque vous demande de confirmer ce paiement."
+      },
+      "payment_method_locked": {
+        "en": "A ride paid by card, Apple Pay or Google Pay is always paid that way.",
+        "sv": "En resa som betalas med kort, Apple Pay eller Google Pay betalas alltid så.",
+        "fr": "Une course payée par carte, Apple Pay ou Google Pay est toujours payée ainsi."
+      },
+      "payment_method_required": {
+        "en": "Choose a card first.",
+        "sv": "Välj ett kort först.",
+        "fr": "Choisissez d'abord une carte."
+      },
+      "card_not_found": {
+        "en": "This card is not one of your saved cards.",
+        "sv": "Det här kortet finns inte bland dina sparade kort.",
+        "fr": "Cette carte ne fait pas partie de vos cartes enregistrées."
+      },
+      "card_in_use": {
+        "en": "This card is used by a ride or an amount you owe. Remove it after that is paid.",
+        "sv": "Kortet används för en resa eller ett belopp du är skyldig. Ta bort det när det är betalt.",
+        "fr": "Cette carte est utilisée pour une course ou un montant dû. Supprimez-la une fois réglé."
+      },
+      "card_setup_rate_limited": {
+        "en": "Too many card attempts. Try again later.",
+        "sv": "För många kortförsök. Försök igen senare.",
+        "fr": "Trop de tentatives de carte. Réessayez plus tard."
+      },
+      "card_limit_reached": {
+        "en": "At most 10 saved cards.",
+        "sv": "Högst 10 sparade kort.",
+        "fr": "10 cartes enregistrées au maximum."
+      },
+      "payments_unavailable": {
+        "en": "Card payment is not available now.",
+        "sv": "Kortbetalning är inte tillgänglig just nu.",
+        "fr": "Le paiement par carte n'est pas disponible pour le moment."
+      },
+      "payout_onboarding_unavailable": {
+        "en": "Adding a bank is not available now.",
+        "sv": "Det går inte att lägga till en bank just nu.",
+        "fr": "L'ajout d'une banque n'est pas disponible pour le moment."
+      },
+      "payout_country_not_supported": {
+        "en": "Bank payouts are not offered in your country.",
+        "sv": "Bankutbetalningar erbjuds inte i ditt land.",
+        "fr": "Les virements bancaires ne sont pas proposés dans votre pays."
+      },
+      "paid_by_card_transfer": {
+        "en": "This payout is paid by card transfer and cannot be marked paid by hand.",
+        "sv": "Den här utbetalningen görs med kortöverföring och kan inte markeras som betald för hand.",
+        "fr": "Ce versement est payé par virement carte et ne peut pas être marqué payé à la main."
+      },
+      "card_payments_cash_only": {
+        "en": "Card payments cannot be turned on in a cash-only country.",
+        "sv": "Kortbetalning kan inte slås på i ett land med bara kontanter.",
+        "fr": "Le paiement par carte ne peut pas être activé dans un pays uniquement en espèces."
+      },
+      "payment_switch_limit": {
+        "en": "The payment method of a ride can be changed at most 3 times.",
+        "sv": "Betalsättet för en resa kan ändras högst 3 gånger.",
+        "fr": "Le moyen de paiement d'une course peut être changé 3 fois au maximum."
+      },
+      "business_profile_card_only": {
+        "en": "A business ride is paid by card, Apple Pay or Google Pay.",
+        "sv": "En jobbresa betalas med kort, Apple Pay eller Google Pay.",
+        "fr": "Une course professionnelle se paie par carte, Apple Pay ou Google Pay."
+      }
+    },
+    "errorTextsRule": "Fable 2 payment review (2026-12-14): errorTexts give every payment error reason in en / sv / fr; the apps show the text of the reason in the rider's / driver's language (never the server's English message). The server's own message is the en text.",
+    "businessProfile": "Fable 2 payment review (2026-12-14): Owner rule: the Business profile is paid by card, Apple Pay or Google Pay ONLY, never pay in car (cash) and never the wallet. POST /trips takes an optional rideProfile personal | business (default personal); a business booking with paymentMethod cash or wallet is 400 invalid_request reason business_profile_card_only, and a business ride can never switch to cash (payment_method_locked). The rider app sends rideProfile business while the Business switch is on and shows only card / Apple Pay / Google Pay there.",
+    "switchLimit": "Fable 2 payment review (2026-12-14): A ride's payment method can be switched to a card method at most 3 times while a card hold is open (each switch places a new hold); the 4th is 409 conflict reason payment_switch_limit and nothing is held.",
+    "noCarOffer": "Fable 2 payment review (2026-12-14): Owner rule: card, Apple Pay and Google Pay can never switch to pay in car, so no card-ride text (a decline, a 3-D Secure check, a refused switch, an extra hold of a route change) offers paying in the car; the rider is asked to choose another card.",
+    "driverPayoutCountries": "Fable 2 payment review (2026-12-14): Stripe Connect payouts are for drivers of card-payment countries only: a driver of a cash-only country (Tunisia) cannot start Stripe onboarding (POST /driver/payout-account/onboarding-link → 409 conflict reason payout_country_not_supported).",
+    "adminViews": "Fable 2 payment review (2026-12-14, Rule 0): the admin sees what the server does with card money. GET /admin/payments/card (finance.read) → CardMoneyOverview: card debts (open, next_payment, paid, waived), disputes (with the driver's share taken), held driver shares (dispute / unsettled; kept part and outcome), Connect transfers (with what was reversed), drivers' Connect accounts (pending / active) and the open card alerts, newest 200 each, within the admin's zones. POST /admin/payments/card-alerts/{alertKey}/close (finance.edit, body { note? }) closes a card alert (who and when kept, audited; another zone's alert 403 zone_out_of_scope); a closed alert is no longer served as a payment_failed alert. The admin trip read (GET /admin/trips/{tripId}) and the admin receipt (GET /admin/trips/{tripId}/receipt) carry cardPayment (CardPaymentState) on a ride that was ever held on a card: state, hold, captured, availableOn, refundQueued / refundSent / refundRefused, the card debt and the number of open disputes.",
+    "moneyEvents": "Fable 2 payment review (2026-12-14): besides account.updated, the Connect endpoint acts on payout.failed (a driver's bank refused his payout: a payment_failed alert naming the driver); the platform endpoint acts on charge.refunded of a ride charge (more refunded at Stripe than Movera sent = a refund made outside Movera: an alert on the trip). A Connect transfer the card job has claimed (in flight) is never marked paid by hand (409 paid_by_card_transfer), even if the driver's account turned pending since. A Stripe answer HTTP 400 (invalid request, e.g. a capture of a hold that is gone) is a refusal, not an outage: a refused capture is charged off-session at once."
   },
   "driverPayoutDetails": {
     "since": "0.18.225",

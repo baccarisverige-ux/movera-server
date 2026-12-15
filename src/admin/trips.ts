@@ -1,5 +1,5 @@
 import { exponentOf, moneyText, type CurrencyCode } from "../rules/money.js";
-import { refundCardPart } from "../payments/rideCard.js";
+import { queueTripRefund } from "../payments/rideCard.js";
 import { tripTerms } from "../trips/ride.js";
 import { notify } from "../notifications/service.js";
 import { sql } from "kysely";
@@ -620,11 +620,11 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
   const row = await trx.selectFrom("refunds").selectAll().where("refund_id", "=", refundId).executeTakeFirstOrThrow();
   // Deep fix 2026-11-02 (g7-g9 P2-M5): the rider hears about it (bell + push, his language).
   await noticeRefund(trx, trip, p.amount, now);
-  // v0.18.223 (contract.json#cardPayments.refunds; Fable money fix 1): on a card trip the card part goes back to the card,
-  // LAST (after every write of this refund), with a key from the trip, the amount and the refunds made before this one:
-  // a transaction that fails after it and is tried again sends the same key, so Stripe refunds once.
-  const before = await trx.selectFrom("refunds").select((eb) => eb.fn.countAll<string>().as("n")).where("trip_id", "=", trip.trip_id).where("refund_id", "<>", refundId).executeTakeFirstOrThrow();
-  await refundCardPart(trip, p.amount.amountMinor, Number(before.n));
+  // v0.18.223 (contract.json#cardPayments.refunds) + Fable 2 M1 / M10: on a card trip the card part is QUEUED here, in
+  // this transaction (it is sent by the card job with no transaction open; Stripe off = it waits, never "sent"): spread
+  // over what the card paid (main capture, extra holds, off-session charges), never more than was captured less the
+  // refunds before; the trip's card debt is lowered first; a held card is captured less at the end instead.
+  await queueTripRefund(trx, trip, p.amount.amountMinor, now);
   return refundView(row);
 }
 
