@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Driver, type Rider } from "../e2e/harness.js";
@@ -153,5 +154,50 @@ describe("10 SHOULD server", () => {
     const keys = fake.ops("hold").map((c) => c["idempotencyKey"]);
     expect(keys).toEqual([`ride_hold:${tripId}:${ends.getTime()}`, `ride_hold:${tripId}:${ends.getTime()}:1`, `ride_hold:${tripId}:${ends.getTime()}:2`]);
     expect(await db.selectFrom("card_alerts").select("alert_key").where("alert_key", "=", `renewal_refused:${tripId}:${ends.getTime()}`).executeTakeFirst()).toBeTruthy();
+  });
+});
+
+describe("7 SHOULD (M10): no transaction is open while Stripe answers the booking hold or the payout-account read", () => {
+  /** Transactions open (and waiting) in this database while "Stripe" answers. */
+  const openTxDuring = (ops: string[]) => {
+    const seen: number[] = [];
+    fake.state.probe = async (op) => {
+      if (!ops.includes(op)) return;
+      const r = await sql<{ n: number }>`select count(*)::int as n from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and state like 'idle in transaction%'`.execute(sim.database.db);
+      seen.push(r.rows[0]!.n);
+    };
+    return seen;
+  };
+  it("POST /trips by card: the hold is placed before the booking transaction, then recorded on the trip", async () => {
+    await onAll();
+    const pm = await savedCard();
+    const quotes = await rider.quote({ categoryIds: ["economy"] });
+    const seen = openTxDuring(["hold"]);
+    const booked = await rider.post("/trips", { quoteId: quotes.body["quotes"][0].quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "card", paymentMethodId: pm });
+    expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+    expect(seen).toEqual([0]);
+    expect((await tripRow(booked.body["tripId"] as string)).card_state).toBe("held");
+  });
+  it("a booking refused after the hold (another ride going): the prepared hold is cancelled at once", async () => {
+    await onAll();
+    const pm = await savedCard();
+    const first = (await rider.book()).tripId;
+    const quotes = await rider.quote({ categoryIds: ["economy"] });
+    fake.reset();
+    const res = await rider.post("/trips", { quoteId: quotes.body["quotes"][0].quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "card", paymentMethodId: pm });
+    expect(res.status).toBe(409);
+    const held = fake.ops("hold");
+    expect(held).toHaveLength(1);
+    expect(fake.ops("cancel")).toHaveLength(1);
+    await sim.database.db.updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now }).where("trip_id", "=", first).execute();
+  });
+  it("GET /driver/payout-account: Stripe's account read runs with no transaction open", async () => {
+    await sim.database.db.insertInto("driver_payout_accounts").values({ driver_id: driver.id, account_id: `acct_rd_${driver.id}`, status: "pending", created_at: sim.clock.now, updated_at: sim.clock.now }).onConflict((oc) => oc.column("driver_id").doUpdateSet({ status: "pending" })).execute();
+    fake.state.payoutsEnabled = true;
+    const seen = openTxDuring(["account"]);
+    const res = await driver.get("/driver/payout-account");
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body["status"]).toBe("active");
+    expect(seen).toEqual([0]);
   });
 });

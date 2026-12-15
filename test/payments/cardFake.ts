@@ -25,6 +25,8 @@ export function cardFake() {
     declineCharge: false,
     /** The next N charges fail with an outage before Stripe makes them. */
     chargeOutages: 0,
+    /** What Stripe says of a driver's Connect account. */
+    payoutsEnabled: false,
     /** The next N transfers fail with an outage before Stripe makes them. */
     transferOutages: 0,
     /** Captures answer HTTP 400 (the hold is gone). */
@@ -73,7 +75,11 @@ export function cardFake() {
     async openHolds() { return holds.filter((h) => h.status === "requires_capture").map((h) => ({ ...h })); },
     async createAccount(i) { calls.push({ op: "account", ...i }); return { id: `acct_${i.driverId}` }; },
     async accountLink(i) { calls.push({ op: "link", ...i }); return { url: "https://connect.stripe.test/setup/x", expiresAt: new Date("2026-12-14T12:05:00Z") }; },
-    async account() { return { payoutsEnabled: false }; },
+    async account() {
+      calls.push({ op: "account_read" });
+      if (state.probe) await state.probe("account");
+      return { payoutsEnabled: state.payoutsEnabled };
+    },
     async transfer(i) {
       calls.push({ op: "transfer", ...i });
       if (state.transferOutages > 0) {
@@ -98,7 +104,7 @@ export function cardFake() {
     calls.length = 0;
     refunds.length = 0;
     paid.clear();
-    Object.assign(state, { declineHold: false, holdStatus: "requires_capture", declineCharge: false, chargeOutages: 0, transferOutages: 0, refuseCapture: false, probe: null });
+    Object.assign(state, { declineHold: false, holdStatus: "requires_capture", declineCharge: false, chargeOutages: 0, transferOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
   };
   const totalPaid = () => [...paid.values()].reduce((a, b) => a + b, 0);
   const signed = (body: object, now: Date) => {

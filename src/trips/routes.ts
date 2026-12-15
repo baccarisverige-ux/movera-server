@@ -37,7 +37,7 @@ import { streamTrip } from "../realtime/streams.js";
 import { shareLiveLocation } from "./liveLocation.js";
 import { readOwnTrip } from "./commands.js";
 import { DriverCancelBody, driverCancel } from "./rideRoutes.js";
-import { activeTrip, createTrip, getTrip, movePickup, raisePrice, riderCancel, riderTrips, setCancelReason, riderOnTheWay, withDriverPosition } from "./service.js";
+import { activeTrip, createTrip, dropUnusedBookingHold, prepareBookingHold, getTrip, movePickup, raisePrice, riderCancel, riderTrips, setCancelReason, riderOnTheWay, withDriverPosition } from "./service.js";
 
 /** contract §3, §7: trips for the rider (with the deprecated /rides aliases), the rider profile, payment methods. */
 
@@ -88,11 +88,18 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
 
   app.post(`${API_PREFIX}/trips`, async (request, reply) => {
     const who = await authenticate(request, guard, ["rider"]);
-    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => {
-      const trip = await createTrip(trx, who.subjectId, request.body ?? {}, { paymentMethods: deps.paymentMethods, now: now(), app: appClientOf(request) });
-      return { status: 201, body: tripProjection(trip, "rider") };
-    });
-    return reply.status(result.status).send(result.body);
+    // Fable final review (M10): a card booking's hold is placed here, before the transaction (no row lock while Stripe
+    // answers); the transaction records it; a hold no trip took is cancelled at once.
+    const placedHold = await prepareBookingHold(deps.db, who.subjectId, request.body ?? {}, deps.paymentMethods, now());
+    try {
+      const result = await runIdempotent(deps.db, idem(request, who), async (trx) => {
+        const trip = await createTrip(trx, who.subjectId, request.body ?? {}, { paymentMethods: deps.paymentMethods, now: now(), app: appClientOf(request), ...(placedHold !== undefined ? { placedHold } : {}) });
+        return { status: 201, body: tripProjection(trip, "rider") };
+      });
+      return reply.status(result.status).send(result.body);
+    } finally {
+      await dropUnusedBookingHold(deps.db, placedHold);
+    }
   });
 
   for (const base of ["trips", "rides"] as const) {

@@ -75,7 +75,7 @@ export async function holdPercentOf(ex: Executor, zoneId: string): Promise<numbe
 
 /** A hold placed at Stripe and not yet recorded on the trip (Fable 2 M10: placed with no transaction open where it can). */
 export type PlacedHold = { intentId: string; paymentMethodId: string; holdMinor: number; holdEnd: Date };
-type HoldInput = { tripId: string; riderId: string; zoneId: string; method: string; paymentMethodId: string | null; currency: string; amountMinor: number; idempotencyKey?: string };
+type HoldInput = { tripId: string | null; riderId: string; zoneId: string; method: string; paymentMethodId: string | null; currency: string; amountMinor: number; idempotencyKey?: string; quoteId?: string };
 
 /**
  * The Stripe step of a ride hold (contract.json#cardPayments.hold): checks, then a manual-capture PaymentIntent of
@@ -109,7 +109,7 @@ export async function placeCardHold(ex: Executor, trip: HoldInput, now: Date): P
     }
     const customerId = await customerOf(ex, card, trip.riderId, now);
     try {
-      intent = await card.hold({ amountMinor: holdMinor, currency: trip.currency, customerId, paymentMethodId: trip.paymentMethodId, metadata: { purpose: "ride_fare", tripId: trip.tripId, riderId: trip.riderId }, idempotencyKey: trip.idempotencyKey ?? `ride_hold:${trip.tripId}` });
+      intent = await card.hold({ amountMinor: holdMinor, currency: trip.currency, customerId, paymentMethodId: trip.paymentMethodId, metadata: { purpose: "ride_fare", ...(trip.tripId ? { tripId: trip.tripId } : {}), ...(trip.quoteId ? { quoteId: trip.quoteId } : {}), riderId: trip.riderId }, idempotencyKey: trip.idempotencyKey ?? `ride_hold:${trip.tripId ?? `quote:${trip.quoteId}`}` });
     } catch (e) {
       if (e instanceof CardDeclined) throw declined();
       throw e;
@@ -152,7 +152,18 @@ export async function recordCardHold(trx: Trx, tripId: string, placed: PlacedHol
  * amountMinor = what the card pays (the fare less the wallet part). A refused card throws 402 payment_declined, so the
  * booking rolls back and nothing is booked.
  */
-export async function cardHoldAtBooking(trx: Trx, trip: HoldInput, now: Date): Promise<string | null> {
+export async function cardHoldAtBooking(trx: Trx, trip: HoldInput & { tripId: string }, now: Date, prepared?: PlacedHold | null): Promise<string | null> {
+  // Fable final review (SHOULD, M10): POST /trips places the hold BEFORE its transaction (prepared, prepareBookingHold);
+  // here it is only recorded when it covers this booking's hold. Without one (another caller), or when the wallet part
+  // moved in between so it no longer covers it, the hold is placed here as before.
+  if (prepared !== undefined && isCardMethod(trip.method)) {
+    const need = holdAmountOf(Math.max(0, trip.amountMinor), await holdPercentOf(trx, trip.zoneId));
+    if (need <= 0) return null;
+    if (prepared && prepared.holdMinor >= need) {
+      await recordCardHold(trx, trip.tripId, prepared);
+      return prepared.intentId;
+    }
+  }
   const placed = await placeCardHold(trx, trip, now);
   if (!placed) return null;
   await recordCardHold(trx, trip.tripId, placed);
