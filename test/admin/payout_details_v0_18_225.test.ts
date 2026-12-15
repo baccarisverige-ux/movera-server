@@ -115,6 +115,8 @@ describe("POST /admin/drivers/{driverId}/payout-adjustments (finance.edit, idemp
     expect(await reason({ ...ok, amount: sek(12.5) })).toEqual([400, "invalid_amount"]);
     expect(await reason({ ...ok, amount: sek(100_000_001) })).toEqual([400, "invalid_amount"]);
     expect(await reason({ ...ok, amount: { amountMinor: 100, currency: "USD" } })).toEqual([400, "unknown_currency"]);
+    // Fable final review (SHOULD): a known currency that is not the driver's own (SE: SEK) is refused too.
+    expect(await reason({ ...ok, amount: { amountMinor: 100, currency: "TND" } })).toEqual([400, "currency_mismatch"]);
     const othersTrip = await insertTrip(database.db, riderId, { status: "completed", driverId: otherDriverId });
     expect(await reason({ ...ok, tripId: othersTrip })).toEqual([400, "trip_not_found"]);
     expect(await reason(ok, "drv_nobody")).toEqual([404, "driver_not_found"]);

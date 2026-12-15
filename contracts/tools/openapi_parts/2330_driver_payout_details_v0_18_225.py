@@ -48,4 +48,4 @@ S["PayoutAdjustmentCommand"] = obj(OrderedDict([
 ]), ["type", "amount", "reason"], _V225 + "Add or take money (admin driver page).", addl=False)
 op("post", "/admin/drivers/{driverId}/payout-adjustments", "adminDriverPayoutAdjustment", "Add or take money on the driver's next payout", ["admin"], "Admin · Money",
    params=[pref("DriverId")], body="PayoutAdjustmentCommand", ok=(201, "PayoutAdjustment"), mutation=True, permission="finance.edit",
-   desc=_V225 + _DPD["adminAdjust"] + " " + _DPD["reasons"])
+   desc=_V225 + _DPD["adminAdjust"] + " " + _DPD["adminAdjustCurrency"] + " " + _DPD["reasons"])

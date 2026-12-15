@@ -1,3 +1,4 @@
+import { countryHome } from "../drivers/payRequest.js";
 import { sql, type ColumnType } from "kysely";
 import "../payments/cardSchema.js";
 import type { Principal } from "../auth/guard.js";
@@ -227,10 +228,14 @@ export async function createPayoutAdjustment(trx: Trx, who: Principal, driverId:
   if (!Number.isInteger(amountMinor) || amountMinor === 0 || Math.abs(amountMinor) > ADJUSTMENT_MAX_MINOR) throw badRequest("The amount must be a whole number of minor units, not 0.", "invalid_amount");
   const currency = body.amount.currency;
   if (!CURRENCIES.includes(currency)) throw badRequest("Unknown currency.", "unknown_currency");
-  const driver = await trx.selectFrom("drivers").select(["driver_id", "zone_ids"]).where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
+  const driver = await trx.selectFrom("drivers").select(["driver_id", "zone_ids", "country"]).where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
   if (!driver) throw notFound("No such driver.", "driver_not_found");
   const zone = driver.zone_ids[0] ?? null;
   if (zone && !adminCoversZone(who, zone)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+  // Fable final review (SHOULD): the money is in the driver's own currency (his country's), never another one, which
+  // would sit in a payout of a currency he is never paid in.
+  const home = driver.country ? await countryHome(trx, driver.country) : null;
+  if (home && home.currency !== currency) throw badRequest(`The amount must be in ${home.currency}, the driver's currency.`, "currency_mismatch");
   let tripDate: Date | undefined;
   if (body.tripId !== undefined) {
     const trip = await trx.selectFrom("trips").select(["trip_id", "ended_at", "created_at"]).where("trip_id", "=", body.tripId).where("driver_id", "=", driverId).executeTakeFirst();

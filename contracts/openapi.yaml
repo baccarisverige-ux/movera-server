@@ -27078,8 +27078,10 @@ paths:
         null). Refusals: 400 invalid_request reason reason_required (reason not 3..300 after trimming), invalid_amount (0,
         not a whole number, or more than 100000000 minor units either way), unknown_currency (not SEK, EUR or TND), trip_not_found
         (tripId given but not one of this driver''s trips); 404 not_found reason driver_not_found; 403 forbidden reason zone_out_of_scope
-        (the driver''s zone is outside the admin''s). Nothing is written on a refusal. New reasons: payout_not_found (404,
-        the week read), reason_required, invalid_amount, unknown_currency, trip_not_found (400, the adjustment); driver_not_found
+        (the driver''s zone is outside the admin''s). Nothing is written on a refusal. Fable final review (2026-12-15): the
+        adjustment''s currency must also be the driver''s own currency (his country''s: SE SEK, FR EUR, TN TND); another known
+        currency is refused with 400 invalid_request reason currency_mismatch and nothing is written. New reasons: payout_not_found
+        (404, the week read), reason_required, invalid_amount, unknown_currency, trip_not_found (400, the adjustment); driver_not_found
         and zone_out_of_scope as every admin driver route.'
       tags:
       - Admin · Money
