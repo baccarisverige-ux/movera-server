@@ -30659,6 +30659,19 @@ components:
           $ref: '#/components/schemas/Id'
         createdAt:
           $ref: '#/components/schemas/Timestamp'
+        destination:
+          oneOf:
+          - $ref: '#/components/schemas/RiderRefundDestination'
+          - type: 'null'
+          description: 'null until the rider chooses; card = the card part, back to the card. Fable security C1 (2026-12-15):
+            the card part of a refund always goes back to the card; the rider chooses nothing for it. The server queues the
+            card part first (it lowers the ride''s open card debt, then is sent back over the card payments) and writes the
+            refund row with destination card. When the card covers the whole refund there is ONE row, destination card, no
+            choices. When the card covers only part (e.g. the wallet paid the rest), there are TWO rows: the card part (destination
+            card) and the rest (destination null, the rider chooses wallet / Swish / bank as before). A refund row with destination
+            card has no choices; POST /rider/refunds/{refundId}/destination on it is 409 conflict reason destination_chosen
+            and nothing is credited. Pay-in-car and wallet refunds are unchanged. The admin answer is the card row when there
+            is one.'
     WalletEntry:
       type: object
       required:
@@ -46029,6 +46042,15 @@ components:
       - swish
       - bank
       description: wallet (back to the Movera wallet at once), swish (SE only) or bank.
+    RiderRefundDestination:
+      type: string
+      enum:
+      - wallet
+      - swish
+      - bank
+      - card
+      description: 'wallet, swish, bank (the rider''s choice) or card (set by the server: the card part of a refund goes back
+        to the card; never a choice).'
     RiderRefund:
       type: object
       description: The rider's view of a refund done for one of his trips.
@@ -46054,9 +46076,9 @@ components:
           $ref: '#/components/schemas/RefundStatus'
         destination:
           oneOf:
-          - $ref: '#/components/schemas/RefundDestination'
+          - $ref: '#/components/schemas/RiderRefundDestination'
           - type: 'null'
-          description: null until the rider chooses.
+          description: null until the rider chooses; card = back to the card, nothing to choose (no choices).
         payoutStatus:
           oneOf:
           - type: string
@@ -46169,9 +46191,9 @@ components:
           $ref: '#/components/schemas/RefundStatus'
         destination:
           oneOf:
-          - $ref: '#/components/schemas/RefundDestination'
+          - $ref: '#/components/schemas/RiderRefundDestination'
           - type: 'null'
-          description: null until the rider chooses.
+          description: null until the rider chooses; card = back to the card, nothing to choose (no choices).
         payoutStatus:
           oneOf:
           - type: string

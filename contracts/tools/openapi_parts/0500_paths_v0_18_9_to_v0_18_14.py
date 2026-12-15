@@ -185,8 +185,10 @@ S["CountryRules"]["properties"]["payoutSchedule"] = {"allOf": [ref("PayoutSchedu
 S["Payout"]["description"] = (S["Payout"].get("description", "") + " v0.18.13: " + C["payouts"]["currency"]).strip()
 # Refunds the server already served (audit M4): the rider's choice and the admin's Swish / bank list.
 S["RefundDestination"] = s("wallet (back to the Movera wallet at once), swish (SE only) or bank.", enum=["wallet", "swish", "bank"])
+# Fable security C1 (2026-12-15, contract.json#cardPayments.refundDestinationCard): a card refund goes back to the card.
+S["RiderRefundDestination"] = s("wallet, swish, bank (the rider's choice) or card (set by the server: the card part of a refund goes back to the card; never a choice).", enum=["wallet", "swish", "bank", "card"])
 S["RiderRefund"] = obj({"refundId": ref("Id"), "tripId": ref("Id"), "amount": ref("Money"), "reason": s(), "status": ref("RefundStatus"),
-                         "destination": {"oneOf": [ref("RefundDestination"), {"type": "null"}], "description": "null until the rider chooses."},
+                         "destination": {"oneOf": [ref("RiderRefundDestination"), {"type": "null"}], "description": "null until the rider chooses; card = back to the card, nothing to choose (no choices)."},
                          "payoutStatus": {"oneOf": [s(enum=["pending", "paid"]), {"type": "null"}], "description": "Swish / bank only: pending until an admin marks it paid."},
                          "payoutTo": s("Masked account, e.g. Swish ••4567, Bank ••1234."), "paidAt": ref("Timestamp"), "createdAt": ref("Timestamp"),
                          "choices": arr(ref("RefundDestination"), description="While destination is null: what the rider may choose (SE wallet, swish, bank; FR wallet, bank).")},

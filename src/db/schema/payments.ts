@@ -78,7 +78,7 @@ export interface RefundsTable {
   status: "pending_approval" | "done" | "rejected";
   approval_id: string | null;
   from_driver: Generated<boolean>;
-  destination: "wallet" | "swish" | "bank" | null;
+  destination: "wallet" | "swish" | "bank" | "card" | null;
   payout_to: ColumnType<unknown, string | null | undefined, string | null>;
   payout_status: "pending" | "paid" | null;
   paid_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;

@@ -597,8 +597,19 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
   // the request moved the version); the money rules (refundRoom) are checked again on that row.
   if (!approved) expectVersion(trip, p.expectedVersion, "admin");
   const { paid, left } = await refundRoom(trx, trip, p.amount);
-  const refundId = newId("rfd", now.getTime());
-  await trx.insertInto("refunds").values({ refund_id: refundId, trip_id: trip.trip_id, rider_id: trip.rider_id, currency: trip.currency, amount_minor: p.amount.amountMinor, reason: p.reason, status: "done", approval_id: null, from_driver: p.fromDriver === true, destination: null, payout_to: null, payout_status: null, created_by: createdBy, created_at: now }).execute();
+  // Fable security C1 (contract.json#cardPayments.refundDestinationCard): the card part is settled FIRST, in this
+  // transaction, and its row is written with destination card (no rider choice), so the same money can never also go to
+  // the wallet / Swish / bank. Only the rest (e.g. the wallet part of a card ride, or a pay-in-car refund) is a row with
+  // destination null that the rider chooses for.
+  const cardPart = await cardPartOfRefund(trx, trip, p.amount.amountMinor, now);
+  const rows: Array<{ id: string; amount: number; destination: "card" | null }> = [];
+  if (cardPart > 0) rows.push({ id: newId("rfd", now.getTime()), amount: cardPart, destination: "card" });
+  if (p.amount.amountMinor - cardPart > 0) rows.push({ id: newId("rfd", now.getTime()), amount: p.amount.amountMinor - cardPart, destination: null });
+  for (const r of rows) {
+    await trx.insertInto("refunds").values({ refund_id: r.id, trip_id: trip.trip_id, rider_id: trip.rider_id, currency: trip.currency, amount_minor: r.amount, reason: p.reason, status: "done", approval_id: null, from_driver: p.fromDriver === true, destination: r.destination, payout_to: null, payout_status: null, created_by: createdBy, created_at: now }).execute();
+  }
+  // The admin's answer (and the driver notice) name the card row when there is one.
+  const refundId = rows[0]!.id;
   // "Take from driver": the driver loses their share of the refunded money (owner decision 31).
   if (p.fromDriver && trip.driver_id && paid > 0) {
     // Deep fix 2026-11-02 (g7-g9 M1): the rider's old debt collected on this trip is not part of the ride the driver earned on.
@@ -628,12 +639,22 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
   const row = await trx.selectFrom("refunds").selectAll().where("refund_id", "=", refundId).executeTakeFirstOrThrow();
   // Deep fix 2026-11-02 (g7-g9 P2-M5): the rider hears about it (bell + push, his language).
   await noticeRefund(trx, trip, p.amount, now);
-  // v0.18.223 (contract.json#cardPayments.refunds) + Fable 2 M1 / M10: on a card trip the card part is QUEUED here, in
-  // this transaction (it is sent by the card job with no transaction open; Stripe off = it waits, never "sent"): spread
-  // over what the card paid (main capture, extra holds, off-session charges), never more than was captured less the
-  // refunds before; the trip's card debt is lowered first; a held card is captured less at the end instead.
-  await queueTripRefund(trx, trip, p.amount.amountMinor, now);
   return refundView(row);
+}
+
+/**
+ * The card part of a refund (Fable security C1). v0.18.223 (contract.json#cardPayments.refunds) + Fable 2 M1 / M10: on a
+ * card trip the card part is QUEUED here, in the refund's transaction (sent by the card job with no transaction open;
+ * Stripe off = it waits, never "sent"): the trip's open card debt is lowered first, then the rest is spread over what the
+ * card paid, never more than it took less the refunds before. A card still held is not refunded at Stripe: the end of the
+ * ride captures less (settleTrip reads refunded_minor), so the card part is what the card still has to pay. A pay-in-car
+ * or wallet ride has no card part (0).
+ */
+async function cardPartOfRefund(trx: Trx, trip: TripRow, amountMinor: number, now: Date): Promise<number> {
+  if (!trip.payment_intent_id || !trip.card_state || trip.card_state === "released") return 0;
+  if (trip.card_state === "held") return Math.min(amountMinor, Math.max(0, Number(trip.fare_minor ?? 0) - Number(trip.wallet_applied_minor ?? 0) - Number(trip.refunded_minor ?? 0)));
+  const { debtCut, queued } = await queueTripRefund(trx, trip, amountMinor, now);
+  return debtCut + queued;
 }
 
 const REFUND_TEXT = { sv: { title: "Återbetalning", body: "Du får tillbaka {amount} för din resa." }, fr: { title: "Remboursement", body: "Vous êtes remboursé de {amount} pour votre course." }, en: { title: "Refund", body: "You get {amount} back for your trip." } } as const;

@@ -164,3 +164,7 @@ op("post", "/admin/payments/card-alerts/{alertKey}/close", "adminCloseCardAlert"
    params=[{"name": "alertKey", "in": "path", "required": True, "schema": s(minLength=1, maxLength=300)}],
    body="CloseCardAlertRequest", ok=(200, "CardAlert"), mutation=True, permission="finance.edit", desc=_F2 + _CP["adminViews"])
 _cw["description"] += " " + _F2 + _CP["moneyEvents"]
+# Fable security C1 (2026-12-15, contract.json#cardPayments.refundDestinationCard): where a refund's money goes, for the
+# admin label (card = back to the card, set by the server; never a rider choice).
+S["Refund"]["properties"]["destination"] = {"oneOf": [ref("RiderRefundDestination"), {"type": "null"}],
+                                           "description": "null until the rider chooses; card = the card part, back to the card. " + _CP["refundDestinationCard"]}
