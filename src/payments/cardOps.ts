@@ -61,6 +61,11 @@ export class TransferRefused extends Error {
 export const opKeyFor = (key: string, refusals: number | null | undefined): string => (refusals ? `${key}:r${refusals}` : key);
 export type RefusalRetry = { alert: { driverId?: string | null; zoneId?: string | null; title: string } };
 
+/** Closes the transfer_refused alert of an op (sent on a retry, or closed by an admin). */
+export async function solveRefusedAlert(db: Executor, key: string, by: string, now: Date): Promise<void> {
+  await db.updateTable("card_alerts").set({ solved_at: now, solved_by: by }).where("alert_key", "=", `transfer_refused:${key}`).where("solved_at", "is", null).execute();
+}
+
 /** A send in progress holds the row this long (a run that died mid-call leaves it to the next run after this). */
 export const LEASE_MS = 5 * 60 * 1000;
 /** Another run is sending this op right now (its lease is live): the item is tried again later (back-off). */
@@ -121,7 +126,10 @@ export async function stripeOnce<P = unknown>(
       if (!(e instanceof CardDeclined) && !(e instanceof StripeRefused)) throw e;
       return await recordOp(db, op.key, null, now);
     }
-    return await recordOp(db, op.key, answer, now);
+    const recorded = await recordOp(db, op.key, answer, now);
+    // Fable re-check: a refused transfer that went through on a retry closes its transfer_refused alert.
+    if (retryRefused && refusals > 0 && recorded.status === "done") await solveRefusedAlert(db, op.key, "card_job", now);
+    return recorded;
   } finally {
     await db.updateTable("card_ops").set({ lease_until: null }).where("op_key", "=", op.key).execute().catch(() => undefined);
   }

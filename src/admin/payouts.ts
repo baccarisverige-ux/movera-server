@@ -1,5 +1,6 @@
 import { sql } from "kysely";
 import "../payments/cardSchema.js";
+import { CARD_JOB_LOCK, solveRefusedAlert } from "../payments/cardOps.js";
 import type { Principal } from "../auth/guard.js";
 import { adminCoversZone } from "../auth/guard.js";
 import { contract } from "../contract/contract.js";
@@ -653,6 +654,11 @@ async function closeRefusedTransfer(trx: Trx, who: Principal, payoutId: string, 
   if (!op || op.status !== "pending" || !op.refusals || (op.lease_until && op.lease_until > now)) return null;
   if (await trx.selectFrom("card_transfers").select("payout_id").where("payout_id", "=", payoutId).executeTakeFirst()) return null;
   if (!reason) throw badRequest("Stripe refused this payout's transfer: give the reason you mark it paid (how it was paid).", "reason_required");
+  // Fable re-check: never beside a card job run (it may be sending this transfer's next try): the card job's own lock,
+  // for this transaction only. Taken elsewhere = 409 card_job_running and nothing is closed.
+  const got = await sql<{ ok: boolean }>`SELECT pg_try_advisory_xact_lock(hashtext(${CARD_JOB_LOCK})) AS ok`.execute(trx);
+  if (got.rows[0]?.ok !== true) throw new ApiError("conflict", "Card payouts are being sent right now. Try again in a minute.", { reason: "card_job_running" });
+  await solveRefusedAlert(trx, key, who.subjectId, now);
   await trx.updateTable("card_ops").set({ status: "declined", done_at: now, result: JSON.stringify({ closedBy: who.subjectId, reason }) }).where("op_key", "=", key).where("status", "=", "pending").execute();
   return key;
 }

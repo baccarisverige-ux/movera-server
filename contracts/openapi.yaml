@@ -6742,7 +6742,11 @@ paths:
         close it: POST /admin/payouts/{payoutId}/paid with reason (5-500 characters, how it was paid) marks the payout paid
         and closes the transfer (who and why kept in the audit; the card job never sends it after). Without reason that call
         is 400 invalid_request reason reason_required. A payout whose transfer was not refused, or is being sent at this moment,
-        stays 409 paid_by_card_transfer.'
+        stays 409 paid_by_card_transfer. Fable re-check: closing a refused transfer takes the card job lock (the same lock
+        as the card job run); while the card job runs it is 409 conflict reason card_job_running (try again in a minute) and
+        nothing is closed. A transfer_refused alert is closed (solved) when a retry sends the transfer and when the admin
+        closes the transfer. A payout marked paid by hand pays its full amount: older cash commission is not netted from it
+        as the card transfer would (the admin settles that apart).'
       tags:
       - Admin · Money
       x-actor:
@@ -32628,7 +32632,12 @@ components:
             on its key), the same amount. While it is refused an admin may close it: POST /admin/payouts/{payoutId}/paid with
             reason (5-500 characters, how it was paid) marks the payout paid and closes the transfer (who and why kept in
             the audit; the card job never sends it after). Without reason that call is 400 invalid_request reason reason_required.
-            A payout whose transfer was not refused, or is being sent at this moment, stays 409 paid_by_card_transfer.'
+            A payout whose transfer was not refused, or is being sent at this moment, stays 409 paid_by_card_transfer. Fable
+            re-check: closing a refused transfer takes the card job lock (the same lock as the card job run); while the card
+            job runs it is 409 conflict reason card_job_running (try again in a minute) and nothing is closed. A transfer_refused
+            alert is closed (solved) when a retry sends the transfer and when the admin closes the transfer. A payout marked
+            paid by hand pays its full amount: older cash commission is not netted from it as the card transfer would (the
+            admin settles that apart).'
     RiskSignal:
       type: object
       required:
