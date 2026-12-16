@@ -370,3 +370,49 @@ describe("v0.18.226 ride invoice: only with pickup and a price above 0 (owner 20
     expect((await invoiceOf(rider, only)).status).toBe(200);
   });
 });
+
+describe("v0.18.226 admin invoice status (Fable admin plan C): read-only, creates nothing, the create path's decision", () => {
+  const statusOf = (id: string) => admin.get(`/admin/trips/${id}/invoice/status`);
+  const counts = async () => ({
+    invoices: Number((await sim.db.selectFrom("ride_invoices").select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirstOrThrow()).n),
+    last: (await sim.db.selectFrom("seller_invoice_sequences").select("last_number").where("seller_id", "=", fleetId).executeTakeFirst())?.last_number ?? null,
+    audits: Number((await sim.db.selectFrom("admin_audit").select((eb) => eb.fn.countAll<string>().as("n")).where("action", "in", ["invoice.create", "invoice.download"]).executeTakeFirstOrThrow()).n),
+  });
+
+  it("not made yet: exists false, invoiceable true; 3 reads leave invoices, the number series and the audit untouched", async () => {
+    const id = await rideDone();
+    const before = await counts();
+    for (let i = 0; i < 3; i++) {
+      const res = await statusOf(id);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body).toEqual({ exists: false, creditNotes: 0, invoiceable: true });
+    }
+    expect(await counts()).toEqual(before);
+    // Made: exists with its number and date, no confirm needed any more.
+    const made = (await invoiceOf(admin, id)).body["invoice"];
+    expect((await statusOf(id)).body).toEqual({ exists: true, number: made.number, issuedAt: made.issuedAt, creditNotes: 0, invoiceable: true });
+  });
+
+  it("the same refusals as the create path: settings not complete (with what is missing), no invoice for a ride cancelled before pickup", async () => {
+    const id = await rideDone();
+    const rules = (await admin.get("/admin/invoice-settings/SE")).body["lineRules"] as Json;
+    const { base: _b, ...withoutBase } = rules;
+    expect((await settings("SE", () => ({ lineRules: withoutBase }))).status).toBe(200);
+    const before = await counts();
+    const unset = (await statusOf(id)).body;
+    expect(unset).toMatchObject({ exists: false, invoiceable: false, reason: "invoice_vat_rules_missing" });
+    expect(unset["details"]).toContain("base");
+    expect((await invoiceOf(admin, id)).body).toMatchObject({ reason: "invoice_vat_rules_missing" });
+    expect((await settings("SE", () => ({ lineRules: rules }))).status).toBe(200);
+    expect(await counts()).toEqual({ ...before, audits: before.audits });
+    const { tripId: cancelled } = await rider.book();
+    expect((await rider.command(cancelled, "cancel", { reasonCode: "plans_changed" })).status).toBe(200);
+    expect((await statusOf(cancelled)).body).toEqual({ exists: false, creditNotes: 0, invoiceable: false, reason: "no_invoice_for_trip" });
+  });
+
+  it("riders and drivers cannot read it; an unknown trip is 404", async () => {
+    const id = await rideDone();
+    expect((await rider.get(`/admin/trips/${id}/invoice/status`)).status).toBe(403);
+    expect((await statusOf("trp_unknown")).status).toBe(404);
+  });
+});

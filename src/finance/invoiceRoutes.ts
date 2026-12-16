@@ -8,7 +8,7 @@ import { ApiError, badRequest } from "../http/errors.js";
 import { runIdempotent } from "../http/idempotency.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
-import { knownInvoiceCountry, readInvoiceSettings, rideInvoiceView, saveInvoiceSettings, type InvoiceSettings } from "./invoices.js";
+import { invoiceStatus, knownInvoiceCountry, readInvoiceSettings, rideInvoiceView, saveInvoiceSettings, type InvoiceSettings } from "./invoices.js";
 import { pdfLang, renderInvoicePdf, type CreditDoc, type InvoiceDoc } from "./invoicePdf.js";
 
 /** v0.18.226 P1b step 2B (contract.json#sellerDetails.invoice): the invoice reads and the invoice settings. */
@@ -104,6 +104,12 @@ export async function invoiceRoutes(app: FastifyInstance, deps: { db: Db; jwtSec
       return { invoice: view.invoice as unknown as InvoiceDoc, credit, timeZone: await timeZoneOf(trx, trip) };
     });
     return sendPdf(reply, credit.number, await renderInvoicePdf({ kind: "credit_note", invoice, credit }, pdfLang({ lang: asked }, null, invoice.country), timeZone));
+  });
+
+  // Fable admin plan C: whether the trip has an invoice, or would get one — read-only, not audited, uses no number.
+  app.get(`${API_PREFIX}/admin/trips/:tripId/invoice/status`, async (request) => {
+    const { trip } = await adminTrip(request);
+    return invoiceStatus(deps.db, trip);
   });
 
   const countryOf = (request: FastifyRequest) => knownInvoiceCountry(parseBody(z.object({ country: z.string().regex(/^[A-Z]{2}$/) }), request.params).country);

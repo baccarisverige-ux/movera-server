@@ -144,6 +144,14 @@ for _o in (
        params=[pref("TripId"), {"name": "creditNoteId", "in": "path", "required": True, "schema": ref("Id")}, _LANG], content=_PDFC, ok_desc="The credit note PDF", permission="trips.read", desc=_PD),
 ):
     _o["responses"]["409"] = rref("Conflict")
+# Fable admin plan C: the read-only invoice status of a trip (sellerDetails.invoice.status).
+S["InvoiceStatus"] = obj(OrderedDict([
+    ("exists", b()), ("number", s()), ("issuedAt", ref("Timestamp")), ("creditNotes", i(minimum=0)), ("invoiceable", b()),
+    ("reason", s(enum=["no_invoice_for_trip", "invoice_vat_rules_missing", "invoice_seller_vat_unknown", "invoice_seller_details_missing"])),
+    ("details", arr(s())),
+]), ["exists", "creditNotes", "invoiceable"], _V2B + _IV["status"], addl=False)
+op("get", "/admin/trips/{tripId}/invoice/status", "adminGetTripInvoiceStatus", "Whether a trip has, or can get, an invoice (read-only)", ["admin"], "Admin · Trips",
+   params=[pref("TripId")], ok=(200, "InvoiceStatus"), read_only=True, permission="trips.read", desc=_V2B + _IV["status"])
 _CTRY = {"name": "country", "in": "path", "required": True, "schema": s(enum=["SE", "FR"])}
 op("get", "/admin/invoice-settings/{country}", "adminGetInvoiceSettings", "A country's invoice VAT settings", ["admin"], "Admin · Config",
    params=[_CTRY], ok=(200, "InvoiceSettings"), read_only=True, permission="settings.read", desc=_V2B + _IV["settings"])

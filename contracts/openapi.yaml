@@ -27949,6 +27949,51 @@ paths:
           $ref: '#/components/responses/Unavailable'
         '409':
           $ref: '#/components/responses/Conflict'
+  /admin/trips/{tripId}/invoice/status:
+    get:
+      operationId: adminGetTripInvoiceStatus
+      summary: Whether a trip has, or can get, an invoice (read-only)
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): Fable admin plan C (2026-12-16): GET /admin/trips/{tripId}/invoice/status
+        (trips.read, the trip''s zone) -> InvoiceStatus { exists, number?, issuedAt?, creditNotes (count of credit notes made
+        so far), invoiceable, reason?, details? }. Read-only: it creates no invoice, uses no number, makes no credit note
+        and is not audited. When the invoice is not made yet, invoiceable and reason come from the SAME checks as the create
+        path (the reasons of the JSON route: no_invoice_for_trip, invoice_vat_rules_missing with details, invoice_seller_vat_unknown,
+        invoice_seller_details_missing). The admin panel shows ''Create invoice'' with a confirm (it uses the seller''s next
+        number; no number is shown in advance) only when exists is false and invoiceable is true.'
+      tags:
+      - Admin · Trips
+      x-actor:
+      - admin
+      x-permission: trips.read
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceStatus'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /admin/invoice-settings/{country}:
     get:
       operationId: adminGetInvoiceSettings
@@ -58891,4 +58936,41 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CreditNote'
+      additionalProperties: false
+    InvoiceStatus:
+      type: object
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): Fable admin plan C (2026-12-16): GET /admin/trips/{tripId}/invoice/status
+        (trips.read, the trip''s zone) -> InvoiceStatus { exists, number?, issuedAt?, creditNotes (count of credit notes made
+        so far), invoiceable, reason?, details? }. Read-only: it creates no invoice, uses no number, makes no credit note
+        and is not audited. When the invoice is not made yet, invoiceable and reason come from the SAME checks as the create
+        path (the reasons of the JSON route: no_invoice_for_trip, invoice_vat_rules_missing with details, invoice_seller_vat_unknown,
+        invoice_seller_details_missing). The admin panel shows ''Create invoice'' with a confirm (it uses the seller''s next
+        number; no number is shown in advance) only when exists is false and invoiceable is true.'
+      required:
+      - exists
+      - creditNotes
+      - invoiceable
+      properties:
+        exists:
+          type: boolean
+        number:
+          type: string
+        issuedAt:
+          $ref: '#/components/schemas/Timestamp'
+        creditNotes:
+          type: integer
+          minimum: 0
+        invoiceable:
+          type: boolean
+        reason:
+          type: string
+          enum:
+          - no_invoice_for_trip
+          - invoice_vat_rules_missing
+          - invoice_seller_vat_unknown
+          - invoice_seller_details_missing
+        details:
+          type: array
+          items:
+            type: string
       additionalProperties: false
