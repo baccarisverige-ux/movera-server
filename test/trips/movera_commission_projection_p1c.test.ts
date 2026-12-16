@@ -87,6 +87,19 @@ describe("P1c 2c TripProjection.moveraCommission (Movera's real commission, one 
     expect(redactProjection(stored, "rider")).not.toHaveProperty("moveraCommission");
   });
 
+  it("realtime with a lost-driver payment: hidePinFromDriver changes moveraKeepsNow on the driver stream, never moveraCommission", async () => {
+    const t = await bonusTrip();
+    await database.db.updateTable("trips").set({ lost_driver_paid_minor: 1_500 } as never).where("trip_id", "=", t.trip_id).execute();
+    const row = (await database.db.selectFrom("trips").selectAll().where("trip_id", "=", t.trip_id).executeTakeFirstOrThrow()) as unknown as TripRow;
+    const stored = tripProjection(row, "admin", { now: clock.now, forEvent: true });
+    const stream = redactProjection(stored, "driver");
+    const got = (await call(app, "GET", `/trips/${t.trip_id}`, driver)).json();
+    expect(stored["moveraKeepsNow"]).not.toEqual(stream["moveraKeepsNow"]);
+    expect(stream["moveraKeepsNow"]).toEqual(got.moveraKeepsNow);
+    expect(stream["moveraCommission"]).toEqual({ amountMinor: 2_000, currency: "SEK" });
+    expect(stream["moveraCommission"]).toEqual(got.moveraCommission);
+  });
+
   it("GET /trips/{id} (driver) = GET /driver/trips/{id}/details summary.moveraCommission; the rider's GET has none", async () => {
     const t = await bonusTrip();
     const got = (await call(app, "GET", `/trips/${t.trip_id}`, driver)).json();
