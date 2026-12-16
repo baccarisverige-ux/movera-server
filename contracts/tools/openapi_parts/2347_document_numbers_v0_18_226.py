@@ -19,7 +19,7 @@ S["DocumentNumberCheck"] = obj(OrderedDict([
     ("documentType", ref("DocumentType")),
     ("documentStatus", ref("DocumentStatus")),
     ("field", s(enum=["licenceNumber", "orgNumber", "plate"])),
-    ("state", s(enum=["confirmed", "not_confirmed", "missing"])),
+    ("state", s(enum=["confirmed", "not_confirmed", "approved_before", "missing"])),
     ("value", s("The current value (absent while missing).")),
     ("confirmedAt", {"allOf": [ref("Timestamp")], "description": "Only when confirmed."}),
     ("fleetId", ref("Id")),

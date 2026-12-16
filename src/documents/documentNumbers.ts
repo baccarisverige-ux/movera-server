@@ -2,6 +2,7 @@ import { sql } from "kysely";
 import type { Executor, Trx } from "../db/db.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { audit } from "../admin/audit.js";
+import { driverInScope } from "./service.js";
 
 /**
  * Contract v0.18.226 (contract.json#documentNumbers, P1d, owner 2026-12-16): the numbers the invoice needs are confirmed
@@ -76,10 +77,20 @@ export async function applyDocumentNumbers(trx: Trx, who: Who, doc: DocLike, bod
   if (sent === undefined || sent.trim() === "") {
     throw badRequest(field === "org_number" ? "Tick that the org number matches the document to approve it." : "Tick that the plate matches the document to approve it.", field === "org_number" ? "org_number_confirm_required" : "plate_confirm_required");
   }
-  let current: string | undefined;
-  if (field === "org_number") current = doc.owner_kind === "driver" ? (await companyOf(trx, doc.owner_id, false))?.org_number : undefined;
-  else current = doc.owner_kind === "vehicle" ? (await trx.selectFrom("vehicles").select("plate").where("vehicle_id", "=", doc.owner_id).executeTakeFirst())?.plate : undefined;
-  if (current === undefined) throw noCompany();
+  let current: string | null | undefined;
+  if (field === "org_number") {
+    const fleet = doc.owner_kind === "driver" ? await companyOf(trx, doc.owner_id, false) : undefined;
+    if (fleet === undefined) throw noCompany();
+    current = fleet.org_number;
+  } else {
+    const car = doc.owner_kind === "vehicle" ? await trx.selectFrom("vehicles").select("plate").where("vehicle_id", "=", doc.owner_id).executeTakeFirst() : undefined;
+    if (car === undefined) throw new ApiError("not_found", "The car of this document was not found.", { reason: "vehicle_not_found" });
+    current = car.plate;
+  }
+  // fleets.org_number and vehicles.plate are NOT NULL, but may hold an empty or blank text: nothing to tick against.
+  if (current === null || current === undefined || canonical(current) === "") {
+    throw new ApiError("invalid_transition", field === "org_number" ? "The company has no org number stored. Have it added first." : "The car has no plate stored. Have it added first.", { reason: field === "org_number" ? "org_number_missing" : "plate_missing" });
+  }
   if (canonical(sent) !== canonical(current)) {
     throw new ApiError("conflict", field === "org_number" ? "The org number changed since the page was loaded. Reload and check it again." : "The plate changed since the page was loaded. Reload and check it again.", { reason: field === "org_number" ? "org_number_changed" : "plate_changed" });
   }
@@ -109,7 +120,7 @@ type Check = {
   documentType: string;
   documentStatus: string;
   field: "licenceNumber" | "orgNumber" | "plate";
-  state: "confirmed" | "not_confirmed" | "missing";
+  state: "confirmed" | "not_confirmed" | "approved_before" | "missing";
   value?: string;
   confirmedAt?: string;
   fleetId?: string;
@@ -125,25 +136,25 @@ export async function documentNumberChecks(ex: Executor, who: { zones: string[] 
   if ((input.driverId === undefined) === (input.vehicleId === undefined)) throw badRequest("Give driverId or vehicleId.", "invalid_query");
   const items: Check[] = [];
   if (input.driverId !== undefined) {
-    const driver = await ex.selectFrom("drivers").select("zone_ids").where("driver_id", "=", input.driverId).executeTakeFirst();
-    if (driver === undefined) throw new ApiError("not_found", "No such driver.", { reason: "driver_not_found" });
-    inZones(who, driver.zone_ids[0]);
+    // The rule of the document endpoints that take a driverId (driverInScope: one of his zones).
+    await driverInScope(ex, who, input.driverId);
     const fleet = await companyOf(ex, input.driverId, false);
     const docs = await ex.selectFrom("documents").select(["document_id", "type", "status"]).where("owner_kind", "=", "driver").where("owner_id", "=", input.driverId).where("type", "in", [...LICENCE_TYPES, "company_registration"]).orderBy("type").execute();
     const confirmations = await confirmationsOf(ex, docs.map((d) => d.document_id));
     for (const d of docs) {
       const base = { documentId: d.document_id, documentType: d.type, documentStatus: d.status, ...(fleet ? { fleetId: fleet.fleet_id } : {}) };
       if (LICENCE_TYPES.includes(d.type)) items.push({ ...base, field: "licenceNumber", state: fleet?.licence_number ? "confirmed" : "missing", ...(fleet?.licence_number ? { value: fleet.licence_number } : {}) });
-      else if (fleet) items.push({ ...base, field: "orgNumber", ...confirmState(confirmations.get(d.document_id), fleet.org_number) });
+      else if (fleet) items.push({ ...base, field: "orgNumber", ...confirmState(confirmations.get(d.document_id), fleet.org_number, d.status) });
     }
   } else {
     const car = await ex.selectFrom("vehicles").leftJoin("fleets", "fleets.fleet_id", "vehicles.fleet_id").leftJoin("drivers", "drivers.driver_id", "vehicles.driver_id")
       .select(["vehicles.vehicle_id", "vehicles.plate", "vehicles.fleet_id", "fleets.zone_id as fleet_zone", "drivers.zone_ids"]).where("vehicles.vehicle_id", "=", input.vehicleId!).executeTakeFirst();
     if (car === undefined) throw new ApiError("not_found", "No such car.", { reason: "vehicle_not_found" });
+    // The rule of the car endpoints (zoneOfVehicle, admin/peopleRoutes.ts): the fleet's zone, else its driver's first zone.
     inZones(who, car.fleet_zone ?? car.zone_ids?.[0]);
     const docs = await ex.selectFrom("documents").select(["document_id", "type", "status"]).where("owner_kind", "=", "vehicle").where("owner_id", "=", car.vehicle_id).where("type", "=", "vehicle_registration").execute();
     const confirmations = await confirmationsOf(ex, docs.map((d) => d.document_id));
-    for (const d of docs) items.push({ documentId: d.document_id, documentType: d.type, documentStatus: d.status, field: "plate", vehicleId: car.vehicle_id, ...(car.fleet_id ? { fleetId: car.fleet_id } : {}), ...confirmState(confirmations.get(d.document_id), car.plate) });
+    for (const d of docs) items.push({ documentId: d.document_id, documentType: d.type, documentStatus: d.status, field: "plate", vehicleId: car.vehicle_id, ...(car.fleet_id ? { fleetId: car.fleet_id } : {}), ...confirmState(confirmations.get(d.document_id), car.plate, d.status) });
   }
   return { items };
 }
@@ -154,8 +165,10 @@ async function confirmationsOf(ex: Executor, documentIds: string[]) {
   return new Map(rows.map((r) => [r.document_id, r]));
 }
 
-function confirmState(row: { value_confirmed: string; confirmed_at: Date } | undefined, current: string) {
-  const ok = row !== undefined && canonical(row.value_confirmed) === canonical(current);
+/** confirmed = the tick matches the current value; not_confirmed = a tick of another value (changed since); approved_before = never ticked (approved before 0.18.226); missing = not approved and never ticked. */
+function confirmState(row: { value_confirmed: string; confirmed_at: Date } | undefined, current: string, documentStatus: string) {
+  if (row === undefined) return { state: documentStatus === "approved" || documentStatus === "expired" ? ("approved_before" as const) : ("missing" as const), value: current };
+  const ok = canonical(row.value_confirmed) === canonical(current);
   return { state: ok ? ("confirmed" as const) : ("not_confirmed" as const), value: current, ...(ok ? { confirmedAt: row.confirmed_at.toISOString() } : {}) };
 }
 
@@ -163,57 +176,74 @@ const TODO_KINDS = ["licence_number_missing", "org_number_not_confirmed", "plate
 type TodoKind = (typeof TODO_KINDS)[number];
 type Todo = { kind: TodoKind; documentId: string; documentType: string; driverId: string; fleetId?: string; fleetName?: string; vehicleId?: string; country?: string };
 const TODO_MAX = 500;
+/** The org number / plate as compared, in SQL (same as canonical()). */
+const canon = (column: string) => sql<string>`upper(regexp_replace(${sql.ref(column)}, '[[:space:].-]+', '', 'g'))`;
 
 /**
  * GET /admin/document-numbers/todo (drivers.read): APPROVED documents whose number is still to do — a licence document
- * of a company with no licence number, a company registration or car registration whose current value was never
- * ticked (or changed since). Zone-scoped (the company's zone; a car without a company: its driver's first zone). No
- * number is in the answer; the admin opens the document to see it. At most 500 items; total counts them all.
+ * of a company with no licence number, or a company registration / car registration whose TICK no longer matches the
+ * current value (changed since). A document approved before 0.18.226 and never ticked is not listed (state
+ * approved_before in the checks). Zone and country are filtered in SQL (the company's zone; a car without a company: its
+ * driver's first zone); at most 500 items in kind order, total counts them all. No number is in the answer.
  */
 export async function documentNumberTodo(ex: Executor, who: { zones: string[] }, input: { kind?: string | undefined; country?: string | undefined }): Promise<{ items: Todo[]; total: number }> {
   if (input.kind !== undefined && !(TODO_KINDS as readonly string[]).includes(input.kind)) throw badRequest("Unknown kind.", "invalid_query");
-  const all = !input.kind;
+  const all = who.zones.includes("*");
+  if (!all && who.zones.length === 0) return { items: [], total: 0 };
+  const wants = (kind: TodoKind) => input.kind === undefined || input.kind === kind;
   const out: Todo[] = [];
-  const visible = (zone: string | null | undefined, country: string | null | undefined) => (who.zones.includes("*") || (zone != null && who.zones.includes(zone))) && (!input.country || input.country === country);
-  if (all || input.kind === "licence_number_missing") {
-    const rows = await ex.selectFrom("documents").innerJoin("fleets", "fleets.owner_driver_id", "documents.owner_id")
-      .select(["documents.document_id", "documents.type", "documents.owner_id", "fleets.fleet_id", "fleets.name", "fleets.zone_id", "fleets.country"])
-      .where("documents.owner_kind", "=", "driver").where("documents.type", "in", [...LICENCE_TYPES]).where("documents.status", "=", "approved").where("fleets.licence_number", "is", null)
-      .orderBy("fleets.name").orderBy("documents.document_id").execute();
-    for (const r of rows) if (visible(r.zone_id, r.country)) out.push({ kind: "licence_number_missing", documentId: r.document_id, documentType: r.type, driverId: r.owner_id, fleetId: r.fleet_id, fleetName: r.name, country: r.country });
+  let total = 0;
+  const room = () => Math.max(0, TODO_MAX - out.length);
+
+  if (wants("licence_number_missing")) {
+    let q = ex.selectFrom("documents").innerJoin("fleets", "fleets.owner_driver_id", "documents.owner_id")
+      .where("documents.owner_kind", "=", "driver").where("documents.type", "in", [...LICENCE_TYPES]).where("documents.status", "=", "approved").where("fleets.licence_number", "is", null);
+    if (!all) q = q.where("fleets.zone_id", "in", who.zones);
+    if (input.country) q = q.where("fleets.country", "=", input.country);
+    total += Number((await q.select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirstOrThrow()).n);
+    if (room() > 0) {
+      const rows = await q.select(["documents.document_id", "documents.type", "documents.owner_id", "fleets.fleet_id", "fleets.name", "fleets.country"]).orderBy("fleets.name").orderBy("documents.document_id").limit(room()).execute();
+      for (const r of rows) out.push({ kind: "licence_number_missing", documentId: r.document_id, documentType: r.type, driverId: r.owner_id, fleetId: r.fleet_id, fleetName: r.name, country: r.country });
+    }
   }
-  if (all || input.kind === "org_number_not_confirmed") {
-    const rows = await ex.selectFrom("documents").innerJoin("fleets", "fleets.owner_driver_id", "documents.owner_id")
-      .leftJoin("document_confirmations as c", (j) => j.onRef("c.document_id", "=", "documents.document_id").on("c.field", "=", "org_number"))
-      .select(["documents.document_id", "documents.type", "documents.owner_id", "fleets.fleet_id", "fleets.name", "fleets.zone_id", "fleets.country", "fleets.org_number", "c.value_confirmed"])
+  if (wants("org_number_not_confirmed")) {
+    let q = ex.selectFrom("documents").innerJoin("fleets", "fleets.owner_driver_id", "documents.owner_id")
+      .innerJoin("document_confirmations as c", (j) => j.onRef("c.document_id", "=", "documents.document_id").on("c.field", "=", "org_number"))
       .where("documents.owner_kind", "=", "driver").where("documents.type", "=", "company_registration").where("documents.status", "=", "approved")
-      .orderBy("fleets.name").orderBy("documents.document_id").execute();
-    for (const r of rows) {
-      if (r.value_confirmed != null && canonical(r.value_confirmed) === canonical(r.org_number)) continue;
-      if (visible(r.zone_id, r.country)) out.push({ kind: "org_number_not_confirmed", documentId: r.document_id, documentType: r.type, driverId: r.owner_id, fleetId: r.fleet_id, fleetName: r.name, country: r.country });
+      .where(({ eb }) => eb(canon("c.value_confirmed"), "!=", canon("fleets.org_number")));
+    if (!all) q = q.where("fleets.zone_id", "in", who.zones);
+    if (input.country) q = q.where("fleets.country", "=", input.country);
+    total += Number((await q.select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirstOrThrow()).n);
+    if (room() > 0) {
+      const rows = await q.select(["documents.document_id", "documents.type", "documents.owner_id", "fleets.fleet_id", "fleets.name", "fleets.country"]).orderBy("fleets.name").orderBy("documents.document_id").limit(room()).execute();
+      for (const r of rows) out.push({ kind: "org_number_not_confirmed", documentId: r.document_id, documentType: r.type, driverId: r.owner_id, fleetId: r.fleet_id, fleetName: r.name, country: r.country });
     }
   }
-  if (all || input.kind === "plate_not_confirmed") {
-    const rows = await ex.selectFrom("documents").innerJoin("vehicles", "vehicles.vehicle_id", "documents.owner_id")
+  if (wants("plate_not_confirmed")) {
+    const zone = sql<string | null>`coalesce(fleets.zone_id, drivers.zone_ids[1])`;
+    const country = sql<string | null>`coalesce(fleets.country, drivers.country)`;
+    let q = ex.selectFrom("documents").innerJoin("vehicles", "vehicles.vehicle_id", "documents.owner_id")
       .leftJoin("fleets", "fleets.fleet_id", "vehicles.fleet_id").leftJoin("drivers", "drivers.driver_id", "documents.driver_id")
-      .leftJoin("document_confirmations as c", (j) => j.onRef("c.document_id", "=", "documents.document_id").on("c.field", "=", "plate"))
-      .select(["documents.document_id", "documents.type", "documents.driver_id", "vehicles.vehicle_id", "vehicles.plate", "fleets.fleet_id", "fleets.name", "fleets.zone_id", "fleets.country", "drivers.zone_ids", "drivers.country as driver_country", "c.value_confirmed"])
+      .innerJoin("document_confirmations as c", (j) => j.onRef("c.document_id", "=", "documents.document_id").on("c.field", "=", "plate"))
       .where("documents.owner_kind", "=", "vehicle").where("documents.type", "=", "vehicle_registration").where("documents.status", "=", "approved")
-      .orderBy(sql`coalesce(fleets.name, '')`).orderBy("documents.document_id").execute();
-    for (const r of rows) {
-      if (r.value_confirmed != null && canonical(r.value_confirmed) === canonical(r.plate)) continue;
-      const country = r.country ?? r.driver_country;
-      if (visible(r.zone_id ?? r.zone_ids?.[0], country)) out.push({ kind: "plate_not_confirmed", documentId: r.document_id, documentType: r.type, driverId: r.driver_id, vehicleId: r.vehicle_id, ...(r.fleet_id ? { fleetId: r.fleet_id, fleetName: r.name! } : {}), ...(country ? { country } : {}) });
+      .where(({ eb }) => eb(canon("c.value_confirmed"), "!=", canon("vehicles.plate")));
+    if (!all) q = q.where(({ eb }) => eb(zone, "in", who.zones));
+    if (input.country) q = q.where(({ eb }) => eb(country, "=", input.country!));
+    total += Number((await q.select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirstOrThrow()).n);
+    if (room() > 0) {
+      const rows = await q.select(["documents.document_id", "documents.type", "documents.driver_id", "vehicles.vehicle_id", "fleets.fleet_id", "fleets.name", country.as("country")])
+        .orderBy(sql`coalesce(fleets.name, '')`).orderBy("documents.document_id").limit(room()).execute();
+      for (const r of rows) out.push({ kind: "plate_not_confirmed", documentId: r.document_id, documentType: r.type, driverId: r.driver_id, vehicleId: r.vehicle_id, ...(r.fleet_id ? { fleetId: r.fleet_id, fleetName: r.name! } : {}), ...(r.country ? { country: r.country } : {}) });
     }
   }
-  return { items: out.slice(0, TODO_MAX), total: out.length };
+  return { items: out, total };
 }
 
 /* ------------------------------------------------------------------ erase */
 
 /**
  * Account erasure of a fleet OWNER (the rule of contract.json#sellerDetails.erase): a fleet with no other member (no
- * other driver, not erased, in it) loses its licence number, and its history rows lose the number and the reason
+ * other driver, not erased, in it) loses its licence number (with when / by whom), and its history rows lose the number and the reason
  * (rows kept, erased true). A fleet with other members is a company that lives on: untouched. The confirmations go
  * with the documents (ON DELETE CASCADE). Called from accounts/deletion.ts (driver branch).
  */
@@ -221,7 +251,7 @@ export async function eraseFleetDocumentNumbers(trx: Executor, ownerId: string):
   for (const fleet of await trx.selectFrom("fleets").select("fleet_id").where("owner_driver_id", "=", ownerId).execute()) {
     const other = await trx.selectFrom("drivers").select("driver_id").where("fleet_id", "=", fleet.fleet_id).where("driver_id", "!=", ownerId).where("erased_at", "is", null).limit(1).executeTakeFirst();
     if (other) continue;
-    await trx.updateTable("fleets").set({ licence_number: null, licence_number_updated_by: null }).where("fleet_id", "=", fleet.fleet_id).execute();
+    await trx.updateTable("fleets").set({ licence_number: null, licence_number_updated_at: null, licence_number_updated_by: null }).where("fleet_id", "=", fleet.fleet_id).execute();
     await trx.updateTable("fleet_licence_number_history").set({ licence_number: null, reason: null, erased: true }).where("fleet_id", "=", fleet.fleet_id).execute();
   }
 }

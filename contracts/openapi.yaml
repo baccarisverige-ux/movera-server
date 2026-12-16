@@ -9505,13 +9505,15 @@ paths:
         Rejecting needs nothing. The "matches the document" tick. Approving a company_registration needs DocumentReviewCommand.confirm.orgNumber,
         approving a vehicle_registration needs confirm.plate: the value the admin saw next to the document (the company''s
         Fleet.orgNumber / the car''s Vehicle.plate) when he ticked. Missing or blank: 400 invalid_request reason org_number_confirm_required
-        / plate_confirm_required. Compared without spaces, hyphens or dots, upper case, with the CURRENT stored value: different
-        = 409 conflict reason org_number_changed / plate_changed (the admin reloads and checks again). The server keeps the
-        exact current value it confirmed, who and when (one row per document and field). Rejecting needs nothing; other types
-        need nothing. A legal number (licence number, org number; a Swedish sole trader''s org number is his personal number,
-        plate) is never in an error text or a log line. The audit (fleet.licence_number with source / documentId / reason,
-        document.confirm with type / field) keeps the last 4 characters only. Org numbers keep today''s visibility (admins
-        see them; not widened, not narrowed).'
+        / plate_confirm_required. A stored value that is empty (both columns are NOT NULL, but may hold an empty text): 409
+        invalid_transition reason org_number_missing / plate_missing (nothing to tick against; the value is added first).
+        The car of a vehicle document not found: 404 vehicle_not_found. Compared without spaces, hyphens or dots, upper case,
+        with the CURRENT stored value: different = 409 conflict reason org_number_changed / plate_changed (the admin reloads
+        and checks again). The server keeps the exact current value it confirmed, who and when (one row per document and field).
+        Rejecting needs nothing; other types need nothing. A legal number (licence number, org number; a Swedish sole trader''s
+        org number is his personal number, plate) is never in an error text or a log line. The audit (fleet.licence_number
+        with source / documentId / reason, document.confirm with type / field) keeps the last 4 characters only. Org numbers
+        keep today''s visibility (admins see them; not widened, not narrowed).'
       tags:
       - Admin · People
       x-actor:
@@ -27448,12 +27450,15 @@ paths:
       description: 'v0.18.226 (contract.json#documentNumbers): Fleet.licenceNumber (optional): served to the fleet owner (GET
         /driver/fleet) and to admins (GET /admin/fleets, /admin/fleets/{fleetId}); never to a member. GET /admin/document-numbers?driverId=
         (the company documents of that account: licence document(s) and company_registration) or ?vehicleId= (its vehicle_registration),
-        exactly one of the two, else 400 reason invalid_query; drivers.read; zone of the driver (his first zone) or of the
-        car''s fleet (else its driver), else 403 zone_out_of_scope. Each DocumentNumberCheck: documentId, documentType, documentStatus,
-        field licenceNumber | orgNumber | plate, state confirmed | not_confirmed | missing (licenceNumber: confirmed when
-        the company has a number, else missing; orgNumber / plate: confirmed when the stored confirmation equals the current
-        value, else not_confirmed), value (the current value; absent while missing), confirmedAt (only when confirmed), fleetId,
-        vehicleId.'
+        exactly one of the two, else 400 reason invalid_query; drivers.read; zone: driverId = the rule of the document endpoints
+        that take a driverId (one of his zones, as POST /admin/drivers/{driverId}/documents/{type}/check), vehicleId = the
+        rule of the car endpoints (the car''s fleet''s zone, else its driver''s first zone), else 403 zone_out_of_scope. Each
+        DocumentNumberCheck: documentId, documentType, documentStatus, field licenceNumber | orgNumber | plate, state confirmed
+        | not_confirmed | approved_before | missing (licenceNumber: confirmed when the company has a number, else missing;
+        orgNumber / plate: confirmed when the stored tick equals the current value, not_confirmed when a tick exists for another
+        value (changed since), approved_before when the document is approved (or expired) and was never ticked (approved before
+        0.18.226; the admin panel shows it neutral, not red), missing when not approved and never ticked), value (the current
+        value; absent while missing), confirmedAt (only when confirmed), fleetId, vehicleId.'
       tags:
       - Admin · People
       x-actor:
@@ -27504,13 +27509,14 @@ paths:
       summary: Approved documents whose number is still to check
       description: 'v0.18.226 (contract.json#documentNumbers): GET /admin/document-numbers/todo?kind=&country= (drivers.read):
         APPROVED documents whose number is still to do, kind licence_number_missing (a licence document of a company with
-        no licence number: every company approved before this version) | org_number_not_confirmed | plate_not_confirmed (never
-        ticked, or the value changed since: at release every approved company_registration and vehicle_registration). Zone-scoped
-        like the checks (an outside item is left out, never an error); kind outside the three is 400 invalid_query; country
-        is the company''s (a car without a company: its driver''s). Each DocumentNumberTodo: kind, documentId, documentType,
-        driverId (the account the document is on), fleetId, fleetName, vehicleId, country; NO number. At most 500 items, ordered
-        by kind then company name; total counts them all. The admin panel shows it as a list "Numbers to check" with a filter
-        per kind.'
+        no licence number: every company approved before this version) | org_number_not_confirmed | plate_not_confirmed (ONLY
+        a document that has a tick whose value differs from the current value: a stale tick; a document never ticked is not
+        listed). So on the day of release the list holds licence_number_missing only (the one list the owner accepted). Zone
+        and country are filtered in SQL (the company''s zone and country; a car without a company: its driver''s first zone
+        and country; an outside item is left out, never an error); kind outside the three is 400 invalid_query. Each DocumentNumberTodo:
+        kind, documentId, documentType, driverId (the account the document is on), fleetId, fleetName, vehicleId, country;
+        NO number. At most 500 items (each kind read with a LIMIT, in kind order, then by company name); total counts them
+        all (one count per kind). The admin panel shows it as a list "Numbers to check" with a filter per kind.'
       tags:
       - Admin · People
       x-actor:
@@ -41573,10 +41579,13 @@ components:
           description: 'v0.18.226 (contract.json#documentNumbers): The "matches the document" tick. Approving a company_registration
             needs DocumentReviewCommand.confirm.orgNumber, approving a vehicle_registration needs confirm.plate: the value
             the admin saw next to the document (the company''s Fleet.orgNumber / the car''s Vehicle.plate) when he ticked.
-            Missing or blank: 400 invalid_request reason org_number_confirm_required / plate_confirm_required. Compared without
-            spaces, hyphens or dots, upper case, with the CURRENT stored value: different = 409 conflict reason org_number_changed
-            / plate_changed (the admin reloads and checks again). The server keeps the exact current value it confirmed, who
-            and when (one row per document and field). Rejecting needs nothing; other types need nothing.'
+            Missing or blank: 400 invalid_request reason org_number_confirm_required / plate_confirm_required. A stored value
+            that is empty (both columns are NOT NULL, but may hold an empty text): 409 invalid_transition reason org_number_missing
+            / plate_missing (nothing to tick against; the value is added first). The car of a vehicle document not found:
+            404 vehicle_not_found. Compared without spaces, hyphens or dots, upper case, with the CURRENT stored value: different
+            = 409 conflict reason org_number_changed / plate_changed (the admin reloads and checks again). The server keeps
+            the exact current value it confirmed, who and when (one row per document and field). Rejecting needs nothing;
+            other types need nothing.'
           properties:
             orgNumber:
               type: string
@@ -57493,15 +57502,20 @@ components:
       description: 'v0.18.226 (contract.json#documentNumbers): Fleet.licenceNumber (optional): served to the fleet owner (GET
         /driver/fleet) and to admins (GET /admin/fleets, /admin/fleets/{fleetId}); never to a member. GET /admin/document-numbers?driverId=
         (the company documents of that account: licence document(s) and company_registration) or ?vehicleId= (its vehicle_registration),
-        exactly one of the two, else 400 reason invalid_query; drivers.read; zone of the driver (his first zone) or of the
-        car''s fleet (else its driver), else 403 zone_out_of_scope. Each DocumentNumberCheck: documentId, documentType, documentStatus,
-        field licenceNumber | orgNumber | plate, state confirmed | not_confirmed | missing (licenceNumber: confirmed when
-        the company has a number, else missing; orgNumber / plate: confirmed when the stored confirmation equals the current
-        value, else not_confirmed), value (the current value; absent while missing), confirmedAt (only when confirmed), fleetId,
-        vehicleId. A confirmation is bound to the exact value: when the org number or the plate changes later (any path: the
-        company''s details, an admin car edit), that document reads not_confirmed again for the admin (checks and todo) until
-        an admin ticks it again by approving its next upload or renewal; the document STAYS approved and nothing is sent to
-        the driver. An approved licence document of a company without a number reads missing in the same way.'
+        exactly one of the two, else 400 reason invalid_query; drivers.read; zone: driverId = the rule of the document endpoints
+        that take a driverId (one of his zones, as POST /admin/drivers/{driverId}/documents/{type}/check), vehicleId = the
+        rule of the car endpoints (the car''s fleet''s zone, else its driver''s first zone), else 403 zone_out_of_scope. Each
+        DocumentNumberCheck: documentId, documentType, documentStatus, field licenceNumber | orgNumber | plate, state confirmed
+        | not_confirmed | approved_before | missing (licenceNumber: confirmed when the company has a number, else missing;
+        orgNumber / plate: confirmed when the stored tick equals the current value, not_confirmed when a tick exists for another
+        value (changed since), approved_before when the document is approved (or expired) and was never ticked (approved before
+        0.18.226; the admin panel shows it neutral, not red), missing when not approved and never ticked), value (the current
+        value; absent while missing), confirmedAt (only when confirmed), fleetId, vehicleId. A confirmation is bound to the
+        exact value: when the org number or the plate changes later (any path: the company''s details, an admin car edit),
+        that document reads not_confirmed (a STALE tick) for the admin (checks and todo) until an admin ticks it again by
+        approving its next upload or renewal; the document STAYS approved and nothing is sent to the driver. A document approved
+        before this version and never ticked reads approved_before (neutral, not listed in todo); an approved licence document
+        of a company without a number reads missing and is listed.'
       required:
       - documentId
       - documentType
@@ -57526,6 +57540,7 @@ components:
           enum:
           - confirmed
           - not_confirmed
+          - approved_before
           - missing
         value:
           type: string
@@ -57555,12 +57570,14 @@ components:
       description: 'v0.18.226 (contract.json#documentNumbers): no number in it. GET /admin/document-numbers/todo?kind=&country=
         (drivers.read): APPROVED documents whose number is still to do, kind licence_number_missing (a licence document of
         a company with no licence number: every company approved before this version) | org_number_not_confirmed | plate_not_confirmed
-        (never ticked, or the value changed since: at release every approved company_registration and vehicle_registration).
-        Zone-scoped like the checks (an outside item is left out, never an error); kind outside the three is 400 invalid_query;
-        country is the company''s (a car without a company: its driver''s). Each DocumentNumberTodo: kind, documentId, documentType,
-        driverId (the account the document is on), fleetId, fleetName, vehicleId, country; NO number. At most 500 items, ordered
-        by kind then company name; total counts them all. The admin panel shows it as a list "Numbers to check" with a filter
-        per kind.'
+        (ONLY a document that has a tick whose value differs from the current value: a stale tick; a document never ticked
+        is not listed). So on the day of release the list holds licence_number_missing only (the one list the owner accepted).
+        Zone and country are filtered in SQL (the company''s zone and country; a car without a company: its driver''s first
+        zone and country; an outside item is left out, never an error); kind outside the three is 400 invalid_query. Each
+        DocumentNumberTodo: kind, documentId, documentType, driverId (the account the document is on), fleetId, fleetName,
+        vehicleId, country; NO number. At most 500 items (each kind read with a LIMIT, in kind order, then by company name);
+        total counts them all (one count per kind). The admin panel shows it as a list "Numbers to check" with a filter per
+        kind.'
       required:
       - kind
       - documentId
