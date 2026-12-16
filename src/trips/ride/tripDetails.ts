@@ -5,6 +5,7 @@ import { isCardMethod } from "../../payments/cardZone.js";
 import { readOwnTrip } from "../commands.js";
 import { isPaidEnd, tripProjection } from "../projection.js";
 import { NET_KINDS } from "./history.js";
+import { withCallOpenUntil } from "../../calls/openUntil.js";
 
 /**
  * v0.18.226 P1c (contract.json#driverTripDetails; owner 2026-12-16, Rules mockups/receipts-2026-12-16/driver-trip-details-sv-v5-*):
@@ -51,14 +52,60 @@ export const LINE_GROUPS: Readonly<Record<string, "base" | "extras" | "discount"
 export const lineGroupOf = (code: string) => LINE_GROUPS[code] ?? "extras";
 const WAITING_CODES = new Set(["waiting", "stop_waiting"]);
 
+const COUNTRIES = new Set(["sverige", "sweden", "norge", "norway", "danmark", "denmark", "suomi", "finland", "france", "frankrike", "tunisie", "tunisia", "tunisien", "deutschland", "germany", "tyskland"]);
+const REGION_SUFFIXES = [" kommun", " län", " municipality", " county", " region", " governorate", " gouvernorat", " département"];
+const REGION_PREFIXES = ["gouvernorat ", "département ", "région ", "délégation "];
+const POSTAL = /^[A-Z]{0,2}[-\s]?\d{3,5}(\s?\d{2,3})?$/;
+const POSTAL_FIRST = /^(?:[A-Z]{1,2}[-\s]?)?\d{3}\s?\d{2}\s+|^\d{4,5}\s+/;
+/** A house number token: 12, 12B, 12-14, 12/3, and the French bis / ter after a number. */
+const HOUSE_NUMBER = /^\d+[A-Za-z]?(?:[-–/]\d+[A-Za-z]?)?$|^(?:bis|ter)$/i;
+
 /**
- * driverTripDetails.places: THE one place where a past trip's pickup, stops and drop-off are shaped for the driver. Today
- * they go out exactly as stored (no privacy rule is decided yet); a later rule (shortened street, rounded point after N
- * hours) is added here and nowhere else.
+ * driverTripDetails.places.mask (owner 2026-12-16 Q1 "the driver's trip history hides exact addresses"): an ended trip's
+ * place for the driver's history: the street WITHOUT its house number, and the town (country, region and postal code
+ * dropped), e.g. "Storgatan 12, 151 72 Södertälje, Sverige" -> "Storgatan, Södertälje"; the app writes "Nära" before it.
  */
-export function driverPlace(place: unknown, _endedAt: Date | null): Place | null {
-  return place && typeof place === "object" ? (place as Place) : null;
+export function maskedAddress(address: string): string {
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of address.split(",")) {
+    let part = raw.trim();
+    if (!part) continue;
+    const lower = part.toLowerCase();
+    if (COUNTRIES.has(lower) || REGION_SUFFIXES.some((x) => lower.endsWith(x)) || REGION_PREFIXES.some((x) => lower.startsWith(x)) || POSTAL.test(part)) continue;
+    part = part.replace(POSTAL_FIRST, "").trim();
+    part = part.split(/\s+/).filter((w) => !HOUSE_NUMBER.test(w)).join(" ").trim();
+    if (!part || seen.has(part.toLowerCase())) continue;
+    seen.add(part.toLowerCase());
+    parts.push(part);
+  }
+  if (parts.length <= 1) return parts[0] ?? "";
+  return `${parts[0]}, ${parts[parts.length - 1]}`;
 }
+/** About 100 m: 3 decimals. */
+const round3 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v * 1000) / 1000 : undefined);
+
+/**
+ * driverTripDetails.places: THE one place where a past trip's pickup, stops and drop-off are shaped for the driver's
+ * history. An ended trip: maskedAddress + the point rounded to 3 decimals (owner Q1, ruling: from the end of the trip). A
+ * trip not ended yet: as stored. Only address, lat and lng go out. The waybill part keeps the full places (owner Q1).
+ */
+export function driverPlace(place: unknown, endedAt: Date | null): Place | null {
+  if (!place || typeof place !== "object") return null;
+  const p = place as Place;
+  const out: Place = {};
+  if (typeof p.address === "string") out.address = endedAt ? maskedAddress(p.address) : p.address;
+  const lat = endedAt ? round3(p.lat) : p.lat;
+  const lng = endedAt ? round3(p.lng) : p.lng;
+  if (typeof lat === "number") out.lat = lat;
+  if (typeof lng === "number") out.lng = lng;
+  return out;
+}
+const fullPlace = (place: unknown): Place | null => {
+  if (!place || typeof place !== "object") return null;
+  const p = place as Place;
+  return { ...(typeof p.address === "string" ? { address: p.address } : {}), ...(typeof p.lat === "number" ? { lat: p.lat } : {}), ...(typeof p.lng === "number" ? { lng: p.lng } : {}) };
+};
 
 const m = (amountMinor: number, currency: string): Money => ({ amountMinor, currency });
 const asMoney = (v: unknown): Money | undefined => (v && typeof v === "object" && typeof (v as Money).amountMinor === "number" ? (v as Money) : undefined);
@@ -68,17 +115,23 @@ export async function driverTripDetails(ex: Executor, driverId: string, tripId: 
   const view = tripProjection(row, "driver");
   const currency = row.currency;
   const ended = row.ended_at ? new Date(row.ended_at) : null;
+  const pickedUpRaw = row.boarded_at ?? row.started_at;
+  const pickedUpAt = pickedUpRaw ? new Date(pickedUpRaw) : null;
+  // Owner ruling 2026-12-16 (Fable P1): pickup happened = a ride (waybill, ride check, normal layout); else the cancelled layout.
+  const pickedUp = pickedUpAt !== null;
 
-  // The same sums as GET /driver/trips (history.ts): earned = his net entries of this trip, cash = trip + tip cash.
+  // The same sums as GET /driver/trips (history.ts): earned = his net entries of this trip (tip included), cash = trip + tip cash.
   const sums = await ex
     .selectFrom("earnings_entries")
     .select(sql<string>`coalesce(sum(amount_minor) FILTER (WHERE kind IN (${sql.join(NET_KINDS.map((k) => sql.lit(k)))})), 0)`.as("earned"))
+    .select(sql<string>`coalesce(sum(amount_minor) FILTER (WHERE kind = 'tip'), 0)`.as("tip"))
     .select(sql<string>`coalesce(sum(cash_minor) FILTER (WHERE kind IN ('trip', 'tip')), 0)`.as("cash"))
     .where("driver_id", "=", driverId)
     .where("trip_id", "=", tripId)
     .where("currency", "=", currency)
     .executeTakeFirst();
   const earned = Number(sums?.earned ?? 0);
+  const tipEntries = Number(sums?.tip ?? 0);
   const cash = Number(sums?.cash ?? 0);
 
   // A refund taken from him: the admin's reason as written (he was already told it: finish.refund.driverNotice).
@@ -86,16 +139,10 @@ export async function driverTripDetails(ex: Executor, driverId: string, tripId: 
     await ex.selectFrom("refunds").select(["reason", "created_at"]).where("trip_id", "=", tripId).where("from_driver", "=", true).where("status", "=", "done").orderBy("created_at").execute()
   ).map((r) => r.reason);
 
-  // Waybill: how the trip reached him (the offer he claimed) and the car's seats.
-  const offer = await ex.selectFrom("offers").select("kind").where("trip_id", "=", tripId).where("driver_id", "=", driverId).where("status", "=", "claimed").orderBy("sent_at", "desc").executeTakeFirst();
-  const car = row.vehicle_id ? await ex.selectFrom("vehicles").select(["seats"]).where("vehicle_id", "=", row.vehicle_id).executeTakeFirst() : undefined;
-
-  // ---- money (all from the driver view of tripProjection, or the row the projection reads)
+  // ---- money (the driver view of tripProjection, or the row the projection reads)
   const lines = ((view["fareLines"] as Array<{ code: string; amount: Money }> | undefined) ?? []).map((l) => ({ code: l.code, group: lineGroupOf(l.code), amount: l.amount }));
-  const sumOf = (group: string) => lines.filter((l) => l.group === group).reduce((s, l) => s + l.amount.amountMinor, 0);
+  const sumOf = (group: string) => lines.filter((l) => l.group === group).reduce((a, l) => a + l.amount.amountMinor, 0);
   const fare = asMoney(view["fare"]);
-  const tip = view["tip"] as { amount?: Money; method?: string; driverShare?: Money } | undefined;
-  const tipMinor = tip?.amount?.amountMinor ?? 0;
   const debt = asMoney(view["debtCollected"])?.amountMinor ?? 0;
   const keeps = asMoney(view["moveraKeepsNow"]);
   const driverTotal = asMoney(view["driverTotal"]);
@@ -104,26 +151,35 @@ export async function driverTripDetails(ex: Executor, driverId: string, tripId: 
   const creditPaid = ended !== null && !row.movera_credit_reversed_at ? credit : 0;
   const refunded = Number(row.refunded_minor ?? 0);
   const paid = isPaidEnd(row) && fare !== undefined;
-  // passengerPaid: what the passenger paid for THIS ride = the server's riderPaid (projection moneySplit rule) less the tip
-  // and the old fee: fare − Movera credit paid − refunded − debtCollected. So, on every paid end:
-  // passengerPaid − moveraKeepsNow + tip = driverTotal (the rows add up; proven in the tests).
+  // Owner Q6 (2026-12-16): "your earnings" EXCLUDES the tip (the tip is its own row, counted once).
+  const earnings = earned - tipEntries;
+  // passengerPaid: what the passenger paid for THIS ride, tip excluded: fare (promotion lines included) − Movera's credit
+  // paid − refunded − the earlier fee collected for Movera (= the server's riderPaid − tip − debtCollected).
   const passengerPaid = paid ? fare.amountMinor - creditPaid - refunded - debt : null;
-  const waiting = lines.filter((l) => WAITING_CODES.has(l.code)).reduce((s, l) => s + l.amount.amountMinor, 0);
+  // Owner Q6: the shown "Movera fee" IS passenger paid − your earnings (net; pickup pay, bonus, pay changes inside), so the
+  // three rows always add up. On a paid end it equals TripProjection.moveraKeepsNow (proven in the tests).
+  const moveraFeeShown = passengerPaid !== null ? passengerPaid - earnings : null;
+  const waiting = lines.filter((l) => WAITING_CODES.has(l.code)).reduce((a, l) => a + l.amount.amountMinor, 0);
   const adjustments = asMoney(view["driverAdjustments"]);
-  const cancellation = view["cancellation"] as Record<string, unknown> | undefined;
+  const cancellation = view["cancellation"] as { fee?: Money | null; feeStatus?: string } | undefined;
+  // A cancel / no-show fee (not a paid ride): the rider's fee and his share; Movera's part = fee − his earnings.
+  const cancelFee = !paid && cancellation?.fee && cancellation.fee.amountMinor > 0 ? cancellation.fee : null;
 
   const summary: Record<string, unknown> = {
     currency,
+    earnings: m(earnings, currency),
     earned: m(earned, currency),
     ...(driverTotal ? { driverTotal } : {}),
     lines,
     ...(fare ? { fare, base: m(sumOf("base"), currency), extras: m(sumOf("extras"), currency) } : {}),
     ...(sumOf("discount") !== 0 ? { discount: m(sumOf("discount"), currency) } : {}),
     ...(passengerPaid !== null ? { passengerPaid: m(passengerPaid, currency) } : {}),
+    ...(moveraFeeShown !== null ? { moveraFeeShown: m(moveraFeeShown, currency) } : {}),
+    ...(cancelFee ? { cancelFee, moveraFeeShown: m(cancelFee.amountMinor - earnings, currency) } : {}),
     ...(keeps && paid ? { moveraKeepsNow: keeps } : {}),
     ...(creditPaid > 0 ? { moveraCredit: m(creditPaid, currency) } : {}),
     ...(refunded > 0 ? { refunded: m(refunded, currency) } : {}),
-    ...(tipMinor > 0 && tip?.amount ? { tip: tip.amount } : {}),
+    ...(tipEntries !== 0 ? { tip: m(tipEntries, currency) } : {}),
     ...(asMoney(view["pickupPay"]) ? { pickupPay: view["pickupPay"] } : {}),
     ...(asMoney(view["driverBonus"]) ? { driverBonus: view["driverBonus"] } : {}),
     ...(waiting > 0 ? { waiting: m(waiting, currency) } : {}),
@@ -133,11 +189,28 @@ export async function driverTripDetails(ex: Executor, driverId: string, tripId: 
     ...(finish?.owedToMovera ? { owedToMovera: finish.owedToMovera } : {}),
   };
 
-  const pickedUp = row.boarded_at ?? row.started_at;
-  const pickedUpAt = pickedUp ? new Date(pickedUp) : null;
   const rider = view["rider"] as { firstName?: string } | undefined;
   const driver = view["driver"] as { firstName?: string; vehicle?: { make?: string; model?: string; color?: string; plate?: string } } | undefined;
   const method = row.payment_method ?? "";
+  const call = await withCallOpenUntil(ex, row, {});
+
+  // Waybill (owner Q7: the same sheet, filled from here, for every past RIDE; no pickup = no ride = no waybill): full places.
+  let waybill: Record<string, unknown> | null = null;
+  if (pickedUp) {
+    const offer = await ex.selectFrom("offers").select("kind").where("trip_id", "=", tripId).where("driver_id", "=", driverId).where("status", "=", "claimed").orderBy("sent_at", "desc").executeTakeFirst();
+    const car = row.vehicle_id ? await ex.selectFrom("vehicles").select(["seats"]).where("vehicle_id", "=", row.vehicle_id).executeTakeFirst() : undefined;
+    waybill = {
+      ...(row.accepted_at ? { issuedAt: new Date(row.accepted_at).toISOString() } : {}),
+      pickup: fullPlace(row.pickup),
+      dropoff: fullPlace(row.dropoff),
+      stops: ((row.stops as unknown[] | null) ?? []).map(fullPlace).filter((p): p is Place => p !== null),
+      ...(driver?.firstName ? { driverFirstName: driver.firstName } : {}),
+      ...(driver?.vehicle && Object.keys(driver.vehicle).length ? { vehicle: driver.vehicle } : {}),
+      ...(car?.seats ? { seats: Number(car.seats) } : {}),
+      ...(offer ? { matchedVia: offer.kind } : {}),
+      ...(finish?.receiptNumber ? { receiptNumber: finish.receiptNumber } : {}),
+    };
+  }
 
   return {
     tripId: row.trip_id,
@@ -147,27 +220,23 @@ export async function driverTripDetails(ex: Executor, driverId: string, tripId: 
     categoryId: row.category_id,
     createdAt: new Date(row.created_at).toISOString(),
     ...(row.accepted_at ? { acceptedAt: new Date(row.accepted_at).toISOString() } : {}),
+    pickedUp,
     ...(pickedUpAt ? { pickedUpAt: pickedUpAt.toISOString() } : {}),
     ...(ended ? { endedAt: ended.toISOString() } : {}),
     ...(pickedUpAt && ended && ended.getTime() >= pickedUpAt.getTime() ? { durationSeconds: Math.round((ended.getTime() - pickedUpAt.getTime()) / 1000) } : {}),
     ...(row.distance_meters !== null && row.distance_meters !== undefined ? { distanceMeters: Number(row.distance_meters) } : {}),
     ...(finish ? { end: { endedEarly: finish.endedEarly === true, ...(finish.endedBy ? { endedBy: finish.endedBy } : {}), ...(finish.reasonCode ? { reasonCode: finish.reasonCode } : {}) } } : {}),
-    ...(cancellation ? { cancellation } : {}),
+    ...(view["cancellation"] ? { cancellation: view["cancellation"] } : {}),
+    ...(typeof call["callOpenUntil"] === "string" ? { callOpenUntil: call["callOpenUntil"] } : {}),
+    ...(pickedUp && view["rideCheck"] ? { rideCheck: view["rideCheck"] } : {}),
     pickup: driverPlace(row.pickup, ended),
     dropoff: driverPlace(row.dropoff, ended),
-    stops: (((row.stops as unknown[] | null) ?? []).map((s) => driverPlace(s, ended)).filter((s): s is Place => s !== null)),
+    stops: ((row.stops as unknown[] | null) ?? []).map((p) => driverPlace(p, ended)).filter((p): p is Place => p !== null),
     ...(rider?.firstName ? { riderFirstName: rider.firstName } : {}),
     ...(typeof view["guestName"] === "string" ? { guestName: view["guestName"] } : {}),
     paymentMethod: method,
     cardNoCollect: isCardMethod(method),
     summary,
-    waybill: {
-      ...(row.accepted_at ? { issuedAt: new Date(row.accepted_at).toISOString() } : {}),
-      ...(driver?.firstName ? { driverFirstName: driver.firstName } : {}),
-      ...(driver?.vehicle && Object.keys(driver.vehicle).length ? { vehicle: driver.vehicle } : {}),
-      ...(car?.seats ? { seats: Number(car.seats) } : {}),
-      ...(offer ? { matchedVia: offer.kind } : {}),
-      ...(finish?.receiptNumber ? { receiptNumber: finish.receiptNumber } : {}),
-    },
+    ...(waybill ? { waybill } : {}),
   };
 }

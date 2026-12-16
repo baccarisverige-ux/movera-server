@@ -10,8 +10,9 @@ import { readEnv } from "../../src/env.js";
 import { newId } from "../../src/ids.js";
 import { TimerWorker } from "../../src/jobs/timers.js";
 import { EstimateRouter } from "../../src/maps/routing.js";
+import { schemaProblem } from "../../src/contract/schemas.js";
 import { rideHandlers } from "../../src/trips/ride.js";
-import { LINE_GROUPS } from "../../src/trips/ride/tripDetails.js";
+import { LINE_GROUPS, maskedAddress } from "../../src/trips/ride/tripDetails.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { insertRider, insertTrip } from "../support/seed.js";
@@ -89,7 +90,12 @@ beforeEach(async () => {
 });
 
 const step = (tripId: string, path: string, version: number, body: Doc = {}) => call(app, "POST", `/trips/${tripId}/${path}`, driverA.headers, { expectedVersion: version, ...body });
-const details = (tripId: string, who: Record<string, string> = driverA.headers) => call(app, "GET", `/driver/trips/${tripId}/details`, who);
+async function details(tripId: string, who: Record<string, string> = driverA.headers) {
+  const res = await call(app, "GET", `/driver/trips/${tripId}/details`, who);
+  // Every 200 answer is exactly the contract's DriverTripDetails (openapi part 2346).
+  if (res.statusCode === 200) expect(schemaProblem("DriverTripDetails", res.json())).toBeNull();
+  return res;
+}
 const version = async (tripId: string) => (await database.db.selectFrom("trips").select("version").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).version;
 
 async function accepted() {
@@ -113,10 +119,15 @@ async function onBoard(trip: { tripId: string; version: number }) {
   return v;
 }
 
-/** The rows of the page add up: passenger paid − Movera's fee + tip = his earnings (driverTotal), = the entries (earned). */
+/**
+ * The rows of the page add up (owner Q6): passenger paid − Movera fee (shown) = your earnings (tip EXCLUDED); the tip is its
+ * own row, counted once: earnings + tip = driverTotal = earned (the entries); the shown fee = TripProjection.moveraKeepsNow.
+ */
 function addsUp(s: Record<string, Money | unknown>) {
   const n = (k: string) => (s[k] as Money | undefined)?.amountMinor ?? 0;
-  expect(n("passengerPaid") - n("moveraKeepsNow") + n("tip")).toBe(n("driverTotal"));
+  expect(n("passengerPaid") - n("moveraFeeShown")).toBe(n("earnings"));
+  expect(n("moveraFeeShown")).toBe(n("moveraKeepsNow"));
+  expect(n("earnings") + n("tip")).toBe(n("driverTotal"));
   expect(n("earned")).toBe(n("driverTotal"));
   // The fare lines the rider pays are the fare: base + extras + discount + the earlier fee.
   const lines = s["lines"] as Array<{ group: string; amount: Money }>;
@@ -126,6 +137,8 @@ function addsUp(s: Record<string, Money | unknown>) {
   expect(n("passengerPaid") + n("moveraCredit") + n("refunded") + n("debtCollected")).toBe(n("fare"));
 }
 const paidSummaries: Array<Record<string, unknown>> = [];
+/** Owner Q6 report: the three numbers the page would show in the awkward cases (printed at the end for the supervisor). */
+const awkward: Record<string, unknown> = {};
 
 describe("P1c GET /driver/trips/{tripId}/details: a real cash trip (Stockholm, SEK)", () => {
   it("completed in cash, a cash tip, a refund taken from him and a pay change: every row of the page, adding up", async () => {
@@ -152,9 +165,15 @@ describe("P1c GET /driver/trips/{tripId}/details: a real cash trip (Stockholm, S
     const d = res.json();
     const s = d.summary;
     expect(d).toMatchObject({ tripId: trip.tripId, status: "completed", kind: "live", booked: false, paymentMethod: "cash", cardNoCollect: false, riderFirstName: expect.any(String) });
-    expect(d.pickup).toMatchObject({ address: NORRMALM.address, lat: NORRMALM.lat, lng: NORRMALM.lng });
-    expect(d.dropoff).toMatchObject({ address: SODERMALM.address });
+    // Owner Q1: the history hides the exact place (street without number + town, point to 3 decimals); the waybill keeps it.
+    expect(d.pickup).toEqual({ address: maskedAddress(NORRMALM.address), lat: 59.333, lng: 18.065 });
+    expect(d.dropoff).toEqual({ address: maskedAddress(SODERMALM.address), lat: 59.314, lng: 18.074 });
     expect(d.stops).toEqual([]);
+    expect(d.waybill.pickup).toEqual(NORRMALM);
+    expect(d.waybill.dropoff).toEqual(SODERMALM);
+    expect(d.pickedUp).toBe(true);
+    // Owner Q2: the call button only while the 1-hour window is open (inAppCalls.callOpenUntil).
+    expect(Date.parse(d.callOpenUntil) - Date.parse(d.endedAt)).toBe(60 * 60_000);
     expect(Date.parse(d.endedAt) - Date.parse(d.pickedUpAt)).toBe(d.durationSeconds * 1000);
     expect(d.durationSeconds).toBeGreaterThanOrEqual(600);
     expect(d.end).toEqual({ endedEarly: false });
@@ -164,6 +183,9 @@ describe("P1c GET /driver/trips/{tripId}/details: a real cash trip (Stockholm, S
     expect(s.moveraKeepsNow).toEqual(trip2.moveraKeepsNow);
     expect(s.driverTotal).toEqual(trip2.driverTotal);
     expect(s.tip).toEqual({ amountMinor: 2000, currency: "SEK" });
+    // P1b point 1 (today's screen shows the tip twice: "Dina intäkter" = earned with the tip, and the Tip row): earnings has no tip.
+    expect(s.earnings.amountMinor).toBe(s.earned.amountMinor - 2000);
+    awkward.refundFromDriver = { passengerPaid: s.passengerPaid, moveraFeeShown: s.moveraFeeShown, earnings: s.earnings, tip: s.tip, refunded: s.refunded, driverAdjustments: s.driverAdjustments };
     expect(s.refunded).toEqual({ amountMinor: 5000, currency: "SEK" });
     expect(s.driverAdjustments.amount).toEqual(trip2.driverAdjustments);
     expect(s.driverAdjustments.reasons).toEqual(["Long detour"]);
@@ -217,6 +239,8 @@ describe("P1c details: the other trip kinds (seeded rows, as GET /driver/trips r
     expect(d).toMatchObject({ paymentMethod: "card", cardNoCollect: true, durationSeconds: 900 });
     expect(d.summary).toMatchObject({ base: { amountMinor: 20_000 }, extras: { amountMinor: 5_000 }, waiting: { amountMinor: 2_000 }, passengerPaid: { amountMinor: 25_000 }, moveraKeepsNow: { amountMinor: 5_000 } });
     expect(d.summary.cashCollected).toBeUndefined();
+    expect(d.pickedUp).toBe(true);
+    expect(d.waybill).toMatchObject({ pickup: { address: "Pickup" }, issuedAt: expect.any(String) });
     expect(d.summary.owedToMovera).toBeUndefined();
     addsUp(d.summary);
     paidSummaries.push(d.summary);
@@ -229,13 +253,14 @@ describe("P1c details: the other trip kinds (seeded rows, as GET /driver/trips r
     expect(s.lines.filter((l: { group: string }) => l.group === "driverOnly").map((l: { code: string }) => l.code)).toEqual(["pickup_pay", "driver_bonus"]);
     // He holds 300 kr cash, earned 255 kr: he owes Movera 45 kr.
     expect(s.owedToMovera).toEqual({ amountMinor: 4_500, currency: "SEK" });
+    awkward.earlierFeeWithBonus = { passengerPaid: s.passengerPaid, moveraFeeShown: s.moveraFeeShown, earnings: s.earnings, debtCollected: s.debtCollected, pickupPay: s.pickupPay, driverBonus: s.driverBonus };
     addsUp(s);
     paidSummaries.push(s);
   });
 
   it("a rider cancel with a fee share: no passenger-paid / Movera rows (not a paid end), earned = his fee share, the cancellation as his trip view has it", async () => {
     const fee = { amountMinor: 4_500, currency: "SEK" };
-    const id = await seeded("cancelled_by_rider", { payment_method: "cash", fare_minor: 4_500, fare_lines: lines(["cancel_fee", 4_500]), driver_earnings_minor: 3_000, commission_minor: 1_500, ended_by_command: "cancel", cancellation: JSON.stringify({ actor: "rider", reasonCode: "plans_changed", fee, feeKind: "cancel", feeStatus: "owed", driverShare: { amountMinor: 3_000, currency: "SEK" } }) }, [["fee_share", 3_000, null]]);
+    const id = await seeded("cancelled_by_rider", { payment_method: "cash", fare_minor: 4_500, fare_lines: lines(["cancel_fee", 4_500]), driver_earnings_minor: 3_000, commission_minor: 1_500, ended_by_command: "cancel", cancellation: JSON.stringify({ actor: "rider", reasonCode: "plans_changed", at: clock.now.toISOString(), fee, feeKind: "cancel", feeStatus: "owed", driverShare: { amountMinor: 3_000, currency: "SEK" } }) }, [["fee_share", 3_000, null]]);
     const d = (await details(id)).json();
     expect(d.status).toBe("cancelled_by_rider");
     expect(d.end).toBeUndefined();
@@ -245,12 +270,21 @@ describe("P1c details: the other trip kinds (seeded rows, as GET /driver/trips r
     expect(d.summary.moveraKeepsNow).toBeUndefined();
     expect(d.pickedUpAt).toBeUndefined();
     expect(d.durationSeconds).toBeUndefined();
+    // Owner 2026-12-16 (cancelled picture) + ruling: no pickup = no ride = no waybill, no ride check, no call.
+    expect(d.pickedUp).toBe(false);
+    expect(d.waybill).toBeUndefined();
+    expect(d.rideCheck).toBeUndefined();
+    expect(d.callOpenUntil).toBeUndefined();
+    expect(d.summary).toMatchObject({ cancelFee: fee, earnings: { amountMinor: 3_000 }, moveraFeeShown: { amountMinor: 1_500 } });
+    awkward.cancelFeeShare = { cancelFee: d.summary.cancelFee, moveraFeeShown: d.summary.moveraFeeShown, earnings: d.summary.earnings, feeStatus: "owed" };
   });
 
   it("a no-show: the fee share is his earnings; no paid-end rows", async () => {
-    const id = await seeded("no_show", { payment_method: "cash", fare_minor: 5_000, fare_lines: lines(["cancel_fee", 5_000]), driver_earnings_minor: 4_000, ended_by_command: "no_show", cancellation: JSON.stringify({ actor: "driver", reasonCode: "no_show", fee: { amountMinor: 5_000, currency: "SEK" }, feeKind: "no_show" }) }, [["fee_share", 4_000, null]]);
+    const id = await seeded("no_show", { payment_method: "cash", fare_minor: 5_000, fare_lines: lines(["cancel_fee", 5_000]), driver_earnings_minor: 4_000, ended_by_command: "no_show", cancellation: JSON.stringify({ actor: "driver", reasonCode: "rider_no_show", at: clock.now.toISOString(), fee: { amountMinor: 5_000, currency: "SEK" }, feeStatus: "owed", feeKind: "no_show", driverShare: { amountMinor: 4_000, currency: "SEK" } }) }, [["fee_share", 4_000, null]]);
     const d = (await details(id)).json();
     expect(d.status).toBe("no_show");
+    expect(d.pickedUp).toBe(false);
+    expect(d.waybill).toBeUndefined();
     expect(d.summary.earned).toEqual({ amountMinor: 4_000, currency: "SEK" });
     expect(d.summary.passengerPaid).toBeUndefined();
   });
@@ -280,8 +314,38 @@ describe("P1c details: the other trip kinds (seeded rows, as GET /driver/trips r
     }
   });
 
+  it("owner Q6 awkward case: a bonus larger than the commission → the shown Movera fee is negative", async () => {
+    const id = await seeded("completed", { payment_method: "cash", payment_status: "captured", fare_minor: 10_000, fare_lines: lines(["base", 10_000], ["driver_bonus", 4_000]), driver_earnings_minor: 8_000, driver_bonus_minor: 4_000, commission_minor: 2_000, cash_collected_minor: 10_000, boarded_at: new Date(clock.now.getTime() - 600_000) }, [["trip", 8_000, 10_000], ["bonus", 4_000, null]]);
+    const s = (await details(id)).json().summary;
+    expect(s).toMatchObject({ passengerPaid: { amountMinor: 10_000 }, earnings: { amountMinor: 12_000 }, moveraFeeShown: { amountMinor: -2_000 } });
+    addsUp(s);
+    paidSummaries.push(s);
+    awkward.negativeFeeBonus = { passengerPaid: s.passengerPaid, moveraFeeShown: s.moveraFeeShown, earnings: s.earnings, driverBonus: s.driverBonus };
+  });
+
+  it("owner Q6 awkward case: a Movera promotion (Movera credit) paid part of a pay-in-car ride → passenger paid < fare, fee small or negative", async () => {
+    const id = await seeded("completed", { payment_method: "cash", payment_status: "captured", fare_minor: 11_000, fare_lines: lines(["base", 9_500], ["extras", 1_500]), driver_earnings_minor: 8_250, commission_minor: 2_750, movera_credit_minor: 3_000, cash_collected_minor: 8_000, boarded_at: new Date(clock.now.getTime() - 600_000) }, [["trip", 8_250, 8_000], ["movera_credit", 3_000, null]]);
+    const s = (await details(id)).json().summary;
+    expect(s).toMatchObject({ fare: { amountMinor: 11_000 }, moveraCredit: { amountMinor: 3_000 }, passengerPaid: { amountMinor: 8_000 }, earnings: { amountMinor: 8_250 }, moveraFeeShown: { amountMinor: -250 } });
+    addsUp(s);
+    paidSummaries.push(s);
+    awkward.moveraPromotion = { fare: s.fare, moveraCredit: s.moveraCredit, passengerPaid: s.passengerPaid, moveraFeeShown: s.moveraFeeShown, earnings: s.earnings };
+  });
+
+  it("maskedAddress: street without the house number + town; country, region and postal code dropped (SE, FR, TN)", () => {
+    expect(maskedAddress("Storgatan 12, 151 72 Södertälje, Sverige")).toBe("Storgatan, Södertälje");
+    expect(maskedAddress("Stationsvägen 3B, Södertälje")).toBe("Stationsvägen, Södertälje");
+    expect(maskedAddress("Drottninggatan 10-12, 111 51 Stockholm, Stockholms län, Sweden")).toBe("Drottninggatan, Stockholm");
+    expect(maskedAddress("12 bis Rue de Rivoli, 75001 Paris, France")).toBe("Rue de Rivoli, Paris");
+    expect(maskedAddress("Avenue Habib Bourguiba, Tunis, Gouvernorat Tunis, Tunisie")).toBe("Avenue Habib Bourguiba, Tunis");
+    expect(maskedAddress("Sergels torg")).toBe("Sergels torg");
+    expect(maskedAddress("Arlanda Terminal 5, Sigtuna kommun")).toBe("Arlanda Terminal");
+    expect(maskedAddress("")).toBe("");
+  });
+
   it("adds up on every paid end above; GET /driver/trips (the old app's read) has no new key", async () => {
-    expect(paidSummaries.length).toBeGreaterThanOrEqual(7);
+    expect(paidSummaries.length).toBeGreaterThanOrEqual(9);
+    console.log("P1C-AWKWARD " + JSON.stringify(awkward));
     for (const s of paidSummaries) addsUp(s);
     const list = (await call(app, "GET", "/driver/trips?limit=50", driverA.headers)).json();
     for (const item of list.items) for (const key of ["summary", "waybill", "pickedUpAt", "durationSeconds", "cardNoCollect", "booked"]) expect(item[key]).toBeUndefined();
