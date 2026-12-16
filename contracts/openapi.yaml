@@ -934,11 +934,12 @@ paths:
         switch to pay in car (payment_method_locked), a pay-in-car ride can switch to card / Apple Pay / Google Pay, a wallet
         ride can switch to pay in car. The driver app shows a business ride exactly as a personal one (cashToCollect, ''Paid
         by card – collect nothing''). business_profile_card_only is not sent from v0.18.227; the reason stays listed with
-        its texts for older servers, and the apps keep handling it. The rider app shows the Business profile the same methods
-        as Personal (the zone''s methods and paymentOptions) and keeps one default method per profile. v0.18.224 (contract.json#airportPickup):
-        POST /quotes and POST /trips: a pickup or drop-off with airportPointId must name a point of an enabled airport and
-        lie within 30 m (haversine) of it, else 400 invalid_request reason airport_point_invalid. A place without airportPointId
-        is unchanged (today exactly).'
+        its texts for older servers. Older apps never send rideProfile, so they never get it; a v0.18.227 rider app that meets
+        an older server shows its payment-method-refused box and the payment choice (it does not choose pay in car again).
+        The rider app shows the Business profile the same methods as Personal (the zone''s methods and paymentOptions) and
+        keeps one default method per profile. v0.18.224 (contract.json#airportPickup): POST /quotes and POST /trips: a pickup
+        or drop-off with airportPointId must name a point of an enabled airport and lie within 30 m (haversine) of it, else
+        400 invalid_request reason airport_point_invalid. A place without airportPointId is unchanged (today exactly).'
   /trips/{tripId}:
     get:
       operationId: getTrip
@@ -40279,8 +40280,10 @@ components:
             in car (payment_method_locked), a pay-in-car ride can switch to card / Apple Pay / Google Pay, a wallet ride can
             switch to pay in car. The driver app shows a business ride exactly as a personal one (cashToCollect, ''Paid by
             card – collect nothing''). business_profile_card_only is not sent from v0.18.227; the reason stays listed with
-            its texts for older servers, and the apps keep handling it. The rider app shows the Business profile the same
-            methods as Personal (the zone''s methods and paymentOptions) and keeps one default method per profile.'
+            its texts for older servers. Older apps never send rideProfile, so they never get it; a v0.18.227 rider app that
+            meets an older server shows its payment-method-refused box and the payment choice (it does not choose pay in car
+            again). The rider app shows the Business profile the same methods as Personal (the zone''s methods and paymentOptions)
+            and keeps one default method per profile.'
         cardHoldShown:
           allOf:
           - $ref: '#/components/schemas/Money'
