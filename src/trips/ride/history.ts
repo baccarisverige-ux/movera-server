@@ -11,7 +11,7 @@ import { tripProjection } from "../projection.js";
  * Rule 33: one bounded read per page, nothing kept in the server copy.
  */
 export const DRIVER_HISTORY_STATUSES = ["completed", "cancelled_by_rider", "cancelled_by_driver", "cancelled_by_admin", "cancelled_by_system", "no_show"] as const;
-const NET_KINDS = ["trip", "pickup_pay", "fee_share", "tip", "adjustment", "bonus"] as const;
+export const NET_KINDS = ["trip", "pickup_pay", "fee_share", "tip", "adjustment", "bonus"] as const;
 
 export async function driverTrips(
   ex: Executor,

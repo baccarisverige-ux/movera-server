@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.225",
+  "version": "0.18.226",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -15410,5 +15410,59 @@
     "riderApp": "Search: a result inside an enabled airport (or of type airport) shows a plane icon and an 'Airport' tag; tapping it as pickup or destination (and Set pickup / Set location with the pin at an airport) opens the airport screen: map + draggable sheet (keeps the top 15% map), title '<name> (<code>)', Terminal | Airline switch (Terminal default, selected #3D72EE white text), a 3D wheel with a tick sound and a light haptic per row, an airline A-Z list with Popular and initials circles, a pop-up for airlines with several terminals; the Set location pin (black) snaps only to the points.",
     "seed": "fixtures/airport_pickup.json: ARN (Terminals 2 & 3, Terminal 4, Terminal 5), BMA (one point), CDG (1, 2A-2G, 3), ORY (1-4). Every coordinate and airline is UNCONFIRMED (confirmed false); all seeded airports start disabled; the admin edits and enables them.",
     "migration": "Additive: one new table airport_pickups (one row per airport, the document as JSON, version, enabled). A never-saved airport reads as the seed (version 0, disabled) on the admin side; PUT with expectedVersion 0 creates it. The trip keeps airportPointId / airportLabel inside its pickup / drop-off place (no new trip column)."
+  },
+  "driverTripDetails": {
+    "since": "0.18.226",
+    "note": "v0.18.226 P1c (DRIVER-TRIP-DETAILS, owner 2026-12-16, approved mockups Rules mockups/receipts-2026-12-16/driver-trip-details-sv-v5-closed.png and -open.png; Rule 0; X-Api-Version stays 0.5; additive, optional; no migration; no admin setting; openapi part 2346; shares version 0.18.226 with P1 (payment fixes) and P1b (seller details); each pair edits only its own section): one read for the driver app's Trip details page (Trip history -> tap a trip), which replaces today's history detail, and for the waybill of THAT one past trip. Rider app and admin panel unchanged.",
+    "apps": {
+      "server": "GET /driver/trips/{tripId}/details (new file src/trips/ride/tripDetails.ts).",
+      "driver": "The Trip details page and its 'Hämta fraktsedel' link (the existing waybill sheet filled from waybill + summary); a server without the route (404) keeps today's page data and hides the new rows and the link.",
+      "admin": "Unchanged.",
+      "rider": "Unchanged."
+    },
+    "endpoint": "GET /driver/trips/{tripId}/details (driver bearer token): the caller's own trip only, any status. Another driver (a fleet owner or another member of his fleet included) or an unknown trip: 404 not_found, reason trip_not_found (the same rule as GET /trips/{tripId} for a driver). A rider token: 403; no token: 401; a bad id: 400. A read: not counted by the write limit (contract.json#rateLimit), like the other driver reads.",
+    "fields": "DriverTripDetails: tripId, status, kind, booked (kind scheduled), categoryId, createdAt, acceptedAt?, pickedUpAt? (boarded, else started), endedAt?, durationSeconds? (endedAt - pickedUpAt), distanceMeters?, end? ({ endedEarly, endedBy?, reasonCode? } = TripProjection.finish, on a trip ended with a fare), cancellation? (his TripProjection.cancellation, driverShare included), pickup, dropoff, stops (places), riderFirstName?, guestName? (guestBooking: only where he saw the account holder), paymentMethod, cardNoCollect (true for card / apple_pay / google_pay: nothing was to be collected in the car), summary, waybill. Every field but tripId, status, kind, booked, categoryId, createdAt, pickup, dropoff, stops, paymentMethod, cardNoCollect, summary and waybill may be absent.",
+    "summary": "summary (the 'Sammanställning' rows; every number is the server's own, the apps never work money out): currency; earned (his earnings entries of the trip, the same sum as GET /driver/trips earned and GET /driver/earnings net); driverTotal? (TripProjection.driverTotal); lines (TripProjection.fareLines of the driver view, each with its group); fare?, base?, extras? (sums of the base / extras groups); discount? (negative); passengerPaid? and moveraKeepsNow? (paid ends only, see passengerPaid); moveraCredit? (Movera's credit paid on a pay-in-car trip); refunded?; tip?; pickupPay?; driverBonus?; waiting? (waiting + stop_waiting lines, inside extras); debtCollected? (the rider's earlier fee collected on this trip, to Movera); driverAdjustments? ({ amount = TripProjection.driverAdjustments, reasons = the reasons, as the admin wrote them, of the refunds taken from him (he was already told them: finish.refund.driverNotice), oldest first }); cashCollected? (cash of his trip and tip entries, as GET /driver/trips); owedToMovera? (TripProjection.finish.owedToMovera: above 0 he owes Movera).",
+    "lineGroups": {
+      "base": [
+        "base",
+        "distance",
+        "time",
+        "surge",
+        "minimum_adjust",
+        "maximum_adjust",
+        "fixed_route",
+        "rounding",
+        "rider_raise"
+      ],
+      "extras": [
+        "stops",
+        "waiting",
+        "stop_waiting",
+        "pickup_fee",
+        "extras",
+        "airport",
+        "reservation_fee",
+        "app_fee",
+        "cancel_fee"
+      ],
+      "discount": [
+        "discount"
+      ],
+      "earlierFee": [
+        "outstanding_fee"
+      ],
+      "driverOnly": [
+        "pickup_pay",
+        "driver_bonus"
+      ],
+      "unknown": "A code a newer contract adds and this list does not name is in extras (never dropped, never in base)."
+    },
+    "passengerPaid": "Only on a paid end (moneyBase isPaidEnd: completed, the rider's early end, the driver's end on board, admin complete). passengerPaid = what the passenger paid for THIS ride = the server's riderPaid (moneyBase moneySplit rule: fare - Movera credit paid + tip - refunded) - tip - debtCollected. moveraKeepsNow = TripProjection.moveraKeepsNow of the driver view (the 'Moveras avgift' row; what Movera keeps from HIS trip, pickup pay, bonuses and pay changes included).",
+    "addsUp": "On every paid end: passengerPaid - moveraKeepsNow + tip = driverTotal = earned; base + extras + discount + debtCollected = fare; passengerPaid + moveraCredit + refunded + debtCollected = fare. pickupPay, driverBonus, waiting and driverAdjustments are parts already inside these numbers (shown as 'of which' rows, never added again). A trip with no paid end (a cancel or no-show fee, a free end) has no passengerPaid / moveraKeepsNow: his earnings are earned (his fee share).",
+    "places": "pickup, dropoff and stops go out exactly as stored (Place). The server shapes them in ONE function (driverPlace) so a later privacy rule (owner question open 2026-12-16) changes one place; no rule is decided in v0.18.226.",
+    "waybill": "waybill (the past trip's waybill, filled from the server; the home-sheet waybill of the last trip is unchanged): issuedAt? (accepted), driverFirstName?, vehicle? ({ make, model, color, plate } as set at accept), seats? (the car's seats), matchedVia? (the kind of the offer he claimed: radar | exclusive | assigned | reservation | next_trip), receiptNumber? (finish.receiptNumber). Rider first name, places, payment and money come from the fields above. A field the server does not have is absent; the app shows its own text for a missing value and never invents one.",
+    "fleet": "fleetPayoutWhole: a fleet member's trip has his own numbers exactly as an own driver's (his earnings entries); the payout goes to the fleet owner. Only he reads it.",
+    "compat": "Old app + new server: the route is never called; GET /driver/trips is unchanged. New app + old server: 404 -> the page keeps today's data (history row + receipt tip) and hides the new rows and the waybill link."
   }
 }

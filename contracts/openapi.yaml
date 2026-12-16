@@ -1,11 +1,11 @@
-# Movera API v0.18.225 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.226 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.225
+  version: 0.18.226
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.225 in this folder; this file must agree with them.
+    v0.18.226 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.225
+  version: 0.18.226
   source: contract.json
 paths:
   /auth/otp/request:
@@ -27411,6 +27411,54 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PayoutAdjustmentList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /driver/trips/{tripId}/details:
+    get:
+      operationId: driverTripDetails
+      summary: One past trip's details page and waybill
+      description: 'v0.18.226 (contract.json#driverTripDetails): v0.18.226 P1c (DRIVER-TRIP-DETAILS, owner 2026-12-16, approved
+        mockups Rules mockups/receipts-2026-12-16/driver-trip-details-sv-v5-closed.png and -open.png; Rule 0; X-Api-Version
+        stays 0.5; additive, optional; no migration; no admin setting; openapi part 2346; shares version 0.18.226 with P1
+        (payment fixes) and P1b (seller details); each pair edits only its own section): one read for the driver app''s Trip
+        details page (Trip history -> tap a trip), which replaces today''s history detail, and for the waybill of THAT one
+        past trip. Rider app and admin panel unchanged. GET /driver/trips/{tripId}/details (driver bearer token): the caller''s
+        own trip only, any status. Another driver (a fleet owner or another member of his fleet included) or an unknown trip:
+        404 not_found, reason trip_not_found (the same rule as GET /trips/{tripId} for a driver). A rider token: 403; no token:
+        401; a bad id: 400. A read: not counted by the write limit (contract.json#rateLimit), like the other driver reads.
+        Old app + new server: the route is never called; GET /driver/trips is unchanged. New app + old server: 404 -> the
+        page keeps today''s data (history row + receipt tip) and hides the new rows and the waybill link.'
+      tags:
+      - Driver · Trip
+      x-actor:
+      - driver
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriverTripDetails'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -57254,3 +57302,277 @@ components:
           items:
             $ref: '#/components/schemas/PayoutAdjustment'
       additionalProperties: false
+    DriverTripDetailsLine:
+      type: object
+      description: 'v0.18.226 (contract.json#driverTripDetails): One fare line of the driver view with its page group.'
+      required:
+      - code
+      - group
+      - amount
+      properties:
+        code:
+          $ref: '#/components/schemas/FareLineCode'
+        group:
+          type: string
+          enum:
+          - base
+          - extras
+          - discount
+          - earlierFee
+          - driverOnly
+          description: lineGroups; a code this list does not name is extras.
+        amount:
+          $ref: '#/components/schemas/Money'
+      additionalProperties: false
+    DriverTripDetailsSummary:
+      type: object
+      description: 'v0.18.226 (contract.json#driverTripDetails): summary (the ''Sammanställning'' rows; every number is the
+        server''s own, the apps never work money out): currency; earned (his earnings entries of the trip, the same sum as
+        GET /driver/trips earned and GET /driver/earnings net); driverTotal? (TripProjection.driverTotal); lines (TripProjection.fareLines
+        of the driver view, each with its group); fare?, base?, extras? (sums of the base / extras groups); discount? (negative);
+        passengerPaid? and moveraKeepsNow? (paid ends only, see passengerPaid); moveraCredit? (Movera''s credit paid on a
+        pay-in-car trip); refunded?; tip?; pickupPay?; driverBonus?; waiting? (waiting + stop_waiting lines, inside extras);
+        debtCollected? (the rider''s earlier fee collected on this trip, to Movera); driverAdjustments? ({ amount = TripProjection.driverAdjustments,
+        reasons = the reasons, as the admin wrote them, of the refunds taken from him (he was already told them: finish.refund.driverNotice),
+        oldest first }); cashCollected? (cash of his trip and tip entries, as GET /driver/trips); owedToMovera? (TripProjection.finish.owedToMovera:
+        above 0 he owes Movera). On every paid end: passengerPaid - moveraKeepsNow + tip = driverTotal = earned; base + extras
+        + discount + debtCollected = fare; passengerPaid + moveraCredit + refunded + debtCollected = fare. pickupPay, driverBonus,
+        waiting and driverAdjustments are parts already inside these numbers (shown as ''of which'' rows, never added again).
+        A trip with no paid end (a cancel or no-show fee, a free end) has no passengerPaid / moveraKeepsNow: his earnings
+        are earned (his fee share).'
+      required:
+      - currency
+      - earned
+      - lines
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        earned:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: His earnings entries of the trip (GET /driver/trips earned).
+        driverTotal:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: TripProjection.driverTotal.
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/DriverTripDetailsLine'
+        fare:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: TripProjection.fare.
+        base:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Sum of the base group.
+        extras:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Sum of the extras group.
+        discount:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Sum of the discount group (negative).
+        passengerPaid:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'Paid ends only: Only on a paid end (moneyBase isPaidEnd: completed, the rider''s early end, the driver''s
+            end on board, admin complete). passengerPaid = what the passenger paid for THIS ride = the server''s riderPaid
+            (moneyBase moneySplit rule: fare - Movera credit paid + tip - refunded) - tip - debtCollected. moveraKeepsNow
+            = TripProjection.moveraKeepsNow of the driver view (the ''Moveras avgift'' row; what Movera keeps from HIS trip,
+            pickup pay, bonuses and pay changes included).'
+        moveraKeepsNow:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'Paid ends only: TripProjection.moveraKeepsNow of the driver view.'
+        moveraCredit:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Movera's credit paid on a pay-in-car trip.
+        refunded:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Refunded to the rider.
+        tip:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: The rider's tip.
+        pickupPay:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Inside driverTotal.
+        driverBonus:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Inside driverTotal.
+        waiting:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: waiting + stop_waiting lines, inside extras.
+        debtCollected:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: The rider's earlier fee collected on this trip (to Movera).
+        driverAdjustments:
+          type: object
+          description: TripProjection.driverAdjustments and the reasons of the refunds taken from him.
+          required:
+          - amount
+          - reasons
+          properties:
+            amount:
+              $ref: '#/components/schemas/Money'
+            reasons:
+              type: array
+              items:
+                type: string
+                maxLength: 1000
+          additionalProperties: false
+        cashCollected:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Cash of his trip and tip entries.
+        owedToMovera:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: TripProjection.finish.owedToMovera (above 0 he owes Movera).
+      additionalProperties: false
+    DriverTripWaybill:
+      type: object
+      description: 'v0.18.226 (contract.json#driverTripDetails): waybill (the past trip''s waybill, filled from the server;
+        the home-sheet waybill of the last trip is unchanged): issuedAt? (accepted), driverFirstName?, vehicle? ({ make, model,
+        color, plate } as set at accept), seats? (the car''s seats), matchedVia? (the kind of the offer he claimed: radar
+        | exclusive | assigned | reservation | next_trip), receiptNumber? (finish.receiptNumber). Rider first name, places,
+        payment and money come from the fields above. A field the server does not have is absent; the app shows its own text
+        for a missing value and never invents one.'
+      properties:
+        issuedAt:
+          $ref: '#/components/schemas/Timestamp'
+        driverFirstName:
+          type: string
+          maxLength: 100
+        vehicle:
+          type: object
+          description: As set at accept.
+          properties:
+            make:
+              type: string
+            model:
+              type: string
+            color:
+              type: string
+            plate:
+              type: string
+        seats:
+          type: integer
+          minimum: 1
+        matchedVia:
+          type: string
+          enum:
+          - radar
+          - exclusive
+          - assigned
+          - reservation
+          - next_trip
+        receiptNumber:
+          type: string
+      additionalProperties: false
+    DriverTripDetails:
+      type: object
+      description: 'v0.18.226 (contract.json#driverTripDetails): DriverTripDetails: tripId, status, kind, booked (kind scheduled),
+        categoryId, createdAt, acceptedAt?, pickedUpAt? (boarded, else started), endedAt?, durationSeconds? (endedAt - pickedUpAt),
+        distanceMeters?, end? ({ endedEarly, endedBy?, reasonCode? } = TripProjection.finish, on a trip ended with a fare),
+        cancellation? (his TripProjection.cancellation, driverShare included), pickup, dropoff, stops (places), riderFirstName?,
+        guestName? (guestBooking: only where he saw the account holder), paymentMethod, cardNoCollect (true for card / apple_pay
+        / google_pay: nothing was to be collected in the car), summary, waybill. Every field but tripId, status, kind, booked,
+        categoryId, createdAt, pickup, dropoff, stops, paymentMethod, cardNoCollect, summary and waybill may be absent. pickup,
+        dropoff and stops go out exactly as stored (Place). The server shapes them in ONE function (driverPlace) so a later
+        privacy rule (owner question open 2026-12-16) changes one place; no rule is decided in v0.18.226. fleetPayoutWhole:
+        a fleet member''s trip has his own numbers exactly as an own driver''s (his earnings entries); the payout goes to
+        the fleet owner. Only he reads it.'
+      required:
+      - tripId
+      - status
+      - kind
+      - booked
+      - categoryId
+      - createdAt
+      - pickup
+      - dropoff
+      - stops
+      - paymentMethod
+      - cardNoCollect
+      - summary
+      - waybill
+      properties:
+        tripId:
+          $ref: '#/components/schemas/Id'
+        status:
+          $ref: '#/components/schemas/TripStatus'
+        kind:
+          $ref: '#/components/schemas/TripKind'
+        booked:
+          type: boolean
+          description: kind scheduled.
+        categoryId:
+          $ref: '#/components/schemas/CategoryId'
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        acceptedAt:
+          $ref: '#/components/schemas/Timestamp'
+        pickedUpAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: Boarded, else started.
+        endedAt:
+          $ref: '#/components/schemas/Timestamp'
+        durationSeconds:
+          type: integer
+          minimum: 0
+          description: endedAt - pickedUpAt.
+        distanceMeters:
+          type: integer
+          minimum: 0
+        end:
+          type: object
+          description: TripProjection.finish (a trip ended with a fare).
+          required:
+          - endedEarly
+          properties:
+            endedEarly:
+              type: boolean
+            endedBy:
+              type: string
+              enum:
+              - rider
+              - driver
+            reasonCode:
+              type: string
+        cancellation:
+          $ref: '#/components/schemas/Cancellation'
+        pickup:
+          $ref: '#/components/schemas/Place'
+        dropoff:
+          $ref: '#/components/schemas/Place'
+        stops:
+          type: array
+          items:
+            $ref: '#/components/schemas/Place'
+        riderFirstName:
+          type: string
+          maxLength: 100
+        guestName:
+          type: string
+          maxLength: 100
+        paymentMethod:
+          type: string
+        cardNoCollect:
+          type: boolean
+          description: 'card, apple_pay or google_pay: nothing was to be collected in the car.'
+        summary:
+          $ref: '#/components/schemas/DriverTripDetailsSummary'
+        waybill:
+          $ref: '#/components/schemas/DriverTripWaybill'

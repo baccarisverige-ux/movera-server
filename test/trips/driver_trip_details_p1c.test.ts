@@ -1,0 +1,289 @@
+import { readFileSync } from "node:fs";
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { buildApp } from "../../src/app.js";
+import { seedTestPhones, TEST_PHONES } from "../../src/auth/testPhones.js";
+import { CONTRACTS_DIR } from "../../src/contract/contract.js";
+import { dispatchHandlers } from "../../src/dispatch/runtime.js";
+import { seedDriver } from "../../src/drivers/service.js";
+import { readEnv } from "../../src/env.js";
+import { newId } from "../../src/ids.js";
+import { TimerWorker } from "../../src/jobs/timers.js";
+import { EstimateRouter } from "../../src/maps/routing.js";
+import { rideHandlers } from "../../src/trips/ride.js";
+import { LINE_GROUPS } from "../../src/trips/ride/tripDetails.js";
+import { adminSession } from "../support/admin.js";
+import { freshDatabase, type TestDatabase } from "../support/db.js";
+import { insertRider, insertTrip } from "../support/seed.js";
+import { call, NORRMALM, signIn, SODERMALM } from "../support/world.js";
+
+/**
+ * v0.18.226 P1c (contract.json#driverTripDetails; owner 2026-12-16, Rules mockups/receipts-2026-12-16/driver-trip-details-sv-v5-*):
+ * GET /driver/trips/{tripId}/details — the driver app's Trip details page and the waybill of ONE past trip. Fail-before: the
+ * route did not exist (404 on every call below). Every trip kind: cash, card, a rider cancel with a fee share, a no-show,
+ * the rider's early end, a refund taken from the driver, a booked ride, a fleet member's ride (fleetPayoutWhole); the rows
+ * add up on every paid end (passengerPaid − moveraKeepsNow + tip = driverTotal = earned); nobody but the trip's own driver
+ * reads it; GET /driver/trips (the old app's read) is unchanged. Stockholm (SEK); a Paris row (EUR) for the currency.
+ */
+
+let database: TestDatabase;
+let app: FastifyInstance;
+let worker: TimerWorker;
+let admin: Record<string, string>;
+const clock = { now: new Date("2026-12-16T10:00:00Z") };
+const router = new EstimateRouter();
+const sample = (name: string) => JSON.parse(readFileSync(`${CONTRACTS_DIR}/fixtures/config/${name}.json`, "utf8"));
+const SPOT_A = { lat: 59.3335, lng: 18.0655 };
+const NEAR_SODER = { lat: 59.3182, lng: 18.0718 };
+type Doc = Record<string, unknown>;
+type Money = { amountMinor: number; currency: string };
+const driverA = { id: "", headers: {} as Record<string, string> };
+const driverB = { id: "", headers: {} as Record<string, string> };
+let rider: Record<string, string>;
+
+async function publish(doc: "rider_app_config" | "driver_app_config" | "pricing" | "dispatch", zoneId: string, document: Doc) {
+  const current = await database.db.selectFrom("config_live").select("version").where("doc", "=", doc).where("zone_id", "=", zoneId).executeTakeFirst();
+  const version = (current?.version ?? 0) + 1;
+  await database.db.deleteFrom("config_live").where("doc", "=", doc).where("zone_id", "=", zoneId).execute();
+  await database.db.insertInto("config_live").values({ doc, zone_id: zoneId, version, document: JSON.stringify({ ...document, version }), published_at: clock.now, published_by: null }).execute();
+}
+
+beforeAll(async () => {
+  database = await freshDatabase();
+  await seedTestPhones(database.db);
+  await database.db.insertInto("config_live").values({ doc: "pricing", zone_id: "Z001", version: 1, document: JSON.stringify(sample("pricing_document")), published_at: clock.now, published_by: null }).execute();
+  app = await buildApp({ env: readEnv({ MOVERA_ENV: "staging", DATABASE_URL: database.url, JWT_SECRET: "p1c-test-secret".padEnd(48, "p") }), logger: false, db: database.db, clock: () => clock.now, router });
+  await publish("dispatch", "Z001", sample("dispatch_document"));
+  await publish("driver_app_config", "Z001", sample("driver_app_config"));
+  await publish("rider_app_config", "Z001", sample("rider_app_config"));
+  worker = new TimerWorker(database.db, { handlers: { ...dispatchHandlers, ...rideHandlers }, logger: { warn: () => undefined, error: (d, m) => console.error(m, d) }, clock: () => clock.now });
+  const a = await database.db.transaction().execute((trx) => seedDriver(trx, { phone: TEST_PHONES[1]!, firstName: "Driver A", make: "Volvo", model: "V60", year: 2021, color: "Black", plate: "P1C00", categoryIds: ["economy"], zoneIds: ["Z001"] }, clock.now));
+  const b = await database.db.transaction().execute((trx) => seedDriver(trx, { phone: TEST_PHONES[2]!, firstName: "Driver B", make: "Kia", model: "Niro", year: 2022, color: "White", plate: "P1C01", categoryIds: ["economy"], zoneIds: ["Z001"] }, clock.now));
+  driverA.id = a.driverId;
+  driverB.id = b.driverId;
+  await database.db.updateTable("vehicles").set({ seats: 4 }).where("vehicle_id", "=", a.vehicleId).execute();
+  admin = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
+});
+afterAll(async () => {
+  await app.close();
+  await database.drop();
+});
+
+const fix = (at: { lat: number; lng: number }) => ({ fixes: [{ ...at, accuracy: 5, measuredAt: clock.now.toISOString() }] });
+async function moveTo(at: { lat: number; lng: number }, seconds = 1) {
+  clock.now = new Date(clock.now.getTime() + seconds * 1000);
+  expect((await call(app, "POST", "/driver/location", driverA.headers, fix(at))).statusCode).toBe(200);
+}
+
+beforeEach(async () => {
+  clock.now = new Date(clock.now.getTime() + 3600_000);
+  await database.db.updateTable("trips").set({ status: "cancelled_by_admin" }).where("status", "not in", ["completed", "cancelled_by_admin", "cancelled_by_rider", "cancelled_by_driver", "no_show", "expired"]).execute();
+  await database.db.deleteFrom("timers").execute();
+  await database.db.updateTable("offers").set({ status: "withdrawn" }).where("status", "=", "open").execute();
+  rider = (await signIn(app, TEST_PHONES[0]!, "rider")).headers;
+  driverA.headers = (await signIn(app, TEST_PHONES[1]!, "driver")).headers;
+  driverB.headers = (await signIn(app, TEST_PHONES[2]!, "driver")).headers;
+  await database.db.updateTable("drivers").set({ online_status: "online", last_free_at: clock.now }).where("driver_id", "=", driverA.id).execute();
+  await database.db.updateTable("drivers").set({ online_status: "offline" }).where("driver_id", "=", driverB.id).execute();
+  await moveTo(SPOT_A);
+});
+
+const step = (tripId: string, path: string, version: number, body: Doc = {}) => call(app, "POST", `/trips/${tripId}/${path}`, driverA.headers, { expectedVersion: version, ...body });
+const details = (tripId: string, who: Record<string, string> = driverA.headers) => call(app, "GET", `/driver/trips/${tripId}/details`, who);
+const version = async (tripId: string) => (await database.db.selectFrom("trips").select("version").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).version;
+
+async function accepted() {
+  const quote = (await call(app, "POST", "/quotes", rider, { pickup: NORRMALM, dropoff: SODERMALM, stops: [], categoryIds: ["economy"] })).json().quotes[0];
+  const res = await call(app, "POST", "/trips", rider, { quoteId: quote.quoteId, categoryId: "economy", pickup: NORRMALM, dropoff: SODERMALM, stops: [], kind: "live", paymentMethod: "cash" });
+  expect(res.statusCode, res.body).toBe(201);
+  await worker.runDue();
+  const [offer] = (await call(app, "GET", "/driver/offers", driverA.headers)).json().items;
+  const acc = await call(app, "POST", `/offers/${offer.offerId}/accept`, driverA.headers, { expectedVersion: offer.version });
+  expect(acc.statusCode, acc.body).toBe(200);
+  return { tripId: res.json().tripId as string, version: acc.json().version as number };
+}
+async function onBoard(trip: { tripId: string; version: number }) {
+  let v = trip.version;
+  for (const [path, at] of [["head-to-pickup", null], ["arrive", NORRMALM], ["board", null], ["start", null]] as const) {
+    if (at) await moveTo(at);
+    const res = await step(trip.tripId, path, v);
+    expect(res.statusCode, `${path}: ${res.body}`).toBe(200);
+    v = res.json().version;
+  }
+  return v;
+}
+
+/** The rows of the page add up: passenger paid − Movera's fee + tip = his earnings (driverTotal), = the entries (earned). */
+function addsUp(s: Record<string, Money | unknown>) {
+  const n = (k: string) => (s[k] as Money | undefined)?.amountMinor ?? 0;
+  expect(n("passengerPaid") - n("moveraKeepsNow") + n("tip")).toBe(n("driverTotal"));
+  expect(n("earned")).toBe(n("driverTotal"));
+  // The fare lines the rider pays are the fare: base + extras + discount + the earlier fee.
+  const lines = s["lines"] as Array<{ group: string; amount: Money }>;
+  const riderSum = lines.filter((l) => l.group !== "driverOnly").reduce((a, l) => a + l.amount.amountMinor, 0);
+  expect(riderSum).toBe(n("fare"));
+  expect(n("base") + n("extras") + n("discount") + n("debtCollected")).toBe(n("fare"));
+  expect(n("passengerPaid") + n("moveraCredit") + n("refunded") + n("debtCollected")).toBe(n("fare"));
+}
+const paidSummaries: Array<Record<string, unknown>> = [];
+
+describe("P1c GET /driver/trips/{tripId}/details: a real cash trip (Stockholm, SEK)", () => {
+  it("completed in cash, a cash tip, a refund taken from him and a pay change: every row of the page, adding up", async () => {
+    const trip = await accepted();
+    const v = await onBoard(trip);
+    await moveTo(SODERMALM, 600);
+    const preview = (await call(app, "GET", `/driver/trips/${trip.tripId}/complete-preview`, driverA.headers)).json();
+    const done = await step(trip.tripId, "complete", v, { previewId: preview.previewId, cashCollected: preview.cashDue });
+    expect(done.statusCode, done.body).toBe(200);
+    const fresh = await details(trip.tripId);
+    expect(fresh.statusCode, fresh.body).toBe(200);
+    addsUp(fresh.json().summary);
+    paidSummaries.push(fresh.json().summary);
+
+    expect((await call(app, "POST", `/trips/${trip.tripId}/tip`, rider, { amount: { amountMinor: 2000, currency: "SEK" }, method: "cash" })).statusCode).toBe(201);
+    admin = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
+    const refund = await call(app, "POST", `/admin/trips/${trip.tripId}/refund`, admin, { expectedVersion: await version(trip.tripId), amount: { amountMinor: 5000, currency: "SEK" }, reason: "Long detour", fromDriver: true });
+    expect(refund.statusCode, refund.body).toBe(201);
+    const pay = await call(app, "POST", `/admin/trips/${trip.tripId}/driver-pay`, admin, { expectedVersion: await version(trip.tripId), change: { amountMinor: 1000, currency: "SEK" }, reason: "Traffic" });
+    expect(pay.statusCode, pay.body).toBe(200);
+
+    const res = await details(trip.tripId);
+    expect(res.statusCode, res.body).toBe(200);
+    const d = res.json();
+    const s = d.summary;
+    expect(d).toMatchObject({ tripId: trip.tripId, status: "completed", kind: "live", booked: false, paymentMethod: "cash", cardNoCollect: false, riderFirstName: expect.any(String) });
+    expect(d.pickup).toMatchObject({ address: NORRMALM.address, lat: NORRMALM.lat, lng: NORRMALM.lng });
+    expect(d.dropoff).toMatchObject({ address: SODERMALM.address });
+    expect(d.stops).toEqual([]);
+    expect(Date.parse(d.endedAt) - Date.parse(d.pickedUpAt)).toBe(d.durationSeconds * 1000);
+    expect(d.durationSeconds).toBeGreaterThanOrEqual(600);
+    expect(d.end).toEqual({ endedEarly: false });
+    // Money: the server's own numbers, the same as his trip view.
+    const trip2 = (await call(app, "GET", `/trips/${trip.tripId}`, driverA.headers)).json();
+    expect(s.fare).toEqual(trip2.fare);
+    expect(s.moveraKeepsNow).toEqual(trip2.moveraKeepsNow);
+    expect(s.driverTotal).toEqual(trip2.driverTotal);
+    expect(s.tip).toEqual({ amountMinor: 2000, currency: "SEK" });
+    expect(s.refunded).toEqual({ amountMinor: 5000, currency: "SEK" });
+    expect(s.driverAdjustments.amount).toEqual(trip2.driverAdjustments);
+    expect(s.driverAdjustments.reasons).toEqual(["Long detour"]);
+    expect(s.cashCollected.amountMinor).toBe(preview.cashDue.amountMinor + 2000);
+    expect(s.owedToMovera).toEqual(trip2.finish.owedToMovera);
+    expect(s.base.amountMinor).toBeGreaterThan(0);
+    for (const l of s.lines) expect(l.group).toBe(LINE_GROUPS[l.code] ?? "extras");
+    addsUp(s);
+    paidSummaries.push(s);
+    // Waybill of this one past trip.
+    expect(d.waybill).toMatchObject({ issuedAt: expect.any(String), driverFirstName: "Driver A", vehicle: { make: "Volvo", model: "V60", plate: "P1C00" }, seats: 4, matchedVia: expect.stringMatching(/^(radar|exclusive|assigned|reservation|next_trip)$/) });
+    // Nobody else: another driver, a rider, no token; a bad id.
+    expect((await details(trip.tripId, driverB.headers)).statusCode).toBe(404);
+    expect((await details(trip.tripId, driverB.headers)).json()).toMatchObject({ code: "not_found", reason: "trip_not_found" });
+    expect((await details(trip.tripId, rider)).statusCode).toBe(403);
+    expect((await details(trip.tripId, {})).statusCode).toBe(401);
+    expect((await details("bad id!", driverA.headers)).statusCode).toBe(400);
+  });
+
+  it("the rider's early end: end.endedEarly with who ended it, the rows still add up", async () => {
+    const trip = await accepted();
+    const v = await onBoard(trip);
+    await moveTo(NEAR_SODER, 300);
+    const ended = await call(app, "POST", `/trips/${trip.tripId}/end-early`, rider, { expectedVersion: v, reasonCode: "plans_changed" });
+    expect(ended.statusCode, ended.body).toBe(200);
+    const d = (await details(trip.tripId)).json();
+    expect(d.status).toBe("cancelled_by_rider");
+    expect(d.end).toEqual({ endedEarly: true, endedBy: "rider", reasonCode: "plans_changed" });
+    expect(d.summary.passengerPaid).toBeDefined();
+    addsUp(d.summary);
+    paidSummaries.push(d.summary);
+  });
+});
+
+describe("P1c details: the other trip kinds (seeded rows, as GET /driver/trips reads them)", () => {
+  let riderId = "";
+  async function seeded(status: string, set: Doc, entries: Array<[string, number, number | null]>, driverId = driverA.id, kind: "live" | "scheduled" = "live") {
+    if (!riderId) riderId = await insertRider(database.db);
+    const id = await insertTrip(database.db, riderId, { status, driverId, kind });
+    await database.db.updateTable("trips").set({ ended_at: clock.now, accepted_at: new Date(clock.now.getTime() - 1800_000), ...set }).where("trip_id", "=", id).execute();
+    for (const [k, amount, cash] of entries) {
+      await database.db.insertInto("earnings_entries").values({ entry_id: newId("ern"), driver_id: driverId, trip_id: id, kind: k as never, currency: (set["currency"] as string) ?? "SEK", amount_minor: amount, gross_minor: null, commission_minor: null, cash_minor: cash, at: clock.now }).execute();
+    }
+    return id;
+  }
+  const lines = (...l: Array<[string, number]>) => JSON.stringify(l.map(([code, amountMinor]) => ({ code, amount: { amountMinor, currency: "SEK" } })));
+
+  it("card: cardNoCollect, no cash rows, the rows add up", async () => {
+    const id = await seeded("completed", { payment_method: "card", payment_status: "captured", fare_minor: 25_000, fare_lines: lines(["base", 20_000], ["waiting", 2_000], ["airport", 3_000]), driver_earnings_minor: 20_000, commission_minor: 5_000, boarded_at: new Date(clock.now.getTime() - 900_000) }, [["trip", 20_000, null]]);
+    const d = (await details(id)).json();
+    expect(d).toMatchObject({ paymentMethod: "card", cardNoCollect: true, durationSeconds: 900 });
+    expect(d.summary).toMatchObject({ base: { amountMinor: 20_000 }, extras: { amountMinor: 5_000 }, waiting: { amountMinor: 2_000 }, passengerPaid: { amountMinor: 25_000 }, moveraKeepsNow: { amountMinor: 5_000 } });
+    expect(d.summary.cashCollected).toBeUndefined();
+    expect(d.summary.owedToMovera).toBeUndefined();
+    addsUp(d.summary);
+    paidSummaries.push(d.summary);
+  });
+
+  it("a cash trip that collected the rider's earlier fee and had pickup pay + a bonus: the fee is not his, the rows add up", async () => {
+    const id = await seeded("completed", { payment_method: "cash", payment_status: "captured", fare_minor: 30_000, fare_lines: lines(["base", 25_000], ["outstanding_fee", 5_000], ["pickup_pay", 1_500], ["driver_bonus", 4_000]), driver_earnings_minor: 20_000, pickup_pay_minor: 1_500, driver_bonus_minor: 4_000, commission_minor: 5_000, cash_collected_minor: 30_000, ended_by_command: "complete" }, [["trip", 20_000, 30_000], ["pickup_pay", 1_500, null], ["bonus", 4_000, null]]);
+    const s = (await details(id)).json().summary;
+    expect(s).toMatchObject({ debtCollected: { amountMinor: 5_000 }, pickupPay: { amountMinor: 1_500 }, driverBonus: { amountMinor: 4_000 }, passengerPaid: { amountMinor: 25_000 }, cashCollected: { amountMinor: 30_000 } });
+    expect(s.lines.filter((l: { group: string }) => l.group === "driverOnly").map((l: { code: string }) => l.code)).toEqual(["pickup_pay", "driver_bonus"]);
+    // He holds 300 kr cash, earned 255 kr: he owes Movera 45 kr.
+    expect(s.owedToMovera).toEqual({ amountMinor: 4_500, currency: "SEK" });
+    addsUp(s);
+    paidSummaries.push(s);
+  });
+
+  it("a rider cancel with a fee share: no passenger-paid / Movera rows (not a paid end), earned = his fee share, the cancellation as his trip view has it", async () => {
+    const fee = { amountMinor: 4_500, currency: "SEK" };
+    const id = await seeded("cancelled_by_rider", { payment_method: "cash", fare_minor: 4_500, fare_lines: lines(["cancel_fee", 4_500]), driver_earnings_minor: 3_000, commission_minor: 1_500, ended_by_command: "cancel", cancellation: JSON.stringify({ actor: "rider", reasonCode: "plans_changed", fee, feeKind: "cancel", feeStatus: "owed", driverShare: { amountMinor: 3_000, currency: "SEK" } }) }, [["fee_share", 3_000, null]]);
+    const d = (await details(id)).json();
+    expect(d.status).toBe("cancelled_by_rider");
+    expect(d.end).toBeUndefined();
+    expect(d.cancellation).toMatchObject({ actor: "rider", fee, driverShare: { amountMinor: 3_000 } });
+    expect(d.summary.earned).toEqual({ amountMinor: 3_000, currency: "SEK" });
+    expect(d.summary.passengerPaid).toBeUndefined();
+    expect(d.summary.moveraKeepsNow).toBeUndefined();
+    expect(d.pickedUpAt).toBeUndefined();
+    expect(d.durationSeconds).toBeUndefined();
+  });
+
+  it("a no-show: the fee share is his earnings; no paid-end rows", async () => {
+    const id = await seeded("no_show", { payment_method: "cash", fare_minor: 5_000, fare_lines: lines(["cancel_fee", 5_000]), driver_earnings_minor: 4_000, ended_by_command: "no_show", cancellation: JSON.stringify({ actor: "driver", reasonCode: "no_show", fee: { amountMinor: 5_000, currency: "SEK" }, feeKind: "no_show" }) }, [["fee_share", 4_000, null]]);
+    const d = (await details(id)).json();
+    expect(d.status).toBe("no_show");
+    expect(d.summary.earned).toEqual({ amountMinor: 4_000, currency: "SEK" });
+    expect(d.summary.passengerPaid).toBeUndefined();
+  });
+
+  it("a booked ride: booked true, kind scheduled; Paris in euros", async () => {
+    const id = await seeded("completed", { currency: "EUR", payment_method: "cash", payment_status: "captured", fare_minor: 3_000, fare_lines: JSON.stringify([{ code: "base", amount: { amountMinor: 2_500, currency: "EUR" } }, { code: "reservation_fee", amount: { amountMinor: 500, currency: "EUR" } }]), driver_earnings_minor: 2_400, commission_minor: 600, cash_collected_minor: 3_000 }, [["trip", 2_400, 3_000]], driverA.id, "scheduled");
+    const d = (await details(id)).json();
+    expect(d).toMatchObject({ booked: true, kind: "scheduled" });
+    expect(d.summary).toMatchObject({ currency: "EUR", base: { amountMinor: 2_500, currency: "EUR" }, extras: { amountMinor: 500, currency: "EUR" }, earned: { amountMinor: 2_400, currency: "EUR" } });
+    addsUp(d.summary);
+    paidSummaries.push(d.summary);
+  });
+
+  it("a fleet member's ride (fleetPayoutWhole): his own numbers, exactly as an own driver's; the fleet owner may not read it", async () => {
+    const fleetId = newId("flt");
+    await database.db.insertInto("fleets").values({ fleet_id: fleetId, owner_driver_id: driverB.id, name: "P1C Fleet AB", org_number: "556000-0000", address: "Gatan 1", country: "SE", city_id: "stockholm", zone_id: "Z001", created_at: clock.now, updated_at: clock.now } as never).execute();
+    await database.db.updateTable("drivers").set({ fleet_id: fleetId }).where("driver_id", "=", driverA.id).execute();
+    try {
+      const id = await seeded("completed", { payment_method: "cash", payment_status: "captured", fare_minor: 11_000, fare_lines: lines(["base", 9_500], ["extras", 1_500]), driver_earnings_minor: 8_250, commission_minor: 2_750, cash_collected_minor: 11_000 }, [["trip", 8_250, 11_000]]);
+      const d = (await details(id)).json();
+      expect(d.summary).toMatchObject({ earned: { amountMinor: 8_250 }, passengerPaid: { amountMinor: 11_000 }, moveraKeepsNow: { amountMinor: 2_750 }, base: { amountMinor: 9_500 }, extras: { amountMinor: 1_500 }, cashCollected: { amountMinor: 11_000 } });
+      addsUp(d.summary);
+      paidSummaries.push(d.summary);
+      expect((await details(id, driverB.headers)).statusCode).toBe(404);
+    } finally {
+      await database.db.updateTable("drivers").set({ fleet_id: null }).where("driver_id", "=", driverA.id).execute();
+    }
+  });
+
+  it("adds up on every paid end above; GET /driver/trips (the old app's read) has no new key", async () => {
+    expect(paidSummaries.length).toBeGreaterThanOrEqual(7);
+    for (const s of paidSummaries) addsUp(s);
+    const list = (await call(app, "GET", "/driver/trips?limit=50", driverA.headers)).json();
+    for (const item of list.items) for (const key of ["summary", "waybill", "pickedUpAt", "durationSeconds", "cardNoCollect", "booked"]) expect(item[key]).toBeUndefined();
+  });
+});
