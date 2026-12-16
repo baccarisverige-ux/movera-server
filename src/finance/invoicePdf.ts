@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import { contract } from "../contract/contract.js";
+import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 
 /**
  * v0.18.226 P1b step 2C (contract.json#sellerDetails.invoice.pdf): the ride invoice and its credit notes as A4 PDFs,
@@ -321,11 +322,8 @@ function ratesOf(lines: readonly Line[]) {
   return [...by.values()].sort((a, b) => b.ratePct - a.ratePct);
 }
 
-/** The PDF language: ?lang, else the rider's language (rider route) or the country's (admin route), else en. */
+/** The PDF language: ?lang, else the rider's app language (rider route), else the country's (§87 rule), else en. */
 export function pdfLang(query: unknown, preferred: string | null | undefined, country: string): PdfLang {
-  const ok = (v: unknown): v is PdfLang => v === "sv" || v === "fr" || v === "en";
   const asked = (query as { lang?: unknown } | null)?.lang;
-  if (ok(asked)) return asked;
-  if (ok(preferred)) return preferred;
-  return country === "SE" ? "sv" : country === "FR" ? "fr" : "en";
+  return asked === "sv" || asked === "fr" || asked === "en" ? asked : pickNoticeLanguage(preferred, country);
 }

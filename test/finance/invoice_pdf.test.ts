@@ -111,6 +111,7 @@ describe("v0.18.226 invoice PDF (renderer)", () => {
     expect(pdfLang({ lang: "en" }, "fr", "SE")).toBe("en");
     expect(pdfLang({}, null, "SE")).toBe("sv");
     expect(pdfLang({}, null, "FR")).toBe("fr");
-    expect(pdfLang({}, null, "TN")).toBe("en");
+    expect(pdfLang({}, null, "TN")).toBe("fr");
+    expect(pdfLang({}, null, "DE")).toBe("en");
   });
 });
