@@ -63,6 +63,8 @@ describe("M1: the hold amount is shown before the rider confirms", () => {
     const book = (shown: number) => rider.post("/trips", { quoteId: quote.quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "card", paymentMethodId: pm, cardHoldShown: { amountMinor: shown, currency: quote.cardHold.amount.currency } });
     const stale = await book(quote.cardHold.amount.amountMinor - 1);
     expect([stale.status, stale.body["reason"]]).toEqual([409, "card_hold_changed"]);
+    // contract.json#cardPayments.holdShown: details is exactly cardHold:<amountMinor> (the real hold, no currency).
+    expect(stale.body["details"]).toEqual([`cardHold:${quote.cardHold.amount.amountMinor}`]);
     expect(fake.ops("hold")).toEqual([]);
     const ok = await book(quote.cardHold.amount.amountMinor);
     expect(ok.status, JSON.stringify(ok.body)).toBe(201);

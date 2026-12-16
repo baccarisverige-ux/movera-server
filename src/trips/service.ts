@@ -131,7 +131,7 @@ export async function prepareBookingHold(db: Db, riderId: string, request: unkno
   const pct = shown && typeof shown.amountMinor === "number" ? await shownHoldPercentOf(db, quote.zone_id) : null;
   if (shown && pct !== null) {
     const expected = holdAmountOf(Math.max(0, Number(quote.total_minor) - wallet), pct);
-    if (expected > shown.amountMinor || shown.currency !== quote.currency) throw holdChanged(expected, quote.currency);
+    if (expected > shown.amountMinor || shown.currency !== quote.currency) throw holdChanged(expected);
   }
   try {
     await checkPaymentMethod(db, quote.zone_id, body.paymentMethod, supported);
@@ -148,8 +148,9 @@ export async function prepareBookingHold(db: Db, riderId: string, request: unkno
   }
 }
 
-const holdChanged = (expectedMinor: number, currency: string) =>
-  new ApiError("conflict", "The amount held on your card changed. Check it and confirm again.", { reason: "card_hold_changed", details: [`cardHold:${expectedMinor}:${currency}`] });
+/** contract.json#cardPayments.holdShown: 409 card_hold_changed, details exactly cardHold:<amountMinor> (the real hold). */
+const holdChanged = (expectedMinor: number) =>
+  new ApiError("conflict", "The amount held on your card changed. Check it and confirm again.", { reason: "card_hold_changed", details: [`cardHold:${expectedMinor}`] });
 
 /** A prepared booking hold no trip took (the booking failed or was refused) is cancelled at once (never throws). */
 export async function dropUnusedBookingHold(db: Db, placed: PlacedHold | null | undefined): Promise<void> {
