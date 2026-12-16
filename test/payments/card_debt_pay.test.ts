@@ -350,3 +350,96 @@ describe("Q15 again: the driver never sees a debt taken with a card ride", () =>
     expect(driver).toBeTruthy();
   });
 });
+
+describe("Fable step-5 fixes (Pay now)", () => {
+  const piOf = (res: { body: Json }) => (((res.body["details"] as string[] | undefined) ?? []).find((d) => d.startsWith("paymentIntentId:")) ?? "").split(":")[1]!;
+  const succeededCharges = (debtId: string) => fake.holds.filter((h) => h.metadata["debtId"] === debtId && h.status === "succeeded").length + chargesOf(debtId).filter((c) => !fake.holds.some((h) => h.metadata["debtId"] === debtId && h.metadata["op"] === c["idempotencyKey"])).length;
+
+  it("FIX 1: an unattached Apple / Google Pay method -> 200; another customer's method -> 400; a removed saved card -> 400; a method that does not exist -> 400", async () => {
+    const a = await debt();
+    expect((await pay(a.tripId, { paymentMethodId: `pm_unattached_${seq}` })).status).toBe(200);
+    const b = await debt();
+    expect((await pay(b.tripId, { paymentMethodId: `pm_card__${other.id}` })).body["reason"]).toBe("card_not_found");
+    const removed = `pm_card3__${rider.id}`;
+    await db().insertInto("rider_cards").values({ payment_method_id: removed, rider_id: rider.id, brand: "visa", last4: "1111", created_at: sim.clock.now, removed_at: sim.clock.now, consent_at: sim.clock.now }).execute();
+    expect((await pay(b.tripId, { paymentMethodId: removed })).body["reason"]).toBe("card_not_found");
+    expect((await pay(b.tripId, { paymentMethodId: "pm_missing_1" })).body["reason"]).toBe("card_not_found");
+    expect(chargesOf(b.id)).toEqual([]);
+  });
+
+  it("FIX 2: a cancel that fails keeps the op and the claim; the next run cancels and only then frees the debt", async () => {
+    const a = await debt(700, { ageH: 30 });
+    fake.state.chargeRequiresAction = true;
+    const pi = piOf(await pay(a.tripId, { paymentMethodId: pmOf(rider) }));
+    fake.state.chargeRequiresAction = false;
+    fake.state.cancelOutages = 1;
+    const later = new Date(sim.clock.now.getTime() + 31 * 60_000);
+    expect(await cleanupPayNowIntents(db(), fake.card, later)).toBe(0);
+    expect((await db().selectFrom("card_ops").select("status").where("stripe_id", "=", pi).executeTakeFirstOrThrow()).status).toBe("pending");
+    expect((await debtOf(a.id)).paid_by).toContain(":pay:");
+    await db().deleteFrom("card_job_failures").execute();
+    expect(await cleanupPayNowIntents(db(), fake.card, new Date(later.getTime() + 60_000))).toBe(1);
+    expect((await debtOf(a.id)).paid_by).toBeNull();
+  });
+  it("FIX 2: a late second call whose intent succeeded after the op was closed as abandoned is recorded as paid (never 402 with the money taken)", async () => {
+    const a = await debt();
+    fake.state.chargeRequiresAction = true;
+    const pi = piOf(await pay(a.tripId, { paymentMethodId: pmOf(rider) }));
+    // The cleanup cancelled nothing at Stripe this time (the rider confirmed at the same moment): the intent succeeded.
+    await db().updateTable("card_ops").set({ status: "declined", result: JSON.stringify({ abandoned: true }) }).where("stripe_id", "=", pi).execute();
+    await db().updateTable("rider_card_debts").set({ paid_by: null }).where("debt_id", "=", a.id).execute();
+    fake.finishCharge3ds(pi);
+    const res = await pay(a.tripId, { paymentMethodId: pmOf(rider), paymentIntentId: pi });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await debtOf(a.id)).toMatchObject({ status: "paid", paid_intent_id: pi });
+    expect((await rowsOf(a.id)).map((r) => [r.kind, r.result])).toEqual([["pay_now", "paid"]]);
+  });
+
+  it("FIX 3: 3-D Secure abandoned on card A, Pay now with card B at once -> 200, card A's intent cancelled, one succeeded charge", async () => {
+    const a = await debt();
+    fake.state.chargeRequiresAction = true;
+    const piA = piOf(await pay(a.tripId, { paymentMethodId: pmOf(rider) }));
+    fake.state.chargeRequiresAction = false;
+    const res = await pay(a.tripId, { paymentMethodId: pmOf(rider, 2) });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(fake.ops("cancel").map((c) => c["id"])).toContain(piA);
+    expect(fake.holds.find((h) => h.id === piA)!.status).toBe("canceled");
+    expect(await debtOf(a.id)).toMatchObject({ status: "paid" });
+    expect((await rowsOf(a.id)).map((r) => [r.kind, r.result, r.payment_method_id])).toEqual([["pay_now", "paid", pmOf(rider, 2)]]);
+  });
+  it("FIX 3: the old intent succeeded meanwhile -> 200 from it, no second charge", async () => {
+    const a = await debt();
+    fake.state.chargeRequiresAction = true;
+    const piA = piOf(await pay(a.tripId, { paymentMethodId: pmOf(rider) }));
+    fake.finishCharge3ds(piA);
+    fake.state.chargeRequiresAction = false;
+    const before = chargesOf(a.id).length;
+    const res = await pay(a.tripId, { paymentMethodId: pmOf(rider, 2) });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(chargesOf(a.id).length).toBe(before);
+    expect(await debtOf(a.id)).toMatchObject({ status: "paid", paid_intent_id: piA });
+  });
+  it("FIX 3: a daily / next-ride claim still answers 409 card_job_running", async () => {
+    const a = await debt();
+    await db().updateTable("rider_card_debts").set({ paid_by: `claim:daily:${sim.clock.now.getTime() + H}:card_debt:${a.id}:0` }).where("debt_id", "=", a.id).execute();
+    expect((await pay(a.tripId, { paymentMethodId: pmOf(rider) })).body["reason"]).toBe("card_job_running");
+  });
+
+  it("FIX 4: 5 declined Pay now tries in 24 h -> the 6th is 429 card_debt_too_many_tries with no Stripe call; after 24 h allowed; daily / next ride not affected", async () => {
+    const a = await debt(700, { ageH: 30 });
+    decline("insufficient_funds");
+    for (let i = 0; i < 5; i++) expect((await pay(a.tripId, { paymentMethodId: pmOf(rider) })).body["reason"]).toBe("payment_declined");
+    const calls = fake.ops("charge").length;
+    const sixth = await pay(a.tripId, { paymentMethodId: pmOf(rider, 2) });
+    expect([sixth.status, sixth.body["code"], sixth.body["reason"]]).toEqual([429, "rate_limited", "card_debt_too_many_tries"]);
+    expect(fake.ops("charge").length).toBe(calls);
+    expect(await rowsOf(a.id)).toHaveLength(5);
+    // The daily try is not affected.
+    await cardSweep(db(), sim.clock.now);
+    expect(fake.ops("charge").length).toBe(calls + 1);
+    // 24 h later Pay now works again.
+    await sim.advance(24 * 3600 + 60);
+    fake.state.declineCharge = false;
+    expect((await pay(a.tripId, { paymentMethodId: pmOf(rider, 2) })).status).toBe(200);
+  });
+});

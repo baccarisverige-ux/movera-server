@@ -32,6 +32,8 @@ export function cardFake() {
     declineCharge: false,
     /** v0.18.228 (debtWallet.payNow): an on-session charge needs the rider's 3-D Secure check. */
     chargeRequiresAction: false,
+    /** v0.18.228: the next N cancels fail with an outage. */
+    cancelOutages: 0,
     /** v0.18.228: the decline code / advice code of a declined charge. */
     chargeDeclineCode: "card_declined",
     chargeAdviceCode: null as string | null,
@@ -56,7 +58,11 @@ export function cardFake() {
     async createEphemeralKey() { return { secret: "ek_test_fake" }; },
     async createCustomerSession() { return { clientSecret: "cuss_test_fake" }; },
     async availableBalance() { return 1_000_000_000; },
-    async paymentMethod(id) { return { id, customerId: `cus_${id.split("__")[1] ?? ""}`, brand: "visa", last4: "4242" }; },
+    // v0.18.228: pm_unattached… = a fresh Apple / Google Pay method from the pay sheet (no customer yet); pm_missing… does not exist.
+    async paymentMethod(id) {
+      if (id.startsWith("pm_missing")) throw new Error("No such PaymentMethod");
+      return { id, customerId: id.startsWith("pm_unattached") ? null : `cus_${id.split("__")[1] ?? ""}`, brand: "visa", last4: "4242" };
+    },
     async detachPaymentMethod(id) { calls.push({ op: "detach", id }); },
     async deleteCustomer(id) {
       calls.push({ op: "customer_delete", id });
@@ -109,7 +115,16 @@ export function cardFake() {
       made.push({ key: i.idempotencyKey, id, status: "succeeded" });
       return { id, status: "succeeded", amountMinor: i.amountMinor };
     },
-    async cancel(id) { calls.push({ op: "cancel", id }); const h = holds.find((x) => x.id === id); if (h) h.status = "canceled"; },
+    async cancel(id) {
+      calls.push({ op: "cancel", id });
+      // v0.18.228 (Fable step-5 FIX 2): the next N cancels fail with an outage (the intent stays as it is).
+      if (state.cancelOutages > 0) {
+        state.cancelOutages--;
+        throw new Error("stripe outage");
+      }
+      const h = holds.find((x) => x.id === id);
+      if (h) h.status = "canceled";
+    },
     async retrieveIntent(id) { const h = holds.find((x) => x.id === id); if (!h) throw new Error("no such intent"); return { ...h }; },
     // Like the server's openHolds: held AND waiting for the rider's bank check (Fable 3b: an unfinished check is an orphan too).
     async openHolds() { calls.push({ op: "open_holds" }); return holds.filter((h) => h.status === "requires_capture" || h.status === "requires_action").map((h) => ({ ...h })); },
@@ -161,7 +176,7 @@ export function cardFake() {
     calls.length = 0;
     refunds.length = 0;
     paid.clear();
-    Object.assign(state, { declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeRequiresAction: false, chargeDeclineCode: "card_declined", chargeAdviceCode: null, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
+    Object.assign(state, { declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeRequiresAction: false, cancelOutages: 0, chargeDeclineCode: "card_declined", chargeAdviceCode: null, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
     refusedTransferKeys.clear();
   };
   const totalPaid = () => [...paid.values()].reduce((a, b) => a + b, 0);

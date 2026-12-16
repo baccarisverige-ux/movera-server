@@ -27476,25 +27476,28 @@ paths:
         with GET /rider/cards/intents/{paymentIntentId} and repeats the call with paymentIntentId), same flow as a hold. 404
         card_debt_not_found; 409 card_debt_not_open (paid or waived), card_debt_disputed, card_debt_card_stopped (that card
         was hard-stopped for this debt; a card stopped only for authentication_required / authentication_not_handled IS allowed
-        here). Counts as a try; allowed after the 8 and while cardDebtRetry.enabled is false. Stop at once, without waiting
-        for maxTries: a decline whose Stripe decline_code is in hardStopDeclineCodes (lost, stolen, closed / invalid account,
-        fraud, revoked, expired, wrong number or expiry, not supported, PIN tries exceeded) or whose Stripe advice_code is
-        in hardStopAdviceCodes (do_not_try_again, confirm_card_data): status next_payment, stopReason = that code, and that
-        card is NEVER tried again for this debt (daily, next ride or Pay now: 409 card_debt_card_stopped); only another card,
-        Apple Pay or Google Pay; notice tryStopped. authentication_required and authentication_not_handled (offSessionStopDeclineCodes)
-        are not a dead card, the bank wants the rider: the OFF-session tries on that card stop (daily and next ride; status
-        next_payment, stopReason = that code), but Pay now with the SAME card is allowed (on-session, 3-D Secure); notice
-        tryNeedsYou. Soft declines (insufficient_funds, generic_decline, do_not_honor, try_again_later, processing_error,
-        ...) are retried. Source: Stripe''s decline codes and advice codes, checked against the live pages docs.stripe.com/declines/codes
-        and docs.stripe.com/declines/card on 2026-12-16 (Fable); check again when card is switched ON. Card-network guard
-        (Fable step-1 review; Visa about 15 tries in 30 days, Mastercard 10 in 24 hours and 35 in 30 days): an OFF-session
-        try (daily or next ride) is skipped when that card already has 14 off-session tries for this debt in the last 30 days,
-        or 9 in the last 24 hours. A skipped try is not a try: no row, no notice, no charge. Pay now (on-session) is not limited
-        by it. While support handles an objection to the debt, an admin marks it disputed (POST /admin/payments/card-debts/{tripId}/dispute
-        { disputed: true, reason }, finance.edit, audited card_debt.dispute): no try of any kind (daily, next ride, Pay now:
-        409 card_debt_disputed) and credit does not pay it; it is still listed (cardDebt.debts, admin) but not counted in
-        Wallet.balance or cardDebt.total. disputed: false resumes it (back to open if tries < maxTries and its card is not
-        hard-stopped, else next_payment).'
+        here). Counts as a try; allowed after the 8 and while cardDebtRetry.enabled is false. Card testing guard: at most
+        5 DECLINED Pay now tries per rider in a rolling 24 hours (all her debts together; paid tries and abandoned bank checks
+        do not count); the 6th request is refused before any Stripe call with 429 card_debt_too_many_tries (code rate_limited,
+        retryAfterSeconds until the oldest of those 5 is 24 hours old): no try row, no charge. The daily try and the next
+        ride are not affected. Stop at once, without waiting for maxTries: a decline whose Stripe decline_code is in hardStopDeclineCodes
+        (lost, stolen, closed / invalid account, fraud, revoked, expired, wrong number or expiry, not supported, PIN tries
+        exceeded) or whose Stripe advice_code is in hardStopAdviceCodes (do_not_try_again, confirm_card_data): status next_payment,
+        stopReason = that code, and that card is NEVER tried again for this debt (daily, next ride or Pay now: 409 card_debt_card_stopped);
+        only another card, Apple Pay or Google Pay; notice tryStopped. authentication_required and authentication_not_handled
+        (offSessionStopDeclineCodes) are not a dead card, the bank wants the rider: the OFF-session tries on that card stop
+        (daily and next ride; status next_payment, stopReason = that code), but Pay now with the SAME card is allowed (on-session,
+        3-D Secure); notice tryNeedsYou. Soft declines (insufficient_funds, generic_decline, do_not_honor, try_again_later,
+        processing_error, ...) are retried. Source: Stripe''s decline codes and advice codes, checked against the live pages
+        docs.stripe.com/declines/codes and docs.stripe.com/declines/card on 2026-12-16 (Fable); check again when card is switched
+        ON. Card-network guard (Fable step-1 review; Visa about 15 tries in 30 days, Mastercard 10 in 24 hours and 35 in 30
+        days): an OFF-session try (daily or next ride) is skipped when that card already has 14 off-session tries for this
+        debt in the last 30 days, or 9 in the last 24 hours. A skipped try is not a try: no row, no notice, no charge. Pay
+        now (on-session) is not limited by it. While support handles an objection to the debt, an admin marks it disputed
+        (POST /admin/payments/card-debts/{tripId}/dispute { disputed: true, reason }, finance.edit, audited card_debt.dispute):
+        no try of any kind (daily, next ride, Pay now: 409 card_debt_disputed) and credit does not pay it; it is still listed
+        (cardDebt.debts, admin) but not counted in Wallet.balance or cardDebt.total. disputed: false resumes it (back to open
+        if tries < maxTries and its card is not hard-stopped, else next_payment).'
       tags:
       - Rider · Payments
       x-actor:
@@ -39690,8 +39693,9 @@ components:
             a pickup or drop-off names an airportPointId that is not a point of an enabled airport or the place is more than
             30 m from that point. v0.18.228 reasons (contract.json#debtWallet.errors): card_debt_not_found (404 not_found),
             card_debt_not_open, card_debt_disputed, card_debt_card_stopped (409 conflict), invalid_card_debt_retry (400 invalid_request).
-            v0.18.109 reason: fleet_other_country (409 conflict, the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry).
-            v0.18.174 (contract.json#priceChangeAsk): price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule
+            card_debt_too_many_tries (429 rate_limited, debtWallet.payNow). v0.18.109 reason: fleet_other_country (409 conflict,
+            the driver''s country is not the fleet''s; contract.json#driverOnboarding.fleetInvitations.oneCountry). v0.18.174
+            (contract.json#priceChangeAsk): price_changed_ask (409 conflict, POST /trips and POST /trips/{tripId}/reschedule
             with agreedQuoteId): 409 conflict: the fresh price is higher than the agreed one and the rider has not accepted
             it; ask with the fresh quote''s price, then send again with priceAccepted true.'
         details:
@@ -57789,7 +57793,11 @@ components:
         with GET /rider/cards/intents/{paymentIntentId} and repeats the call with paymentIntentId), same flow as a hold. 404
         card_debt_not_found; 409 card_debt_not_open (paid or waived), card_debt_disputed, card_debt_card_stopped (that card
         was hard-stopped for this debt; a card stopped only for authentication_required / authentication_not_handled IS allowed
-        here). Counts as a try; allowed after the 8 and while cardDebtRetry.enabled is false.'
+        here). Counts as a try; allowed after the 8 and while cardDebtRetry.enabled is false. Card testing guard: at most
+        5 DECLINED Pay now tries per rider in a rolling 24 hours (all her debts together; paid tries and abandoned bank checks
+        do not count); the 6th request is refused before any Stripe call with 429 card_debt_too_many_tries (code rate_limited,
+        retryAfterSeconds until the oldest of those 5 is 24 hours old): no try row, no charge. The daily try and the next
+        ride are not affected.'
       required:
       - paymentMethodId
       properties:

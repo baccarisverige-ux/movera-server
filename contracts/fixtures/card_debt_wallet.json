@@ -1110,6 +1110,63 @@
       }
     }
   ],
+  "payNowLimit": [
+    {
+      "id": "five-declines-sixth-refused",
+      "declinedHoursAgo": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "paidHoursAgo": [],
+      "abandonedHoursAgo": [],
+      "expect": "card_debt_too_many_tries"
+    },
+    {
+      "id": "four-declines-allowed",
+      "declinedHoursAgo": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "paidHoursAgo": [],
+      "abandonedHoursAgo": [],
+      "expect": "allowed"
+    },
+    {
+      "id": "old-decline-out-of-window",
+      "declinedHoursAgo": [
+        1,
+        2,
+        3,
+        4,
+        25
+      ],
+      "paidHoursAgo": [],
+      "abandonedHoursAgo": [],
+      "expect": "allowed"
+    },
+    {
+      "id": "paid-and-abandoned-do-not-count",
+      "declinedHoursAgo": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "paidHoursAgo": [
+        1
+      ],
+      "abandonedHoursAgo": [
+        1,
+        2
+      ],
+      "expect": "allowed"
+    }
+  ],
   "noBlock": [
     {
       "id": "Q14-cash-booking-big-card-debt",
