@@ -1,0 +1,281 @@
+{
+  "note": "v0.18.223 (contract.json#cardPayments): reference cases for the hold amount, the capture at finish and which methods are served. Amounts in minor units.",
+  "holds": [
+    {
+      "price": 10000,
+      "holdPercent": 20,
+      "hold": 12000
+    },
+    {
+      "price": 9999,
+      "holdPercent": 20,
+      "hold": 11999
+    },
+    {
+      "price": 8501,
+      "holdPercent": 20,
+      "hold": 10202
+    },
+    {
+      "price": 10000,
+      "holdPercent": 0,
+      "hold": 10000
+    },
+    {
+      "price": 10000,
+      "holdPercent": 100,
+      "hold": 20000
+    }
+  ],
+  "captures": [
+    {
+      "hold": 12000,
+      "final": 10000,
+      "capture": 10000,
+      "extraCharge": 0,
+      "released": 2000
+    },
+    {
+      "hold": 12000,
+      "final": 12000,
+      "capture": 12000,
+      "extraCharge": 0,
+      "released": 0
+    },
+    {
+      "hold": 12000,
+      "final": 13500,
+      "capture": 12000,
+      "extraCharge": 1500,
+      "released": 0
+    }
+  ],
+  "served": [
+    {
+      "country": "SE",
+      "on": false,
+      "adminMethods": [
+        "cash",
+        "card",
+        "apple_pay"
+      ],
+      "serverTakes": [
+        "cash",
+        "card",
+        "apple_pay"
+      ],
+      "available": [
+        "cash"
+      ]
+    },
+    {
+      "country": "SE",
+      "on": true,
+      "adminMethods": [
+        "cash",
+        "card",
+        "apple_pay"
+      ],
+      "serverTakes": [
+        "cash",
+        "card",
+        "apple_pay"
+      ],
+      "available": [
+        "cash",
+        "card",
+        "apple_pay"
+      ]
+    },
+    {
+      "country": "SE",
+      "on": true,
+      "adminMethods": [
+        "cash",
+        "card"
+      ],
+      "serverTakes": [
+        "cash",
+        "card",
+        "apple_pay"
+      ],
+      "available": [
+        "cash",
+        "card"
+      ]
+    },
+    {
+      "country": "SE",
+      "on": true,
+      "adminMethods": [
+        "cash",
+        "card",
+        "apple_pay"
+      ],
+      "serverTakes": [
+        "cash"
+      ],
+      "available": [
+        "cash"
+      ]
+    },
+    {
+      "country": "TN",
+      "on": true,
+      "adminMethods": [
+        "cash",
+        "card",
+        "apple_pay"
+      ],
+      "serverTakes": [
+        "cash",
+        "card",
+        "apple_pay"
+      ],
+      "available": [
+        "cash"
+      ]
+    }
+  ],
+  "riderDefault": [
+    {
+      "applePayOnPhone": true,
+      "savedCards": 0,
+      "default": "apple_pay"
+    },
+    {
+      "applePayOnPhone": true,
+      "savedCards": 1,
+      "default": "apple_pay"
+    },
+    {
+      "applePayOnPhone": false,
+      "savedCards": 0,
+      "default": "cash"
+    },
+    {
+      "applePayOnPhone": false,
+      "savedCards": 1,
+      "default": "card"
+    }
+  ],
+  "adoptHold": [
+    {
+      "name": "same rider, ride_fare, held, covers",
+      "riderMatches": true,
+      "purpose": "ride_fare",
+      "state": "requires_capture",
+      "amount": 12000,
+      "holdAmount": 12000,
+      "result": "adopted"
+    },
+    {
+      "name": "other rider",
+      "riderMatches": false,
+      "purpose": "ride_fare",
+      "state": "requires_capture",
+      "amount": 12000,
+      "holdAmount": 12000,
+      "result": "payment_declined"
+    },
+    {
+      "name": "fee intent",
+      "riderMatches": true,
+      "purpose": "rider_fee",
+      "state": "requires_capture",
+      "amount": 12000,
+      "holdAmount": 12000,
+      "result": "payment_declined"
+    },
+    {
+      "name": "check not finished",
+      "riderMatches": true,
+      "purpose": "ride_fare",
+      "state": "requires_action",
+      "amount": 12000,
+      "holdAmount": 12000,
+      "result": "payment_declined"
+    },
+    {
+      "name": "too small",
+      "riderMatches": true,
+      "purpose": "ride_fare",
+      "state": "requires_capture",
+      "amount": 11999,
+      "holdAmount": 12000,
+      "result": "payment_declined"
+    }
+  ],
+  "savedCards": {
+    "setupIntent": {
+      "setupIntentId": "seti_test_1",
+      "clientSecret": "seti_test_1_secret_x",
+      "customerId": "cus_test_1",
+      "customerSessionClientSecret": "cuss_test_secret_x",
+      "publishableKey": "pk_test_x",
+      "consentText": "By saving this card you allow Movera to charge it for the final price of your rides and for any amount you still owe after a ride, also when you are not in the app."
+    },
+    "list": {
+      "cards": [
+        {
+          "paymentMethodId": "pm_test_visa",
+          "brand": "visa",
+          "last4": "4242",
+          "expMonth": 12,
+          "expYear": 2028,
+          "createdAt": "2026-12-14T08:00:00Z"
+        }
+      ]
+    },
+    "bookingRefusals": [
+      {
+        "paymentMethod": "card",
+        "paymentMethodId": null,
+        "reason": "payment_method_required"
+      },
+      {
+        "paymentMethod": "card",
+        "paymentMethodId": "pm_deleted",
+        "reason": "card_not_found"
+      }
+    ],
+    "saveRequest": {
+      "paymentMethodId": "pm_test_visa",
+      "consent": true
+    },
+    "limits": {
+      "setupPerRiderPerHour": 5,
+      "setupPerIpPerHour": 20,
+      "maxCards": 10
+    }
+  },
+  "cardDebts": {
+    "debts": [
+      {
+        "amount": {
+          "amountMinor": 10000,
+          "currency": "SEK"
+        },
+        "tripId": "trp_1",
+        "status": "open",
+        "createdAt": "2026-12-14T08:00:00Z",
+        "nextRetryAt": "2026-12-14T09:00:00Z"
+      },
+      {
+        "amount": {
+          "amountMinor": 2500,
+          "currency": "SEK"
+        },
+        "tripId": "trp_2",
+        "status": "next_payment",
+        "createdAt": "2026-12-10T08:00:00Z",
+        "nextRetryAt": null
+      }
+    ]
+  },
+  "debtRetryHours": [
+    1,
+    24,
+    72
+  ]
+}

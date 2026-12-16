@@ -10,6 +10,8 @@ import { seedAreas } from "./areas/seed.js";
 import { seedCarCatalogue } from "./carCatalogue/seed.js";
 import { guardProcess, waitForDatabase } from "./db/ready.js";
 import { readEnv, startupWarnings } from "./env.js";
+import { refuseLiveKeysOutsideProduction } from "./payments/stripe.js";
+import { ensureCardSweepTimer } from "./jobs/cardSweep.js";
 import { seedTestPhones, testPhonesFor } from "./auth/testPhones.js";
 import { NIGHTLY, SWEEP_IDEMPOTENCY_KEYS, ensureMaintenanceTimers } from "./jobs/maintenance.js";
 import { HOUSEKEEPING_KINDS } from "./jobs/housekeeping.js";
@@ -38,6 +40,9 @@ import { onNotify } from "./notifications/service.js";
 import { scrubText } from "./telemetry/scrub.js";
 
 const env = readEnv();
+// v0.18.223 (cardPayments.testMode): never start outside production with a live Stripe secret key.
+// Fable 2 M9: the RAW MOVERA_ENV decides (readEnv defaults a missing one to production; a missing one never allows live keys).
+refuseLiveKeysOutsideProduction({ ...env, MOVERA_ENV: process.env["MOVERA_ENV"]?.trim() === "production" ? "production" : undefined });
 
 // Rule 28: a database error escaping a background promise is logged, never fatal; the logger is the app's once it exists.
 let fatalLog: { error: (data: object, message: string) => void } = { error: (data, message) => console.error(message, scrubText((data as { err?: Error }).err?.message ?? "")) };
@@ -122,6 +127,8 @@ if (db !== undefined) {
     .then((frozen) => (frozen > 0 ? app.log.info({ frozen }, "paid payout summaries frozen") : undefined))
     .catch((err: unknown) => app.log.error({ err }, "freezing paid payout summaries failed (served live until the next start)"));
   await ensureMaintenanceTimers(db);
+  // v0.18.223 (contract.json#cardPayments): the card job, only while this server has Stripe card flows.
+  await ensureCardSweepTimer(db);
   await ensurePricingTimers(db);
   // v0.18.23 (contract.json#alertDesk.serverDetection): the server finds the admin alerts every 30 s.
   await ensureAlertSweep(db);

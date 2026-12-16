@@ -21,7 +21,8 @@ import { adminGetSettings, adminPutSettings, SUPPORT_COUNTRIES, topicsFor } from
 import { kpis } from "./kpis.js";
 import { cursorOf, readCursor, zonesOf } from "./lists.js";
 import { firstPageTotal, TotalQuery, totalAfterPage, withTotal } from "./listTotal.js";
-import { approvePayoutRun, createPayout, driverPayouts, holdDriverPayouts, listPayouts, markPayoutPaid } from "./payouts.js";
+import { approvePayoutRun, createPayout, driverPayouts, driverPayoutWeek, holdDriverPayouts, listPayouts, markPayoutPaid } from "./payouts.js";
+import { ADJUSTMENT_TYPES, createPayoutAdjustment, pendingPayoutAdjustments, type AdjustmentType } from "./payoutDetails.js";
 import { driverView, loadDriver } from "../drivers/service.js";
 import { listRatings, moderateRating } from "./ratings.js";
 import { riskSignals } from "./risk.js";
@@ -47,8 +48,13 @@ const Bool = z.enum(["true", "false"]).transform((v) => v === "true");
 const RunMoney = z.object({ amountMinor: z.number().int(), currency: z.string().regex(/^[A-Z]{3}$/) });
 const PayoutsQuery = { ...Page, ...TotalQuery, ...When, status: many(z.enum(["pending", "pending_approval", "paid", "failed", "held"])), driverId: ID.optional(), ...ZoneFilterQuery };
 const DriverPayoutsQuery = z.object({ ...Page, ...When });
+// v0.18.225 (contract.json#driverPayoutDetails): the week read and the admin's payout adjustment (amount and reason
+// are checked by createPayoutAdjustment, which names the contract's reasons).
+const DriverPayoutWeekQuery = z.object({ periodStart: z.string().datetime({ offset: true }), currency: z.enum(["SEK", "EUR", "TND"]).optional() });
+const PayoutAdjustmentBody = z.object({ type: z.enum(ADJUSTMENT_TYPES as [AdjustmentType, ...AdjustmentType[]]), amount: z.object({ amountMinor: z.number(), currency: z.string().max(8) }), reason: z.string().max(2000), tripId: ID.optional() });
 const CreatePayoutBody = z.object({ driverId: ID, from: z.string().datetime(), to: z.string().datetime(), note: z.string().max(1000).optional() });
-const PaidBody = z.object({ note: z.string().max(1000).optional() }).default({});
+// Fable security H1: reason closes a transfer Stripe refused (required then; contract.json#cardPayments.transferRefused).
+const PaidBody = z.object({ note: z.string().max(1000).optional(), reason: z.string().trim().min(5).max(500).optional() }).default({});
 const OwingQuery = { cursor: z.string().max(200).optional(), limit: z.coerce.number().int().min(1).max(200).default(50), ...ZoneFilterQuery };
 const MoneyBody = z.object({ amountMinor: z.number().int(), currency: z.string().regex(/^[A-Z]{3}$/) });
 const PaidMoveraBody = z.object({ expectedOwed: MoneyBody, amount: MoneyBody, reason: z.string().max(2000) });
@@ -142,6 +148,9 @@ export async function listRefunds(ex: Executor, who: Principal, input: { cursor?
       status: r.status,
       ...(r.approval_id ? { approvalId: r.approval_id } : {}),
       createdAt: r.created_at.toISOString(),
+      // Fable security C1 (contract.json#cardPayments.refundDestinationCard): where the money goes (card = back to the
+      // card; null = the rider has not chosen yet), so a refund split into a card row and a choosable rest reads clearly.
+      destination: r.destination,
     })),
     nextCursor: rows.length > input.limit && last ? cursorOf(last.created_at, last.refund_id) : null,
   }, await totalAfterPage(counting));
@@ -203,6 +212,25 @@ export async function realDataRoutes(app: FastifyInstance, deps: RealDataDeps): 
       return { status: 200, body: maskDriverView(await driverView(trx, await loadDriver(trx, driverId), "admin", now()), who) };
     });
     return result.body;
+  });
+  // v0.18.225 (driverPayoutDetails.adminAdjust): "Add or take money" on the driver's next payout, audited, idempotent.
+  app.post(`${API_PREFIX}/admin/drivers/:driverId/payout-adjustments`, async (request, reply) => {
+    const who = await authenticateAdmin(request, guard, "finance.edit");
+    const driverId = param(request, "driverId");
+    await driverInScope(deps.db, who, driverId);
+    const body = parseBody(PayoutAdjustmentBody, request.body);
+    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 201, body: await createPayoutAdjustment(trx, who, driverId, clean(body), now()) }));
+    return reply.status(result.status).send(result.body);
+  });
+  // Fable re-review (driverPayoutDetails.adminAdjustPending): the adjustments not yet in a payout.
+  app.get(`${API_PREFIX}/admin/drivers/:driverId/payout-adjustments`, async (request) => {
+    const who = await authenticateAdmin(request, guard, "finance.read");
+    return pendingPayoutAdjustments(deps.db, who, param(request, "driverId"));
+  });
+  // v0.18.225 (driverPayoutDetails.weekRead): one week of his payouts with its lines.
+  app.get(`${API_PREFIX}/driver/payouts/week`, async (request) => {
+    const who = await authenticate(request, guard, ["driver"]);
+    return driverPayoutWeek(deps.db, who.subjectId, clean(parseBody(DriverPayoutWeekQuery, request.query)), now());
   });
   app.get(`${API_PREFIX}/driver/payouts`, async (request) => {
     const who = await authenticate(request, guard, ["driver"]);

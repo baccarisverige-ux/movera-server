@@ -1,0 +1,97 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { eraseDueAccounts } from "../../src/accounts/deletion.js";
+import { setCardStripe } from "../../src/payments/rideCard.js";
+import { Sim, type Admin, type Rider } from "../e2e/harness.js";
+import { cardFake } from "./cardFake.js";
+
+/**
+ * Fable research M6 (2026-12-15, plan step 11, GDPR): erasing a rider's account now also deletes her Stripe customer
+ * (and with it her saved cards at Stripe). The erase queues a card job row (no Stripe call inside the erase
+ * transaction); the card job deletes the customer at Stripe with no transaction open, then removes the customer row and
+ * marks her cards removed. A rider with an open card debt or a held ride keeps the customer until that is settled.
+ */
+const fake = cardFake();
+let sim: Sim;
+let owner: Admin;
+const db = () => sim.database.db;
+const DAY = 86_400_000;
+
+async function eraseOn() {
+  await db().deleteFrom("config_live").where("doc", "=", "country_rules").where("zone_id", "=", "standard-SE").execute();
+  await db().insertInto("config_live").values({ doc: "country_rules", zone_id: "standard-SE", version: 99, document: JSON.stringify({ country: "SE", accountDeletion: { eraseEnabled: true, eraseAfterDays: 30 } }), published_at: sim.clock.now, published_by: null }).execute();
+}
+/** A rider with a saved card (so a Stripe customer), who asked to delete her account 31 days ago. */
+async function cardRiderAskingDeletion(n: 0 | 1 | 2): Promise<{ rider: Rider; customer: string }> {
+  const rider = await sim.rider(n);
+  const pm = `pm_card__${rider.id}`;
+  expect((await rider.post("/rider/cards", { paymentMethodId: pm, consent: true })).status).toBe(201);
+  const customer = (await db().selectFrom("rider_stripe_customers").select("customer_id").where("rider_id", "=", rider.id).executeTakeFirstOrThrow()).customer_id;
+  expect((await rider.post("/account/deletion", {})).status).toBe(202);
+  await db().updateTable("riders").set({ deletion_requested_at: new Date(sim.clock.now.getTime() - 31 * DAY) }).where("rider_id", "=", rider.id).execute();
+  return { rider, customer };
+}
+const runCardJob = async () => (await import("../../src/payments/cardErase.js")).eraseStripeCustomers(db(), sim.clock.now);
+const customerRow = (riderId: string) => db().selectFrom("rider_stripe_customers").select("customer_id").where("rider_id", "=", riderId).executeTakeFirst();
+
+beforeAll(async () => {
+  sim = await Sim.start({ stripe: fake.api });
+  owner = await sim.owner();
+  await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card"], cardPayments: { on: true, holdPercent: 20 } }));
+  await eraseOn();
+});
+afterAll(async () => {
+  setCardStripe(null);
+  await sim.stop();
+});
+beforeEach(() => {
+  fake.reset();
+  setCardStripe(fake.api);
+});
+
+describe("M6: erasing a rider deletes her Stripe customer", () => {
+  it("erase, then the card job: one customer delete at Stripe; the customer row is gone and her cards are removed", async () => {
+    const { rider, customer } = await cardRiderAskingDeletion(0);
+    await eraseDueAccounts(db(), sim.clock.now);
+    expect(fake.ops("customer_delete")).toEqual([]); // never inside the erase transaction
+    await runCardJob();
+    expect(fake.ops("customer_delete")).toEqual([{ op: "customer_delete", id: customer }]);
+    expect(await customerRow(rider.id)).toBeUndefined();
+    const cards = await db().selectFrom("rider_cards").select("removed_at").where("rider_id", "=", rider.id).execute();
+    expect(cards.length).toBeGreaterThan(0);
+    expect(cards.every((c) => c.removed_at !== null)).toBe(true);
+    // Once only.
+    await runCardJob();
+    expect(fake.ops("customer_delete")).toHaveLength(1);
+  });
+  it("with an open card debt: no delete until the debt is paid", async () => {
+    const { rider, customer } = await cardRiderAskingDeletion(1);
+    const tripId = (await db().selectFrom("trips").select("trip_id").limit(1).executeTakeFirst())?.trip_id ?? (await (await sim.rider(2)).book()).tripId;
+    await db().insertInto("rider_card_debts").values({ debt_id: `cdb_erase_${rider.id}`, rider_id: rider.id, trip_id: tripId, currency: "SEK", amount_minor: 500, payment_method_id: `pm_card__${rider.id}`, retries: 0, next_retry_at: new Date(sim.clock.now.getTime() + DAY), status: "open", created_at: sim.clock.now, paid_at: null }).onConflict((oc) => oc.column("trip_id").doNothing()).execute();
+    await eraseDueAccounts(db(), sim.clock.now);
+    await runCardJob();
+    expect(fake.ops("customer_delete")).toEqual([]);
+    expect(await customerRow(rider.id)).toEqual({ customer_id: customer });
+    await db().updateTable("rider_card_debts").set({ status: "paid", paid_at: sim.clock.now, next_retry_at: null }).where("rider_id", "=", rider.id).execute();
+    await runCardJob();
+    expect(fake.ops("customer_delete")).toEqual([{ op: "customer_delete", id: customer }]);
+  });
+  it("Fable follow-ups: a failed Stripe delete waits for the card job's back-off, then succeeds once; the erased rider's card rows keep no card details", async () => {
+    await db().updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now }).where("ended_at", "is", null).execute();
+    const { rider, customer } = await cardRiderAskingDeletion(2);
+    await eraseDueAccounts(db(), sim.clock.now);
+    fake.state.deleteOutages = 1;
+    await runCardJob();
+    const failure = await db().selectFrom("card_job_failures").select(["tries", "next_try_at"]).where("ref_id", "=", `customer_delete:${rider.id}`).executeTakeFirst();
+    expect(failure?.tries).toBe(1);
+    expect(failure!.next_try_at.getTime()).toBeGreaterThan(sim.clock.now.getTime());
+    await runCardJob(); // still backed off: no second call
+    expect(fake.ops("customer_delete").filter((c) => c["id"] === customer)).toHaveLength(1);
+    const later = new Date(sim.clock.now.getTime() + 10 * 60_000);
+    expect(await (await import("../../src/payments/cardErase.js")).eraseStripeCustomers(db(), later)).toBe(1);
+    expect(fake.ops("customer_delete").filter((c) => c["id"] === customer)).toHaveLength(2);
+    expect(await customerRow(rider.id)).toBeUndefined();
+    const cards = await db().selectFrom("rider_cards").select(["brand", "last4", "exp_month", "exp_year", "consent_text"]).where("rider_id", "=", rider.id).execute();
+    expect(cards.length).toBeGreaterThan(0);
+    for (const c of cards) expect(c).toEqual({ brand: "", last4: "0000", exp_month: null, exp_year: null, consent_text: null });
+  });
+});

@@ -69,7 +69,8 @@ export async function markNoShow(trx: Trx, trip: TripRow, actor: "driver" | "adm
   }
   await stopSearch(trx, ended, now);
   await releaseDriver(trx, trip.driver_id, now);
-  return ended;
+  // A card fee is marked paid by card (chargeRiderFee): the answer shows the row as it is now.
+  return trx.selectFrom("trips").selectAll().where("trip_id", "=", ended.trip_id).executeTakeFirstOrThrow();
 }
 
 /* ---------------------------------------------------------------- the rider's cancel fee after accept */

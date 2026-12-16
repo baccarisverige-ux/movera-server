@@ -8,6 +8,7 @@ import { NIGHTLY, SWEEP_IDEMPOTENCY_KEYS } from "../../src/jobs/maintenance.js";
 import { PAYOUT_CLOSE, PAYOUT_DRIVER } from "../../src/jobs/payouts.js";
 import { PAY_REQUEST_SCAN } from "../../src/drivers/payRequest.js";
 import { MOVERA_SEND } from "../../src/support/moveraMessage.js";
+import { CARD_SWEEP } from "../../src/jobs/cardSweep.js";
 import { ALERT_SWEEP } from "../../src/alerts/detector.js";
 import { INCIDENT_ESCALATE } from "../../src/safety/incidents.js";
 import { EstimateRouter } from "../../src/maps/routing.js";
@@ -76,7 +77,7 @@ describe("buildWorkerConfig", () => {
     // v0.18.213 (promotions wiring): + sweep_promotions (promotions past their end, held discounts nobody settled).
     // v0.18.210 (contract.json#riderGroups.recount): + rider_group_recount (bounded, nightly request off by default).
     expect(HOUSEKEEPING_KINDS).toHaveLength(19);
-    expect([...HOUSEKEEPING_LANE_KINDS].sort()).toEqual([...HOUSEKEEPING_KINDS, SWEEP_IDEMPOTENCY_KEYS, NIGHTLY, PAYOUT_CLOSE, PAYOUT_DRIVER, PAY_REQUEST_SCAN, MOVERA_SEND].sort());
+    expect([...HOUSEKEEPING_LANE_KINDS].sort()).toEqual([...HOUSEKEEPING_KINDS, SWEEP_IDEMPOTENCY_KEYS, NIGHTLY, PAYOUT_CLOSE, PAYOUT_DRIVER, PAY_REQUEST_SCAN, MOVERA_SEND, CARD_SWEEP].sort());
     // v0.18.202 (moveraSend.all): the bulk Movera message batches run on the housekeeping lane too.
     const housekeeping = lanes.filter((lane) => lane.name === "housekeeping");
     expect(housekeeping).toHaveLength(1);

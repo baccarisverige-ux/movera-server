@@ -44,6 +44,15 @@ export interface TripsTable {
   payment_method: string;
   payment_method_id: string | null;
   payment_status: string | null;
+  /** v0.18.223 (migration 0172, contract.json#cardPayments): the card hold (manual-capture PaymentIntent) and its state. */
+  payment_intent_id: ColumnType<string | null, string | null | undefined, string | null>;
+  hold_amount_minor: ColumnType<string | null, number | string | null | undefined, number | string | null>;
+  hold_expires_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  card_state: ColumnType<"held" | "captured" | "released" | "debt" | null, "held" | "captured" | "released" | "debt" | null | undefined, "held" | "captured" | "released" | "debt" | null>;
+  card_captured_minor: ColumnType<string | null, number | string | null | undefined, number | string | null>;
+  card_available_on: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** Fable 2 M4 (migration 0175): personal | business; null = personal. A business ride is never paid in cash. */
+  ride_profile: ColumnType<"personal" | "business" | null, "personal" | "business" | null | undefined, "personal" | "business" | null>;
   rating_status: Generated<string>;
   waiting: Json | null;
   cancellation: Json | null;

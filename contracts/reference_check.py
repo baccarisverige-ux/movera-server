@@ -746,8 +746,9 @@ if set(_ot['routeChange']['statuses']) - set(c['tripStatus']['values'] if isinst
 
 # v0.18.10 (CONTRACT.md §36, contract.json#finish): no Google Pay, tips per country, early-end repricing defaults, texts in sv / fr / en.
 _fi = c['finish']
-if 'google_pay' in c['paymentMethods'] or 'google_pay' in c['zonePaymentMethods']['values'] or 'google' in c['paymentMethodAliases']: bad += 1; print('GOOGLE PAY still listed')
-if c['zonePaymentMethods']['values'] != ['cash', 'card', 'apple_pay'] or _fi['paymentMethods']['values'] != c['zonePaymentMethods']['values']: bad += 1; print('PAYMENT METHODS v0.18.10')
+# v0.18.223 (owner 2026-12-14, cardPayments.googlePay): google_pay is back after apple_pay; the alias 'google' stays removed.
+if 'google_pay' not in c['paymentMethods'] or 'google_pay' not in c['zonePaymentMethods']['values'] or 'google' in c['paymentMethodAliases']: bad += 1; print('GOOGLE PAY v0.18.223')
+if c['zonePaymentMethods']['values'] != ['cash', 'card', 'apple_pay', 'google_pay'] or _fi['paymentMethods']['values'] != c['zonePaymentMethods']['values']: bad += 1; print('PAYMENT METHODS v0.18.10')
 for _d in (rcfg, dcfg):
     if not set(_d['paymentMethods']) <= set(c['zonePaymentMethods']['values']): bad += 1; print('FIXTURE payment methods')
 if [t['amountMinor'] for t in c['configDefaults']['countries']['SE']['tips']] != [1000, 2000, 3000] or [t['amountMinor'] for t in c['configDefaults']['countries']['FR']['tips']] != [100, 200, 500]: bad += 1; print('TIP defaults SE 10/20/30 kr, FR 1/2/5 EUR')

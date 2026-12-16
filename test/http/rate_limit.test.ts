@@ -66,7 +66,7 @@ describe("general write limit", () => {
 
   it("defaults: safe in production, higher on staging, 0 turns a limit off; env is fallback and floor", () => {
     expect(writeLimitsFrom(readEnv({ MOVERA_ENV: "development" }))).toEqual({ user: { fallback: 1200, floor: 1200, off: false }, address: { fallback: 600, floor: 600, off: false }, copies: 1 });
-    const prod = readEnv({ MOVERA_ENV: "production", DATABASE_URL: "postgres://u:p@h/db", JWT_SECRET: SECRET, DOCUMENT_FILES_KEY: "k".repeat(44) });
+    const prod = readEnv({ MOVERA_ENV: "production", DATABASE_URL: "postgres://u:p@h/db?sslmode=require", JWT_SECRET: SECRET, DOCUMENT_FILES_KEY: "k".repeat(44) });
     expect(writeLimitsFrom(prod)).toEqual({ user: { fallback: 120, floor: 0, off: false }, address: { fallback: 60, floor: 0, off: false }, copies: 1 });
     expect(writeLimitsFrom(readEnv({ MOVERA_ENV: "development", RATE_LIMIT_WRITES_PER_USER_PER_MINUTE: "0" })).user.off).toBe(true);
     const prodEnv = writeLimitsFrom(prod).user;
@@ -79,7 +79,7 @@ describe("general write limit", () => {
 
 describe("general write limit: sign-in on staging (load test)", () => {
   it("staging does not count OTP request/verify per address; production does", async () => {
-    const { app } = await appWith({ MOVERA_ENV: "staging", DATABASE_URL: "postgres://u:p@h/db", RATE_LIMIT_WRITES_PER_ADDRESS_PER_MINUTE: "2" });
+    const { app } = await appWith({ MOVERA_ENV: "staging", DATABASE_URL: "postgres://u:p@h/db?sslmode=require", RATE_LIMIT_WRITES_PER_ADDRESS_PER_MINUTE: "2" });
     for (let i = 0; i < 5; i++) {
       for (const path of ["/api/v1/auth/otp/request", "/api/v1/auth/otp/verify"]) {
         const res = await app.inject({ method: "POST", url: path, headers: { "x-forwarded-for": "203.0.113.50", "content-type": "application/json" }, payload: "{}" });
@@ -90,7 +90,7 @@ describe("general write limit: sign-in on staging (load test)", () => {
     for (let i = 0; i < 2; i++) await post(app, { "x-forwarded-for": "203.0.113.50" });
     expect((await post(app, { "x-forwarded-for": "203.0.113.50" })).statusCode).toBe(429);
     await app.close();
-    const prod = await buildApp({ env: readEnv({ MOVERA_ENV: "production", DATABASE_URL: "postgres://u:p@h/db", JWT_SECRET: SECRET, DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64"), TRUST_PROXY_HOPS: "1", RATE_LIMIT_WRITES_PER_ADDRESS_PER_MINUTE: "2" }), logger: false });
+    const prod = await buildApp({ env: readEnv({ MOVERA_ENV: "production", DATABASE_URL: "postgres://u:p@h/db?sslmode=require", JWT_SECRET: SECRET, DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64"), TRUST_PROXY_HOPS: "1", RATE_LIMIT_WRITES_PER_ADDRESS_PER_MINUTE: "2" }), logger: false });
     const codes: number[] = [];
     for (let i = 0; i < 3; i++) codes.push((await prod.inject({ method: "POST", url: "/api/v1/auth/otp/request", headers: { "x-forwarded-for": "203.0.113.50", "content-type": "application/json" }, payload: "{}" })).statusCode);
     expect(codes[2]).toBe(429);
@@ -110,7 +110,7 @@ describe("general write limit: admin setting per country (owner 2026-11-04)", ()
   });
 
   it("uses the user's country setting from memory (no read per request), env as floor in production", async () => {
-    const env = readEnv({ MOVERA_ENV: "production", DATABASE_URL: "postgres://u:p@h/db", JWT_SECRET: SECRET, DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64"), MIGRATE_ON_START: "false" });
+    const env = readEnv({ MOVERA_ENV: "production", DATABASE_URL: "postgres://u:p@h/db?sslmode=require", JWT_SECRET: SECRET, DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64"), MIGRATE_ON_START: "false" });
     const app = await buildApp({ env, logger: false, db: database.db, clock: () => at });
     await app.ready();
     const se = signAccessToken({ sub: "RSE", actor: "rider", sid: "s1", zones: ["Z001"] }, SECRET, 900, at);

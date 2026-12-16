@@ -1,4 +1,7 @@
 import { markRiderSeen } from "../riders/presence.js";
+import { dropUnusedSwitchHold, prepareSwitchHold, switchPaymentMethod } from "../payments/switchMethod.js";
+import { dropUnusedExtraHold, prepareExtraHold } from "../payments/extraHold.js";
+import { isCardMethod } from "../payments/cardZone.js";
 import { wantsLegacyGeometry } from "../maps/routes.js";
 import { confirmUpgrade, upgradeQuote } from "./upgrade.js";
 import { appClientOf } from "../config/appUpdate.js";
@@ -34,13 +37,15 @@ import { streamTrip } from "../realtime/streams.js";
 import { shareLiveLocation } from "./liveLocation.js";
 import { readOwnTrip } from "./commands.js";
 import { DriverCancelBody, driverCancel } from "./rideRoutes.js";
-import { activeTrip, createTrip, getTrip, movePickup, raisePrice, riderCancel, riderTrips, setCancelReason, riderOnTheWay, withDriverPosition } from "./service.js";
+import { activeTrip, createTrip, dropUnusedBookingHold, prepareBookingHold, getTrip, movePickup, raisePrice, riderCancel, riderTrips, setCancelReason, riderOnTheWay, withDriverPosition } from "./service.js";
 
 /** contract §3, §7: trips for the rider (with the deprecated /rides aliases), the rider profile, payment methods. */
 
 const NearbyQuery = z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) });
 
-const RouteChangeBody = z.object({ expectedVersion: z.number().int().min(1), routeQuoteId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
+const SwitchMethodBody = z.object({ expectedVersion: z.number().int().min(1), paymentMethod: z.string().max(40), paymentMethodId: z.string().max(200).optional() });
+// Fable security M3: paymentIntentId = the extra hold whose bank check the app finished (402 payment_action_required).
+const RouteChangeBody = z.object({ expectedVersion: z.number().int().min(1), routeQuoteId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), paymentIntentId: z.string().regex(/^pi_[A-Za-z0-9_]{1,120}$/).optional() });
 const RouteChangeAnswer = z.object({ expectedVersion: z.number().int().min(1), changeId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
 
 export type TripDeps = { db: Db; router?: Router; traffic?: Router; jwtSecret: string; paymentMethods: readonly string[]; currency: string; hub?: NotificationHub; clock?: () => Date; telephony?: TelephonyProvider; nearbyCacheMs?: number; nearbyRoads?: NearbyRoads };
@@ -84,11 +89,18 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
 
   app.post(`${API_PREFIX}/trips`, async (request, reply) => {
     const who = await authenticate(request, guard, ["rider"]);
-    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => {
-      const trip = await createTrip(trx, who.subjectId, request.body ?? {}, { paymentMethods: deps.paymentMethods, now: now(), app: appClientOf(request) });
-      return { status: 201, body: tripProjection(trip, "rider") };
-    });
-    return reply.status(result.status).send(result.body);
+    // Fable final review (M10): a card booking's hold is placed here, before the transaction (no row lock while Stripe
+    // answers); the transaction records it; a hold no trip took is cancelled at once.
+    const placedHold = await prepareBookingHold(deps.db, who.subjectId, request.body ?? {}, deps.paymentMethods, now());
+    try {
+      const result = await runIdempotent(deps.db, idem(request, who), async (trx) => {
+        const trip = await createTrip(trx, who.subjectId, request.body ?? {}, { paymentMethods: deps.paymentMethods, now: now(), app: appClientOf(request), ...(placedHold !== undefined ? { placedHold } : {}) });
+        return { status: 201, body: tripProjection(trip, "rider") };
+      });
+      return reply.status(result.status).send(result.body);
+    } finally {
+      await dropUnusedBookingHold(deps.db, placedHold);
+    }
   });
 
   for (const base of ["trips", "rides"] as const) {
@@ -128,13 +140,47 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     const who = await authenticate(request, guard, ["rider"]);
     const id = parseBody(z.object({ tripId: ID }), request.params).tripId;
     const raw = (request.body ?? {}) as Record<string, unknown>;
+    // Owner 2026-12-14 (final): after booking a ride paid by card / Apple Pay / Google Pay never switches to pay in car
+    // (cash), not even a part of it (payExtraInCar): refused, never ignored. A ride paid from the Movera wallet may.
+    // Switches TO a non-cash method need the new method's hold first (switchMethod.ts). Checked after the ownership
+    // check (another rider gets 404).
+    if (raw["payExtraInCar"] !== undefined || typeof raw["paymentMethod"] === "string") {
+      const row = await readOwnTrip(deps.db, id, { actor: "rider", subjectId: who.subjectId });
+      const wanted = raw["payExtraInCar"] !== undefined ? "cash" : String(raw["paymentMethod"]);
+      if ((isCardMethod(row.payment_method) || row.ride_profile === "business") && wanted === "cash") {
+        throw badRequest("A ride paid by card, Apple Pay or Google Pay is always paid that way.", "payment_method_locked");
+      }
+    }
     // v0.18.9 (contract.json#onTrip.routeChange): with routeQuoteId the rider confirms a route change.
+    // Owner 2026-12-14 (contract.json#cardPayments.switchMethod): { expectedVersion, paymentMethod, paymentMethodId? }
+    // alone switches the ride's payment method (a hold on the new non-cash method first).
+    // Fable review 2026-12-14 (NO-GO 2): a paymentMethod sent WITH routeQuoteId or pickup was dropped and the ride kept its
+    // old method while the answer was 200. The contract wants the switch sent alone: anything else is refused, never ignored.
+    const switching = typeof raw["paymentMethod"] === "string";
+    if (switching && (raw["routeQuoteId"] !== undefined || raw["pickup"] !== undefined)) {
+      throw badRequest("Change the payment method on its own, without a route change or a pickup move.");
+    }
+    const routeChanging = !switching && typeof raw["routeQuoteId"] === "string" && raw["pickup"] === undefined;
+    const switchBody = switching ? parseBody(SwitchMethodBody, raw) : null;
+    const routeBody = routeChanging ? parseBody(RouteChangeBody, raw) : null;
+    // Fable 2 M10: the Stripe hold of a switch / a route change is placed HERE, with no transaction open and no row
+    // lock; the transaction below locks the trip and only records it. Not recorded (an error, a changed trip) =
+    // cancelled at once (and by the orphan sweep).
+    const placed = switchBody ? await prepareSwitchHold(deps.db, who.subjectId, id, switchBody, deps.paymentMethods, now()) : null;
+    const extra = routeBody ? await prepareExtraHold(deps.db, who.subjectId, id, routeBody.routeQuoteId, now(), routeBody.paymentIntentId) : null;
     const run = (trx: Parameters<typeof movePickup>[0]) =>
-      typeof raw["routeQuoteId"] === "string" && raw["pickup"] === undefined
-        ? requestRouteChange(trx, who.subjectId, id, parseBody(RouteChangeBody, raw), now())
+      switchBody
+        ? switchPaymentMethod(trx, who.subjectId, id, switchBody, deps.paymentMethods, now(), placed)
+        : routeBody
+        ? requestRouteChange(trx, who.subjectId, id, routeBody, now(), extra)
         : movePickup(trx, who.subjectId, id, raw, now());
-    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await run(trx), "rider", { now: now() }) }));
-    return result.body;
+    try {
+      const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await run(trx), "rider", { now: now() }) }));
+      return result.body;
+    } finally {
+      await dropUnusedSwitchHold(deps.db, id, placed);
+      await dropUnusedExtraHold(deps.db, extra);
+    }
   });
 
   // v0.18.9 (contract.json#onTrip.routeChange): the price of a new route, then the driver's answer (or the rider's withdraw).

@@ -1,11 +1,11 @@
-# Movera API v0.18.224 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.225 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.224
+  version: 0.18.225
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.224 in this folder; this file must agree with them.
+    v0.18.225 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.224
+  version: 0.18.225
   source: contract.json
 paths:
   /auth/otp/request:
@@ -786,6 +786,8 @@ paths:
                 $ref: '#/components/schemas/TripProjection'
         '400':
           $ref: '#/components/responses/BadRequest'
+          description: 'v0.18.223 Fable 2 (contract.json#cardPayments): business_profile_card_only (a business ride with cash
+            or the wallet).'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -813,6 +815,19 @@ paths:
           $ref: '#/components/responses/Unavailable'
         '426':
           $ref: '#/components/responses/UpgradeRequired'
+        '402':
+          description: 'v0.18.223 (contract.json#cardPayments): payment_declined | payment_action_required (code conflict;
+            decide by reason). payment_declined and payment_action_required are both HTTP 402 with ErrorCode conflict; the
+            apps decide by reason only (never by the status code alone).'
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       description: 'v0.18.44 §67: POST /quotes and POST /trips refuse a drop-off closer than minTripMeters to the pickup:
         400 invalid_request, reason dropoff_too_close, details [''meters=<n>'', ''limitMeters=<m>'']. /trips re-checks with
         the zone''s live value (the admin may have raised it since the quote). The older samePointWarnMeters warning (v0.18.30)
@@ -820,10 +835,15 @@ paths:
         with more stops → 400 invalid_request, reason too_many_stops, details ["maxStops=N"]. v0.18.10: POST /trips (the trip''s
         paymentMethod, in the quote''s zone; POST /quotes only records it): a method the admin turned off in that zone → 400
         invalid_request, reason payment_method_off; on in admin but not taken by the server → 400 invalid_request, reason
-        payment_method_coming_soon; anything else (google_pay, wallet, unknown) → 400 invalid_request, reason payment_method_not_available.
-        The app shows texts[reason] and goes back to the payment choice, never a silent fail. Changing the method of a booked
-        trip stays unavailable (PATCH answers route_change_not_available, as before). v0.18.17: Q1: POST /quotes and POST
-        /trips with kind=scheduled refuse a pickup less than minAheadMin minutes ahead (400 invalid_request, reason booking_too_soon)
+        payment_method_coming_soon; google_pay in a zone where the admin turned it off → 400 invalid_request, reason payment_method_off
+        (as any method turned off); anything else (wallet, unknown) → 400 invalid_request, reason payment_method_not_available.
+        The app shows texts[reason] and goes back to the payment choice, never a silent fail. v0.18.223 (owner 2026-12-14,
+        final; cardPayments.methodLocked): after booking a trip can NEVER switch to pay in car (cash) from card/Apple Pay/Google
+        Pay (400 invalid_request, reason payment_method_locked); a pay-in-car trip CAN switch to card/Apple Pay/Google Pay,
+        and non-cash methods can switch between each other; the new method gets its hold first, and if it is refused the trip
+        keeps its old method. A ride paid from the Movera wallet balance IS allowed to switch to pay in car (owner 2026-12-14);
+        only card/Apple Pay/Google Pay rides are locked against switching to cash. v0.18.17: Q1: POST /quotes and POST /trips
+        with kind=scheduled refuse a pickup less than minAheadMin minutes ahead (400 invalid_request, reason booking_too_soon)
         or more than maxAheadDays days ahead (reason booking_too_far), from the zone''s live driver document. RiderAppConfig.booking.minAheadMin,
         maxAheadDays and freeChangeBeforeMin are written by the server from the same zone''s DriverAppConfig.reservations
         when it serves the rider document (one source). A booked ride whose route is longer than maxTripKm km (default null
@@ -831,7 +851,8 @@ paths:
         invalid_request, reason trip_too_long (live rides are not limited by it). Q4 ''Charge at booking'': a scheduled trip
         paid by card or apple_pay is charged the full price when it is booked (Trip.paymentStatus captured at POST /trips);
         a free cancel refunds it. Card payments are still ''coming soon'' on live (POST /trips answers payment_method_coming_soon),
-        so nothing is charged until the payment company is connected; the rule is in place for then. v0.18.154 (contract.json#appUpdate):
+        so nothing is charged until the payment company is connected; the rule is in place for then. REPLACED by v0.18.223,
+        see cardPayments.replaces: booked card ride is HELD at booking, not captured. v0.18.154 (contract.json#appUpdate):
         When both headers are present and valid and the version is below the minimum of that platform in the zone''s live
         document, these calls answer 426 code upgrade_required, reason app_update_required, details ["platform:<android|ios>",
         "minVersion:<x.y.z>"], nothing changed: POST /trips (book; rider_app_config of the quote''s zone); POST /driver/availability
@@ -868,9 +889,47 @@ paths:
         fields (distance, duration, polyline) are kept. Otherwise 400 invalid_request reason quote_mismatch as today, with
         details ["pickupLock:distance"], ["pickupLock:zone"], ["pickupLock:airport"] or ["pickupLock:off"] when only the pickup
         differed: the app asks a new price from the pin and shows it (a rise is asked as in priceChangeAsk, a drop books silently),
-        so a move into another price area is always re-priced. v0.18.224 (contract.json#airportPickup): POST /quotes and POST
-        /trips: a pickup or drop-off with airportPointId must name a point of an enabled airport and lie within 30 m (haversine)
-        of it, else 400 invalid_request reason airport_point_invalid. A place without airportPointId is unchanged (today exactly).'
+        so a move into another price area is always re-priced. v0.18.223 (contract.json#cardPayments): At booking (now and
+        booked rides alike) the server places a Stripe manual-capture hold of holdAmount = ceil(price × (100 + holdPercent)
+        / 100) in minor units on the rider''s chosen card or Apple Pay (PaymentIntent capture_method manual, setup_future_usage
+        off_session, purpose ride_fare, statement descriptor MOVERA RIDE). Trip.paymentStatus authorized. The hold ends at
+        Stripe''s capture_before (5 days when Stripe gives none). A booked ride is held at booking; if that hold will not
+        cover the ride (it ends before the pickup), ONE new hold is placed about 1 day before pickup. A hold refused at booking
+        = POST /trips HTTP 402, code conflict, reason payment_declined; nothing is booked; the rider can pick another method.
+        3-D Secure: when the bank asks for a check, POST /trips answers HTTP 402, code conflict, reason payment_action_required,
+        details ["paymentIntentId:<pi_...>"] ONLY (never the client secret); nothing is booked. The app reads the client secret
+        from GET /rider/cards/intents/{paymentIntentId} (the rider''s own hold only; another rider''s or unknown = 404), finishes
+        the check in Stripe''s own sheet and sends POST /trips again with paymentMethodId = the pi_ id. The server adopts
+        that hold only if it belongs to the same rider, its purpose is ride_fare, it is held (requires_capture) and its amount
+        covers the holdAmount; otherwise 402 payment_declined. A check not finished is cancelled by the server after 30 minutes.
+        REPLACES the v0.18.17 Q4 ''Charge at booking'' rule (contract.json bookLater card text, openapi POST /trips): a booked
+        (scheduled) ride paid by card or apple_pay is now HELD at booking (manual capture, Trip.paymentStatus authorized),
+        NOT captured; the final price is captured at finish, a free cancel releases the hold. A card debt (a capture or extra
+        charge declined after the ride) never counts toward CountryRules.maxRiderDebt and never makes POST /trips answer rider_debt_above_max;
+        it never blocks booking (owner 2026-12-14: debt, no block). Only the older pay-in-car debts count there, as before.
+        v0.18.223 (contract.json#cardPayments): payment_declined and payment_action_required are both HTTP 402 with ErrorCode
+        conflict; the apps decide by reason only (never by the status code alone). Trip.paymentStatus (PaymentStatus) is authorized
+        while the card is held and captured once it is charged (failed when the hold was refused; refunded / partially_refunded
+        after a refund). The finer detail held | captured | released | debt is server-only (trips.card_state) and is not sent
+        to the apps. Rider only. POST /rider/cards/setup-intent → { setupIntentId, clientSecret, customerId, customerSessionClientSecret,
+        publishableKey, consentText } for Stripe''s PaymentSheet (setup mode, Link ON); consentText is shown above the save
+        button. POST /rider/cards { paymentMethodId: pm_..., consent: true } saves the confirmed card → SavedCard (consent
+        must be true, else 400 invalid_request); GET /rider/cards → { cards: SavedCard[] } (active cards only); DELETE /rider/cards/{paymentMethodId}
+        → 204, detaches it at Stripe, the row is kept (deletedAt), never removed; 409 conflict reason card_in_use while the
+        card holds an open ride or a card debt. Limits: setup-intent 429 rate_limited reason card_setup_rate_limited (5 per
+        rider per hour, 20 per IP per hour); at most 10 saved cards: 409 conflict reason card_limit_reached. GET /rider/cards/intents/{paymentIntentId}
+        → { paymentIntentId, clientSecret, status } of the rider''s own ride hold only (3-D Secure). POST /trips with paymentMethod
+        card needs paymentMethodId = one of the rider''s saved, not deleted cards: missing → 400 invalid_request reason payment_method_required;
+        unknown, deleted or another rider''s → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time
+        pm_ from the Apple Pay sheet as paymentMethodId (not saved). v0.18.223 Fable 2 (contract.json#cardPayments): Fable
+        2 payment review (2026-12-14): Owner rule: the Business profile is paid by card, Apple Pay or Google Pay ONLY, never
+        pay in car (cash) and never the wallet. POST /trips takes an optional rideProfile personal | business (default personal);
+        a business booking with paymentMethod cash or wallet is 400 invalid_request reason business_profile_card_only, and
+        a business ride can never switch to cash (payment_method_locked). The rider app sends rideProfile business while the
+        Business switch is on and shows only card / Apple Pay / Google Pay there. v0.18.224 (contract.json#airportPickup):
+        POST /quotes and POST /trips: a pickup or drop-off with airportPointId must name a point of an enabled airport and
+        lie within 30 m (haversine) of it, else 400 invalid_request reason airport_point_invalid. A place without airportPointId
+        is unchanged (today exactly).'
   /trips/{tripId}:
     get:
       operationId: getTrip
@@ -949,6 +1008,8 @@ paths:
                 $ref: '#/components/schemas/TripProjection'
         '400':
           $ref: '#/components/responses/BadRequest'
+          description: 'v0.18.223 (contract.json#cardPayments): payment method switch: payment_method_locked (card / apple_pay
+            / google_pay to cash), payment_method_off, payment_method_not_available, card_not_found.'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -957,10 +1018,27 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+          description: 'v0.18.223 (contract.json#cardPayments): an ended ride cannot switch its payment method (invalid_transition,
+            reason trip_ended). v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14): A ride''s
+            payment method can be switched to a card method at most 3 times while a card hold is open (each switch places
+            a new hold); the 4th is 409 conflict reason payment_switch_limit and nothing is held.'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+        '402':
+          description: 'v0.18.223 (contract.json#cardPayments): route change on a card ride: payment_declined | payment_action_required
+            (code conflict; decide by reason); the change is not made. Also a payment method switch to card / apple_pay /
+            google_pay whose hold is refused (cardPayments.switchMethod); the ride keeps its old method.'
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       description: 'v0.18.9: 2. Rider confirms: PATCH /trips/{tripId} { expectedVersion, routeQuoteId } → 200 TripProjection
         with routeChange { status: pending } (version + 1, trip_projection event). With driverCanRefuse false the route changes
         in the same call. v0.18.7: { expectedVersion, pickup } moves the pickup. v0.18.14: v0.18.14 (live sweep H-1): a pending
@@ -986,7 +1064,41 @@ paths:
         same price, event pickup_moved). Owner 2026-11-20 "But the price apply to zone from where booking is": while searching,
         a pickup change keeps the booked zone''s pricing (and its rules and currency); drivers from any zone. The new pickup
         must only be inside some open service area; else route-quote answers 403 forbidden, reason service_not_available ("Movera
-        is not available at this pickup.").'
+        is not available at this pickup."). v0.18.223 (contract.json#cardPayments): Route change on a card ride (owner 2026-12-14):
+        when the rider adds a stop or changes the destination (PATCH /trips/{tripId} with routeQuoteId) and the new card price
+        (fare minus wallet part) is above what the ride''s holds cover, the server places an EXTRA hold at once, before the
+        change is applied or sent to the driver: ceil(newPrice × (100 + holdPercent) / 100) minus the amount already held,
+        on the trip''s card, made while the rider is in the app (on-session, the card saved for later), one idempotency key
+        per change. Refused = HTTP 402, code conflict, reason payment_declined. The bank asks for a check (3-D Secure) = HTTP
+        402, code conflict, reason payment_action_required, details ["paymentIntentId:<pi_...>"] only (never the client secret);
+        the extra hold is NOT cancelled. The app reads the client secret from GET /rider/cards/intents/{paymentIntentId} (purpose
+        ride_fare_extra is served to its rider too), finishes the check in Stripe''s own sheet and repeats PATCH /trips/{tripId}
+        { expectedVersion, routeQuoteId, paymentIntentId }. The server adopts it only when it is this rider''s held extra
+        hold of THIS trip and THIS route quote and covers the amount; otherwise 402 payment_declined. A check never finished
+        is cancelled by the orphan sweep. If refused, the rider must use another card, Apple Pay or Google Pay; otherwise
+        the change is not made. A change that is refused, withdrawn or expires releases its extra hold. At the end the final
+        price is captured across the holds, oldest first; holds not needed are released; anything above them is charged off-session
+        (refused = card debt). Server-only: trip_card_holds. Payment method after booking (owner 2026-12-14, final): after
+        booking, a ride can NEVER switch to pay in car (cash) from card/Apple Pay/Google Pay. A pay-in-car ride CAN switch
+        to card/Apple Pay/Google Pay, and non-cash methods can switch between each other; the new method gets its hold first,
+        and if it is refused the ride keeps its old method. The server refuses a switch from card/Apple Pay/Google Pay to
+        pay in car with HTTP 400, code invalid_request, reason payment_method_locked. A ride paid from the Movera wallet balance
+        IS allowed to switch to pay in car (owner 2026-12-14); only card/Apple Pay/Google Pay rides are locked against switching
+        to cash. v0.18.223 (contract.json#cardPayments): After booking and during the ride the rider may change how the ride
+        is paid: PATCH /trips/{tripId} { expectedVersion, paymentMethod, paymentMethodId? } (without routeQuoteId or pickup).
+        To card / apple_pay / google_pay (from cash, the wallet or another non-cash method): the server first places a hold
+        of the current price (less the wallet part) × (100 + holdPercent) / 100 on the new method (made while the rider is
+        in the app; one idempotency key per switch); refused = HTTP 402 conflict reason payment_declined; the bank asks for
+        a check = HTTP 402 conflict reason payment_action_required with details ["paymentIntentId:<pi_...>"] (the app finishes
+        the check and repeats the switch with paymentMethodId = that pi_ id, adopted only for the same trip, else 402 payment_declined);
+        in both cases the ride keeps its old method. On success Trip.paymentMethod (and the card) change, Trip.version + 1,
+        and the old hold is released. The same method and card again changes nothing. To cash: never from card / apple_pay
+        / google_pay (400 invalid_request reason payment_method_locked); from the wallet it is allowed. An ended ride cannot
+        switch (409 invalid_transition reason trip_ended). The zone''s method rules apply as at booking (payment_method_off
+        / payment_method_not_available / card_not_found). v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment
+        review (2026-12-14): Owner rule: card, Apple Pay and Google Pay can never switch to pay in car, so no card-ride text
+        (a decline, a 3-D Secure check, a refused switch, an extra hold of a route change) offers paying in the car; the rider
+        is asked to choose another card.'
   /trips/{tripId}/route-quote:
     post:
       operationId: quoteRouteChange
@@ -5399,7 +5511,9 @@ paths:
       description: 'Results are limited to the zones in the admin''s token scope. v0.17.2 (contract.json#adminListFilters):
         zoneId, zoneIds and country narrow the list inside those zones; an unknown query key → 400 invalid_request (reason
         unknown_filter). v0.18.78: the page carries total (v0.18.78 (owner 2026-11-12 ~17:30 item 5 "Yes, build"): admin lists
-        show "50 of N". contract.json#adminListFilters.total).'
+        show "50 of N". contract.json#adminListFilters.total). v0.18.225 (contract.json#driverPayoutDetails): GET /admin/payouts?driverId=<id>
+        (finance.read, existing list, v0.9.0) is the driver page''s weekly payouts: every item carries breakdown and adjustments
+        (with payoutId) as above; nothing else changes.'
       tags:
       - Admin · Lists
       x-actor:
@@ -6633,7 +6747,19 @@ paths:
     post:
       operationId: adminMarkPayoutPaid
       summary: Mark a payout as paid
-      description: v0.9.0. 409 invalid_transition when it is already paid.
+      description: 'v0.9.0. 409 invalid_transition when it is already paid. Fable security H1 (2026-12-15): a driver Connect
+        transfer (the weekly payout or the release of a held share) that Stripe refuses (HTTP 400) is NOT final. The payout
+        stays pending and keeps its one claim (no second transfer is planned beside it); ONE payment_failed card alert (transfer_refused)
+        names the driver; the card job backs off (1 min, 2, 4 … at most 6 h) and tries again with a NEW Stripe idempotency
+        key (<op>:r1, :r2 …, because Stripe keeps a refusal on its key), the same amount. While it is refused an admin may
+        close it: POST /admin/payouts/{payoutId}/paid with reason (5-500 characters, how it was paid) marks the payout paid
+        and closes the transfer (who and why kept in the audit; the card job never sends it after). Without reason that call
+        is 400 invalid_request reason reason_required. A payout whose transfer was not refused, or is being sent at this moment,
+        stays 409 paid_by_card_transfer. Fable re-check: closing a refused transfer takes the card job lock (the same lock
+        as the card job run); while the card job runs it is 409 conflict reason card_job_running (try again in a minute) and
+        nothing is closed. A transfer_refused alert is closed (solved) when a retry sends the transfer and when the admin
+        closes the transfer. A payout marked paid by hand pays its full amount: older cash commission is not netted from it
+        as the card transfer would (the admin settles that apart).'
       tags:
       - Admin · Money
       x-actor:
@@ -26355,6 +26481,565 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /driver/payout-account:
+    get:
+      operationId: getDriverPayoutAccount
+      summary: The driver's bank for card rides (Stripe Connect Express) and the money kept for him
+      description: 'v0.18.223 (contract.json#cardPayments): On a trip whose paymentMethod is card or apple_pay the driver
+        sees ''Paid by card – collect nothing'' (cashToCollect 0, finish rules as v0.18.99) on the collect sheet, the finished
+        ride and the ride list. A driver without a payout account still gets card rides: his share is kept (heldBalance) and
+        everything kept is paid out when he adds his bank. Money › Bank shows ''Add bank to get paid'' (GET /driver/payout-account,
+        POST /driver/payout-account/onboarding-link opens Stripe Connect Express onboarding in the browser).'
+      tags:
+      - Driver · Money
+      x-actor:
+      - driver
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriverPayoutAccount'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /driver/payout-account/onboarding-link:
+    post:
+      operationId: createDriverPayoutOnboardingLink
+      summary: Start or continue adding the bank (Stripe Connect Express onboarding link)
+      description: 'v0.18.223 (contract.json#cardPayments): 503 payout_onboarding_unavailable when Stripe is not configured
+        on this server. v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14): Stripe Connect
+        payouts are for drivers of card-payment countries only: a driver of a cash-only country (Tunisia) cannot start Stripe
+        onboarding (POST /driver/payout-account/onboarding-link → 409 conflict reason payout_country_not_supported).'
+      tags:
+      - Driver · Money
+      x-actor:
+      - driver
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriverPayoutOnboardingLink'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /rider/cards/setup-intent:
+    post:
+      operationId: createRiderCardSetupIntent
+      summary: Start adding a card (Stripe PaymentSheet, setup mode)
+      description: 'v0.18.223 (contract.json#cardPayments): Rider only. POST /rider/cards/setup-intent → { setupIntentId,
+        clientSecret, customerId, customerSessionClientSecret, publishableKey, consentText } for Stripe''s PaymentSheet (setup
+        mode, Link ON); consentText is shown above the save button. POST /rider/cards { paymentMethodId: pm_..., consent:
+        true } saves the confirmed card → SavedCard (consent must be true, else 400 invalid_request); GET /rider/cards → {
+        cards: SavedCard[] } (active cards only); DELETE /rider/cards/{paymentMethodId} → 204, detaches it at Stripe, the
+        row is kept (deletedAt), never removed; 409 conflict reason card_in_use while the card holds an open ride or a card
+        debt. Limits: setup-intent 429 rate_limited reason card_setup_rate_limited (5 per rider per hour, 20 per IP per hour);
+        at most 10 saved cards: 409 conflict reason card_limit_reached. GET /rider/cards/intents/{paymentIntentId} → { paymentIntentId,
+        clientSecret, status } of the rider''s own ride hold only (3-D Secure). POST /trips with paymentMethod card needs
+        paymentMethodId = one of the rider''s saved, not deleted cards: missing → 400 invalid_request reason payment_method_required;
+        unknown, deleted or another rider''s → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time
+        pm_ from the Apple Pay sheet as paymentMethodId (not saved).'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardSetupIntent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /rider/cards:
+    post:
+      operationId: saveRiderCard
+      summary: Save a confirmed card
+      description: 'v0.18.223 (contract.json#cardPayments): Rider only. POST /rider/cards/setup-intent → { setupIntentId,
+        clientSecret, customerId, customerSessionClientSecret, publishableKey, consentText } for Stripe''s PaymentSheet (setup
+        mode, Link ON); consentText is shown above the save button. POST /rider/cards { paymentMethodId: pm_..., consent:
+        true } saves the confirmed card → SavedCard (consent must be true, else 400 invalid_request); GET /rider/cards → {
+        cards: SavedCard[] } (active cards only); DELETE /rider/cards/{paymentMethodId} → 204, detaches it at Stripe, the
+        row is kept (deletedAt), never removed; 409 conflict reason card_in_use while the card holds an open ride or a card
+        debt. Limits: setup-intent 429 rate_limited reason card_setup_rate_limited (5 per rider per hour, 20 per IP per hour);
+        at most 10 saved cards: 409 conflict reason card_limit_reached. GET /rider/cards/intents/{paymentIntentId} → { paymentIntentId,
+        clientSecret, status } of the rider''s own ride hold only (3-D Secure). POST /trips with paymentMethod card needs
+        paymentMethodId = one of the rider''s saved, not deleted cards: missing → 400 invalid_request reason payment_method_required;
+        unknown, deleted or another rider''s → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time
+        pm_ from the Apple Pay sheet as paymentMethodId (not saved).'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveCardRequest'
+      responses:
+        '201':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedCard'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    get:
+      operationId: listRiderCards
+      summary: The rider's saved cards
+      description: 'v0.18.223 (contract.json#cardPayments): Rider only. POST /rider/cards/setup-intent → { setupIntentId,
+        clientSecret, customerId, customerSessionClientSecret, publishableKey, consentText } for Stripe''s PaymentSheet (setup
+        mode, Link ON); consentText is shown above the save button. POST /rider/cards { paymentMethodId: pm_..., consent:
+        true } saves the confirmed card → SavedCard (consent must be true, else 400 invalid_request); GET /rider/cards → {
+        cards: SavedCard[] } (active cards only); DELETE /rider/cards/{paymentMethodId} → 204, detaches it at Stripe, the
+        row is kept (deletedAt), never removed; 409 conflict reason card_in_use while the card holds an open ride or a card
+        debt. Limits: setup-intent 429 rate_limited reason card_setup_rate_limited (5 per rider per hour, 20 per IP per hour);
+        at most 10 saved cards: 409 conflict reason card_limit_reached. GET /rider/cards/intents/{paymentIntentId} → { paymentIntentId,
+        clientSecret, status } of the rider''s own ride hold only (3-D Secure). POST /trips with paymentMethod card needs
+        paymentMethodId = one of the rider''s saved, not deleted cards: missing → 400 invalid_request reason payment_method_required;
+        unknown, deleted or another rider''s → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time
+        pm_ from the Apple Pay sheet as paymentMethodId (not saved).'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedCardList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /rider/cards/{paymentMethodId}:
+    delete:
+      operationId: removeRiderCard
+      summary: Remove a saved card (the row is kept)
+      description: 'v0.18.223 (contract.json#cardPayments): Rider only. POST /rider/cards/setup-intent → { setupIntentId,
+        clientSecret, customerId, customerSessionClientSecret, publishableKey, consentText } for Stripe''s PaymentSheet (setup
+        mode, Link ON); consentText is shown above the save button. POST /rider/cards { paymentMethodId: pm_..., consent:
+        true } saves the confirmed card → SavedCard (consent must be true, else 400 invalid_request); GET /rider/cards → {
+        cards: SavedCard[] } (active cards only); DELETE /rider/cards/{paymentMethodId} → 204, detaches it at Stripe, the
+        row is kept (deletedAt), never removed; 409 conflict reason card_in_use while the card holds an open ride or a card
+        debt. Limits: setup-intent 429 rate_limited reason card_setup_rate_limited (5 per rider per hour, 20 per IP per hour);
+        at most 10 saved cards: 409 conflict reason card_limit_reached. GET /rider/cards/intents/{paymentIntentId} → { paymentIntentId,
+        clientSecret, status } of the rider''s own ride hold only (3-D Secure). POST /trips with paymentMethod card needs
+        paymentMethodId = one of the rider''s saved, not deleted cards: missing → 400 invalid_request reason payment_method_required;
+        unknown, deleted or another rider''s → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time
+        pm_ from the Apple Pay sheet as paymentMethodId (not saved).'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      parameters:
+      - name: paymentMethodId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description: Stripe PaymentMethod id (pm_...).
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '204':
+          description: No content
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /rider/cards/intents/{paymentIntentId}:
+    get:
+      operationId: getRiderCardIntent
+      summary: The client secret of the rider's own ride hold (3-D Secure)
+      description: 'v0.18.223 (contract.json#cardPayments): At booking (now and booked rides alike) the server places a Stripe
+        manual-capture hold of holdAmount = ceil(price × (100 + holdPercent) / 100) in minor units on the rider''s chosen
+        card or Apple Pay (PaymentIntent capture_method manual, setup_future_usage off_session, purpose ride_fare, statement
+        descriptor MOVERA RIDE). Trip.paymentStatus authorized. The hold ends at Stripe''s capture_before (5 days when Stripe
+        gives none). A booked ride is held at booking; if that hold will not cover the ride (it ends before the pickup), ONE
+        new hold is placed about 1 day before pickup. A hold refused at booking = POST /trips HTTP 402, code conflict, reason
+        payment_declined; nothing is booked; the rider can pick another method. 3-D Secure: when the bank asks for a check,
+        POST /trips answers HTTP 402, code conflict, reason payment_action_required, details ["paymentIntentId:<pi_...>"]
+        ONLY (never the client secret); nothing is booked. The app reads the client secret from GET /rider/cards/intents/{paymentIntentId}
+        (the rider''s own hold only; another rider''s or unknown = 404), finishes the check in Stripe''s own sheet and sends
+        POST /trips again with paymentMethodId = the pi_ id. The server adopts that hold only if it belongs to the same rider,
+        its purpose is ride_fare, it is held (requires_capture) and its amount covers the holdAmount; otherwise 402 payment_declined.
+        A check not finished is cancelled by the server after 30 minutes. Fable security M3: also the rider''s own route-change
+        hold (purpose ride_fare_extra). Fable security H3 / research M2 (2026-12-15): the ONE new hold of a booked ride before
+        pickup (and any renewal of a hold that ends) is made while the rider is NOT in the app: off-session (Stripe off_session=true,
+        no setup_future_usage). Holds made while she is in the app (booking, route change, switch) keep setup_future_usage
+        off_session. A renewal the bank refuses because it wants the rider to confirm (authentication_required) sends her
+        ONE push + bell notice per ride (kind card_confirm_needed, renewalConfirm texts, opens movera-rider://trips/{tripId});
+        that renewal is NOT tried again blindly (the payment_failed alert renewal_refused is raised at once) and the server
+        waits for the rider (holdReconfirm); without her the end charges off-session as before.'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      x-read-only: true
+      parameters:
+      - name: paymentIntentId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description: pi_... from the 402 payment_action_required details.
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardPaymentIntentSecret'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /webhooks/stripe-connect:
+    post:
+      operationId: stripeConnectWebhook
+      summary: Stripe Connect events (own secret, no sign-in)
+      description: 'v0.18.223 (contract.json#cardPayments): POST /webhooks/stripe-connect (no sign-in; Stripe calls it): the
+        Connect account events (account.updated, transfer and payout events), signature checked with its OWN secret STRIPE_CONNECT_WEBHOOK_SECRET
+        (never the platform STRIPE_WEBHOOK_SECRET of POST /webhooks/stripe). Values never in code, config or logs. Disputes
+        follow disputeHold: while a dispute is open the driver''s share of that ride is held out of his weekly transfer; (lost:
+        see below); a won dispute takes nothing and the held share is sent once the dispute closes and the money is settled.
+        Lost dispute (owner, server #396 at 09524136): When Movera loses a dispute the rider gets the disputed amount back
+        through Stripe, and the driver loses ONLY his share of that amount (disputed amount × his earnings ÷ fare), never
+        the whole ride. If his share of that ride is still held back for the dispute, Movera keeps only that amount from it
+        and the rest is paid to him; anything not covered by a held share is one ''Other'' line (an adjustment) on his next
+        weekly payout (drivers.owes when none comes), recorded with its reason (card_dispute_lost) and the trip, so the driver
+        Wallet can show it. Example: a 300 kr ride, 30 kr disputed and lost, his share 80 %: 24 kr is taken, nothing else.
+        Disputes, failed refunds, reversed or failed transfers and a low Stripe balance raise a payment_failed alert for the
+        admin. v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14): besides account.updated,
+        the Connect endpoint acts on payout.failed (a driver''s bank refused his payout: a payment_failed alert naming the
+        driver); the platform endpoint acts on charge.refunded of a ride charge (more refunded at Stripe than Movera sent
+        = a refund made outside Movera: an alert on the trip). A Connect transfer the card job has claimed (in flight) is
+        never marked paid by hand (409 paid_by_card_transfer), even if the driver''s account turned pending since. A Stripe
+        answer HTTP 400 (invalid request, e.g. a capture of a hold that is gone) is a refusal, not an outage: a refused capture
+        is charged off-session at once.'
+      tags:
+      - System
+      x-actor: []
+      parameters:
+      - name: Stripe-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+          maxLength: 2000
+      responses:
+        '200':
+          description: No content
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+      security: []
+      x-public: true
+  /rider/card-debts:
+    get:
+      operationId: listRiderCardDebts
+      summary: The rider's open card debts
+      description: 'v0.18.223 (contract.json#cardPayments): GET /rider/card-debts (rider) → { debts: CardDebt[] }: the rider''s
+        open card debts, status open (retries running) or next_payment (taken with the next card ride), each with amount,
+        tripId, createdAt and nextRetryAt (null when next_payment). Paid debts are not listed. A card debt (a capture or extra
+        charge declined after the ride) never counts toward CountryRules.maxRiderDebt and never makes POST /trips answer rider_debt_above_max;
+        it never blocks booking (owner 2026-12-14: debt, no block). Only the older pay-in-car debts count there, as before.'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardDebtList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/payments/card:
+    get:
+      operationId: adminCardMoney
+      summary: 'Card money: debts, disputes, held shares, transfers, Connect accounts, open card alerts'
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14, Rule 0): the admin
+        sees what the server does with card money. GET /admin/payments/card (finance.read) → CardMoneyOverview: card debts
+        (open, next_payment, paid, waived), disputes (with the driver''s share taken), held driver shares (dispute / unsettled;
+        kept part and outcome), Connect transfers (with what was reversed), drivers'' Connect accounts (pending / active)
+        and the open card alerts, newest 200 each, within the admin''s zones. POST /admin/payments/card-alerts/{alertKey}/close
+        (finance.edit, body { note? }) closes a card alert (who and when kept, audited; another zone''s alert 403 zone_out_of_scope);
+        a closed alert is no longer served as a payment_failed alert. The admin trip read (GET /admin/trips/{tripId}) and
+        the admin receipt (GET /admin/trips/{tripId}/receipt) carry cardPayment (CardPaymentState) on a ride that was ever
+        held on a card: state, hold, captured, availableOn, refundQueued / refundSent / refundRefused, the card debt and the
+        number of open disputes.'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: finance.read
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardMoneyOverview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/payments/card-alerts/{alertKey}/close:
+    post:
+      operationId: adminCloseCardAlert
+      summary: Close a card alert
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14, Rule 0): the admin
+        sees what the server does with card money. GET /admin/payments/card (finance.read) → CardMoneyOverview: card debts
+        (open, next_payment, paid, waived), disputes (with the driver''s share taken), held driver shares (dispute / unsettled;
+        kept part and outcome), Connect transfers (with what was reversed), drivers'' Connect accounts (pending / active)
+        and the open card alerts, newest 200 each, within the admin''s zones. POST /admin/payments/card-alerts/{alertKey}/close
+        (finance.edit, body { note? }) closes a card alert (who and when kept, audited; another zone''s alert 403 zone_out_of_scope);
+        a closed alert is no longer served as a payment_failed alert. The admin trip read (GET /admin/trips/{tripId}) and
+        the admin receipt (GET /admin/trips/{tripId}/receipt) carry cardPayment (CardPaymentState) on a ride that was ever
+        held on a card: state, hold, captured, availableOn, refundQueued / refundSent / refundRefused, the card debt and the
+        number of open disputes.'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: finance.edit
+      parameters:
+      - name: alertKey
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 300
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloseCardAlertRequest'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardAlert'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /rider/airports:
     get:
       operationId: listRiderAirports
@@ -26573,6 +27258,167 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /driver/payouts/week:
+    get:
+      operationId: getDriverPayoutWeek
+      summary: One week of his payouts with its lines
+      description: 'v0.18.225 (contract.json#driverPayoutDetails): GET /driver/payouts/week?periodStart=<timestamp> (driver):
+        his payout whose period starts at that moment (Payout.periodStart, compared as an instant), with breakdown and adjustments,
+        the same view as one item of GET /driver/payouts. Optional currency=SEK|EUR|TND when he has payouts of that week in
+        two currencies (else the newest one). None: 404 not_found reason payout_not_found. periodStart missing or not a timestamp:
+        400 invalid_request. Read only.'
+      tags:
+      - Driver · Money
+      x-actor:
+      - driver
+      x-read-only: true
+      parameters:
+      - name: periodStart
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/Timestamp'
+        description: Payout.periodStart of the week (compared as an instant).
+      - name: currency
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - SEK
+          - EUR
+          - TND
+        description: Only when that week has payouts in two currencies; else the newest one.
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payout'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/drivers/{driverId}/payout-adjustments:
+    post:
+      operationId: adminDriverPayoutAdjustment
+      summary: Add or take money on the driver's next payout
+      description: 'v0.18.225 (contract.json#driverPayoutDetails): POST /admin/drivers/{driverId}/payout-adjustments (finance.edit;
+        Idempotency-Key required: the same key and body answer the first result again and write nothing; audited as driver.payout_adjustment
+        with the type, amount, reason, trip and the admin) body { type: dispute | bonus | correction, amount: Money (signed
+        minor units, not 0: + adds to his money, - takes), reason: 3..300 characters, tripId? }. The money goes into his NEXT
+        payout (the payout of the period that holds the moment it is saved; one earnings entry, kind adjustment, with no trip,
+        so it is never a ride''s pay change) and shows in his wallet under Other with the reason. 201 PayoutAdjustment (payoutId
+        null). Refusals: 400 invalid_request reason reason_required (reason not 3..300 after trimming), invalid_amount (0,
+        not a whole number, or more than 100000000 minor units either way), unknown_currency (not SEK, EUR or TND), trip_not_found
+        (tripId given but not one of this driver''s trips); 404 not_found reason driver_not_found; 403 forbidden reason zone_out_of_scope
+        (the driver''s zone is outside the admin''s). Nothing is written on a refusal. Fable final review (2026-12-15): the
+        adjustment''s currency must also be the driver''s own currency (his country''s, or his zone''s country when he has
+        none: SE SEK, FR EUR, TN TND); another known currency is refused with 400 invalid_request reason currency_mismatch
+        and nothing is written. New reasons: payout_not_found (404, the week read), reason_required, invalid_amount, unknown_currency,
+        trip_not_found (400, the adjustment); driver_not_found and zone_out_of_scope as every admin driver route. Fable re-review
+        (2026-12-15): the same adjustment (type, amount, reason and trip) still waiting for the driver''s next payout is refused
+        with 409 conflict reason duplicate_adjustment, details ["adjustmentId:<the waiting one>"]; nothing is written (two
+        admins, or one admin twice with a new Idempotency-Key).'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: finance.edit
+      parameters:
+      - $ref: '#/components/parameters/DriverId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayoutAdjustmentCommand'
+      responses:
+        '201':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayoutAdjustment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    get:
+      operationId: adminDriverPendingPayoutAdjustments
+      summary: The driver's adjustments not yet in a payout
+      description: 'v0.18.225 (contract.json#driverPayoutDetails): Fable re-review (2026-12-15): GET /admin/drivers/{driverId}/payout-adjustments
+        (finance.read) → { items: PayoutAdjustment[] }: the driver''s admin adjustments NOT yet in a payout (payoutId null),
+        newest first (at most 200), so a reload or another admin sees them before the payout run; 404 driver_not_found, 403
+        zone_out_of_scope. Once a payout takes one it is listed in that payout''s adjustments instead.'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: finance.read
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/DriverId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayoutAdjustmentList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -27177,22 +28023,41 @@ components:
       enum:
       - card
       - apple_pay
+      - google_pay
       - cash
       - wallet
       x-aliases:
         apple: apple_pay
-      description: Payment method kind. A saved card is `card` + `paymentMethodId`. `wallet` is the rider's balance in one
-        currency (used first); v0.3 ids are accepted on read as x-aliases for one release.
+      description: 'Payment method kind. A saved card is `card` + `paymentMethodId`. `wallet` is the rider''s balance in one
+        currency (used first); v0.3 ids are accepted on read as x-aliases for one release. v0.18.223 (contract.json#cardPayments):
+        Google Pay back (owner 2026-12-14, launch with payments): google_pay is again a PaymentMethod, ZonePaymentMethod and
+        TipMethod value (it was removed in v0.18.10), Android only (the rider app offers it only on Android, as Apple Pay
+        only on iPhone). It is treated exactly like apple_pay everywhere in cardPayments and the finish rules: the same hold
+        (price + holdPercent), capture at the end, saved off-session for the extra holds, retries and card debt, Business
+        allowed, cashToCollect 0 (''Paid by card – collect nothing'' for the driver) and it can never switch to pay in car.
+        Wherever a cardPayments text says ''card or apple_pay'' or ''card/Apple Pay'' it includes google_pay. The admin shows
+        Google Pay wherever it shows Apple Pay (Settings › Payment methods, filters, trip details); the driver app names it
+        ''Google Pay'' as it names ''Apple Pay''. Shown as text only, no logo.'
     ZonePaymentMethod:
       type: string
       enum:
       - cash
       - card
       - apple_pay
+      - google_pay
       description: 'Owner Q7, changed by owner G8 item 2 (2026-10-29, v0.18.10): every country offers at most these methods,
         in this order: cash (shown as ''Pay in car''), card, Apple Pay. Google Pay is removed everywhere. config paymentMethods
         is the admin''s per-country / per-zone on list (a subset); the server adds what it can take today (finish.paymentMethods.served).
-        No swish, no d17. The wallet is not a method here: it is one balance per currency, used first (features.wallet, wallet.usedFirst).'
+        No swish, no d17. The wallet is not a method here: it is one balance per currency, used first (features.wallet, wallet.usedFirst).
+        v0.18.223 (cardPayments.googlePay, owner 2026-12-14): google_pay is back after apple_pay, Android only. v0.18.223
+        (contract.json#cardPayments): Google Pay back (owner 2026-12-14, launch with payments): google_pay is again a PaymentMethod,
+        ZonePaymentMethod and TipMethod value (it was removed in v0.18.10), Android only (the rider app offers it only on
+        Android, as Apple Pay only on iPhone). It is treated exactly like apple_pay everywhere in cardPayments and the finish
+        rules: the same hold (price + holdPercent), capture at the end, saved off-session for the extra holds, retries and
+        card debt, Business allowed, cashToCollect 0 (''Paid by card – collect nothing'' for the driver) and it can never
+        switch to pay in car. Wherever a cardPayments text says ''card or apple_pay'' or ''card/Apple Pay'' it includes google_pay.
+        The admin shows Google Pay wherever it shows Apple Pay (Settings › Payment methods, filters, trip details); the driver
+        app names it ''Google Pay'' as it names ''Apple Pay''. Shown as text only, no logo.'
     Language:
       type: string
       enum:
@@ -27362,7 +28227,10 @@ components:
         to: partially_refunded
       - from: partially_refunded
         to: refunded
-      description: Payment machine; changes after `completed` via `payment_updated`.
+      description: 'Payment machine; changes after `completed` via `payment_updated`. v0.18.223 (contract.json#cardPayments):
+        Trip.paymentStatus (PaymentStatus) is authorized while the card is held and captured once it is charged (failed when
+        the hold was refused; refunded / partially_refunded after a refund). The finer detail held | captured | released |
+        debt is server-only (trips.card_state) and is not sent to the apps.'
     RatingStatus:
       type: string
       enum:
@@ -28145,6 +29013,14 @@ components:
           $ref: '#/components/schemas/Id'
         paymentStatus:
           $ref: '#/components/schemas/PaymentStatus'
+          description: 'v0.18.223 (contract.json#cardPayments): At finish the server captures the final price. Final ≤ holdAmount:
+            capture final, the rest is released. Final > holdAmount: capture the hold and charge the difference on the same
+            card off-session; if that fails, the difference is a card debt. Cancel or no-show: capture only the owed fee (0
+            = cancel the hold). Trip.paymentStatus then captured (see status). If the card declines after the ride the rider
+            owes the amount as a card debt but is NOT blocked: she can still book. The server retries the same card automatically
+            after 1 h, 24 h and 72 h; after that the debt is next_payment and is charged together with her next CARD ride
+            (captured with it). Adding it to a pay-in-car ride comes LATER (after wallet #380 / promotions #388), not in this
+            version. The rider app shows a notice with ''Pay now'' (another card) and ''Later'' (GET /rider/card-debts).'
         ratingStatus:
           $ref: '#/components/schemas/RatingStatus'
         driver:
@@ -28590,6 +29466,22 @@ components:
             line. A trip that never showed it (setting off, no Movera discount at accept) never gets the field. Absent on
             a trip cancelled without a paid end. OFF (the default): TripProjection.taximeter and CompletePreview.taximeter
             are absent; every answer is byte-identical to the setting not existing.'
+        cardPayment:
+          allOf:
+          - $ref: '#/components/schemas/CardPaymentState'
+          description: 'v0.18.223 Fable 2 (contract.json#cardPayments): admin trip read only; a ride ever held on a card.'
+        cardHold:
+          allOf:
+          - $ref: '#/components/schemas/CardHold'
+          description: 'Fable research M1: Fable research M1 (2026-12-15, PSD2 art. 75): the rider sees the amount held on
+            her card BEFORE she confirms. In a zone with card payments on, every Quote carries cardHold { amount } = ceil(total
+            × (100 + holdPercent) / 100) (the wallet part, if any, lowers the real hold, never raises it); a zone with card
+            payments off: no cardHold. A route-change quote (RouteQuote) on a ride held on a card carries cardHold { amount
+            } = the EXTRA amount it would hold (absent when none is needed). The rider''s trip (TripProjection, rider and
+            admin views) carries cardHold { amount } = the main hold while the card is held. POST /trips may send cardHoldShown
+            (the Money she saw); the server refuses a hold higher than that with HTTP 409 conflict reason card_hold_changed
+            (details cardHold:<amountMinor>, nothing held, nothing booked). The rider app shows holdShownTexts above the confirm
+            button (booking), on an added stop and on a payment switch.'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
@@ -28929,6 +29821,18 @@ components:
             first quote (if it has expired, the pin is priced again). My location / a pickup spot / an address search that
             lands inside the circle is treated the same (no quote; a search the rider typed is the rider''s own lookup and
             stays). At an enabled airport there is no circle: the terminal is chosen (contract.json#airportPickup).'
+        cardHold:
+          allOf:
+          - $ref: '#/components/schemas/CardHold'
+          description: 'Fable research M1: Fable research M1 (2026-12-15, PSD2 art. 75): the rider sees the amount held on
+            her card BEFORE she confirms. In a zone with card payments on, every Quote carries cardHold { amount } = ceil(total
+            × (100 + holdPercent) / 100) (the wallet part, if any, lowers the real hold, never raises it); a zone with card
+            payments off: no cardHold. A route-change quote (RouteQuote) on a ride held on a card carries cardHold { amount
+            } = the EXTRA amount it would hold (absent when none is needed). The rider''s trip (TripProjection, rider and
+            admin views) carries cardHold { amount } = the main hold while the card is held. POST /trips may send cardHoldShown
+            (the Money she saw); the server refuses a hold higher than that with HTTP 409 conflict reason card_hold_changed
+            (details cardHold:<amountMinor>, nothing held, nothing booked). The rider app shows holdShownTexts above the confirm
+            button (booking), on an added stop and on a payment switch.'
     RouteQuote:
       type: object
       description: 'Price for a route change after request; apply with PATCH /trips/{tripId}. Priced from the booking (owner
@@ -28977,6 +29881,18 @@ components:
           allOf:
           - $ref: '#/components/schemas/Place'
           description: 'v0.18.143: the new pickup, only on a quote made while searching.'
+        cardHold:
+          allOf:
+          - $ref: '#/components/schemas/CardHold'
+          description: 'Fable research M1: Fable research M1 (2026-12-15, PSD2 art. 75): the rider sees the amount held on
+            her card BEFORE she confirms. In a zone with card payments on, every Quote carries cardHold { amount } = ceil(total
+            × (100 + holdPercent) / 100) (the wallet part, if any, lowers the real hold, never raises it); a zone with card
+            payments off: no cardHold. A route-change quote (RouteQuote) on a ride held on a card carries cardHold { amount
+            } = the EXTRA amount it would hold (absent when none is needed). The rider''s trip (TripProjection, rider and
+            admin views) carries cardHold { amount } = the main hold while the card is held. POST /trips may send cardHoldShown
+            (the Money she saw); the server refuses a hold higher than that with HTTP 409 conflict reason card_hold_changed
+            (details cardHold:<amountMinor>, nothing held, nothing booked). The rider app shows holdShownTexts above the confirm
+            button (booking), on an added stop and on a payment switch.'
     Rider:
       type: object
       required:
@@ -30054,6 +30970,19 @@ components:
           $ref: '#/components/schemas/Id'
         createdAt:
           $ref: '#/components/schemas/Timestamp'
+        destination:
+          oneOf:
+          - $ref: '#/components/schemas/RiderRefundDestination'
+          - type: 'null'
+          description: 'null until the rider chooses; card = the card part, back to the card. Fable security C1 (2026-12-15):
+            the card part of a refund always goes back to the card; the rider chooses nothing for it. The server queues the
+            card part first (it lowers the ride''s open card debt, then is sent back over the card payments) and writes the
+            refund row with destination card. When the card covers the whole refund there is ONE row, destination card, no
+            choices. When the card covers only part (e.g. the wallet paid the rest), there are TWO rows: the card part (destination
+            card) and the rest (destination null, the rider chooses wallet / Swish / bank as before). A refund row with destination
+            card has no choices; POST /rider/refunds/{refundId}/destination on it is 409 conflict reason destination_chosen
+            and nothing is credited. Pay-in-car and wallet refunds are unchanged. The admin answer is the card row when there
+            is one.'
     WalletEntry:
       type: object
       required:
@@ -31882,7 +32811,10 @@ components:
         createdAt:
           $ref: '#/components/schemas/Timestamp'
         paidAt:
-          $ref: '#/components/schemas/Timestamp'
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 'v0.18.225 (contract.json#driverPayoutDetails): unchanged since v0.9.0: when the payout was paid (Stripe
+            transfer or Mark as paid); absent while unpaid.'
         source:
           type: string
           enum:
@@ -31932,6 +32864,33 @@ components:
             The admin payout detail downloads the rows as a CSV built by the admin app from Payout.moveraParts (no new server
             route): columns payoutId;tripId;endedAt;receiptNumber;amount;currency, UTF-8 with BOM, '';'' separated, the amount
             in major units with the currency''s decimals, text cells through the CSV formula guard; file movera-payout-<payoutId>-movera-parts.csv.'
+        breakdown:
+          allOf:
+          - $ref: '#/components/schemas/PayoutBreakdown'
+          description: 'v0.18.225 (contract.json#driverPayoutDetails): Payout gains (driver and admin views, every payout):
+            breakdown (PayoutBreakdown), adjustments (PayoutAdjustment[], may be empty) and, in the driver view of an unpaid
+            payout, payoutDueLocal. Payout.paidAt (v0.9.0) is unchanged: when the payout was paid (by Stripe transfer or an
+            admin''s Mark as paid); absent while unpaid. Older servers send none of the new fields: the driver app then shows
+            the week card it showed before.'
+        adjustments:
+          type: array
+          items:
+            $ref: '#/components/schemas/PayoutAdjustment'
+          description: 'v0.18.225 (contract.json#driverPayoutDetails): oldest first; may be empty. A lost card dispute (cardPayments.disputes,
+            card_dispute_adjustments, one row per dispute) is listed as type dispute (label: driverPayoutDetails.adjustments),
+            with its trip: its payout line part (payout_line_minor, the earnings entry written when the dispute was lost)
+            in the payout that holds that entry, adjustmentId ''dsp_'' + disputeId; its held part (held_kept_minor, what Movera
+            kept from his share held out of a card transfer) in the payout whose transfer held that share, adjustmentId ''dsp_''
+            + disputeId + ''_held''. Each part is listed once, with the amount of card_dispute_adjustments: the held part
+            is never also counted from card_transfer_items.forfeited_minor, and the payout line entry is never also in rides.
+            Only the driver''s share of the disputed amount is ever taken (cardPayments.lostDispute); a part of 0 is not listed.'
+        payoutDueLocal:
+          type: string
+          pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$
+          description: 'v0.18.225 (contract.json#driverPayoutDetails): Driver view, unpaid payout only (pending; pending_approval
+            is shown to him as pending): when it is paid at the latest, as the wall clock of his payout time zone ''YYYY-MM-DDTHH:MM''
+            (no offset), the same moment as GET /driver/payouts nextPayoutLocal (payouts.schedule.nextPayout). Absent while
+            his payouts are paused, and on a paid payout (paidAt is there).'
       description: 'v0.18.13: v0.18.13 (audit M1): one payout is in ONE currency: the unpaid entries of a driver''s period
         are paid per currency (a driver with kr and € entries gets two payouts); amounts of different currencies are never
         added.'
@@ -31960,6 +32919,24 @@ components:
         note:
           type: string
           maxLength: 1000
+        reason:
+          type: string
+          minLength: 5
+          maxLength: 500
+          description: 'Required only to close a Connect transfer Stripe refused: how the payout was paid. Fable security
+            H1 (2026-12-15): a driver Connect transfer (the weekly payout or the release of a held share) that Stripe refuses
+            (HTTP 400) is NOT final. The payout stays pending and keeps its one claim (no second transfer is planned beside
+            it); ONE payment_failed card alert (transfer_refused) names the driver; the card job backs off (1 min, 2, 4 …
+            at most 6 h) and tries again with a NEW Stripe idempotency key (<op>:r1, :r2 …, because Stripe keeps a refusal
+            on its key), the same amount. While it is refused an admin may close it: POST /admin/payouts/{payoutId}/paid with
+            reason (5-500 characters, how it was paid) marks the payout paid and closes the transfer (who and why kept in
+            the audit; the card job never sends it after). Without reason that call is 400 invalid_request reason reason_required.
+            A payout whose transfer was not refused, or is being sent at this moment, stays 409 paid_by_card_transfer. Fable
+            re-check: closing a refused transfer takes the card job lock (the same lock as the card job run); while the card
+            job runs it is 409 conflict reason card_job_running (try again in a minute) and nothing is closed. A transfer_refused
+            alert is closed (solved) when a retry sends the transfer and when the admin closes the transfer. A payout marked
+            paid by hand pays its full amount: older cash commission is not netted from it as the card transfer would (the
+            admin settles that apart).'
     RiskSignal:
       type: object
       required:
@@ -35171,6 +36148,15 @@ components:
           $ref: '#/components/schemas/SearchingSheetSettings'
         busyLabel:
           $ref: '#/components/schemas/BusyLabelSettings'
+        cardPayments:
+          allOf:
+          - $ref: '#/components/schemas/CardPaymentsSettings'
+          description: 'v0.18.223 (contract.json#cardPayments): No new screen design (owner 2026-12-14). The EXISTING Payment
+            tab is used: Payment defaults › Select default payment; Payment methods › Add payment method. Add payment method
+            opens a list: Apple Pay, Add new card. Add new card opens Stripe''s own PaymentSheet card form (card number, MM/YY,
+            CVC, scan card, save card) with Stripe Link kept ON. Saved cards: yes (SavedPaymentMethod). On an iPhone that
+            can pay with Apple Pay, Apple Pay is shown and is the DEFAULT. Without Apple Pay: two choices, pay in car or add
+            card; pay in car is the default until a card is added. Only methods in paymentOptions are shown.'
     DriverAppConfig:
       type: object
       description: Per-zone driver document built by Admin exporters. Unknown keys are ignored; missing keys fall back to
@@ -35663,6 +36649,14 @@ components:
               description: The zone's switch.
               default: true
           additionalProperties: false
+        cardPayments:
+          allOf:
+          - $ref: '#/components/schemas/CardPaymentsSettings'
+          description: 'v0.18.223 (contract.json#cardPayments): On a trip whose paymentMethod is card or apple_pay the driver
+            sees ''Paid by card – collect nothing'' (cashToCollect 0, finish rules as v0.18.99) on the collect sheet, the
+            finished ride and the ride list. A driver without a payout account still gets card rides: his share is kept (heldBalance)
+            and everything kept is paid out when he adds his bank. Money › Bank shows ''Add bank to get paid'' (GET /driver/payout-account,
+            POST /driver/payout-account/onboarding-link opens Stripe Connect Express onboarding in the browser).'
     CategoryPricingWaiting:
       type: object
       description: Waiting at pickup for one category; RiderAppConfig / DriverAppConfig waiting.byCategory carry the same
@@ -38473,6 +39467,9 @@ components:
           - $ref: '#/components/schemas/CompletePreview'
           description: 'v0.18.1: with reason price_changed on POST /trips/{tripId}/complete, the fresh frozen price to show
             and collect (CONTRACT.md §26).'
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14): errorTexts give every
+        payment error reason in en / sv / fr; the apps show the text of the reason in the rider''s / driver''s language (never
+        the server''s English message). The server''s own message is the en text.'
     ConflictError:
       allOf:
       - $ref: '#/components/schemas/Error'
@@ -39256,6 +40253,31 @@ components:
             minLength: 2
             maxLength: 40
           - type: 'null'
+        rideProfile:
+          type: string
+          enum:
+          - personal
+          - business
+          default: personal
+          description: 'v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14): Owner rule: the
+            Business profile is paid by card, Apple Pay or Google Pay ONLY, never pay in car (cash) and never the wallet.
+            POST /trips takes an optional rideProfile personal | business (default personal); a business booking with paymentMethod
+            cash or wallet is 400 invalid_request reason business_profile_card_only, and a business ride can never switch
+            to cash (payment_method_locked). The rider app sends rideProfile business while the Business switch is on and
+            shows only card / Apple Pay / Google Pay there.'
+        cardHoldShown:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'The cardHold amount the rider saw on the quote; a higher real hold is 409 card_hold_changed. Fable
+            research M1: Fable research M1 (2026-12-15, PSD2 art. 75): the rider sees the amount held on her card BEFORE she
+            confirms. In a zone with card payments on, every Quote carries cardHold { amount } = ceil(total × (100 + holdPercent)
+            / 100) (the wallet part, if any, lowers the real hold, never raises it); a zone with card payments off: no cardHold.
+            A route-change quote (RouteQuote) on a ride held on a card carries cardHold { amount } = the EXTRA amount it would
+            hold (absent when none is needed). The rider''s trip (TripProjection, rider and admin views) carries cardHold
+            { amount } = the main hold while the card is held. POST /trips may send cardHoldShown (the Money she saw); the
+            server refuses a hold higher than that with HTTP 409 conflict reason card_hold_changed (details cardHold:<amountMinor>,
+            nothing held, nothing booked). The rider app shows holdShownTexts above the confirm button (booking), on an added
+            stop and on a payment switch.'
       not:
         anyOf:
         - required:
@@ -39296,12 +40318,35 @@ components:
             $ref: '#/components/schemas/Place'
         paymentMethod:
           $ref: '#/components/schemas/PaymentMethod'
+          description: 'v0.18.223 (contract.json#cardPayments): switch how the ride is paid (cardPayments.switchMethod); send
+            without routeQuoteId or pickup.'
         paymentMethodId:
           $ref: '#/components/schemas/Id'
+          description: 'v0.18.223 (contract.json#cardPayments): switch how the ride is paid (cardPayments.switchMethod); send
+            without routeQuoteId or pickup.'
         pickup:
           allOf:
           - $ref: '#/components/schemas/Place'
           description: 'v0.5.1, optional: move the pickup, at most booking.maxPickupMoveMeters after accept.'
+        paymentIntentId:
+          type: string
+          pattern: ^pi_[A-Za-z0-9_]{1,120}$
+          description: 'Fable security M3: with routeQuoteId, after 402 payment_action_required: the extra hold whose bank
+            check the app finished (adopted only for this rider, trip and route quote; else 402 payment_declined). Route change
+            on a card ride (owner 2026-12-14): when the rider adds a stop or changes the destination (PATCH /trips/{tripId}
+            with routeQuoteId) and the new card price (fare minus wallet part) is above what the ride''s holds cover, the
+            server places an EXTRA hold at once, before the change is applied or sent to the driver: ceil(newPrice × (100
+            + holdPercent) / 100) minus the amount already held, on the trip''s card, made while the rider is in the app (on-session,
+            the card saved for later), one idempotency key per change. Refused = HTTP 402, code conflict, reason payment_declined.
+            The bank asks for a check (3-D Secure) = HTTP 402, code conflict, reason payment_action_required, details ["paymentIntentId:<pi_...>"]
+            only (never the client secret); the extra hold is NOT cancelled. The app reads the client secret from GET /rider/cards/intents/{paymentIntentId}
+            (purpose ride_fare_extra is served to its rider too), finishes the check in Stripe''s own sheet and repeats PATCH
+            /trips/{tripId} { expectedVersion, routeQuoteId, paymentIntentId }. The server adopts it only when it is this
+            rider''s held extra hold of THIS trip and THIS route quote and covers the amount; otherwise 402 payment_declined.
+            A check never finished is cancelled by the orphan sweep. If refused, the rider must use another card, Apple Pay
+            or Google Pay; otherwise the change is not made. A change that is refused, withdrawn or expires releases its extra
+            hold. At the end the final price is captured across the holds, oldest first; holds not needed are released; anything
+            above them is charged off-session (refused = card debt). Server-only: trip_card_holds.'
     RouteQuoteRequest:
       type: object
       required:
@@ -44862,10 +45907,18 @@ components:
       - cash
       - card
       - apple_pay
+      - google_pay
       description: 'v0.18.10: One tip per trip. Allowed when the trip is completed, or ended early by the rider (end_early).
         amount must be one of the zone''s enabled tip amounts, in the trip''s currency. method cash: the rider gives the tip
         in the driver''s hand; card / apple_pay only when that method is available (finish.paymentMethods.served), else payment_method_coming_soon
-        / payment_method_off.'
+        / payment_method_off. v0.18.223 (contract.json#cardPayments): Google Pay back (owner 2026-12-14, launch with payments):
+        google_pay is again a PaymentMethod, ZonePaymentMethod and TipMethod value (it was removed in v0.18.10), Android only
+        (the rider app offers it only on Android, as Apple Pay only on iPhone). It is treated exactly like apple_pay everywhere
+        in cardPayments and the finish rules: the same hold (price + holdPercent), capture at the end, saved off-session for
+        the extra holds, retries and card debt, Business allowed, cashToCollect 0 (''Paid by card – collect nothing'' for
+        the driver) and it can never switch to pay in car. Wherever a cardPayments text says ''card or apple_pay'' or ''card/Apple
+        Pay'' it includes google_pay. The admin shows Google Pay wherever it shows Apple Pay (Settings › Payment methods,
+        filters, trip details); the driver app names it ''Google Pay'' as it names ''Apple Pay''. Shown as text only, no logo.'
     TripTip:
       type: object
       description: 'v0.18.10: TripProjection.tip { amount, method, at } on the rider, driver and admin views once given (event
@@ -45176,6 +46229,10 @@ components:
             the next number is taken in the paid end''s transaction, so a rolled-back completion takes none: the numbers of
             a country and year are 1, 2, 3, … with no gap and no number twice (unique), also under parallel completions. Trips
             paid before the server''s migration have no number: the field is absent (never invented).'
+        cardPayment:
+          allOf:
+          - $ref: '#/components/schemas/CardPaymentState'
+          description: 'v0.18.223 Fable 2 (contract.json#cardPayments): admin receipt only; a ride ever held on a card.'
     ReceiptResendCommand:
       type: object
       required:
@@ -45349,6 +46406,15 @@ components:
       - swish
       - bank
       description: wallet (back to the Movera wallet at once), swish (SE only) or bank.
+    RiderRefundDestination:
+      type: string
+      enum:
+      - wallet
+      - swish
+      - bank
+      - card
+      description: 'wallet, swish, bank (the rider''s choice) or card (set by the server: the card part of a refund goes back
+        to the card; never a choice).'
     RiderRefund:
       type: object
       description: The rider's view of a refund done for one of his trips.
@@ -45374,9 +46440,9 @@ components:
           $ref: '#/components/schemas/RefundStatus'
         destination:
           oneOf:
-          - $ref: '#/components/schemas/RefundDestination'
+          - $ref: '#/components/schemas/RiderRefundDestination'
           - type: 'null'
-          description: null until the rider chooses.
+          description: null until the rider chooses; card = back to the card, nothing to choose (no choices).
         payoutStatus:
           oneOf:
           - type: string
@@ -45489,9 +46555,9 @@ components:
           $ref: '#/components/schemas/RefundStatus'
         destination:
           oneOf:
-          - $ref: '#/components/schemas/RefundDestination'
+          - $ref: '#/components/schemas/RiderRefundDestination'
           - type: 'null'
-          description: null until the rider chooses.
+          description: null until the rider chooses; card = back to the card, nothing to choose (no choices).
         payoutStatus:
           oneOf:
           - type: string
@@ -55060,6 +56126,644 @@ components:
             FRESH quote exactly as priced (its lines, total, discount, surge, route and its own expiresAt of 300 s from now),
             never a mix of two quotes'' lines. The rider is shown the lower price.'
       additionalProperties: false
+    CardPaymentsSettings:
+      type: object
+      description: 'v0.18.223 (contract.json#cardPayments): RiderAppConfig.cardPayments and DriverAppConfig.cardPayments {
+        on, holdPercent } of the zone, written by the admin''s Dispatch publish of that zone; missing = configDefaults (on
+        false, holdPercent 20). Admin › Dispatch › Rides & stops › Card & Apple Pay, per zone: a switch (default OFF; turning
+        it ON asks to confirm) and ''Hold extra %'' (integer 0-100, default 20, editable); saved with the Dispatch publish
+        (reason + audit). Countries in cashOnlyCountries never turn on: the admin shows the switch locked and the server refuses
+        on true with 400 card_payments_cash_only. card and apple_pay are listed in paymentOptions as available only when the
+        zone''s cardPayments.on is true AND the admin turned the method on in paymentMethods AND the server takes it; otherwise
+        they are not listed (never shown greyed while cardPayments.on is false). Cash (pay in car) is always listed. The server
+        is the only one that decides; the apps read paymentOptions and cardPayments.'
+      properties:
+        'on':
+          type: boolean
+          description: Card + Apple Pay offered in this zone. Default OFF.
+          default: false
+        holdPercent:
+          type: integer
+          minimum: 0
+          maximum: 100
+          default: 20
+          description: Extra % held on the card at booking above the price (hold = ceil(price x (100 + holdPercent) / 100)).
+      additionalProperties: false
+    DriverPayoutAccount:
+      type: object
+      description: 'v0.18.223 (contract.json#cardPayments): Stripe Connect Express, separate charges and transfers: Movera
+        charges the rider; weekly the server transfers to each driver with an active account the sum of his card rides (fare
+        minus commission). Only drivers.owes from OLDER periods are subtracted (never the current week''s). Movera pays the
+        Stripe fee (never taken from the driver). No account or not yet active: the amount is kept in heldBalance and paid
+        in the first weekly payout after the account is active. A payout sent as a Connect transfer is never marked paid by
+        hand: the admin ''mark paid'' answers 409 conflict reason paid_by_card_transfer. Admin only (existing refund flow);
+        the rider''s card is refunded by Movera. Fable 2 payment review (2026-12-14): the card gets back at most what it paid:
+        a refund is spread over every card payment of the ride (the captured hold, the extra holds of route changes, the off-session
+        charge of the rest and the charges of its card debt), each less the refunds made on it before. A refund while the
+        card is still held is not a Stripe refund: the end of the ride captures that much less. A refund first lowers the
+        ride''s open card debt (waived when nothing is left: it is then never charged). The card refund is queued with the
+        refund and sent by the server''s card job, with no database transaction open; while Stripe is off it waits and is
+        never shown as sent; a refund Stripe refuses is a payment_failed alert. The driver''s share is taken back only when
+        the admin ticks ''Take from driver'': it is then a line on his next weekly payout (subtracted from the transfer);
+        with no later payout it becomes a drivers.owes debt. Never a Stripe transfer reversal. Disputes follow disputeHold:
+        while a dispute is open the driver''s share of that ride is held out of his weekly transfer; (lost: see below); a
+        won dispute takes nothing and the held share is sent once the dispute closes and the money is settled. Lost dispute
+        (owner, server #396 at 09524136): When Movera loses a dispute the rider gets the disputed amount back through Stripe,
+        and the driver loses ONLY his share of that amount (disputed amount × his earnings ÷ fare), never the whole ride.
+        If his share of that ride is still held back for the dispute, Movera keeps only that amount from it and the rest is
+        paid to him; anything not covered by a held share is one ''Other'' line (an adjustment) on his next weekly payout
+        (drivers.owes when none comes), recorded with its reason (card_dispute_lost) and the trip, so the driver Wallet can
+        show it. Example: a 300 kr ride, 30 kr disputed and lost, his share 80 %: 24 kr is taken, nothing else. Disputes,
+        failed refunds, reversed or failed transfers and a low Stripe balance raise a payment_failed alert for the admin.
+        Drivers are paid only from settled funds. Each ride''s card money becomes available in Movera''s Stripe balance at
+        the charge''s balance_transaction.available_on (7 days assumed when Stripe does not say). A card ride whose money
+        is not yet available is held out of that week''s transfer (server-only: card_transfer_items, hold_reason unsettled)
+        and sent in a separate transfer as soon as it is available. The driver''s payout lists the ride as paid; the held
+        part stays in his money until it is sent. While a card ride has an open dispute, the driver''s share of that ride
+        is held out of his weekly transfer (hold_reason dispute). Won: the held share is sent once the dispute closes and
+        the ride''s money is settled. Lost (owner 2026-12-14): the driver loses ONLY his share of the disputed amount (disputed
+        amount × his earnings ÷ fare), never the whole held share: e.g. a 300 kr ride, 30 kr disputed and lost, his share
+        80 %: 24 kr. Movera keeps that much from his held share and the rest is sent to him; only what the held share does
+        not cover is one ''Other'' line on his next weekly payout (drivers.owes when no later payout comes). Two lost disputes
+        of one ride add up; a dispute closed again (the same dispute sent twice) changes nothing. The same money is never
+        taken twice. A ride under dispute is never sent to the driver while the dispute is open.'
+      required:
+      - status
+      - heldBalance
+      - nextPayoutAt
+      properties:
+        status:
+          type: string
+          enum:
+          - none
+          - pending
+          - active
+          description: none = no bank added; pending = Stripe onboarding not finished; active = payouts are sent.
+        heldBalance:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Card-ride money kept for the driver until his account is active (paid in full in the first weekly payout
+            after).
+        nextPayoutAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+          description: Next weekly payout; null while status is not active.
+      additionalProperties: false
+    DriverPayoutOnboardingLink:
+      type: object
+      description: 'v0.18.223 (contract.json#cardPayments): the driver adds his bank on Stripe''s own pages.'
+      required:
+      - url
+      - expiresAt
+      properties:
+        url:
+          type: string
+          format: uri
+          description: Stripe Connect Express onboarding link; open in the browser. Short-lived, ask again when expired.
+        expiresAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    SavedCard:
+      type: object
+      description: 'v0.18.223 (contract.json#cardPayments): Rider only. POST /rider/cards/setup-intent → { setupIntentId,
+        clientSecret, customerId, customerSessionClientSecret, publishableKey, consentText } for Stripe''s PaymentSheet (setup
+        mode, Link ON); consentText is shown above the save button. POST /rider/cards { paymentMethodId: pm_..., consent:
+        true } saves the confirmed card → SavedCard (consent must be true, else 400 invalid_request); GET /rider/cards → {
+        cards: SavedCard[] } (active cards only); DELETE /rider/cards/{paymentMethodId} → 204, detaches it at Stripe, the
+        row is kept (deletedAt), never removed; 409 conflict reason card_in_use while the card holds an open ride or a card
+        debt. Limits: setup-intent 429 rate_limited reason card_setup_rate_limited (5 per rider per hour, 20 per IP per hour);
+        at most 10 saved cards: 409 conflict reason card_limit_reached. GET /rider/cards/intents/{paymentIntentId} → { paymentIntentId,
+        clientSecret, status } of the rider''s own ride hold only (3-D Secure). POST /trips with paymentMethod card needs
+        paymentMethodId = one of the rider''s saved, not deleted cards: missing → 400 invalid_request reason payment_method_required;
+        unknown, deleted or another rider''s → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time
+        pm_ from the Apple Pay sheet as paymentMethodId (not saved).'
+      required:
+      - paymentMethodId
+      - brand
+      - last4
+      - expMonth
+      - expYear
+      - createdAt
+      properties:
+        paymentMethodId:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: Stripe PaymentMethod id (pm_...).
+        brand:
+          type: string
+          description: visa, mastercard, amex, ...
+        last4:
+          type: string
+          pattern: ^[0-9]{4}$
+        expMonth:
+          type: integer
+          minimum: 1
+          maximum: 12
+        expYear:
+          type: integer
+          minimum: 2000
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    SavedCardList:
+      type: object
+      description: 'v0.18.223 (contract.json#cardPayments): active cards only; a deleted card is kept on the server but not
+        listed.'
+      required:
+      - cards
+      properties:
+        cards:
+          type: array
+          items:
+            $ref: '#/components/schemas/SavedCard'
+      additionalProperties: false
+    CardSetupIntent:
+      type: object
+      description: 'v0.18.223 (contract.json#cardPayments): for Stripe''s PaymentSheet in setup mode (Link ON).'
+      required:
+      - setupIntentId
+      - clientSecret
+      - customerId
+      - customerSessionClientSecret
+      - publishableKey
+      - consentText
+      properties:
+        setupIntentId:
+          type: string
+          minLength: 1
+        clientSecret:
+          type: string
+          minLength: 1
+        customerId:
+          type: string
+          minLength: 1
+        customerSessionClientSecret:
+          type: string
+          minLength: 1
+        publishableKey:
+          type: string
+          minLength: 1
+          description: pk_test_... (test mode).
+        consentText:
+          type: string
+          minLength: 1
+          description: 'Shown above the save button: By saving this card you allow Movera to charge it for the final price
+            of your rides and for any amount you still owe after a ride, also when you are not in the app. v0.18.223 Fable
+            2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14): POST /rider/cards/setup-intent answers consentText
+            in the rider''s language (consentTexts sv / fr / en, the notice-language rule: her language, else the zone country''s,
+            else en); the text she saw is stored with the card.'
+      additionalProperties: false
+    SaveCardRequest:
+      type: object
+      description: 'v0.18.223 (contract.json#cardPayments): save a confirmed card.'
+      required:
+      - paymentMethodId
+      - consent
+      properties:
+        paymentMethodId:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: The confirmed pm_ from the PaymentSheet.
+        consent:
+          type: boolean
+          enum:
+          - true
+          description: 'Must be true: the rider accepted consentText.'
+      additionalProperties: false
+    CardPaymentIntentSecret:
+      type: object
+      description: 'v0.18.223 (contract.json#cardPayments): 3-D Secure: the rider''s own ride hold only.'
+      required:
+      - paymentIntentId
+      - clientSecret
+      - status
+      properties:
+        paymentIntentId:
+          type: string
+          minLength: 1
+        clientSecret:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          description: Stripe PaymentIntent status, e.g. requires_action.
+      additionalProperties: false
+    CardDebt:
+      type: object
+      description: 'v0.18.223 (contract.json#cardPayments): If the card declines after the ride the rider owes the amount
+        as a card debt but is NOT blocked: she can still book. The server retries the same card automatically after 1 h, 24
+        h and 72 h; after that the debt is next_payment and is charged together with her next CARD ride (captured with it).
+        Adding it to a pay-in-car ride comes LATER (after wallet #380 / promotions #388), not in this version. The rider app
+        shows a notice with ''Pay now'' (another card) and ''Later'' (GET /rider/card-debts). A card debt (a capture or extra
+        charge declined after the ride) never counts toward CountryRules.maxRiderDebt and never makes POST /trips answer rider_debt_above_max;
+        it never blocks booking (owner 2026-12-14: debt, no block). Only the older pay-in-car debts count there, as before.'
+      required:
+      - amount
+      - tripId
+      - status
+      - createdAt
+      - nextRetryAt
+      properties:
+        amount:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: What is owed (minor units, > 0).
+        tripId:
+          $ref: '#/components/schemas/Id'
+        status:
+          type: string
+          enum:
+          - open
+          - next_payment
+          description: open = automatic retries (1 h, 24 h, 72 h) running; next_payment = taken with the next card ride.
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        nextRetryAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+          description: null when next_payment.
+      additionalProperties: false
+    CardDebtList:
+      type: object
+      description: 'v0.18.223 (contract.json#cardPayments): GET /rider/card-debts (rider) → { debts: CardDebt[] }: the rider''s
+        open card debts, status open (retries running) or next_payment (taken with the next card ride), each with amount,
+        tripId, createdAt and nextRetryAt (null when next_payment). Paid debts are not listed.'
+      required:
+      - debts
+      properties:
+        debts:
+          type: array
+          items:
+            $ref: '#/components/schemas/CardDebt'
+      additionalProperties: false
+    CardPaymentState:
+      type: object
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14, Rule 0): the admin
+        sees what the server does with card money. GET /admin/payments/card (finance.read) → CardMoneyOverview: card debts
+        (open, next_payment, paid, waived), disputes (with the driver''s share taken), held driver shares (dispute / unsettled;
+        kept part and outcome), Connect transfers (with what was reversed), drivers'' Connect accounts (pending / active)
+        and the open card alerts, newest 200 each, within the admin''s zones. POST /admin/payments/card-alerts/{alertKey}/close
+        (finance.edit, body { note? }) closes a card alert (who and when kept, audited; another zone''s alert 403 zone_out_of_scope);
+        a closed alert is no longer served as a payment_failed alert. The admin trip read (GET /admin/trips/{tripId}) and
+        the admin receipt (GET /admin/trips/{tripId}/receipt) carry cardPayment (CardPaymentState) on a ride that was ever
+        held on a card: state, hold, captured, availableOn, refundQueued / refundSent / refundRefused, the card debt and the
+        number of open disputes.'
+      required:
+      - state
+      - hold
+      - captured
+      - availableOn
+      - refundQueued
+      - refundSent
+      - refundRefused
+      - debt
+      - openDisputes
+      properties:
+        state:
+          type: string
+          enum:
+          - held
+          - captured
+          - released
+          - debt
+          description: The ride's card state.
+        hold:
+          oneOf:
+          - $ref: '#/components/schemas/Money'
+          - type: 'null'
+          description: The main hold.
+        captured:
+          oneOf:
+          - $ref: '#/components/schemas/Money'
+          - type: 'null'
+          description: What the card paid (captures and charges).
+        availableOn:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+        refundQueued:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Card refunds waiting to be sent (Stripe off or not yet run).
+        refundSent:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Card refunds sent to Stripe.
+        refundRefused:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Card refunds Stripe refused (an alert is raised).
+        debt:
+          oneOf:
+          - type: object
+            required:
+            - amount
+            - status
+            properties:
+              amount:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: Owed.
+              status:
+                type: string
+                enum:
+                - open
+                - next_payment
+                - paid
+                - waived
+            additionalProperties: false
+          - type: 'null'
+        openDisputes:
+          type: integer
+          minimum: 0
+      additionalProperties: false
+    CardAlert:
+      type: object
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): a card money problem for the admin.'
+      required:
+      - alertKey
+      - zoneId
+      - tripId
+      - driverId
+      - title
+      - detail
+      - createdAt
+      - closedAt
+      properties:
+        alertKey:
+          type: string
+          minLength: 1
+        zoneId:
+          type:
+          - string
+          - 'null'
+        tripId:
+          type:
+          - string
+          - 'null'
+        driverId:
+          type:
+          - string
+          - 'null'
+        title:
+          type: string
+        detail:
+          type:
+          - string
+          - 'null'
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        closedAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+      additionalProperties: false
+    CardMoneyOverview:
+      type: object
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14, Rule 0): the admin
+        sees what the server does with card money. GET /admin/payments/card (finance.read) → CardMoneyOverview: card debts
+        (open, next_payment, paid, waived), disputes (with the driver''s share taken), held driver shares (dispute / unsettled;
+        kept part and outcome), Connect transfers (with what was reversed), drivers'' Connect accounts (pending / active)
+        and the open card alerts, newest 200 each, within the admin''s zones. POST /admin/payments/card-alerts/{alertKey}/close
+        (finance.edit, body { note? }) closes a card alert (who and when kept, audited; another zone''s alert 403 zone_out_of_scope);
+        a closed alert is no longer served as a payment_failed alert. The admin trip read (GET /admin/trips/{tripId}) and
+        the admin receipt (GET /admin/trips/{tripId}/receipt) carry cardPayment (CardPaymentState) on a ride that was ever
+        held on a card: state, hold, captured, availableOn, refundQueued / refundSent / refundRefused, the card debt and the
+        number of open disputes.'
+      required:
+      - debts
+      - disputes
+      - heldShares
+      - transfers
+      - accounts
+      - alerts
+      properties:
+        debts:
+          type: array
+          items:
+            type: object
+            required:
+            - tripId
+            - riderId
+            - amount
+            - status
+            - retries
+            - nextRetryAt
+            - createdAt
+            - paidAt
+            properties:
+              tripId:
+                $ref: '#/components/schemas/Id'
+              riderId:
+                $ref: '#/components/schemas/Id'
+              amount:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: Owed.
+              status:
+                type: string
+                enum:
+                - open
+                - next_payment
+                - paid
+                - waived
+              retries:
+                type: integer
+                minimum: 0
+              nextRetryAt:
+                oneOf:
+                - $ref: '#/components/schemas/Timestamp'
+                - type: 'null'
+              createdAt:
+                $ref: '#/components/schemas/Timestamp'
+              paidAt:
+                oneOf:
+                - $ref: '#/components/schemas/Timestamp'
+                - type: 'null'
+            additionalProperties: false
+        disputes:
+          type: array
+          items:
+            type: object
+            required:
+            - disputeId
+            - tripId
+            - amount
+            - reason
+            - status
+            - createdAt
+            - closedAt
+            - driverShareTaken
+            properties:
+              disputeId:
+                type: string
+                minLength: 1
+              tripId:
+                type:
+                - string
+                - 'null'
+              amount:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: Disputed.
+              reason:
+                type:
+                - string
+                - 'null'
+              status:
+                type: string
+              createdAt:
+                $ref: '#/components/schemas/Timestamp'
+              closedAt:
+                oneOf:
+                - $ref: '#/components/schemas/Timestamp'
+                - type: 'null'
+              driverShareTaken:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: The driver's share of a lost dispute (0 otherwise).
+            additionalProperties: false
+        heldShares:
+          type: array
+          items:
+            type: object
+            required:
+            - payoutId
+            - tripId
+            - driverId
+            - amount
+            - kept
+            - reason
+            - outcome
+            - releasedAt
+            - createdAt
+            properties:
+              payoutId:
+                $ref: '#/components/schemas/Id'
+              tripId:
+                $ref: '#/components/schemas/Id'
+              driverId:
+                $ref: '#/components/schemas/Id'
+              amount:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: The driver's share held out.
+              kept:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: What Movera kept after a lost dispute.
+              reason:
+                type:
+                - string
+                - 'null'
+                enum:
+                - dispute
+                - unsettled
+                - null
+              outcome:
+                type:
+                - string
+                - 'null'
+                enum:
+                - released
+                - forfeited
+                - null
+              releasedAt:
+                oneOf:
+                - $ref: '#/components/schemas/Timestamp'
+                - type: 'null'
+              createdAt:
+                $ref: '#/components/schemas/Timestamp'
+            additionalProperties: false
+        transfers:
+          type: array
+          items:
+            type: object
+            required:
+            - payoutId
+            - driverId
+            - transferId
+            - amount
+            - reversed
+            - createdAt
+            properties:
+              payoutId:
+                $ref: '#/components/schemas/Id'
+              driverId:
+                $ref: '#/components/schemas/Id'
+              transferId:
+                type: string
+                minLength: 1
+              amount:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: Sent.
+              reversed:
+                allOf:
+                - $ref: '#/components/schemas/Money'
+                description: Taken back by Stripe.
+              createdAt:
+                $ref: '#/components/schemas/Timestamp'
+            additionalProperties: false
+        accounts:
+          type: array
+          items:
+            type: object
+            required:
+            - driverId
+            - firstName
+            - status
+            - createdAt
+            - updatedAt
+            properties:
+              driverId:
+                $ref: '#/components/schemas/Id'
+              firstName:
+                type: string
+              status:
+                type: string
+                enum:
+                - pending
+                - active
+              createdAt:
+                $ref: '#/components/schemas/Timestamp'
+              updatedAt:
+                $ref: '#/components/schemas/Timestamp'
+            additionalProperties: false
+        alerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/CardAlert'
+      additionalProperties: false
+    CloseCardAlertRequest:
+      type: object
+      description: 'v0.18.223 Fable 2 (contract.json#cardPayments): close a card alert.'
+      properties:
+        note:
+          type: string
+          maxLength: 1000
+          description: Why it is closed.
+      additionalProperties: false
+    CardHold:
+      type: object
+      description: 'The amount held (or to be held) on the rider''s card. Fable research M1: Fable research M1 (2026-12-15,
+        PSD2 art. 75): the rider sees the amount held on her card BEFORE she confirms. In a zone with card payments on, every
+        Quote carries cardHold { amount } = ceil(total × (100 + holdPercent) / 100) (the wallet part, if any, lowers the real
+        hold, never raises it); a zone with card payments off: no cardHold. A route-change quote (RouteQuote) on a ride held
+        on a card carries cardHold { amount } = the EXTRA amount it would hold (absent when none is needed). The rider''s
+        trip (TripProjection, rider and admin views) carries cardHold { amount } = the main hold while the card is held. POST
+        /trips may send cardHoldShown (the Money she saw); the server refuses a hold higher than that with HTTP 409 conflict
+        reason card_hold_changed (details cardHold:<amountMinor>, nothing held, nothing booked). The rider app shows holdShownTexts
+        above the confirm button (booking), on an added stop and on a payment switch.'
+      required:
+      - amount
+      properties:
+        amount:
+          $ref: '#/components/schemas/Money'
     AirportPoint:
       type: object
       description: 'v0.18.224 (contract.json#airportPickup): AirportPoint { pointId (^[a-z0-9_]{1,40}$, unique in the airport),
@@ -55336,4 +57040,217 @@ components:
           items:
             $ref: '#/components/schemas/AirportAirline'
           maxItems: 400
+      additionalProperties: false
+    PayoutDebt:
+      type: object
+      description: 'v0.18.225 (contract.json#driverPayoutDetails): breakdown.debt { amount, state } (absent when there is
+        nothing to say; at most one): carried = this payout is below 0 and still open (pending or pending_approval): amount
+        = minus the rest he still owes for it (Payout.amount + the ''Driver paid Movera'' money linked to it after it was
+        made, debtModel.driverOwes.owed), i.e. negative; it moves to his next payout(s). fromLastWeek = the older open payouts
+        below 0 that this payout pays (card payouts: the transfer''s netted owes, cardPayments.payout ''Only drivers.owes
+        from OLDER periods''): amount = minus that money (negative); on an unpaid payout of a driver with an active payout
+        account it is what the transfer will net now (at most Payout.amount), on a paid one what it netted; Payout.amount
+        is not changed by it (the transfer is Payout.amount - fromLastWeek - held shares). settled = his debt of this week
+        settled: amount = plus the ''Driver paid Movera'' money that brought this payout to 0 or above (its own paid_to_movera
+        line, J8b) or, for a payout below 0 that was later paid that way, the money that paid it (positive). Order when several
+        apply: carried, then fromLastWeek, then settled.'
+      required:
+      - amount
+      - state
+      properties:
+        amount:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'Signed: carried and fromLastWeek are negative (owed), settled is positive (the money that settled
+            it).'
+        state:
+          type: string
+          enum:
+          - settled
+          - carried
+          - fromLastWeek
+          description: carried | fromLastWeek | settled (contract.json#driverPayoutDetails.debt).
+      additionalProperties: false
+    PayoutBreakdown:
+      type: object
+      description: 'v0.18.225 (contract.json#driverPayoutDetails): PayoutBreakdown { rides, tips, ridesAndTips, other?, cashReceived,
+        debt?, moveraGets } in the payout''s currency, read from the payout''s OWN earnings entries (earnings_entries.payout_id;
+        an entry is in one payout only). rides = the sum of its trip, waiting, pickup pay, bonus, fee share, Movera credit
+        and pay-change (adjustment) entries, LESS the entries that are adjustments[] items (an admin''s payout adjustment,
+        the payout line of a lost dispute), which are in other instead, never in both. tips = the sum of its tip entries (cash
+        tips included). ridesAndTips = rides + tips. other = the sum of adjustments[].amount (signed); absent when the payout
+        has no adjustments. cashReceived = the cash he collected in the car on its trip and tip entries, 0 or above (the apps
+        show it with a minus). moveraGets = Payout.summary.moveraGets of the same viewer (priceDisplay.payoutSummary; 0 without
+        a summary). For a payout whose adjustments are all inside it: Payout.amount = ridesAndTips + other - cashReceived
+        + (debt.amount when debt.state is settled). The lost-dispute part held out of this payout''s card transfer (heldPart)
+        is the one exception: it was inside Payout.amount when the payout was made and was never sent; other shows it once,
+        here. Fable round 3 (2026-12-15): what the driver is shown as paid / to be paid for a payout (driver app: Wallet week
+        card ''Utbetalas / Utbetalt'' and the week detail total; admin: the driver page''s Payout column and Payments › Payouts
+        ''Driver gets'' when the payout has a breakdown) = Payout.amount + breakdown.debt.amount when breakdown.debt.state
+        is fromLastWeek (negative) + the sum of adjustments[].amount whose adjustmentId ends with ''_held'' (the lost-dispute
+        part held out of the card transfer, negative), only amounts in the payout''s currency. This is what the transfer sends
+        (debt: ''the transfer is Payout.amount - fromLastWeek - held shares''). It replaces Payout.amount in driverPayoutDetails.apps.driver
+        and Payout.summary.driverGets in priceDisplay.payoutSummary for those places (those texts are kept, Rule 21); a payout
+        with no breakdown (an older server) keeps them. Payout.amount itself is unchanged. Fable round 4 (2026-12-15): shownAmount
+        also takes off breakdown.held.amount while breakdown.held.state is held, so ''Paid X'' is what reached the driver''s
+        bank; once the held part is sent (state sent) it is not taken off.'
+      required:
+      - rides
+      - tips
+      - ridesAndTips
+      - cashReceived
+      - moveraGets
+      properties:
+        rides:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Trips, waiting, pickup pay, bonuses, fee shares, Movera credit and pay changes of the payout (adjustments[]
+            items excluded).
+        tips:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: The payout's tips (cash tips included).
+        ridesAndTips:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: rides + tips.
+        other:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Sum of adjustments[].amount (signed); absent when there are none.
+        cashReceived:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Cash he collected in the car on its trips and tips; 0 or above (shown with a minus).
+        debt:
+          allOf:
+          - $ref: '#/components/schemas/PayoutDebt'
+          description: Absent when there is nothing to say.
+        moveraGets:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: Payout.summary.moveraGets of the same viewer.
+        held:
+          type: object
+          description: 'v0.18.225 (contract.json#driverPayoutDetails): Fable round 4 (2026-12-15): breakdown.held { amount,
+            state } (absent when nothing was held) = the part of this payout''s card transfer that was held out (cardPayments.settledFunds
+            / disputeHold: an open dispute, or ride money not yet settled) and is sent in a later transfer. state held: some
+            of it is still held; amount = what is still held (less what a lost dispute kept, which is the ''_held'' adjustment).
+            state sent: all of it went out later; amount = what was sent later. The apps show it as a line: held = ''Held,
+            sent later: {amount}'', sent = ''Sent later: {amount}''.'
+          required:
+          - amount
+          - state
+          properties:
+            amount:
+              allOf:
+              - $ref: '#/components/schemas/Money'
+              description: What is still held (state held) or what was sent later (state sent).
+            state:
+              type: string
+              enum:
+              - held
+              - sent
+          additionalProperties: false
+      additionalProperties: false
+    PayoutAdjustment:
+      type: object
+      description: 'v0.18.225 (contract.json#driverPayoutDetails): PayoutAdjustment { adjustmentId, type, label, tripId?,
+        tripDate?, amount, createdAt } in the payout''s currency, oldest first. type: dispute | bonus | correction. label
+        = the reason as written (an admin''s reason) or, for a lost dispute, the server''s text in the driver''s language
+        (his own, else his country''s, else en: sv ''Kortbetalning bestriden'', en ''Card payment disputed'', fr ''Paiement
+        par carte contesté''; the stored reason stays card_dispute_lost); the driver app shows label under the item; the apps
+        name the type themselves (sv Tvist / Bonus / Rättelse, en Dispute / Bonus / Correction, fr Litige / Bonus / Correction)
+        and, with tripDate, add the trip day (''Tvist, resa 12 dec''). tripId and tripDate (the trip''s end, else its booking
+        time) only when the item names a trip. amount is signed (+ added to his money, - taken). Admin view only: payoutId
+        (the payout it is in; null while not in a payout yet). A lost card dispute (cardPayments.disputes, card_dispute_adjustments,
+        one row per dispute) is listed as type dispute (label: driverPayoutDetails.adjustments), with its trip: its payout
+        line part (payout_line_minor, the earnings entry written when the dispute was lost) in the payout that holds that
+        entry, adjustmentId ''dsp_'' + disputeId; its held part (held_kept_minor, what Movera kept from his share held out
+        of a card transfer) in the payout whose transfer held that share, adjustmentId ''dsp_'' + disputeId + ''_held''. Each
+        part is listed once, with the amount of card_dispute_adjustments: the held part is never also counted from card_transfer_items.forfeited_minor,
+        and the payout line entry is never also in rides. Only the driver''s share of the disputed amount is ever taken (cardPayments.lostDispute);
+        a part of 0 is not listed.'
+      required:
+      - adjustmentId
+      - type
+      - label
+      - amount
+      - createdAt
+      properties:
+        adjustmentId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The admin adjustment's id, or dsp_<disputeId> / dsp_<disputeId>_held for a lost dispute.
+        type:
+          type: string
+          enum:
+          - dispute
+          - bonus
+          - correction
+        label:
+          type: string
+          maxLength: 300
+          description: 'The reason as written; a lost dispute: the server''s text in the driver''s language (Kortbetalning
+            bestriden / Card payment disputed / Paiement par carte contesté).'
+        tripId:
+          $ref: '#/components/schemas/Id'
+        tripDate:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: The trip's end, else its booking time; only with tripId.
+        amount:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'Signed: + added to his money, - taken.'
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        payoutId:
+          oneOf:
+          - $ref: '#/components/schemas/Id'
+          - type: 'null'
+          description: 'Admin view only: the payout it is in; null while in none yet.'
+      additionalProperties: false
+    PayoutAdjustmentCommand:
+      type: object
+      description: 'v0.18.225 (contract.json#driverPayoutDetails): Add or take money (admin driver page).'
+      required:
+      - type
+      - amount
+      - reason
+      properties:
+        type:
+          type: string
+          enum:
+          - dispute
+          - bonus
+          - correction
+        amount:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'Signed minor units, not 0: + adds to his money, - takes; SEK, EUR or TND.'
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 300
+          description: 3..300 characters (trimmed).
+        tripId:
+          allOf:
+          - $ref: '#/components/schemas/Id'
+          description: 'Optional: one of this driver''s trips.'
+      additionalProperties: false
+    PayoutAdjustmentList:
+      type: object
+      description: 'v0.18.225 (contract.json#driverPayoutDetails): Fable re-review (2026-12-15): GET /admin/drivers/{driverId}/payout-adjustments
+        (finance.read) → { items: PayoutAdjustment[] }: the driver''s admin adjustments NOT yet in a payout (payoutId null),
+        newest first (at most 200), so a reload or another admin sees them before the payout run; 404 driver_not_found, 403
+        zone_out_of_scope. Once a payout takes one it is listed in that payout''s adjustments instead.'
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PayoutAdjustment'
       additionalProperties: false

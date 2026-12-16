@@ -1,4 +1,5 @@
 import { tripTimeRouter } from "../maps/liveTraffic.js";
+import { extraHoldForChange, neededExtra, releaseExtraHold, type PreparedExtra } from "../payments/extraHold.js";
 import { moneyText, type MoneyLike } from "../rules/money.js";
 import { schemaProblem } from "../contract/schemas.js";
 import { commissionOf } from "../rules/commission.js";
@@ -263,10 +264,14 @@ export async function quoteRouteChange(trx: Trx, routed: RoutedQuote | null, rid
       created_at: now,
     })
     .execute();
+  // Fable research M1 (contract.json#cardPayments.holdShown): on a card ride held at Stripe, a dearer change names the
+  // extra amount it would hold (shown on the added stop / switch before the rider confirms).
+  const extraHold = await neededExtra(trx, trip, total, now);
   return {
     routeQuoteId,
     tripId,
     total: money(total, trip.currency),
+    ...(extraHold > 0 ? { cardHold: { amount: money(extraHold, trip.currency) } } : {}),
     difference: money(total - fare, trip.currency),
     fareLines: lines.filter((l) => !["pickup_pay", "driver_bonus"].includes(l.code)),
     dropoff,
@@ -305,7 +310,7 @@ async function applyChange(trx: Trx, trip: TripRow, change: RouteChange, answere
 }
 
 /** PATCH /trips/{tripId} { expectedVersion, routeQuoteId } (rider): the change goes to the driver (or applies at once). */
-export async function requestRouteChange(trx: Trx, riderId: string, tripId: string, body: { expectedVersion: number; routeQuoteId: string }, now: Date): Promise<TripRow> {
+export async function requestRouteChange(trx: Trx, riderId: string, tripId: string, body: { expectedVersion: number; routeQuoteId: string }, now: Date, preparedHold: PreparedExtra | null = null): Promise<TripRow> {
   const trip = await lockOwnTrip(trx, tripId, { actor: "rider", subjectId: riderId });
   expectVersion(trip, body.expectedVersion, "rider");
   const quote = await trx.selectFrom("route_quotes").selectAll().where("route_quote_id", "=", body.routeQuoteId).where("trip_id", "=", tripId).forUpdate().executeTakeFirst();
@@ -339,6 +344,10 @@ export async function requestRouteChange(trx: Trx, riderId: string, tripId: stri
     driverEarnings: money(Number(quote.driver_earnings_minor), currency),
     earningsDifference: money(Number(quote.driver_earnings_minor) - Number(trip.driver_earnings_minor ?? 0), currency),
   };
+  // Owner rule 2026-12-14 (contract.json#cardPayments.routeChangeHold): a card ride priced above its holds gets an
+  // extra hold first; refused / 3-D Secure = 402 and the change is not made (this transaction rolls back).
+  // Fable 2 M10: the hold itself was placed before this transaction (prepareExtraHold); here it is only recorded.
+  await extraHoldForChange(trx, trip, Number(quote.total_minor), change.changeId, now, preparedHold);
   // v0.18.143 (whileSearching): no driver yet: the change applies now and the search starts again (change_route).
   if (whileSearching(trip)) return applyWhileSearching(trx, trip, quote, { ...change, answerBy: change.askedAt }, now);
   // Admin "Driver can refuse" off: the change applies now and the driver is told.
@@ -408,6 +417,7 @@ export async function answerRouteChange(trx: Trx, who: { actor: "driver" | "ride
   await cancelTimer(trx, ROUTE_CHANGE_EXPIRE, `${tripId}|${change.changeId}`);
   if (verb === "accept") return applyChange(trx, trip, change, "driver", now);
   const status = verb === "refuse" ? "refused" : "withdrawn";
+  await releaseExtraHold(trx, tripId, change.changeId);
   return touchTrip(trx, trip, { route_change: JSON.stringify({ ...change, status, answeredAt: now.toISOString(), answeredBy: who.actor }) }, now);
 }
 
@@ -418,6 +428,7 @@ export const routeChangeExpireHandler: TimerHandler = async (trx, timer) => {
   if (!trip) return;
   const change = pendingChange(trip);
   if (!change || change.changeId !== changeId) return;
+  await releaseExtraHold(trx, tripId, changeId);
   await touchTrip(trx, trip, { route_change: JSON.stringify({ ...change, status: "expired", answeredAt: timer.firedAt.toISOString(), answeredBy: "system" }) }, timer.firedAt);
 };
 

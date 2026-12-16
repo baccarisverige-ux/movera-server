@@ -1,0 +1,155 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
+import { PLACES, Sim, type Admin, type Rider } from "../e2e/harness.js";
+import { cardFake } from "./cardFake.js";
+
+/**
+ * Fable security C1 (2026-12-15, contract.json#cardPayments.refundDestinationCard): a card refund could be paid twice,
+ * once back to the card (queued by the card job) and once more to the wallet / Swish / bank the rider chose, because the
+ * refund row was written with destination null. Now the card part is written with destination card (no choices; the
+ * rider's destination call is 409 destination_chosen) and only the rest of a partly-card refund is choosable.
+ */
+const fake = cardFake();
+let sim: Sim;
+let rider: Rider;
+let owner: Admin;
+const sek = (amountMinor: number) => ({ amountMinor, currency: "SEK" });
+const sweep = () => cardSweep(sim.database.db, sim.clock.now);
+const walletOf = async (riderId: string) =>
+  Number((await sim.database.db.selectFrom("rider_wallets").select("balance_minor").where("rider_id", "=", riderId).where("currency", "=", "SEK").executeTakeFirst())?.balance_minor ?? 0);
+
+/** A booked ride turned into an ended card ride held for `hold`, fare `fare`, wallet part `wallet` (not yet captured). */
+async function heldCardTrip(fare: number, hold: number, wallet = 0): Promise<string> {
+  const db = sim.database.db;
+  const tripId = (await rider.book()).tripId;
+  const pi = (await fake.card.hold({ amountMinor: hold, currency: "SEK", customerId: `cus_${rider.id}`, paymentMethodId: `pm_card__${rider.id}`, metadata: { purpose: "ride_fare", tripId }, idempotencyKey: `t:${tripId}` })).id;
+  await db.updateTable("trips").set({ status: "completed", ended_at: sim.clock.now, payment_method: "card", payment_status: "captured", fare_minor: fare, wallet_applied_minor: wallet, payment_method_id: `pm_card__${rider.id}`, payment_intent_id: pi, hold_amount_minor: hold, hold_expires_at: new Date(sim.clock.now.getTime() + 3 * 86_400_000), card_state: "held" }).where("trip_id", "=", tripId).execute();
+  fake.reset();
+  return tripId;
+}
+/** The same ride after the sweep captured it. */
+async function capturedCardTrip(fare: number, hold: number, wallet = 0): Promise<string> {
+  const tripId = await heldCardTrip(fare, hold, wallet);
+  await sweep();
+  fake.reset();
+  return tripId;
+}
+async function cashTrip(fare: number): Promise<string> {
+  const tripId = (await rider.book()).tripId;
+  await sim.database.db.updateTable("trips").set({ status: "completed", ended_at: sim.clock.now, payment_method: "cash", payment_status: "captured", fare_minor: fare, cash_collected_minor: fare, wallet_applied_minor: 0 }).where("trip_id", "=", tripId).execute();
+  return tripId;
+}
+async function refund(tripId: string, amountMinor: number) {
+  const version = (await owner.trip(tripId))["version"];
+  const res = await owner.post(`/admin/trips/${tripId}/refund`, { amount: sek(amountMinor), reason: "test refund", expectedVersion: version });
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+  return res.body;
+}
+async function refundsOf(tripId: string) {
+  const res = await rider.get("/rider/refunds");
+  expect(res.status).toBe(200);
+  return (res.body["items"] as Array<Record<string, unknown>>).filter((r) => r["tripId"] === tripId).sort((a, b) => Number((a["amount"] as { amountMinor: number }).amountMinor) - Number((b["amount"] as { amountMinor: number }).amountMinor));
+}
+
+beforeAll(async () => {
+  sim = await Sim.start({ stripe: fake.api });
+  rider = await sim.rider(0);
+  await sim.driver(0, PLACES.nearSergels);
+  owner = await sim.owner();
+});
+afterAll(async () => {
+  setCardStripe(null);
+  await sim.stop();
+});
+beforeEach(async () => {
+  fake.reset();
+  setCardStripe(fake.api);
+  await sim.database.db.updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now }).where("ended_at", "is", null).execute();
+  await sim.database.db.updateTable("trips").set({ card_state: "released" }).where("card_state", "=", "held").execute();
+});
+
+describe("C1 a card refund is paid once: back to the card, never also to the wallet", () => {
+  it("card trip captured 300, refund 100: destination card, no choices; choosing the wallet is 409 and the wallet is unchanged", async () => {
+    const tripId = await capturedCardTrip(300, 300);
+    const made = await refund(tripId, 100);
+    expect(made).toMatchObject({ destination: "card", amount: sek(100) });
+    const before = await walletOf(rider.id);
+    const [row] = await refundsOf(tripId);
+    expect(row).toMatchObject({ destination: "card", amount: sek(100) });
+    expect(row).not.toHaveProperty("choices");
+    const chosen = await rider.post(`/rider/refunds/${String(row!["refundId"])}/destination`, { method: "wallet" });
+    expect(chosen.status).toBe(409);
+    expect(chosen.body).toMatchObject({ reason: "destination_chosen" });
+    expect(await walletOf(rider.id)).toBe(before);
+    // The card gets it back once.
+    await sweep();
+    expect(fake.refunds.reduce((a, r) => a + (r.amountMinor ?? 0), 0)).toBe(100);
+  });
+
+  it("a refund partly on card (card 150 of a 200 fare, wallet 50; refund 200): the card part is card, only the rest 50 is choosable", async () => {
+    const tripId = await capturedCardTrip(200, 300, 50);
+    await refund(tripId, 200);
+    const rows = await refundsOf(tripId);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ amount: sek(50), destination: null, choices: ["wallet", "swish", "bank"] });
+    expect(rows[1]).toMatchObject({ amount: sek(150), destination: "card" });
+    expect(rows[1]).not.toHaveProperty("choices");
+    const before = await walletOf(rider.id);
+    expect((await rider.post(`/rider/refunds/${String(rows[1]!["refundId"])}/destination`, { method: "wallet" })).status).toBe(409);
+    expect((await rider.post(`/rider/refunds/${String(rows[0]!["refundId"])}/destination`, { method: "wallet" })).status).toBe(200);
+    expect(await walletOf(rider.id)).toBe(before + 50);
+    await sweep();
+    expect(fake.refunds.reduce((a, r) => a + (r.amountMinor ?? 0), 0)).toBe(150);
+    // Fable: the admin's refund list (read again) shows both rows (the rest now chosen: wallet); the audit keeps the full amount the admin typed.
+    const listed = await owner.get(`/admin/refunds?tripId=${tripId}`);
+    expect(listed.status).toBe(200);
+    expect((listed.body["items"] as Array<{ amount: { amountMinor: number }; destination: string | null }>).map((r) => [r.amount.amountMinor, r.destination]).sort()).toEqual([[150, "card"], [50, "wallet"]].sort());
+    const audits = await sim.database.db.selectFrom("admin_audit").select(["detail"]).where("target_id", "=", tripId).where("action", "like", "%refund%").execute();
+    expect(audits.map((a) => (a.detail as { amount?: unknown }).amount)).toEqual([sek(200)]);
+  });
+
+  it("held card (ended, not yet captured; fare 200, hold 300), refund 100: one card row, wallet call 409, the end captures 100 less and Stripe gets NO refund", async () => {
+    const tripId = await heldCardTrip(200, 300);
+    expect((await refund(tripId, 100))).toMatchObject({ destination: "card", amount: sek(100) });
+    const rows = await refundsOf(tripId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ destination: "card", amount: sek(100) });
+    expect(rows[0]).not.toHaveProperty("choices");
+    const before = await walletOf(rider.id);
+    expect((await rider.post(`/rider/refunds/${String(rows[0]!["refundId"])}/destination`, { method: "wallet" })).status).toBe(409);
+    expect(await walletOf(rider.id)).toBe(before);
+    await sweep();
+    expect(fake.totalPaid()).toBe(100);
+    expect(fake.refunds).toEqual([]);
+  });
+
+  it("card ride with an open card debt 50, refund 30: a card row, the debt is lowered to 20, wallet call 409, wallet unchanged, no Stripe refund", async () => {
+    const tripId = await heldCardTrip(200, 150);
+    fake.state.declineCharge = true;
+    await sweep();
+    expect(await sim.database.db.selectFrom("rider_card_debts").select(["amount_minor", "status"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow()).toEqual({ amount_minor: "50", status: "open" });
+    fake.state.declineCharge = false;
+    fake.reset();
+    expect((await refund(tripId, 30))).toMatchObject({ destination: "card", amount: sek(30) });
+    const rows = await refundsOf(tripId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ destination: "card", amount: sek(30) });
+    expect(await sim.database.db.selectFrom("rider_card_debts").select(["amount_minor", "status"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow()).toEqual({ amount_minor: "20", status: "open" });
+    const before = await walletOf(rider.id);
+    expect((await rider.post(`/rider/refunds/${String(rows[0]!["refundId"])}/destination`, { method: "wallet" })).status).toBe(409);
+    expect(await walletOf(rider.id)).toBe(before);
+    expect(fake.refunds).toEqual([]);
+  });
+
+  it("a pay-in-car refund still offers wallet / Swish / bank (unchanged)", async () => {
+    const tripId = await cashTrip(200);
+    const made = await refund(tripId, 80);
+    expect(made).toMatchObject({ destination: null });
+    const [row] = await refundsOf(tripId);
+    expect(row).toMatchObject({ destination: null, choices: ["wallet", "swish", "bank"], amount: sek(80) });
+    const before = await walletOf(rider.id);
+    expect((await rider.post(`/rider/refunds/${String(row!["refundId"])}/destination`, { method: "wallet" })).status).toBe(200);
+    expect(await walletOf(rider.id)).toBe(before + 80);
+    expect(fake.refunds).toEqual([]);
+  });
+});

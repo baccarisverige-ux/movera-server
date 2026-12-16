@@ -1,5 +1,6 @@
 import type { Executor } from "../db/db.js";
 import { ensurePayoutTimer, payoutHandlers } from "./payouts.js";
+import { cardSweepHandlers } from "./cardSweep.js";
 import { summarize } from "../admin/kpis.js";
 import { purgeOldMessages } from "../trips/messages.js";
 import { NO_FIX_OFFLINE, NO_FIX_SWEEP, ensureNoFixTimer, noFixOfflineHandler, noFixSweepHandler } from "../drivers/presence.js";
@@ -94,4 +95,5 @@ export const maintenanceHandlers: Record<string, TimerHandler> = {
   ...housekeepingHandlers,
   ...payoutHandlers,
   ...payRequestHandlers,
+  ...cardSweepHandlers,
 };

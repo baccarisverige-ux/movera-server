@@ -102,12 +102,14 @@ async function startDueBooked(trx: Trx, driverId: string, now: Date): Promise<vo
 /** Test seam (rule 28): lets a test make the due booked start fail with a database error. */
 export const releaseHooks: { beforeBookedStart?: (trx: Trx) => Promise<void> } = {};
 
-export async function credit(trx: Trx, entry: { driverId: string; tripId: string; kind: "trip" | "pickup_pay" | "fee_share" | "bonus" | "adjustment" | "tip"; currency: string; amount: number; gross?: number; commission?: number; cash?: number }, now: Date) {
-  if (entry.amount === 0 && entry.kind !== "trip") return;
-  await trx
+export async function credit(trx: Trx, entry: { driverId: string; tripId: string; kind: "trip" | "pickup_pay" | "fee_share" | "bonus" | "adjustment" | "tip"; currency: string; amount: number; gross?: number; commission?: number; cash?: number }, now: Date): Promise<string | undefined> {
+  if (entry.amount === 0 && entry.kind !== "trip") return undefined;
+  // v0.18.225 (driverPayoutDetails.disputes): the entry id is returned so a lost dispute can name its payout line entry.
+  const entryId = newId("ern", now.getTime());
+  const written = await trx
     .insertInto("earnings_entries")
     .values({
-      entry_id: newId("ern", now.getTime()),
+      entry_id: entryId,
       driver_id: entry.driverId,
       trip_id: entry.tripId,
       kind: entry.kind,
@@ -120,7 +122,9 @@ export async function credit(trx: Trx, entry: { driverId: string; tripId: string
     })
     // At most one trip / pickup pay / fee share entry per trip (bonuses and adjustments may repeat).
     .onConflict((c) => c.columns(["driver_id", "trip_id", "kind"]).where("kind", "in", ["trip", "pickup_pay", "fee_share"]).doNothing())
-    .execute();
+    .returning("entry_id")
+    .executeTakeFirst();
+  return written?.entry_id;
 }
 
 /**
@@ -139,6 +143,15 @@ export async function refreshOutstanding(trx: Trx, riderId: string, now: Date) {
  * entry), down to the database floor (0102); the rider_fees row is its history.
  */
 export async function chargeRiderFee(trx: Trx, trip: TripRow, kind: "cancel" | "no_show", fee: Money, now: Date) {
+  // Fable final review (MUST, contract.json#cardPayments.capture "Cancel or no-show: capture only the owed fee"): on a
+  // card ride whose card is held the fee is CAPTURED from that hold by the card job (paid end: payment_status captured,
+  // the card pays the whole fee, the rest of the hold is released). It never goes into the wallet as a debt.
+  if (trip.card_state === "held" && trip.payment_intent_id) {
+    await trx.insertInto("rider_fees").values({ trip_id: trip.trip_id, rider_id: trip.rider_id, kind, currency: fee.currency, amount_minor: fee.amountMinor, status: "paid", created_at: now }).execute();
+    const cancellation = (trip.cancellation ?? {}) as Record<string, unknown>;
+    await trx.updateTable("trips").set({ payment_status: "captured", wallet_applied_minor: 0, cancellation: JSON.stringify({ ...cancellation, feeStatus: "paid" }) }).where("trip_id", "=", trip.trip_id).execute();
+    return;
+  }
   await trx.insertInto("rider_fees").values({ trip_id: trip.trip_id, rider_id: trip.rider_id, kind, currency: fee.currency, amount_minor: fee.amountMinor, status: "owed", created_at: now }).execute();
   await feeIntoWallet(trx, { tripId: trip.trip_id, riderId: trip.rider_id, amount: fee, at: now }, now);
   // Credit in the wallet pays it at once (must-fix 5): the row says paid, the trip's feeStatus too.

@@ -1,0 +1,83 @@
+import { cardHealth } from "../payments/cardHealth.js";
+import { eraseStripeCustomers } from "../payments/cardErase.js";
+import type { Db, Executor } from "../db/db.js";
+import { CARD_JOB_LOCK, withRunLock } from "../payments/cardOps.js";
+import { releaseHeldShares, transferRunLocked } from "../payments/connect.js";
+import { cancelOrphanHolds, cardFlows, cardSweep } from "../payments/rideCard.js";
+import type { TimerHandler } from "./timers.js";
+
+/**
+ * v0.18.223 (contract.json#cardPayments): the card job, every minute while this server has Stripe card flows. One run
+ * settles ended card trips (capture / release / debt), renews holds about to end, retries card debts that are due and
+ * sends the drivers' transfers (payouts.ts weekly rows of drivers with an active Stripe account). Booked only when card
+ * flows are on (main.ts), so a server without Stripe has no such row; it books itself again at the end of each run.
+ */
+export const CARD_SWEEP = "card_sweep";
+export const CARD_SWEEP_EVERY_MS = 60_000;
+/** Fable security M11: the orphan-hold sweep part runs at most this often (per server copy). */
+export const ORPHAN_SWEEP_EVERY_MS = 15 * 60_000;
+let lastOrphanSweep: number | null = null;
+
+/**
+ * Fable deep audit C1 / H3: all the work is in `prepare`, which the timer runner calls with NO transaction and NO lock;
+ * each item there is its own claim → Stripe call → short record transaction (cardOps.ts outbox). The handler itself
+ * (inside the timer's transaction) only books the next run, so one item's failure never rolls back another's record.
+ */
+const handler: TimerHandler = async (trx, timer) => {
+  await trx
+    .insertInto("timers")
+    .values({ kind: CARD_SWEEP, ref_id: "all", due_at: new Date(timer.firedAt.getTime() + CARD_SWEEP_EVERY_MS) })
+    .onConflict((conflict) => conflict.columns(["kind", "ref_id"]).doNothing())
+    .execute();
+};
+handler.prepare = async (db, timer) => {
+  await cardJobRun(db, timer.firedAt);
+  return true;
+};
+export const cardSweepHandler: TimerHandler = handler;
+
+/**
+ * One run of the card job (also what tests call): settle / renew / retry, transfers, held shares, orphan holds.
+ * Fable review 2026-12-14 (NO-GO 1, transfer race): the whole run holds the card job's run lock (cardOps.ts
+ * withRunLock); a copy that finds it taken skips this run and returns false (the next minute's run tries again).
+ */
+export async function cardJobRun(db: Db, now: Date): Promise<boolean> {
+  const ran = await withRunLock(db, CARD_JOB_LOCK, () => cardJobParts(db, now));
+  if (!ran) console.warn(JSON.stringify({ msg: "card job: another copy is running; this run skipped" }));
+  return ran;
+}
+
+async function cardJobParts(db: Db, now: Date): Promise<void> {
+  const parts: Array<[string, () => Promise<unknown>]> = [
+    ["sweep", () => cardSweep(db, now)],
+    ["transfers", () => transferRunLocked(db, now)],
+    ["release", async () => {
+      const card = cardFlows();
+      return card ? releaseHeldShares(db, card, now) : 0;
+    }],
+    // Fable security M11: orphan holds are looked for every 15 minutes (a Stripe list call), not every minute.
+    ["orphans", async () => {
+      if (lastOrphanSweep !== null && now.getTime() >= lastOrphanSweep && now.getTime() - lastOrphanSweep < ORPHAN_SWEEP_EVERY_MS) return 0;
+      lastOrphanSweep = now.getTime();
+      return cancelOrphanHolds(db, now);
+    }],
+    // Fable security M9: card payments on without the Connect webhook secret = one card alert.
+    ["health", () => cardHealth(db, now)],
+    // Fable research M6: erased riders' Stripe customers are deleted (not while a card debt or held ride is open).
+    ["erase", () => eraseStripeCustomers(db, now)],
+  ];
+  for (const [name, run] of parts) {
+    try {
+      await run();
+    } catch (error) {
+      console.warn(JSON.stringify({ msg: "card job: part failed; the next run tries again", part: name, error: (error as Error).message.slice(0, 200) }));
+    }
+  }
+}
+
+export async function ensureCardSweepTimer(ex: Executor, now: Date = new Date()): Promise<void> {
+  if (!cardFlows()) return;
+  await ex.insertInto("timers").values({ kind: CARD_SWEEP, ref_id: "all", due_at: now }).onConflict((conflict) => conflict.columns(["kind", "ref_id"]).doNothing()).execute();
+}
+
+export const cardSweepHandlers: Record<string, TimerHandler> = { [CARD_SWEEP]: cardSweepHandler };

@@ -108,7 +108,7 @@ describe("test week at start", () => {
   });
 
   it("is refused in production", () => {
-    const base = { MOVERA_ENV: "production", DATABASE_URL: "postgres://x@y/z", JWT_SECRET: "p".repeat(40), DOCUMENT_FILES_KEY: Buffer.alloc(32).toString("base64") };
+    const base = { MOVERA_ENV: "production", DATABASE_URL: "postgres://x@y/z?sslmode=require", JWT_SECRET: "p".repeat(40), DOCUMENT_FILES_KEY: Buffer.alloc(32).toString("base64") };
     expect(() => readEnv({ ...base, SEED_TEST_ON_START: "true" })).toThrow(/SEED_TEST_ON_START/);
     expect(() => readEnv({ ...base, ADMIN_BOOTSTRAP_EMAIL: "a@b.se" })).toThrow(/ADMIN_BOOTSTRAP_EMAIL/);
   });

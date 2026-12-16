@@ -377,6 +377,8 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
     fareLines: viewer === "rider" ? lines.filter((l) => !DRIVER_ONLY_LINES.has(l.code)) : lines,
     paymentMethod: row.payment_method,
     ...(row.payment_method_id ? { paymentMethodId: row.payment_method_id } : {}),
+    // Fable research M1 (contract.json#cardPayments.holdShown): what is held on the rider's card now (rider / admin).
+    ...(viewer !== "driver" && row.card_state === "held" && row.hold_amount_minor !== null && row.hold_amount_minor !== undefined ? { cardHold: { amount: money(Number(row.hold_amount_minor), currency) } } : {}),
     ...(row.payment_status ? { paymentStatus: row.payment_status } : {}),
     ratingStatus: viewer === "driver" ? row.driver_rating_status : row.rating_status,
     // The driver's own rating status, for admins and for the driver's realtime stream (redactProjection).

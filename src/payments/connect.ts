@@ -1,0 +1,347 @@
+import { recordPaidToMovera } from "../admin/driversOwing.js";
+import { nextPayoutOf, payoutSentNotice } from "../admin/payouts.js";
+import { freezePayoutSummary } from "../admin/payoutSummary.js";
+import type { Db, Executor, Trx } from "../db/db.js";
+import { countryHome } from "../drivers/payRequest.js";
+import { sql } from "kysely";
+import { moveraBalanceOf, owedByDriver, PAID_AFTER_PAYOUT } from "../drivers/owes.js";
+import { ApiError } from "../http/errors.js";
+import { cardFlows } from "./rideCard.js";
+import { CASH_ONLY_COUNTRIES } from "./cardZone.js";
+import { alertOnce } from "./cardEvents.js";
+import { CARD_JOB_LOCK, noteFailure, noteSuccess, notBackedOff, recordOp, stripeOnce, withRunLock } from "./cardOps.js";
+import type { StripeCardApi } from "./stripe.js";
+import "./cardSchema.js";
+
+/**
+ * v0.18.223 (contract.json#cardPayments.payout + driverApp): the driver's bank for card rides is a Stripe Connect Express
+ * account (separate charges and transfers: Movera charges the rider, so Movera pays the Stripe fee; never the driver).
+ *
+ * The weekly transfer pays the existing weekly payout rows (admin/payouts.ts, the hourly payout job): each is already
+ * the driver's money of his period (fare minus commission) less the cash he took, one per driver, period and currency
+ * (payouts_weekly_once). Here, for a driver with an ACTIVE account: every pending payout above 0 that has no transfer
+ * yet is transferred, less any cash commission he still owes (recorded as "Driver paid Movera", netted), and marked
+ * paid (by stripe_connect). A driver without an active account keeps his payouts pending: that is his heldBalance, and
+ * all of it is paid in the first run after his account is active. card_transfers keeps one transfer per payout.
+ */
+
+export type PayoutAccountStatus = "none" | "pending" | "active";
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+async function homeOf(ex: Executor, driverId: string) {
+  const row = await ex.selectFrom("drivers").select(["country"]).where("driver_id", "=", driverId).executeTakeFirst();
+  const home = row?.country ? await countryHome(ex, row.country) : null;
+  return row?.country && home ? { country: row.country, currency: home.currency } : null;
+}
+
+/** Pending payouts above 0 not transferred yet (the money kept for him). */
+async function pendingPayouts(ex: Executor, driverId: string, currency?: string) {
+  let q = ex
+    .selectFrom("payouts")
+    .select(["payout_id", "driver_id", "zone_id", "currency", "amount_minor", "period_start"])
+    .where("driver_id", "=", driverId)
+    .where("status", "=", "pending")
+    .where("amount_minor", ">", "0")
+    .where(({ not, exists, selectFrom }) => not(exists(selectFrom("card_transfers").select("card_transfers.payout_id").whereRef("card_transfers.payout_id", "=", "payouts.payout_id"))));
+  if (currency) q = q.where("currency", "=", currency);
+  return q.orderBy("period_start").execute();
+}
+
+/** GET /driver/payout-account (DriverPayoutAccount). A pending account is asked again at Stripe (it may be done now). */
+/** GET /driver/payout-account. Fable final review (M10): no transaction open while Stripe answers (plain reads, one write). */
+export async function driverPayoutAccount(trx: Executor, driverId: string, now: Date) {
+  let account = await trx.selectFrom("driver_payout_accounts").selectAll().where("driver_id", "=", driverId).executeTakeFirst();
+  const card = cardFlows();
+  if (account?.status === "pending" && card && (await card.account(account.account_id)).payoutsEnabled) {
+    await trx.updateTable("driver_payout_accounts").set({ status: "active", updated_at: now }).where("driver_id", "=", driverId).where("status", "=", "pending").execute();
+    account = { ...account, status: "active" };
+  }
+  const status: PayoutAccountStatus = account?.status ?? "none";
+  const home = await homeOf(trx, driverId);
+  const currency = home?.currency ?? "SEK";
+  const pending = (await pendingPayouts(trx, driverId, currency)).reduce((sum, p) => sum + Number(p.amount_minor), 0);
+  const unpaid = (await moveraBalanceOf(trx, driverId, currency)).moveraOwesYou.amountMinor;
+  const next = status === "active" ? await nextPayoutOf(trx, driverId, now) : null;
+  return {
+    status,
+    heldBalance: { amountMinor: status === "active" ? 0 : pending + unpaid, currency },
+    nextPayoutAt: next ? next.nextPayoutAt : status === "active" ? new Date(now.getTime() + WEEK_MS).toISOString() : null,
+  };
+}
+
+/** POST /driver/payout-account/onboarding-link: the Stripe Express account (made once) and a fresh onboarding link. */
+/**
+ * POST /driver/payout-account/onboarding-link. Fable 2 M10: no transaction and no row lock while Stripe answers (the
+ * account is made with a key per driver, so a second call gets the same one; the unique row keeps it one). Fable 2
+ * (SHOULD, contract.json#cardPayments.driverPayoutCountries): a driver of a cash-only country (Tunisia) cannot start
+ * Stripe onboarding (409 payout_country_not_supported).
+ */
+export async function onboardingLink(db: Executor, driverId: string, urls: { refreshUrl: string; returnUrl: string }, now: Date) {
+  const card = cardFlows();
+  if (!card) throw new ApiError("unavailable", "Adding a bank is not available now.", { reason: "payout_onboarding_unavailable" });
+  let account = await db.selectFrom("driver_payout_accounts").selectAll().where("driver_id", "=", driverId).executeTakeFirst();
+  if (!account) {
+    const home = await homeOf(db, driverId);
+    if (!home) throw new ApiError("not_found", "No country yet.", { reason: "no_country" });
+    if (CASH_ONLY_COUNTRIES.includes(home.country)) throw new ApiError("conflict", "Bank payouts are not offered in your country.", { reason: "payout_country_not_supported" });
+    const made = await card.createAccount({ driverId, country: home.country, idempotencyKey: `connect_account:${driverId}` });
+    await db.insertInto("driver_payout_accounts").values({ driver_id: driverId, account_id: made.id, status: "pending", created_at: now, updated_at: now }).onConflict((oc) => oc.column("driver_id").doNothing()).execute();
+    account = await db.selectFrom("driver_payout_accounts").selectAll().where("driver_id", "=", driverId).executeTakeFirstOrThrow();
+  }
+  const link = await card.accountLink({ accountId: account.account_id, ...urls });
+  return { url: link.url, expiresAt: link.expiresAt.toISOString() };
+}
+
+/** Stripe's account.updated webhook: payouts on = the account is active. */
+export async function accountUpdated(trx: Trx, object: Record<string, unknown>, now: Date): Promise<void> {
+  const id = String(object["id"] ?? "");
+  if (!id) return;
+  // Fable security 5: Stripe asking for more (disabled_reason) or payouts off sets the account back to pending.
+  const requirements = (object["requirements"] ?? {}) as Record<string, unknown>;
+  const on = object["payouts_enabled"] === true && !requirements["disabled_reason"];
+  await trx.updateTable("driver_payout_accounts").set({ status: on ? "active" : "pending", updated_at: now }).where("account_id", "=", id).where("status", "=", on ? "pending" : "active").execute();
+}
+
+type TransferItem = { tripId: string; amountMinor: number; held: boolean; reason?: "dispute" | "unsettled" };
+type TransferPlan = { payoutId: string; driverId: string; zoneId: string | null; currency: string; accountId: string; gross: number; netted: number; amount: number; items: TransferItem[] };
+
+/**
+ * Fable deep audit H2: the rides of a payout (its earnings entries per trip). Held out of the transfer (its share,
+ * never more than the payout): a ride with an open card dispute (until it closes), and a card ride whose money is not
+ * yet settled in Movera's Stripe balance (trips.card_available_on after now; drivers are paid only from settled funds).
+ */
+async function itemsOf(ex: Executor, payoutId: string, cap: number, now: Date): Promise<TransferItem[]> {
+  const rows = await ex
+    .selectFrom("earnings_entries as e")
+    .select(["e.trip_id", sql<string>`sum(e.amount_minor)`.as("sum"), sql<boolean>`exists (select 1 from card_disputes d where d.trip_id = e.trip_id and d.closed_at is null)`.as("disputed"), sql<boolean>`exists (select 1 from trips t where t.trip_id = e.trip_id and t.card_available_on > ${now})`.as("unsettled")])
+    .where("e.payout_id", "=", payoutId)
+    .where("e.trip_id", "is not", null)
+    .groupBy("e.trip_id")
+    .orderBy("e.trip_id")
+    .execute();
+  let room = cap;
+  return rows.map((r) => {
+    const amount = Number(r.sum);
+    const reason = r.disputed ? ("dispute" as const) : r.unsettled ? ("unsettled" as const) : null;
+    const held = reason !== null && amount > 0 && room > 0;
+    const heldAmount = held ? Math.min(amount, room) : amount;
+    if (held) room -= heldAmount;
+    return { tripId: r.trip_id!, amountMinor: heldAmount, held, ...(held ? { reason: reason! } : {}) };
+  });
+}
+
+/**
+ * Claim (one short transaction, driver then payout locked): the payout is still pending and untransferred; the plan
+ * (netted older owes, held-out rides, the amount) is written once as the card_ops row of key card_payout:<payout>.
+ * A plan written by an earlier run is reused as it is (the same amount under the same key).
+ */
+async function claimTransfer(db: Db, driverId: string, payoutId: string, skipCurrencies: ReadonlySet<string>, now: Date): Promise<TransferPlan | null> {
+  return db.transaction().execute(async (trx) => {
+    const driver = await trx.selectFrom("drivers").select(["driver_id", "zone_ids"]).where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
+    const account = await trx.selectFrom("driver_payout_accounts").selectAll().where("driver_id", "=", driverId).executeTakeFirst();
+    if (!driver || account?.status !== "active") return null;
+    // Fable 2026-12-14 (3): the payout row locked and read again (an admin "Mark as paid" in between wins, never both).
+    const payout = await trx.selectFrom("payouts").select(["payout_id", "zone_id", "currency", "amount_minor", "period_start", "status"]).where("payout_id", "=", payoutId).forUpdate().executeTakeFirst();
+    if (!payout || payout.status !== "pending" || Number(payout.amount_minor) <= 0 || skipCurrencies.has(payout.currency)) return null;
+    if (await trx.selectFrom("card_transfers").select("payout_id").where("payout_id", "=", payoutId).executeTakeFirst()) return null;
+    const key = `card_payout:${payoutId}`;
+    const before = await trx.selectFrom("card_ops").select("payload").where("op_key", "=", key).executeTakeFirst();
+    if (before?.payload) return before.payload as TransferPlan;
+    const gross = Number(payout.amount_minor);
+    // Fable 2026-12-14 (4): the payout already has this period's cash taken off; only OLDER owes (negative payouts of
+    // earlier periods still pending) are taken from it, recorded as "Driver paid Movera". Never the current period twice.
+    const netted = Math.min(await olderOwes(trx, driverId, payout.currency, payout.period_start), gross);
+    const items = await itemsOf(trx, payoutId, gross - netted, now);
+    const heldOut = items.filter((i) => i.held).reduce((sum, i) => sum + i.amountMinor, 0);
+    const plan: TransferPlan = { payoutId, driverId, zoneId: payout.zone_id ?? driver.zone_ids[0] ?? null, currency: payout.currency, accountId: account.account_id, gross, netted, amount: gross - netted - heldOut, items };
+    await trx.insertInto("card_ops").values({ op_key: key, kind: "transfer", ref_id: payoutId, status: "pending", stripe_id: null, result: null, payload: JSON.stringify(plan), created_at: now, done_at: null }).onConflict((oc) => oc.column("op_key").doNothing()).execute();
+    return plan;
+  });
+}
+
+/**
+ * One driver's transfers. Fable deep audit C1 / H3: per payout, claim (short transaction) → the Stripe transfer (no
+ * transaction, no lock; outbox key card_payout:<payout>, transfer_group the same) → record (short transaction: the
+ * payout locked again, netted owes recorded, card_transfers + card_transfer_items, paid, summary, notice).
+ */
+export async function transferDriver(db: Db, card: StripeCardApi, driverId: string, now: Date, skipCurrencies: ReadonlySet<string> = new Set()): Promise<number> {
+  let sent = 0;
+  for (const listed of await pendingPayouts(db, driverId)) {
+    const plan = await claimTransfer(db, driverId, listed.payout_id, skipCurrencies, now);
+    if (!plan) continue;
+    const key = `card_payout:${plan.payoutId}`;
+    let transferId: string | null = null;
+    if (plan.amount > 0) {
+      const op = await stripeOnce(
+        db,
+        { key, kind: "transfer", ref: plan.payoutId },
+        now,
+        async (_p, stripeKey) => ({ id: (await card.transfer({ amountMinor: plan.amount, currency: plan.currency, destination: plan.accountId, metadata: { purpose: "driver_payout", payoutId: plan.payoutId, driverId, op: key }, idempotencyKey: stripeKey, transferGroup: key })).id, ok: true }),
+        async () => {
+          const found = await card.findTransferByGroup(key);
+          return found ? { id: found.id, ok: true } : null;
+        },
+        // Fable security H1: a refusal is retried with a new key after the back-off (the driver's), one alert.
+        { alert: { driverId, zoneId: plan.zoneId, title: "Stripe refused a driver card payout transfer" } },
+      );
+      if (op.status !== "done" || !op.stripeId) continue;
+      transferId = op.stripeId;
+    } else {
+      await recordOp(db, key, { id: "", ok: true }, now);
+    }
+    const recorded = await db.transaction().execute(async (trx) => {
+      await trx.selectFrom("drivers").select("driver_id").where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
+      const payout = await trx.selectFrom("payouts").select(["status"]).where("payout_id", "=", plan.payoutId).forUpdate().executeTakeFirst();
+      if (await trx.selectFrom("card_transfers").select("payout_id").where("payout_id", "=", plan.payoutId).executeTakeFirst()) return false;
+      if (payout?.status !== "pending") {
+        if (transferId) await alertOnce(trx, `transfer_unrecorded:${plan.payoutId}`, { driverId, title: "A driver card transfer was sent for a payout no longer pending", detail: `${plan.payoutId} · ${transferId}` }, now);
+        return false;
+      }
+      if (plan.netted > 0) {
+        const owedBefore = (await owedByDriver(trx, [driverId], plan.currency)).get(driverId) ?? 0;
+        await recordPaidToMovera(trx, { adminId: null, driverId, zone: plan.zoneId, currency: plan.currency, amountMinor: plan.netted, owedBefore, reason: `Netted from card payout ${plan.payoutId}`, action: "driver.paid_movera_card_payout" }, now);
+      }
+      if (transferId) await trx.insertInto("card_transfers").values({ payout_id: plan.payoutId, driver_id: driverId, account_id: plan.accountId, transfer_id: transferId, currency: plan.currency, amount_minor: plan.amount, created_at: now }).execute();
+      for (const item of plan.items) {
+        await trx.insertInto("card_transfer_items").values({ payout_id: plan.payoutId, trip_id: item.tripId, driver_id: driverId, currency: plan.currency, amount_minor: item.amountMinor, held: item.held, hold_reason: item.reason ?? null, created_at: now }).onConflict((oc) => oc.columns(["payout_id", "trip_id"]).doNothing()).execute();
+      }
+      await trx.updateTable("payouts").set({ status: "paid", paid_at: now, paid_by: "stripe_connect" }).where("payout_id", "=", plan.payoutId).execute();
+      await freezePayoutSummary(trx, { payout_id: plan.payoutId, currency: plan.currency });
+      const heldOut = plan.items.filter((i) => i.held).reduce((sum, i) => sum + i.amountMinor, 0);
+      await payoutSentNotice(trx, { payout_id: plan.payoutId, driver_id: driverId, amount_minor: plan.amount, currency: plan.currency, held_minor: heldOut }, now);
+      return true;
+    });
+    if (recorded) sent++;
+  }
+  return sent;
+}
+
+/**
+ * Fable deep audit H2: a held-out ride share is sent once its money is settled (trips.card_available_on reached) and no
+ * dispute of that ride is open; after a lost dispute only its rest (amount − forfeited_minor) is sent (cardEvents.ts). Outbox key
+ * card_hold_release:<payout>:<trip>.
+ */
+export async function releaseHeldShares(db: Db, card: StripeCardApi, now: Date, limit = 50): Promise<number> {
+  const items = await db
+    .selectFrom("card_transfer_items as i")
+    .innerJoin("driver_payout_accounts as a", "a.driver_id", "i.driver_id")
+    .select(["i.payout_id", "i.trip_id", "i.driver_id", "i.currency", "i.amount_minor", "i.forfeited_minor", "a.account_id"])
+    .where("i.held", "=", true)
+    .where("i.outcome", "is", null)
+    .where("a.status", "=", "active")
+    .where(({ not, exists, selectFrom }) => not(exists(selectFrom("card_disputes as d").select("d.dispute_id").whereRef("d.trip_id", "=", "i.trip_id").where("d.closed_at", "is", null))))
+    .where(sql<boolean>`not exists (select 1 from trips t where t.trip_id = i.trip_id and t.card_available_on > ${now})`)
+    .where(notBackedOff(sql<string>`'release:' || i.payout_id || ':' || i.trip_id`, now))
+    .limit(limit)
+    .execute();
+  let released = 0;
+  for (const item of items) {
+    const key = `card_hold_release:${item.payout_id}:${item.trip_id}`;
+    const ref = `release:${item.payout_id}:${item.trip_id}`;
+    try {
+      // Owner 2026-12-14: after a lost dispute only the part Movera kept (forfeited_minor) stays; the rest is sent.
+      const amount = Number(item.amount_minor) - Number(item.forfeited_minor);
+      let transferId: string | null = null;
+      if (amount > 0) {
+        // Fable final review (SHOULD): the release amount is stored with its key; a rerun sends the stored amount.
+        const op = await stripeOnce<{ amountMinor: number }>(
+          db,
+          { key, kind: "transfer", ref: item.payout_id, payload: { amountMinor: amount } },
+          now,
+          async (p, stripeKey) => ({ id: (await card.transfer({ amountMinor: p.amountMinor, currency: item.currency, destination: item.account_id, metadata: { purpose: "driver_payout_release", payoutId: item.payout_id, tripId: item.trip_id, driverId: item.driver_id, op: key }, idempotencyKey: stripeKey, transferGroup: key })).id, ok: true }),
+          async () => {
+            const found = await card.findTransferByGroup(key);
+            return found ? { id: found.id, ok: true } : null;
+          },
+          // Fable security H1: a refusal is retried with a new key after this item's back-off, one alert.
+          { alert: { driverId: item.driver_id, title: "Stripe refused the release of a held driver share" } },
+        );
+        if (op.status !== "done") continue;
+        transferId = op.stripeId;
+      }
+      const done = await db.updateTable("card_transfer_items").set({ outcome: "released", release_transfer_id: transferId, released_at: now }).where("payout_id", "=", item.payout_id).where("trip_id", "=", item.trip_id).where("outcome", "is", null).executeTakeFirst();
+      if (Number(done.numUpdatedRows) > 0) released++;
+      await noteSuccess(db, ref);
+    } catch (error) {
+      await noteFailure(db, ref, error, now).catch(() => 0);
+      console.warn(JSON.stringify({ msg: "card release: item failed; the next run tries again", ref: key, error: (error as Error).message.slice(0, 200) }));
+    }
+  }
+  return released;
+}
+
+/** What he still owes from periods before `before`: his pending negative payouts less what he paid on them since. */
+export async function olderOwes(ex: Executor, driverId: string, currency: string, before: Date): Promise<number> {
+  const row = await ex
+    .selectFrom("payouts as p")
+    .select(sql<string>`coalesce(sum(p.amount_minor + ${PAID_AFTER_PAYOUT}), 0)`.as("sum"))
+    .where("p.driver_id", "=", driverId)
+    .where("p.currency", "=", currency)
+    .where("p.amount_minor", "<", "0")
+    .where("p.status", "in", ["pending", "pending_approval"])
+    .where("p.period_start", "<", before)
+    .executeTakeFirst();
+  return Math.max(0, -Number(row?.sum ?? 0));
+}
+
+/** The transfer run: every driver with an active account and a pending payout. */
+/**
+ * The weekly driver transfers on their own (admin / tests). Takes the card job's run lock (cardOps.ts withRunLock), so
+ * it never runs beside a card job run or another transferRun: 0 when the lock is taken. The card job calls
+ * transferRunLocked, inside the lock it already holds.
+ */
+export async function transferRun(db: Db, now: Date, limit = 50): Promise<number> {
+  let sent = 0;
+  await withRunLock(db, CARD_JOB_LOCK, async () => {
+    sent = await transferRunLocked(db, now, limit);
+  });
+  return sent;
+}
+
+/** transferRun's work; the caller holds CARD_JOB_LOCK. */
+export async function transferRunLocked(db: Db, now: Date, limit = 50): Promise<number> {
+  const card = cardFlows();
+  if (!card) return 0;
+  const drivers = await db
+    .selectFrom("driver_payout_accounts as a")
+    .innerJoin("payouts as p", "p.driver_id", "a.driver_id")
+    .select("a.driver_id")
+    .distinct()
+    .where("a.status", "=", "active")
+    .where("p.status", "=", "pending")
+    .where("p.amount_minor", ">", "0")
+    .where(notBackedOff(sql<string>`'driver:' || a.driver_id`, now))
+    .limit(limit)
+    .execute();
+  // Fable security 10: the platform balance must cover the planned transfers of each currency; if not, an alert for the
+  // admin and that currency waits for the next run (never a half run).
+  const planned = await db
+    .selectFrom("payouts as p")
+    .innerJoin("driver_payout_accounts as a", "a.driver_id", "p.driver_id")
+    .select(["p.currency", sql<string>`sum(p.amount_minor)`.as("sum")])
+    .where("a.status", "=", "active")
+    .where("p.status", "=", "pending")
+    .where("p.amount_minor", ">", "0")
+    .where(({ not, exists, selectFrom }) => not(exists(selectFrom("card_transfers").select("card_transfers.payout_id").whereRef("card_transfers.payout_id", "=", "p.payout_id"))))
+    .groupBy("p.currency")
+    .execute();
+  const short = new Set<string>();
+  for (const row of planned) {
+    const available = await card.availableBalance(row.currency);
+    if (available < Number(row.sum)) {
+      short.add(row.currency);
+      await alertOnce(db, `low_balance:${row.currency}:${now.toISOString().slice(0, 10)}`, { title: "Stripe balance is below the planned driver card payouts", detail: `${row.currency}: available ${available}, planned ${row.sum}` }, now);
+    }
+  }
+  let sent = 0;
+  for (const d of drivers) {
+    try {
+      sent += await transferDriver(db, card, d.driver_id, now, short);
+      await noteSuccess(db, `driver:${d.driver_id}`);
+    } catch (error) {
+      await noteFailure(db, `driver:${d.driver_id}`, error, now).catch(() => 0);
+      console.warn(JSON.stringify({ msg: "card transfer: driver failed; the next run tries again", ref: d.driver_id, error: (error as Error).message.slice(0, 200) }));
+    }
+  }
+  return sent;
+}

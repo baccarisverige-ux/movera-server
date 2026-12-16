@@ -1,4 +1,6 @@
 import { sql } from "kysely";
+import "../payments/cardSchema.js";
+import { CARD_JOB_LOCK, solveRefusedAlert } from "../payments/cardOps.js";
 import type { Principal } from "../auth/guard.js";
 import { adminCoversZone } from "../auth/guard.js";
 import { contract } from "../contract/contract.js";
@@ -14,6 +16,7 @@ import { frozenPartsOf, moveraPartsOf, type MoveraPart } from "./payoutParts.js"
 import { notify } from "../notifications/service.js";
 import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 import { moneyShown } from "../rules/money.js";
+import { payoutDetails, type PayoutDetails } from "./payoutDetails.js";
 
 /**
  * Payouts (contract v0.9.0 §16, contract.json#payouts, fixtures/payouts.json; owner decisions of 2026-10-27).
@@ -104,7 +107,7 @@ type PayoutRow = {
 };
 
 /** The Payout an admin sees (with the lines), or the driver (totals only); v0.18.89 §90: both with summary (two amounts). */
-export function payoutView(row: PayoutRow, viewer: "admin" | "driver", summary?: PayoutSummary, moveraParts?: readonly MoveraPart[]) {
+export function payoutView(row: PayoutRow, viewer: "admin" | "driver", summary?: PayoutSummary, moveraParts?: readonly MoveraPart[], details?: PayoutDetails, dueLocal?: string | null) {
   const money = (minor: number | string) => ({ amountMinor: Number(minor), currency: row.currency });
   const lines = (row.lines as { code: string; amountMinor: number; count?: number }[]).map((line) => ({ code: line.code, amount: money(line.amountMinor), ...(line.count !== undefined ? { count: line.count } : {}) }));
   return {
@@ -123,6 +126,10 @@ export function payoutView(row: PayoutRow, viewer: "admin" | "driver", summary?:
     ...(summary ? { summary } : {}),
     // v0.18.209 (contract.json#moveraCredit.payoutParts): each Movera part (driver and admin), only with movera_credit entries.
     ...(moveraParts?.length ? { moveraParts } : {}),
+    // v0.18.225 (contract.json#driverPayoutDetails): the lines of the week and its "Other" items, both views.
+    ...(details ? { breakdown: details.breakdown, adjustments: details.adjustments } : {}),
+    // v0.18.225 (driverPayoutDetails.payoutDueLocal): driver view, unpaid payout, his next payout moment (wall clock).
+    ...(viewer === "driver" && dueLocal && row.status !== "paid" ? { payoutDueLocal: dueLocal } : {}),
     ...(viewer === "admin"
       ? {
           lines,
@@ -248,11 +255,13 @@ async function paidAfterPeriod(trx: Trx, driverId: string, currency: string, per
 }
 
 /** payoutView for a page of payouts, each with its summary (one batched read for the page). */
-export async function payoutViews(ex: Executor, rows: readonly PayoutRow[], viewer: "admin" | "driver") {
+export async function payoutViews(ex: Executor, rows: readonly PayoutRow[], viewer: "admin" | "driver", dueLocal: string | null = null) {
   const summaries = await payoutSummaries(ex, rows, viewer);
   // v0.18.209 (moveraCredit.payoutParts.frozen): a paid payout's frozen rows, else read live (entries never move).
   const live = await moveraPartsOf(ex, rows.filter((r) => frozenPartsOf(r) === undefined).map((r) => r.payout_id));
-  return rows.map((row) => payoutView(row, viewer, summaries.get(row.payout_id), frozenPartsOf(row) ?? live.get(row.payout_id)));
+  // v0.18.225 (driverPayoutDetails.breakdown): moveraGets is the viewer's Payout.summary.moveraGets.
+  const details = await payoutDetails(ex, rows, viewer, (id) => summaries.get(id)?.moveraGets);
+  return rows.map((row) => payoutView(row, viewer, summaries.get(row.payout_id), frozenPartsOf(row) ?? live.get(row.payout_id), details.get(row.payout_id), dueLocal));
 }
 
 /** The first payout of makePayouts (kept for callers that make one period of one currency). */
@@ -476,7 +485,21 @@ export async function driverPayouts(ex: Executor, driverId: string, input: { cur
   const page = rows.slice(0, input.limit);
   const last = page[page.length - 1];
   const next = await nextPayoutOf(ex, driverId, now);
-  return { items: await payoutViews(ex, page as PayoutRow[], "driver"), nextCursor: rows.length > input.limit && last ? cursorOf(last.created_at, last.payout_id) : null, ...(next ?? {}) };
+  return { items: await payoutViews(ex, page as PayoutRow[], "driver", next?.nextPayoutLocal ?? null), nextCursor: rows.length > input.limit && last ? cursorOf(last.created_at, last.payout_id) : null, ...(next ?? {}) };
+}
+
+/**
+ * GET /driver/payouts/week?periodStart= (v0.18.225, contract.json#driverPayoutDetails.weekRead): his payout whose period
+ * starts at that instant, the same view as one item of GET /driver/payouts. Two currencies that week: `currency` picks
+ * one, else the newest. None: 404 payout_not_found.
+ */
+export async function driverPayoutWeek(ex: Executor, driverId: string, input: { periodStart: string; currency?: string }, now: Date = new Date()) {
+  let q = ex.selectFrom("payouts").selectAll().where("driver_id", "=", driverId).where("period_start", "=", new Date(input.periodStart));
+  if (input.currency) q = q.where("currency", "=", input.currency);
+  const row = await q.orderBy("created_at", "desc").orderBy("payout_id", "desc").limit(1).executeTakeFirst();
+  if (row === undefined) throw notFound("No payout for that week.", "payout_not_found");
+  const next = await nextPayoutOf(ex, driverId, now);
+  return (await payoutViews(ex, [row as PayoutRow], "driver", next?.nextPayoutLocal ?? null))[0]!;
 }
 
 async function payoutForAdmin(ex: Executor, who: Principal, payoutId: string, lock = false): Promise<PayoutRow> {
@@ -507,7 +530,7 @@ export async function createPayout(trx: Trx, who: Principal, body: { driverId: s
 }
 
 /** POST /admin/payouts/{payoutId}/paid: Mark as paid. */
-export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string, body: { note?: string }, now: Date) {
+export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string, body: { note?: string; reason?: string }, now: Date) {
   // J8b round 2 (supervisor SF2; lock order driver → payouts, as "Driver paid Movera", Create payout and the payout
   // step): his driver row first. The payout row is written twice here (paid, then the frozen summary), and the second
   // write takes a key share on his driver row by the foreign key: with the payout locked first, this and a "Driver paid
@@ -518,10 +541,17 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   const row = await payoutForAdmin(trx, who, payoutId, true);
   if (row.status === "paid") throw new ApiError("invalid_transition", "This payout is already paid.", { reason: "already_paid" });
   if (row.status === "pending_approval") throw new ApiError("conflict", "This payout's run is not approved yet.", { reason: "run_not_approved" });
+  // v0.18.223 (Fable 2026-12-14, 3): a payout Stripe Connect pays (a transfer made, or the driver's account active) is
+  // never marked paid by hand too.
+  // Fable security H1 (contract.json#cardPayments.transferRefused): a transfer Stripe refused may be closed by the
+  // admin with a required reason (paid another way); the outbox row is closed in this transaction, so the card job never
+  // sends it after. A transfer being sent right now (lease live) or never refused stays 409.
+  const closedTransfer = await closeRefusedTransfer(trx, who, payoutId, body.reason, now);
+  if (!closedTransfer && (await cardPaysPayout(trx, payoutId, row.driver_id))) throw new ApiError("conflict", "This payout is paid by card transfer (Stripe Connect).", { reason: "paid_by_card_transfer" });
   await trx.updateTable("payouts").set({ status: "paid", paid_at: now, paid_by: who.subjectId, ...(body.note ? { note: body.note } : {}) }).where("payout_id", "=", payoutId).execute();
   // v0.18.95 BQ-M26 (payoutSummary.frozenWhenPaid): the numbers at this moment are the payout's numbers from now on.
   await freezePayoutSummary(trx, row);
-  await audit(trx, { adminId: who.subjectId, action: "payout.paid", targetType: "payout", targetId: payoutId, zoneId: row.zone_id, detail: body.note ? { note: body.note } : {}, at: now });
+  await audit(trx, { adminId: who.subjectId, action: "payout.paid", targetType: "payout", targetId: payoutId, zoneId: row.zone_id, detail: { ...(body.note ? { note: body.note } : {}), ...(closedTransfer ? { reason: body.reason, closedTransfer } : {}) }, at: now });
   // v0.18.202 step 4c (contract.json#driverNoticeGroups.payoutSent): the driver is told, in this transaction (push after commit).
   await payoutSentNotice(trx, row, now);
   return (await payoutViews(trx, [await payoutForAdmin(trx, who, payoutId)], "admin"))[0]!;
@@ -591,20 +621,56 @@ export async function approvePayoutRun(trx: Trx, who: Principal, body: { country
 }
 
 type Lang = "sv" | "fr" | "en";
-const PAYOUT_SENT = (contract as unknown as { driverNoticeGroups: { payoutSent: { kind: string; deepLink: string; texts: { title: Record<Lang, string>; body: Record<Lang, string> } } } }).driverNoticeGroups.payoutSent;
+const PAYOUT_SENT = (contract as unknown as { driverNoticeGroups: { payoutSent: { kind: string; deepLink: string; texts: { title: Record<Lang, string>; body: Record<Lang, string> }; textsHeld: { body: Record<Lang, string> } } } }).driverNoticeGroups.payoutSent;
 
 /** v0.18.202 step 4c: one payout_sent notice for a payout to the driver (never one of 0 or less: he owes Movera). */
-async function payoutSentNotice(trx: Trx, row: { payout_id: string; driver_id: string; amount_minor: number | string; currency: string }, now: Date): Promise<void> {
+export async function payoutSentNotice(trx: Trx, row: { payout_id: string; driver_id: string; amount_minor: number | string; currency: string; held_minor?: number }, now: Date): Promise<void> {
   const amount = { amountMinor: Number(row.amount_minor), currency: row.currency };
-  if (!(amount.amountMinor > 0)) return;
+  // Fable round 4 (driverNoticeGroups.payoutSent.textsHeld): a card transfer with a part held out names that part, so
+  // the notice says what reached the bank and what comes later (the same as the payout's breakdown.held).
+  const held = row.held_minor && row.held_minor > 0 ? { amountMinor: row.held_minor, currency: row.currency } : null;
+  if (!(amount.amountMinor > 0) && !held) return;
   const driver = await trx.selectFrom("drivers").select("language").where("driver_id", "=", row.driver_id).executeTakeFirst();
   if (!driver) return;
   const lang: Lang = ownLanguage(driver.language) ?? pickNoticeLanguage(null, await personCountry(trx, "driver", row.driver_id));
   const shown = moneyShown(amount);
-  const body = Object.fromEntries(Object.entries(PAYOUT_SENT.texts.body).map(([l, b]) => [l, b.replace("{amount}", shown)])) as Record<Lang, string>;
+  const bodies = held ? PAYOUT_SENT.textsHeld.body : PAYOUT_SENT.texts.body;
+  const body = Object.fromEntries(Object.entries(bodies).map(([l, b]) => [l, b.replace("{amount}", shown).replace("{held}", held ? moneyShown(held) : "")])) as Record<Lang, string>;
   await notify(trx, {
     audience: "driver", subjectId: row.driver_id, kind: PAYOUT_SENT.kind, title: PAYOUT_SENT.texts.title[lang], body: body[lang],
     deepLink: PAYOUT_SENT.deepLink.replace("{payoutId}", row.payout_id),
-    data: { payoutId: row.payout_id, amount, texts: { title: PAYOUT_SENT.texts.title, body } },
+    data: { payoutId: row.payout_id, amount, ...(held ? { held } : {}), texts: { title: PAYOUT_SENT.texts.title, body } },
   }, now);
+}
+
+/**
+ * Fable security H1: the payout's Connect transfer was refused by Stripe (op pending, refusals > 0, nothing sent): with
+ * a reason it is closed (status declined, who and why kept) and its key returned; without one, 400 reason_required. Not
+ * refused (or being sent right now): null, and the usual paid_by_card_transfer rule applies.
+ */
+async function closeRefusedTransfer(trx: Trx, who: Principal, payoutId: string, reason: string | undefined, now: Date): Promise<string | null> {
+  const key = `card_payout:${payoutId}`;
+  const op = await trx.selectFrom("card_ops").select(["status", "refusals", "lease_until"]).where("op_key", "=", key).forUpdate().executeTakeFirst();
+  if (!op || op.status !== "pending" || !op.refusals || (op.lease_until && op.lease_until > now)) return null;
+  if (await trx.selectFrom("card_transfers").select("payout_id").where("payout_id", "=", payoutId).executeTakeFirst()) return null;
+  if (!reason) throw badRequest("Stripe refused this payout's transfer: give the reason you mark it paid (how it was paid).", "reason_required");
+  // Fable re-check: never beside a card job run (it may be sending this transfer's next try): the card job's own lock,
+  // for this transaction only. Taken elsewhere = 409 card_job_running and nothing is closed.
+  const got = await sql<{ ok: boolean }>`SELECT pg_try_advisory_xact_lock(hashtext(${CARD_JOB_LOCK})) AS ok`.execute(trx);
+  if (got.rows[0]?.ok !== true) throw new ApiError("conflict", "Card payouts are being sent right now. Try again in a minute.", { reason: "card_job_running" });
+  await solveRefusedAlert(trx, key, who.subjectId, now);
+  await trx.updateTable("card_ops").set({ status: "declined", done_at: now, result: JSON.stringify({ closedBy: who.subjectId, reason }) }).where("op_key", "=", key).where("status", "=", "pending").execute();
+  return key;
+}
+
+/** v0.18.223: the payout has a Stripe transfer, or its driver's Stripe Connect account is active (the card job pays it). */
+async function cardPaysPayout(ex: Executor, payoutId: string, driverId: string): Promise<boolean> {
+  const sent = await ex.selectFrom("card_transfers").select("payout_id").where("payout_id", "=", payoutId).executeTakeFirst();
+  if (sent) return true;
+  // Fable 2 (SHOULD, mark-as-paid race): a transfer the card job has claimed (outbox row pending or done) is in flight,
+  // even if the driver's account turned pending since: never marked paid by hand beside it.
+  const claimed = await ex.selectFrom("card_ops").select("status").where("op_key", "=", `card_payout:${payoutId}`).where("status", "in", ["pending", "done"]).executeTakeFirst();
+  if (claimed) return true;
+  const account = await ex.selectFrom("driver_payout_accounts").select("status").where("driver_id", "=", driverId).executeTakeFirst();
+  return account?.status === "active";
 }

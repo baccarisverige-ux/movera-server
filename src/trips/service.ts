@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { resolveAirportPlaces } from "../airports/service.js";
 import { holdAtBooking } from "../promotions/wire.js";
 import { maxRiderDebtOf, riderDebt } from "../riders/debt.js";
@@ -6,12 +7,14 @@ import { checkOpenBookedCap, checkWindow, planBookedRide } from "../reservations
 import { LIST_HELD } from "../reservations/view.js";
 import { appendTripEvent } from "../db/tripLog.js";
 import { checkPaymentMethod } from "./finish.js";
+import { cancelHoldQuietly, cardHoldAtBooking, placeCardHold, shownHoldPercentOf, type PlacedHold } from "../payments/rideCard.js";
+import { holdAmountOf, isCardMethod } from "../payments/cardZone.js";
 import { commissionOf } from "../rules/commission.js";
 import { TERMS_REASON, termsAccepted } from "../content/routes.js";
 import { sql } from "kysely";
 import { contract } from "../contract/contract.js";
 import { schemaProblem } from "../contract/schemas.js";
-import type { Executor, Trx } from "../db/db.js";
+import type { Db, Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { riderBlocked, suspendedError } from "../riders/moderation.js";
@@ -63,6 +66,8 @@ type CreateTrip = {
   /** v0.18.174 (contract.json#priceChangeAsk): the quote the rider saw, and whether he accepted a higher fresh price. */
   agreedQuoteId?: string;
   priceAccepted?: boolean;
+  /** Fable research M1 (contract.json#cardPayments.holdShown): the card hold the rider saw on the quote. */
+  cardHoldShown?: { amountMinor: number; currency: string };
 };
 
 const samePlace = (a: Place, b: Place) => Math.abs(a.lat - b.lat) < 1e-7 && Math.abs(a.lng - b.lng) < 1e-7;
@@ -100,9 +105,63 @@ async function quotedPricing(ex: Executor, quote: { zone_id: string; pricing_ver
  */
 const PAYMENT_METHODS = (contract as unknown as { paymentMethods: string[] }).paymentMethods;
 
-export async function createTrip(trx: Trx, riderId: string, request: unknown, options: { paymentMethods: readonly string[]; now: Date; app?: AppClient | null }): Promise<TripRow> {
-  // v0.18.10 (contract.json#finish.paymentMethods.booking): a method that no longer exists (google_pay) gets its clear
-  // reason, not a schema error.
+/**
+ * Fable final review (SHOULD, M10): the card hold of a booking is placed BEFORE POST /trips opens its transaction (no
+ * row lock while Stripe answers). Fable re-review (MUST): one idempotency key PER TRY (ride_hold:quote:<quote>:<try id>):
+ * a booking that failed after its hold (its hold cancelled) and is sent again never gets Stripe's replay of the
+ * cancelled hold. The transaction records it (createTrip);
+ * a hold it did not record (an error, a refused booking) is cancelled at once (dropUnusedBookingHold) and by the orphan
+ * sweep. Undefined = nothing prepared (not a card booking, or the quote is already used / expired / not this rider's:
+ * the transaction answers that).
+ */
+export async function prepareBookingHold(db: Db, riderId: string, request: unknown, supported: readonly string[], now: Date): Promise<PlacedHold | null | undefined> {
+  const body = (request ?? {}) as Partial<CreateTrip>;
+  if (typeof body.paymentMethod !== "string" || !isCardMethod(body.paymentMethod) || typeof body.quoteId !== "string") return undefined;
+  const quote = await db.selectFrom("quotes").selectAll().where("quote_id", "=", body.quoteId).executeTakeFirst();
+  if (!quote || quote.rider_id !== riderId || quote.used_at !== null || quote.expires_at.getTime() <= now.getTime()) return undefined;
+  if ((quote as { upgrade_for_trip_id?: string | null }).upgrade_for_trip_id) return undefined;
+  if (body.kind !== "live" && body.kind !== "scheduled") return undefined;
+  const debt = await riderDebt(db, riderId, quote.currency);
+  const rules = await bookingRulesFor(db, quote.zone_id, body.kind, String(body.categoryId ?? quote.category_id), await quotedPricing(db, quote), debt > 0 ? true : body.walletFirst);
+  const wallet = rules.walletFirst ? await walletCovers(db, riderId, quote.currency, Number(quote.total_minor)) : 0;
+  // Fable research M1 (contract.json#cardPayments.holdShown): never hold more than the rider saw. A booking that sends
+  // back the amount shown is refused (409 card_hold_changed, nothing held) when the real hold is higher.
+  const shown = body.cardHoldShown;
+  // Card off in the zone: nothing is held; the transaction answers the method.
+  const pct = shown && typeof shown.amountMinor === "number" ? await shownHoldPercentOf(db, quote.zone_id) : null;
+  if (shown && pct !== null) {
+    const expected = holdAmountOf(Math.max(0, Number(quote.total_minor) - wallet), pct);
+    if (expected > shown.amountMinor || shown.currency !== quote.currency) throw holdChanged(expected);
+  }
+  try {
+    await checkPaymentMethod(db, quote.zone_id, body.paymentMethod, supported);
+    return await placeCardHold(db, { tripId: null, quoteId: quote.quote_id, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - wallet, idempotencyKey: `ride_hold:quote:${quote.quote_id}:${randomBytes(8).toString("hex")}` }, now);
+  } catch (error) {
+    // Only Stripe's answers (402 declined / bank check) come from here; any other problem (method off, card not saved,
+    // card payments not available) is left to the booking transaction, which answers it in its usual order.
+    const reason = error instanceof ApiError ? error.options.reason : undefined;
+    if (reason === "payment_declined" || reason === "payment_action_required") throw error;
+    // Fable re-review (SHOULD): no answer from Stripe (an outage, a timeout) fails the booking at once with
+    // payments_unavailable; it is never tried again inside the booking transaction.
+    if (reason === "payments_unavailable" || !(error instanceof ApiError)) throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });
+    return undefined;
+  }
+}
+
+/** contract.json#cardPayments.holdShown: 409 card_hold_changed, details exactly cardHold:<amountMinor> (the real hold). */
+const holdChanged = (expectedMinor: number) =>
+  new ApiError("conflict", "The amount held on your card changed. Check it and confirm again.", { reason: "card_hold_changed", details: [`cardHold:${expectedMinor}`] });
+
+/** A prepared booking hold no trip took (the booking failed or was refused) is cancelled at once (never throws). */
+export async function dropUnusedBookingHold(db: Db, placed: PlacedHold | null | undefined): Promise<void> {
+  if (!placed) return;
+  const taken = await db.selectFrom("trips").select("trip_id").where("payment_intent_id", "=", placed.intentId).executeTakeFirst();
+  if (!taken) await cancelHoldQuietly(placed.intentId);
+}
+
+export async function createTrip(trx: Trx, riderId: string, request: unknown, options: { paymentMethods: readonly string[]; now: Date; app?: AppClient | null; placedHold?: PlacedHold | null }): Promise<TripRow> {
+  // v0.18.10 (contract.json#finish.paymentMethods.booking): a method that does not exist (wallet, unknown) gets its clear
+  // reason, not a schema error. (google_pay is a method again since v0.18.223, cardPayments.googlePay.)
   const asked = (request as { paymentMethod?: unknown } | null)?.paymentMethod;
   if (typeof asked === "string" && !PAYMENT_METHODS.includes(asked)) throw badRequest("This payment method cannot be used. Choose another one.", "payment_method_not_available");
   // v0.18.205 (contract.json#guestBooking): the guest name is checked and normalised first (its own reason; the message
@@ -151,6 +210,10 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   // v0.18.10 (contract.json#finish.paymentMethods.booking): off in the zone's admin settings, coming soon (the server does
   // not take it yet) or not a method at all, each with its own reason; never a silent fail.
   await checkPaymentMethod(trx, quote.zone_id, body.paymentMethod, options.paymentMethods);
+  // Fable 2 M4 (contract.json#cardPayments.businessProfile, owner rule): a business ride is paid by card, Apple Pay or
+  // Google Pay only, never cash and never the wallet.
+  const business = (request as { rideProfile?: unknown }).rideProfile === "business";
+  if (business && !isCardMethod(body.paymentMethod)) throw badRequest("A business ride is paid by card, Apple Pay or Google Pay.", "business_profile_card_only");
   // v0.11.0 §20: a zone closed since the quote takes no new rides ("Movera isn't here yet").
   const zoneRow = await trx.selectFrom("zones").select("open").where("zone_id", "=", quote.zone_id).executeTakeFirst();
   if (zoneRow?.open !== true) throw new ApiError("forbidden", "Movera is not available here yet.", { reason: "service_not_available" });
@@ -223,6 +286,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
         commission_minor: commissionOf(Number(quote.total_minor), quote.fare_lines, driverEarnings, 0, 0),
         payment_method: body.paymentMethod,
         payment_method_id: body.paymentMethodId ?? null,
+        ride_profile: business ? "business" : null,
         payment_status: null,
         wallet_applied_minor: walletApplied,
         waiting: null,
@@ -253,18 +317,28 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
     }
     throw error;
   }
-  await trx.updateTable("quotes").set({ used_at: now }).where("quote_id", "=", quote.quote_id).execute();
+  // v0.18.223 (contract.json#cardPayments.hold): a card / Apple Pay ride (now or booked) is HELD now, never captured at
+  // booking; a refused card is 402 payment_declined and this whole booking rolls back (nothing is booked).
+  const heldIntent = await cardHoldAtBooking(trx, { tripId, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - walletApplied }, now, options.placedHold);
+  // Fable 2026-12-14 (2): any error after the hold rolls the booking back; the hold is cancelled at once (and the orphan
+  // sweep cancels one whose transaction failed later, at commit).
+  try {
+    await trx.updateTable("quotes").set({ used_at: now }).where("quote_id", "=", quote.quote_id).execute();
 
-  let trip = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
-  trip = await applyCommand(trx, trip, { command: "request", actor: "rider", now });
-  if (trip.kind === "live") {
-    trip = await applyCommand(trx, trip, { command: "start_search", actor: "system", now, set: { search_started_at: now } });
-    await startSearch(trx, trip, now);
-  } else {
-    // v0.18.17 (contract.json#bookLater.plan): now-mode searches at once, list-mode goes on Scheduled rides + notice.
-    trip = await planBookedRide(trx, trip, now);
+    let trip = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    trip = await applyCommand(trx, trip, { command: "request", actor: "rider", now });
+    if (trip.kind === "live") {
+      trip = await applyCommand(trx, trip, { command: "start_search", actor: "system", now, set: { search_started_at: now } });
+      await startSearch(trx, trip, now);
+    } else {
+      // v0.18.17 (contract.json#bookLater.plan): now-mode searches at once, list-mode goes on Scheduled rides + notice.
+      trip = await planBookedRide(trx, trip, now);
+    }
+    return trip;
+  } catch (error) {
+    if (heldIntent && heldIntent !== options.placedHold?.intentId) await cancelHoldQuietly(heldIntent);
+    throw error;
   }
-  return trip;
 }
 
 export async function getTrip(ex: Executor, tripId: string, who: MessageWho, now: Date = new Date()): Promise<Record<string, unknown>> {
@@ -425,7 +499,8 @@ export async function riderCancel(
   const cancelled = await applyCommand(trx, trip, { command: "cancel", actor: "rider", now, set: { ...money, cancellation: JSON.stringify(cancellation), ended_by_command: "cancel", ended_at: now, search_step: null, driver_adjustments_minor: 0 } });
   await stopSearch(trx, cancelled, now);
   await afterRiderCancel(trx, trip, cancelled, charged, now);
-  return cancelled;
+  // A card fee is marked paid by card in afterRiderCancel (chargeRiderFee): the answer shows the row as it is now.
+  return trx.selectFrom("trips").selectAll().where("trip_id", "=", cancelled.trip_id).executeTakeFirstOrThrow();
 }
 
 /** POST /trips/{id}/cancel-reason (v0.4.4): the reason after a cancel-first; no version change, no event. */

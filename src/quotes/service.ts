@@ -1,4 +1,6 @@
 import { sql } from "kysely";
+import { holdAmountOf } from "../payments/cardZone.js";
+import { shownHoldPercentOf } from "../payments/rideCard.js";
 import { riderDebt, DEBT_MODEL_SINCE } from "../riders/debt.js";
 import { contractAtLeast } from "../drivers/reminders.js";
 import { checkTripLength, checkWindow } from "../reservations/service.js";
@@ -47,6 +49,8 @@ export type QuoteView = {
   quoteId: string;
   categoryId: string;
   total: { amountMinor: number; currency: string };
+  /** Fable research M1: the amount a card booking holds (zones with card on only). */
+  cardHold?: { amount: { amountMinor: number; currency: string } };
   fareLines: FareLine[];
   expiresAt: string;
   pickup: Place;
@@ -273,6 +277,10 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
   }
   if (body.lockFromQuoteId !== undefined) await applyPickupLock(trx, body, riderId, zone, extras, quotes, now);
   const warning = await samePointWarning(trx, zone.zoneId, body);
+  // Fable research M1 (contract.json#cardPayments.holdShown): in a zone with card on, each quote names the amount a card
+  // booking holds (price + the hold %, rounded up), shown above the confirm button. Prices and cash quotes are unchanged.
+  const holdPct = await shownHoldPercentOf(trx, zone.zoneId);
+  if (holdPct !== null) for (const q of quotes) q.cardHold = { amount: { amountMinor: holdAmountOf(q.total.amountMinor, holdPct), currency: q.total.currency } };
   return { quotes, zoneId: zone.zoneId, serverTime: now.toISOString(), ...(warning ? { warnings: [warning] } : {}) };
 }
 

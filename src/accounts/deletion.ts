@@ -232,6 +232,9 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
     await run("rider_places_imported", sql`DELETE FROM rider_places_imported WHERE rider_id = ${a.id}`);
     await run("rider_phone_data", sql`DELETE FROM rider_phone_data WHERE rider_id = ${a.id}`);
     await run("rider_favourite_drivers", sql`DELETE FROM rider_favourite_drivers WHERE rider_id = ${a.id}`);
+    // Fable research M6 (contract.json#cardPayments.erasure): her Stripe customer is deleted by the card job (no Stripe
+    // call in this transaction): one queued card_ops row per customer.
+    await run("stripe_customer_queued", sql`INSERT INTO card_ops (op_key, kind, ref_id, status, payload, created_at) SELECT 'customer_delete:' || rider_id, 'customer_delete', rider_id, 'pending', jsonb_build_object('customerId', customer_id), ${now} FROM rider_stripe_customers WHERE rider_id = ${a.id} ON CONFLICT (op_key) DO NOTHING`);
     // v0.18.213 (contract.json#promotions.deletion): enrolments and open holds go; counted discounts and voucher
     // credits are money records and stay without the rider id.
     Object.assign(counts, await erasePromotionRows(trx, a.id, now));
