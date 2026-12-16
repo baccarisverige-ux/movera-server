@@ -31,7 +31,7 @@ describe("0171 then 0172 on a database at 0170 (the live server)", () => {
     await q(`UPDATE trips SET payment_method = 'cash', payment_status = 'captured' WHERE trip_id = 'trp_live_card'`);
     const before = (await q(`SELECT * FROM trips ORDER BY trip_id`)).rows;
 
-    expect(await migrate(database.pool)).toEqual(["0171_pickup_lock.sql", "0172_card_payments.sql", "0173_airport_pickups.sql", "0174_payout_adjustments.sql", "0175_card_review_fixes.sql", "0176_refund_destination_card.sql", "0177_card_transfer_refusals.sql"]);
+    expect(await migrate(database.pool)).toEqual(["0171_pickup_lock.sql", "0172_card_payments.sql", "0173_airport_pickups.sql", "0174_payout_adjustments.sql", "0175_card_review_fixes.sql", "0176_refund_destination_card.sql", "0177_card_transfer_refusals.sql", "0195_business_receipt_email.sql"]);
     const after = (await q(`SELECT * FROM trips ORDER BY trip_id`)).rows;
     expect(after).toEqual(before.map((r) => ({ ...r, payment_intent_id: null, hold_amount_minor: null, hold_expires_at: null, card_state: null, card_captured_minor: null, card_available_on: null, ride_profile: null })));
     for (const table of ["rider_stripe_customers", "rider_cards", "rider_card_debts", "driver_payout_accounts", "card_transfers", "card_disputes", "card_alerts", "card_ops", "card_transfer_items", "card_job_failures", "trip_card_holds", "card_dispute_adjustments"]) {
