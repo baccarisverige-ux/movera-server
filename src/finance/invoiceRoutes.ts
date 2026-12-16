@@ -50,9 +50,13 @@ export async function invoiceRoutes(app: FastifyInstance, deps: { db: Db; jwtSec
   // v0.18.226 P1b step 2C (contract.json#sellerDetails.invoice.pdf): the PDF siblings. Made from the stored invoice at
   // each request, never stored; errors are the JSON route's errors.
   const langOf = (request: FastifyRequest) => parseBody(z.object({ lang: z.enum(["sv", "fr", "en"]).optional() }).passthrough(), request.query ?? {}).lang;
-  const timeZoneOf = async (trx: Trx, zoneId: string) => {
-    const zone = await trx.selectFrom("zones").select("time_zone").where("zone_id", "=", zoneId).executeTakeFirst();
-    if (!zone?.time_zone) throw new Error(`zone ${zoneId} has no time zone`);
+  const timeZoneOf = async (trx: Trx, trip: { trip_id: string; zone_id: string }) => {
+    const zone = await trx.selectFrom("zones").select("time_zone").where("zone_id", "=", trip.zone_id).executeTakeFirst();
+    if (!zone?.time_zone) {
+      // Fable 2C note a: still a 500 (no silent default time zone on a legal document), logged so it can be found.
+      console.error(JSON.stringify({ level: "error", msg: "invoice pdf: zone has no time zone", tripId: trip.trip_id, zoneId: trip.zone_id }));
+      throw new Error(`zone ${trip.zone_id} has no time zone`);
+    }
     return zone.time_zone;
   };
   const sendPdf = (reply: FastifyReply, number: string, bytes: Uint8Array) =>
@@ -67,7 +71,7 @@ export async function invoiceRoutes(app: FastifyInstance, deps: { db: Db; jwtSec
       const view = await rideInvoiceView(trx, trip, { actor: "rider", id: who.subjectId }, now());
       const rider = await trx.selectFrom("riders").select("language").where("rider_id", "=", trip.rider_id).executeTakeFirst();
       const doc = view.invoice as unknown as InvoiceDoc;
-      return { invoice: doc, lang: pdfLang({ lang: asked }, rider?.language, doc.country), timeZone: await timeZoneOf(trx, trip.zone_id) };
+      return { invoice: doc, lang: pdfLang({ lang: asked }, rider?.language, doc.country), timeZone: await timeZoneOf(trx, trip) };
     });
     return sendPdf(reply, invoice.number, await renderInvoicePdf({ kind: "invoice", invoice }, lang, timeZone));
   });
@@ -84,7 +88,7 @@ export async function invoiceRoutes(app: FastifyInstance, deps: { db: Db; jwtSec
       const view = await rideInvoiceView(trx, trip, { actor: "admin", id: who.subjectId }, now());
       const doc = view.invoice as unknown as InvoiceDoc;
       await audit(trx, { adminId: who.subjectId, action: "invoice.download", targetType: "trip", targetId: trip.trip_id, zoneId: trip.zone_id, detail: { number: doc.number, format: "pdf" }, at: now() });
-      return { invoice: doc, timeZone: await timeZoneOf(trx, trip.zone_id) };
+      return { invoice: doc, timeZone: await timeZoneOf(trx, trip) };
     });
     return sendPdf(reply, invoice.number, await renderInvoicePdf({ kind: "invoice", invoice }, pdfLang({ lang: asked }, null, invoice.country), timeZone));
   });
@@ -97,7 +101,7 @@ export async function invoiceRoutes(app: FastifyInstance, deps: { db: Db; jwtSec
       const credit = (view.creditNotes as unknown as Array<CreditDoc & { creditNoteId: string }>).find((c) => c.creditNoteId === creditNoteId);
       if (!credit) throw new ApiError("not_found", "No such credit note.", { reason: "credit_note_not_found" });
       await audit(trx, { adminId: who.subjectId, action: "creditnote.download", targetType: "trip", targetId: trip.trip_id, zoneId: trip.zone_id, detail: { number: credit.number, invoiceNumber: credit.invoiceNumber }, at: now() });
-      return { invoice: view.invoice as unknown as InvoiceDoc, credit, timeZone: await timeZoneOf(trx, trip.zone_id) };
+      return { invoice: view.invoice as unknown as InvoiceDoc, credit, timeZone: await timeZoneOf(trx, trip) };
     });
     return sendPdf(reply, credit.number, await renderInvoicePdf({ kind: "credit_note", invoice, credit }, pdfLang({ lang: asked }, null, invoice.country), timeZone));
   });

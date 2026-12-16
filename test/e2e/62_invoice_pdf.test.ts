@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { sql } from "kysely";
 import { newId } from "../../src/ids.js";
 import { pdfText } from "../support/pdfText.js";
@@ -137,5 +137,20 @@ describe("v0.18.226 invoice PDF routes", () => {
     expect(json(unknown.bytes)).toMatchObject({ reason: "credit_note_not_found" });
     // No rider route for a credit note yet (open item: the admin sends it).
     expect((await raw(rider, `/trips/${tripId}/credit-notes/${cn.creditNoteId}.pdf`)).status).toBe(404);
+  });
+
+  it("2C note a: a zone with an empty time zone is a 500 (no default), logged with the trip id and the zone id", async () => {
+    const zoneId = (await sim.db.selectFrom("trips").select("zone_id").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).zone_id;
+    const zone = await sim.db.selectFrom("zones").select("time_zone").where("zone_id", "=", zoneId).executeTakeFirstOrThrow();
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await sim.db.updateTable("zones").set({ time_zone: "" }).where("zone_id", "=", zoneId).execute();
+      expect((await raw(rider, `/trips/${tripId}/invoice.pdf`)).status).toBe(500);
+      const logged = spy.mock.calls.map((c) => String(c[0])).find((l) => l.includes("zone has no time zone"));
+      expect(logged && JSON.parse(logged)).toMatchObject({ level: "error", tripId, zoneId });
+    } finally {
+      spy.mockRestore();
+      await sim.db.updateTable("zones").set({ time_zone: zone.time_zone }).where("zone_id", "=", zoneId).execute();
+    }
   });
 });

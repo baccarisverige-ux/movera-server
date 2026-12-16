@@ -16078,7 +16078,12 @@ paths:
       description: 'v0.18.10: GET /trips/{tripId}/receipt (rider, own trip) → Receipt; the driver reads GET /driver/trips/{tripId}/receipt
         (own trip, without the rider''s wallet), the admin GET /admin/trips/{tripId}/receipt (trips.read). Only for an ended
         trip that was paid (payment_status captured / partially_refunded / refunded) or a fee trip; else 409 invalid_transition,
-        reason receipt_not_ready.'
+        reason receipt_not_ready. Step 2E (orchestrator ruling after the owner''s "hide exact addresses in the driver''s trip
+        history", 2026-12-16): for an ENDED trip (driverTripHistory.statuses) GET /driver/trips and GET /driver/trips/{tripId}/receipt
+        send every place (pickup, dropoff, stops[], routeChange.pickup/dropoff/stops[]) as { address: the street WITHOUT its
+        house number and the town (postcode, region and country dropped), lat, lng rounded to 3 decimals } and nothing else
+        of the place — same rule as driverTripDetails.places.mask. GET /trips/{tripId} (also for the driver), the waybill,
+        and the rider''s and the admin''s receipts keep the exact places; old driver apps only show the shorter text.'
       tags:
       - Driver · Trip
       x-actor:
@@ -20321,7 +20326,13 @@ paths:
         database (the trips_driver_last index on driver_id), nothing kept in a server copy, so it is the same on every copy.
         Counted in the normal read limit (rateLimit); never shed for repeat timers (it is not one). Driver app: History loads
         page by page from GET /driver/trips (Load more), shows the server''s earned as the trip''s money, and keeps the rows
-        on the phone only to show them offline; on a server answer the server rows win (by tripId). Texts sv / fr / en.'
+        on the phone only to show them offline; on a server answer the server rows win (by tripId). Texts sv / fr / en. Step
+        2E (orchestrator ruling after the owner''s "hide exact addresses in the driver''s trip history", 2026-12-16): for
+        an ENDED trip (driverTripHistory.statuses) GET /driver/trips and GET /driver/trips/{tripId}/receipt send every place
+        (pickup, dropoff, stops[], routeChange.pickup/dropoff/stops[]) as { address: the street WITHOUT its house number and
+        the town (postcode, region and country dropped), lat, lng rounded to 3 decimals } and nothing else of the place —
+        same rule as driverTripDetails.places.mask. GET /trips/{tripId} (also for the driver), the waybill, and the rider''s
+        and the admin''s receipts keep the exact places; old driver apps only show the shorter text.'
       tags:
       - Driver · Trip
       x-actor:
@@ -50453,7 +50464,13 @@ components:
             description: v0.18.124 The driven distance in metres, when known.
       description: 'v0.18.124 DriverTripHistoryItem = the TripProjection the driver gets from GET /trips/{tripId} (driver
         view: no rider phone, rider first name only), plus earned, cashCollected, endedAt (when the trip ended; the History
-        day and time) and distanceMeters (the driven distance, when known).'
+        day and time) and distanceMeters (the driven distance, when known). Step 2E (orchestrator ruling after the owner''s
+        "hide exact addresses in the driver''s trip history", 2026-12-16): for an ENDED trip (driverTripHistory.statuses)
+        GET /driver/trips and GET /driver/trips/{tripId}/receipt send every place (pickup, dropoff, stops[], routeChange.pickup/dropoff/stops[])
+        as { address: the street WITHOUT its house number and the town (postcode, region and country dropped), lat, lng rounded
+        to 3 decimals } and nothing else of the place — same rule as driverTripDetails.places.mask. GET /trips/{tripId} (also
+        for the driver), the waybill, and the rider''s and the admin''s receipts keep the exact places; old driver apps only
+        show the shorter text.'
     DriverTripHistoryPage:
       type: object
       description: v0.18.124 Page of GET /driver/trips.

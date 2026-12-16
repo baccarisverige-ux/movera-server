@@ -149,3 +149,10 @@ op("get", "/admin/invoice-settings/{country}", "adminGetInvoiceSettings", "A cou
    params=[_CTRY], ok=(200, "InvoiceSettings"), read_only=True, permission="settings.read", desc=_V2B + _IV["settings"])
 op("put", "/admin/invoice-settings/{country}", "adminPutInvoiceSettings", "Save a country's invoice VAT settings (reason, audit)", ["admin"], "Admin · Config",
    params=[_CTRY], body="InvoiceSettingsCommand", ok=(200, "InvoiceSettings"), mutation=True, permission="settings.publish", desc=_V2B + _IV["settings"])
+
+# Step 2E (contract.json#finish.receipt.driverPlaces226): the driver's ended-trip places, on the two driver reads.
+_DP = C["finish"]["receipt"]["driverPlaces226"]
+for _p in ("/driver/trips", "/driver/trips/{tripId}/receipt"):
+    _o = PATHS[_p]["get"]
+    _o["description"] = (_o.get("description", "") + " " + _DP).strip()
+S["DriverTripHistoryItem"]["description"] = (S["DriverTripHistoryItem"].get("description", "") + " " + _DP).strip()

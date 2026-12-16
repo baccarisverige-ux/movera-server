@@ -17,6 +17,8 @@ import { credit } from "./ride.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
 import { CARD_METHODS, cardSettingsOf, isCardMethod } from "../payments/cardZone.js";
 import { invoiceFacts } from "../finance/invoices.js";
+import { maskTripPlaces } from "./ride/driverPlaceMask.js";
+import { DRIVER_HISTORY_STATUSES } from "./ride/history.js";
 
 /**
  * v0.18.10 (driver group 8 "Finish & cash", contract.json#finish, CONTRACT.md §36): which payment methods a zone offers
@@ -206,9 +208,11 @@ export async function receiptOf(ex: Executor, trip: TripRow, viewer: ReceiptView
     country: zone?.country ?? "SE",
     currency: trip.currency,
     categoryId: trip.category_id,
-    pickup: trip.pickup,
-    dropoff: trip.dropoff,
-    stops: trip.stops ?? [],
+    // Step 2E (owner: no exact addresses in the driver's trip history): the driver's receipt of an ended trip shows
+    // its places masked (src/trips/ride/driverPlaceMask.ts); the rider and the admin see them exact.
+    ...(viewer === "driver" && ENDED.has(trip.status)
+      ? maskTripPlaces({ pickup: trip.pickup, dropoff: trip.dropoff, stops: trip.stops ?? [] })
+      : { pickup: trip.pickup, dropoff: trip.dropoff, stops: trip.stops ?? [] }),
     paymentMethod: trip.payment_method,
     fareLines: lines,
     total: m(fare),
@@ -242,6 +246,7 @@ async function myRatingOf(ex: Executor, tripId: string): Promise<{ myRating?: { 
   return row ? { myRating: { stars: Number(row.stars) } } : {};
 }
 
+const ENDED: ReadonlySet<string> = new Set(DRIVER_HISTORY_STATUSES);
 const MIN_RATINGS_SHOWN = 5;
 /** finish.receipt.fields226: times, category name, car, driver first name + public rating, card brand / last 4. */
 async function receiptFacts(ex: Executor, trip: TripRow) {
