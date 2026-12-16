@@ -29533,6 +29533,19 @@ components:
             (the Money she saw); the server refuses a hold higher than that with HTTP 409 conflict reason card_hold_changed
             (details cardHold:<amountMinor>, nothing held, nothing booked). The rider app shows holdShownTexts above the confirm
             button (booking), on an added stop and on a payment switch.'
+        moveraCommission:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'v0.18.226 (contract.json#driverTripDetails): Driver and admin views, paid ends only: Movera''s real
+            commission, >= 0. Owner 2026-12-16 (replaces the net fee of Q6): the ''Moveras avgift'' row is Movera''s REAL
+            commission on the ride, always >= 0 (the app prints the minus). Paid end: fare - debtCollected - driverEarnings
+            of the stored trip (= trips.commission_minor + pickupPay + driverBonus: Movera''s own money to the driver is never
+            taken off it), clamped at 0. A cancel / no-show fee: the stored fee part (trips.commission_minor = fee - his share),
+            clamped at 0. Refunds, pay changes and Movera''s credit do not change it (as the ledger). Also TripProjection.moveraCommission
+            (optional Money, the same rule and number: driver and admin views, paid ends only, never on the rider view or
+            stream; owner 2026-12-16 ''one Movera fee everywhere''): the driver app''s home and per-trip waybill ''Movera-provision''
+            row and the Ride completed ''Moveras provision'' row show it, falling back to moveraKeepsNow on an older server.
+            moveraKeepsNow keeps its meaning and value.'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
@@ -57404,7 +57417,11 @@ components:
             (the app prints the minus). Paid end: fare - debtCollected - driverEarnings of the stored trip (= trips.commission_minor
             + pickupPay + driverBonus: Movera''s own money to the driver is never taken off it), clamped at 0. A cancel /
             no-show fee: the stored fee part (trips.commission_minor = fee - his share), clamped at 0. Refunds, pay changes
-            and Movera''s credit do not change it (as the ledger).'
+            and Movera''s credit do not change it (as the ledger). Also TripProjection.moveraCommission (optional Money, the
+            same rule and number: driver and admin views, paid ends only, never on the rider view or stream; owner 2026-12-16
+            ''one Movera fee everywhere''): the driver app''s home and per-trip waybill ''Movera-provision'' row and the Ride
+            completed ''Moveras provision'' row show it, falling back to moveraKeepsNow on an older server. moveraKeepsNow
+            keeps its meaning and value.'
         cancelFee:
           allOf:
           - $ref: '#/components/schemas/Money'

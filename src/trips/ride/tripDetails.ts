@@ -5,6 +5,7 @@ import { isCardMethod } from "../../payments/cardZone.js";
 import { readOwnTrip } from "../commands.js";
 import { isPaidEnd, tripProjection } from "../projection.js";
 import { NET_KINDS } from "./history.js";
+import { moveraCommissionOf } from "./moveraCommission.js";
 import { ApiError } from "../../http/errors.js";
 import { TERMINAL, type TripStatus } from "../../rules/transitions.js";
 import { withCallOpenUntil } from "../../calls/openUntil.js";
@@ -211,7 +212,7 @@ export async function driverTripDetails(ex: Executor, driverId: string, tripId: 
   // Owner 2026-12-16 (replaces Q6's net fee): the "Movera fee" row is Movera's REAL commission on the ride, never net, never
   // negative: fare − debtCollected − driverEarnings (the stored trips.commission_minor + pickup pay + bonus: Movera's own
   // money to him is not taken off it). Refunds, pay changes and Movera's credit do not change it (as the ledger).
-  const rideCommission = paid ? Math.max(0, Number(row.fare_minor) - debt - Number(row.driver_earnings_minor ?? 0)) : null;
+  const rideCommission = paid ? moveraCommissionOf(row) : null;
   const waiting = lines.filter((l) => WAITING_CODES.has(l.code)).reduce((a, l) => a + l.amount.amountMinor, 0);
   const adjustments = asMoney(view["driverAdjustments"]);
   const cancellation = view["cancellation"] as { fee?: Money | null; feeStatus?: string } | undefined;

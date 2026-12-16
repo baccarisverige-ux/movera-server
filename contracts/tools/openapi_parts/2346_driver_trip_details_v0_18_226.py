@@ -79,3 +79,7 @@ S["DriverTripDetails"] = obj(OrderedDict([
 op("get", "/driver/trips/{tripId}/details", "driverTripDetails", "One past trip's details page and waybill", ["driver"], "Driver · Trip",
    params=TID, ok=(200, "DriverTripDetails"), read_only=True,
    desc=_V226D + " ".join(_DTD[k] for k in ("note", "endpoint", "compat")))
+
+# Step 2c (owner 2026-12-16 "one Movera fee everywhere"): the same commission on the trip itself (driver and admin views).
+assert "moveraCommission" not in S["TripProjection"]["properties"], "TripProjection.moveraCommission exists before v0.18.226"
+S["TripProjection"]["properties"]["moveraCommission"] = {"allOf": [ref("Money")], "description": _V226D + "Driver and admin views, paid ends only: Movera's real commission, >= 0. " + _DTD["moveraCommission"]}
