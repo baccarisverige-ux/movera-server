@@ -46,9 +46,9 @@ describe("book later plan (fixtures/book_later.json)", () => {
       expect({ reminders: t.reminders.map(iso), goOnlineAt: iso(t.goOnlineAt), offlineCheckAt: iso(t.offlineCheckAt) }).toEqual(c.expect);
     });
   }
-  it("owner defaults: 15 min to 90 days, 30 min soon, 10 min alert, rider 1 h, change 1 h, driver online 60 min, reminder 2 h", () => {
+  it("owner defaults: 15 min to 6 days (v0.18.227, was 90), 30 min soon, 10 min alert, rider 1 h, change 1 h, driver online 60 min, reminder 2 h", () => {
     const s = reservationSettings(undefined);
-    expect([s.minAheadMin, s.maxAheadDays, s.soonBeforeMin, s.noDriverAlertMin, s.riderReminderMin, s.freeChangeBeforeMin, s.rideTypes.normal.onlineBeforeMin, s.rideTypes.normal.reminderMin[0]]).toEqual([15, 90, 30, 10, 60, 60, 60, 120]);
+    expect([s.minAheadMin, s.maxAheadDays, s.soonBeforeMin, s.noDriverAlertMin, s.riderReminderMin, s.freeChangeBeforeMin, s.rideTypes.normal.onlineBeforeMin, s.rideTypes.normal.reminderMin[0]]).toEqual([15, 6, 30, 10, 60, 60, 60, 120]);
     expect(reservationSettings({ minAheadMin: -3, listTo: "nobody", rideTypes: { normal: { onlineBeforeMin: 30 } } })).toMatchObject({ minAheadMin: 15, listTo: "all", rideTypes: { normal: { onlineBeforeMin: 30, reminderMin: [120] } } });
   });
   it("card on a booked ride is charged at booking (owner Q4); cash and live rides are not", () => {

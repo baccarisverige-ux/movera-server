@@ -170,10 +170,10 @@
   },
   "booking": {
     "maxStops": 3,
-    "bookingHorizonDays": 14,
+    "bookingHorizonDays": 6,
     "maxPickupMoveMeters": 300,
     "minAheadMin": 15,
-    "maxAheadDays": 90,
+    "maxAheadDays": 6,
     "freeChangeBeforeMin": 60
   },
   "cancelFees": {
