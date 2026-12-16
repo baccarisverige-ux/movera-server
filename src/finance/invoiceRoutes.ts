@@ -8,7 +8,7 @@ import { ApiError, badRequest } from "../http/errors.js";
 import { runIdempotent } from "../http/idempotency.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
-import { driverMayReadInvoice, knownInvoiceCountry, readInvoiceSettings, rideInvoiceView, saveInvoiceSettings, type InvoiceSettings } from "./invoices.js";
+import { knownInvoiceCountry, readInvoiceSettings, rideInvoiceView, saveInvoiceSettings, type InvoiceSettings } from "./invoices.js";
 
 /** v0.18.226 P1b step 2B (contract.json#sellerDetails.invoice): the invoice reads and the invoice settings. */
 const ID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
@@ -33,12 +33,6 @@ export async function invoiceRoutes(app: FastifyInstance, deps: { db: Db; jwtSec
     const trip = await tripOf(tripIdOf(request));
     if (trip.rider_id !== who.subjectId) throw notFound();
     return deps.db.transaction().execute((trx) => rideInvoiceView(trx, trip, { actor: "rider", id: who.subjectId }, now()));
-  });
-  app.get(`${API_PREFIX}/driver/trips/:tripId/invoice`, async (request) => {
-    const who = await authenticate(request, guard, ["driver"]);
-    const trip = await tripOf(tripIdOf(request));
-    await driverMayReadInvoice(deps.db, trip, who.subjectId);
-    return deps.db.transaction().execute((trx) => rideInvoiceView(trx, trip, { actor: "driver", id: who.subjectId }, now()));
   });
   app.get(`${API_PREFIX}/admin/trips/:tripId/invoice`, async (request) => {
     const who = await authenticateAdmin(request, guard, "trips.read");

@@ -27602,17 +27602,16 @@ paths:
     get:
       operationId: getRiderTripInvoice
       summary: The invoice of his own ride (made on the first read)
-      description: 'v0.18.226 (contract.json#sellerDetails.invoice): GET /trips/{tripId}/invoice (rider, own trip), GET /driver/trips/{tripId}/invoice
-        (the driver of the trip, or the OWNER of the seller fleet: he is the legal seller; another member -> 403 forbidden,
-        reason not_trip_driver), GET /admin/trips/{tripId}/invoice (trips.read, the trip''s zone) -> RideInvoiceView { invoice
-        RideInvoice, creditNotes [CreditNote] }. The first read makes the invoice (audit invoice.create, adminId when an admin
-        made it); every admin read is audited (invoice.download). Errors 409 invalid_transition with reason no_invoice_for_trip,
-        invoice_vat_rules_missing (Error.details = what is missing), invoice_seller_vat_unknown. ?lang= is for the PDF later;
-        the data has no texts. Ride or fee with a driver whose fleet gets money (a ride; a fee whose driver share is above
-        0) -> the seller is that fleet. A fee with no driver, or a driver share of 0 -> the seller is Movera: RECEIPT ONLY,
-        no invoice (409 invalid_transition, reason no_invoice_for_trip). A driver in no fleet at the end (old account) ->
-        no invoice either. Reasons: no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown, not_trip_driver,
-        country_unknown, reason_required, version_mismatch.'
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): GET /trips/{tripId}/invoice (rider, own trip) and GET
+        /admin/trips/{tripId}/invoice (trips.read, the trip''s zone). No invoice in the driver app (owner 2026-12-16): there
+        is no driver or fleet-owner invoice route -> RideInvoiceView { invoice RideInvoice, creditNotes [CreditNote] }. The
+        first read makes the invoice (audit invoice.create, adminId when an admin made it); every admin read is audited (invoice.download).
+        Errors 409 invalid_transition with reason no_invoice_for_trip, invoice_vat_rules_missing (Error.details = what is
+        missing), invoice_seller_vat_unknown. ?lang= is for the PDF later; the data has no texts. Ride or fee with a driver
+        whose fleet gets money (a ride; a fee whose driver share is above 0) -> the seller is that fleet. A fee with no driver,
+        or a driver share of 0 -> the seller is Movera: RECEIPT ONLY, no invoice (409 invalid_transition, reason no_invoice_for_trip).
+        A driver in no fleet at the end (old account) -> no invoice either. Reasons: no_invoice_for_trip, invoice_vat_rules_missing,
+        invoice_seller_vat_unknown, country_unknown, reason_required, version_mismatch.'
       tags:
       - Rider · Booking
       x-actor:
@@ -27645,68 +27644,20 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
-  /driver/trips/{tripId}/invoice:
-    get:
-      operationId: getDriverTripInvoice
-      summary: The invoice of a ride he drove, or of his fleet
-      description: 'v0.18.226 (contract.json#sellerDetails.invoice): GET /trips/{tripId}/invoice (rider, own trip), GET /driver/trips/{tripId}/invoice
-        (the driver of the trip, or the OWNER of the seller fleet: he is the legal seller; another member -> 403 forbidden,
-        reason not_trip_driver), GET /admin/trips/{tripId}/invoice (trips.read, the trip''s zone) -> RideInvoiceView { invoice
-        RideInvoice, creditNotes [CreditNote] }. The first read makes the invoice (audit invoice.create, adminId when an admin
-        made it); every admin read is audited (invoice.download). Errors 409 invalid_transition with reason no_invoice_for_trip,
-        invoice_vat_rules_missing (Error.details = what is missing), invoice_seller_vat_unknown. ?lang= is for the PDF later;
-        the data has no texts. Ride or fee with a driver whose fleet gets money (a ride; a fee whose driver share is above
-        0) -> the seller is that fleet. A fee with no driver, or a driver share of 0 -> the seller is Movera: RECEIPT ONLY,
-        no invoice (409 invalid_transition, reason no_invoice_for_trip). A driver in no fleet at the end (old account) ->
-        no invoice either. Reasons: no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown, not_trip_driver,
-        country_unknown, reason_required, version_mismatch.'
-      tags:
-      - Driver · Trip
-      x-actor:
-      - driver
-      parameters:
-      - $ref: '#/components/parameters/TripId'
-      - $ref: '#/components/parameters/RequestId'
-      - $ref: '#/components/parameters/ApiVersion'
-      responses:
-        '200':
-          description: OK
-          headers:
-            X-Request-Id:
-              description: Echo of the request id (server-generated if absent).
-              schema:
-                type: string
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RideInvoiceView'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthenticated'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '429':
-          $ref: '#/components/responses/RateLimited'
-        '503':
-          $ref: '#/components/responses/Unavailable'
   /admin/trips/{tripId}/invoice:
     get:
       operationId: adminGetTripInvoice
       summary: A trip's invoice (audited)
-      description: 'v0.18.226 (contract.json#sellerDetails.invoice): GET /trips/{tripId}/invoice (rider, own trip), GET /driver/trips/{tripId}/invoice
-        (the driver of the trip, or the OWNER of the seller fleet: he is the legal seller; another member -> 403 forbidden,
-        reason not_trip_driver), GET /admin/trips/{tripId}/invoice (trips.read, the trip''s zone) -> RideInvoiceView { invoice
-        RideInvoice, creditNotes [CreditNote] }. The first read makes the invoice (audit invoice.create, adminId when an admin
-        made it); every admin read is audited (invoice.download). Errors 409 invalid_transition with reason no_invoice_for_trip,
-        invoice_vat_rules_missing (Error.details = what is missing), invoice_seller_vat_unknown. ?lang= is for the PDF later;
-        the data has no texts. Ride or fee with a driver whose fleet gets money (a ride; a fee whose driver share is above
-        0) -> the seller is that fleet. A fee with no driver, or a driver share of 0 -> the seller is Movera: RECEIPT ONLY,
-        no invoice (409 invalid_transition, reason no_invoice_for_trip). A driver in no fleet at the end (old account) ->
-        no invoice either. Reasons: no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown, not_trip_driver,
-        country_unknown, reason_required, version_mismatch.'
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): GET /trips/{tripId}/invoice (rider, own trip) and GET
+        /admin/trips/{tripId}/invoice (trips.read, the trip''s zone). No invoice in the driver app (owner 2026-12-16): there
+        is no driver or fleet-owner invoice route -> RideInvoiceView { invoice RideInvoice, creditNotes [CreditNote] }. The
+        first read makes the invoice (audit invoice.create, adminId when an admin made it); every admin read is audited (invoice.download).
+        Errors 409 invalid_transition with reason no_invoice_for_trip, invoice_vat_rules_missing (Error.details = what is
+        missing), invoice_seller_vat_unknown. ?lang= is for the PDF later; the data has no texts. Ride or fee with a driver
+        whose fleet gets money (a ride; a fee whose driver share is above 0) -> the seller is that fleet. A fee with no driver,
+        or a driver share of 0 -> the seller is Movera: RECEIPT ONLY, no invoice (409 invalid_transition, reason no_invoice_for_trip).
+        A driver in no fleet at the end (old account) -> no invoice either. Reasons: no_invoice_for_trip, invoice_vat_rules_missing,
+        invoice_seller_vat_unknown, country_unknown, reason_required, version_mismatch.'
       tags:
       - Admin · Trips
       x-actor:
@@ -58342,22 +58293,22 @@ components:
         fee kind (cancel / no_show) and the driver''s fee share, currency, country, the ride''s end DAY in the zone''s time
         zone. It is never rewritten (a later plate, address or VAT change, or an erased account, changes nothing in it) and
         is kept for the invoice retention years of the country (setting). No number is given at the end. Trips that ended
-        before this release have no snapshot and never get an invoice. The invoice is made on the FIRST request (rider, driver,
-        fleet owner or admin) and then fixed forever: its number is the next of the SELLER''s own running series <prefix>-<NNNNNN>
-        (prefix = the fleet''s code when it has one, else F + the first 6 characters of its id, fixed at the first invoice
-        of that fleet), allocated in the transaction that creates the invoice: unique and without gaps (two first requests
-        at the same time -> one invoice, one number). Invoice date = its creation day; the ride day is printed separately.
-        The receipt''s receiptNumber (finish.receipt) is unchanged and separate. Computed ONCE when the invoice is made and
-        stored on it. Seller VAT status = the one valid on the ride''s end day (Fleet.vatRegisteredFrom and the history periods,
-        contract.json#sellerDetails.vatFrom); unanswered on that day -> 409 invoice_seller_vat_unknown. Line rules = the country''s
-        invoice settings at creation time (contract.json#sellerDetails.invoice.settings). Each line''s amount INCLUDES VAT;
-        per line: vat = the amount x r / (100 + r) rounded half away from zero to the minor unit, ex = amount - vat, so ex
-        + vat = the amount exactly, per line and in the totals. A seller not registered for VAT: every line has VAT 0 and
-        the invoice carries the country''s exempt sentence (setting). Any line type of the ride whose rule is unset, a country_rate
-        line while the country rate is unset, or (not registered) an unset exempt sentence -> 409 invoice_vat_rules_missing
-        with Error.details = the missing names (line types, vatRatePct, exemptText). Each invoice line keeps lineType, ratePct,
-        exMinor, vatMinor with the seller id and the ride''s end day, so the per-seller, per-day, per-rate sums of French
-        e-reporting (from September 2027) are a plain sum later; no export in this version.'
+        before this release have no snapshot and never get an invoice. The invoice is made on the FIRST request (rider or
+        admin) and then fixed forever: its number is the next of the SELLER''s own running series <prefix>-<NNNNNN> (prefix
+        = the fleet''s code when it has one, else F + the first 6 characters of its id, fixed at the first invoice of that
+        fleet), allocated in the transaction that creates the invoice: unique and without gaps (two first requests at the
+        same time -> one invoice, one number). Invoice date = its creation day; the ride day is printed separately. The receipt''s
+        receiptNumber (finish.receipt) is unchanged and separate. Computed ONCE when the invoice is made and stored on it.
+        Seller VAT status = the one valid on the ride''s end day (Fleet.vatRegisteredFrom and the history periods, contract.json#sellerDetails.vatFrom);
+        unanswered on that day -> 409 invoice_seller_vat_unknown. Line rules = the country''s invoice settings at creation
+        time (contract.json#sellerDetails.invoice.settings). Each line''s amount INCLUDES VAT; per line: vat = the amount
+        x r / (100 + r) rounded half away from zero to the minor unit, ex = amount - vat, so ex + vat = the amount exactly,
+        per line and in the totals. A seller not registered for VAT: every line has VAT 0 and the invoice carries the country''s
+        exempt sentence (setting). Any line type of the ride whose rule is unset, a country_rate line while the country rate
+        is unset, or (not registered) an unset exempt sentence -> 409 invoice_vat_rules_missing with Error.details = the missing
+        names (line types, vatRatePct, exemptText). Each invoice line keeps lineType, ratePct, exMinor, vatMinor with the
+        seller id and the ride''s end day, so the per-seller, per-day, per-rate sums of French e-reporting (from September
+        2027) are a plain sum later; no export in this version.'
       required:
       - invoiceId
       - number
@@ -58597,13 +58548,12 @@ components:
       additionalProperties: false
     RideInvoiceView:
       type: object
-      description: 'v0.18.226 (contract.json#sellerDetails.invoice): GET /trips/{tripId}/invoice (rider, own trip), GET /driver/trips/{tripId}/invoice
-        (the driver of the trip, or the OWNER of the seller fleet: he is the legal seller; another member -> 403 forbidden,
-        reason not_trip_driver), GET /admin/trips/{tripId}/invoice (trips.read, the trip''s zone) -> RideInvoiceView { invoice
-        RideInvoice, creditNotes [CreditNote] }. The first read makes the invoice (audit invoice.create, adminId when an admin
-        made it); every admin read is audited (invoice.download). Errors 409 invalid_transition with reason no_invoice_for_trip,
-        invoice_vat_rules_missing (Error.details = what is missing), invoice_seller_vat_unknown. ?lang= is for the PDF later;
-        the data has no texts.'
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): GET /trips/{tripId}/invoice (rider, own trip) and GET
+        /admin/trips/{tripId}/invoice (trips.read, the trip''s zone). No invoice in the driver app (owner 2026-12-16): there
+        is no driver or fleet-owner invoice route -> RideInvoiceView { invoice RideInvoice, creditNotes [CreditNote] }. The
+        first read makes the invoice (audit invoice.create, adminId when an admin made it); every admin read is audited (invoice.download).
+        Errors 409 invalid_transition with reason no_invoice_for_trip, invoice_vat_rules_missing (Error.details = what is
+        missing), invoice_seller_vat_unknown. ?lang= is for the PDF later; the data has no texts.'
       required:
       - invoice
       - creditNotes

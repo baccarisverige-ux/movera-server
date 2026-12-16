@@ -170,7 +170,7 @@ type Snapshot = {
   currency: string; country: string; ride_day: Date;
 };
 type InvoiceLine = { lineType: string; amountMinor: number; ratePct: number; exMinor: number; vatMinor: number };
-export type InvoiceActor = { actor: "rider" | "driver" | "admin"; id: string };
+export type InvoiceActor = { actor: "rider" | "admin"; id: string };
 
 const noInvoice = () => new ApiError("invalid_transition", "This trip has no invoice.", { reason: "no_invoice_for_trip" });
 
@@ -274,13 +274,4 @@ export async function rideInvoiceView(trx: Trx, trip: TripRow, by: InvoiceActor,
   }
   const data = row.data as { number: string; issuedAt: string; lines: InvoiceLine[] };
   return { invoice: data, creditNotes: await creditNotes(trx, { invoice_id: row.invoice_id, trip_id: row.trip_id, seller_id: row.seller_id, issued_at: row.issued_at, data }, now) };
-}
-
-/** Who may read a trip's invoice in the driver app: the driver of the trip or the owner of the seller fleet. */
-export async function driverMayReadInvoice(ex: Executor, trip: TripRow, driverId: string): Promise<void> {
-  if (trip.driver_id === driverId) return;
-  const snap = await ex.selectFrom("trip_seller_snapshots").innerJoin("fleets", "fleets.fleet_id", "trip_seller_snapshots.seller_id")
-    .select("fleets.owner_driver_id").where("trip_seller_snapshots.trip_id", "=", trip.trip_id).executeTakeFirst();
-  if (snap?.owner_driver_id === driverId) return;
-  throw new ApiError("forbidden", "Only the driver of this trip or the fleet owner can read its invoice.", { reason: "not_trip_driver" });
 }

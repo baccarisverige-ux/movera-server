@@ -42,7 +42,7 @@ async function rideDone(): Promise<string> {
   expect(done.status, JSON.stringify(done.body)).toBe(200);
   return tripId;
 }
-const invoiceOf = (who: Rider | Driver | Admin, tripId: string) => who.get(`${who === admin ? "/admin" : who === rider ? "" : "/driver"}/trips/${tripId}/invoice`);
+const invoiceOf = (who: Rider | Admin, tripId: string) => who.get(`${who === admin ? "/admin" : ""}/trips/${tripId}/invoice`);
 const settings = async (country: string, change: (s: Json) => Json) => {
   const now = (await admin.get(`/admin/invoice-settings/${country}`)).body;
   const { country: _c, version, updatedAt: _u, ...values } = now as Json;
@@ -148,12 +148,9 @@ describe("v0.18.226 ride invoice", () => {
     expect((await admin.send("PUT", `/admin/fleets/${fleetId}/seller-details`, { expectedVersion: await fleetVersion(), vatRegistered: true, vatNumber: "SE556036079301", reason: "Registered again" })).status).toBe(200);
   });
 
-  it("who may read it: the rider, the driver, the seller fleet's owner; another member 403", async () => {
-    expect((await invoiceOf(near, tripId)).status).toBe(200);
-    expect((await invoiceOf(owner, tripId)).status).toBe(200);
-    const res = await invoiceOf(other, tripId);
-    expect(res.status).toBe(403);
-    expect(res.body["reason"]).toBe("not_trip_driver");
+  it("no invoice in the driver app (owner 2026-12-16): the driver route does not exist, for the driver or the fleet owner", async () => {
+    for (const d of [near, owner, other]) expect((await d.get(`/driver/trips/${tripId}/invoice`)).status).toBe(404);
+    expect((await rider.get(`/trips/${tripId}/invoice`)).status).toBe(200);
   });
 
   it("a refund after the invoice gives a credit note with the next number; before the invoice, none", async () => {

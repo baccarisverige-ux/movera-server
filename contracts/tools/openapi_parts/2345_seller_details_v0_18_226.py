@@ -120,8 +120,6 @@ S["RideInvoiceView"] = obj(OrderedDict([("invoice", ref("RideInvoice")), ("credi
 _IR = " " + _IV["seller"] + " Reasons: " + ", ".join(_IV["reasons"]) + "."
 op("get", "/trips/{tripId}/invoice", "getRiderTripInvoice", "The invoice of his own ride (made on the first read)", ["rider"], "Rider · Booking",
    params=[pref("TripId")], ok=(200, "RideInvoiceView"), desc=_V2B + _IV["routes"] + _IR)
-op("get", "/driver/trips/{tripId}/invoice", "getDriverTripInvoice", "The invoice of a ride he drove, or of his fleet", ["driver"], "Driver · Trip",
-   params=[pref("TripId")], ok=(200, "RideInvoiceView"), desc=_V2B + _IV["routes"] + _IR)
 op("get", "/admin/trips/{tripId}/invoice", "adminGetTripInvoice", "A trip's invoice (audited)", ["admin"], "Admin · Trips",
    params=[pref("TripId")], ok=(200, "RideInvoiceView"), permission="trips.read", desc=_V2B + _IV["routes"] + _IR)
 _CTRY = {"name": "country", "in": "path", "required": True, "schema": s(enum=["SE", "FR"])}
