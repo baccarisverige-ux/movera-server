@@ -20,6 +20,7 @@ import { cancelFleetInvitations, fleetInvitationViews, requestJoin, type InviteD
 import { notify } from "../notifications/service.js";
 import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 import { onboardingSettings, onboardingSettingsOf, signUpFieldsOf, type OnboardingSettings } from "./onboardingSettings.js";
+import { addressMissing, checkedVat } from "./sellerDetails.js";
 
 export { loadFleet, ownedFleet } from "./fleets.js";
 
@@ -49,6 +50,9 @@ export async function fleetView(ex: Executor, row: FleetRow, viewer: "owner" | "
     name: row.name,
     orgNumber: row.org_number,
     ...(row.address ? { address: row.address } : {}),
+    // v0.18.226 (contract.json#sellerDetails): the fleet's VAT number; absent = none.
+    ...(row.vat_number ? { vatNumber: row.vat_number } : {}),
+    ...(typeof row.vat_registered === "boolean" ? { vatRegistered: row.vat_registered } : {}),
     country: row.country,
     cityId: row.city_id,
     // v0.18.161 (adminListFilters.carZones.fields): Fleet.zoneId on the admin's reads.
@@ -61,6 +65,8 @@ export async function fleetView(ex: Executor, row: FleetRow, viewer: "owner" | "
     driverCount: Number(counts.n),
     vehicleCount: Number(cars.n),
     ...(blocked ? { approvalBlockedReason: "fleet_has_no_car" as const } : {}),
+    // v0.18.226 (sellerDetails.approval): an empty company address, shown to the admin and the owner.
+    ...(privileged && addressMissing(row) ? { addressMissing: true } : {}),
     createdAt: row.created_at.toISOString(),
     version: row.version,
   };
@@ -97,6 +103,8 @@ export async function adminFleetViews(ex: Executor, rows: FleetRow[]): Promise<A
       name: row.name,
       orgNumber: row.org_number,
       ...(row.address ? { address: row.address } : {}),
+      ...(row.vat_number ? { vatNumber: row.vat_number } : {}),
+      ...(typeof row.vat_registered === "boolean" ? { vatRegistered: row.vat_registered } : {}),
       country: row.country,
       cityId: row.city_id,
       zoneId: row.zone_id,
@@ -108,6 +116,7 @@ export async function adminFleetViews(ex: Executor, rows: FleetRow[]): Promise<A
       driverCount: driversOf.get(row.fleet_id) ?? 0,
       vehicleCount: carsOf.get(row.fleet_id) ?? 0,
       ...(blocksApproval(row.status, carsOf.get(row.fleet_id) ?? 0, settingsOf.get(row.country ?? "")!) ? { approvalBlockedReason: "fleet_has_no_car" as const } : {}),
+      ...(addressMissing(row) ? { addressMissing: true } : {}),
       createdAt: row.created_at.toISOString(),
       version: row.version,
     };
@@ -157,7 +166,7 @@ type OnboardingBody = {
   address?: { street: string; postalCode: string; city: string };
   accountType: "driver" | "fleet";
   termsAccepted: boolean;
-  company?: { name: string; orgNumber: string; address: string };
+  company?: { name: string; orgNumber: string; address: string; vatNumber?: string };
   fleetJoin?: { code: string; ownerName: string; ownerEmail: string };
 };
 
@@ -233,7 +242,9 @@ export async function submitOnboarding(trx: Trx, deps: InviteDeps, driverId: str
   if (d.accountType === "fleet") {
     const company = d.company!;
     const existing = await trx.selectFrom("fleets").select(["fleet_id", "version"]).where("owner_driver_id", "=", driverId).executeTakeFirst();
-    const values = { name: company.name.trim(), org_number: company.orgNumber.trim(), address: company.address.trim(), country: d.country, city_id: d.cityId, zone_id: city.zoneId, updated_at: now };
+    // v0.18.226 (sellerDetails.startCompany): an optional VAT number, checked against the org number as typed.
+    const vat = company.vatNumber === undefined ? undefined : checkedVat(company.vatNumber, d.country, company.orgNumber.trim());
+    const values = { name: company.name.trim(), org_number: company.orgNumber.trim(), address: company.address.trim(), country: d.country, city_id: d.cityId, zone_id: city.zoneId, ...(vat === undefined ? {} : { vat_number: vat, vat_registered: vat === null ? null : true }), updated_at: now };
     if (existing) await trx.updateTable("fleets").set({ ...values, version: existing.version + 1 }).where("fleet_id", "=", existing.fleet_id).execute();
     else {
       const fleetId = newId("flt", now.getTime());
@@ -417,7 +428,7 @@ export async function unlinkFromFleet(trx: Trx, row: DriverRow, now: Date, reaso
 export async function startOwnCompany(trx: Trx, driverId: string, body: unknown, now: Date) {
   const problem = schemaProblem("StartCompanyRequest", body);
   if (problem !== null) throw badRequest(`The company is not valid: ${problem}.`, "invalid_body");
-  const { expectedVersion, company } = body as { expectedVersion: number; company: { name: string; orgNumber: string; address: string } };
+  const { expectedVersion, company } = body as { expectedVersion: number; company: { name: string; orgNumber: string; address: string; vatNumber?: string } };
   let row = await loadDriver(trx, driverId, true);
   if (row.version !== expectedVersion) throw new ApiError("version_mismatch", "Your account changed since you last saw it.", { projection: await driverView(trx, row, "driver", now) });
   if (row.account_type !== "driver" || row.country === null || row.city_id === null) {
@@ -432,7 +443,9 @@ export async function startOwnCompany(trx: Trx, driverId: string, body: unknown,
   }
   const city = cityOf(row.country!, row.city_id!);
   const fleetId = newId("flt", now.getTime());
-  await trx.insertInto("fleets").values({ fleet_id: fleetId, owner_driver_id: driverId, name: company.name.trim(), org_number: company.orgNumber.trim(), address: company.address.trim(), country: row.country!, city_id: row.city_id!, zone_id: city?.zoneId ?? row.zone_ids[0]!, created_at: now, updated_at: now }).execute();
+  // v0.18.226 (sellerDetails.startCompany): an optional VAT number.
+  const vat = checkedVat(company.vatNumber, row.country!, company.orgNumber.trim());
+  await trx.insertInto("fleets").values({ fleet_id: fleetId, owner_driver_id: driverId, name: company.name.trim(), org_number: company.orgNumber.trim(), address: company.address.trim(), vat_number: vat, vat_registered: vat === null ? null : true, country: row.country!, city_id: row.city_id!, zone_id: city?.zoneId ?? row.zone_ids[0]!, created_at: now, updated_at: now }).execute();
   const online = ["online", "going_online"].includes(row.online_status);
   await trx
     .updateTable("drivers")
@@ -556,6 +569,11 @@ export async function reviewFleet(trx: Trx, who: Admin, fleetId: string, body: {
     const car = await trx.selectFrom("vehicles").select("vehicle_id").where("fleet_id", "=", fleetId).limit(1).executeTakeFirst();
     if (car === undefined) throw new ApiError("invalid_transition", "The fleet has no car yet.", { reason: "fleet_has_no_car", projection: maskFleetView(await fleetView(trx, fleet, "admin"), who) });
   }
+  // v0.18.226 (contract.json#sellerDetails.approval, owner 2026-12-16 "required for approval"): a NEW approval needs the
+  // company address; a fleet already approved is never blocked by it.
+  if (body.decision === "approved" && fleet.status !== "approved" && addressMissing(fleet)) {
+    throw new ApiError("invalid_transition", "The company address is missing.", { reason: "fleet_address_missing", projection: maskFleetView(await fleetView(trx, fleet, "admin"), who) });
+  }
   const code = body.decision === "approved" && fleet.code === null ? await freshCode(trx) : fleet.code;
   await trx
     .updateTable("fleets")
@@ -600,12 +618,14 @@ export async function adminRemoveFleetDriver(trx: Trx, who: Admin, fleetId: stri
 }
 
 /** GET /admin/fleets (cursor page) within the admin's zones. */
-export async function listFleets(ex: Executor, who: Admin, input: { cursor?: string | undefined; limit: number; status?: string[] | undefined; country?: string | undefined; q?: string | undefined; total?: boolean | undefined }) {
+export async function listFleets(ex: Executor, who: Admin, input: { cursor?: string | undefined; limit: number; status?: string[] | undefined; country?: string | undefined; q?: string | undefined; total?: boolean | undefined; addressMissing?: boolean | undefined }) {
   let q = ex.selectFrom("fleets").selectAll();
   // v0.18.161 (adminListFilters.carZones): zoneId / zoneIds / country arrive as the narrowed admin's zones (narrowToZones).
   if (!who.zones.includes("*")) q = q.where("zone_id", "in", who.zones.length ? who.zones : ["-"]);
   if (input.status?.length) q = q.where("status", "in", input.status as never);
   if (input.country) q = q.where("country", "=", input.country);
+  // v0.18.226 (contract.json#sellerDetails.adminList): only fleets with no address.
+  if (input.addressMissing) q = q.where(sql<boolean>`btrim(coalesce(address, '')) = ''`);
   if (input.q) {
     const text = `%${input.q.trim().replace(/[%_\\]/g, "")}%`;
     q = q.where((eb) => eb.or([eb("name", "ilike", text), eb("org_number", "like", text), eb("code", "=", normalizeFleetCode(input.q!)), eb("fleet_id", "=", input.q!.trim())]));

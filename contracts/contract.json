@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.225",
+  "version": "0.18.226",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -2865,7 +2865,8 @@
         "fleet_invitation": "v0.18.5 (G2-D5.6): waiting: an owner invited this driver (invitationId, fleetName); actions accept_invitation and decline_invitation; text texts.fleet_invitation; the line goes when he answers or it expires",
         "email_not_verified": "v0.18.76 (G30, owner Q3 \"show on sheet home screen as no verify\"): the driver has an e-mail without emailVerifiedAt; no expiresAt; fix verify_email (Account › E-mail, the code check with his address filled); the line goes once emailVerifiedAt is set. Level (owner 2026-11-12 ~14:10, S2): blocks_online (red) with text texts.email_not_verified_approval (\"needed for approval\") when his country's OnboardingSettings.emailVerifiedForApproval is on and he was never active before (pending or on_hold, or suspended without ever having been active; contract.json#emailVerified.neverActive), because Movera cannot approve him until it is verified; otherwise due_soon (orange, still works) with text texts.email_not_verified. Sent only to driver apps whose X-Contract-Version is 0.18.76 or higher (an older app would show an unknown line). The line itself never blocks going online: a red one is only sent to a driver who is not active yet.",
         "owes_movera_over_limit": "v0.18.84 (owner Q-S5-1 'Both' + 2026-11-13 14:54, contract.json#debtModel.driverOwes.homeLine): due_soon (orange warning) while his country's CountryRules.driverOwesLimit is on and what he owes Movera is at or above its max — he gets no cash trips until he pays (driverOwes.cashOffers); it never stops going online. owed and limit (Money) on the line; no fix target; text texts.owes_movera_over_limit ({owed}, {limit}). Sent only to driver apps whose X-Contract-Version is 0.18.84 or higher.",
-        "fleet_no_car": "v0.18.159 (owner 2026-11-24, Rules decisions/driver-g2.md \"Fleet owner must add a car\": \"Why fleet owner after sign in don't know that he need to add car ?\"; mockup PROPOSAL-fleet-add-car-2026-11-24.html approved \"Fleet partner add card reminder add\"): blocks_online: the FLEET OWNER (fleet.ownerDriverId = the driver) of a fleet with ZERO cars (no vehicle with this fleetId, whatever its status), while the fleet is NOT approved (pending, rejected, blocked), from the first sign-in (an approved fleet with no car keeps fleet_no_approved_car: \"before Movera can approve it\" would be false); text texts.fleet_no_car + texts.fleet_no_car_body, button texts.fleet_add_car; fix fleet_vehicles (My fleet › Add car). Never sent to a member. Sent only to apps that send X-Contract-Version 0.18.159 or later (contract.json#fleetNeedsCar.since); an older app keeps the lines it had. While it is sent, account_not_active is not sent (the owner still has to act; \"Everything is sent\" would be false). The line goes once the fleet has a car (then the car's own document / photo lines, and fleet_no_approved_car once the fleet is approved, as before)."
+        "fleet_no_car": "v0.18.159 (owner 2026-11-24, Rules decisions/driver-g2.md \"Fleet owner must add a car\": \"Why fleet owner after sign in don't know that he need to add car ?\"; mockup PROPOSAL-fleet-add-car-2026-11-24.html approved \"Fleet partner add card reminder add\"): blocks_online: the FLEET OWNER (fleet.ownerDriverId = the driver) of a fleet with ZERO cars (no vehicle with this fleetId, whatever its status), while the fleet is NOT approved (pending, rejected, blocked), from the first sign-in (an approved fleet with no car keeps fleet_no_approved_car: \"before Movera can approve it\" would be false); text texts.fleet_no_car + texts.fleet_no_car_body, button texts.fleet_add_car; fix fleet_vehicles (My fleet › Add car). Never sent to a member. Sent only to apps that send X-Contract-Version 0.18.159 or later (contract.json#fleetNeedsCar.since); an older app keeps the lines it had. While it is sent, account_not_active is not sent (the owner still has to act; \"Everything is sent\" would be false). The line goes once the fleet has a car (then the car's own document / photo lines, and fleet_no_approved_car once the fleet is approved, as before).",
+        "fleet_address_missing": "v0.18.226 (contract.json#sellerDetails): driverOnboarding.reminders kind fleet_address_missing, to the fleet OWNER only, while Fleet.address is empty: blocks_online (red) while the fleet is not approved (it then counts, like fleet_no_car, as a line that waits on the driver, so account_not_active is not sent with it), due_soon (orange) once approved; fix fleet_seller_details (My fleet > Company details). Sent only to driver apps whose X-Contract-Version is 0.18.226 or higher (an older app never gets a kind it does not know). Members never get it."
       },
       "fixTargets": [
         "document",
@@ -2876,7 +2877,8 @@
         "start_company",
         "accept_invitation",
         "decline_invitation",
-        "verify_email"
+        "verify_email",
+        "fleet_seller_details"
       ],
       "scope": "driver (Driver.requiredDocuments), fleet (requiredFleetDocuments), vehicle (the picked car, or for a fleet owner every car of the fleet)",
       "texts": {
@@ -2910,6 +2912,11 @@
             "sv": "Avböj",
             "fr": "Refuser",
             "en": "Decline"
+          },
+          "fleet_seller_details": {
+            "sv": "Lägg till adress",
+            "fr": "Ajouter l'adresse",
+            "en": "Add address"
           }
         },
         "fleet_invitation": {
@@ -2966,6 +2973,11 @@
           "sv": "Lägg till en bil så att ditt åkeri kan godkännas och köra.",
           "fr": "Ajoutez une voiture pour que votre flotte soit approuvée et puisse rouler.",
           "en": "Add a car so your fleet can be approved and drive."
+        },
+        "fleet_address_missing": {
+          "sv": "Lägg till företagets adress. Den behövs för att åkeriet ska godkännas.",
+          "fr": "Ajoutez l'adresse de l'entreprise. Elle est nécessaire pour l'approbation de la flotte.",
+          "en": "Add the company address. It is needed for the fleet to be approved."
         }
       },
       "actions": "v0.18.3 (owner decisions of 2026-10-30, driver group 2 re-check R4): DriverReminder.actions, when present, are the buttons of the line in order (each a ReminderFix); fix stays the tap on the line itself. join_fleet = My fleet › Join a fleet (code, owner's name and e-mail); start_company = My fleet › Start my own company (POST /driver/fleet/start-company).",
@@ -15410,5 +15422,290 @@
     "riderApp": "Search: a result inside an enabled airport (or of type airport) shows a plane icon and an 'Airport' tag; tapping it as pickup or destination (and Set pickup / Set location with the pin at an airport) opens the airport screen: map + draggable sheet (keeps the top 15% map), title '<name> (<code>)', Terminal | Airline switch (Terminal default, selected #3D72EE white text), a 3D wheel with a tick sound and a light haptic per row, an airline A-Z list with Popular and initials circles, a pop-up for airlines with several terminals; the Set location pin (black) snaps only to the points.",
     "seed": "fixtures/airport_pickup.json: ARN (Terminals 2 & 3, Terminal 4, Terminal 5), BMA (one point), CDG (1, 2A-2G, 3), ORY (1-4). Every coordinate and airline is UNCONFIRMED (confirmed false); all seeded airports start disabled; the admin edits and enables them.",
     "migration": "Additive: one new table airport_pickups (one row per airport, the document as JSON, version, enabled). A never-saved airport reads as the seed (version 0, disabled) on the admin side; PUT with expectedVersion 0 creates it. The trip keeps airportPointId / airportLabel inside its pickup / drop-off place (no new trip column)."
+  },
+  "sellerDetails": {
+    "since": "0.18.226",
+    "note": "Fix-plan step 10 (owner Q3 2026-12-16 and the owner answers of 2026-12-16 in Rules decisions/session-2026-12-15-answers.md): THE SELLER OF A RIDE IS THE DRIVER'S FLEET (COMPANY). Every driver who drives is in a fleet (a member, or the owner: a driver with his own car and company owns a one-car fleet; driverOnboarding.reminders no_fleet), so the seller details are the fleet's: Fleet.name, Fleet.orgNumber, Fleet.address, Fleet.vatNumber (if any). This version adds the fleet's VAT number and VAT answer, makes the address required for a NEW fleet approval, and lets the owner fill a missing address; name and org number stay in Movera's review flow. What the rider's receipt and the invoice print comes later (finish.receipt is unchanged here). Additive, optional; X-Api-Version stays `0.5`; server migration 0185 (fleets.vat_number, fleets.vat_registered, seller_details_history); openapi part 2345.",
+    "who": "A fleet member and the fleet owner sell through the fleet; a member reads it (GET /driver/fleet, as My fleet shows it today) and never changes it. An old account without account type and without a fleet has no seller details (owner question open; nothing is built for it here).",
+    "fields": "Fleet.vatNumber? (canonical, contract.json#sellerDetails.normalise; absent = none), Fleet.vatRegistered? (true = VAT registered, with a vatNumber; false = the owner or an admin said \"not VAT registered\"; absent = not answered yet: never read as false), Fleet.address (one line, as before; required for approval, contract.json#sellerDetails.approval). The VAT number stays optional (\"if he has one\").",
+    "normalise": "A VAT number is normalised before it is checked and only the canonical form is stored and returned: spaces, dots and dashes removed, upper case; an empty value = no VAT number. The org-number rules below give the canonical org number the VAT check compares with (digits only); a stored Fleet.orgNumber is never re-checked or rewritten (fleets before v0.18.226 had a length check only) and the sign-up check of FleetCompany.orgNumber is unchanged in this version. An address is trimmed, inner spaces collapsed to one.",
+    "validation": {
+      "SE": "Org number: 10 digits (a 12-digit form starting 16, 19 or 20 drops those 2) whose last digit is the Luhn check digit of the 10; canonical NNNNNN-NNNN. VAT number: SE + the 10 digits of a valid org number + 01 (SE556036079301), else 400 invalid_vat_number; its 10 digits must be the fleet's org number's, else 400 vat_org_mismatch.",
+      "FR": "Org number: SIREN (9 digits, Luhn) or SIRET (14 digits: its first 9 a valid SIREN and the 14 Luhn-valid; La Poste's SIRET 356000000xxxxx instead has a digit sum that is a multiple of 5); canonical = the digits. VAT number: FR + a 2-character key + the SIREN; a numeric key must be (12 + 3 x (SIREN mod 97)) mod 97 (FR44732829320), a letter key (0-9 and A-Z without I and O) is accepted as written; else invalid_vat_number; its SIREN must be the first 9 digits of the fleet's org number, else vat_org_mismatch.",
+      "other": "Any other country (TN): org number 1..32 characters as typed; VAT number 2..32 letters and digits. No check digit."
+    },
+    "country": "The rules of Fleet.country decide the check.",
+    "examples": {
+      "orgNumber": [
+        {
+          "country": "SE",
+          "input": "556036-0793",
+          "canonical": "556036-0793"
+        },
+        {
+          "country": "SE",
+          "input": " 556036 0793 ",
+          "canonical": "556036-0793"
+        },
+        {
+          "country": "SE",
+          "input": "165560360793",
+          "canonical": "556036-0793"
+        },
+        {
+          "country": "SE",
+          "input": "811218-9876",
+          "canonical": "811218-9876"
+        },
+        {
+          "country": "SE",
+          "input": "556036-0794",
+          "canonical": null
+        },
+        {
+          "country": "SE",
+          "input": "55603607",
+          "canonical": null
+        },
+        {
+          "country": "FR",
+          "input": "732 829 320",
+          "canonical": "732829320"
+        },
+        {
+          "country": "FR",
+          "input": "732 829 320 00074",
+          "canonical": "73282932000074"
+        },
+        {
+          "country": "FR",
+          "input": "35600000049837",
+          "canonical": "35600000049837"
+        },
+        {
+          "country": "FR",
+          "input": "732829321",
+          "canonical": null
+        },
+        {
+          "country": "FR",
+          "input": "73282932000075",
+          "canonical": null
+        },
+        {
+          "country": "TN",
+          "input": " 1234567/A ",
+          "canonical": "1234567/A"
+        },
+        {
+          "country": "TN",
+          "input": "   ",
+          "canonical": null
+        }
+      ],
+      "vatNumber": [
+        {
+          "country": "SE",
+          "input": "se 5560 3607 9301",
+          "orgNumber": "556036-0793",
+          "result": "ok",
+          "canonical": "SE556036079301"
+        },
+        {
+          "country": "SE",
+          "input": "SE556036079302",
+          "orgNumber": "556036-0793",
+          "result": "invalid_vat_number"
+        },
+        {
+          "country": "SE",
+          "input": "SE556677889901",
+          "orgNumber": "556036-0793",
+          "result": "vat_org_mismatch"
+        },
+        {
+          "country": "SE",
+          "input": "FR44732829320",
+          "orgNumber": "556036-0793",
+          "result": "invalid_vat_number"
+        },
+        {
+          "country": "FR",
+          "input": "fr 44 732 829 320",
+          "orgNumber": "73282932000074",
+          "result": "ok",
+          "canonical": "FR44732829320"
+        },
+        {
+          "country": "FR",
+          "input": "FR45732829320",
+          "orgNumber": "732829320",
+          "result": "invalid_vat_number"
+        },
+        {
+          "country": "FR",
+          "input": "FRA1732829320",
+          "orgNumber": "732829320",
+          "result": "ok",
+          "canonical": "FRA1732829320"
+        },
+        {
+          "country": "FR",
+          "input": "FR40303265045",
+          "orgNumber": "732829320",
+          "result": "vat_org_mismatch"
+        },
+        {
+          "country": "TN",
+          "input": "1234567a",
+          "orgNumber": "1234567/A",
+          "result": "ok",
+          "canonical": "1234567A"
+        }
+      ]
+    },
+    "vatAnswer": "vatRegistered true needs a vatNumber (in the same write or already stored), else 400 vat_number_required; vatRegistered false removes a stored vatNumber, and vatRegistered false sent WITH a non-empty vatNumber -> 400 vat_number_without_registration; a vatNumber sent without vatRegistered sets vatRegistered true; vatNumber null or \"\" with vatRegistered absent removes the number and leaves the answer unanswered (absent).",
+    "ownerWrite": "PUT /driver/fleet/seller-details { expectedVersion (Fleet.version), address?, vatRegistered?, vatNumber? } (driver, the fleet's OWNER only, Idempotency-Key; at least one of the three) -> Fleet (owner view). Not the owner -> 403 not_fleet_owner. The owner may FILL an empty address only: a fleet that already has an address -> 409 invalid_transition, reason fleet_address_set (he asks Movera; an admin changes it). An address that is empty after trimming -> 400 fleet_address_required. Name and org number are never changed here. A stale expectedVersion -> 409 version_mismatch with the Fleet in projection. Each saved change writes a history row (sellerDetails.history).",
+    "adminWrite": "PUT /admin/fleets/{fleetId}/seller-details { expectedVersion, address?, vatRegistered?, vatNumber?, reason (3..500) } (drivers.activate, the fleet's zone, Idempotency-Key) -> Fleet (admin view). Same checks as ownerWrite, but an admin may change a non-empty address; 400 reason_required. Audited (sellerDetails.audit).",
+    "startCompany": "FleetCompany.vatNumber? (optional, additive): POST /driver/onboarding (accountType fleet) and POST /driver/fleet/start-company may send it; it is normalised and checked against FleetCompany.orgNumber as ownerWrite (400 invalid_vat_number / vat_org_mismatch) and sets vatRegistered true. FleetCompany.address keeps its old rules; an empty one is caught at approval.",
+    "approval": "A NEW fleet approval needs a non-empty Fleet.address (owner 2026-12-16: \"seller details are required for approval, like the documents\"): POST /admin/fleets/{fleetId}/review with decision approved on a fleet that is not approved yet and whose address is empty -> 409 invalid_transition, reason fleet_address_missing (after the fleet_has_no_car check). Fleet.addressMissing (true, admin and owner views; absent otherwise) shows an empty address at any status; Fleet.approvalBlockedReason keeps its one value fleet_has_no_car (v0.18.159), so an admin app reads the address block from addressMissing on a fleet that is not approved. A fleet ALREADY approved with an empty address is never blocked or put on hold by this: it gets the due_soon reminder and the admin list filter only. VAT number and VAT answer are not needed for approval (an unanswered VAT question only holds back the invoice, later).",
+    "reminder": "driverOnboarding.reminders kind fleet_address_missing, to the fleet OWNER only, while Fleet.address is empty: blocks_online (red) while the fleet is not approved (it then counts, like fleet_no_car, as a line that waits on the driver, so account_not_active is not sent with it), due_soon (orange) once approved; fix fleet_seller_details (My fleet > Company details). Sent only to driver apps whose X-Contract-Version is 0.18.226 or higher (an older app never gets a kind it does not know). Members never get it.",
+    "adminList": "GET /admin/fleets?addressMissing=true: only fleets whose address is empty (any status; combine with status=approved for the already-approved ones).",
+    "history": "Every saved change of a fleet's address, VAT answer or VAT number keeps one seller_details_history row { at, by driver | admin, adminId?, reason?, before { address, vatRegistered, vatNumber }, after { ... } } with the FULL old and new values (who changed what and when must be provable). GET /admin/fleets/{fleetId}/seller-details/history (drivers.viewSensitive, the fleet's zone) -> SellerDetailsHistory { items, newest first, at most 200 }. A write that changes nothing writes no row and keeps the version.",
+    "audit": "Admin writes are audited as fleet.seller_details, detail { reason, fields (the names that changed), vatNumberEnd? } where the VAT number is only its last 4 characters; the audit never holds a full VAT or org number or an address.",
+    "privacy": "An org or VAT number is a legal identifier (for a Swedish sole trader the org number is his personnummer): it is never written to the server log, Sentry, a push or SMS text, an error message or an audit detail in full.",
+    "erase": "A fleet's details are a company's and are not erased with the owner's account (as today). What an old receipt or invoice printed is a per-trip snapshot that stays for the bookkeeping years (owner 2026-12-16; finish.receipt, later step).",
+    "reasons": [
+      "invalid_vat_number",
+      "vat_org_mismatch",
+      "vat_number_required",
+      "vat_number_without_registration",
+      "fleet_address_required",
+      "fleet_address_set",
+      "fleet_address_missing",
+      "not_fleet_owner",
+      "reason_required",
+      "version_mismatch"
+    ],
+    "apps": {
+      "driver": "My fleet > Company details: the owner fills an empty address, answers \"VAT registered?\" (yes with the VAT number, or no) and edits the VAT number; a member sees the fleet's name, org number, address and VAT number read-only with texts.fromFleet. The Home reminder fleet_address_missing opens it. Sign-up and Start my own company may send the VAT number.",
+      "admin": "Fleet page: address (edit, reason), VAT registered + VAT number (edit, reason), History (drivers.viewSensitive); the review sheet shows fleet_address_missing like fleet_has_no_car; the fleets list filter \"Address missing\".",
+      "server": "Stores, normalises, checks, audits and keeps the history; the approval check; the reminder; the list filter.",
+      "rider": "Nothing in this version."
+    },
+    "texts": {
+      "title": {
+        "sv": "Företagsuppgifter",
+        "fr": "Informations de l'entreprise",
+        "en": "Company details"
+      },
+      "whyNeeded": {
+        "sv": "Ditt företag är säljaren av resorna. Uppgifterna används på kundens faktura.",
+        "fr": "Votre entreprise est le vendeur des courses. Ces informations figurent sur la facture du client.",
+        "en": "Your company is the seller of the rides. These details are used on the rider's invoice."
+      },
+      "address": {
+        "sv": "Företagets adress",
+        "fr": "Adresse de l'entreprise",
+        "en": "Company address"
+      },
+      "addressMissing": {
+        "sv": "Lägg till företagets adress. Den behövs för att åkeriet ska godkännas.",
+        "fr": "Ajoutez l'adresse de l'entreprise. Elle est nécessaire pour l'approbation de la flotte.",
+        "en": "Add the company address. It is needed for the fleet to be approved."
+      },
+      "vatRegistered": {
+        "sv": "Är företaget momsregistrerat?",
+        "fr": "L'entreprise est-elle assujettie à la TVA ?",
+        "en": "Is the company registered for VAT?"
+      },
+      "yes": {
+        "sv": "Ja",
+        "fr": "Oui",
+        "en": "Yes"
+      },
+      "no": {
+        "sv": "Nej",
+        "fr": "Non",
+        "en": "No"
+      },
+      "vatNumber": {
+        "sv": "Momsregistreringsnummer",
+        "fr": "Numéro de TVA intracommunautaire",
+        "en": "VAT number"
+      },
+      "save": {
+        "sv": "Spara",
+        "fr": "Enregistrer",
+        "en": "Save"
+      },
+      "saved": {
+        "sv": "Företagsuppgifterna är sparade.",
+        "fr": "Informations de l'entreprise enregistrées.",
+        "en": "Company details saved."
+      },
+      "fromFleet": {
+        "sv": "Dina resor säljs av ditt åkeri. Uppgifterna kommer från åkeriet.",
+        "fr": "Vos courses sont vendues par votre flotte. Ces informations viennent de la flotte.",
+        "en": "Your rides are sold by your fleet. These details come from your fleet."
+      },
+      "askMovera": {
+        "sv": "Kontakta Movera för att ändra namn, organisationsnummer eller adress.",
+        "fr": "Contactez Movera pour modifier le nom, le numéro ou l'adresse.",
+        "en": "Contact Movera to change the name, number or address."
+      },
+      "reasons": {
+        "invalid_vat_number": {
+          "sv": "Momsnumret stämmer inte. Kontrollera det.",
+          "fr": "Ce numéro de TVA n'est pas valide. Vérifiez-le.",
+          "en": "This VAT number is not valid. Check it."
+        },
+        "vat_org_mismatch": {
+          "sv": "Momsnumret hör inte till organisationsnumret.",
+          "fr": "Ce numéro de TVA ne correspond pas au numéro SIREN.",
+          "en": "This VAT number does not belong to the registration number."
+        },
+        "vat_number_required": {
+          "sv": "Skriv momsregistreringsnumret.",
+          "fr": "Indiquez le numéro de TVA.",
+          "en": "Enter the VAT number."
+        },
+        "fleet_address_required": {
+          "sv": "Skriv företagets adress.",
+          "fr": "Indiquez l'adresse de l'entreprise.",
+          "en": "Enter the company address."
+        },
+        "fleet_address_set": {
+          "sv": "Adressen finns redan. Kontakta Movera för att ändra den.",
+          "fr": "L'adresse est déjà enregistrée. Contactez Movera pour la modifier.",
+          "en": "The address is already saved. Contact Movera to change it."
+        },
+        "fleet_address_missing": {
+          "sv": "Företagets adress saknas.",
+          "fr": "L'adresse de l'entreprise manque.",
+          "en": "The company address is missing."
+        },
+        "not_fleet_owner": {
+          "sv": "Bara åkeriets ägare kan ändra det.",
+          "fr": "Seul le propriétaire de la flotte peut le modifier.",
+          "en": "Only the fleet owner can change it."
+        },
+        "reason_required": {
+          "sv": "Skriv varför.",
+          "fr": "Indiquez pourquoi.",
+          "en": "Say why."
+        },
+        "version_mismatch": {
+          "sv": "Uppgifterna har ändrats. Försök igen.",
+          "fr": "Les informations ont changé. Réessayez.",
+          "en": "The details changed. Try again."
+        },
+        "vat_number_without_registration": {
+          "sv": "Ta bort momsnumret eller svara Ja på momsfrågan.",
+          "fr": "Supprimez le numéro de TVA ou répondez Oui à la question TVA.",
+          "en": "Remove the VAT number or answer Yes to the VAT question."
+        }
+      }
+    }
   }
 }

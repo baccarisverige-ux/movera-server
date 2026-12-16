@@ -2,7 +2,7 @@
 import type { ColumnType, Generated } from "kysely";
 import type { RiderGroupMembersTable, RiderGroupPreviewHitsTable, RiderGroupRecountHitsTable, RiderGroupSettingsTable, RiderGroupsTable, RiderGroupUsesTable, RidersTable } from "./riders.js";
 import type { DriversTable, DriverLocationsTable, VehiclesTable, DriverCancelsTable, DriverPublicProfilesTable, DriverComplimentCountsTable, DriverReviewsTable } from "./drivers.js";
-import type { FleetsTable, FleetJoinAttemptsTable, FleetInvitationsTable } from "./fleets.js";
+import type { FleetsTable, FleetJoinAttemptsTable, FleetInvitationsTable, SellerDetailsHistoryTable } from "./fleets.js";
 import type { DocumentUploadAttemptsTable, DocumentsTable, DocumentFilesTable, DocumentRenewalsTable, LegalTextsTable, LegalAcceptancesTable, DocumentNoticesTable, SignUpRemindersTable, TermsAcceptancesTable } from "./documents.js";
 import type { TelemetryTable, ErrorGroupsTable, ErrorGroupDevicesTable, AppTracesTable, TraceSwitchesTable, TraceSettingsTable, SentrySettingsTable, SentryViewsTable } from "./telemetry.js";
 import type { TripsTable, TripEventsTable, TripCallsTable, CompletePreviewsTable, TripLocationsTable, TripGapRoadsTable, TripSharesTable, TripMessagesTable, TripMessageTranslationsTable, RatingsTable, RideChecksTable, RouteQuotesTable, AdminTripNotesTable, BlockedPairsTable, TripStreamPresenceTable } from "./trips.js";
@@ -82,6 +82,7 @@ export interface Database {
   surge_samples: SurgeSamplesTable;
   vehicles: VehiclesTable;
   fleets: FleetsTable;
+  seller_details_history: SellerDetailsHistoryTable;
   fleet_join_attempts: FleetJoinAttemptsTable;
   document_upload_attempts: DocumentUploadAttemptsTable;
   telemetry: TelemetryTable;

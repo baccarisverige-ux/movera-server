@@ -11,7 +11,7 @@ import { freshDatabase, type TestDatabase } from "../support/db.js";
  * applies every file of the stack it has not run (0172 first, then the higher ones), once; a second start applies
  * nothing; 0173 is never run again. Migrations are never renumbered (main 0171 + 0173; stack 0172, 0174 onward).
  */
-const STACK = readdirSync(MIGRATIONS_DIR).filter((f) => /^017[24-9]_.*\.sql$/.test(f)).sort();
+const STACK = readdirSync(MIGRATIONS_DIR).filter((f) => /^(017[24-9]|01[89][0-9])_.*\.sql$/.test(f)).sort();
 let database: TestDatabase;
 let live: string;
 afterAll(async () => {

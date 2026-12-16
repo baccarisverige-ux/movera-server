@@ -1,0 +1,152 @@
+import { audit } from "../admin/audit.js";
+import { maskFleetView } from "../admin/masking.js";
+import type { Principal } from "../auth/guard.js";
+import { schemaProblem } from "../contract/schemas.js";
+import type { Executor, Trx } from "../db/db.js";
+import { ApiError, badRequest } from "../http/errors.js";
+import { newId } from "../ids.js";
+import { loadFleet, type FleetRow } from "./fleets.js";
+import { fleetView } from "./onboarding.js";
+
+/**
+ * v0.18.226 P1b (contract.json#sellerDetails; fix-plan step 10, owner 2026-12-16: the seller of a ride is the driver's
+ * fleet (company); seller details are required for a new fleet approval; the VAT number stays optional). The per-country
+ * normalising and checks, the owner's and admin's company-details writes with their history and audit, and the history
+ * read. An org or VAT number is a legal identifier (for a Swedish sole trader the org number is his personnummer): it is
+ * never put in an error message, a log line or an audit detail in full (sellerDetails.privacy).
+ */
+
+const TEXT = {
+  vat: "This VAT number is not valid.",
+  mismatch: "This VAT number does not belong to the registration number.",
+  vatRequired: "Enter the VAT number.",
+  vatWithout: "Remove the VAT number or answer Yes to the VAT question.",
+  addressRequired: "Enter the company address.",
+  addressSet: "The address is already saved. Contact Movera to change it.",
+  reason: "Say why.",
+} as const;
+
+function luhn(digits: string): boolean {
+  let total = 0;
+  for (let i = 0; i < digits.length; i++) {
+    const x = Number(digits[digits.length - 1 - i]) * (i % 2 ? 2 : 1);
+    total += x > 9 ? x - 9 : x;
+  }
+  return total % 10 === 0;
+}
+
+/** contract.json#sellerDetails.validation: the canonical org number of `country`, or null when not valid. */
+export function normaliseOrgNumber(raw: string, country: string): string | null {
+  const typed = raw.trim();
+  if (country !== "SE" && country !== "FR") return typed.length > 0 && typed.length <= 32 ? typed : null;
+  let d = typed.replace(/[\s.-]/g, "");
+  if (country === "SE") {
+    if (/^(16|19|20)\d{10}$/.test(d)) d = d.slice(2);
+    return /^\d{10}$/.test(d) && luhn(d) ? `${d.slice(0, 6)}-${d.slice(6)}` : null;
+  }
+  if (!/^(\d{9}|\d{14})$/.test(d)) return null;
+  // La Poste's establishments share one SIREN; their SIRET is checked by its digit sum instead of Luhn.
+  if (d.length === 14 && d.startsWith("356000000")) return [...d].reduce((s, c) => s + Number(c), 0) % 5 === 0 ? d : null;
+  return luhn(d.slice(0, 9)) && luhn(d) ? d : null;
+}
+
+export type VatResult = { ok: true; value: string | null } | { ok: false; reason: "invalid_vat_number" | "vat_org_mismatch" };
+
+/** contract.json#sellerDetails: the canonical VAT number (null = none), linked to the org number when one is given. */
+export function normaliseVatNumber(raw: string | null | undefined, country: string, orgNumber: string | null): VatResult {
+  const v = (raw ?? "").replace(/[\s.-]/g, "").toUpperCase();
+  if (v === "") return { ok: true, value: null };
+  const bad = { ok: false, reason: "invalid_vat_number" } as const;
+  // The org number as stored (not re-checked): its digits only. SE: the last 10 (a 16/19/20 prefix dropped).
+  const orgDigits = orgNumber === null ? null : orgNumber.replace(/\D/g, "");
+  if (country === "SE") {
+    if (!/^SE\d{12}$/.test(v) || !v.endsWith("01") || normaliseOrgNumber(v.slice(2, 12), "SE") === null) return bad;
+    if (orgDigits !== null && v.slice(2, 12) !== orgDigits.slice(-10)) return { ok: false, reason: "vat_org_mismatch" };
+    return { ok: true, value: v };
+  }
+  if (country === "FR") {
+    const m = /^FR([0-9A-HJ-NP-Z]{2})(\d{9})$/.exec(v);
+    if (!m || !luhn(m[2]!)) return bad;
+    if (/^\d\d$/.test(m[1]!) && Number(m[1]) !== (12 + 3 * Number(BigInt(m[2]!) % 97n)) % 97) return bad;
+    if (orgDigits !== null && m[2] !== orgDigits.slice(0, 9)) return { ok: false, reason: "vat_org_mismatch" };
+    return { ok: true, value: v };
+  }
+  return /^[A-Z0-9]{2,32}$/.test(v) ? { ok: true, value: v } : bad;
+}
+
+/** The VAT number of a write, or the 400 of its reason (no number in the message). */
+export function checkedVat(raw: string | null | undefined, country: string, orgNumber: string | null): string | null {
+  const r = normaliseVatNumber(raw, country, orgNumber);
+  if (!r.ok) throw badRequest(r.reason === "vat_org_mismatch" ? TEXT.mismatch : TEXT.vat, r.reason);
+  return r.value;
+}
+
+type Snapshot = { address: string; vatRegistered: boolean | null; vatNumber: string | null };
+const snapshotOf = (f: FleetRow): Snapshot => ({ address: f.address, vatRegistered: f.vat_registered ?? null, vatNumber: f.vat_number ?? null });
+const end4 = (v: string) => v.slice(-4);
+
+type Body = { expectedVersion: number; address?: string; vatRegistered?: boolean; vatNumber?: string | null; reason?: string };
+
+/**
+ * The next company details of a fleet from a write (sellerDetails.ownerWrite / adminWrite / vatAnswer), or the 400 / 409
+ * of the first rule it breaks.
+ */
+export function nextSellerDetails(fleet: FleetRow, body: Body, by: "driver" | "admin"): Snapshot {
+  const now = snapshotOf(fleet);
+  const next: Snapshot = { ...now };
+  if (body.address !== undefined) {
+    const address = body.address.trim().replace(/\s+/g, " ");
+    if (!address) throw badRequest(TEXT.addressRequired, "fleet_address_required");
+    if (by === "driver" && now.address.trim() !== "" && address !== now.address) throw new ApiError("invalid_transition", TEXT.addressSet, { reason: "fleet_address_set" });
+    next.address = address;
+  }
+  if (body.vatNumber !== undefined) next.vatNumber = checkedVat(body.vatNumber, fleet.country, fleet.org_number);
+  // "Not VAT registered" with a VAT number is a contradiction: refused, never guessed (Fable step-1 ruling).
+  if (body.vatRegistered === false && body.vatNumber !== undefined && next.vatNumber !== null) throw badRequest(TEXT.vatWithout, "vat_number_without_registration");
+  if (body.vatRegistered === false) next.vatNumber = null;
+  if (body.vatRegistered !== undefined) next.vatRegistered = body.vatRegistered;
+  else if (body.vatNumber !== undefined) next.vatRegistered = next.vatNumber !== null ? true : now.vatRegistered === true ? null : now.vatRegistered;
+  if (next.vatRegistered === true && next.vatNumber === null) throw badRequest(TEXT.vatRequired, "vat_number_required");
+  return next;
+}
+
+/** PUT /driver/fleet/seller-details (the owner) and PUT /admin/fleets/{fleetId}/seller-details (reason, audit). */
+export async function saveFleetSellerDetails(trx: Trx, fleetId: string, raw: unknown, actor: { by: "driver"; driverId: string } | { by: "admin"; admin: Principal }, now: Date) {
+  const problem = schemaProblem(actor.by === "admin" ? "AdminFleetSellerCommand" : "FleetSellerCommand", raw);
+  if (problem !== null) throw badRequest(`The company details are not valid: ${problem}.`, "invalid_body");
+  const body = raw as Body;
+  const reason = actor.by === "admin" ? (body.reason ?? "").trim() : null;
+  if (reason !== null && reason.length < 3) throw badRequest(TEXT.reason, "reason_required");
+  const fleet = await loadFleet(trx, fleetId, true);
+  if (actor.by === "driver" && fleet.owner_driver_id !== actor.driverId) throw new ApiError("forbidden", "Only the fleet owner can change it.", { reason: "not_fleet_owner" });
+  const viewer = actor.by === "admin" ? "admin" : "owner";
+  const view = async (f: FleetRow) => (actor.by === "admin" ? maskFleetView(await fleetView(trx, f, "admin"), actor.admin) : fleetView(trx, f, viewer));
+  if (fleet.version !== body.expectedVersion) throw new ApiError("version_mismatch", "The fleet changed since you last saw it.", { projection: await view(fleet) });
+  const before = snapshotOf(fleet);
+  const after = nextSellerDetails(fleet, body, actor.by);
+  const fields = (["address", "vatRegistered", "vatNumber"] as const).filter((k) => before[k] !== after[k]);
+  if (fields.length === 0) return view(fleet);
+  await trx.updateTable("fleets").set({ address: after.address, vat_registered: after.vatRegistered, vat_number: after.vatNumber, version: fleet.version + 1, updated_at: now }).where("fleet_id", "=", fleetId).execute();
+  await trx.insertInto("seller_details_history").values({
+    change_id: newId("sdh"), subject_type: "fleet", subject_id: fleetId, changed_by: actor.by,
+    admin_id: actor.by === "admin" ? actor.admin.subjectId : null, reason, before: JSON.stringify(before), after: JSON.stringify(after), at: now,
+  }).execute();
+  if (actor.by === "admin") {
+    await audit(trx, {
+      adminId: actor.admin.subjectId, action: "fleet.seller_details", targetType: "fleet", targetId: fleetId, zoneId: fleet.zone_id, at: now,
+      detail: { reason, fields, ...(fields.includes("vatNumber") && after.vatNumber ? { vatNumberEnd: end4(after.vatNumber) } : {}) },
+    });
+  }
+  return view(await loadFleet(trx, fleetId));
+}
+
+/** GET /admin/fleets/{fleetId}/seller-details/history (sellerDetails.history, drivers.viewSensitive): newest first, at most 200. */
+export async function sellerHistory(ex: Executor, fleetId: string) {
+  const rows = await ex.selectFrom("seller_details_history").selectAll().where("subject_type", "=", "fleet").where("subject_id", "=", fleetId).orderBy("at", "desc").orderBy("change_id", "desc").limit(200).execute();
+  return {
+    items: rows.map((r) => ({ at: r.at.toISOString(), by: r.changed_by, ...(r.admin_id ? { adminId: r.admin_id } : {}), ...(r.reason ? { reason: r.reason } : {}), before: r.before, after: r.after })),
+  };
+}
+
+/** A fleet whose address is empty (sellerDetails.approval / reminder / adminList). */
+export const addressMissing = (fleet: Pick<FleetRow, "address">): boolean => (fleet.address ?? "").trim() === "";

@@ -13,6 +13,10 @@ export interface FleetsTable {
   owner_driver_id: string;
   status: Generated<"pending" | "approved" | "rejected" | "blocked">;
   code: ColumnType<string | null, string | null | undefined, string | null>;
+  /** v0.18.226 (migration 0185): the VAT number, canonical; NULL = none. */
+  vat_number: ColumnType<string | null, string | null | undefined, string | null>;
+  /** v0.18.226 (migration 0185): true = VAT registered, false = not, NULL = not answered. */
+  vat_registered: ColumnType<boolean | null, boolean | null | undefined, boolean | null>;
   review_note: ColumnType<string | null, string | null | undefined, string | null>;
   reviewed_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   reviewed_by: ColumnType<string | null, string | null | undefined, string | null>;
@@ -40,4 +44,17 @@ export interface FleetInvitationsTable {
   version: Generated<number>;
   created_at: Timestamp;
   updated_at: Timestamp;
+}
+
+/** v0.18.226 (migration 0185, sellerDetails.history): every change of a fleet's address / VAT answer / VAT number. */
+export interface SellerDetailsHistoryTable {
+  change_id: string;
+  subject_type: "fleet";
+  subject_id: string;
+  changed_by: "driver" | "admin";
+  admin_id: ColumnType<string | null, string | null | undefined, string | null>;
+  reason: ColumnType<string | null, string | null | undefined, string | null>;
+  before: ColumnType<unknown, string, string>;
+  after: ColumnType<unknown, string, string>;
+  at: Timestamp;
 }
