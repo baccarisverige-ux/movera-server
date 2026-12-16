@@ -185,3 +185,13 @@ async function noticePaidByCredit(trx: Trx, riderId: string, zoneId: string | nu
   const body = DW.texts["paidByCredit"]![lang].replace("{amount}", moneyText(amount)).replace("{date}", rideAt.toISOString().slice(0, 10));
   await notify(trx, { audience: "rider", subjectId: riderId, kind: "card_debt_paid_by_credit", title: DW.texts["paid"]![lang].split(".")[0]!, body, deepLink: "movera-rider://wallet", tripId, data: { tripId } }, now);
 }
+
+/**
+ * GET /wallet/entries (debtWallet.olderApps, Fable F1): an app built on a contract below 0.18.228 (or without
+ * X-Contract-Version) does not know the kind card_debt_paid; it gets charge (money that left the wallet). Every other
+ * kind, and every newer app, gets the entry as stored.
+ */
+export function entriesForApp<P extends { items: Array<{ kind: string }> }>(page: P, contractVersion: unknown): P {
+  if (contractAtLeast(contractVersion, CARD_DEBT_WALLET_SINCE)) return page;
+  return { ...page, items: page.items.map((e) => (e.kind === "card_debt_paid" ? { ...e, kind: "charge" } : e)) };
+}

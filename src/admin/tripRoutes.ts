@@ -22,7 +22,7 @@ import { activeSendOf } from "../dispatch/radarSends.js";
 import { listAudit, listDrivers, listPayments, listRiders, listTrips, setDriverStatus, setRiderStatus, moderateRider } from "./lists.js";
 import { audit } from "./audit.js";
 import { adminAdjust, adminAssign, adminCancel, adminComplete, adminDriverBonus, adminNoShow, adminReverseNoShow, adminPinUnlock, adminRadarGroup, adminReassign, adminStopRadarZone, adminRefund, adminTrip, markRefundPaid, nearbyDrivers, tripOffers } from "./trips.js";
-import { withCardDebtView } from "../payments/cardDebtWallet.js";
+import { entriesForApp, withCardDebtView } from "../payments/cardDebtWallet.js";
 
 /** contract §3.1, §7: the admin's trip tools, lists, account status, audit; the rider's wallet and refunds. */
 
@@ -294,7 +294,7 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
   });
   app.get(`${API_PREFIX}/wallet/entries`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
-    return walletEntries(deps.db, who.subjectId, clean(parseBody(z.object({ ...Page, ...When }), request.query)));
+    return entriesForApp(await walletEntries(deps.db, who.subjectId, clean(parseBody(z.object({ ...Page, ...When }), request.query))), request.headers["x-contract-version"]); // v0.18.228 debtWallet.olderApps
   });
   app.get(`${API_PREFIX}/rider/refunds`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
