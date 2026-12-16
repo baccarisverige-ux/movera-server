@@ -297,7 +297,10 @@ export async function rateTrip(trx: Trx, who: { actor: "rider" | "driver"; subje
     // v0.18.10 (owner G8 Q1): after the rider's early end both sides rate.
     (trip.status === "cancelled_by_rider" && trip.ended_by_command === "end_early");
   const column = who.actor === "rider" ? "rating_status" : "driver_rating_status";
-  if (!allowed || trip[column] !== "pending") {
+  // v0.18.226 P1b 2D (owner 2026-12-16, rider trip details "Rate your ride"): the rider's skipped rating may still be
+  // submitted once later; a submitted rating stays final. The driver's side is unchanged (a skip is final).
+  const open = trip[column] === "pending" || (who.actor === "rider" && trip[column] === "skipped" && !rating.skip);
+  if (!allowed || !open) {
     throw new ApiError("invalid_transition", allowed ? "This trip was already rated." : "This trip cannot be rated.", { reason: allowed ? "already_rated" : "rating_not_allowed", projection: tripProjection(trip, who.actor) });
   }
   // v0.18.43 §64 (fix job 10, contract.json#blockedPairs.rating): "don't match again" only at ≤ atStars while on;

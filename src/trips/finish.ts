@@ -231,7 +231,15 @@ export async function receiptOf(ex: Executor, trip: TripRow, viewer: ReceiptView
     ...(await receiptFacts(ex, trip)),
     // v0.18.226 (owner 2026-12-16): the lost-items row and the invoice download, rider view only.
     ...(viewer === "rider" ? await invoiceFacts(ex, trip) : {}),
+    // v0.18.226 P1b 2D (contract.json#finish.receipt.fields226.myRating): the rider's own stars, rider view only
+    // (shown to him even when an admin or a word rule hid the rating).
+    ...(viewer === "rider" ? await myRatingOf(ex, trip.trip_id) : {}),
   };
+}
+
+async function myRatingOf(ex: Executor, tripId: string): Promise<{ myRating?: { stars: number } }> {
+  const row = await ex.selectFrom("ratings").select("stars").where("trip_id", "=", tripId).where("rater", "=", "rider").executeTakeFirst();
+  return row ? { myRating: { stars: Number(row.stars) } } : {};
 }
 
 const MIN_RATINGS_SHOWN = 5;

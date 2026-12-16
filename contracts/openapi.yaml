@@ -28643,6 +28643,11 @@ components:
         to: submitted
       - from: pending
         to: skipped
+      - from: skipped
+        to: submitted
+        rater: rider
+        note: 'v0.18.226 P1b 2D (owner 2026-12-16, rider trip details ''Rate your ride''): the rider''s skipped rating may
+          be submitted once later; a second skip stays 409 already_rated; submitted is final; the driver''s skip stays final.'
       x-rating-allowed:
       - rater: rider
         status: completed
@@ -29879,6 +29884,19 @@ components:
             (the Money she saw); the server refuses a hold higher than that with HTTP 409 conflict reason card_hold_changed
             (details cardHold:<amountMinor>, nothing held, nothing booked). The rider app shows holdShownTexts above the confirm
             button (booking), on an added stop and on a payment switch.'
+        pickedUp:
+          type: boolean
+          description: 'v0.18.226: rider view only, ended trips only; v0.18.226 P1b 2D (owner 2026-12-16, the rider''s trip
+            details page: ''Rate your ride'' / ''Your rating''): the RIDER''s skipped rating may still be submitted ONCE later
+            (POST /trips/{tripId}/rating with stars; rating status skipped -> submitted); a second skip stays 409 already_rated;
+            a submitted rating is final (409 already_rated). The driver''s side is unchanged: the DRIVER''s skip stays final
+            (his skip is final). Old rider apps are unaffected: they never send a rating for a skipped ride. The lifecycle
+            row is contract.json#ratingTransitions (skipped -> submitted, rater rider). Receipt.myRating { stars } (rider
+            view only): the rider''s own stars on this trip, shown to him even when the rating is hidden; absent before he
+            rates. TripProjection.pickedUp (rider view only, ended trips only): true when the pickup happened (boarded, else
+            started), false for a ride cancelled before pickup (it has no receipt; the app hides the lost-items row); absent
+            while the trip is live. The cancelled ride''s facts are the existing TripProjection.status and cancellation {
+            actor, reasonCode, at, fee, feeStatus, reversal, refundedAt, refundedToWallet } with their existing texts.'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
@@ -46760,6 +46778,27 @@ components:
             last4:
               type: string
               pattern: ^[0-9]{4}$
+          additionalProperties: false
+        myRating:
+          type: object
+          description: 'v0.18.226: rider view only; v0.18.226 P1b 2D (owner 2026-12-16, the rider''s trip details page: ''Rate
+            your ride'' / ''Your rating''): the RIDER''s skipped rating may still be submitted ONCE later (POST /trips/{tripId}/rating
+            with stars; rating status skipped -> submitted); a second skip stays 409 already_rated; a submitted rating is
+            final (409 already_rated). The driver''s side is unchanged: the DRIVER''s skip stays final (his skip is final).
+            Old rider apps are unaffected: they never send a rating for a skipped ride. The lifecycle row is contract.json#ratingTransitions
+            (skipped -> submitted, rater rider). Receipt.myRating { stars } (rider view only): the rider''s own stars on this
+            trip, shown to him even when the rating is hidden; absent before he rates. TripProjection.pickedUp (rider view
+            only, ended trips only): true when the pickup happened (boarded, else started), false for a ride cancelled before
+            pickup (it has no receipt; the app hides the lost-items row); absent while the trip is live. The cancelled ride''s
+            facts are the existing TripProjection.status and cancellation { actor, reasonCode, at, fee, feeStatus, reversal,
+            refundedAt, refundedToWallet } with their existing texts.'
+          required:
+          - stars
+          properties:
+            stars:
+              type: integer
+              minimum: 1
+              maximum: 5
           additionalProperties: false
     ReceiptResendCommand:
       type: object

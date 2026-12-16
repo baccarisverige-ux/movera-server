@@ -71,6 +71,12 @@ _RP["invoiceAvailable"] = b(_R226 + "rider view: this trip can have an invoice (
 _RP["payment"] = obj(OrderedDict([("brand", s()), ("last4", s(pattern="^[0-9]{4}$"))]), ["brand", "last4"], _R226 + "a card ride with a saved card only.", addl=False)
 S["Receipt"]["description"] = (S["Receipt"].get("description", "") + " " + C["finish"]["receipt"]["fields226"]).strip()
 
+# v0.18.226 P1b step 2D (contract.json#finish.receipt.rating226): the rider's own stars and whether the pickup happened.
+_RT = C["finish"]["receipt"]["rating226"]
+assert "myRating" not in _RP and "pickedUp" not in S["TripProjection"]["properties"]
+_RP["myRating"] = obj(OrderedDict([("stars", i(minimum=1, maximum=5))]), ["stars"], "v0.18.226: rider view only; " + _RT, addl=False)
+S["TripProjection"]["properties"]["pickedUp"] = b("v0.18.226: rider view only, ended trips only; " + _RT)
+
 _V2B = "v0.18.226 (contract.json#sellerDetails.invoice): "
 _LT = _IV["lineTypes"]
 S["InvoiceLineRule"] = obj(OrderedDict([
