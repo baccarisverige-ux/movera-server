@@ -183,6 +183,15 @@ export async function startEmailChange(db: Db, who: Who, email: string, now: Dat
         throw new ApiError("rate_limited", "Wait a moment before asking for a new code.", { reason: "otp_resend_too_soon", retryAfterSeconds: Math.max(1, Math.ceil(EMAIL_CODE.retryAfterSeconds - waited)) });
       }
     }
+    // P1 step 2c (Fable, live bug): the wrong tries of the hour carry over (below), so a start while they are at
+    // auth.otp.maxAttempts would send a code that can never work. Refused here instead, before anything is stored or sent,
+    // with the real wait: until the newest locked challenge leaves the hour. The lock is the account's own, so the answer
+    // is the same for every address (also one verified on another account) and comes before the silent wait.
+    const locked = await trx.selectFrom("email_changes").select((eb) => eb.fn.max("created_at").as("at")).where("actor", "=", who.actor).where("subject_id", "=", who.subjectId).where("created_at", ">", hourAgo(now)).where("attempts", ">=", OTP.maxAttempts).executeTakeFirst();
+    if (locked?.at) {
+      const wait = Math.max(1, Math.ceil((new Date(locked.at).getTime() + 3_600_000 - now.getTime()) / 1000));
+      throw new ApiError("rate_limited", "Too many wrong codes. Try again later.", { reason: "otp_too_many_attempts", retryAfterSeconds: wait });
+    }
     await startsLeft(trx, who, "email", now);
     // Wrong tries of the last hour carry over to the new challenge (a restart never resets them).
     const earlier = await trx.selectFrom("email_changes").select((eb) => eb.fn.coalesce(eb.fn.max("attempts"), eb.val(0)).as("n")).where("actor", "=", who.actor).where("subject_id", "=", who.subjectId).where("created_at", ">", hourAgo(now)).executeTakeFirstOrThrow();
