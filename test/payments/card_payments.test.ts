@@ -463,7 +463,7 @@ describe("8 webhooks and refunds; 10 keys", () => {
       const res = await driver.post("/driver/payout-account/onboarding-link", {});
       expect(res.status).toBe(503);
       expect(res.body["reason"]).toBe("payout_onboarding_unavailable");
-      await expect(sim.database.db.transaction().execute((trx) => cardHoldAtBooking(trx, { tripId: "trp_x", riderId: rider.id, zoneId: "Z001", method: "card", paymentMethodId: "pm_x", currency: "SEK", amountMinor: 100 }, sim.clock.now))).rejects.toMatchObject({ options: { reason: "payments_unavailable" } });
+      await expect(sim.database.db.transaction().execute((trx) => cardHoldAtBooking(trx, { tripId: "trp_x", riderId: rider.id, zoneId: "Z001", method: "card", paymentMethodId: "pm_x", currency: "SEK", amountMinor: 100 }, sim.clock.now, undefined, sim.database.db))).rejects.toMatchObject({ options: { reason: "payments_unavailable" } });
     } finally {
       setCardStripe(fake);
     }
@@ -646,7 +646,7 @@ describe("Fable money fixes 2", () => {
     const ids = [await insertTrip(db, rider.id, { status: "cancelled_by_admin" }), await insertTrip(db, rider.id, { status: "cancelled_by_admin" })];
     await db.updateTable("trips").set({ zone_id: "Z001" }).where("trip_id", "in", ids).execute();
     await cardSwitch(true);
-    const results = await Promise.allSettled(ids.map((tripId) => db.transaction().execute((trx) => cardHoldAtBooking(trx, { tripId, riderId: rider.id, zoneId: "Z001", method: "card", paymentMethodId: pi, currency: "SEK", amountMinor: 1000 }, sim.clock.now))));
+    const results = await Promise.allSettled(ids.map((tripId) => db.transaction().execute((trx) => cardHoldAtBooking(trx, { tripId, riderId: rider.id, zoneId: "Z001", method: "card", paymentMethodId: pi, currency: "SEK", amountMinor: 1000 }, sim.clock.now, undefined, sim.database.db))));
     expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
     const lost = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
     expect(lost.reason).toMatchObject({ status: 402, options: { reason: "payment_declined" } });

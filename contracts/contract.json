@@ -15259,7 +15259,8 @@
       "payout_country_not_supported": "409 conflict: Stripe payouts are not offered to drivers in this country (Tunisia: cash only)",
       "card_attempts_blocked": "429 rate_limited: card methods are blocked for this rider after too many refused card attempts (cardTestingLimits); Retry-After header = seconds until the block ends; nothing is held or saved",
       "payment_method_not_available": "400 invalid_request: (walletBinding, 0.18.226) the apple_pay / google_pay payment method is not a wallet of that type or belongs to another customer; also the zone's general reason when a method is not offered",
-      "card_block_not_found": "409 conflict: admin Unblock of a rider who is not blocked (cardTestingLimits.adminRider)"
+      "card_block_not_found": "409 conflict: admin Unblock of a rider who is not blocked (cardTestingLimits.adminRider)",
+      "card_limits_invalid": "400 invalid_request: PUT /admin/payments/card-limits with perDay below perHour (cardTestingLimits.adminSetting)"
     },
     "errorTexts": {
       "payment_declined": {
@@ -15366,6 +15367,11 @@
         "en": "This rider is not blocked from card payments.",
         "sv": "Den här resenären är inte spärrad från kortbetalningar.",
         "fr": "Ce passager n'est pas bloqué pour les paiements par carte."
+      },
+      "card_limits_invalid": {
+        "en": "Refused attempts per day must be at least the number per hour.",
+        "sv": "Nekade försök per dygn måste vara minst lika många som per timme.",
+        "fr": "Les tentatives refusées par jour doivent être au moins égales à celles par heure."
       }
     },
     "errorTextsRule": "Fable 2 payment review (2026-12-14): errorTexts give every payment error reason in en / sv / fr; the apps show the text of the reason in the rider's / driver's language (never the server's English message). The server's own message is the en text.",
@@ -15404,9 +15410,10 @@
       "cashStillWorks": "A blocked rider books with pay in car (paymentMethod cash) and the wallet exactly as before; the block never touches a ride already booked.",
       "success": "A successful attempt does not clear the count (a tester mixing one good card with stolen ones is still stopped). The count of a rider starts again after an admin unblock: only refused attempts AFTER the unblock count.",
       "storage": "Server: one row per refused attempt (rider, time, source, the Stripe event id when there is one, unique per rider and event id) and one row per block (rider, from, until, cleared by, clear reason); kept 90 days. No card number, pm_ id of another customer or Stripe message is stored, only the source (setup_failed, card_save, hold, switch, route_change, reconfirm, adopt, wallet_check).",
-      "adminSetting": "Admin › Payments › Card attempt limits: GET /admin/payments/card-limits (finance.read) → AdminCardTestingLimits { perHour, perDay, blockHours, updatedAt, updatedBy? }; PUT /admin/payments/card-limits (settings.publish) { perHour, perDay, blockHours, reason } → the same (each number an integer inside bounds, else 400 invalid_request; reason 3..300 characters, else 400 reason_required; audited card_limits.update with before and after). A change applies to the next attempt; a block already running keeps its end.",
+      "adminSetting": "Admin › Payments › Card attempt limits: GET /admin/payments/card-limits (finance.read) → AdminCardTestingLimits { perHour, perDay, blockHours, updatedAt, updatedBy? }; PUT /admin/payments/card-limits (settings.publish) { perHour, perDay, blockHours, reason } → the same (each number an integer inside bounds, else 400 invalid_request; perDay below perHour = 400 invalid_request reason card_limits_invalid; reason 3..300 characters, else 400 reason_required; audited card_limits.update with before and after). A change applies to the next attempt; a block already running keeps its end.",
       "adminRider": "Admin rider page: GET /admin/riders/{riderId}/card-block (finance.read) → AdminRiderCardBlock { blocked, until?, blockedAt?, failuresLastHour, failuresLastDay, lastSources[] } (sources only, newest first, at most 10); POST /admin/riders/{riderId}/card-block/clear (finance.edit) { reason } → AdminRiderCardBlock: ends the running block at once (Unblock), audited rider.card_unblock with the reason; no block running = 409 conflict reason card_block_not_found; reason 3..300 characters else 400 reason_required. Unknown rider = 404 rider_not_found.",
-      "oldLimit": "The older per-server-copy limit of setup-intents (card_setup_rate_limited: 5 per rider and 20 per IP per hour, savedCards) is kept as it was; the database block is checked on top of it, first."
+      "oldLimit": "The older per-server-copy limit of setup-intents (card_setup_rate_limited: 5 per rider and 20 per IP per hour, savedCards) is kept as it was; the database block is checked on top of it, first.",
+      "inFlight": "Fable step 1 M1: an attempt is reserved BEFORE its Stripe call, per rider under one database lock for every server copy: attempts still waiting for Stripe count as refused, so parallel attempts never get past the limit (at most perHour reach Stripe; the others answer 429 card_attempts_blocked with Retry-After 120). Stripe's answer settles the reservation: a refusal becomes a counted attempt (and the block when a limit is reached, never two blocks); success, a 3-D Secure request or Stripe not answering removes it. A reservation older than 2 minutes (a server that stopped) no longer counts. Counting never uses the booking's own transaction, so a booking that rolls back keeps its counted refusal. A refused adoption of a hold already on the rider's OWN trip (the same booking sent twice) is answered 402 payment_declined but not counted."
     },
     "walletBinding": {
       "since": "0.18.226",

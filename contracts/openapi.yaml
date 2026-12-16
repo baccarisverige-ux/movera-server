@@ -948,7 +948,14 @@ paths:
         re-confirm) must carry a payment method that fits the ride''s method by the same rule (card: in her rider_cards; apple_pay
         / google_pay: the wallet type), else 402 payment_declined. A route change''s adopted extra hold must be on the ride''s
         own payment method. The same rule holds at booking, at a switch, at a same-card re-confirm and for a route change''s
-        extra hold.'
+        extra hold. v0.18.226 (contract.json#cardPayments): Fable step 1 M1: an attempt is reserved BEFORE its Stripe call,
+        per rider under one database lock for every server copy: attempts still waiting for Stripe count as refused, so parallel
+        attempts never get past the limit (at most perHour reach Stripe; the others answer 429 card_attempts_blocked with
+        Retry-After 120). Stripe''s answer settles the reservation: a refusal becomes a counted attempt (and the block when
+        a limit is reached, never two blocks); success, a 3-D Secure request or Stripe not answering removes it. A reservation
+        older than 2 minutes (a server that stopped) no longer counts. Counting never uses the booking''s own transaction,
+        so a booking that rolls back keeps its counted refusal. A refused adoption of a hold already on the rider''s OWN trip
+        (the same booking sent twice) is answered 402 payment_declined but not counted.'
   /trips/{tripId}:
     get:
       operationId: getTrip
@@ -1136,7 +1143,14 @@ paths:
         re-confirm) must carry a payment method that fits the ride''s method by the same rule (card: in her rider_cards; apple_pay
         / google_pay: the wallet type), else 402 payment_declined. A route change''s adopted extra hold must be on the ride''s
         own payment method. The same rule holds at booking, at a switch, at a same-card re-confirm and for a route change''s
-        extra hold.'
+        extra hold. v0.18.226 (contract.json#cardPayments): Fable step 1 M1: an attempt is reserved BEFORE its Stripe call,
+        per rider under one database lock for every server copy: attempts still waiting for Stripe count as refused, so parallel
+        attempts never get past the limit (at most perHour reach Stripe; the others answer 429 card_attempts_blocked with
+        Retry-After 120). Stripe''s answer settles the reservation: a refusal becomes a counted attempt (and the block when
+        a limit is reached, never two blocks); success, a 3-D Secure request or Stripe not answering removes it. A reservation
+        older than 2 minutes (a server that stopped) no longer counts. Counting never uses the booking''s own transaction,
+        so a booking that rolls back keeps its counted refusal. A refused adoption of a hold already on the rider''s OWN trip
+        (the same booking sent twice) is answered 402 payment_declined but not counted.'
   /trips/{tripId}/route-quote:
     post:
       operationId: quoteRouteChange
@@ -26628,7 +26642,14 @@ paths:
         extra hold and at a same-card re-confirm; an adopted 3-D Secure hold (pi_) that does not match (402 payment_declined);
         and a refusal by the server''s own wallet check (400 payment_method_not_available, walletBinding). A blocked rider
         books with pay in car (paymentMethod cash) and the wallet exactly as before; the block never touches a ride already
-        booked.'
+        booked. v0.18.226 (contract.json#cardPayments): Fable step 1 M1: an attempt is reserved BEFORE its Stripe call, per
+        rider under one database lock for every server copy: attempts still waiting for Stripe count as refused, so parallel
+        attempts never get past the limit (at most perHour reach Stripe; the others answer 429 card_attempts_blocked with
+        Retry-After 120). Stripe''s answer settles the reservation: a refusal becomes a counted attempt (and the block when
+        a limit is reached, never two blocks); success, a 3-D Secure request or Stripe not answering removes it. A reservation
+        older than 2 minutes (a server that stopped) no longer counts. Counting never uses the booking''s own transaction,
+        so a booking that rolls back keeps its counted refusal. A refused adoption of a hold already on the rider''s OWN trip
+        (the same booking sent twice) is answered 402 payment_declined but not counted.'
       tags:
       - Rider · Payments
       x-actor:
@@ -26689,7 +26710,14 @@ paths:
         extra hold and at a same-card re-confirm; an adopted 3-D Secure hold (pi_) that does not match (402 payment_declined);
         and a refusal by the server''s own wallet check (400 payment_method_not_available, walletBinding). A blocked rider
         books with pay in car (paymentMethod cash) and the wallet exactly as before; the block never touches a ride already
-        booked.'
+        booked. v0.18.226 (contract.json#cardPayments): Fable step 1 M1: an attempt is reserved BEFORE its Stripe call, per
+        rider under one database lock for every server copy: attempts still waiting for Stripe count as refused, so parallel
+        attempts never get past the limit (at most perHour reach Stripe; the others answer 429 card_attempts_blocked with
+        Retry-After 120). Stripe''s answer settles the reservation: a refusal becomes a counted attempt (and the block when
+        a limit is reached, never two blocks); success, a 3-D Secure request or Stripe not answering removes it. A reservation
+        older than 2 minutes (a server that stopped) no longer counts. Counting never uses the booking''s own transaction,
+        so a booking that rolls back keeps its counted refusal. A refused adoption of a hold already on the rider''s OWN trip
+        (the same booking sent twice) is answered 402 payment_declined but not counted.'
       tags:
       - Rider · Payments
       x-actor:
@@ -27490,8 +27518,9 @@ paths:
       description: 'v0.18.226 (contract.json#cardPayments): Admin › Payments › Card attempt limits: GET /admin/payments/card-limits
         (finance.read) → AdminCardTestingLimits { perHour, perDay, blockHours, updatedAt, updatedBy? }; PUT /admin/payments/card-limits
         (settings.publish) { perHour, perDay, blockHours, reason } → the same (each number an integer inside bounds, else
-        400 invalid_request; reason 3..300 characters, else 400 reason_required; audited card_limits.update with before and
-        after). A change applies to the next attempt; a block already running keeps its end.'
+        400 invalid_request; perDay below perHour = 400 invalid_request reason card_limits_invalid; reason 3..300 characters,
+        else 400 reason_required; audited card_limits.update with before and after). A change applies to the next attempt;
+        a block already running keeps its end.'
       tags:
       - Admin · Money
       x-actor:
@@ -27531,8 +27560,9 @@ paths:
       description: 'v0.18.226 (contract.json#cardPayments): Admin › Payments › Card attempt limits: GET /admin/payments/card-limits
         (finance.read) → AdminCardTestingLimits { perHour, perDay, blockHours, updatedAt, updatedBy? }; PUT /admin/payments/card-limits
         (settings.publish) { perHour, perDay, blockHours, reason } → the same (each number an integer inside bounds, else
-        400 invalid_request; reason 3..300 characters, else 400 reason_required; audited card_limits.update with before and
-        after). A change applies to the next attempt; a block already running keeps its end.'
+        400 invalid_request; perDay below perHour = 400 invalid_request reason card_limits_invalid; reason 3..300 characters,
+        else 400 reason_required; audited card_limits.update with before and after). A change applies to the next attempt;
+        a block already running keeps its end. v0.18.226 (contract.json#cardPayments): perDay below perHour = 400 card_limits_invalid.'
       tags:
       - Admin · Money
       x-actor:
@@ -57512,8 +57542,9 @@ components:
         for her for blockHours. Pay in car and the wallet keep working. Admin › Payments › Card attempt limits: GET /admin/payments/card-limits
         (finance.read) → AdminCardTestingLimits { perHour, perDay, blockHours, updatedAt, updatedBy? }; PUT /admin/payments/card-limits
         (settings.publish) { perHour, perDay, blockHours, reason } → the same (each number an integer inside bounds, else
-        400 invalid_request; reason 3..300 characters, else 400 reason_required; audited card_limits.update with before and
-        after). A change applies to the next attempt; a block already running keeps its end.'
+        400 invalid_request; perDay below perHour = 400 invalid_request reason card_limits_invalid; reason 3..300 characters,
+        else 400 reason_required; audited card_limits.update with before and after). A change applies to the next attempt;
+        a block already running keeps its end.'
       required:
       - perHour
       - perDay
@@ -57547,8 +57578,9 @@ components:
       description: 'v0.18.226 (contract.json#cardPayments): Admin › Payments › Card attempt limits: GET /admin/payments/card-limits
         (finance.read) → AdminCardTestingLimits { perHour, perDay, blockHours, updatedAt, updatedBy? }; PUT /admin/payments/card-limits
         (settings.publish) { perHour, perDay, blockHours, reason } → the same (each number an integer inside bounds, else
-        400 invalid_request; reason 3..300 characters, else 400 reason_required; audited card_limits.update with before and
-        after). A change applies to the next attempt; a block already running keeps its end.'
+        400 invalid_request; perDay below perHour = 400 invalid_request reason card_limits_invalid; reason 3..300 characters,
+        else 400 reason_required; audited card_limits.update with before and after). A change applies to the next attempt;
+        a block already running keeps its end.'
       required:
       - perHour
       - perDay

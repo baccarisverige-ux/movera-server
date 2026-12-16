@@ -50,3 +50,7 @@ for _path, _m in (("/trips", "post"), ("/trips/{tripId}", "patch")):
 # Step 1 add (asked for P2): SavedCard.brand may be "link" (Stripe Link has no card object).
 S["SavedCard"]["properties"]["brand"] = dict(S["SavedCard"]["properties"]["brand"])
 S["SavedCard"]["properties"]["brand"]["description"] = (S["SavedCard"]["properties"]["brand"].get("description", "") + " " + _V226 + _CP226["savedCardBrandLink"]["rule"]).strip()
+# Fable step 1 fix round: attempts in flight count (reservation before Stripe); perDay >= perHour.
+for _path, _m in (("/rider/cards/setup-intent", "post"), ("/rider/cards", "post"), ("/trips", "post"), ("/trips/{tripId}", "patch")):
+    PATHS[_path][_m]["description"] += " " + _V226 + _CTL["inFlight"]
+PATHS["/admin/payments/card-limits"]["put"]["description"] += " " + _V226 + "perDay below perHour = 400 card_limits_invalid."

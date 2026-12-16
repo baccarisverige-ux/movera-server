@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
-import { setCardStripe } from "../../src/payments/rideCard.js";
+import { cardHoldAtBooking, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
 
@@ -21,7 +21,8 @@ type Json = Record<string, unknown>;
 
 const onAll = () => sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card", "apple_pay", "google_pay"], cardPayments: { on: true, holdPercent: 20 } }));
 const tick = (ms: number) => { sim.clock.now = new Date(sim.clock.now.getTime() + ms); };
-const failures = async (who: Rider = rider) => (await db().selectFrom("card_attempt_failures" as never).select(["source" as never]).where("rider_id" as never, "=", who.id as never).execute()) as Array<{ source: string }>;
+const failures = async (who: Rider = rider) => (await db().selectFrom("card_attempt_failures" as never).select(["source" as never]).where("rider_id" as never, "=", who.id as never).where("state" as never, "=", "refused" as never).orderBy("failure_id" as never).execute()) as Array<{ source: string }>;
+const runningBlocks = async (who: Rider = rider) => (await db().selectFrom("card_attempt_blocks" as never).selectAll().where("rider_id" as never, "=", who.id as never).where("cleared_at" as never, "is", null).where("until" as never, ">", sim.clock.now as never).execute()).length;
 async function savedCard(who: Rider = rider): Promise<string> {
   const pm = `pm_card__${who.id}`;
   const there = await db().selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", pm).where("removed_at", "is", null).executeTakeFirst();
@@ -287,5 +288,115 @@ describe("H2: admin setting and Unblock", () => {
     await declineBookings(1);
     expect((await book("card", await savedCard())).status).toBe(201);
     expect((await owner.get(`/admin/riders/does_not_exist/card-block`)).status).toBe(404);
+  });
+});
+
+describe("H2 fix round (Fable step 1): parallel attempts, the booking transaction, the webhook, limits, double-send, retries", () => {
+  it("M1: 12 parallel card bookings with a declining card on TWO server copies: at most perHour reach Stripe, the rest 429, exactly one running block", async () => {
+    const pm = await savedCard();
+    const app2 = await buildApp({ env: sim.env, logger: false, db: db(), clock: () => sim.clock.now, stripe: fake.api });
+    try {
+      fake.state.declineHold = true;
+      // Every attempt waits inside Stripe until all have started (the real card-testing shape).
+      let inside = 0;
+      fake.state.probe = async (op) => { if (op === "hold") { inside++; await new Promise((r) => setTimeout(r, 150)); } };
+      const quotes = await rider.quote({ categoryIds: ["economy"] });
+      const body = { quoteId: quotes.body["quotes"][0].quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "card", paymentMethodId: pm };
+      const one = (k: number) => k % 2 === 0
+        ? rider.post("/trips", body).then((r) => r.body["reason"] as string)
+        : app2.inject({ method: "POST", url: "/api/v1/trips", headers: { authorization: `Bearer ${rider.token}`, "content-type": "application/json", "idempotency-key": `p1-par-${k}-${Date.now()}-0000000001`, "x-api-version": "0.5" }, payload: JSON.stringify(body) }).then((r) => r.json()["reason"] as string);
+      const reasons = await Promise.all(Array.from({ length: 12 }, (_, k) => one(k)));
+      fake.state.probe = null;
+      fake.state.declineHold = false;
+      expect(holdsMade()).toBeLessThanOrEqual(3);
+      expect(inside).toBe(holdsMade());
+      expect(reasons.filter((r) => r === "payment_declined")).toHaveLength(holdsMade());
+      expect(reasons.filter((r) => r === "card_attempts_blocked")).toHaveLength(12 - holdsMade());
+      expect(await runningBlocks()).toBe(1);
+      expect(await failures()).toHaveLength(3);
+      // Nothing is left in flight.
+      expect(await db().selectFrom("card_attempt_failures" as never).selectAll().where("state" as never, "=", "pending" as never).execute()).toEqual([]);
+    } finally {
+      await app2.close();
+    }
+  });
+
+  it("M1: a reservation left by a crash (pending, older than 2 minutes) no longer counts", async () => {
+    await declineBookings(2);
+    await db().insertInto("card_attempt_failures" as never).values({ rider_id: rider.id, at: sim.clock.now, source: "hold", state: "pending" } as never).execute();
+    expect((await book("card", await savedCard())).body["reason"]).toBe("card_attempts_blocked");
+    tick(121_000);
+    expect((await book("card", await savedCard())).status).toBe(201);
+  });
+
+  it("M2: a refusal inside the booking transaction (hold placed there, the booking rolls back) is still counted; the 3rd blocks", async () => {
+    // The in-transaction path: POST /trips places the hold BEFORE its transaction; the transaction places it itself only
+    // when that prepared hold is missing (prepareBookingHold answered undefined / null, e.g. the wallet paid it all at
+    // prepare time and no longer does) or no longer covers the hold. Called here as the transaction calls it.
+    const pm = await savedCard();
+    fake.state.declineHold = true;
+    for (let k = 0; k < 3; k++) {
+      const run = db().transaction().execute((trx) => cardHoldAtBooking(trx, { tripId: `trp_intrx_${k}`, riderId: rider.id, zoneId: "Z001", method: "card", paymentMethodId: pm, currency: "SEK", amountMinor: 10_000 }, sim.clock.now, undefined, db()));
+      await expect(run).rejects.toMatchObject({ options: { reason: k < 3 ? "payment_declined" : "card_attempts_blocked" } });
+    }
+    fake.state.declineHold = false;
+    expect((await failures()).map((f) => f.source)).toEqual(["hold", "hold", "hold"]);
+    expect(await runningBlocks()).toBe(1);
+    expect((await book("card", pm)).body["reason"]).toBe("card_attempts_blocked");
+  });
+
+  it("M3: a write error on setup_intent.setup_failed fails the event (not marked processed); Stripe's re-send counts once", async () => {
+    await db().schema.alterTable("card_attempt_failures").renameTo("card_attempt_failures_gone").execute();
+    try {
+      expect((await setupFailed("evt_sf_err", rider.id)).statusCode).toBe(500);
+    } finally {
+      await db().schema.alterTable("card_attempt_failures_gone").renameTo("card_attempt_failures").execute();
+    }
+    expect(await db().selectFrom("stripe_events").select("event_id").where("event_id", "=", "evt_sf_err").execute()).toEqual([]);
+    expect((await setupFailed("evt_sf_err", rider.id)).statusCode).toBe(200);
+    expect((await setupFailed("evt_sf_err", rider.id)).statusCode).toBe(200);
+    expect(await failures()).toEqual([{ source: "setup_failed" }]);
+  });
+
+  it("S1: a day limit below the hour limit is refused (400 card_limits_invalid)", async () => {
+    const admin = await sim.admin("super");
+    const res = await admin.put("/admin/payments/card-limits", { perHour: 5, perDay: 4, blockHours: 24, reason: "typo check" });
+    expect([res.status, res.body["reason"]]).toEqual([400, "card_limits_invalid"]);
+    expect((await admin.put("/admin/payments/card-limits", { perHour: 5, perDay: 5, blockHours: 24, reason: "same is fine" })).status).toBe(200);
+  });
+
+  it("S2: her own booking sent twice with the same 3-D Secure hold: the second is declined but NOT counted; another rider's taken hold counts", async () => {
+    const pm = await savedCard();
+    fake.state.holdStatus = "requires_action";
+    const first = await book("card", pm);
+    const pi = ((first.body["details"] as string[]) ?? []).find((d) => d.startsWith("paymentIntentId:"))!.split(":")[1]!;
+    fake.confirm3ds(pi);
+    fake.state.holdStatus = "requires_capture";
+    expect((await book("card", pi)).status).toBe(201);
+    const again = await book("card", pi);
+    expect([again.status, again.body["reason"]]).toEqual([402, "payment_declined"]);
+    expect(await failures()).toEqual([]);
+    // The same hold named by ANOTHER rider: refused for him (not his) and counted for him.
+    const otherPm = await savedCard(other);
+    expect(otherPm).toBeTruthy();
+    const foreign = await book("card", pi, other);
+    expect(foreign.body["reason"]).toBe("payment_declined");
+    expect(await failures(other)).toEqual([{ source: "adopt" }]);
+  });
+
+  it("S4 (facts): an HTTP retry of a DECLINED booking with the same Idempotency-Key is a second real Stripe attempt and counts twice", async () => {
+    const pm = await savedCard();
+    fake.state.declineHold = true;
+    const quotes = await rider.quote({ categoryIds: ["economy"] });
+    const body = { quoteId: quotes.body["quotes"][0].quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "card", paymentMethodId: pm };
+    const key = `p1-same-key-${Date.now()}-00000001`;
+    const a = await rider.post("/trips", body, key);
+    const b = await rider.post("/trips", body, key);
+    fake.state.declineHold = false;
+    expect([a.body["reason"], b.body["reason"]]).toEqual(["payment_declined", "payment_declined"]);
+    // The decline is answered before the idempotent transaction (nothing stored to replay): the retry asks Stripe again.
+    expect(holdsMade()).toBe(2);
+    expect(new Set(fake.ops("hold").map((c) => c["idempotencyKey"])).size).toBe(2);
+    expect(await failures()).toHaveLength(2);
   });
 });

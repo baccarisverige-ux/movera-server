@@ -11,7 +11,7 @@ import { cardFlows, cardServer, customerOf, riderCardDebts } from "./rideCard.js
 import { contract } from "../contract/contract.js";
 import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
 import "./cardSchema.js";
-import { assertCardsAllowed, cardLimitRoutes, recordCardFailure } from "./cardLimits.js";
+import { cardAttempt, cardLimitRoutes, markRefusal } from "./cardLimits.js";
 
 /** Fable security M13: reads of the rider cards / intents (each may call Stripe) per rider per minute. */
 export const CARD_READS_PER_MINUTE = 30;
@@ -77,16 +77,20 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
   app.post(`${API_PREFIX}/rider/cards/setup-intent`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
     const { card, server } = needCard();
-    // v0.18.226 (contract.json#cardPayments.cardTestingLimits): the database block first, then the older limit.
-    await assertCardsAllowed(deps.db, who.subjectId, now());
-    await guardCardWrite(who.subjectId, request.ip);
-    // Fable 2 M10: no transaction open while Stripe answers.
-    const customerId = await customerOf(deps.db, card, who.subjectId, now());
-    const count = await deps.db.selectFrom("rider_cards").select((eb) => eb.fn.countAll<string>().as("n")).where("rider_id", "=", who.subjectId).executeTakeFirstOrThrow();
-    // Radar signals on the setup (Fable security 4): who and from which address.
-    const si = await card.createSetupIntent({ customerId, idempotencyKey: `setup:${who.subjectId}:${count.n}:${now().getTime()}`, metadata: { riderId: who.subjectId, ip: request.ip } });
-    // Fable security 7: PaymentSheet reads the customer through a CustomerSession (not a legacy ephemeral key).
-    const session = await card.createCustomerSession({ customerId });
+    // v0.18.226 (contract.json#cardPayments.cardTestingLimits; Fable step 1 M1): the database block and the in-flight
+    // reservation first (429 card_attempts_blocked, nothing reaches Stripe), then the older per-copy limit. A setup's
+    // refusal reaches the server later (setup_intent.setup_failed webhook), so the reservation is released at once.
+    const { customerId, si, session } = await cardAttempt(deps.db, who.subjectId, "setup_failed", now(), true, async () => {
+      await guardCardWrite(who.subjectId, request.ip);
+      // Fable 2 M10: no transaction open while Stripe answers.
+      const customerId = await customerOf(deps.db, card, who.subjectId, now());
+      const count = await deps.db.selectFrom("rider_cards").select((eb) => eb.fn.countAll<string>().as("n")).where("rider_id", "=", who.subjectId).executeTakeFirstOrThrow();
+      // Radar signals on the setup (Fable security 4): who and from which address.
+      const si = await card.createSetupIntent({ customerId, idempotencyKey: `setup:${who.subjectId}:${count.n}:${now().getTime()}`, metadata: { riderId: who.subjectId, ip: request.ip } });
+      // Fable security 7: PaymentSheet reads the customer through a CustomerSession (not a legacy ephemeral key).
+      const session = await card.createCustomerSession({ customerId });
+      return { customerId, si, session };
+    });
     const lang = await noticeLanguage(deps.db, { actor: "rider", id: who.subjectId });
     return { setupIntentId: si.id, clientSecret: si.clientSecret, customerId, customerSessionClientSecret: session.clientSecret, publishableKey: server.publishableKey, consentText: consentTextOf(lang) };
   });
@@ -96,15 +100,15 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
     // consent: the rider accepted the consent text (Fable security 9); stored with the card, in her language (M7).
     const { paymentMethodId } = parseBody(z.object({ paymentMethodId: z.string().regex(/^pm_[A-Za-z0-9_]{1,120}$/), consent: z.literal(true) }), request.body);
     const { card } = needCard();
-    await assertCardsAllowed(deps.db, who.subjectId, now());
-    await guardCardWrite(who.subjectId, request.ip);
-    // Fable 2 M10: Stripe is asked first, with no transaction open; then one short write.
-    const customerId = await customerOf(deps.db, card, who.subjectId, now());
-    const pm = await card.paymentMethod(paymentMethodId);
-    if (pm.customerId !== customerId) {
-      await recordCardFailure(deps.db, who.subjectId, "card_save", now());
-      throw badRequest("This card was not added from this account.", "card_not_found");
-    }
+    // v0.18.226 (cardTestingLimits; Fable step 1 M1): reserved before the Stripe read; another customer's pm counts (card_save).
+    const pm = await cardAttempt(deps.db, who.subjectId, "card_save", now(), true, async () => {
+      await guardCardWrite(who.subjectId, request.ip);
+      // Fable 2 M10: Stripe is asked first, with no transaction open; then one short write.
+      const customerId = await customerOf(deps.db, card, who.subjectId, now());
+      const pm = await card.paymentMethod(paymentMethodId);
+      if (pm.customerId !== customerId) throw markRefusal(badRequest("This card was not added from this account.", "card_not_found"));
+      return pm;
+    });
     const last4 = /^[0-9]{4}$/.test(pm.last4) ? pm.last4 : "0000";
     const consent = consentTextOf(await noticeLanguage(deps.db, { actor: "rider", id: who.subjectId }));
     const exp = { exp_month: pm.expMonth ?? null, exp_year: pm.expYear ?? null };

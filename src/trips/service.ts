@@ -136,7 +136,7 @@ export async function prepareBookingHold(db: Db, riderId: string, request: unkno
   }
   try {
     await checkPaymentMethod(db, quote.zone_id, body.paymentMethod, supported);
-    return await placeCardHold(db, { tripId: null, quoteId: quote.quote_id, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - wallet, idempotencyKey: `ride_hold:quote:${quote.quote_id}:${randomBytes(8).toString("hex")}` }, now);
+    return await placeCardHold(db, { tripId: null, quoteId: quote.quote_id, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - wallet, idempotencyKey: `ride_hold:quote:${quote.quote_id}:${randomBytes(8).toString("hex")}` }, now, db);
   } catch (error) {
     // Only Stripe's answers (402 declined / bank check) come from here; any other problem (method off, card not saved,
     // card payments not available) is left to the booking transaction, which answers it in its usual order.
@@ -162,7 +162,7 @@ export async function dropUnusedBookingHold(db: Db, placed: PlacedHold | null | 
   if (!taken) await cancelHoldQuietly(placed.intentId);
 }
 
-export async function createTrip(trx: Trx, riderId: string, request: unknown, options: { paymentMethods: readonly string[]; now: Date; app?: AppClient | null; placedHold?: PlacedHold | null }): Promise<TripRow> {
+export async function createTrip(trx: Trx, riderId: string, request: unknown, options: { paymentMethods: readonly string[]; now: Date; app?: AppClient | null; placedHold?: PlacedHold | null; /** v0.18.226 cardTestingLimits: the pool, for the card attempt count (never this transaction). */ pool: Db }): Promise<TripRow> {
   // v0.18.10 (contract.json#finish.paymentMethods.booking): a method that does not exist (wallet, unknown) gets its clear
   // reason, not a schema error. (google_pay is a method again since v0.18.223, cardPayments.googlePay.)
   const asked = (request as { paymentMethod?: unknown } | null)?.paymentMethod;
@@ -322,7 +322,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   }
   // v0.18.223 (contract.json#cardPayments.hold): a card / Apple Pay ride (now or booked) is HELD now, never captured at
   // booking; a refused card is 402 payment_declined and this whole booking rolls back (nothing is booked).
-  const heldIntent = await cardHoldAtBooking(trx, { tripId, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - walletApplied }, now, options.placedHold);
+  const heldIntent = await cardHoldAtBooking(trx, { tripId, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - walletApplied }, now, options.placedHold, options.pool);
   // Fable 2026-12-14 (2): any error after the hold rolls the booking back; the hold is cancelled at once (and the orphan
   // sweep cancels one whose transaction failed later, at commit).
   try {

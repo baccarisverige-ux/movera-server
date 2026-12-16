@@ -10,7 +10,10 @@ CREATE TABLE IF NOT EXISTS card_attempt_failures (
   -- where the refusal came from (contract cardTestingLimits.storage)
   source      text NOT NULL CHECK (source IN ('setup_failed', 'card_save', 'hold', 'switch', 'route_change', 'reconfirm', 'adopt', 'wallet_check')),
   -- the Stripe event id of a setup_intent.setup_failed (counted once per event); null otherwise
-  event_id    text
+  event_id    text,
+  -- Fable step 1 M1: 'pending' = reserved before its Stripe call (in flight; counts against the limits for 2 minutes),
+  -- 'refused' = a refused attempt. A pending row is removed when Stripe answers without a refusal.
+  state       text NOT NULL DEFAULT 'refused' CHECK (state IN ('pending', 'refused'))
 );
 CREATE INDEX IF NOT EXISTS card_attempt_failures_rider ON card_attempt_failures (rider_id, at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS card_attempt_failures_event ON card_attempt_failures (rider_id, event_id) WHERE event_id IS NOT NULL;

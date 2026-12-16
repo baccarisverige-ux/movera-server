@@ -10,7 +10,7 @@ import { noteFailure, noteSuccess, notBackedOff, plannedOp, stripeOnce, type OpA
 import { queueCardRefund, queueRefundOn, sendQueuedRefunds } from "./cardRefund.js";
 import { alertOnce } from "./cardEvents.js";
 import "./cardSchema.js";
-import { adoptedMethodFits, assertCardsAllowed, checkWalletPaymentMethod, recordCardFailure } from "./cardLimits.js";
+import { adoptedMethodFits, cardAttempt, checkWalletPaymentMethod } from "./cardLimits.js";
 import { contract } from "../contract/contract.js";
 import { notify } from "../notifications/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
@@ -99,70 +99,70 @@ type HoldInput = { tripId: string | null; riderId: string; zoneId: string; metho
  * price + zone %. A refused card throws 402 payment_declined, 3-D Secure 402 payment_action_required. Returns null when
  * the card pays nothing (the wallet pays it all) or the method is not a card method.
  */
-export async function placeCardHold(ex: Executor, trip: HoldInput, now: Date): Promise<PlacedHold | null> {
+export async function placeCardHold(ex: Executor, trip: HoldInput, now: Date, pool: Db): Promise<PlacedHold | null> {
   if (!isCardMethod(trip.method)) return null;
   const card = cardFlows();
   if (!card) throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });
   if (!STRIPE_CURRENCIES.has(trip.currency)) throw badRequest("This payment method cannot be used. Choose another one.", "payment_method_not_available");
   if (!trip.paymentMethodId) throw badRequest("Choose a card first.", "payment_method_required");
-  // v0.18.226 (contract.json#cardPayments.cardTestingLimits): a blocked rider gets 429 before any Stripe call.
-  const attempt = trip.attempt ?? "hold";
-  if (attempt !== "reconfirm") await assertCardsAllowed(ex, trip.riderId, now);
   const holdMinor = holdAmountOf(Math.max(0, trip.amountMinor), await holdPercentOf(ex, trip.zoneId));
   if (holdMinor <= 0) return null; // the wallet pays it all: nothing to hold
-  let intent: CardIntent;
-  let paymentMethodId = trip.paymentMethodId;
-  if (trip.paymentMethodId.startsWith("pi_")) {
-    // Fable 2026-12-14 (1, 3-D Secure): the second POST /trips after the rider finished the bank's check in Stripe's
-    // sheet names the hold the first one made (402 payment_action_required). It must be this rider's, held, and cover
-    // the hold of THIS price; it is adopted, never placed twice.
-    const held = await card.retrieveIntent(trip.paymentMethodId);
-    // v0.18.226: every refused adoption is one refused card attempt (cardTestingLimits, source adopt).
-    const refuse = async () => {
-      await recordCardFailure(ex, trip.riderId, "adopt", now);
-      return declined();
-    };
-    if (held.metadata["riderId"] !== trip.riderId || held.metadata["purpose"] !== "ride_fare" || held.status !== "requires_capture" || held.amountMinor < holdMinor || held.currency !== trip.currency || !held.paymentMethodId) throw await refuse();
-    // Fable security M3: a switch's hold (it names its trip) is adopted only for that trip.
-    if (trip.bindToTrip && (!trip.tripId || held.metadata["tripId"] !== trip.tripId)) throw await refuse();
-    // v0.18.226 walletBinding: the adopted hold's payment method fits the ride's method (card: her rider_cards; wallet: its type).
-    if (!(await adoptedMethodFits(ex, card, { riderId: trip.riderId, method: trip.method, paymentMethodId: held.paymentMethodId }))) throw await refuse();
-    const taken = await ex.selectFrom("trips").select("trip_id").where("payment_intent_id", "=", held.id).executeTakeFirst();
-    if (taken) throw await refuse();
-    intent = held;
-    paymentMethodId = held.paymentMethodId;
-  } else {
-    if (trip.method === "card") {
-      const saved = await ex.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", trip.paymentMethodId).where("rider_id", "=", trip.riderId).where("removed_at", "is", null).executeTakeFirst();
-      if (!saved) throw badRequest("This card is not one of your saved cards.", "card_not_found");
-    }
-    const customerId = await customerOf(ex, card, trip.riderId, now);
-    // v0.18.226 walletBinding: an apple_pay / google_pay pm_ is that wallet type and not another customer's.
-    if (trip.method !== "card") await checkWalletPaymentMethod(ex, card, { riderId: trip.riderId, method: trip.method, paymentMethodId: trip.paymentMethodId, customerId }, now);
-    try {
-      intent = await card.hold({ amountMinor: holdMinor, currency: trip.currency, customerId, paymentMethodId: trip.paymentMethodId, metadata: { purpose: "ride_fare", ...(trip.tripId ? { tripId: trip.tripId } : {}), ...(trip.quoteId ? { quoteId: trip.quoteId } : {}), riderId: trip.riderId }, idempotencyKey: trip.idempotencyKey ?? `ride_hold:${trip.tripId ?? `quote:${trip.quoteId}`}` });
-    } catch (e) {
-      // Fable round 3 (E): Stripe refusing the hold request itself (HTTP 400, e.g. a payment method it cannot use) is a
-      // refusal for the rider (402 payment_declined, choose another card), never 503 payments_unavailable.
-      if (e instanceof CardDeclined || e instanceof StripeRefused) {
-        await recordCardFailure(ex, trip.riderId, attempt, now);
+  // v0.18.226 (contract.json#cardPayments.cardTestingLimits; Fable step 1 M1 / M2): the attempt is reserved on the POOL
+  // before any Stripe call (a blocked rider or one at the limit gets 429; a same-card re-confirm is never blocked, only
+  // counted); a refusal is counted there too, never in `ex` (a booking transaction that rolls back would lose it).
+  const attempt = trip.attempt ?? "hold";
+  const pmId = trip.paymentMethodId;
+  return cardAttempt(pool, trip.riderId, attempt, now, attempt !== "reconfirm", async (ctx) => {
+    let intent: CardIntent;
+    let paymentMethodId = pmId;
+    if (pmId.startsWith("pi_")) {
+      // Fable 2026-12-14 (1, 3-D Secure): the second POST /trips after the rider finished the bank's check in Stripe's
+      // sheet names the hold the first one made (402 payment_action_required). It must be this rider's, held, and cover
+      // the hold of THIS price; it is adopted, never placed twice. v0.18.226: a refused adoption counts (source adopt).
+      ctx.source = "adopt";
+      const held = await card.retrieveIntent(pmId);
+      if (held.metadata["riderId"] !== trip.riderId || held.metadata["purpose"] !== "ride_fare" || held.status !== "requires_capture" || held.amountMinor < holdMinor || held.currency !== trip.currency || !held.paymentMethodId) throw declined();
+      // Fable security M3: a switch's hold (it names its trip) is adopted only for that trip.
+      if (trip.bindToTrip && (!trip.tripId || held.metadata["tripId"] !== trip.tripId)) throw declined();
+      // v0.18.226 walletBinding: the adopted hold's payment method fits the ride's method (card: her rider_cards; wallet: its type).
+      if (!(await adoptedMethodFits(ex, card, { riderId: trip.riderId, method: trip.method, paymentMethodId: held.paymentMethodId }))) throw declined();
+      const taken = await ex.selectFrom("trips").select(["trip_id", "rider_id"]).where("payment_intent_id", "=", held.id).executeTakeFirst();
+      if (taken) {
+        // Fable step 1 S2: her own booking sent twice (the hold already on HER trip) is answered, never counted.
+        if (taken.rider_id === trip.riderId) ctx.noCount = true;
         throw declined();
       }
-      throw e;
+      intent = held;
+      paymentMethodId = held.paymentMethodId;
+    } else {
+      if (trip.method === "card") {
+        const saved = await ex.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", pmId).where("rider_id", "=", trip.riderId).where("removed_at", "is", null).executeTakeFirst();
+        if (!saved) throw badRequest("This card is not one of your saved cards.", "card_not_found");
+      }
+      const customerId = await customerOf(ex, card, trip.riderId, now);
+      // v0.18.226 walletBinding: an apple_pay / google_pay pm_ is that wallet type and not another customer's.
+      if (trip.method !== "card") await checkWalletPaymentMethod(card, { method: trip.method, paymentMethodId: pmId, customerId }, ctx);
+      try {
+        intent = await card.hold({ amountMinor: holdMinor, currency: trip.currency, customerId, paymentMethodId: pmId, metadata: { purpose: "ride_fare", ...(trip.tripId ? { tripId: trip.tripId } : {}), ...(trip.quoteId ? { quoteId: trip.quoteId } : {}), riderId: trip.riderId }, idempotencyKey: trip.idempotencyKey ?? `ride_hold:${trip.tripId ?? `quote:${trip.quoteId}`}` });
+      } catch (e) {
+        // Fable round 3 (E): Stripe refusing the hold request itself (HTTP 400, e.g. a payment method it cannot use) is a
+        // refusal for the rider (402 payment_declined, choose another card), never 503 payments_unavailable.
+        if (e instanceof CardDeclined || e instanceof StripeRefused) throw declined();
+        throw e;
+      }
+      if (intent.status === "requires_action" && intent.clientSecret) {
+        // Fable 2026-12-14 (1): on-session SCA is not a decline. Nothing is booked; the app finishes the check with this
+        // client secret (GET /rider/cards/intents/{id}: never in the error, so never in a log or Sentry) and books again with paymentMethodId = the PaymentIntent id. A check never finished is cancelled
+        // by the orphan sweep (cancelOrphanHolds).
+        throw new ApiError("conflict", "Your bank asks you to confirm this payment.", { reason: "payment_action_required", httpStatus: 402, details: [`paymentIntentId:${intent.id}`] });
+      }
+      if (intent.status !== "requires_capture") {
+        await cancelLogged(card, intent.id);
+        throw declined();
+      }
     }
-    if (intent.status === "requires_action" && intent.clientSecret) {
-      // Fable 2026-12-14 (1): on-session SCA is not a decline. Nothing is booked; the app finishes the check with this
-      // client secret (GET /rider/cards/intents/{id}: never in the error, so never in a log or Sentry) and books again with paymentMethodId = the PaymentIntent id. A check never finished is cancelled
-      // by the orphan sweep (cancelOrphanHolds).
-      throw new ApiError("conflict", "Your bank asks you to confirm this payment.", { reason: "payment_action_required", httpStatus: 402, details: [`paymentIntentId:${intent.id}`] });
-    }
-    if (intent.status !== "requires_capture") {
-      await cancelLogged(card, intent.id);
-      await recordCardFailure(ex, trip.riderId, attempt, now);
-      throw declined();
-    }
-  }
-  return { intentId: intent.id, paymentMethodId, holdMinor, holdEnd: holdEndOf(intent, now) };
+    return { intentId: intent.id, paymentMethodId, holdMinor, holdEnd: holdEndOf(intent, now) };
+  });
 }
 
 /** Records a placed hold on its trip (in the caller's transaction; the trip row is locked or just inserted there). */
@@ -189,7 +189,8 @@ export async function recordCardHold(trx: Trx, tripId: string, placed: PlacedHol
  * amountMinor = what the card pays (the fare less the wallet part). A refused card throws 402 payment_declined, so the
  * booking rolls back and nothing is booked.
  */
-export async function cardHoldAtBooking(trx: Trx, trip: HoldInput & { tripId: string }, now: Date, prepared?: PlacedHold | null): Promise<string | null> {
+/** pool: the server pool, for the card attempt count (Fable step 1 M2: a refusal here rolls the booking back, never the count). */
+export async function cardHoldAtBooking(trx: Trx, trip: HoldInput & { tripId: string }, now: Date, prepared: PlacedHold | null | undefined, pool: Db): Promise<string | null> {
   // Fable final review (SHOULD, M10): POST /trips places the hold BEFORE its transaction (prepared, prepareBookingHold);
   // here it is only recorded when it covers this booking's hold. Without one (another caller), or when the wallet part
   // moved in between so it no longer covers it, the hold is placed here as before.
@@ -201,7 +202,7 @@ export async function cardHoldAtBooking(trx: Trx, trip: HoldInput & { tripId: st
       return prepared.intentId;
     }
   }
-  const placed = await placeCardHold(trx, trip, now);
+  const placed = await placeCardHold(trx, trip, now, pool);
   if (!placed) return null;
   await recordCardHold(trx, trip.tripId, placed);
   return placed.intentId;

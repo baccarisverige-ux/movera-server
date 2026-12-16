@@ -27,7 +27,7 @@ type At = ColumnType<Date, Date, Date>;
 type MaybeAt = ColumnType<Date | null, Date | null | undefined, Date | null>;
 type MaybeText = ColumnType<string | null, string | null | undefined, string | null>;
 export type CardAttemptSource = "setup_failed" | "card_save" | "hold" | "switch" | "route_change" | "reconfirm" | "adopt" | "wallet_check";
-interface CardAttemptFailuresTable { failure_id: ColumnType<string, never, never>; rider_id: string; at: At; source: CardAttemptSource; event_id: MaybeText }
+interface CardAttemptFailuresTable { failure_id: ColumnType<string, never, never>; rider_id: string; at: At; source: CardAttemptSource; event_id: MaybeText; state: ColumnType<"pending" | "refused", "pending" | "refused" | undefined, "pending" | "refused"> }
 interface CardAttemptBlocksTable { block_id: ColumnType<string, never, never>; rider_id: string; blocked_at: At; until: At; cleared_at: MaybeAt; cleared_by: MaybeText; clear_reason: MaybeText }
 interface CardLimitSettingsTable { id: number; per_hour: number; per_day: number; block_hours: number; updated_at: At; updated_by: MaybeText }
 declare module "../db/schema.js" {
@@ -43,6 +43,8 @@ const CTL = (contract as unknown as { cardPayments: { cardTestingLimits: { defau
 export const CARD_TESTING_DEFAULTS: Limits = CTL.defaults;
 const HOUR = 3_600_000;
 const KEEP_MS = 90 * 24 * HOUR;
+/** Fable step 1 M1: an attempt reserved before its Stripe call counts as "in flight" this long (then it is a crash leftover). */
+export const PENDING_MS = 120_000;
 
 export async function readCardLimits(ex: Executor): Promise<Limits & { updatedAt: Date | null; updatedBy: string | null }> {
   const row = await ex.selectFrom("card_limit_settings").selectAll().where("id", "=", 1).executeTakeFirst();
@@ -54,72 +56,143 @@ async function runningBlock(ex: Executor, riderId: string, now: Date) {
   return ex.selectFrom("card_attempt_blocks").selectAll().where("rider_id", "=", riderId).where("cleared_at", "is", null).where("until", ">", now).orderBy("until", "desc").limit(1).executeTakeFirst();
 }
 
-/** Refusals are counted after the last admin Unblock only (contract cardTestingLimits.success). */
+/** One rider's counting is serialized across every server copy (a transaction-scoped advisory lock, released at commit). */
+const lockRider = (trx: Trx, riderId: string) => sql`SELECT pg_advisory_xact_lock(hashtext(${`card_attempts:${riderId}`}))`.execute(trx);
+
+/**
+ * Refused attempts after the last admin Unblock (contract cardTestingLimits.success) in the last hour / 24 hours, and
+ * the attempts still in flight (reserved, Stripe not answered yet, younger than PENDING_MS).
+ */
 async function countSince(ex: Executor, riderId: string, now: Date) {
   const cleared = await ex.selectFrom("card_attempt_blocks").select((eb) => eb.fn.max("cleared_at").as("at")).where("rider_id", "=", riderId).executeTakeFirst();
   const floor = (cleared?.at as Date | null | undefined) ?? new Date(0);
   const day = new Date(Math.max(now.getTime() - 24 * HOUR, floor.getTime()));
   const hour = new Date(Math.max(now.getTime() - HOUR, floor.getTime()));
+  const fresh = new Date(now.getTime() - PENDING_MS);
   const row = await ex
     .selectFrom("card_attempt_failures")
-    .select([sql<string>`count(*) FILTER (WHERE at > ${hour})`.as("h"), sql<string>`count(*) FILTER (WHERE at > ${day})`.as("d")])
+    .select([
+      sql<string>`count(*) FILTER (WHERE state = 'refused' AND at > ${hour} AND at <= ${now})`.as("h"),
+      sql<string>`count(*) FILTER (WHERE state = 'refused' AND at > ${day} AND at <= ${now})`.as("d"),
+      sql<string>`count(*) FILTER (WHERE state = 'pending' AND at > ${fresh})`.as("p"),
+    ])
     .where("rider_id", "=", riderId)
-    .where("at", ">", day)
-    .where("at", "<=", now)
+    .where("at", ">", new Date(Math.min(day.getTime(), fresh.getTime())))
     .executeTakeFirstOrThrow();
-  return { lastHour: Number(row.h), lastDay: Number(row.d), since: day };
+  return { lastHour: Number(row.h), lastDay: Number(row.d), pending: Number(row.p), since: day };
 }
 
 export const cardsBlocked = (until: Date, now: Date) =>
   new ApiError("rate_limited", "Too many card attempts. Choose another way to pay, or try a card again later.", { reason: "card_attempts_blocked", retryAfterSeconds: Math.max(1, Math.ceil((until.getTime() - now.getTime()) / 1000)) });
 
-/** 429 card_attempts_blocked while the rider is blocked (contract cardTestingLimits.blocked). Call BEFORE any Stripe call. */
-export async function assertCardsAllowed(ex: Executor, riderId: string, now: Date): Promise<void> {
-  const block = await runningBlock(ex, riderId, now);
-  if (block) throw cardsBlocked(block.until, now);
+/** Under the rider's lock: a block when the refused count reached a limit and none is running (so never two blocks). */
+async function blockIfOver(trx: Trx, riderId: string, now: Date): Promise<void> {
+  const limits = await readCardLimits(trx);
+  const { lastHour, lastDay } = await countSince(trx, riderId, now);
+  if (lastHour < limits.perHour && lastDay < limits.perDay) return;
+  if (await runningBlock(trx, riderId, now)) return;
+  await trx.insertInto("card_attempt_blocks").values({ rider_id: riderId, blocked_at: now, until: new Date(now.getTime() + limits.blockHours * HOUR) }).execute();
 }
 
 /**
- * One refused card attempt of the rider. A Stripe event counts once (event id unique per rider). Starts a block when
- * the rider reaches perHour in the last hour or perDay in the last 24 hours and none is running. Never throws.
+ * Fable step 1 M1: reserves one card attempt BEFORE its Stripe call, in a short transaction of its own on the pool
+ * (never the caller's transaction): under the rider's lock, a running block or refused + in-flight attempts at a
+ * limit answer 429 card_attempts_blocked (nothing reaches Stripe); else a "pending" row is written. Returns its id.
  */
-export async function recordCardFailure(ex: Executor, riderId: string, source: CardAttemptSource, now: Date, eventId: string | null = null): Promise<void> {
-  try {
-    const added = await ex
-      .insertInto("card_attempt_failures")
-      .values({ rider_id: riderId, at: now, source, event_id: eventId })
-      .onConflict((oc) => oc.columns(["rider_id", "event_id"]).where("event_id", "is not", null).doNothing())
-      .returning("rider_id")
-      .executeTakeFirst();
-    if (!added) return;
-    await ex.deleteFrom("card_attempt_failures").where("rider_id", "=", riderId).where("at", "<", new Date(now.getTime() - KEEP_MS)).execute();
-    const limits = await readCardLimits(ex);
-    const { lastHour, lastDay } = await countSince(ex, riderId, now);
-    if (lastHour < limits.perHour && lastDay < limits.perDay) return;
-    if (await runningBlock(ex, riderId, now)) return;
-    await ex.insertInto("card_attempt_blocks").values({ rider_id: riderId, blocked_at: now, until: new Date(now.getTime() + limits.blockHours * HOUR) }).execute();
-  } catch {
-    // Counting must never turn a card answer into a 500; the refusal itself is still answered.
-  }
+export async function reserveCardAttempt(db: Db, riderId: string, source: CardAttemptSource, now: Date): Promise<string> {
+  return db.transaction().execute(async (trx) => {
+    await lockRider(trx, riderId);
+    const block = await runningBlock(trx, riderId, now);
+    if (block) throw cardsBlocked(block.until, now);
+    await trx.deleteFrom("card_attempt_failures").where("rider_id", "=", riderId).where("state", "=", "pending").where("at", "<=", new Date(now.getTime() - PENDING_MS)).execute();
+    const limits = await readCardLimits(trx);
+    const c = await countSince(trx, riderId, now);
+    // Attempts already in flight count as if refused: N parallel attempts never get past the limit.
+    if (c.lastHour + c.pending >= limits.perHour || c.lastDay + c.pending >= limits.perDay) throw cardsBlocked(new Date(now.getTime() + PENDING_MS), now);
+    const row = await trx.insertInto("card_attempt_failures").values({ rider_id: riderId, at: now, source, event_id: null, state: "pending" }).returning("failure_id").executeTakeFirstOrThrow();
+    return String(row.failure_id);
+  });
 }
 
-/** Errors that come from the server's own card checks and must be answered at once (never left to the booking transaction). */
+const quietly = async (what: string, work: () => Promise<unknown>) => {
+  try {
+    await work();
+  } catch (error) {
+    // Request paths only: counting never turns a card answer into a 500 (the answer itself is still given).
+    console.warn(JSON.stringify({ msg: `card limits: ${what} failed`, error: error instanceof Error ? error.message : String(error) }));
+  }
+};
+
+/** Stripe answered: refused = the reserved row becomes a refusal of that source (and a block when a limit is reached). */
+async function refuseReserved(db: Db, id: string, riderId: string, source: CardAttemptSource, now: Date): Promise<void> {
+  await quietly("refusal", () =>
+    db.transaction().execute(async (trx) => {
+      await lockRider(trx, riderId);
+      await trx.updateTable("card_attempt_failures").set({ state: "refused", source, at: now }).where("failure_id", "=", id).execute();
+      await trx.deleteFrom("card_attempt_failures").where("rider_id", "=", riderId).where("at", "<", new Date(now.getTime() - KEEP_MS)).execute();
+      await blockIfOver(trx, riderId, now);
+    }),
+  );
+}
+
+/** Stripe answered with no refusal (success, 3-D Secure asked, an outage): the reserved row is removed. */
+async function releaseReserved(db: Db, id: string): Promise<void> {
+  await quietly("release", () => db.deleteFrom("card_attempt_failures").where("failure_id", "=", id).where("state", "=", "pending").execute());
+}
+
+/**
+ * One refused attempt that was not reserved (route change extra hold, same-card re-confirm: never blocked, still
+ * counted). Its own short transaction on the POOL (Fable step 1 M2: never the caller's transaction, which may roll back).
+ */
+export async function recordCardFailure(db: Db, riderId: string, source: CardAttemptSource, now: Date): Promise<void> {
+  await quietly("count", () =>
+    db.transaction().execute(async (trx) => {
+      await lockRider(trx, riderId);
+      await trx.insertInto("card_attempt_failures").values({ rider_id: riderId, at: now, source, event_id: null, state: "refused" }).execute();
+      await blockIfOver(trx, riderId, now);
+    }),
+  );
+}
+
+/** Errors of the server's own card checks: answered at once (never left to the booking transaction) and counted. */
 const ownRefusals = new WeakSet<Error>();
 export const isCardRefusal = (e: unknown): boolean => e instanceof Error && ownRefusals.has(e);
-const walletRefused = () => {
-  const e = badRequest("This payment method cannot be used. Choose another one.", "payment_method_not_available");
+export const markRefusal = <E extends Error>(e: E): E => {
   ownRefusals.add(e);
   return e;
 };
+const walletRefused = () => markRefusal(badRequest("This payment method cannot be used. Choose another one.", "payment_method_not_available"));
+const countsAsRefusal = (e: unknown) => isCardRefusal(e) || (e instanceof ApiError && e.options.reason === "payment_declined");
+
+/** What the attempt's code says about its outcome: the source of a refusal, or that a refusal is not counted (S2). */
+export type AttemptCtx = { source: CardAttemptSource; noCount: boolean };
 
 /**
- * contract walletBinding: an apple_pay / google_pay pm_ must be that wallet type and not another customer's. Reads the
- * payment method from Stripe (no transaction open). A refusal is counted (wallet_check) and answered 400.
+ * One card attempt that may reach Stripe. reserve: the 429 check and the in-flight reservation first (M1); without it
+ * (never blocked) a refusal is still counted. A 402 payment_declined or one of the server's own refusals counts as a
+ * refused attempt of ctx.source; anything else (success, 3-D Secure asked, Stripe not answering) counts nothing.
  */
-export async function checkWalletPaymentMethod(ex: Executor, card: StripeCardApi, input: { riderId: string; method: string; paymentMethodId: string; customerId: string }, now: Date): Promise<void> {
+export async function cardAttempt<T>(db: Db, riderId: string, source: CardAttemptSource, now: Date, reserve: boolean, run: (ctx: AttemptCtx) => Promise<T>): Promise<T> {
+  const ctx: AttemptCtx = { source, noCount: false };
+  const id = reserve ? await reserveCardAttempt(db, riderId, source, now) : null;
+  try {
+    const result = await run(ctx);
+    if (id) await releaseReserved(db, id);
+    return result;
+  } catch (error) {
+    if (countsAsRefusal(error) && !ctx.noCount) {
+      if (id) await refuseReserved(db, id, riderId, ctx.source, now);
+      else await recordCardFailure(db, riderId, ctx.source, now);
+    } else if (id) await releaseReserved(db, id);
+    throw error;
+  }
+}
+
+/** contract walletBinding: an apple_pay / google_pay pm_ must be that wallet type and not another customer's (Stripe read). */
+export async function checkWalletPaymentMethod(card: StripeCardApi, input: { method: string; paymentMethodId: string; customerId: string }, ctx: AttemptCtx): Promise<void> {
   const pm = await card.paymentMethod(input.paymentMethodId);
   if (pm.walletType === input.method && (pm.customerId === null || pm.customerId === input.customerId)) return;
-  await recordCardFailure(ex, input.riderId, "wallet_check", now);
+  ctx.source = "wallet_check";
   throw walletRefused();
 }
 
@@ -133,11 +206,21 @@ export async function adoptedMethodFits(ex: Executor, card: StripeCardApi, input
   return pm.walletType === input.method;
 }
 
-/** Stripe setup_intent.setup_failed (platform webhook): one refusal for the rider its metadata names, once per event. */
+/**
+ * Stripe setup_intent.setup_failed (platform webhook): one refusal for the rider its metadata names, once per event, in
+ * the EVENT's transaction (Fable step 1 M3): a write error fails the event (not marked processed; Stripe sends it again).
+ */
 export async function setupFailedEvent(trx: Trx, object: Record<string, unknown>, eventId: string, now: Date): Promise<void> {
   const riderId = ((object["metadata"] ?? {}) as Record<string, unknown>)["riderId"];
   if (typeof riderId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(riderId)) return;
-  await recordCardFailure(trx, riderId, "setup_failed", now, eventId);
+  await lockRider(trx, riderId);
+  const added = await trx
+    .insertInto("card_attempt_failures")
+    .values({ rider_id: riderId, at: now, source: "setup_failed", event_id: eventId, state: "refused" })
+    .onConflict((oc) => oc.columns(["rider_id", "event_id"]).where("event_id", "is not", null).doNothing())
+    .returning("rider_id")
+    .executeTakeFirst();
+  if (added) await blockIfOver(trx, riderId, now);
 }
 
 /* ---- admin (contract cardTestingLimits.adminSetting / adminRider) ---- */
@@ -159,7 +242,7 @@ const needReason = (raw: unknown): string => {
 async function riderCardBlock(ex: Executor, riderId: string, now: Date) {
   const block = await runningBlock(ex, riderId, now);
   const { lastHour, lastDay, since } = await countSince(ex, riderId, now);
-  const last = await ex.selectFrom("card_attempt_failures").select("source").where("rider_id", "=", riderId).where("at", ">", since).orderBy("at", "desc").orderBy("failure_id", "desc").limit(10).execute();
+  const last = await ex.selectFrom("card_attempt_failures").select("source").where("rider_id", "=", riderId).where("state", "=", "refused").where("at", ">", since).orderBy("at", "desc").orderBy("failure_id", "desc").limit(10).execute();
   return {
     blocked: block !== undefined,
     ...(block ? { until: block.until.toISOString(), blockedAt: block.blocked_at.toISOString() } : {}),
@@ -197,6 +280,8 @@ export async function cardLimitRoutes(app: FastifyInstance, deps: { db: Db; jwtS
     const who = await authenticateAdmin(request, guard, "settings.publish");
     const body = parseBody(LimitsBody, request.body ?? {});
     const reason = needReason(body.reason);
+    // Fable step 1 S1: a day limit below the hour limit would never be the one that counts.
+    if (body.perDay < body.perHour) throw badRequest("Refused attempts per day must be at least the number per hour.", "card_limits_invalid");
     return (
       await runIdempotent(deps.db, idem(request, who.subjectId), async (trx) => {
         const before = await readCardLimits(trx);
