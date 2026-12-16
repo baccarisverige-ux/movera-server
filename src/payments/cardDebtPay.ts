@@ -7,8 +7,9 @@ import {
   DEBT_LEASE_MS, DebtActionRequired, PAY_NOW_LEASE_MS, chargeDebtTry, claimDebt, guardCounts, mayTry, recordDebtTry, retrySettingsOfZone, stoppedCards,
   type DebtRow,
 } from "./cardDebtRetry.js";
-import { OpBusy, plannedOp, recordOp, type OpRow } from "./cardOps.js";
-import { CardDeclined, type StripeCardApi } from "./stripe.js";
+import { notBackedOff, noteFailure, noteSuccess, OpBusy, plannedOp, type OpRow } from "./cardOps.js";
+import { sql } from "kysely";
+import type { StripeCardApi } from "./stripe.js";
 import "./cardSchema.js";
 
 /**
@@ -85,15 +86,32 @@ export async function payCardDebtNow(db: Db, card: StripeCardApi, riderId: strin
   if (d.status === "disputed") throw new ApiError("conflict", "Our support team is looking at this amount.", { reason: "card_debt_disputed" });
   if (d.status !== "open" && d.status !== "next_payment") throw new ApiError("conflict", "This amount is already paid.", { reason: "card_debt_not_open" });
   // The card must be the rider's own (as placeCardHold): a saved card, or an Apple / Google Pay method on her customer.
-  const saved = await db.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", body.paymentMethodId).where("rider_id", "=", riderId).where("removed_at", "is", null).executeTakeFirst();
-  if (!saved) {
+  // Fable step-5 FIX 1: a saved card must be hers and not removed; any other method (a fresh Apple / Google Pay method from
+  // the pay sheet, not attached to any customer yet) must exist and not belong to ANOTHER customer: the charge runs on
+  // her customer, as the ride hold does for apple_pay / google_pay.
+  const cardRow = await db.selectFrom("rider_cards").select(["rider_id", "removed_at"]).where("payment_method_id", "=", body.paymentMethodId).executeTakeFirst();
+  if (cardRow) {
+    if (cardRow.rider_id !== riderId || cardRow.removed_at !== null) throw badRequest("This card is not one of your saved cards.", "card_not_found");
+  } else {
     const pm = await card.paymentMethod(body.paymentMethodId).catch(() => null);
-    if (!pm || pm.customerId !== (await customerOf(riderId))) throw badRequest("This card is not one of your saved cards.", "card_not_found");
+    if (!pm || (pm.customerId !== null && pm.customerId !== (await customerOf(riderId)))) throw badRequest("This card is not one of your saved cards.", "card_not_found");
   }
   const rows = await rowsOf(db, d.debt_id);
   const rule = mayTry({ kind: "pay_now", debt: { status: d.status, tries: d.retries + rows.length, stoppedPaymentMethodIds: stoppedCards(rows).hard }, hoursSinceLastTry: 0, method: "card", paymentMethodId: body.paymentMethodId, settings: await retrySettingsOfZone(db, null) });
   if (!rule.ok) throw new ApiError("conflict", "This card cannot be used for this payment. Choose another method.", { reason: "card_debt_card_stopped" });
-  if (!(await claimDebt(db, d.debt_id, "pay_now", key, PAY_NOW_LEASE_MS, now))) throw busy();
+  await payNowLimit(db, riderId, now);
+  if (!(await claimDebt(db, d.debt_id, "pay_now", key, PAY_NOW_LEASE_MS, now))) {
+    // Fable step-5 FIX 3: her own earlier Pay now whose bank check she left: that check is ended first (paid if it
+    // succeeded; else cancelled and closed, never a try), then this request goes on. A daily / next-ride try: 409.
+    const held = (await db.selectFrom("rider_card_debts").select("paid_by").where("debt_id", "=", d.debt_id).executeTakeFirst())?.paid_by ?? "";
+    if (!held.startsWith("claim:pay_now:")) throw busy();
+    const prevKey = held.split(":").slice(3).join(":");
+    const prev = await plannedOp(db, prevKey);
+    if (!prev || prev.status !== "pending" || !prev.stripeId) throw busy();
+    const ended = await endPayNowCheck(db, card, { op_key: prevKey, ref_id: d.debt_id, stripe_id: prev.stripeId }, now);
+    if (ended === "paid") return view();
+    if (ended === "open" || !(await claimDebt(db, d.debt_id, "pay_now", key, PAY_NOW_LEASE_MS, now))) throw busy();
+  }
   let op;
   try {
     ({ op } = await chargeDebtTry(db, card, d as DebtRow, now, { kind: "pay_now", paymentMethodId: body.paymentMethodId, key }));
@@ -113,8 +131,8 @@ async function adopt(db: Db, card: StripeCardApi, d: { debt_id: string; currency
   if (!pi || pi.metadata["riderId"] !== riderId || pi.metadata["purpose"] !== "ride_debt" || pi.metadata["debtId"] !== d.debt_id || pi.currency !== d.currency || pi.status !== "succeeded") throw declined();
   const op = await db.selectFrom("card_ops").select(["op_key"]).where("stripe_id", "=", pi.id).where("ref_id", "=", d.debt_id).where("kind", "=", "charge").executeTakeFirst();
   const opKey = op?.op_key ?? key;
-  const answered = await recordOp(db, opKey, { id: pi.id, ok: true }, now);
-  return finishPay(db, d.debt_id, opKey, answered, now);
+  // Fable step-5 FIX 2: also an op already closed as abandoned whose intent succeeded after all (never 402 with the money taken).
+  return finishPay(db, d.debt_id, opKey, await succeededOp(db, opKey, pi.id, d.debt_id, now), now);
 }
 /** Records a succeeded Pay now (once); what was charged above what is still owed goes back to the card. */
 async function finishPay(db: Db, debtId: string, key: string, op: OpRow, now: Date) {
@@ -122,30 +140,78 @@ async function finishPay(db: Db, debtId: string, key: string, op: OpRow, now: Da
 }
 
 /**
- * A Pay now bank check left open (the rider never came back): after PAY_NOW_LEASE_MS its intent is read once more; a
- * check that succeeded meanwhile is recorded as paid, otherwise the intent is cancelled and the op closed as abandoned:
- * NOT a try (no row), and the debt's claim is released for the daily try. Run by the card sweep.
+ * Fable step-5 FIX 2: marks a Pay now op as answered by a succeeded intent: a pending op, or one closed as abandoned
+ * (the rider confirmed at Stripe at the same moment). Never touches an op recorded otherwise.
+ */
+async function succeededOp(db: Db, key: string, intentId: string, debtId: string, now: Date): Promise<OpRow> {
+  await db
+    .updateTable("card_ops")
+    .set({ status: "done", stripe_id: intentId, result: JSON.stringify({}), done_at: now })
+    .where("op_key", "=", key)
+    .where("ref_id", "=", debtId)
+    .where((eb) => eb.or([eb("status", "=", "pending"), sql<boolean>`(status = 'declined' AND result->>'abandoned' = 'true')`]))
+    .execute();
+  return (await plannedOp(db, key))!;
+}
+
+/**
+ * Ends one Pay now bank check (Fable step-5 FIX 2 / 3): succeeded at Stripe = recorded as paid; canceled (by us now, or
+ * already) = the op is closed as abandoned (NOT a try, no row) and the debt's claim freed. A cancel that fails and a
+ * fresh read that shows the intent neither canceled nor succeeded = "open": nothing is closed, tried again later.
+ */
+export async function endPayNowCheck(db: Db, card: StripeCardApi, o: { op_key: string; ref_id: string; stripe_id: string }, now: Date): Promise<"paid" | "closed" | "open"> {
+  const read = () => card.retrieveIntent(o.stripe_id).catch(() => null);
+  let pi = await read();
+  if (pi?.status === "succeeded") {
+    await recordDebtTry(db, o.ref_id, o.op_key, await succeededOp(db, o.op_key, pi.id, o.ref_id, now), now);
+    return "paid";
+  }
+  if (pi?.status !== "canceled") {
+    try {
+      await card.cancel(o.stripe_id);
+      pi = { ...(pi ?? { id: o.stripe_id, amountMinor: 0, currency: "", paymentMethodId: null, metadata: {} }), status: "canceled" };
+    } catch {
+      pi = await read();
+      if (pi?.status === "succeeded") {
+        await recordDebtTry(db, o.ref_id, o.op_key, await succeededOp(db, o.op_key, pi.id, o.ref_id, now), now);
+        return "paid";
+      }
+      if (pi?.status !== "canceled") return "open";
+    }
+  }
+  await db.updateTable("card_ops").set({ status: "declined", result: JSON.stringify({ abandoned: true }), done_at: now }).where("op_key", "=", o.op_key).where("status", "=", "pending").execute();
+  await db.updateTable("rider_card_debts").set({ paid_by: null }).where("debt_id", "=", o.ref_id).where("paid_by", "like", `%:${o.op_key}`).execute();
+  return "closed";
+}
+
+/**
+ * A Pay now bank check left open (the rider never came back): after PAY_NOW_LEASE_MS it is ended (endPayNowCheck). A
+ * check that cannot be ended now (Stripe did not answer) keeps its op and claim and is backed off. Run by the card
+ * sweep. Returns how many were closed as abandoned.
  */
 export async function cleanupPayNowIntents(db: Db, card: StripeCardApi, now: Date, limit = 50): Promise<number> {
-  const open = await db.selectFrom("card_ops").select(["op_key", "ref_id", "stripe_id", "created_at", "status", "payload", "result"]).where("kind", "=", "charge").where("status", "=", "pending").where("op_key", "like", "card_debt:%:pay:%").where("stripe_id", "is not", null).where("created_at", "<=", new Date(now.getTime() - PAY_NOW_LEASE_MS)).limit(limit).execute();
-  let cancelled = 0;
+  const open = await db.selectFrom("card_ops").select(["op_key", "ref_id", "stripe_id"]).where("kind", "=", "charge").where("status", "=", "pending").where("op_key", "like", "card_debt:%:pay:%").where("stripe_id", "is not", null).where("created_at", "<=", new Date(now.getTime() - PAY_NOW_LEASE_MS)).where(notBackedOff(sql<string>`card_ops.op_key`, now)).limit(limit).execute();
+  let closed = 0;
   for (const o of open) {
-    const pi = await card.retrieveIntent(o.stripe_id!).catch(() => null);
-    if (pi?.status === "succeeded") {
-      const answered = await recordOp(db, o.op_key, { id: pi.id, ok: true }, now);
-      await recordDebtTry(db, o.ref_id, o.op_key, answered, now);
-      continue;
-    }
-    try {
-      await card.cancel(o.stripe_id!);
-    } catch (error) {
-      if (!(error instanceof CardDeclined)) console.warn(JSON.stringify({ msg: "card debt: pay-now intent cancel failed; tried again", op: o.op_key, error: (error as Error).message.slice(0, 200) }));
-    }
-    await db.updateTable("card_ops").set({ status: "declined", result: JSON.stringify({ abandoned: true }), done_at: now }).where("op_key", "=", o.op_key).where("status", "=", "pending").execute();
-    await db.updateTable("rider_card_debts").set({ paid_by: null }).where("debt_id", "=", o.ref_id).where("paid_by", "like", `%:${o.op_key}`).execute();
-    cancelled++;
+    const ended = await endPayNowCheck(db, card, { op_key: o.op_key, ref_id: o.ref_id, stripe_id: o.stripe_id! }, now);
+    if (ended === "open") await noteFailure(db, o.op_key, new Error("pay-now intent not cancelled yet"), now);
+    else await noteSuccess(db, o.op_key);
+    if (ended === "closed") closed++;
   }
-  return cancelled;
+  return closed;
+}
+
+/**
+ * Fable step-5 FIX 4 (contract.json#debtWallet.payNow, card testing): at most 5 DECLINED Pay now tries per rider in a
+ * rolling 24 hours (all her debts); the next is refused before any Stripe call: 429 rate_limited card_debt_too_many_tries.
+ */
+export const PAY_NOW_MAX_DECLINES = 5;
+async function payNowLimit(db: Db, riderId: string, now: Date): Promise<void> {
+  const since = new Date(now.getTime() - 24 * 3_600_000);
+  const recent = await db.selectFrom("rider_card_debt_tries as r").innerJoin("rider_card_debts as d", "d.debt_id", "r.debt_id").select("r.at").where("d.rider_id", "=", riderId).where("r.kind", "=", "pay_now").where("r.result", "=", "declined").where("r.at", ">=", since).orderBy("r.at", "desc").limit(PAY_NOW_MAX_DECLINES).execute();
+  if (recent.length < PAY_NOW_MAX_DECLINES) return;
+  const oldest = recent[recent.length - 1]!.at.getTime();
+  throw new ApiError("rate_limited", "Too many failed tries. Try again tomorrow or contact support.", { reason: "card_debt_too_many_tries", retryAfterSeconds: Math.max(1, Math.ceil((oldest + 24 * 3_600_000 - now.getTime()) / 1000)) });
 }
 
 /** GET /rider/card-debts: the CardDebt view for 0.18.228 or later; older contract versions keep today's answer. */

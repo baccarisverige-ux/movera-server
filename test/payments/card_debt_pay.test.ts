@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { claimOp } from "../../src/payments/cardOps.js";
 import { cleanupPayNowIntents, nextRideTakesDebts } from "../../src/payments/cardDebtPay.js";
@@ -353,7 +354,6 @@ describe("Q15 again: the driver never sees a debt taken with a card ride", () =>
 
 describe("Fable step-5 fixes (Pay now)", () => {
   const piOf = (res: { body: Json }) => (((res.body["details"] as string[] | undefined) ?? []).find((d) => d.startsWith("paymentIntentId:")) ?? "").split(":")[1]!;
-  const succeededCharges = (debtId: string) => fake.holds.filter((h) => h.metadata["debtId"] === debtId && h.status === "succeeded").length + chargesOf(debtId).filter((c) => !fake.holds.some((h) => h.metadata["debtId"] === debtId && h.metadata["op"] === c["idempotencyKey"])).length;
 
   it("FIX 1: an unattached Apple / Google Pay method -> 200; another customer's method -> 400; a removed saved card -> 400; a method that does not exist -> 400", async () => {
     const a = await debt();
@@ -426,6 +426,9 @@ describe("Fable step-5 fixes (Pay now)", () => {
   });
 
   it("FIX 4: 5 declined Pay now tries in 24 h -> the 6th is 429 card_debt_too_many_tries with no Stripe call; after 24 h allowed; daily / next ride not affected", async () => {
+    // The declined Pay now tries of the tests above (same rider) are moved out of the 24 h window.
+    const back = (ms: number) => db().updateTable("rider_card_debt_tries").set({ at: sql`at - ${`${ms / 1000} seconds`}::interval` }).where("kind", "=", "pay_now").execute();
+    await back(25 * 3_600_000);
     const a = await debt(700, { ageH: 30 });
     decline("insufficient_funds");
     for (let i = 0; i < 5; i++) expect((await pay(a.tripId, { paymentMethodId: pmOf(rider) })).body["reason"]).toBe("payment_declined");
@@ -434,11 +437,13 @@ describe("Fable step-5 fixes (Pay now)", () => {
     expect([sixth.status, sixth.body["code"], sixth.body["reason"]]).toEqual([429, "rate_limited", "card_debt_too_many_tries"]);
     expect(fake.ops("charge").length).toBe(calls);
     expect(await rowsOf(a.id)).toHaveLength(5);
-    // The daily try is not affected.
+    // 24 h later (a Pay now try is a try: the daily one is due 24 h after it): the daily try is not limited by the
+    // Pay now count, and Pay now works again.
+    await back(24 * 3_600_000 + 60_000);
+    await db().updateTable("rider_card_debts").set({ last_try_at: new Date(sim.clock.now.getTime() - 24 * 3_600_000 - 60_000) }).where("debt_id", "=", a.id).execute();
     await cardSweep(db(), sim.clock.now);
     expect(fake.ops("charge").length).toBe(calls + 1);
-    // 24 h later Pay now works again.
-    await sim.advance(24 * 3600 + 60);
+    expect((await rowsOf(a.id)).at(-1)).toMatchObject({ kind: "daily" });
     fake.state.declineCharge = false;
     expect((await pay(a.tripId, { paymentMethodId: pmOf(rider, 2) })).status).toBe(200);
   });
