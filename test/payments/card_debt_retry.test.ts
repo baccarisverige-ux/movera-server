@@ -6,7 +6,7 @@ import { claimOp } from "../../src/payments/cardOps.js";
 import { afterTry, chargeDebtTry, mayTry } from "../../src/payments/cardDebtRetry.js";
 import { payCardDebtWithCredit } from "../../src/payments/cardDebtWallet.js";
 import { cardSweep, customerOf, setCardStripe } from "../../src/payments/rideCard.js";
-import { PLACES, Sim, type Admin, type Rider } from "../e2e/harness.js";
+import { Sim, type Admin, type Rider } from "../e2e/harness.js";
 import { insertTrip } from "../support/seed.js";
 import { cardFake } from "./cardFake.js";
 
@@ -251,6 +251,7 @@ describe("the old model and dead claims", () => {
     await sweep(0);
     expect(chargesOf(live)).toEqual([]);
     expect(chargesOf(dead)).toHaveLength(1);
+    await db().updateTable("rider_card_debts").set({ status: "waived" }).where("debt_id", "=", dead).execute();
     const dead2 = await debt(300, { status: "next_payment", paidBy: `claim:trp_z:${t0.getTime() - H}:trp_z` });
     await db().insertInto("rider_wallets").values({ rider_id: rider.id, currency: "SEK", balance_minor: 300, updated_at: t0 }).execute();
     await payCardDebtWithCredit(db(), rider.id, "SEK", t0);

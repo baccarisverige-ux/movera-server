@@ -330,9 +330,11 @@ describe("4 capture at the end; 9 cashToCollect 0", () => {
   });
 });
 
-describe("5 debt retries 1 h / 24 h / 72 h, then the next payment; never twice", () => {
-  it("retries at 1, 24, 72 h with one key per try; after the third: next_payment, charged with the next card ride", async () => {
+describe("5 debt retries (v0.18.228: daily, replacing 1 h / 24 h / 72 h), then the next payment; never twice", () => {
+  it("v0.18.228 daily tries (zone maxTries 3 here) with one key per try; after the third: next_payment, charged with the next card ride", async () => {
+    // The old schedule stays exported (Rule 21) but nothing uses it any more (contract.json#debtWallet.dailyRetry).
     expect(DEBT_RETRY_HOURS).toEqual([1, 24, 72]);
+    await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, cardDebtRetry: { enabled: true, triesPerDay: 1, maxTries: 3 } }));
     const t0 = sim.clock.now;
     const db = sim.database.db;
     const tripId = (await rider.book()).tripId;
@@ -343,12 +345,15 @@ describe("5 debt retries 1 h / 24 h / 72 h, then the next payment; never twice",
     const at = (h: number) => new Date(t0.getTime() + h * 3_600_000);
     const run = (when: Date) => cardSweep(db, when);
     expect((await run(at(0.5))).retried).toBe(0);
-    await run(at(1));
-    await run(at(1)); // same moment again: not due any more, no second charge
+    expect((await run(at(23))).retried).toBe(0); // v0.18.228: the first daily try is 24 h after the debt
     await run(at(24));
+    await run(at(24)); // same moment again: not due any more, no second charge
+    await run(at(48));
     await run(at(72));
     expect(ops("charge").filter((c) => (c["metadata"] as Record<string, string>)["debtId"] === debtId).map((c) => c["idempotencyKey"])).toEqual([`card_debt:${debtId}:0`, `card_debt:${debtId}:1`, `card_debt:${debtId}:2`]);
-    expect(await db.selectFrom("rider_card_debts").selectAll().where("debt_id", "=", debtId).executeTakeFirstOrThrow()).toMatchObject({ status: "next_payment", retries: 3, next_retry_at: null });
+    // v0.18.228: tries are rows (rider_card_debt_tries), the old retries column stays 0; stop_reason max_tries.
+    expect(await db.selectFrom("rider_card_debts").selectAll().where("debt_id", "=", debtId).executeTakeFirstOrThrow()).toMatchObject({ status: "next_payment", retries: 0, next_retry_at: null, stop_reason: "max_tries" });
+    expect((await db.selectFrom("rider_card_debt_tries").select("n").where("debt_id", "=", debtId).execute()).map((r) => r.n)).toEqual([1, 2, 3]);
     // Not in the wallet: maxRiderDebt / rider_debt_above_max never sees it.
     const wallet = await db.selectFrom("rider_wallets").select("balance_minor").where("rider_id", "=", rider.id).where("currency", "=", "SEK").executeTakeFirst();
     expect(Number(wallet?.balance_minor ?? 0)).toBeGreaterThanOrEqual(0);
@@ -792,7 +797,8 @@ describe("deep audit C1 / H3 / H2: outbox, no Stripe call under a lock, one item
     const tripId = (await rider.book()).tripId;
     await endAll();
     const debtId = newId("cdb", t0.getTime() + 11);
-    await db.insertInto("rider_card_debts").values({ debt_id: debtId, rider_id: rider.id, trip_id: tripId, currency: "SEK", amount_minor: 900, payment_method_id: `pm_card__${rider.id}`, retries: 0, next_retry_at: t0, status: "open", created_at: t0, paid_at: null }).execute();
+    // v0.18.228 (debtWallet.dailyRetry): the debt is a day old, so the daily try is due at t0.
+    await db.insertInto("rider_card_debts").values({ debt_id: debtId, rider_id: rider.id, trip_id: tripId, currency: "SEK", amount_minor: 900, payment_method_id: `pm_card__${rider.id}`, retries: 0, next_retry_at: t0, status: "open", created_at: new Date(t0.getTime() - 24 * 3_600_000), paid_at: null }).execute();
     loseChargeAnswer = true;
     await cardSweep(db, t0);
     const key = `card_debt:${debtId}:0`;

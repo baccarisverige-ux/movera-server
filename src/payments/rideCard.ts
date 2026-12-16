@@ -14,6 +14,7 @@ import { contract } from "../contract/contract.js";
 import { notify } from "../notifications/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
 import { healCreditPaysCardDebt, payCardDebtWithCredit } from "./cardDebtWallet.js";
+import { dailyCardDebtTries } from "./cardDebtRetry.js";
 
 type Lang = "en" | "sv" | "fr";
 
@@ -57,7 +58,7 @@ const holdEndOf = (intent: CardIntent, now: Date): Date => intent.captureBefore 
 export async function cancelLogged(card: StripeCardApi, intentId: string): Promise<void> {
   await card.cancel(intentId).catch(() => console.warn(JSON.stringify({ msg: "stripe: hold cancel failed; the orphan sweep tries again", paymentIntentId: intentId })));
 }
-/** contract.json#cardPayments.debt: retries after 1 h, 24 h and 72 h (from the debt), then the next payment. */
+/** contract.json#cardPayments.debtBefore0228: retries after 1 h, 24 h and 72 h. Replaced in v0.18.228 by the daily try (cardDebtRetry.ts); kept, unused (Rule 21). */
 export const DEBT_RETRY_HOURS: readonly number[] = [1, 24, 72];
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -459,7 +460,7 @@ async function debtCharged(db: Db, debtId: string, charged: number, intentId: st
   });
 }
 
-/** One debt retry. Retries 1, 2, 3 at 1 h, 24 h, 72 h; after the third: the next payment. Recorded only once per try. */
+/** One debt retry. Retries 1, 2, 3 at 1 h, 24 h, 72 h; after the third: the next payment. Recorded only once per try. Replaced in v0.18.228 by dailyTry (cardDebtRetry.ts); kept, unused (Rule 21). */
 export async function retryDebt(db: Db, card: StripeCardApi, debt: { debt_id: string; rider_id: string; currency: string; amount_minor: string; payment_method_id: string | null; retries: number; created_at: Date }, now: Date): Promise<"paid" | "open" | "next_payment" | "skipped"> {
   const customerId = await customerOf(db, card, debt.rider_id, now);
   const key = `card_debt:${debt.debt_id}:${debt.retries}`;
@@ -614,8 +615,8 @@ export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settle
     await db.updateTable("trip_card_holds").set({ status: "released" }).where("payment_intent_id", "=", x.payment_intent_id).where("status", "=", "to_release").execute();
     return true;
   });
-  const due = await db.selectFrom("rider_card_debts").select(["debt_id", "rider_id", "currency", "amount_minor", "payment_method_id", "retries", "created_at"]).where("status", "=", "open").where("next_retry_at", "<=", now).where(notBackedOff(sql<string>`rider_card_debts.debt_id`, now)).orderBy("next_retry_at").limit(limit).execute();
-  out.retried = await each(db, now, due, (d) => d.debt_id, async (debt) => (await retryDebt(db, card, debt, now)) !== "skipped");
+  // v0.18.228 (debtWallet.dailyRetry): the daily try replaces the 1 h / 24 h / 72 h due list (retryDebt kept, unused).
+  out.retried = await dailyCardDebtTries(db, card, now, limit, each);
   await healCreditPaysCardDebt(db, now, limit); // v0.18.228 debtWallet.creditPaysDebt: heals a crash between the debt and the credit step
   // Fable 2 M1: card refunds queued by admin refunds (and over-charges) are sent here, no transaction open.
   try {

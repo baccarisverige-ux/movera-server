@@ -32,7 +32,7 @@ const PUSH_ONLY = ["new_offer", "call_ringing", "biometric_invite", "still_onlin
 /** Rider-only kinds (rider notices never get a group). */
 // Fable security H3 (contract.json#cardPayments.holdRenewal): card_confirm_needed, the rider is asked to confirm a renewed hold.
 // v0.18.228 (contract.json#debtWallet.notices): card_debt_paid_by_credit, Movera credit paid a card debt.
-const RIDER_ONLY = ["refund", "receipt", "wallet_credit", "card_confirm_needed", "card_debt_paid_by_credit"];
+const RIDER_ONLY = ["refund", "receipt", "wallet_credit", "card_confirm_needed", "card_debt_paid_by_credit", "card_debt_paid", "card_debt_try_failed", "card_debt_try_stopped", "card_debt_try_needs_you"];
 
 let database: TestDatabase;
 let app: Awaited<ReturnType<typeof testWorld>>;

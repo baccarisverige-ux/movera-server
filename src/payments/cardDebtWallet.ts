@@ -107,8 +107,8 @@ export async function quoteCardDebt(ex: Executor, riderId: string, currency: str
 /**
  * debtWallet.creditPaysDebt (W3): a real balance above 0 pays the rider's open / next_payment card debts of that currency,
  * oldest first, in THIS transaction. Lock order: the rider row first (lockRiderRow, the existing order), then the wallet
- * row, then the debt rows. A debt claimed by a card charge right now (paid_by set) is left alone; the charge's own
- * record step settles it. Idempotent: it reads the balance and the debts again every time, so a rerun pays nothing twice.
+ * row, then the debt rows. A debt claimed by a next-ride charge right now (a live claim:… lease on paid_by) is left alone; the
+ * charge's own record step settles it. A dead claim (lease over, a crashed run) does not block it. Idempotent: it reads the balance and the debts again every time, so a rerun pays nothing twice.
  * Not a card try (no rider_card_debt_tries row). Returns what was paid.
  */
 export async function creditPaysCardDebt(trx: Trx, riderId: string, currency: string, now: Date): Promise<number> {
@@ -122,7 +122,7 @@ export async function creditPaysCardDebt(trx: Trx, riderId: string, currency: st
     .where("d.rider_id", "=", riderId)
     .where("d.currency", "=", currency)
     .where("d.status", "in", [...COUNTED])
-    .where("d.paid_by", "is", null)
+    .where((eb) => eb.or([eb("d.paid_by", "is", null), sql<boolean>`d.paid_by LIKE 'claim:%' AND split_part(d.paid_by, ':', 3)::bigint <= ${now.getTime()}`]))
     .orderBy("d.created_at")
     .orderBy("d.debt_id")
     .forUpdate("d")
@@ -166,7 +166,7 @@ export async function healCreditPaysCardDebt(db: Db, now: Date, limit = 50): Pro
       .select(["d.rider_id", "d.currency"])
       .distinct()
       .where("d.status", "in", [...COUNTED])
-      .where("d.paid_by", "is", null)
+      .where((eb) => eb.or([eb("d.paid_by", "is", null), sql<boolean>`d.paid_by LIKE 'claim:%' AND split_part(d.paid_by, ':', 3)::bigint <= ${now.getTime()}`]))
       .where("w.balance_minor", ">", "0")
       .limit(limit)
       .execute();

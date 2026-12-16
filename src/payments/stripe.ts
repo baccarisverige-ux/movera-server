@@ -20,7 +20,8 @@ export class StripeRefused extends Error {
 }
 /** v0.18.223 (contract.json#cardPayments): Stripe refused the card (HTTP 402 card_error). Never an outage. */
 export class CardDeclined extends Error {
-  constructor(readonly declineCode: string) {
+  // v0.18.228 (contract.json#debtWallet.hardStop): + Stripe's advice_code of the decline (do_not_try_again, confirm_card_data, try_again_later).
+  constructor(readonly declineCode: string, readonly adviceCode?: string) {
     super(`card declined: ${declineCode}`);
     this.name = "CardDeclined";
   }
@@ -209,7 +210,7 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
       const error = (body["error"] ?? {}) as Record<string, unknown>;
       const code = String(error["code"] ?? "");
       if (code === "charge_already_refunded") throw new AlreadyRefunded();
-      if (res.status === 402 || error["type"] === "card_error") throw new CardDeclined(String(error["decline_code"] ?? code ?? "card_declined"));
+      if (res.status === 402 || error["type"] === "card_error") throw new CardDeclined(String(error["decline_code"] ?? code ?? "card_declined"), typeof error["advice_code"] === "string" ? error["advice_code"] : undefined);
       if (res.status === 400 && error["type"] === "invalid_request_error") throw new StripeRefused(code || "invalid_request");
       throw new ApiError("unavailable", "The card payment service did not answer.", { reason: "payments_unavailable" });
     }
