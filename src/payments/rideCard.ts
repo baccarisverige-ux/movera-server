@@ -246,10 +246,14 @@ const PAID_END = new Set(["captured", "partially_refunded", "refunded"]);
 export const cardDueOf = (trip: Pick<HeldTrip, "status" | "payment_status" | "fare_minor" | "wallet_applied_minor">): number =>
   trip.status === "completed" || PAID_END.has(trip.payment_status ?? "") ? Math.max(0, Number(trip.fare_minor ?? 0) - Number(trip.wallet_applied_minor ?? 0)) : 0;
 
+/**
+ * contract.json#debtWallet.endOfRide (v0.18.228, W1): the card debt of a ride, tries 0 and no retry time. The one
+ * end-of-ride charge is not a try (no rider_card_debt_tries row); the daily job (debtWallet.dailyRetry) owns the timing.
+ */
 async function openDebt(trx: Trx, trip: HeldTrip, amountMinor: number, now: Date): Promise<void> {
   await trx
     .insertInto("rider_card_debts")
-    .values({ debt_id: newId("cdb", now.getTime()), rider_id: trip.rider_id, trip_id: trip.trip_id, currency: trip.currency, amount_minor: amountMinor, payment_method_id: trip.payment_method_id, retries: 0, next_retry_at: new Date(now.getTime() + DEBT_RETRY_HOURS[0]! * HOUR_MS), status: "open", created_at: now, paid_at: null })
+    .values({ debt_id: newId("cdb", now.getTime()), rider_id: trip.rider_id, trip_id: trip.trip_id, currency: trip.currency, amount_minor: amountMinor, payment_method_id: trip.payment_method_id, retries: 0, next_retry_at: null, status: "open", created_at: now, paid_at: null })
     .onConflict((oc) => oc.column("trip_id").doNothing())
     .execute();
 }

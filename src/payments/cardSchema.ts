@@ -16,11 +16,31 @@ export interface RiderCardDebtsTable {
   payment_method_id: string | null;
   retries: ColumnType<number, number | undefined, number>;
   next_retry_at: MaybeAt;
-  status: "open" | "next_payment" | "paid" | "waived";
+  status: "open" | "next_payment" | "disputed" | "paid" | "waived";
   paid_by: ColumnType<string | null, string | null | undefined, string | null>;
   paid_intent_id: ColumnType<string | null, string | null | undefined, string | null>;
   created_at: At;
   paid_at: MaybeAt;
+  // v0.18.228 (contract.json#debtWallet, migration 0198): the last try, why the daily tries stopped, who paused it.
+  last_try_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  stop_reason: ColumnType<string | null, string | null | undefined, string | null>;
+  last_decline_code: ColumnType<string | null, string | null | undefined, string | null>;
+  disputed_reason: ColumnType<string | null, string | null | undefined, string | null>;
+  disputed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  disputed_by: ColumnType<string | null, string | null | undefined, string | null>;
+}
+/** v0.18.228 (contract.json#debtWallet.tries, migration 0198): one row per counted try of a card debt. */
+export interface RiderCardDebtTriesTable {
+  debt_id: string;
+  n: number;
+  kind: "daily" | "next_ride" | "pay_now";
+  payment_method_id: string | null;
+  off_session: boolean;
+  result: "paid" | "declined" | "action_required";
+  decline_code: string | null;
+  advice_code: string | null;
+  op_key: string;
+  at: At;
 }
 export interface DriverPayoutAccountsTable { driver_id: string; account_id: string; status: "pending" | "active"; created_at: At; updated_at: At }
 export interface CardTransfersTable { payout_id: string; driver_id: string; account_id: string; transfer_id: string; currency: string; amount_minor: Money; reversed_minor: ColumnType<string, number | string | undefined, number | string>; created_at: At }
@@ -39,6 +59,7 @@ declare module "../db/schema.js" {
     rider_stripe_customers: RiderStripeCustomersTable;
     rider_cards: RiderCardsTable;
     rider_card_debts: RiderCardDebtsTable;
+    rider_card_debt_tries: RiderCardDebtTriesTable;
     driver_payout_accounts: DriverPayoutAccountsTable;
     card_transfers: CardTransfersTable;
     card_disputes: CardDisputesTable;
