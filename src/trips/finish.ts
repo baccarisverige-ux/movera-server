@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import { contract } from "../contract/contract.js";
 import { schemaProblem } from "../contract/schemas.js";
 import { liveDocument } from "../config/service.js";
@@ -225,6 +226,32 @@ export async function receiptOf(ex: Executor, trip: TripRow, viewer: ReceiptView
     ...(trip.guest_name ? { guestName: trip.guest_name } : {}),
     // v0.18.209 (contract.json#moveraCredit.receiptNumber): the running number of the country and year (absent before 0170).
     ...(trip.receipt_number ? { receiptNumber: trip.receipt_number } : {}),
+    // v0.18.226 P1b (contract.json#finish.receipt.fields226): the simple receipt's ride facts, all optional.
+    ...(await receiptFacts(ex, trip)),
+  };
+}
+
+const MIN_RATINGS_SHOWN = 5;
+/** finish.receipt.fields226: times, category name, car, driver first name + public rating, card brand / last 4. */
+async function receiptFacts(ex: Executor, trip: TripRow) {
+  const started = trip.boarded_at ?? trip.started_at;
+  const summary = (trip.driver_summary ?? null) as { firstName?: string; vehicle?: { plate?: string; make?: string; model?: string } } | null;
+  const category = await ex.selectFrom("categories").select("label").where("category_id", "=", trip.category_id).executeTakeFirst();
+  const driver = trip.driver_id ? await ex.selectFrom("drivers").select(["first_name", "rating_sum", "rating_count"]).where("driver_id", "=", trip.driver_id).executeTakeFirst() : undefined;
+  const count = Number(driver?.rating_count ?? 0);
+  const firstName = summary?.firstName ?? driver?.first_name;
+  const card = trip.payment_method === "card" && trip.payment_method_id
+    ? (await sql<{ brand: string; last4: string }>`SELECT brand, last4 FROM rider_cards WHERE payment_method_id = ${trip.payment_method_id}`.execute(ex)).rows[0]
+    : undefined;
+  const v = summary?.vehicle;
+  return {
+    ...(started ? { startedAt: started.toISOString() } : {}),
+    ...(trip.ended_at ? { endedAt: trip.ended_at.toISOString() } : {}),
+    ...(started && trip.ended_at ? { durationSeconds: Math.max(0, Math.round((trip.ended_at.getTime() - started.getTime()) / 1000)) } : {}),
+    ...(category?.label ? { categoryLabel: category.label } : {}),
+    ...(v?.plate ? { vehicle: { plate: v.plate, ...(v.make ? { make: v.make } : {}), ...(v.model ? { model: v.model } : {}) } } : {}),
+    ...(firstName ? { driver: { firstName, ...(count >= MIN_RATINGS_SHOWN ? { rating: Math.round((Number(driver!.rating_sum) / count) * 10) / 10 } : {}) } } : {}),
+    ...(card ? { payment: { brand: card.brand, last4: card.last4 } } : {}),
   };
 }
 

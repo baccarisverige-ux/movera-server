@@ -27598,6 +27598,263 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /trips/{tripId}/invoice:
+    get:
+      operationId: getRiderTripInvoice
+      summary: The invoice of his own ride (made on the first read)
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): GET /trips/{tripId}/invoice (rider, own trip), GET /driver/trips/{tripId}/invoice
+        (the driver of the trip, or the OWNER of the seller fleet: he is the legal seller; another member -> 403 forbidden,
+        reason not_trip_driver), GET /admin/trips/{tripId}/invoice (trips.read, the trip''s zone) -> RideInvoiceView { invoice
+        RideInvoice, creditNotes [CreditNote] }. The first read makes the invoice (audit invoice.create, adminId when an admin
+        made it); every admin read is audited (invoice.download). Errors 409 invalid_transition with reason no_invoice_for_trip,
+        invoice_vat_rules_missing (Error.details = what is missing), invoice_seller_vat_unknown. ?lang= is for the PDF later;
+        the data has no texts. Ride or fee with a driver whose fleet gets money (a ride; a fee whose driver share is above
+        0) -> the seller is that fleet. A fee with no driver, or a driver share of 0 -> the seller is Movera: RECEIPT ONLY,
+        no invoice (409 invalid_transition, reason no_invoice_for_trip). A driver in no fleet at the end (old account) ->
+        no invoice either. Reasons: no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown, not_trip_driver,
+        country_unknown, reason_required, version_mismatch.'
+      tags:
+      - Rider · Booking
+      x-actor:
+      - rider
+      parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RideInvoiceView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /driver/trips/{tripId}/invoice:
+    get:
+      operationId: getDriverTripInvoice
+      summary: The invoice of a ride he drove, or of his fleet
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): GET /trips/{tripId}/invoice (rider, own trip), GET /driver/trips/{tripId}/invoice
+        (the driver of the trip, or the OWNER of the seller fleet: he is the legal seller; another member -> 403 forbidden,
+        reason not_trip_driver), GET /admin/trips/{tripId}/invoice (trips.read, the trip''s zone) -> RideInvoiceView { invoice
+        RideInvoice, creditNotes [CreditNote] }. The first read makes the invoice (audit invoice.create, adminId when an admin
+        made it); every admin read is audited (invoice.download). Errors 409 invalid_transition with reason no_invoice_for_trip,
+        invoice_vat_rules_missing (Error.details = what is missing), invoice_seller_vat_unknown. ?lang= is for the PDF later;
+        the data has no texts. Ride or fee with a driver whose fleet gets money (a ride; a fee whose driver share is above
+        0) -> the seller is that fleet. A fee with no driver, or a driver share of 0 -> the seller is Movera: RECEIPT ONLY,
+        no invoice (409 invalid_transition, reason no_invoice_for_trip). A driver in no fleet at the end (old account) ->
+        no invoice either. Reasons: no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown, not_trip_driver,
+        country_unknown, reason_required, version_mismatch.'
+      tags:
+      - Driver · Trip
+      x-actor:
+      - driver
+      parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RideInvoiceView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/trips/{tripId}/invoice:
+    get:
+      operationId: adminGetTripInvoice
+      summary: A trip's invoice (audited)
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): GET /trips/{tripId}/invoice (rider, own trip), GET /driver/trips/{tripId}/invoice
+        (the driver of the trip, or the OWNER of the seller fleet: he is the legal seller; another member -> 403 forbidden,
+        reason not_trip_driver), GET /admin/trips/{tripId}/invoice (trips.read, the trip''s zone) -> RideInvoiceView { invoice
+        RideInvoice, creditNotes [CreditNote] }. The first read makes the invoice (audit invoice.create, adminId when an admin
+        made it); every admin read is audited (invoice.download). Errors 409 invalid_transition with reason no_invoice_for_trip,
+        invoice_vat_rules_missing (Error.details = what is missing), invoice_seller_vat_unknown. ?lang= is for the PDF later;
+        the data has no texts. Ride or fee with a driver whose fleet gets money (a ride; a fee whose driver share is above
+        0) -> the seller is that fleet. A fee with no driver, or a driver share of 0 -> the seller is Movera: RECEIPT ONLY,
+        no invoice (409 invalid_transition, reason no_invoice_for_trip). A driver in no fleet at the end (old account) ->
+        no invoice either. Reasons: no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown, not_trip_driver,
+        country_unknown, reason_required, version_mismatch.'
+      tags:
+      - Admin · Trips
+      x-actor:
+      - admin
+      x-permission: trips.read
+      parameters:
+      - $ref: '#/components/parameters/TripId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RideInvoiceView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/invoice-settings/{country}:
+    get:
+      operationId: adminGetInvoiceSettings
+      summary: A country's invoice VAT settings
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): Per country, an admin setting, every value UNSET at the
+        start (no number written in code): vatRatePct (the country rate, e.g. what the admin enters: SE 6, FR 10), lineRules
+        { <lineType>: { rule country_rate | other_rate (with pct) | no_vat | not_on_invoice } }, exemptText { sv, fr, en }
+        (the legal sentence of a seller not registered for VAT), onBehalfText { sv, fr, en } (optional line "issued by Movera
+        in the name and on behalf of <seller>", empty by default, NOT decided), invoiceRetentionYears (the fleet invoice snapshots)
+        and platformRetentionYears (Movera''s own platform sales record). GET /admin/invoice-settings/{country} (settings.read)
+        -> InvoiceSettings; PUT /admin/invoice-settings/{country} { expectedVersion, the values, reason 3..500 } (settings.publish,
+        Idempotency-Key) -> InvoiceSettings, audited invoice.settings with the reason and the changed names. Countries: SE,
+        FR (others 404 country_unknown).'
+      tags:
+      - Admin · Config
+      x-actor:
+      - admin
+      x-permission: settings.read
+      x-read-only: true
+      parameters:
+      - name: country
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - SE
+          - FR
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: adminPutInvoiceSettings
+      summary: Save a country's invoice VAT settings (reason, audit)
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): Per country, an admin setting, every value UNSET at the
+        start (no number written in code): vatRatePct (the country rate, e.g. what the admin enters: SE 6, FR 10), lineRules
+        { <lineType>: { rule country_rate | other_rate (with pct) | no_vat | not_on_invoice } }, exemptText { sv, fr, en }
+        (the legal sentence of a seller not registered for VAT), onBehalfText { sv, fr, en } (optional line "issued by Movera
+        in the name and on behalf of <seller>", empty by default, NOT decided), invoiceRetentionYears (the fleet invoice snapshots)
+        and platformRetentionYears (Movera''s own platform sales record). GET /admin/invoice-settings/{country} (settings.read)
+        -> InvoiceSettings; PUT /admin/invoice-settings/{country} { expectedVersion, the values, reason 3..500 } (settings.publish,
+        Idempotency-Key) -> InvoiceSettings, audited invoice.settings with the reason and the changed names. Countries: SE,
+        FR (others 404 country_unknown).'
+      tags:
+      - Admin · Config
+      x-actor:
+      - admin
+      x-permission: settings.publish
+      parameters:
+      - name: country
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - SE
+          - FR
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvoiceSettingsCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoiceSettings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -46364,7 +46621,13 @@ components:
         fareLines (the rider''s lines), total, walletPaid, cashPaid, debtIncluded? (an old unpaid fee paid with this trip),
         tip?, refunds [{ refundId, amount, at }], refunded, endedEarly, endedBy?, endedEarlyReason? (reasonCode), distanceMeters?
         }. endedEarly true when the rider ended early or the driver ended before the drop-off (finish.endedEarly); endedBy
-        rider | driver and the reason code. Apps print texts.endedEarly + finish.earlyEnd.texts.riderEnded / driverEnded.'
+        rider | driver and the reason code. Apps print texts.endedEarly + finish.earlyEnd.texts.riderEnded / driverEnded.
+        v0.18.226 P1b (owner 2026-12-16, the simple receipt like Uber; all optional, old apps unaffected): Receipt.startedAt
+        (boarded, else started), Receipt.endedAt, Receipt.durationSeconds (endedAt - startedAt), Receipt.categoryLabel, Receipt.vehicle
+        { plate, make, model } (the accept snapshot), Receipt.driver { firstName, rating? } where rating is the PUBLIC rule
+        riders already see (the average to one decimal, only with at least 5 ratings; else absent), Receipt.payment { brand,
+        last4 } for a card ride with a saved card (Apple Pay / Google Pay: absent, nothing is stored). No company name or
+        number is on the receipt; the seller is on the invoice (contract.json#sellerDetails.invoice).'
       required:
       - tripId
       - issuedAt
@@ -46468,6 +46731,59 @@ components:
           allOf:
           - $ref: '#/components/schemas/CardPaymentState'
           description: 'v0.18.223 Fable 2 (contract.json#cardPayments): admin receipt only; a ride ever held on a card.'
+        startedAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 'v0.18.226 (contract.json#finish.receipt.fields226): boarded, else started; absent when unknown.'
+        endedAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 'v0.18.226 (contract.json#finish.receipt.fields226): the trip''s end.'
+        durationSeconds:
+          type: integer
+          minimum: 0
+          description: 'v0.18.226 (contract.json#finish.receipt.fields226): endedAt - startedAt.'
+        categoryLabel:
+          type: string
+          description: 'v0.18.226 (contract.json#finish.receipt.fields226): the category''s name.'
+        vehicle:
+          type: object
+          description: 'v0.18.226 (contract.json#finish.receipt.fields226): the accept snapshot.'
+          properties:
+            plate:
+              type: string
+            make:
+              type: string
+            model:
+              type: string
+          additionalProperties: false
+        driver:
+          type: object
+          description: 'v0.18.226 (contract.json#finish.receipt.fields226): the public rule riders already see.'
+          required:
+          - firstName
+          properties:
+            firstName:
+              type: string
+            rating:
+              type: number
+              minimum: 1
+              maximum: 5
+              description: Average to one decimal, only with at least 5 ratings.
+          additionalProperties: false
+        payment:
+          type: object
+          description: 'v0.18.226 (contract.json#finish.receipt.fields226): a card ride with a saved card only.'
+          required:
+          - brand
+          - last4
+          properties:
+            brand:
+              type: string
+            last4:
+              type: string
+              pattern: ^[0-9]{4}$
+          additionalProperties: false
     ReceiptResendCommand:
       type: object
       required:
@@ -57651,4 +57967,633 @@ components:
           items:
             $ref: '#/components/schemas/SellerDetailsChange'
           maxItems: 200
+      additionalProperties: false
+    InvoiceLineRule:
+      type: object
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): Per country, an admin setting, every value UNSET at the
+        start (no number written in code): vatRatePct (the country rate, e.g. what the admin enters: SE 6, FR 10), lineRules
+        { <lineType>: { rule country_rate | other_rate (with pct) | no_vat | not_on_invoice } }, exemptText { sv, fr, en }
+        (the legal sentence of a seller not registered for VAT), onBehalfText { sv, fr, en } (optional line "issued by Movera
+        in the name and on behalf of <seller>", empty by default, NOT decided), invoiceRetentionYears (the fleet invoice snapshots)
+        and platformRetentionYears (Movera''s own platform sales record). GET /admin/invoice-settings/{country} (settings.read)
+        -> InvoiceSettings; PUT /admin/invoice-settings/{country} { expectedVersion, the values, reason 3..500 } (settings.publish,
+        Idempotency-Key) -> InvoiceSettings, audited invoice.settings with the reason and the changed names. Countries: SE,
+        FR (others 404 country_unknown).'
+      required:
+      - rule
+      properties:
+        rule:
+          type: string
+          enum:
+          - country_rate
+          - other_rate
+          - no_vat
+          - not_on_invoice
+        pct:
+          type: number
+          exclusiveMinimum: 0
+          exclusiveMaximum: 100
+          description: 'Only with other_rate: the rate in percent (0 < pct < 100).'
+      additionalProperties: false
+    InvoiceSettings:
+      type: object
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): Per country, an admin setting, every value UNSET at the
+        start (no number written in code): vatRatePct (the country rate, e.g. what the admin enters: SE 6, FR 10), lineRules
+        { <lineType>: { rule country_rate | other_rate (with pct) | no_vat | not_on_invoice } }, exemptText { sv, fr, en }
+        (the legal sentence of a seller not registered for VAT), onBehalfText { sv, fr, en } (optional line "issued by Movera
+        in the name and on behalf of <seller>", empty by default, NOT decided), invoiceRetentionYears (the fleet invoice snapshots)
+        and platformRetentionYears (Movera''s own platform sales record). GET /admin/invoice-settings/{country} (settings.read)
+        -> InvoiceSettings; PUT /admin/invoice-settings/{country} { expectedVersion, the values, reason 3..500 } (settings.publish,
+        Idempotency-Key) -> InvoiceSettings, audited invoice.settings with the reason and the changed names. Countries: SE,
+        FR (others 404 country_unknown).'
+      required:
+      - country
+      - version
+      - vatRatePct
+      - lineRules
+      - exemptText
+      - onBehalfText
+      - invoiceRetentionYears
+      - platformRetentionYears
+      properties:
+        country:
+          type: string
+          enum:
+          - SE
+          - FR
+        version:
+          type: integer
+          minimum: 0
+        vatRatePct:
+          oneOf:
+          - type: number
+            exclusiveMinimum: 0
+            exclusiveMaximum: 100
+          - type: 'null'
+        lineRules:
+          type: object
+          description: Unset line types are absent.
+          properties:
+            base:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            distance:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            time:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            fixed_route:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            surge:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            minimum_adjust:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            maximum_adjust:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            stops:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            extras:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            airport:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            reservation_fee:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            waiting:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            stop_waiting:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            rider_raise:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            app_fee:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            pickup_fee:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            rounding:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            outstanding_fee:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            tip:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            cancel:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            no_show:
+              $ref: '#/components/schemas/InvoiceLineRule'
+          additionalProperties: false
+        exemptText:
+          oneOf:
+          - type: object
+            required:
+            - sv
+            - fr
+            - en
+            properties:
+              sv:
+                type: string
+                maxLength: 500
+              fr:
+                type: string
+                maxLength: 500
+              en:
+                type: string
+                maxLength: 500
+            additionalProperties: false
+          - type: 'null'
+        onBehalfText:
+          oneOf:
+          - type: object
+            required:
+            - sv
+            - fr
+            - en
+            properties:
+              sv:
+                type: string
+                maxLength: 500
+              fr:
+                type: string
+                maxLength: 500
+              en:
+                type: string
+                maxLength: 500
+            additionalProperties: false
+          - type: 'null'
+        invoiceRetentionYears:
+          oneOf:
+          - type: integer
+            minimum: 1
+            maximum: 30
+          - type: 'null'
+        platformRetentionYears:
+          oneOf:
+          - type: integer
+            minimum: 1
+            maximum: 30
+          - type: 'null'
+        updatedAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    InvoiceSettingsCommand:
+      type: object
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): Per country, an admin setting, every value UNSET at the
+        start (no number written in code): vatRatePct (the country rate, e.g. what the admin enters: SE 6, FR 10), lineRules
+        { <lineType>: { rule country_rate | other_rate (with pct) | no_vat | not_on_invoice } }, exemptText { sv, fr, en }
+        (the legal sentence of a seller not registered for VAT), onBehalfText { sv, fr, en } (optional line "issued by Movera
+        in the name and on behalf of <seller>", empty by default, NOT decided), invoiceRetentionYears (the fleet invoice snapshots)
+        and platformRetentionYears (Movera''s own platform sales record). GET /admin/invoice-settings/{country} (settings.read)
+        -> InvoiceSettings; PUT /admin/invoice-settings/{country} { expectedVersion, the values, reason 3..500 } (settings.publish,
+        Idempotency-Key) -> InvoiceSettings, audited invoice.settings with the reason and the changed names. Countries: SE,
+        FR (others 404 country_unknown).'
+      required:
+      - expectedVersion
+      - vatRatePct
+      - lineRules
+      - exemptText
+      - onBehalfText
+      - invoiceRetentionYears
+      - platformRetentionYears
+      - reason
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+        vatRatePct:
+          oneOf:
+          - type: number
+            exclusiveMinimum: 0
+            exclusiveMaximum: 100
+          - type: 'null'
+        lineRules:
+          type: object
+          description: Unset line types are absent.
+          properties:
+            base:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            distance:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            time:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            fixed_route:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            surge:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            minimum_adjust:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            maximum_adjust:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            stops:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            extras:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            airport:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            reservation_fee:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            waiting:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            stop_waiting:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            rider_raise:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            app_fee:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            pickup_fee:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            rounding:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            outstanding_fee:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            tip:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            cancel:
+              $ref: '#/components/schemas/InvoiceLineRule'
+            no_show:
+              $ref: '#/components/schemas/InvoiceLineRule'
+          additionalProperties: false
+        exemptText:
+          oneOf:
+          - type: object
+            required:
+            - sv
+            - fr
+            - en
+            properties:
+              sv:
+                type: string
+                maxLength: 500
+              fr:
+                type: string
+                maxLength: 500
+              en:
+                type: string
+                maxLength: 500
+            additionalProperties: false
+          - type: 'null'
+        onBehalfText:
+          oneOf:
+          - type: object
+            required:
+            - sv
+            - fr
+            - en
+            properties:
+              sv:
+                type: string
+                maxLength: 500
+              fr:
+                type: string
+                maxLength: 500
+              en:
+                type: string
+                maxLength: 500
+            additionalProperties: false
+          - type: 'null'
+        invoiceRetentionYears:
+          oneOf:
+          - type: integer
+            minimum: 1
+            maximum: 30
+          - type: 'null'
+        platformRetentionYears:
+          oneOf:
+          - type: integer
+            minimum: 1
+            maximum: 30
+          - type: 'null'
+        reason:
+          type: string
+          maxLength: 500
+      additionalProperties: false
+    RideInvoiceLine:
+      type: object
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): Computed ONCE when the invoice is made and stored on
+        it. Seller VAT status = the one valid on the ride''s end day (Fleet.vatRegisteredFrom and the history periods, contract.json#sellerDetails.vatFrom);
+        unanswered on that day -> 409 invoice_seller_vat_unknown. Line rules = the country''s invoice settings at creation
+        time (contract.json#sellerDetails.invoice.settings). Each line''s amount INCLUDES VAT; per line: vat = the amount
+        x r / (100 + r) rounded half away from zero to the minor unit, ex = amount - vat, so ex + vat = the amount exactly,
+        per line and in the totals. A seller not registered for VAT: every line has VAT 0 and the invoice carries the country''s
+        exempt sentence (setting). Any line type of the ride whose rule is unset, a country_rate line while the country rate
+        is unset, or (not registered) an unset exempt sentence -> 409 invoice_vat_rules_missing with Error.details = the missing
+        names (line types, vatRatePct, exemptText).'
+      required:
+      - lineType
+      - amountMinor
+      - ratePct
+      - exMinor
+      - vatMinor
+      properties:
+        lineType:
+          type: string
+          enum:
+          - base
+          - distance
+          - time
+          - fixed_route
+          - surge
+          - minimum_adjust
+          - maximum_adjust
+          - stops
+          - extras
+          - airport
+          - reservation_fee
+          - waiting
+          - stop_waiting
+          - rider_raise
+          - app_fee
+          - pickup_fee
+          - rounding
+          - outstanding_fee
+          - tip
+          - cancel
+          - no_show
+        amountMinor:
+          type: integer
+          description: Including VAT.
+        ratePct:
+          type: number
+          minimum: 0
+        exMinor:
+          type: integer
+        vatMinor:
+          type: integer
+      additionalProperties: false
+    RideInvoice:
+      type: object
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): At every paid end (complete, early end, the driver''s
+        cancel with the rider on board) and every fee end (cancel / no-show fee) the server writes ONE seller snapshot per
+        trip, in the same transaction: seller (the driver''s fleet at that moment: name, org number, address; licenceNumber
+        slot, always absent today), car (plate, make, model from the accept snapshot), category label, route (pickup, dropoff,
+        startedAt, endedAt), distanceMeters, durationSeconds, recipient (rider first name, guestName), the fare lines, the
+        fee kind (cancel / no_show) and the driver''s fee share, currency, country, the ride''s end DAY in the zone''s time
+        zone. It is never rewritten (a later plate, address or VAT change, or an erased account, changes nothing in it) and
+        is kept for the invoice retention years of the country (setting). No number is given at the end. Trips that ended
+        before this release have no snapshot and never get an invoice. The invoice is made on the FIRST request (rider, driver,
+        fleet owner or admin) and then fixed forever: its number is the next of the SELLER''s own running series <prefix>-<NNNNNN>
+        (prefix = the fleet''s code when it has one, else F + the first 6 characters of its id, fixed at the first invoice
+        of that fleet), allocated in the transaction that creates the invoice: unique and without gaps (two first requests
+        at the same time -> one invoice, one number). Invoice date = its creation day; the ride day is printed separately.
+        The receipt''s receiptNumber (finish.receipt) is unchanged and separate. Computed ONCE when the invoice is made and
+        stored on it. Seller VAT status = the one valid on the ride''s end day (Fleet.vatRegisteredFrom and the history periods,
+        contract.json#sellerDetails.vatFrom); unanswered on that day -> 409 invoice_seller_vat_unknown. Line rules = the country''s
+        invoice settings at creation time (contract.json#sellerDetails.invoice.settings). Each line''s amount INCLUDES VAT;
+        per line: vat = the amount x r / (100 + r) rounded half away from zero to the minor unit, ex = amount - vat, so ex
+        + vat = the amount exactly, per line and in the totals. A seller not registered for VAT: every line has VAT 0 and
+        the invoice carries the country''s exempt sentence (setting). Any line type of the ride whose rule is unset, a country_rate
+        line while the country rate is unset, or (not registered) an unset exempt sentence -> 409 invoice_vat_rules_missing
+        with Error.details = the missing names (line types, vatRatePct, exemptText). Each invoice line keeps lineType, ratePct,
+        exMinor, vatMinor with the seller id and the ride''s end day, so the per-seller, per-day, per-rate sums of French
+        e-reporting (from September 2027) are a plain sum later; no export in this version.'
+      required:
+      - invoiceId
+      - number
+      - issuedAt
+      - tripId
+      - rideDay
+      - seller
+      - route
+      - currency
+      - country
+      - lines
+      - totals
+      - payment
+      properties:
+        invoiceId:
+          $ref: '#/components/schemas/Id'
+        number:
+          type: string
+        issuedAt:
+          $ref: '#/components/schemas/Timestamp'
+        tripId:
+          $ref: '#/components/schemas/Id'
+        rideDay:
+          type: string
+          format: date
+        seller:
+          type: object
+          required:
+          - fleetId
+          - name
+          - orgNumber
+          - address
+          - vatRegistered
+          properties:
+            fleetId:
+              $ref: '#/components/schemas/Id'
+            name:
+              type: string
+            orgNumber:
+              type: string
+            address:
+              type: string
+            vatRegistered:
+              type: boolean
+            vatNumber:
+              type: string
+            licenceNumber:
+              type: string
+              description: Slot; absent today (owner question).
+          additionalProperties: false
+        vehicle:
+          type: object
+          properties:
+            plate:
+              type: string
+            make:
+              type: string
+            model:
+              type: string
+          additionalProperties: false
+        categoryLabel:
+          type: string
+        route:
+          type: object
+          required:
+          - endedAt
+          properties:
+            pickup:
+              type: string
+            dropoff:
+              type: string
+            startedAt:
+              $ref: '#/components/schemas/Timestamp'
+            endedAt:
+              $ref: '#/components/schemas/Timestamp'
+          additionalProperties: false
+        distanceMeters:
+          type: integer
+          minimum: 0
+        durationSeconds:
+          type: integer
+          minimum: 0
+        recipient:
+          type: object
+          properties:
+            name:
+              type: string
+            guestName:
+              type: string
+          additionalProperties: false
+        currency:
+          type: string
+        country:
+          type: string
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/RideInvoiceLine'
+        totals:
+          type: object
+          required:
+          - exMinor
+          - vatMinor
+          - amountMinor
+          - byRate
+          properties:
+            exMinor:
+              type: integer
+            vatMinor:
+              type: integer
+            amountMinor:
+              type: integer
+            byRate:
+              type: array
+              items:
+                type: object
+                required:
+                - ratePct
+                - exMinor
+                - vatMinor
+                properties:
+                  ratePct:
+                    type: number
+                  exMinor:
+                    type: integer
+                  vatMinor:
+                    type: integer
+                additionalProperties: false
+          additionalProperties: false
+        payment:
+          type: object
+          description: 'A promotion paid by Movera (fare line discount, paidBy movera) is not a line: the invoice keeps total
+            (all lines), paidByPromotion and charged = total - paidByPromotion, with the payment method (and card brand /
+            last 4 when known). Which total the document prints is a setting slot for the accountant (not decided).'
+          required:
+          - method
+          - paidByPromotionMinor
+          - chargedMinor
+          properties:
+            method:
+              type: string
+            brand:
+              type: string
+            last4:
+              type: string
+            paidByPromotionMinor:
+              type: integer
+              minimum: 0
+            chargedMinor:
+              type: integer
+          additionalProperties: false
+        refundedBeforeMinor:
+          type: integer
+          minimum: 0
+        exemptText:
+          type: object
+          required:
+          - sv
+          - fr
+          - en
+          properties:
+            sv:
+              type: string
+              maxLength: 500
+            fr:
+              type: string
+              maxLength: 500
+            en:
+              type: string
+              maxLength: 500
+          additionalProperties: false
+        onBehalfText:
+          type: object
+          required:
+          - sv
+          - fr
+          - en
+          properties:
+            sv:
+              type: string
+              maxLength: 500
+            fr:
+              type: string
+              maxLength: 500
+            en:
+              type: string
+              maxLength: 500
+          additionalProperties: false
+      additionalProperties: false
+    CreditNote:
+      type: object
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): A refund done AFTER the invoice was made -> a credit
+        note with its own number from the same seller series, naming the invoice number and date and the reduction ex VAT,
+        VAT and total (the same rates as the invoice, pro rata over its VAT lines, the same rounding). The invoice is never
+        rewritten. A refund done BEFORE the invoice was made -> no credit note; the invoice shows refundedBefore. Credit notes
+        are made when the invoice is next read (any route) and are listed with it.'
+      required:
+      - creditNoteId
+      - number
+      - issuedAt
+      - invoiceNumber
+      - invoiceIssuedAt
+      - refundId
+      - lines
+      - totals
+      properties:
+        creditNoteId:
+          $ref: '#/components/schemas/Id'
+        number:
+          type: string
+        issuedAt:
+          $ref: '#/components/schemas/Timestamp'
+        invoiceNumber:
+          type: string
+        invoiceIssuedAt:
+          $ref: '#/components/schemas/Timestamp'
+        refundId:
+          $ref: '#/components/schemas/Id'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/RideInvoiceLine'
+        totals:
+          type: object
+          required:
+          - exMinor
+          - vatMinor
+          - amountMinor
+          properties:
+            exMinor:
+              type: integer
+            vatMinor:
+              type: integer
+            amountMinor:
+              type: integer
+          additionalProperties: false
+      additionalProperties: false
+    RideInvoiceView:
+      type: object
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): GET /trips/{tripId}/invoice (rider, own trip), GET /driver/trips/{tripId}/invoice
+        (the driver of the trip, or the OWNER of the seller fleet: he is the legal seller; another member -> 403 forbidden,
+        reason not_trip_driver), GET /admin/trips/{tripId}/invoice (trips.read, the trip''s zone) -> RideInvoiceView { invoice
+        RideInvoice, creditNotes [CreditNote] }. The first read makes the invoice (audit invoice.create, adminId when an admin
+        made it); every admin read is audited (invoice.download). Errors 409 invalid_transition with reason no_invoice_for_trip,
+        invoice_vat_rules_missing (Error.details = what is missing), invoice_seller_vat_unknown. ?lang= is for the PDF later;
+        the data has no texts.'
+      required:
+      - invoice
+      - creditNotes
+      properties:
+        invoice:
+          $ref: '#/components/schemas/RideInvoice'
+        creditNotes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreditNote'
       additionalProperties: false

@@ -87,6 +87,7 @@ import { pushServicesFrom, type PushServices } from "./push/config.js";
 import { pushRoutes } from "./push/routes.js";
 import { configureReadRetry } from "./realtime/retry.js";
 import { CachedPlaces, GooglePlaces, NoPlaces, type Places } from "./maps/places.js";
+import { invoiceRoutes } from "./finance/invoiceRoutes.js";
 
 export { API_PREFIX };
 
@@ -477,6 +478,7 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     await shareRoutes(app, { db, jwtSecret, ...(env.SHARE_LINK_BASE ? { linkBase: env.SHARE_LINK_BASE } : {}), perAddressPerMinute: shareOf(SHARE_LIMITS.perAddressPerMinute, env.WEB_COPIES), perTokenPerMinute: shareOf(SHARE_LIMITS.perTokenPerMinute, env.WEB_COPIES), ...(clock ? { clock } : {}) });
     await realDataRoutes(app, { db, jwtSecret, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
     await financeRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) }); // v0.18.153 P29 driver income year (DAC7)
+    await invoiceRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) }); // v0.18.226 P1b ride invoices (contract.json#sellerDetails.invoice)
     await adminEventRoutes(app, { db, jwtSecret, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
     // v0.18.171 (contract.json#googleRoadLines): the driver's road line may ask Google (trafficRoads); POST /routes stays on `roads`.
     await mapsRoutes(app, { db, jwtSecret, places: search, router: roads, ...(trafficRoads ? { traffic: trafficRoads } : {}), ...(clock ? { clock } : {}) });

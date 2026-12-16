@@ -52,3 +52,79 @@ _FL["parameters"].insert(0, q("addressMissing", b(), _V226 + _SD["adminList"]))
 _FL["description"] = (_FL.get("description", "") + " " + _V226 + _SD["adminList"]).strip()
 PATHS["/admin/fleets/{fleetId}/review"]["post"]["description"] += " " + _V226 + _SD["approval"]
 S["DriverReminder"]["description"] = (S["DriverReminder"].get("description", "") + " " + _V226 + _SD["reminder"]).strip()
+
+# v0.18.226 P1b step 2B: the receipt additions (finish.receipt.fields226) and the ride invoice as data
+# (contract.json#sellerDetails.invoice), its settings and credit notes.
+_IV = _SD["invoice"]
+_RP = S["Receipt"]["properties"]
+for _f in ("startedAt", "endedAt", "durationSeconds", "categoryLabel", "vehicle", "driver", "payment"):
+    assert _f not in _RP, "Receipt." + _f + " exists before v0.18.226"
+_R226 = "v0.18.226 (contract.json#finish.receipt.fields226): "
+_RP["startedAt"] = {"allOf": [ref("Timestamp")], "description": _R226 + "boarded, else started; absent when unknown."}
+_RP["endedAt"] = {"allOf": [ref("Timestamp")], "description": _R226 + "the trip's end."}
+_RP["durationSeconds"] = i(_R226 + "endedAt - startedAt.", minimum=0)
+_RP["categoryLabel"] = s(_R226 + "the category's name.")
+_RP["vehicle"] = obj(OrderedDict([("plate", s()), ("make", s()), ("model", s())]), (), _R226 + "the accept snapshot.", addl=False)
+_RP["driver"] = obj(OrderedDict([("firstName", s()), ("rating", n("Average to one decimal, only with at least 5 ratings.", minimum=1, maximum=5))]), ["firstName"], _R226 + "the public rule riders already see.", addl=False)
+_RP["payment"] = obj(OrderedDict([("brand", s()), ("last4", s(pattern="^[0-9]{4}$"))]), ["brand", "last4"], _R226 + "a card ride with a saved card only.", addl=False)
+S["Receipt"]["description"] = (S["Receipt"].get("description", "") + " " + C["finish"]["receipt"]["fields226"]).strip()
+
+_V2B = "v0.18.226 (contract.json#sellerDetails.invoice): "
+_LT = _IV["lineTypes"]
+S["InvoiceLineRule"] = obj(OrderedDict([
+    ("rule", s(enum=["country_rate", "other_rate", "no_vat", "not_on_invoice"])),
+    ("pct", n("Only with other_rate: the rate in percent (0 < pct < 100).", exclusiveMinimum=0, exclusiveMaximum=100)),
+]), ["rule"], _V2B + _IV["settings"], addl=False)
+_TX = obj(OrderedDict([("sv", s(maxLength=500)), ("fr", s(maxLength=500)), ("en", s(maxLength=500))]), ["sv", "fr", "en"], addl=False)
+_SETP = OrderedDict([
+    ("vatRatePct", {"oneOf": [n(exclusiveMinimum=0, exclusiveMaximum=100), {"type": "null"}]}),
+    ("lineRules", obj(OrderedDict((k, ref("InvoiceLineRule")) for k in _LT), (), "Unset line types are absent.", addl=False)),
+    ("exemptText", {"oneOf": [_TX, {"type": "null"}]}),
+    ("onBehalfText", {"oneOf": [_TX, {"type": "null"}]}),
+    ("invoiceRetentionYears", {"oneOf": [i(minimum=1, maximum=30), {"type": "null"}]}),
+    ("platformRetentionYears", {"oneOf": [i(minimum=1, maximum=30), {"type": "null"}]}),
+])
+S["InvoiceSettings"] = obj(OrderedDict([("country", s(enum=["SE", "FR"])), ("version", i(minimum=0)), *_SETP.items(), ("updatedAt", ref("Timestamp"))]),
+    ["country", "version", "vatRatePct", "lineRules", "exemptText", "onBehalfText", "invoiceRetentionYears", "platformRetentionYears"], _V2B + _IV["settings"], addl=False)
+S["InvoiceSettingsCommand"] = obj(OrderedDict([("expectedVersion", i(minimum=0)), *_SETP.items(), ("reason", s(maxLength=500))]),
+    ["expectedVersion", "vatRatePct", "lineRules", "exemptText", "onBehalfText", "invoiceRetentionYears", "platformRetentionYears", "reason"], _V2B + _IV["settings"], addl=False)
+S["RideInvoiceLine"] = obj(OrderedDict([
+    ("lineType", s(enum=_LT)), ("amountMinor", i("Including VAT.")), ("ratePct", n(minimum=0)), ("exMinor", i()), ("vatMinor", i()),
+]), ["lineType", "amountMinor", "ratePct", "exMinor", "vatMinor"], _V2B + _IV["vat"], addl=False)
+_SELLER = obj(OrderedDict([("fleetId", ref("Id")), ("name", s()), ("orgNumber", s()), ("address", s()), ("vatRegistered", b()), ("vatNumber", s()), ("licenceNumber", s("Slot; absent today (owner question)."))]),
+    ["fleetId", "name", "orgNumber", "address", "vatRegistered"], addl=False)
+S["RideInvoice"] = obj(OrderedDict([
+    ("invoiceId", ref("Id")), ("number", s()), ("issuedAt", ref("Timestamp")), ("tripId", ref("Id")), ("rideDay", s(format="date")),
+    ("seller", _SELLER),
+    ("vehicle", obj(OrderedDict([("plate", s()), ("make", s()), ("model", s())]), (), addl=False)),
+    ("categoryLabel", s()),
+    ("route", obj(OrderedDict([("pickup", s()), ("dropoff", s()), ("startedAt", ref("Timestamp")), ("endedAt", ref("Timestamp"))]), ["endedAt"], addl=False)),
+    ("distanceMeters", i(minimum=0)), ("durationSeconds", i(minimum=0)),
+    ("recipient", obj(OrderedDict([("name", s()), ("guestName", s())]), (), addl=False)),
+    ("currency", s()), ("country", s()),
+    ("lines", arr(ref("RideInvoiceLine"))),
+    ("totals", obj(OrderedDict([("exMinor", i()), ("vatMinor", i()), ("amountMinor", i()),
+                                ("byRate", arr(obj(OrderedDict([("ratePct", n()), ("exMinor", i()), ("vatMinor", i())]), ["ratePct", "exMinor", "vatMinor"], addl=False)))]),
+                   ["exMinor", "vatMinor", "amountMinor", "byRate"], addl=False)),
+    ("payment", obj(OrderedDict([("method", s()), ("brand", s()), ("last4", s()), ("paidByPromotionMinor", i(minimum=0)), ("chargedMinor", i())]), ["method", "paidByPromotionMinor", "chargedMinor"], _IV["promotion"], addl=False)),
+    ("refundedBeforeMinor", i(minimum=0)),
+    ("exemptText", _TX), ("onBehalfText", _TX),
+]), ["invoiceId", "number", "issuedAt", "tripId", "rideDay", "seller", "route", "currency", "country", "lines", "totals", "payment"], _V2B + _IV["snapshot"] + " " + _IV["number"] + " " + _IV["vat"] + " " + _IV["export"], addl=False)
+S["CreditNote"] = obj(OrderedDict([
+    ("creditNoteId", ref("Id")), ("number", s()), ("issuedAt", ref("Timestamp")), ("invoiceNumber", s()), ("invoiceIssuedAt", ref("Timestamp")),
+    ("refundId", ref("Id")), ("lines", arr(ref("RideInvoiceLine"))),
+    ("totals", obj(OrderedDict([("exMinor", i()), ("vatMinor", i()), ("amountMinor", i())]), ["exMinor", "vatMinor", "amountMinor"], addl=False)),
+]), ["creditNoteId", "number", "issuedAt", "invoiceNumber", "invoiceIssuedAt", "refundId", "lines", "totals"], _V2B + _IV["creditNotes"], addl=False)
+S["RideInvoiceView"] = obj(OrderedDict([("invoice", ref("RideInvoice")), ("creditNotes", arr(ref("CreditNote")))]), ["invoice", "creditNotes"], _V2B + _IV["routes"], addl=False)
+_IR = " " + _IV["seller"] + " Reasons: " + ", ".join(_IV["reasons"]) + "."
+op("get", "/trips/{tripId}/invoice", "getRiderTripInvoice", "The invoice of his own ride (made on the first read)", ["rider"], "Rider · Booking",
+   params=[pref("TripId")], ok=(200, "RideInvoiceView"), desc=_V2B + _IV["routes"] + _IR)
+op("get", "/driver/trips/{tripId}/invoice", "getDriverTripInvoice", "The invoice of a ride he drove, or of his fleet", ["driver"], "Driver · Trip",
+   params=[pref("TripId")], ok=(200, "RideInvoiceView"), desc=_V2B + _IV["routes"] + _IR)
+op("get", "/admin/trips/{tripId}/invoice", "adminGetTripInvoice", "A trip's invoice (audited)", ["admin"], "Admin · Trips",
+   params=[pref("TripId")], ok=(200, "RideInvoiceView"), permission="trips.read", desc=_V2B + _IV["routes"] + _IR)
+_CTRY = {"name": "country", "in": "path", "required": True, "schema": s(enum=["SE", "FR"])}
+op("get", "/admin/invoice-settings/{country}", "adminGetInvoiceSettings", "A country's invoice VAT settings", ["admin"], "Admin · Config",
+   params=[_CTRY], ok=(200, "InvoiceSettings"), read_only=True, permission="settings.read", desc=_V2B + _IV["settings"])
+op("put", "/admin/invoice-settings/{country}", "adminPutInvoiceSettings", "Save a country's invoice VAT settings (reason, audit)", ["admin"], "Admin · Config",
+   params=[_CTRY], body="InvoiceSettingsCommand", ok=(200, "InvoiceSettings"), mutation=True, permission="settings.publish", desc=_V2B + _IV["settings"])

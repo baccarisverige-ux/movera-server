@@ -44,6 +44,7 @@ import { assertAdminTripScope, type MessageWho } from "./messages.js";
 import { refuseOldApp, type AppClient } from "../config/appUpdate.js";
 import { checkPriceChange } from "../quotes/priceChangeAsk.js";
 import { normaliseGuestName } from "./guestName.js";
+import { writeSellerSnapshot } from "../finance/invoices.js";
 
 /** Trip requests, reads and the rider's cancel (contract §3, §7). */
 
@@ -497,6 +498,8 @@ export async function riderCancel(
   const money = charged ? await riderFeeColumns(trx, trip, charged) : FREE_END_COLUMNS;
   // S5 J6 (owner 2026-11-13): an end without a paid ride follows only the cancel-fee rules; the admin's change is dropped.
   const cancelled = await applyCommand(trx, trip, { command: "cancel", actor: "rider", now, set: { ...money, cancellation: JSON.stringify(cancellation), ended_by_command: "cancel", ended_at: now, search_step: null, driver_adjustments_minor: 0 } });
+  // v0.18.226 (contract.json#sellerDetails.invoice.snapshot): the seller snapshot, in the ending transaction.
+  await writeSellerSnapshot(trx, cancelled, now);
   await stopSearch(trx, cancelled, now);
   await afterRiderCancel(trx, trip, cancelled, charged, now);
   // A card fee is marked paid by card in afterRiderCancel (chargeRiderFee): the answer shows the row as it is now.

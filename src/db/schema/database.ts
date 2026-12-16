@@ -2,6 +2,7 @@
 import type { ColumnType, Generated } from "kysely";
 import type { RiderGroupMembersTable, RiderGroupPreviewHitsTable, RiderGroupRecountHitsTable, RiderGroupSettingsTable, RiderGroupsTable, RiderGroupUsesTable, RidersTable } from "./riders.js";
 import type { DriversTable, DriverLocationsTable, VehiclesTable, DriverCancelsTable, DriverPublicProfilesTable, DriverComplimentCountsTable, DriverReviewsTable } from "./drivers.js";
+import type { TripSellerSnapshotsTable, InvoiceSettingsTable, SellerInvoiceSequencesTable, RideInvoicesTable, RideCreditNotesTable } from "./invoices.js";
 import type { FleetsTable, FleetJoinAttemptsTable, FleetInvitationsTable, SellerDetailsHistoryTable } from "./fleets.js";
 import type { DocumentUploadAttemptsTable, DocumentsTable, DocumentFilesTable, DocumentRenewalsTable, LegalTextsTable, LegalAcceptancesTable, DocumentNoticesTable, SignUpRemindersTable, TermsAcceptancesTable } from "./documents.js";
 import type { TelemetryTable, ErrorGroupsTable, ErrorGroupDevicesTable, AppTracesTable, TraceSwitchesTable, TraceSettingsTable, SentrySettingsTable, SentryViewsTable } from "./telemetry.js";
@@ -83,6 +84,11 @@ export interface Database {
   vehicles: VehiclesTable;
   fleets: FleetsTable;
   seller_details_history: SellerDetailsHistoryTable;
+  trip_seller_snapshots: TripSellerSnapshotsTable;
+  invoice_settings: InvoiceSettingsTable;
+  seller_invoice_sequences: SellerInvoiceSequencesTable;
+  ride_invoices: RideInvoicesTable;
+  ride_credit_notes: RideCreditNotesTable;
   fleet_join_attempts: FleetJoinAttemptsTable;
   document_upload_attempts: DocumentUploadAttemptsTable;
   telemetry: TelemetryTable;

@@ -1,0 +1,284 @@
+import { sql } from "kysely";
+import { audit } from "../admin/audit.js";
+import { contract } from "../contract/contract.js";
+import type { Executor, Trx } from "../db/db.js";
+import type { TripRow } from "../db/tripLog.js";
+import { dayIn, isoDay } from "./days.js";
+import { ApiError } from "../http/errors.js";
+import { newId } from "../ids.js";
+
+/**
+ * v0.18.226 P1b step 2B (contract.json#sellerDetails.invoice; owner 2026-12-16: a simple receipt for every ride and an
+ * invoice on request with the driver's FLEET as the seller, no Movera company block; Fable's VAT rulings): the seller
+ * snapshot written at every paid or fee end (never rewritten), the invoice made on the first request with a gap-free
+ * number from the seller's own series, its VAT computed once from the country's settings, and credit notes for refunds
+ * made after it. Data only: the PDF comes after the owner approves the pictures.
+ */
+
+const IV = (contract as unknown as { sellerDetails: { invoice: { lineTypes: string[] } } }).sellerDetails.invoice;
+export const LINE_TYPES: readonly string[] = IV.lineTypes;
+const NOT_LINES = new Set(["discount", "pickup_pay", "driver_bonus"]);
+
+/** The VAT inside an amount that includes it, rounded half away from zero to the minor unit; ex + vat = the amount. */
+export function vatSplit(amountMinor: number, ratePct: number): { exMinor: number; vatMinor: number } {
+  const bp = BigInt(Math.round(ratePct * 100));
+  if (bp === 0n || amountMinor === 0) return { exMinor: amountMinor, vatMinor: 0 };
+  const a = BigInt(Math.abs(amountMinor));
+  const d = 10000n + bp;
+  const vat = Number((2n * a * bp + d) / (2n * d)) * Math.sign(amountMinor);
+  return { exMinor: amountMinor - vat, vatMinor: vat };
+}
+
+export type VatPeriod = { vatRegistered: boolean | null; vatRegisteredFrom: string | null; vatNumber: string | null };
+
+/** The seller's VAT status on `day`: the answered period with the latest from-date on or before it (later wins a tie). */
+export function vatStatusOn(periods: readonly VatPeriod[], day: string): { vatRegistered: boolean; vatNumber: string | null } | null {
+  let best: { p: VatPeriod; i: number } | null = null;
+  periods.forEach((p, i) => {
+    if (p.vatRegistered === null || p.vatRegisteredFrom === null || p.vatRegisteredFrom > day) return;
+    if (best === null || p.vatRegisteredFrom >= best.p.vatRegisteredFrom!) best = { p, i };
+  });
+  if (best === null) return null;
+  const { p } = best as { p: VatPeriod };
+  return { vatRegistered: p.vatRegistered as boolean, vatNumber: p.vatRegistered ? p.vatNumber : null };
+}
+
+/** A refund spread over the lines in proportion to their amounts (largest remainder), summing to the refund exactly. */
+export function splitRefund(amounts: readonly number[], refund: number): number[] {
+  const total = amounts.reduce((s, a) => s + a, 0);
+  if (total === 0) return amounts.map((_, i) => (i === 0 ? refund : 0));
+  const exact = amounts.map((a) => (a * refund) / total);
+  const parts = exact.map((x) => Math.floor(x));
+  let rest = refund - parts.reduce((s, p) => s + p, 0);
+  const order = exact.map((x, i) => ({ i, r: x - Math.floor(x) })).sort((a, b) => b.r - a.r || a.i - b.i);
+  for (const { i } of order) {
+    if (rest <= 0) break;
+    parts[i]! += 1;
+    rest -= 1;
+  }
+  return parts;
+}
+
+type Money = { amountMinor: number; currency: string };
+type FareLine = { code: string; amount: Money; paidBy?: string };
+type Place = { address?: string } | null;
+
+/** The seller snapshot of an ended trip (sellerDetails.invoice.snapshot); written once, in the ending transaction. */
+export async function writeSellerSnapshot(trx: Executor, trip: TripRow, now: Date): Promise<void> {
+  if (trip.ended_at === null) return;
+  const cancellation = (trip.cancellation ?? null) as { feeKind?: string; driverShare?: Money } | null;
+  const fareLines = ((trip.fare_lines as FareLine[] | null) ?? []).filter((l) => !NOT_LINES.has(l.code));
+  const lines = fareLines.map((l) => ({ lineType: l.code === "cancel_fee" ? (cancellation?.feeKind === "no_show" ? "no_show" : "cancel") : l.code, amountMinor: Number(l.amount.amountMinor) }));
+  if (lines.length === 0) return; // a free end: no money, no snapshot
+  const feeTrip = lines.some((l) => l.lineType === "cancel" || l.lineType === "no_show");
+  const share = Number(cancellation?.driverShare?.amountMinor ?? 0);
+  let seller: { type: "fleet" | "movera" | "none"; fleet?: { fleet_id: string; name: string; org_number: string; address: string } } = { type: "none" };
+  if (feeTrip && (trip.driver_id === null || share <= 0)) seller = { type: "movera" };
+  else if (trip.driver_id !== null) {
+    const fleet = await trx.selectFrom("drivers").innerJoin("fleets", "fleets.fleet_id", "drivers.fleet_id")
+      .select(["fleets.fleet_id", "fleets.name", "fleets.org_number", "fleets.address"]).where("drivers.driver_id", "=", trip.driver_id).executeTakeFirst();
+    if (fleet) seller = { type: "fleet", fleet };
+  }
+  const zone = await trx.selectFrom("zones").select(["country", "time_zone"]).where("zone_id", "=", trip.zone_id).executeTakeFirst();
+  const category = await trx.selectFrom("categories").select("label").where("category_id", "=", trip.category_id).executeTakeFirst();
+  const rider = await trx.selectFrom("riders").select("first_name").where("rider_id", "=", trip.rider_id).executeTakeFirst();
+  const summary = (trip.driver_summary ?? null) as { vehicle?: { plate?: string; make?: string; model?: string } } | null;
+  const started = trip.boarded_at ?? trip.started_at;
+  const promotion = ((trip.fare_lines as FareLine[] | null) ?? []).filter((l) => l.code === "discount" && l.paidBy === "movera").reduce((s, l) => s - Number(l.amount.amountMinor), 0);
+  const card = trip.payment_method === "card" && trip.payment_method_id
+    ? (await sql<{ brand: string; last4: string }>`SELECT brand, last4 FROM rider_cards WHERE payment_method_id = ${trip.payment_method_id}`.execute(trx)).rows[0]
+    : undefined;
+  const v = summary?.vehicle;
+  await trx.insertInto("trip_seller_snapshots").values({
+    trip_id: trip.trip_id,
+    seller_type: seller.type,
+    seller_id: seller.fleet?.fleet_id ?? null,
+    seller: seller.fleet ? JSON.stringify({ fleetId: seller.fleet.fleet_id, name: seller.fleet.name, orgNumber: seller.fleet.org_number, address: seller.fleet.address }) : null,
+    vehicle: v?.plate ? JSON.stringify({ plate: v.plate, ...(v.make ? { make: v.make } : {}), ...(v.model ? { model: v.model } : {}) }) : null,
+    category_label: category?.label ?? null,
+    route: JSON.stringify({ ...((trip.pickup as Place)?.address ? { pickup: (trip.pickup as Place)!.address } : {}), ...((trip.dropoff as Place)?.address ? { dropoff: (trip.dropoff as Place)!.address } : {}), ...(started ? { startedAt: started.toISOString() } : {}), endedAt: trip.ended_at.toISOString() }),
+    distance_meters: trip.distance_meters ?? null,
+    duration_seconds: started ? Math.max(0, Math.round((trip.ended_at.getTime() - started.getTime()) / 1000)) : null,
+    recipient: JSON.stringify({ ...(rider?.first_name ? { name: rider.first_name } : {}), ...(trip.guest_name ? { guestName: trip.guest_name } : {}) }),
+    lines: JSON.stringify(lines),
+    fee: feeTrip ? JSON.stringify({ feeKind: cancellation?.feeKind ?? "cancel", driverShareMinor: share }) : null,
+    payment: JSON.stringify({ method: trip.payment_method, ...(card ? { brand: card.brand, last4: card.last4 } : {}), paidByPromotionMinor: promotion }),
+    currency: trip.currency,
+    country: zone?.country ?? "SE",
+    ride_day: dayIn(trip.ended_at, zone?.time_zone ?? "UTC"),
+    created_at: now,
+  }).onConflict((c) => c.column("trip_id").doNothing()).execute();
+}
+
+/* ---------------------------------------------------------------- settings (sellerDetails.invoice.settings) */
+
+export const INVOICE_COUNTRIES = ["SE", "FR"] as const;
+type Rule = { rule: "country_rate" | "other_rate" | "no_vat" | "not_on_invoice"; pct?: number };
+type Texts = { sv: string; fr: string; en: string };
+export type InvoiceSettings = {
+  country: string; version: number; vatRatePct: number | null; lineRules: Record<string, Rule>; exemptText: Texts | null; onBehalfText: Texts | null;
+  invoiceRetentionYears: number | null; platformRetentionYears: number | null; updatedAt?: string;
+};
+
+export function knownInvoiceCountry(country: string): string {
+  if (!(INVOICE_COUNTRIES as readonly string[]).includes(country)) throw new ApiError("not_found", "No invoices in this country.", { reason: "country_unknown" });
+  return country;
+}
+
+export async function readInvoiceSettings(ex: Executor, country: string): Promise<InvoiceSettings> {
+  const row = await ex.selectFrom("invoice_settings").selectAll().where("country", "=", knownInvoiceCountry(country)).executeTakeFirst();
+  if (!row) return { country, version: 0, vatRatePct: null, lineRules: {}, exemptText: null, onBehalfText: null, invoiceRetentionYears: null, platformRetentionYears: null };
+  return {
+    country, version: row.version, vatRatePct: row.vat_rate_pct === null ? null : Number(row.vat_rate_pct), lineRules: (row.line_rules ?? {}) as Record<string, Rule>,
+    exemptText: (row.exempt_text ?? null) as Texts | null, onBehalfText: (row.on_behalf_text ?? null) as Texts | null,
+    invoiceRetentionYears: row.invoice_retention_years, platformRetentionYears: row.platform_retention_years, ...(row.updated_at ? { updatedAt: row.updated_at.toISOString() } : {}),
+  };
+}
+
+const SETTING_KEYS = ["vatRatePct", "lineRules", "exemptText", "onBehalfText", "invoiceRetentionYears", "platformRetentionYears"] as const;
+
+/** PUT /admin/invoice-settings/{country} (settings.publish): the whole document, a reason, audited with the changed names. */
+export async function saveInvoiceSettings(trx: Trx, adminId: string, country: string, body: Omit<InvoiceSettings, "country" | "version" | "updatedAt"> & { expectedVersion: number; reason: string }, now: Date): Promise<InvoiceSettings> {
+  knownInvoiceCountry(country);
+  const reason = body.reason.trim();
+  if (reason.length < 3) throw new ApiError("invalid_request", "Say why.", { reason: "reason_required" });
+  for (const [type, rule] of Object.entries(body.lineRules)) {
+    if (rule.rule === "other_rate" && !(typeof rule.pct === "number")) throw new ApiError("invalid_request", `Give the rate of ${type}.`, { reason: "invalid_request" });
+  }
+  await sql`SELECT pg_advisory_xact_lock(hashtext(${`invoice_settings:${country}`}))`.execute(trx);
+  const now0 = await readInvoiceSettings(trx, country);
+  if (now0.version !== body.expectedVersion) throw new ApiError("version_mismatch", "The settings changed since you last saw them.", { projection: now0 });
+  const changed = SETTING_KEYS.filter((k) => JSON.stringify(now0[k]) !== JSON.stringify(body[k]));
+  const values = {
+    vat_rate_pct: body.vatRatePct, line_rules: JSON.stringify(body.lineRules), exempt_text: body.exemptText === null ? null : JSON.stringify(body.exemptText),
+    on_behalf_text: body.onBehalfText === null ? null : JSON.stringify(body.onBehalfText), invoice_retention_years: body.invoiceRetentionYears,
+    platform_retention_years: body.platformRetentionYears, version: now0.version + 1, updated_at: now, updated_by: adminId,
+  };
+  await trx.insertInto("invoice_settings").values({ country, ...values }).onConflict((c) => c.column("country").doUpdateSet(values)).execute();
+  await audit(trx, { adminId, action: "invoice.settings", targetType: "config", targetId: `invoice-${country}`, zoneId: null, detail: { country, reason, changed }, at: now });
+  return readInvoiceSettings(trx, country);
+}
+
+/* ---------------------------------------------------------------- the invoice (sellerDetails.invoice) */
+
+type Snapshot = {
+  trip_id: string; seller_type: string; seller_id: string | null; seller: { fleetId: string; name: string; orgNumber: string; address: string } | null;
+  vehicle: Record<string, string> | null; category_label: string | null; route: Record<string, string>; distance_meters: number | null; duration_seconds: number | null;
+  recipient: Record<string, string>; lines: Array<{ lineType: string; amountMinor: number }>; payment: { method: string; brand?: string; last4?: string; paidByPromotionMinor: number };
+  currency: string; country: string; ride_day: Date;
+};
+type InvoiceLine = { lineType: string; amountMinor: number; ratePct: number; exMinor: number; vatMinor: number };
+export type InvoiceActor = { actor: "rider" | "driver" | "admin"; id: string };
+
+const noInvoice = () => new ApiError("invalid_transition", "This trip has no invoice.", { reason: "no_invoice_for_trip" });
+
+/** The seller's VAT status periods: every history `after`, then the fleet as it is now. */
+async function vatPeriods(ex: Executor, fleetId: string): Promise<VatPeriod[]> {
+  const history = await ex.selectFrom("seller_details_history").select(["after"]).where("subject_type", "=", "fleet").where("subject_id", "=", fleetId).orderBy("at").orderBy("change_id").execute();
+  const fleet = await ex.selectFrom("fleets").select(["vat_registered", "vat_registered_from", "vat_number"]).where("fleet_id", "=", fleetId).executeTakeFirst();
+  const periods = history.map((h) => h.after as VatPeriod).filter((p) => p && "vatRegistered" in p);
+  if (fleet) periods.push({ vatRegistered: fleet.vat_registered, vatRegisteredFrom: isoDay(fleet.vat_registered_from), vatNumber: fleet.vat_number });
+  return periods;
+}
+
+async function nextNumber(trx: Trx, sellerId: string): Promise<string> {
+  const fleet = await trx.selectFrom("fleets").select(["code"]).where("fleet_id", "=", sellerId).executeTakeFirst();
+  const prefix = fleet?.code ?? `F${sellerId.replace(/^[a-z]+_/, "").slice(0, 6).toUpperCase()}`;
+  const row = await trx.insertInto("seller_invoice_sequences").values({ seller_id: sellerId, prefix, last_number: 1 })
+    .onConflict((c) => c.column("seller_id").doUpdateSet({ last_number: sql`seller_invoice_sequences.last_number + 1` }))
+    .returning(["prefix", "last_number"]).executeTakeFirstOrThrow();
+  return `${row.prefix}-${String(row.last_number).padStart(6, "0")}`;
+}
+
+function totalsOf(lines: readonly InvoiceLine[]) {
+  const byRate = new Map<number, { ratePct: number; exMinor: number; vatMinor: number }>();
+  for (const l of lines) {
+    const r = byRate.get(l.ratePct) ?? { ratePct: l.ratePct, exMinor: 0, vatMinor: 0 };
+    r.exMinor += l.exMinor;
+    r.vatMinor += l.vatMinor;
+    byRate.set(l.ratePct, r);
+  }
+  const sum = (k: "exMinor" | "vatMinor" | "amountMinor") => lines.reduce((s, l) => s + l[k], 0);
+  return { exMinor: sum("exMinor"), vatMinor: sum("vatMinor"), amountMinor: sum("amountMinor"), byRate: [...byRate.values()].sort((a, b) => b.ratePct - a.ratePct) };
+}
+
+async function createInvoice(trx: Trx, snap: Snapshot, trip: TripRow, by: InvoiceActor, now: Date) {
+  const settings = await readInvoiceSettings(trx, snap.country);
+  const tip = (trip.tip ?? null) as { amount?: Money } | null;
+  const raw = [...snap.lines, ...(tip?.amount && Number(tip.amount.amountMinor) > 0 ? [{ lineType: "tip", amountMinor: Number(tip.amount.amountMinor) }] : [])];
+  const missing = [...new Set(raw.filter((l) => !settings.lineRules[l.lineType]).map((l) => l.lineType))];
+  if (missing.length === 0 && settings.vatRatePct === null && raw.some((l) => settings.lineRules[l.lineType]!.rule === "country_rate")) missing.push("vatRatePct");
+  if (missing.length > 0) throw new ApiError("invalid_transition", "The invoice settings are not complete.", { reason: "invoice_vat_rules_missing", details: missing });
+  const day = isoDay(snap.ride_day)!;
+  const status = vatStatusOn(await vatPeriods(trx, snap.seller_id!), day);
+  if (status === null) throw new ApiError("invalid_transition", "The seller's VAT status on the ride's day is not known.", { reason: "invoice_seller_vat_unknown" });
+  if (!status.vatRegistered && settings.exemptText === null) throw new ApiError("invalid_transition", "The invoice settings are not complete.", { reason: "invoice_vat_rules_missing", details: ["exemptText"] });
+  const lines: InvoiceLine[] = [];
+  for (const l of raw) {
+    const rule = settings.lineRules[l.lineType]!;
+    if (rule.rule === "not_on_invoice") continue;
+    const ratePct = !status.vatRegistered || rule.rule === "no_vat" ? 0 : rule.rule === "other_rate" ? rule.pct! : settings.vatRatePct!;
+    lines.push({ lineType: l.lineType, amountMinor: l.amountMinor, ratePct, ...vatSplit(l.amountMinor, ratePct) });
+  }
+  const totals = totalsOf(lines);
+  const refunded = await trx.selectFrom("refunds").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), sql<string>`0`).as("n")).where("trip_id", "=", snap.trip_id).where("status", "=", "done").executeTakeFirstOrThrow();
+  const number = await nextNumber(trx, snap.seller_id!);
+  const invoiceId = newId("riv", now.getTime());
+  const data = {
+    invoiceId, number, issuedAt: now.toISOString(), tripId: snap.trip_id, rideDay: day,
+    seller: { ...snap.seller!, vatRegistered: status.vatRegistered, ...(status.vatNumber ? { vatNumber: status.vatNumber } : {}) },
+    ...(snap.vehicle ? { vehicle: snap.vehicle } : {}), ...(snap.category_label ? { categoryLabel: snap.category_label } : {}),
+    route: snap.route, ...(snap.distance_meters !== null ? { distanceMeters: snap.distance_meters } : {}), ...(snap.duration_seconds !== null ? { durationSeconds: snap.duration_seconds } : {}),
+    recipient: snap.recipient, currency: snap.currency, country: snap.country, lines, totals,
+    payment: { ...snap.payment, chargedMinor: totals.amountMinor - snap.payment.paidByPromotionMinor },
+    ...(Number(refunded.n) > 0 ? { refundedBeforeMinor: Number(refunded.n) } : {}),
+    ...(!status.vatRegistered && settings.exemptText ? { exemptText: settings.exemptText } : {}),
+    ...(settings.onBehalfText ? { onBehalfText: settings.onBehalfText } : {}),
+  };
+  await trx.insertInto("ride_invoices").values({ invoice_id: invoiceId, trip_id: snap.trip_id, seller_id: snap.seller_id!, number, issued_at: now, data: JSON.stringify(data), created_by: `${by.actor}:${by.id}` }).execute();
+  await audit(trx, { adminId: by.actor === "admin" ? by.id : null, action: "invoice.create", targetType: "trip", targetId: snap.trip_id, zoneId: trip.zone_id, detail: { by: by.actor, number }, at: now });
+  return { id: invoiceId, data };
+}
+
+/** Credit notes for the refunds done after the invoice that have none yet (sellerDetails.invoice.creditNotes). */
+async function creditNotes(trx: Trx, invoice: { invoice_id: string; trip_id: string; seller_id: string; issued_at: Date; data: { number: string; issuedAt: string; lines: InvoiceLine[] } }, now: Date) {
+  const done = await trx.selectFrom("ride_credit_notes").select("refund_id").where("invoice_id", "=", invoice.invoice_id).execute();
+  const have = new Set(done.map((d) => d.refund_id));
+  const refunds = await trx.selectFrom("refunds").select(["refund_id", "amount_minor", "created_at"]).where("trip_id", "=", invoice.trip_id).where("status", "=", "done")
+    .where("created_at", ">", invoice.issued_at).orderBy("created_at").orderBy("refund_id").execute();
+  for (const r of refunds) {
+    if (have.has(r.refund_id)) continue;
+    const base = invoice.data.lines;
+    const parts = splitRefund(base.map((l) => l.amountMinor), Number(r.amount_minor));
+    const lines = base.map((l, i) => ({ lineType: l.lineType, amountMinor: parts[i]!, ratePct: l.ratePct, ...vatSplit(parts[i]!, l.ratePct) })).filter((l) => l.amountMinor !== 0);
+    const t = totalsOf(lines);
+    const number = await nextNumber(trx, invoice.seller_id);
+    const id = newId("rcn", now.getTime());
+    const data = { creditNoteId: id, number, issuedAt: now.toISOString(), invoiceNumber: invoice.data.number, invoiceIssuedAt: invoice.data.issuedAt, refundId: r.refund_id, lines, totals: { exMinor: t.exMinor, vatMinor: t.vatMinor, amountMinor: t.amountMinor } };
+    await trx.insertInto("ride_credit_notes").values({ credit_note_id: id, invoice_id: invoice.invoice_id, refund_id: r.refund_id, number, issued_at: now, data: JSON.stringify(data) }).execute();
+  }
+  const all = await trx.selectFrom("ride_credit_notes").select("data").where("invoice_id", "=", invoice.invoice_id).orderBy("issued_at").orderBy("number").execute();
+  return all.map((c) => c.data);
+}
+
+/** The RideInvoiceView of a trip: made on the first read (one invoice, one number under parallel reads), then fixed. */
+export async function rideInvoiceView(trx: Trx, trip: TripRow, by: InvoiceActor, now: Date) {
+  const snap = (await trx.selectFrom("trip_seller_snapshots").selectAll().where("trip_id", "=", trip.trip_id).forUpdate().executeTakeFirst()) as Snapshot | undefined;
+  if (!snap || snap.seller_type !== "fleet" || !snap.seller_id) throw noInvoice();
+  let row = await trx.selectFrom("ride_invoices").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirst();
+  if (!row) {
+    await createInvoice(trx, snap, trip, by, now);
+    row = await trx.selectFrom("ride_invoices").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
+  }
+  const data = row.data as { number: string; issuedAt: string; lines: InvoiceLine[] };
+  return { invoice: data, creditNotes: await creditNotes(trx, { invoice_id: row.invoice_id, trip_id: row.trip_id, seller_id: row.seller_id, issued_at: row.issued_at, data }, now) };
+}
+
+/** Who may read a trip's invoice in the driver app: the driver of the trip or the owner of the seller fleet. */
+export async function driverMayReadInvoice(ex: Executor, trip: TripRow, driverId: string): Promise<void> {
+  if (trip.driver_id === driverId) return;
+  const snap = await ex.selectFrom("trip_seller_snapshots").innerJoin("fleets", "fleets.fleet_id", "trip_seller_snapshots.seller_id")
+    .select("fleets.owner_driver_id").where("trip_seller_snapshots.trip_id", "=", trip.trip_id).executeTakeFirst();
+  if (snap?.owner_driver_id === driverId) return;
+  throw new ApiError("forbidden", "Only the driver of this trip or the fleet owner can read its invoice.", { reason: "not_trip_driver" });
+}

@@ -6,6 +6,7 @@ import { sql } from "kysely";
 import type { Executor, Trx } from "../db/db.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
+import { dayIn, isoDay } from "../finance/days.js";
 import { loadFleet, type FleetRow } from "./fleets.js";
 import { fleetView } from "./onboarding.js";
 
@@ -86,14 +87,7 @@ export function checkedVat(raw: string | null | undefined, country: string, orgN
 
 type Snapshot = { address: string; vatRegistered: boolean | null; vatRegisteredFrom: string | null; vatNumber: string | null };
 
-/** A `date` column as YYYY-MM-DD (node-postgres reads it as local midnight, so the local getters give the day back). */
-export function isoDay(d: Date | string | null | undefined): string | null {
-  if (d === null || d === undefined) return null;
-  if (typeof d === "string") return d.slice(0, 10);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-/** Today in a time zone, YYYY-MM-DD. */
-export const dayIn = (now: Date, timeZone: string): string => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+export { dayIn, isoDay } from "../finance/days.js";
 
 const snapshotOf = (f: FleetRow): Snapshot => ({ address: f.address, vatRegistered: f.vat_registered ?? null, vatRegisteredFrom: isoDay(f.vat_registered_from), vatNumber: f.vat_number ?? null });
 const end4 = (v: string) => v.slice(-4);
@@ -180,12 +174,13 @@ export const addressMissing = (fleet: Pick<FleetRow, "address">): boolean => (fl
  * number and address are today's behaviour and stay (reported to the orchestrator, not changed here).
  */
 export async function eraseOwnedFleetSellerData(trx: Executor, ownerId: string): Promise<void> {
-  const fleet = await trx.selectFrom("fleets").select("fleet_id").where("owner_driver_id", "=", ownerId).executeTakeFirst();
-  if (!fleet) return;
-  const other = await trx.selectFrom("drivers").select("driver_id").where("fleet_id", "=", fleet.fleet_id).where("driver_id", "!=", ownerId).where("erased_at", "is", null).limit(1).executeTakeFirst();
-  if (other) return;
-  await trx.updateTable("fleets").set({ vat_number: null, vat_registered: null, vat_registered_from: null }).where("fleet_id", "=", fleet.fleet_id).execute();
-  await sql`UPDATE seller_details_history SET before = jsonb_set(jsonb_set(before, '{address}', '""'), '{vatNumber}', 'null'),
-    after = jsonb_set(jsonb_set(after, '{address}', '""'), '{vatNumber}', 'null'), erased = true
-    WHERE subject_type = 'fleet' AND subject_id = ${fleet.fleet_id}`.execute(trx);
+  // Every fleet he owns (nothing in the schema stops an old rejected company and a newer one from both being his).
+  for (const fleet of await trx.selectFrom("fleets").select("fleet_id").where("owner_driver_id", "=", ownerId).execute()) {
+    const other = await trx.selectFrom("drivers").select("driver_id").where("fleet_id", "=", fleet.fleet_id).where("driver_id", "!=", ownerId).where("erased_at", "is", null).limit(1).executeTakeFirst();
+    if (other) continue;
+    await trx.updateTable("fleets").set({ vat_number: null, vat_registered: null, vat_registered_from: null }).where("fleet_id", "=", fleet.fleet_id).execute();
+    await sql`UPDATE seller_details_history SET before = jsonb_set(jsonb_set(before, '{address}', '""'), '{vatNumber}', 'null'),
+      after = jsonb_set(jsonb_set(after, '{address}', '""'), '{vatNumber}', 'null'), erased = true
+      WHERE subject_type = 'fleet' AND subject_id = ${fleet.fleet_id}`.execute(trx);
+  }
 }

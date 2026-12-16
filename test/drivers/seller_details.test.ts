@@ -316,6 +316,8 @@ describe("v0.18.226 seller details: erasure of a fleet owner", () => {
   it("a one-person fleet loses its VAT data and the address / VAT number of its history; a fleet with members is untouched", async () => {
     const seBefore = await fleetOf("se");
     const frHistory = await db().selectFrom("seller_details_history").select("change_id").where("subject_id", "=", FLEET["fr"]!).execute();
+    // One owner never has two fleets: the database refuses a second one (unique fleets.owner_driver_id).
+    await expect(db().insertInto("fleets").values({ fleet_id: "flt_old_fr", owner_driver_id: ID["fr"]!, name: "Old FR", org_number: "732829320", address: "x", country: "FR", city_id: "paris", zone_id: "FR-PC", status: "rejected", created_at: clock.now, updated_at: clock.now }).execute()).rejects.toThrow(/fleets_owner_driver_id_key/);
     expect(frHistory.length).toBeGreaterThan(0);
     for (const who of ["fr", "se"]) expect((await call(app, "POST", "/driver/account/deletion", H[who]!)).statusCode).toBe(202);
     for (const country of ["SE", "FR"]) {
