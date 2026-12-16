@@ -1,0 +1,49 @@
+# Runs inside tools/gen_openapi.py in name order with its globals (rule 25 split). v0.18.226 (payment builder P1, Fable
+# fix plan 2026-12-15 + owner answers Q1-Q8 of 2026-12-16): one part for every P1 step; each step adds its own block.
+# Additive only; 2310 is v0.18.223, 2330 is v0.18.225.
+_CP226 = C["cardPayments"]
+_V226 = "v0.18.226 (contract.json#cardPayments): "
+
+# Step 1 (fix plan 4, Fable security H2, owner Q1): card-testing limits per rider + the wallet binding.
+_CTL = _CP226["cardTestingLimits"]
+_WB = _CP226["walletBinding"]
+for _p in ("/admin/payments/card-limits", "/admin/riders/{riderId}/card-block", "/admin/riders/{riderId}/card-block/clear"):
+    assert _p not in PATHS, _p + " exists before v0.18.226"
+_B = _CTL["bounds"]
+S["AdminCardTestingLimits"] = obj(OrderedDict([
+    ("perHour", i("Refused card attempts inside the last hour that block the rider.", minimum=_B["perHour"][0], maximum=_B["perHour"][1])),
+    ("perDay", i("Refused card attempts inside the last 24 hours that block the rider.", minimum=_B["perDay"][0], maximum=_B["perDay"][1])),
+    ("blockHours", i("How long card methods stay blocked.", minimum=_B["blockHours"][0], maximum=_B["blockHours"][1])),
+    ("updatedAt", ref("Timestamp")),
+    ("updatedBy", s("Admin id of the last change; absent while the defaults stand.", maxLength=128)),
+]), ["perHour", "perDay", "blockHours", "updatedAt"], _V226 + _CTL["note"] + " " + _CTL["adminSetting"], addl=False)
+S["AdminCardTestingLimitsCommand"] = obj(OrderedDict([
+    ("perHour", i(minimum=_B["perHour"][0], maximum=_B["perHour"][1])),
+    ("perDay", i(minimum=_B["perDay"][0], maximum=_B["perDay"][1])),
+    ("blockHours", i(minimum=_B["blockHours"][0], maximum=_B["blockHours"][1])),
+    ("reason", s("3..300 characters (trimmed).", minLength=3, maxLength=300)),
+]), ["perHour", "perDay", "blockHours", "reason"], _V226 + _CTL["adminSetting"], addl=False)
+S["AdminRiderCardBlock"] = obj(OrderedDict([
+    ("blocked", b("true while card methods are blocked for this rider.")),
+    ("until", {"allOf": [ref("Timestamp")], "description": "End of the running block; only while blocked."}),
+    ("blockedAt", {"allOf": [ref("Timestamp")], "description": "Start of the running block; only while blocked."}),
+    ("failuresLastHour", i("Refused attempts counted inside the last hour (after the last unblock).", minimum=0)),
+    ("failuresLastDay", i("Refused attempts counted inside the last 24 hours (after the last unblock).", minimum=0)),
+    ("lastSources", arr(s(enum=["setup_failed", "card_save", "hold", "switch", "route_change", "reconfirm", "adopt", "wallet_check"]),
+                        description="Sources of the newest refused attempts (at most 10, newest first); never a card number or a Stripe message.")),
+]), ["blocked", "failuresLastHour", "failuresLastDay", "lastSources"], _V226 + _CTL["adminRider"] + " " + _CTL["storage"], addl=False)
+S["AdminRiderCardBlockClear"] = obj(OrderedDict([("reason", s("3..300 characters (trimmed).", minLength=3, maxLength=300))]), ["reason"],
+                                    _V226 + _CTL["adminRider"], addl=False)
+op("get", "/admin/payments/card-limits", "adminGetCardTestingLimits", "Card attempt limits (card testing)", ["admin"], "Admin · Money",
+   ok=(200, "AdminCardTestingLimits"), read_only=True, permission="finance.read", desc=_V226 + _CTL["adminSetting"])
+op("put", "/admin/payments/card-limits", "adminPutCardTestingLimits", "Change the card attempt limits", ["admin"], "Admin · Money",
+   body="AdminCardTestingLimitsCommand", ok=(200, "AdminCardTestingLimits"), mutation=True, permission="settings.publish", desc=_V226 + _CTL["adminSetting"])
+op("get", "/admin/riders/{riderId}/card-block", "adminGetRiderCardBlock", "Is this rider blocked from card methods", ["admin"], "Admin · People",
+   params=[pref("RiderId")], ok=(200, "AdminRiderCardBlock"), read_only=True, permission="finance.read", desc=_V226 + _CTL["adminRider"])
+op("post", "/admin/riders/{riderId}/card-block/clear", "adminClearRiderCardBlock", "Unblock card methods for this rider", ["admin"], "Admin · People",
+   params=[pref("RiderId")], body="AdminRiderCardBlockClear", ok=(200, "AdminRiderCardBlock"), mutation=True, permission="finance.edit", desc=_V226 + _CTL["adminRider"])
+_BLK = " " + _V226 + _CTL["blocked"] + " " + _CTL["counts"] + " " + _CTL["cashStillWorks"]
+for _path, _m in (("/rider/cards/setup-intent", "post"), ("/rider/cards", "post"), ("/trips", "post"), ("/trips/{tripId}", "patch")):
+    PATHS[_path][_m]["description"] = (PATHS[_path][_m].get("description", "") + _BLK).strip()
+for _path, _m in (("/trips", "post"), ("/trips/{tripId}", "patch")):
+    PATHS[_path][_m]["description"] += " " + _V226 + _WB["rule"]

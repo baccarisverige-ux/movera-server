@@ -43,7 +43,11 @@ const card: StripeCardApi = {
   async createEphemeralKey(i) { calls.push({ op: "ephkey", ...i }); return { secret: "ek_test_fake" }; },
   async createCustomerSession(i) { calls.push({ op: "custsession", ...i }); return { clientSecret: "cuss_test_fake" }; },
   async availableBalance() { return balance; },
-  async paymentMethod(id) { return { id, customerId: id.startsWith("pm_other") ? "cus_someone" : `cus_${id.split("__")[1] ?? ""}`, brand: "visa", last4: "4242" }; },
+  // v0.18.226 walletBinding: a wallet pm (an id naming google / apple) reads its wallet type and is on no customer.
+  async paymentMethod(id) {
+    const walletType = id.startsWith("pm_card") || id.startsWith("pm_other") ? undefined : /gp|google/.test(id) ? "google_pay" : /ap|apple/.test(id) ? "apple_pay" : undefined;
+    return { id, customerId: id.startsWith("pm_other") ? "cus_someone" : walletType ? null : `cus_${id.split("__")[1] ?? ""}`, brand: "visa", last4: "4242", ...(walletType ? { walletType } : {}) };
+  },
   async detachPaymentMethod(id) { calls.push({ op: "detach", id }); },
   async hold(i) {
     calls.push({ op: "hold", ...i });
@@ -142,6 +146,9 @@ afterAll(async () => {
   await sim.stop();
 });
 beforeEach(async () => {
+  // v0.18.226 cardTestingLimits: the declines of one test never block the rider in the next one.
+  await sim.database.db.deleteFrom("card_attempt_failures").execute();
+  await sim.database.db.deleteFrom("card_attempt_blocks").execute();
   calls.length = 0;
   refunds.length = 0;
   declineHold = declineCharge = declineCapture = loseChargeAnswer = lockSeen = false;
@@ -634,6 +641,8 @@ describe("Fable money fixes 2", () => {
     const { insertTrip } = await import("../support/seed.js");
     const pi = "pi_race_1";
     stripeHolds.push({ id: pi, status: "requires_capture", amountMinor: 999_999, currency: "SEK", paymentMethodId: "pm_race", metadata: { purpose: "ride_fare", riderId: rider.id } });
+    // v0.18.226 walletBinding: the adopted hold's card is one of her saved cards.
+    await db.insertInto("rider_cards").values({ payment_method_id: "pm_race", rider_id: rider.id, brand: "visa", last4: "4242", created_at: sim.clock.now, removed_at: null }).onConflict((oc) => oc.column("payment_method_id").doNothing()).execute();
     const ids = [await insertTrip(db, rider.id, { status: "cancelled_by_admin" }), await insertTrip(db, rider.id, { status: "cancelled_by_admin" })];
     await db.updateTable("trips").set({ zone_id: "Z001" }).where("trip_id", "in", ids).execute();
     await cardSwitch(true);

@@ -4,6 +4,7 @@ import type { Db, Trx } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
 import { accountUpdated } from "./connect.js";
 import { connectPayoutFailed, handleCardEvent } from "./cardEvents.js";
+import { setupFailedEvent } from "./cardLimits.js";
 import { verifyStripeSignature, type StripeApi, type StripeEvent, type StripePaymentsTable, type StripePurpose } from "./stripe.js";
 
 /**
@@ -32,6 +33,8 @@ export async function handleStripeEvent(trx: Trx, uses: Partial<Record<StripePur
   // v0.18.223 (contract.json#cardPayments.payout): a driver's Stripe Connect account was updated (payouts on = active).
   // Ride holds and captures are not stripe_payments rows, so their events end below without touching fee or invoice.
   if (event.type === "account.updated") return accountUpdated(trx, object, now);
+  // v0.18.226 (contract.json#cardPayments.cardTestingLimits): a card the rider tried to add was refused.
+  if (event.type === "setup_intent.setup_failed") return setupFailedEvent(trx, object, event.id, now);
   // Fable security 3: ride fares and driver transfers (disputes, expired holds, failed refunds, transfer problems).
   if (await handleCardEvent(trx, event, now)) return;
   const intentId = String(event.type.startsWith("charge.") ? object["payment_intent"] ?? "" : object["id"] ?? "");

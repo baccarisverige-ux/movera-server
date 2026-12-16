@@ -63,6 +63,9 @@ beforeEach(async () => {
   await db().updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now }).where("ended_at", "is", null).execute();
   await db().updateTable("trips").set({ card_state: "released" }).where("card_state", "=", "held").execute();
   await db().deleteFrom("card_job_failures").execute();
+  // v0.18.226 cardTestingLimits: the declines of one test never block the rider in the next one.
+  await db().deleteFrom("card_attempt_failures").execute();
+  await db().deleteFrom("card_attempt_blocks").execute();
 });
 
 describe("H3 / M2: a hold renewal is off-session; a booking hold is not", () => {

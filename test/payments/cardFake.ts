@@ -51,7 +51,14 @@ export function cardFake() {
     async createEphemeralKey() { return { secret: "ek_test_fake" }; },
     async createCustomerSession() { return { clientSecret: "cuss_test_fake" }; },
     async availableBalance() { return 1_000_000_000; },
-    async paymentMethod(id) { return { id, customerId: `cus_${id.split("__")[1] ?? ""}`, brand: "visa", last4: "4242" }; },
+    // v0.18.226 walletBinding: "pm_card__<rider>" is a saved card of that rider; an id with "plain" is a plain card;
+    // otherwise an id naming google ("gp" / "google") is a Google Pay pm, one naming apple ("ap" / "apple") an Apple Pay pm.
+    // A wallet pm is on no customer unless it names one ("pm_apple__<rider>").
+    async paymentMethod(id) {
+      const walletType = id.startsWith("pm_card") || id.includes("plain") ? undefined : /gp|google/.test(id) ? "google_pay" : /ap|apple/.test(id) ? "apple_pay" : undefined;
+      const customerId = id.includes("__") ? `cus_${id.split("__")[1]}` : walletType ? null : `cus_${id.split("__")[1] ?? ""}`;
+      return { id, customerId, brand: "visa", last4: "4242", ...(walletType ? { walletType } : {}) };
+    },
     async detachPaymentMethod(id) { calls.push({ op: "detach", id }); },
     async deleteCustomer(id) {
       calls.push({ op: "customer_delete", id });

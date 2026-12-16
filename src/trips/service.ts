@@ -8,6 +8,7 @@ import { LIST_HELD } from "../reservations/view.js";
 import { appendTripEvent } from "../db/tripLog.js";
 import { checkPaymentMethod } from "./finish.js";
 import { cancelHoldQuietly, cardHoldAtBooking, placeCardHold, shownHoldPercentOf, type PlacedHold } from "../payments/rideCard.js";
+import { isCardRefusal } from "../payments/cardLimits.js";
 import { holdAmountOf, isCardMethod } from "../payments/cardZone.js";
 import { commissionOf } from "../rules/commission.js";
 import { TERMS_REASON, termsAccepted } from "../content/routes.js";
@@ -141,6 +142,8 @@ export async function prepareBookingHold(db: Db, riderId: string, request: unkno
     // card payments not available) is left to the booking transaction, which answers it in its usual order.
     const reason = error instanceof ApiError ? error.options.reason : undefined;
     if (reason === "payment_declined" || reason === "payment_action_required") throw error;
+    // v0.18.226 (cardTestingLimits / walletBinding): a block and the server's own wallet refusal are answered at once.
+    if (reason === "card_attempts_blocked" || isCardRefusal(error)) throw error;
     // Fable re-review (SHOULD): no answer from Stripe (an outage, a timeout) fails the booking at once with
     // payments_unavailable; it is never tried again inside the booking transaction.
     if (reason === "payments_unavailable" || !(error instanceof ApiError)) throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });

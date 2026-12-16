@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.225",
+  "version": "0.18.226",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -15256,7 +15256,10 @@
       "payment_method_locked": "400 invalid_request: a ride paid by card / apple_pay / google_pay cannot switch to cash (methodLocked); the message never offers paying in the car",
       "payment_switch_limit": "409 conflict: the ride's payment method was already switched to a card method 3 times (switchLimit)",
       "business_profile_card_only": "400 invalid_request: a business ride (rideProfile business) is paid by card, Apple Pay or Google Pay only, never cash or the wallet (businessProfile)",
-      "payout_country_not_supported": "409 conflict: Stripe payouts are not offered to drivers in this country (Tunisia: cash only)"
+      "payout_country_not_supported": "409 conflict: Stripe payouts are not offered to drivers in this country (Tunisia: cash only)",
+      "card_attempts_blocked": "429 rate_limited: card methods are blocked for this rider after too many refused card attempts (cardTestingLimits); Retry-After header = seconds until the block ends; nothing is held or saved",
+      "payment_method_not_available": "400 invalid_request: (walletBinding, 0.18.226) the apple_pay / google_pay payment method is not a wallet of that type or belongs to another customer; also the zone's general reason when a method is not offered",
+      "card_block_not_found": "409 conflict: admin Unblock of a rider who is not blocked (cardTestingLimits.adminRider)"
     },
     "errorTexts": {
       "payment_declined": {
@@ -15348,6 +15351,21 @@
         "en": "A business ride is paid by card, Apple Pay or Google Pay.",
         "sv": "En jobbresa betalas med kort, Apple Pay eller Google Pay.",
         "fr": "Une course professionnelle se paie par carte, Apple Pay ou Google Pay."
+      },
+      "card_attempts_blocked": {
+        "en": "Too many card attempts. Choose another way to pay, or try a card again later.",
+        "sv": "För många kortförsök. Välj ett annat sätt att betala, eller försök med ett kort igen senare.",
+        "fr": "Trop de tentatives de carte. Choisissez un autre moyen de paiement, ou réessayez une carte plus tard."
+      },
+      "payment_method_not_available": {
+        "en": "This payment method cannot be used. Choose another one.",
+        "sv": "Det här betalsättet går inte att använda. Välj ett annat.",
+        "fr": "Ce moyen de paiement ne peut pas être utilisé. Choisissez-en un autre."
+      },
+      "card_block_not_found": {
+        "en": "This rider is not blocked from card payments.",
+        "sv": "Den här resenären är inte spärrad från kortbetalningar.",
+        "fr": "Ce passager n'est pas bloqué pour les paiements par carte."
       }
     },
     "errorTextsRule": "Fable 2 payment review (2026-12-14): errorTexts give every payment error reason in en / sv / fr; the apps show the text of the reason in the rider's / driver's language (never the server's English message). The server's own message is the en text.",
@@ -15356,7 +15374,44 @@
     "noCarOffer": "Fable 2 payment review (2026-12-14): Owner rule: card, Apple Pay and Google Pay can never switch to pay in car, so no card-ride text (a decline, a 3-D Secure check, a refused switch, an extra hold of a route change) offers paying in the car; the rider is asked to choose another card.",
     "driverPayoutCountries": "Fable 2 payment review (2026-12-14): Stripe Connect payouts are for drivers of card-payment countries only: a driver of a cash-only country (Tunisia) cannot start Stripe onboarding (POST /driver/payout-account/onboarding-link → 409 conflict reason payout_country_not_supported).",
     "adminViews": "Fable 2 payment review (2026-12-14, Rule 0): the admin sees what the server does with card money. GET /admin/payments/card (finance.read) → CardMoneyOverview: card debts (open, next_payment, paid, waived), disputes (with the driver's share taken), held driver shares (dispute / unsettled; kept part and outcome), Connect transfers (with what was reversed), drivers' Connect accounts (pending / active) and the open card alerts, newest 200 each, within the admin's zones. POST /admin/payments/card-alerts/{alertKey}/close (finance.edit, body { note? }) closes a card alert (who and when kept, audited; another zone's alert 403 zone_out_of_scope); a closed alert is no longer served as a payment_failed alert. The admin trip read (GET /admin/trips/{tripId}) and the admin receipt (GET /admin/trips/{tripId}/receipt) carry cardPayment (CardPaymentState) on a ride that was ever held on a card: state, hold, captured, availableOn, refundQueued / refundSent / refundRefused, the card debt and the number of open disputes.",
-    "moneyEvents": "Fable 2 payment review (2026-12-14): besides account.updated, the Connect endpoint acts on payout.failed (a driver's bank refused his payout: a payment_failed alert naming the driver); the platform endpoint acts on charge.refunded of a ride charge (more refunded at Stripe than Movera sent = a refund made outside Movera: an alert on the trip). A Connect transfer the card job has claimed (in flight) is never marked paid by hand (409 paid_by_card_transfer), even if the driver's account turned pending since. A Stripe answer HTTP 400 (invalid request, e.g. a capture of a hold that is gone) is a refusal, not an outage: a refused capture is charged off-session at once."
+    "moneyEvents": "Fable 2 payment review (2026-12-14): besides account.updated, the Connect endpoint acts on payout.failed (a driver's bank refused his payout: a payment_failed alert naming the driver); the platform endpoint acts on charge.refunded of a ride charge (more refunded at Stripe than Movera sent = a refund made outside Movera: an alert on the trip). A Connect transfer the card job has claimed (in flight) is never marked paid by hand (409 paid_by_card_transfer), even if the driver's account turned pending since. A Stripe answer HTTP 400 (invalid request, e.g. a capture of a hold that is gone) is a refusal, not an outage: a refused capture is charged off-session at once.",
+    "cardTestingLimits": {
+      "since": "0.18.226",
+      "note": "Fable security H2 / fix plan step 4, owner Q1 2026-12-16 ('3 failed card adds per hour, 10 per day per rider, then a 24 h block; admin setting; Pay in car still works'). Card testing (trying stolen card numbers) is stopped per RIDER: every refused card attempt of the rider is counted in the server's database (one count for every server copy, never per copy); when the rider has perHour refused attempts inside the last hour, or perDay inside the last 24 hours, every card method (card, apple_pay, google_pay) is blocked for her for blockHours. Pay in car and the wallet keep working.",
+      "defaults": {
+        "perHour": 3,
+        "perDay": 10,
+        "blockHours": 24
+      },
+      "bounds": {
+        "perHour": [
+          1,
+          20
+        ],
+        "perDay": [
+          1,
+          100
+        ],
+        "blockHours": [
+          1,
+          168
+        ]
+      },
+      "counts": "What counts as one refused attempt (for the rider, whatever method or card): a Stripe setup_intent.setup_failed event of a SetupIntent whose metadata names the rider (once per Stripe event id, a repeated event counts once); POST /rider/cards naming a payment method that is not on her Stripe customer (400 card_not_found); a card hold refused by the bank (402 payment_declined) at POST /trips, at a payment switch (PATCH /trips/{tripId}), at a route change extra hold and at a same-card re-confirm; an adopted 3-D Secure hold (pi_) that does not match (402 payment_declined); and a refusal by the server's own wallet check (400 payment_method_not_available, walletBinding).",
+      "notCounted": "Not counted: a bank check asked (3-D Secure, 402 payment_action_required); Stripe not answering (an outage, a timeout, HTTP 5xx: 503 payments_unavailable); a renewal of a hold made by the server while the rider is not in the app (holdRenewal); 400 card_not_found at booking for a saved card that is no longer saved (no Stripe call is made); anything of pay in car or the wallet.",
+      "blocked": "While blocked, these answer HTTP 429 rate_limited reason card_attempts_blocked with the Retry-After header = the seconds until the block ends, BEFORE any Stripe call and with nothing held or saved: POST /rider/cards/setup-intent, POST /rider/cards, POST /trips with paymentMethod card / apple_pay / google_pay, PATCH /trips/{tripId} (payment switch) to card / apple_pay / google_pay.",
+      "notBlocked": "Not blocked: a same-card re-confirm of the ride's own hold (holdReconfirm, the ride is already paid by that card), a route change extra hold of a ride already held on a card, the hold renewal and the end-of-ride capture; booking or switching with cash or the wallet.",
+      "cashStillWorks": "A blocked rider books with pay in car (paymentMethod cash) and the wallet exactly as before; the block never touches a ride already booked.",
+      "success": "A successful attempt does not clear the count (a tester mixing one good card with stolen ones is still stopped). The count of a rider starts again after an admin unblock: only refused attempts AFTER the unblock count.",
+      "storage": "Server: one row per refused attempt (rider, time, source, the Stripe event id when there is one, unique per rider and event id) and one row per block (rider, from, until, cleared by, clear reason); kept 90 days. No card number, pm_ id of another customer or Stripe message is stored, only the source (setup_failed, card_save, hold, switch, route_change, reconfirm, adopt, wallet_check).",
+      "adminSetting": "Admin › Payments › Card attempt limits: GET /admin/payments/card-limits (finance.read) → AdminCardTestingLimits { perHour, perDay, blockHours, updatedAt, updatedBy? }; PUT /admin/payments/card-limits (settings.publish) { perHour, perDay, blockHours, reason } → the same (each number an integer inside bounds, else 400 invalid_request; reason 3..300 characters, else 400 reason_required; audited card_limits.update with before and after). A change applies to the next attempt; a block already running keeps its end.",
+      "adminRider": "Admin rider page: GET /admin/riders/{riderId}/card-block (finance.read) → AdminRiderCardBlock { blocked, until?, blockedAt?, failuresLastHour, failuresLastDay, lastSources[] } (sources only, newest first, at most 10); POST /admin/riders/{riderId}/card-block/clear (finance.edit) { reason } → AdminRiderCardBlock: ends the running block at once (Unblock), audited rider.card_unblock with the reason; no block running = 409 conflict reason card_block_not_found; reason 3..300 characters else 400 reason_required. Unknown rider = 404 rider_not_found.",
+      "oldLimit": "The older per-server-copy limit of setup-intents (card_setup_rate_limited: 5 per rider and 20 per IP per hour, savedCards) is kept as it was; the database block is checked on top of it, first."
+    },
+    "walletBinding": {
+      "since": "0.18.226",
+      "rule": "Fable security H2 (0.18.226): a ride paid by apple_pay or google_pay sends the one-time pm_ of the wallet sheet; before any hold the server reads that payment method from Stripe: its card.wallet.type must be the ride's method (apple_pay / google_pay) and it must not belong to another rider's Stripe customer, else HTTP 400 invalid_request reason payment_method_not_available and nothing is held. A ride paid by card keeps the rule of savedCards (the pm_ must be in the rider's own rider_cards, else 400 card_not_found). An adopted hold (paymentMethodId = a pi_ after 3-D Secure, at booking, switch or same-card re-confirm) must carry a payment method that fits the ride's method by the same rule (card: in her rider_cards; apple_pay / google_pay: the wallet type), else 402 payment_declined. A route change's adopted extra hold must be on the ride's own payment method. The same rule holds at booking, at a switch, at a same-card re-confirm and for a route change's extra hold."
+    }
   },
   "driverPayoutDetails": {
     "since": "0.18.225",

@@ -1,11 +1,11 @@
-# Movera API v0.18.225 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.226 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.225
+  version: 0.18.226
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.225 in this folder; this file must agree with them.
+    v0.18.226 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.225
+  version: 0.18.226
   source: contract.json
 paths:
   /auth/otp/request:
@@ -929,7 +929,26 @@ paths:
         Business switch is on and shows only card / Apple Pay / Google Pay there. v0.18.224 (contract.json#airportPickup):
         POST /quotes and POST /trips: a pickup or drop-off with airportPointId must name a point of an enabled airport and
         lie within 30 m (haversine) of it, else 400 invalid_request reason airport_point_invalid. A place without airportPointId
-        is unchanged (today exactly).'
+        is unchanged (today exactly). v0.18.226 (contract.json#cardPayments): While blocked, these answer HTTP 429 rate_limited
+        reason card_attempts_blocked with the Retry-After header = the seconds until the block ends, BEFORE any Stripe call
+        and with nothing held or saved: POST /rider/cards/setup-intent, POST /rider/cards, POST /trips with paymentMethod
+        card / apple_pay / google_pay, PATCH /trips/{tripId} (payment switch) to card / apple_pay / google_pay. What counts
+        as one refused attempt (for the rider, whatever method or card): a Stripe setup_intent.setup_failed event of a SetupIntent
+        whose metadata names the rider (once per Stripe event id, a repeated event counts once); POST /rider/cards naming
+        a payment method that is not on her Stripe customer (400 card_not_found); a card hold refused by the bank (402 payment_declined)
+        at POST /trips, at a payment switch (PATCH /trips/{tripId}), at a route change extra hold and at a same-card re-confirm;
+        an adopted 3-D Secure hold (pi_) that does not match (402 payment_declined); and a refusal by the server''s own wallet
+        check (400 payment_method_not_available, walletBinding). A blocked rider books with pay in car (paymentMethod cash)
+        and the wallet exactly as before; the block never touches a ride already booked. v0.18.226 (contract.json#cardPayments):
+        Fable security H2 (0.18.226): a ride paid by apple_pay or google_pay sends the one-time pm_ of the wallet sheet; before
+        any hold the server reads that payment method from Stripe: its card.wallet.type must be the ride''s method (apple_pay
+        / google_pay) and it must not belong to another rider''s Stripe customer, else HTTP 400 invalid_request reason payment_method_not_available
+        and nothing is held. A ride paid by card keeps the rule of savedCards (the pm_ must be in the rider''s own rider_cards,
+        else 400 card_not_found). An adopted hold (paymentMethodId = a pi_ after 3-D Secure, at booking, switch or same-card
+        re-confirm) must carry a payment method that fits the ride''s method by the same rule (card: in her rider_cards; apple_pay
+        / google_pay: the wallet type), else 402 payment_declined. A route change''s adopted extra hold must be on the ride''s
+        own payment method. The same rule holds at booking, at a switch, at a same-card re-confirm and for a route change''s
+        extra hold.'
   /trips/{tripId}:
     get:
       operationId: getTrip
@@ -1098,7 +1117,26 @@ paths:
         / payment_method_not_available / card_not_found). v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment
         review (2026-12-14): Owner rule: card, Apple Pay and Google Pay can never switch to pay in car, so no card-ride text
         (a decline, a 3-D Secure check, a refused switch, an extra hold of a route change) offers paying in the car; the rider
-        is asked to choose another card.'
+        is asked to choose another card. v0.18.226 (contract.json#cardPayments): While blocked, these answer HTTP 429 rate_limited
+        reason card_attempts_blocked with the Retry-After header = the seconds until the block ends, BEFORE any Stripe call
+        and with nothing held or saved: POST /rider/cards/setup-intent, POST /rider/cards, POST /trips with paymentMethod
+        card / apple_pay / google_pay, PATCH /trips/{tripId} (payment switch) to card / apple_pay / google_pay. What counts
+        as one refused attempt (for the rider, whatever method or card): a Stripe setup_intent.setup_failed event of a SetupIntent
+        whose metadata names the rider (once per Stripe event id, a repeated event counts once); POST /rider/cards naming
+        a payment method that is not on her Stripe customer (400 card_not_found); a card hold refused by the bank (402 payment_declined)
+        at POST /trips, at a payment switch (PATCH /trips/{tripId}), at a route change extra hold and at a same-card re-confirm;
+        an adopted 3-D Secure hold (pi_) that does not match (402 payment_declined); and a refusal by the server''s own wallet
+        check (400 payment_method_not_available, walletBinding). A blocked rider books with pay in car (paymentMethod cash)
+        and the wallet exactly as before; the block never touches a ride already booked. v0.18.226 (contract.json#cardPayments):
+        Fable security H2 (0.18.226): a ride paid by apple_pay or google_pay sends the one-time pm_ of the wallet sheet; before
+        any hold the server reads that payment method from Stripe: its card.wallet.type must be the ride''s method (apple_pay
+        / google_pay) and it must not belong to another rider''s Stripe customer, else HTTP 400 invalid_request reason payment_method_not_available
+        and nothing is held. A ride paid by card keeps the rule of savedCards (the pm_ must be in the rider''s own rider_cards,
+        else 400 card_not_found). An adopted hold (paymentMethodId = a pi_ after 3-D Secure, at booking, switch or same-card
+        re-confirm) must carry a payment method that fits the ride''s method by the same rule (card: in her rider_cards; apple_pay
+        / google_pay: the wallet type), else 402 payment_declined. A route change''s adopted extra hold must be on the ride''s
+        own payment method. The same rule holds at booking, at a switch, at a same-card re-confirm and for a route change''s
+        extra hold.'
   /trips/{tripId}/route-quote:
     post:
       operationId: quoteRouteChange
@@ -26579,7 +26617,18 @@ paths:
         clientSecret, status } of the rider''s own ride hold only (3-D Secure). POST /trips with paymentMethod card needs
         paymentMethodId = one of the rider''s saved, not deleted cards: missing → 400 invalid_request reason payment_method_required;
         unknown, deleted or another rider''s → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time
-        pm_ from the Apple Pay sheet as paymentMethodId (not saved).'
+        pm_ from the Apple Pay sheet as paymentMethodId (not saved). v0.18.226 (contract.json#cardPayments): While blocked,
+        these answer HTTP 429 rate_limited reason card_attempts_blocked with the Retry-After header = the seconds until the
+        block ends, BEFORE any Stripe call and with nothing held or saved: POST /rider/cards/setup-intent, POST /rider/cards,
+        POST /trips with paymentMethod card / apple_pay / google_pay, PATCH /trips/{tripId} (payment switch) to card / apple_pay
+        / google_pay. What counts as one refused attempt (for the rider, whatever method or card): a Stripe setup_intent.setup_failed
+        event of a SetupIntent whose metadata names the rider (once per Stripe event id, a repeated event counts once); POST
+        /rider/cards naming a payment method that is not on her Stripe customer (400 card_not_found); a card hold refused
+        by the bank (402 payment_declined) at POST /trips, at a payment switch (PATCH /trips/{tripId}), at a route change
+        extra hold and at a same-card re-confirm; an adopted 3-D Secure hold (pi_) that does not match (402 payment_declined);
+        and a refusal by the server''s own wallet check (400 payment_method_not_available, walletBinding). A blocked rider
+        books with pay in car (paymentMethod cash) and the wallet exactly as before; the block never touches a ride already
+        booked.'
       tags:
       - Rider · Payments
       x-actor:
@@ -26629,7 +26678,18 @@ paths:
         clientSecret, status } of the rider''s own ride hold only (3-D Secure). POST /trips with paymentMethod card needs
         paymentMethodId = one of the rider''s saved, not deleted cards: missing → 400 invalid_request reason payment_method_required;
         unknown, deleted or another rider''s → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time
-        pm_ from the Apple Pay sheet as paymentMethodId (not saved).'
+        pm_ from the Apple Pay sheet as paymentMethodId (not saved). v0.18.226 (contract.json#cardPayments): While blocked,
+        these answer HTTP 429 rate_limited reason card_attempts_blocked with the Retry-After header = the seconds until the
+        block ends, BEFORE any Stripe call and with nothing held or saved: POST /rider/cards/setup-intent, POST /rider/cards,
+        POST /trips with paymentMethod card / apple_pay / google_pay, PATCH /trips/{tripId} (payment switch) to card / apple_pay
+        / google_pay. What counts as one refused attempt (for the rider, whatever method or card): a Stripe setup_intent.setup_failed
+        event of a SetupIntent whose metadata names the rider (once per Stripe event id, a repeated event counts once); POST
+        /rider/cards naming a payment method that is not on her Stripe customer (400 card_not_found); a card hold refused
+        by the bank (402 payment_declined) at POST /trips, at a payment switch (PATCH /trips/{tripId}), at a route change
+        extra hold and at a same-card re-confirm; an adopted 3-D Secure hold (pi_) that does not match (402 payment_declined);
+        and a refusal by the server''s own wallet check (400 payment_method_not_available, walletBinding). A blocked rider
+        books with pay in car (paymentMethod cash) and the wallet exactly as before; the block never touches a ride already
+        booked.'
       tags:
       - Rider · Payments
       x-actor:
@@ -27419,6 +27479,191 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/payments/card-limits:
+    get:
+      operationId: adminGetCardTestingLimits
+      summary: Card attempt limits (card testing)
+      description: 'v0.18.226 (contract.json#cardPayments): Admin › Payments › Card attempt limits: GET /admin/payments/card-limits
+        (finance.read) → AdminCardTestingLimits { perHour, perDay, blockHours, updatedAt, updatedBy? }; PUT /admin/payments/card-limits
+        (settings.publish) { perHour, perDay, blockHours, reason } → the same (each number an integer inside bounds, else
+        400 invalid_request; reason 3..300 characters, else 400 reason_required; audited card_limits.update with before and
+        after). A change applies to the next attempt; a block already running keeps its end.'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: finance.read
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCardTestingLimits'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: adminPutCardTestingLimits
+      summary: Change the card attempt limits
+      description: 'v0.18.226 (contract.json#cardPayments): Admin › Payments › Card attempt limits: GET /admin/payments/card-limits
+        (finance.read) → AdminCardTestingLimits { perHour, perDay, blockHours, updatedAt, updatedBy? }; PUT /admin/payments/card-limits
+        (settings.publish) { perHour, perDay, blockHours, reason } → the same (each number an integer inside bounds, else
+        400 invalid_request; reason 3..300 characters, else 400 reason_required; audited card_limits.update with before and
+        after). A change applies to the next attempt; a block already running keeps its end.'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: settings.publish
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCardTestingLimitsCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCardTestingLimits'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/riders/{riderId}/card-block:
+    get:
+      operationId: adminGetRiderCardBlock
+      summary: Is this rider blocked from card methods
+      description: 'v0.18.226 (contract.json#cardPayments): Admin rider page: GET /admin/riders/{riderId}/card-block (finance.read)
+        → AdminRiderCardBlock { blocked, until?, blockedAt?, failuresLastHour, failuresLastDay, lastSources[] } (sources only,
+        newest first, at most 10); POST /admin/riders/{riderId}/card-block/clear (finance.edit) { reason } → AdminRiderCardBlock:
+        ends the running block at once (Unblock), audited rider.card_unblock with the reason; no block running = 409 conflict
+        reason card_block_not_found; reason 3..300 characters else 400 reason_required. Unknown rider = 404 rider_not_found.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: finance.read
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RiderId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRiderCardBlock'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/riders/{riderId}/card-block/clear:
+    post:
+      operationId: adminClearRiderCardBlock
+      summary: Unblock card methods for this rider
+      description: 'v0.18.226 (contract.json#cardPayments): Admin rider page: GET /admin/riders/{riderId}/card-block (finance.read)
+        → AdminRiderCardBlock { blocked, until?, blockedAt?, failuresLastHour, failuresLastDay, lastSources[] } (sources only,
+        newest first, at most 10); POST /admin/riders/{riderId}/card-block/clear (finance.edit) { reason } → AdminRiderCardBlock:
+        ends the running block at once (Unblock), audited rider.card_unblock with the reason; no block running = 409 conflict
+        reason card_block_not_found; reason 3..300 characters else 400 reason_required. Unknown rider = 404 rider_not_found.'
+      tags:
+      - Admin · People
+      x-actor:
+      - admin
+      x-permission: finance.edit
+      parameters:
+      - $ref: '#/components/parameters/RiderId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminRiderCardBlockClear'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRiderCardBlock'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -57253,4 +57498,143 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PayoutAdjustment'
+      additionalProperties: false
+    AdminCardTestingLimits:
+      type: object
+      description: 'v0.18.226 (contract.json#cardPayments): Fable security H2 / fix plan step 4, owner Q1 2026-12-16 (''3
+        failed card adds per hour, 10 per day per rider, then a 24 h block; admin setting; Pay in car still works''). Card
+        testing (trying stolen card numbers) is stopped per RIDER: every refused card attempt of the rider is counted in the
+        server''s database (one count for every server copy, never per copy); when the rider has perHour refused attempts
+        inside the last hour, or perDay inside the last 24 hours, every card method (card, apple_pay, google_pay) is blocked
+        for her for blockHours. Pay in car and the wallet keep working. Admin › Payments › Card attempt limits: GET /admin/payments/card-limits
+        (finance.read) → AdminCardTestingLimits { perHour, perDay, blockHours, updatedAt, updatedBy? }; PUT /admin/payments/card-limits
+        (settings.publish) { perHour, perDay, blockHours, reason } → the same (each number an integer inside bounds, else
+        400 invalid_request; reason 3..300 characters, else 400 reason_required; audited card_limits.update with before and
+        after). A change applies to the next attempt; a block already running keeps its end.'
+      required:
+      - perHour
+      - perDay
+      - blockHours
+      - updatedAt
+      properties:
+        perHour:
+          type: integer
+          minimum: 1
+          maximum: 20
+          description: Refused card attempts inside the last hour that block the rider.
+        perDay:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: Refused card attempts inside the last 24 hours that block the rider.
+        blockHours:
+          type: integer
+          minimum: 1
+          maximum: 168
+          description: How long card methods stay blocked.
+        updatedAt:
+          $ref: '#/components/schemas/Timestamp'
+        updatedBy:
+          type: string
+          maxLength: 128
+          description: Admin id of the last change; absent while the defaults stand.
+      additionalProperties: false
+    AdminCardTestingLimitsCommand:
+      type: object
+      description: 'v0.18.226 (contract.json#cardPayments): Admin › Payments › Card attempt limits: GET /admin/payments/card-limits
+        (finance.read) → AdminCardTestingLimits { perHour, perDay, blockHours, updatedAt, updatedBy? }; PUT /admin/payments/card-limits
+        (settings.publish) { perHour, perDay, blockHours, reason } → the same (each number an integer inside bounds, else
+        400 invalid_request; reason 3..300 characters, else 400 reason_required; audited card_limits.update with before and
+        after). A change applies to the next attempt; a block already running keeps its end.'
+      required:
+      - perHour
+      - perDay
+      - blockHours
+      - reason
+      properties:
+        perHour:
+          type: integer
+          minimum: 1
+          maximum: 20
+        perDay:
+          type: integer
+          minimum: 1
+          maximum: 100
+        blockHours:
+          type: integer
+          minimum: 1
+          maximum: 168
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 300
+          description: 3..300 characters (trimmed).
+      additionalProperties: false
+    AdminRiderCardBlock:
+      type: object
+      description: 'v0.18.226 (contract.json#cardPayments): Admin rider page: GET /admin/riders/{riderId}/card-block (finance.read)
+        → AdminRiderCardBlock { blocked, until?, blockedAt?, failuresLastHour, failuresLastDay, lastSources[] } (sources only,
+        newest first, at most 10); POST /admin/riders/{riderId}/card-block/clear (finance.edit) { reason } → AdminRiderCardBlock:
+        ends the running block at once (Unblock), audited rider.card_unblock with the reason; no block running = 409 conflict
+        reason card_block_not_found; reason 3..300 characters else 400 reason_required. Unknown rider = 404 rider_not_found.
+        Server: one row per refused attempt (rider, time, source, the Stripe event id when there is one, unique per rider
+        and event id) and one row per block (rider, from, until, cleared by, clear reason); kept 90 days. No card number,
+        pm_ id of another customer or Stripe message is stored, only the source (setup_failed, card_save, hold, switch, route_change,
+        reconfirm, adopt, wallet_check).'
+      required:
+      - blocked
+      - failuresLastHour
+      - failuresLastDay
+      - lastSources
+      properties:
+        blocked:
+          type: boolean
+          description: true while card methods are blocked for this rider.
+        until:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: End of the running block; only while blocked.
+        blockedAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: Start of the running block; only while blocked.
+        failuresLastHour:
+          type: integer
+          minimum: 0
+          description: Refused attempts counted inside the last hour (after the last unblock).
+        failuresLastDay:
+          type: integer
+          minimum: 0
+          description: Refused attempts counted inside the last 24 hours (after the last unblock).
+        lastSources:
+          type: array
+          items:
+            type: string
+            enum:
+            - setup_failed
+            - card_save
+            - hold
+            - switch
+            - route_change
+            - reconfirm
+            - adopt
+            - wallet_check
+          description: Sources of the newest refused attempts (at most 10, newest first); never a card number or a Stripe
+            message.
+      additionalProperties: false
+    AdminRiderCardBlockClear:
+      type: object
+      description: 'v0.18.226 (contract.json#cardPayments): Admin rider page: GET /admin/riders/{riderId}/card-block (finance.read)
+        → AdminRiderCardBlock { blocked, until?, blockedAt?, failuresLastHour, failuresLastDay, lastSources[] } (sources only,
+        newest first, at most 10); POST /admin/riders/{riderId}/card-block/clear (finance.edit) { reason } → AdminRiderCardBlock:
+        ends the running block at once (Unblock), audited rider.card_unblock with the reason; no block running = 409 conflict
+        reason card_block_not_found; reason 3..300 characters else 400 reason_required. Unknown rider = 404 rider_not_found.'
+      required:
+      - reason
+      properties:
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 300
+          description: 3..300 characters (trimmed).
       additionalProperties: false

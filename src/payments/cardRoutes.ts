@@ -11,6 +11,7 @@ import { cardFlows, cardServer, customerOf, riderCardDebts } from "./rideCard.js
 import { contract } from "../contract/contract.js";
 import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
 import "./cardSchema.js";
+import { assertCardsAllowed, cardLimitRoutes, recordCardFailure } from "./cardLimits.js";
 
 /** Fable security M13: reads of the rider cards / intents (each may call Stripe) per rider per minute. */
 export const CARD_READS_PER_MINUTE = 30;
@@ -33,6 +34,8 @@ export const OFF_SESSION_CONSENT = CP.consentText;
 export const consentTextOf = (lang: Lang): string => CP.consentTexts[lang] ?? CP.consentText;
 
 export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret: string; clock?: () => Date }) {
+  // v0.18.226: the admin's card attempt limits and the rider's card block (contract cardTestingLimits).
+  await cardLimitRoutes(app, deps);
   const guard = { db: deps.db, jwtSecret: deps.jwtSecret, ...(deps.clock ? { clock: deps.clock } : {}) };
   const now = () => deps.clock?.() ?? new Date();
   const needCard = () => {
@@ -74,6 +77,8 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
   app.post(`${API_PREFIX}/rider/cards/setup-intent`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
     const { card, server } = needCard();
+    // v0.18.226 (contract.json#cardPayments.cardTestingLimits): the database block first, then the older limit.
+    await assertCardsAllowed(deps.db, who.subjectId, now());
     await guardCardWrite(who.subjectId, request.ip);
     // Fable 2 M10: no transaction open while Stripe answers.
     const customerId = await customerOf(deps.db, card, who.subjectId, now());
@@ -91,11 +96,15 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
     // consent: the rider accepted the consent text (Fable security 9); stored with the card, in her language (M7).
     const { paymentMethodId } = parseBody(z.object({ paymentMethodId: z.string().regex(/^pm_[A-Za-z0-9_]{1,120}$/), consent: z.literal(true) }), request.body);
     const { card } = needCard();
+    await assertCardsAllowed(deps.db, who.subjectId, now());
     await guardCardWrite(who.subjectId, request.ip);
     // Fable 2 M10: Stripe is asked first, with no transaction open; then one short write.
     const customerId = await customerOf(deps.db, card, who.subjectId, now());
     const pm = await card.paymentMethod(paymentMethodId);
-    if (pm.customerId !== customerId) throw badRequest("This card was not added from this account.", "card_not_found");
+    if (pm.customerId !== customerId) {
+      await recordCardFailure(deps.db, who.subjectId, "card_save", now());
+      throw badRequest("This card was not added from this account.", "card_not_found");
+    }
     const last4 = /^[0-9]{4}$/.test(pm.last4) ? pm.last4 : "0000";
     const consent = consentTextOf(await noticeLanguage(deps.db, { actor: "rider", id: who.subjectId }));
     const exp = { exp_month: pm.expMonth ?? null, exp_year: pm.expYear ?? null };
