@@ -27480,10 +27480,13 @@ paths:
         5 DECLINED Pay now tries per rider in a rolling 24 hours (all her debts together; paid tries and abandoned bank checks
         do not count); the 6th request is refused before any Stripe call with 429 card_debt_too_many_tries (code rate_limited,
         retryAfterSeconds until the oldest of those 5 is 24 hours old): no try row, no charge. The daily try and the next
-        ride are not affected. Stop at once, without waiting for maxTries: a decline whose Stripe decline_code is in hardStopDeclineCodes
-        (lost, stolen, closed / invalid account, fraud, revoked, expired, wrong number or expiry, not supported, PIN tries
-        exceeded) or whose Stripe advice_code is in hardStopAdviceCodes (do_not_try_again, confirm_card_data): status next_payment,
-        stopReason = that code, and that card is NEVER tried again for this debt (daily, next ride or Pay now: 409 card_debt_card_stopped);
+        ride are not affected. 3-D Secure (Fable step-8 G1): GET /rider/cards/intents/{paymentIntentId} also sends publishableKey,
+        the PUBLIC Stripe key of the server''s mode (pk_test_ / pk_live_; the same value as POST /rider/cards/setup-intent;
+        never a secret key), so the app can run the bank check without another call; an older server sends none. Stop at once,
+        without waiting for maxTries: a decline whose Stripe decline_code is in hardStopDeclineCodes (lost, stolen, closed
+        / invalid account, fraud, revoked, expired, wrong number or expiry, not supported, PIN tries exceeded) or whose Stripe
+        advice_code is in hardStopAdviceCodes (do_not_try_again, confirm_card_data): status next_payment, stopReason = that
+        code, and that card is NEVER tried again for this debt (daily, next ride or Pay now: 409 card_debt_card_stopped);
         only another card, Apple Pay or Google Pay; notice tryStopped. authentication_required and authentication_not_handled
         (offSessionStopDeclineCodes) are not a dead card, the bank wants the rider: the OFF-session tries on that card stop
         (daily and next ride; status next_payment, stopReason = that code), but Pay now with the SAME card is allowed (on-session,
@@ -56603,6 +56606,11 @@ components:
         status:
           type: string
           description: Stripe PaymentIntent status, e.g. requires_action.
+        publishableKey:
+          type: string
+          pattern: ^pk_(test|live)_
+          description: 'v0.18.228 (contract.json#debtWallet): The PUBLIC Stripe key of the server''s mode (pk_test_ / pk_live_),
+            the same value as the setup intent''s; never a secret key. Absent on an older server.'
       additionalProperties: false
     CardDebt:
       type: object
@@ -57797,7 +57805,9 @@ components:
         5 DECLINED Pay now tries per rider in a rolling 24 hours (all her debts together; paid tries and abandoned bank checks
         do not count); the 6th request is refused before any Stripe call with 429 card_debt_too_many_tries (code rate_limited,
         retryAfterSeconds until the oldest of those 5 is 24 hours old): no try row, no charge. The daily try and the next
-        ride are not affected.'
+        ride are not affected. 3-D Secure (Fable step-8 G1): GET /rider/cards/intents/{paymentIntentId} also sends publishableKey,
+        the PUBLIC Stripe key of the server''s mode (pk_test_ / pk_live_; the same value as POST /rider/cards/setup-intent;
+        never a secret key), so the app can run the bank check without another call; an older server sends none.'
       required:
       - paymentMethodId
       properties:

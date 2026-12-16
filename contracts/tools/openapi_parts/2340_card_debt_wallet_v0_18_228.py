@@ -99,3 +99,7 @@ S["CardDebtDisputeCommand"] = obj(OrderedDict([
 op("post", "/admin/payments/card-debts/{tripId}/dispute", "adminCardDebtDispute", "Pause or resume a card debt (disputed)", ["admin"], "Admin · Money",
    params=[pref("TripId")], body="CardDebtDisputeCommand", ok=(200, "CardDebt"), mutation=True, permission="finance.edit",
    desc=_V228 + _DW["disputed"] + " 404 card_debt_not_found; 409 card_debt_not_open.")
+
+# Fable step-8 G1: the 3-D Secure intent answer carries the PUBLIC Stripe key (optional, additive; older apps ignore it).
+assert "publishableKey" not in S["CardPaymentIntentSecret"]["properties"]
+S["CardPaymentIntentSecret"]["properties"]["publishableKey"] = s(_V228 + "The PUBLIC Stripe key of the server's mode (pk_test_ / pk_live_), the same value as the setup intent's; never a secret key. Absent on an older server.", pattern="^pk_(test|live)_")
