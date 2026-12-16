@@ -30,6 +30,9 @@ export function cardFake() {
     holdDeclineCode: "insufficient_funds",
     holdStatus: "requires_capture",
     declineCharge: false,
+    /** v0.18.228: the decline code / advice code of a declined charge. */
+    chargeDeclineCode: "card_declined",
+    chargeAdviceCode: null as string | null,
     /** The next N charges fail with an outage before Stripe makes them. */
     chargeOutages: 0,
     /** What Stripe says of a driver's Connect account. */
@@ -86,7 +89,8 @@ export function cardFake() {
         state.chargeOutages--;
         throw new Error("stripe outage");
       }
-      if (state.declineCharge) throw new CardDeclined("card_declined");
+      // v0.18.228 (debtWallet.hardStop): the decline code and Stripe advice code of a declined charge.
+      if (state.declineCharge) throw new (CardDeclined as unknown as new (code: string, advice?: string) => Error)(state.chargeDeclineCode, state.chargeAdviceCode ?? undefined);
       const id = `pi_${++state.n}`;
       if (!paid.has(i.idempotencyKey)) paid.set(i.idempotencyKey, i.amountMinor);
       made.push({ key: i.idempotencyKey, id, status: "succeeded" });
@@ -144,7 +148,7 @@ export function cardFake() {
     calls.length = 0;
     refunds.length = 0;
     paid.clear();
-    Object.assign(state, { declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
+    Object.assign(state, { declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeDeclineCode: "card_declined", chargeAdviceCode: null, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
     refusedTransferKeys.clear();
   };
   const totalPaid = () => [...paid.values()].reduce((a, b) => a + b, 0);

@@ -56624,9 +56624,11 @@ components:
         Pay (the ride''s payment method, off-session) once a day: due when 24 h / triesPerDay have passed since its last try
         (or since it was made), while tries < maxTries, never when cardDebtRetry.enabled is false (of the zone of the debt''s
         ride), never while disputed, never on a hard-stopped card or a card stopped for authentication_required / authentication_not_handled,
-        never past the networkGuard. One outbox key per try (card_debt:<debtId>:<n>, n = the try number), so two server copies
-        or a rerun never charge twice. All tries used without payment: status next_payment, stopReason max_tries. At most
-        3 a day (triesPerDay) and the networkGuard keep it within the card networks'' limits.'
+        never past the networkGuard. One outbox key per try (card_debt:<debtId>:<k>, k = the number of tries made before it
+        (0 for the first); the same keys as the retries since v0.18.223, so a retry of the old model still in the outbox at
+        the switch is finished under its own key, never sent twice), so two server copies or a rerun never charge twice. The
+        old model''s retries count as tries. All tries used without payment: status next_payment, stopReason max_tries. At
+        most 3 a day (triesPerDay) and the networkGuard keep it within the card networks'' limits.'
       required:
       - amount
       - tripId
@@ -57755,8 +57757,10 @@ components:
         Pay / Google Pay (the ride''s payment method, off-session) once a day: due when 24 h / triesPerDay have passed since
         its last try (or since it was made), while tries < maxTries, never when cardDebtRetry.enabled is false (of the zone
         of the debt''s ride), never while disputed, never on a hard-stopped card or a card stopped for authentication_required
-        / authentication_not_handled, never past the networkGuard. One outbox key per try (card_debt:<debtId>:<n>, n = the
-        try number), so two server copies or a rerun never charge twice. All tries used without payment: status next_payment,
+        / authentication_not_handled, never past the networkGuard. One outbox key per try (card_debt:<debtId>:<k>, k = the
+        number of tries made before it (0 for the first); the same keys as the retries since v0.18.223, so a retry of the
+        old model still in the outbox at the switch is finished under its own key, never sent twice), so two server copies
+        or a rerun never charge twice. The old model''s retries count as tries. All tries used without payment: status next_payment,
         stopReason max_tries. At most 3 a day (triesPerDay) and the networkGuard keep it within the card networks'' limits.'
       properties:
         enabled:
