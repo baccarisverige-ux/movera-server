@@ -22,7 +22,7 @@ let database: TestDatabase;
 let app: FastifyInstance;
 const clock = { now: new Date("2026-12-16T12:00:00Z") };
 const advance = (seconds: number) => (clock.now = new Date(clock.now.getTime() + seconds * 1000));
-const PHONES = Array.from({ length: 40 }, (_, i) => `+467017418${String(i).padStart(2, "0")}`);
+const PHONES = Array.from({ length: 90 }, (_, i) => `+4670174${String(i + 800).padStart(4, "0")}`);
 let nextPhone = 0;
 
 /** The fake e-mail service: records every message; `accept` says whether it takes the next ones (no outbound call). */
@@ -268,6 +268,77 @@ describe("work e-mail: who may call", () => {
   });
 });
 
+describe("work e-mail: a locked rider gets no new code (Fable D5-1 fix 1)", () => {
+  it("after 5 wrong tries a start is refused before anything is stored or sent; after the hour it works again", async () => {
+    const r = await rider();
+    const first = (await start(r.token, WORK)).json();
+    const code = lastCode();
+    const firstAt = clock.now.getTime();
+    for (let i = 0; i < WORK_EMAIL.maxAttempts; i++) await verify(r.token, first.challengeId, wrong(code));
+    advance(61);
+    const rowsBefore = await database.db.selectFrom("rider_business_receipt_email_challenges").select("challenge_id").where("rider_id", "=", r.id).execute();
+    const mailsBefore = outbox.length;
+    const refused = await start(r.token, WORK);
+    expect(refused.statusCode).toBe(429);
+    expect(refused.json().reason).toBe("otp_too_many_attempts");
+    // Until the code that took the 5th wrong try leaves the one-hour window.
+    expect(Number(refused.headers["retry-after"])).toBe(Math.ceil((firstAt + 3_600_000 - clock.now.getTime()) / 1000));
+    expect(outbox.length).toBe(mailsBefore);
+    const rowsAfter = await database.db.selectFrom("rider_business_receipt_email_challenges").select("challenge_id").where("rider_id", "=", r.id).execute();
+    expect(rowsAfter).toEqual(rowsBefore);
+    // Another address is refused the same way (the lock is the rider's), and it uses no sent place.
+    expect((await start(r.token, "other.address@company.se")).json().reason).toBe("otp_too_many_attempts");
+    advance(3600);
+    const again = await rider(r.phone);
+    const fresh = (await start(again.token, WORK)).json();
+    expect(fresh.delivery).toBe("sent");
+    expect((await verify(again.token, fresh.challengeId, lastCode())).statusCode).toBe(200);
+  });
+});
+
+describe("work e-mail: typed addresses are not kept for ever (Fable D5-1 fix 2)", () => {
+  it("a start deletes this rider's code rows older than 24 hours", async () => {
+    const r = await rider();
+    await start(r.token, "old.one@company.se");
+    advance(25 * 3600);
+    const again = await rider(r.phone);
+    await start(again.token, "new.one@company.se");
+    const rows = await database.db.selectFrom("rider_business_receipt_email_challenges").select("email").where("rider_id", "=", r.id).execute();
+    expect(rows.map((row) => row.email)).toEqual(["new.one@company.se"]);
+  });
+
+  it("a verify deletes this rider's rows for OTHER addresses once they are outside the hour; rows inside the hour stay", async () => {
+    const r = await rider();
+    await start(r.token, "typo.one@company.se");
+    advance(3601);
+    const r2 = await rider(r.phone);
+    await start(r2.token, "typo.two@company.se");
+    advance(61);
+    const right = (await start(r2.token, WORK)).json();
+    await verify(r2.token, right.challengeId, lastCode());
+    const rows = await database.db.selectFrom("rider_business_receipt_email_challenges").select("email").where("rider_id", "=", r.id).orderBy("created_at").execute();
+    expect(rows.map((row) => row.email)).toEqual(["typo.two@company.se", WORK]);
+  });
+
+  it("the cleanup never resets a limit: rows inside the hour still count per rider and per address", async () => {
+    const r = await rider();
+    for (const address of ["e1@company.se", "e2@company.se"]) await start(r.token, address);
+    const right = (await start(r.token, WORK)).json();
+    await verify(r.token, right.challengeId, lastCode());
+    const fourth = await start(r.token, "e4@company.se");
+    expect(fourth.statusCode).toBe(429);
+    expect(fourth.json().reason).toBe("change_too_many");
+    const target = "shared.target@company.se";
+    for (let i = 0; i < 3; i++) {
+      const other = await rider();
+      const s1 = (await start(other.token, target)).json();
+      await verify(other.token, s1.challengeId, lastCode());
+    }
+    const late = await rider();
+    expect((await start(late.token, target)).json().reason).toBe("change_too_many");
+  });
+});
+
 describe("work e-mail: admin, read only", () => {
   it("masked without riders.viewSensitive, full with it; nothing verified = none", async () => {
     const r = await rider();
@@ -303,7 +374,7 @@ describe("work e-mail: never in a log", () => {
   it("the server log of a start, a wrong code, a verify and a refusal holds neither the address nor the code", async () => {
     const lines: string[] = [];
     const stream = new Writable({ write(chunk, _enc, done) { lines.push(String(chunk)); done(); } });
-    const env = readEnv({ MOVERA_ENV: "staging", DATABASE_URL: database.url, JWT_SECRET: "d5-business-receipt-email".padEnd(48, "w") });
+    const env = readEnv({ MOVERA_ENV: "staging", DATABASE_URL: database.url, JWT_SECRET: "d5-business-receipt-email".padEnd(48, "w"), LOG_LEVEL: "trace" });
     const logged = await buildApp({ env, logger: { stream }, db: database.db, clock: () => clock.now, email } as Parameters<typeof buildApp>[0]);
     try {
       const r = await rider();
@@ -313,6 +384,11 @@ describe("work e-mail: never in a log", () => {
       await call("/rider/business-receipt-email/verify", { challengeId, code: wrong(code) });
       await call("/rider/business-receipt-email/start", { email: "secret.person@company.se" });
       await call("/rider/business-receipt-email/verify", { challengeId, code });
+      // 4xx paths: a bad address (400 invalid_email), a body that fails validation (400), a code asked too soon (429).
+      expect((await call("/rider/business-receipt-email/start", { email: "secret.person@" })).statusCode).toBe(400);
+      expect((await call("/rider/business-receipt-email/start", { email: "secret.person@company.se", extra: "x".repeat(300), mail: 5 })).statusCode).toBeLessThan(500);
+      expect((await call("/rider/business-receipt-email/start", { email: 42 })).statusCode).toBe(400);
+      expect((await call("/rider/business-receipt-email/start", { email: "secret.person@company.se" })).statusCode).toBe(429);
       const all = lines.join("\n");
       expect(lines.length).toBeGreaterThan(0);
       expect(all).not.toContain("secret.person");

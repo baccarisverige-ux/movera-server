@@ -106,9 +106,17 @@ export async function startWorkEmail(db: Db, riderId: string, email: string, now
         throw new ApiError("rate_limited", "Wait a moment before asking for a new code.", { reason: "otp_resend_too_soon", retryAfterSeconds: Math.max(1, Math.ceil(WORK_EMAIL.resendAfterSeconds - waited)) });
       }
     }
-    await startsLeft(trx, riderId, addressSha, now);
-    // Wrong tries of the last hour carry over (a new code never resets them); the open code of this rider closes.
+    // Fable D5-1 fix 1: wrong tries of the last hour carry over to a new code; a rider already at the maximum gets no new
+    // code at all (nothing stored, nothing sent) until the newest code that reached it leaves the one-hour window.
     const earlier = await trx.selectFrom("rider_business_receipt_email_challenges").select((eb) => eb.fn.coalesce(eb.fn.max("attempts"), eb.val(0)).as("n")).where("rider_id", "=", riderId).where("created_at", ">", hourAgo(now)).executeTakeFirstOrThrow();
+    if (Number(earlier.n) >= WORK_EMAIL.maxAttempts) {
+      const lockedBy = await trx.selectFrom("rider_business_receipt_email_challenges").select((eb) => eb.fn.max("created_at").as("at")).where("rider_id", "=", riderId).where("created_at", ">", hourAgo(now)).where("attempts", ">=", WORK_EMAIL.maxAttempts).executeTakeFirstOrThrow();
+      const until = (lockedBy.at as Date).getTime() + 3_600_000;
+      throw new ApiError("rate_limited", "Too many wrong codes. Try again later.", { reason: "otp_too_many_attempts", retryAfterSeconds: Math.max(1, Math.ceil((until - now.getTime()) / 1000)) });
+    }
+    await startsLeft(trx, riderId, addressSha, now);
+    // Fable D5-1 fix 2: a typed address is kept only as long as the limits need it (24 hours is far beyond the hour).
+    await trx.deleteFrom("rider_business_receipt_email_challenges").where("rider_id", "=", riderId).where("created_at", "<", new Date(now.getTime() - 24 * 3_600_000)).execute();
     await trx.updateTable("rider_business_receipt_email_challenges").set({ expires_at: now }).where("rider_id", "=", riderId).where("expires_at", ">", now).execute();
     await trx
       .insertInto("rider_business_receipt_email_challenges")
@@ -142,6 +150,9 @@ export async function verifyWorkEmail(db: Db, riderId: string, input: { challeng
       return badRequest("That code is not right.", "invalid_otp_code");
     }
     await trx.updateTable("rider_business_receipt_email_challenges").set({ expires_at: now }).where("challenge_id", "=", c.challenge_id).execute();
+    // Fable D5-1 fix 2: the rider's codes for OTHER addresses (typos, someone else's) go once the limits no longer count
+    // them (outside the hour); rows inside the hour stay so no limit is reset.
+    await trx.deleteFrom("rider_business_receipt_email_challenges").where("rider_id", "=", riderId).where("email_sha256", "!=", c.email_sha256).where("created_at", "<=", hourAgo(now)).execute();
     await trx
       .insertInto("rider_business_receipt_emails")
       .values({ rider_id: riderId, email: c.email, verified_at: now, updated_at: now })
