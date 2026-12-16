@@ -67,6 +67,7 @@ import { sentryRoutes } from "./telemetry/sentry.js";
 import { notificationRoutes } from "./notifications/routes.js";
 import type { SmsProvider } from "./sms/sms.js";
 import { emailSenderFrom, type EmailSender } from "./email/resend.js";
+import { riderPaymentScreenRoutes } from "./riders/businessReceiptEmailRoutes.js";
 import { sosContactsProviderFrom, type CodeSmsSender } from "./sms/elks.js";
 import { smsSenderFrom } from "./sms/providers.js";
 import { SMS_SIGN_IN } from "./auth/smsSignIn.js";
@@ -360,6 +361,8 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     // switch on (default off); a test's injected `sms` stays as it is.
     const sosSms = sms ?? sosContactsProviderFrom(env.SOS_CONTACTS_SMS_SEND, codeSms);
     await authRoutes(app, { db, jwtSecret, testSignInEnabled: env.MOVERA_ENV !== "production", fastTestSignIn: env.MOVERA_ENV === "staging", providers: signInProviders, ...(emailSender ? { email: emailSender } : {}), ...(codeSms ? { signInSms: codeSms } : {}), warn: (data, message) => app.log.warn(data, message), logCodes: env.MOVERA_ENV === "development", ...(clock ? { clock } : {}) });
+    // Payment screens D-5 (P2b): the rider's work e-mail for Business receipts (new files under src/riders/).
+    await riderPaymentScreenRoutes(app, { db, jwtSecret, ...(emailSender ? { email: emailSender } : {}), ...(clock ? { clock } : {}) });
     await notificationRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     // v0.18.193 (contract.json#diagnosticTrace): the apps' bug-log traces, the trace switch and the admin Bug traces.
     await traceRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
