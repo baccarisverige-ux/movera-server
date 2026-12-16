@@ -30,6 +30,8 @@ export function cardFake() {
     holdDeclineCode: "insufficient_funds",
     holdStatus: "requires_capture",
     declineCharge: false,
+    /** v0.18.228 (debtWallet.payNow): an on-session charge needs the rider's 3-D Secure check. */
+    chargeRequiresAction: false,
     /** v0.18.228: the decline code / advice code of a declined charge. */
     chargeDeclineCode: "card_declined",
     chargeAdviceCode: null as string | null,
@@ -91,6 +93,17 @@ export function cardFake() {
       }
       // v0.18.228 (debtWallet.hardStop): the decline code and Stripe advice code of a declined charge.
       if (state.declineCharge) throw new (CardDeclined as unknown as new (code: string, advice?: string) => Error)(state.chargeDeclineCode, state.chargeAdviceCode ?? undefined);
+      // v0.18.228 (debtWallet.payNow): an on-session charge the bank wants to confirm (3-D Secure); a key used before
+      // replays its first answer, like Stripe.
+      const replay = answers.get(i.idempotencyKey);
+      if (replay) return { ...replay, status: holds.find((h) => h.id === replay.id)?.status ?? replay.status };
+      if ((i as { offSession?: boolean }).offSession === false && state.chargeRequiresAction) {
+        const pi = { id: `pi_${++state.n}`, status: "requires_action", amountMinor: i.amountMinor, clientSecret: `pi_${state.n}_secret` } as CardIntent;
+        holds.push({ id: pi.id, status: "requires_action", amountMinor: i.amountMinor, currency: i.currency, paymentMethodId: i.paymentMethodId, metadata: i.metadata, clientSecret: `${pi.id}_secret` });
+        answers.set(i.idempotencyKey, { ...pi });
+        made.push({ key: i.idempotencyKey, id: pi.id, status: "requires_action" });
+        return pi;
+      }
       const id = `pi_${++state.n}`;
       if (!paid.has(i.idempotencyKey)) paid.set(i.idempotencyKey, i.amountMinor);
       made.push({ key: i.idempotencyKey, id, status: "succeeded" });
@@ -148,7 +161,7 @@ export function cardFake() {
     calls.length = 0;
     refunds.length = 0;
     paid.clear();
-    Object.assign(state, { declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeDeclineCode: "card_declined", chargeAdviceCode: null, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
+    Object.assign(state, { declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeRequiresAction: false, chargeDeclineCode: "card_declined", chargeAdviceCode: null, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
     refusedTransferKeys.clear();
   };
   const totalPaid = () => [...paid.values()].reduce((a, b) => a + b, 0);
@@ -158,5 +171,7 @@ export function cardFake() {
   };
   /** The rider finished the bank's check in Stripe's sheet: the hold is now held. */
   const confirm3ds = (id: string) => { const h = holds.find((x) => x.id === id); if (h) h.status = "requires_capture"; };
-  return { api, card, calls, holds, refunds, confirm3ds, paid, state, reset, totalPaid, signed, ops: (op: string) => calls.filter((c) => c.op === op) };
+  /** v0.18.228: the rider finished the bank's check of an on-session charge (Pay now): it succeeded, the money is paid. */
+  const finishCharge3ds = (id: string) => { const h = holds.find((x) => x.id === id); if (h) { h.status = "succeeded"; paid.set(`3ds:${id}`, h.amountMinor); } };
+  return { api, card, calls, holds, refunds, confirm3ds, finishCharge3ds, paid, state, reset, totalPaid, signed, ops: (op: string) => calls.filter((c) => c.op === op) };
 }
