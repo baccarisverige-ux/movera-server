@@ -35,13 +35,13 @@ _CD["properties"]["paymentMethodLast4"] = {"type": ["string", "null"], "pattern"
 _CD["description"] = _CD.get("description", "") + " " + _V228 + _DW["nextRide"] + " " + _DW["dailyRetry"]
 PATHS["/rider/card-debts"]["get"]["description"] += " " + _V228 + _CP["cardDebts"]
 
-# Wallet: the shown balance with the card debt (apps 0.18.228 or later).
+# Wallet: the shown balance with the card debt (apps whose X-Contract-Version is 0.18.228 or later).
 S["WalletCardDebt"] = obj(OrderedDict([
     ("total", money("The card debts of this currency counted in Wallet.balance (open + next_payment; a disputed debt is listed in debts but not counted).")),
     ("debts", arr(ref("CardDebt"), description="Oldest first; one per ride.")),
 ]), ["total", "debts"], _V228 + _DW["shownBalance"], addl=False)
 _WP = S["Wallet"]["properties"]
-_WP["cardDebt"] = {"allOf": [ref("WalletCardDebt")], "description": _V228 + "absent when there is no card debt in the asked currency, and always for apps below 0.18.228. " + _DW["olderApps"]}
+_WP["cardDebt"] = {"allOf": [ref("WalletCardDebt")], "description": _V228 + "absent when there is no card debt in the asked currency, and always for apps whose X-Contract-Version is below 0.18.228 or missing. " + _DW["olderApps"]}
 _WP["balance"]["description"] += " " + _V228 + _DW["shownBalance"] + " " + _DW["olderApps"]
 _WP["balances"]["description"] += " " + _V228 + "the same rule per currency (shown balance = real − card debts)."
 _WK = S["WalletEntry"]["properties"]["kind"]
@@ -50,7 +50,7 @@ _WK["description"] += " " + _V228 + "card_debt_paid = Movera credit paid a card 
 PATHS["/wallet"]["get"]["description"] = (PATHS["/wallet"]["get"].get("description", "") + " " + _V228 + _DW["shownBalance"] + " " + _DW["olderApps"]).strip()
 
 # Quote: the card debt the next in-app ride takes, shown before confirm.
-S["Quote"]["properties"]["cardDebt"] = {"allOf": [ref("Money")], "description": _V228 + "the open and next_payment card debts of the quote's currency (absent when none; apps 0.18.228 or later). Shown only when the chosen method is card, apple_pay or google_pay (texts.quoteLine), never for pay in car. Not in Quote.total and not a fare line: charged as its own charge after the ride's capture. " + _DW["nextRide"] + " " + _DW["noCash"]}
+S["Quote"]["properties"]["cardDebt"] = {"allOf": [ref("Money")], "description": _V228 + "the open and next_payment card debts of the quote's currency (absent when none; apps whose X-Contract-Version is 0.18.228 or later). Shown only when the chosen method is card, apple_pay or google_pay (texts.quoteLine), never for pay in car. Not in Quote.total and not a fare line: charged as its own charge after the ride's capture. " + _DW["nextRide"] + " " + _DW["noCash"]}
 
 # Settings (per zone, rider_app_config, Dispatch publish).
 _DF = _DW["settingsDefaults"]

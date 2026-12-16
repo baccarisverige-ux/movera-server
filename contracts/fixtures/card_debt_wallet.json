@@ -87,7 +87,7 @@
       "id": "no-debt",
       "real": 5000,
       "debts": [],
-      "appVersion": "0.18.228",
+      "contractVersion": "0.18.228",
       "expect": {
         "balance": 5000,
         "cardDebtTotal": null,
@@ -104,7 +104,7 @@
           "status": "open"
         }
       ],
-      "appVersion": "0.18.228",
+      "contractVersion": "0.18.228",
       "expect": {
         "balance": -3000,
         "cardDebtTotal": 3000,
@@ -123,7 +123,7 @@
           "status": "next_payment"
         }
       ],
-      "appVersion": "0.18.228",
+      "contractVersion": "0.18.228",
       "expect": {
         "balance": -5000,
         "cardDebtTotal": 3000,
@@ -142,7 +142,7 @@
           "status": "disputed"
         }
       ],
-      "appVersion": "0.18.228",
+      "contractVersion": "0.18.228",
       "expect": {
         "balance": 4000,
         "cardDebtTotal": null,
@@ -166,7 +166,7 @@
           "status": "open"
         }
       ],
-      "appVersion": "0.18.228",
+      "contractVersion": "0.18.228",
       "expect": {
         "balance": -2000,
         "cardDebtTotal": 2000,
@@ -191,7 +191,7 @@
           "status": "waived"
         }
       ],
-      "appVersion": "0.18.228",
+      "contractVersion": "0.18.228",
       "expect": {
         "balance": 0,
         "cardDebtTotal": null,
@@ -208,7 +208,7 @@
           "status": "open"
         }
       ],
-      "appVersion": "0.18.225",
+      "contractVersion": "0.18.225",
       "expect": {
         "balance": 0,
         "cardDebtTotal": null,
@@ -216,7 +216,7 @@
       }
     },
     {
-      "id": "no-app-version-real-balance",
+      "id": "no-contract-version-real-balance",
       "real": 0,
       "debts": [
         {
@@ -225,7 +225,7 @@
           "status": "open"
         }
       ],
-      "appVersion": null,
+      "contractVersion": null,
       "expect": {
         "balance": 0,
         "cardDebtTotal": null,

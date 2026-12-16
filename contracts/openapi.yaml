@@ -2481,18 +2481,18 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
-      description: 'v0.18.228 (contract.json#debtWallet): Owner 2026-12-15 + W3: GET /wallet (app 0.18.228 or later): Wallet.balance
-        = the real balance − the card debts of that currency with status open or next_payment (per currency, never converted);
-        Wallet.balances the same for every currency (a currency with only a card debt is listed). A disputed debt is not counted
-        in the balance or in cardDebt.total (the rider objected and cannot pay it now: Pay now answers 409 card_debt_disputed);
-        it is still listed in cardDebt.debts with status disputed. Wallet.cardDebt { total, debts[] } (absent when the asked
-        currency has no open, next_payment or disputed card debt) says how much of the balance is card debt and for which
-        ride (CardDebt, oldest first). Paid and waived debts are not counted or listed. walletApplied / walletFirst keep using
-        the REAL balance (a card debt is never paid from a fare). An app below 0.18.228 (X-App-Version below 0.18.228, or
-        no X-App-Version: web, local builds) gets the REAL balance in Wallet.balance / balances and no cardDebt, and no Quote.cardDebt,
-        exactly as before (like the DEBT_MODEL_SINCE gate). Reason: an older app reads a negative balance as unpaid fees (texts
-        ''You owe X'' and the pay-in-car fee line) and would tell the rider the driver collects it in the car, which is false
-        for a card debt (Q15).'
+      description: 'v0.18.228 (contract.json#debtWallet): Owner 2026-12-15 + W3: GET /wallet (apps whose X-Contract-Version
+        is 0.18.228 or later): Wallet.balance = the real balance − the card debts of that currency with status open or next_payment
+        (per currency, never converted); Wallet.balances the same for every currency (a currency with only a card debt is
+        listed). A disputed debt is not counted in the balance or in cardDebt.total (the rider objected and cannot pay it
+        now: Pay now answers 409 card_debt_disputed); it is still listed in cardDebt.debts with status disputed. Wallet.cardDebt
+        { total, debts[] } (absent when the asked currency has no open, next_payment or disputed card debt) says how much
+        of the balance is card debt and for which ride (CardDebt, oldest first). Paid and waived debts are not counted or
+        listed. walletApplied / walletFirst keep using the REAL balance (a card debt is never paid from a fare). An app built
+        on a contract below 0.18.228 (X-Contract-Version below 0.18.228, or no X-Contract-Version) gets the REAL balance in
+        Wallet.balance / balances and no cardDebt, and no Quote.cardDebt, exactly as before (like the DEBT_MODEL_SINCE gate).
+        Reason: an older app reads a negative balance as unpaid fees (texts ''You owe X'' and the pay-in-car fee line) and
+        would tell the rider the driver collects it in the car, which is false for a card debt (Q15).'
   /wallet/entries:
     get:
       operationId: listWalletEntries
@@ -30014,20 +30014,21 @@ components:
           allOf:
           - $ref: '#/components/schemas/Money'
           description: 'v0.18.228 (contract.json#debtWallet): the open and next_payment card debts of the quote''s currency
-            (absent when none; apps 0.18.228 or later). Shown only when the chosen method is card, apple_pay or google_pay
-            (texts.quoteLine), never for pay in car. Not in Quote.total and not a fare line: charged as its own charge after
-            the ride''s capture. Owner 2026-12-15 + W2: the next ride paid in the app by card, Apple Pay or Google Pay takes
-            the rider''s open and next_payment card debts of that currency, shown before confirm as Quote.cardDebt (Money;
-            absent when none; app 0.18.228 or later) and texts.quoteLine. It is charged as its OWN charge (purpose ride_debt,
-            outbox key card_debt:<debtId>:<n>) right after that ride''s capture succeeds, never inside that ride''s fare,
-            commission, driver earnings or receipt total. It counts as a try. After the 8 tries are used (W2) each next in-app
-            ride still tries once; a card hard-stopped for the debt is NEVER tried again for it, and a card stopped for authentication_required
-            / authentication_not_handled is not tried off-session again (another card, Apple Pay or Google Pay is; hardStop).
-            The networkGuard applies. A pay-in-car or wallet ride takes nothing (noCash). A disputed debt is not taken. Owner
-            Q15 (2026-12-16, NO): a pay-in-car trip never collects a card debt: it is not in the outstanding_fee line, not
-            in cashToCollect / cashDue, not in Rider.outstanding / outstandingByCurrency, not in the driver''s earnings, and
-            nothing new goes to the driver app. The debt stays for the daily try, the next ride paid in the app or Pay now.
-            The older pay-in-car fee debts (real negative balance) are collected in the car exactly as before.'
+            (absent when none; apps whose X-Contract-Version is 0.18.228 or later). Shown only when the chosen method is card,
+            apple_pay or google_pay (texts.quoteLine), never for pay in car. Not in Quote.total and not a fare line: charged
+            as its own charge after the ride''s capture. Owner 2026-12-15 + W2: the next ride paid in the app by card, Apple
+            Pay or Google Pay takes the rider''s open and next_payment card debts of that currency, shown before confirm as
+            Quote.cardDebt (Money; absent when none; apps whose X-Contract-Version is 0.18.228 or later) and texts.quoteLine.
+            It is charged as its OWN charge (purpose ride_debt, outbox key card_debt:<debtId>:<n>) right after that ride''s
+            capture succeeds, never inside that ride''s fare, commission, driver earnings or receipt total. It counts as a
+            try. After the 8 tries are used (W2) each next in-app ride still tries once; a card hard-stopped for the debt
+            is NEVER tried again for it, and a card stopped for authentication_required / authentication_not_handled is not
+            tried off-session again (another card, Apple Pay or Google Pay is; hardStop). The networkGuard applies. A pay-in-car
+            or wallet ride takes nothing (noCash). A disputed debt is not taken. Owner Q15 (2026-12-16, NO): a pay-in-car
+            trip never collects a card debt: it is not in the outstanding_fee line, not in cashToCollect / cashDue, not in
+            Rider.outstanding / outstandingByCurrency, not in the driver''s earnings, and nothing new goes to the driver app.
+            The debt stays for the daily try, the next ride paid in the app or Pay now. The older pay-in-car fee debts (real
+            negative balance) are collected in the car exactly as before.'
     RouteQuote:
       type: object
       description: 'Price for a route change after request; apply with PATCH /trips/{tripId}. Priced from the booking (owner
@@ -31233,18 +31234,19 @@ components:
           - $ref: '#/components/schemas/Money'
           description: 'v0.18.28: the balance in the asked currency (query currency), else in the currency of the rider''s
             zone. v0.18.84 (debtModel.riderWallet): may be below 0 — an unpaid fee is a negative balance (the debt). v0.18.228
-            (contract.json#debtWallet): Owner 2026-12-15 + W3: GET /wallet (app 0.18.228 or later): Wallet.balance = the real
-            balance − the card debts of that currency with status open or next_payment (per currency, never converted); Wallet.balances
-            the same for every currency (a currency with only a card debt is listed). A disputed debt is not counted in the
-            balance or in cardDebt.total (the rider objected and cannot pay it now: Pay now answers 409 card_debt_disputed);
-            it is still listed in cardDebt.debts with status disputed. Wallet.cardDebt { total, debts[] } (absent when the
-            asked currency has no open, next_payment or disputed card debt) says how much of the balance is card debt and
-            for which ride (CardDebt, oldest first). Paid and waived debts are not counted or listed. walletApplied / walletFirst
-            keep using the REAL balance (a card debt is never paid from a fare). An app below 0.18.228 (X-App-Version below
-            0.18.228, or no X-App-Version: web, local builds) gets the REAL balance in Wallet.balance / balances and no cardDebt,
-            and no Quote.cardDebt, exactly as before (like the DEBT_MODEL_SINCE gate). Reason: an older app reads a negative
-            balance as unpaid fees (texts ''You owe X'' and the pay-in-car fee line) and would tell the rider the driver collects
-            it in the car, which is false for a card debt (Q15).'
+            (contract.json#debtWallet): Owner 2026-12-15 + W3: GET /wallet (apps whose X-Contract-Version is 0.18.228 or later):
+            Wallet.balance = the real balance − the card debts of that currency with status open or next_payment (per currency,
+            never converted); Wallet.balances the same for every currency (a currency with only a card debt is listed). A
+            disputed debt is not counted in the balance or in cardDebt.total (the rider objected and cannot pay it now: Pay
+            now answers 409 card_debt_disputed); it is still listed in cardDebt.debts with status disputed. Wallet.cardDebt
+            { total, debts[] } (absent when the asked currency has no open, next_payment or disputed card debt) says how much
+            of the balance is card debt and for which ride (CardDebt, oldest first). Paid and waived debts are not counted
+            or listed. walletApplied / walletFirst keep using the REAL balance (a card debt is never paid from a fare). An
+            app built on a contract below 0.18.228 (X-Contract-Version below 0.18.228, or no X-Contract-Version) gets the
+            REAL balance in Wallet.balance / balances and no cardDebt, and no Quote.cardDebt, exactly as before (like the
+            DEBT_MODEL_SINCE gate). Reason: an older app reads a negative balance as unpaid fees (texts ''You owe X'' and
+            the pay-in-car fee line) and would tell the rider the driver collects it in the car, which is false for a card
+            debt (Q15).'
         updatedAt:
           $ref: '#/components/schemas/Timestamp'
         balances:
@@ -31258,11 +31260,11 @@ components:
           allOf:
           - $ref: '#/components/schemas/WalletCardDebt'
           description: 'v0.18.228 (contract.json#debtWallet): absent when there is no card debt in the asked currency, and
-            always for apps below 0.18.228. An app below 0.18.228 (X-App-Version below 0.18.228, or no X-App-Version: web,
-            local builds) gets the REAL balance in Wallet.balance / balances and no cardDebt, and no Quote.cardDebt, exactly
-            as before (like the DEBT_MODEL_SINCE gate). Reason: an older app reads a negative balance as unpaid fees (texts
-            ''You owe X'' and the pay-in-car fee line) and would tell the rider the driver collects it in the car, which is
-            false for a card debt (Q15).'
+            always for apps whose X-Contract-Version is below 0.18.228 or missing. An app built on a contract below 0.18.228
+            (X-Contract-Version below 0.18.228, or no X-Contract-Version) gets the REAL balance in Wallet.balance / balances
+            and no cardDebt, and no Quote.cardDebt, exactly as before (like the DEBT_MODEL_SINCE gate). Reason: an older app
+            reads a negative balance as unpaid fees (texts ''You owe X'' and the pay-in-car fee line) and would tell the rider
+            the driver collects it in the car, which is false for a card debt (Q15).'
     SavedPaymentMethod:
       type: object
       required:
@@ -56600,19 +56602,19 @@ components:
         never sees it (debtWallet.ledger, debtWallet.noBlock). Only the older pay-in-car debts count there, as before. v0.18.228
         (contract.json#debtWallet): Owner 2026-12-15 + W2: the next ride paid in the app by card, Apple Pay or Google Pay
         takes the rider''s open and next_payment card debts of that currency, shown before confirm as Quote.cardDebt (Money;
-        absent when none; app 0.18.228 or later) and texts.quoteLine. It is charged as its OWN charge (purpose ride_debt,
-        outbox key card_debt:<debtId>:<n>) right after that ride''s capture succeeds, never inside that ride''s fare, commission,
-        driver earnings or receipt total. It counts as a try. After the 8 tries are used (W2) each next in-app ride still
-        tries once; a card hard-stopped for the debt is NEVER tried again for it, and a card stopped for authentication_required
-        / authentication_not_handled is not tried off-session again (another card, Apple Pay or Google Pay is; hardStop).
-        The networkGuard applies. A pay-in-car or wallet ride takes nothing (noCash). A disputed debt is not taken. Owner
-        2026-12-15: a server job tries each open card debt on its saved card / Apple Pay / Google Pay (the ride''s payment
-        method, off-session) once a day: due when 24 h / triesPerDay have passed since its last try (or since it was made),
-        while tries < maxTries, never when cardDebtRetry.enabled is false (of the zone of the debt''s ride), never while disputed,
-        never on a hard-stopped card or a card stopped for authentication_required / authentication_not_handled, never past
-        the networkGuard. One outbox key per try (card_debt:<debtId>:<n>, n = the try number), so two server copies or a rerun
-        never charge twice. All tries used without payment: status next_payment, stopReason max_tries. At most 3 a day (triesPerDay)
-        and the networkGuard keep it within the card networks'' limits.'
+        absent when none; apps whose X-Contract-Version is 0.18.228 or later) and texts.quoteLine. It is charged as its OWN
+        charge (purpose ride_debt, outbox key card_debt:<debtId>:<n>) right after that ride''s capture succeeds, never inside
+        that ride''s fare, commission, driver earnings or receipt total. It counts as a try. After the 8 tries are used (W2)
+        each next in-app ride still tries once; a card hard-stopped for the debt is NEVER tried again for it, and a card stopped
+        for authentication_required / authentication_not_handled is not tried off-session again (another card, Apple Pay or
+        Google Pay is; hardStop). The networkGuard applies. A pay-in-car or wallet ride takes nothing (noCash). A disputed
+        debt is not taken. Owner 2026-12-15: a server job tries each open card debt on its saved card / Apple Pay / Google
+        Pay (the ride''s payment method, off-session) once a day: due when 24 h / triesPerDay have passed since its last try
+        (or since it was made), while tries < maxTries, never when cardDebtRetry.enabled is false (of the zone of the debt''s
+        ride), never while disputed, never on a hard-stopped card or a card stopped for authentication_required / authentication_not_handled,
+        never past the networkGuard. One outbox key per try (card_debt:<debtId>:<n>, n = the try number), so two server copies
+        or a rerun never charge twice. All tries used without payment: status next_payment, stopReason max_tries. At most
+        3 a day (triesPerDay) and the networkGuard keep it within the card networks'' limits.'
       required:
       - amount
       - tripId
@@ -57708,14 +57710,14 @@ components:
       additionalProperties: false
     WalletCardDebt:
       type: object
-      description: 'v0.18.228 (contract.json#debtWallet): Owner 2026-12-15 + W3: GET /wallet (app 0.18.228 or later): Wallet.balance
-        = the real balance − the card debts of that currency with status open or next_payment (per currency, never converted);
-        Wallet.balances the same for every currency (a currency with only a card debt is listed). A disputed debt is not counted
-        in the balance or in cardDebt.total (the rider objected and cannot pay it now: Pay now answers 409 card_debt_disputed);
-        it is still listed in cardDebt.debts with status disputed. Wallet.cardDebt { total, debts[] } (absent when the asked
-        currency has no open, next_payment or disputed card debt) says how much of the balance is card debt and for which
-        ride (CardDebt, oldest first). Paid and waived debts are not counted or listed. walletApplied / walletFirst keep using
-        the REAL balance (a card debt is never paid from a fare).'
+      description: 'v0.18.228 (contract.json#debtWallet): Owner 2026-12-15 + W3: GET /wallet (apps whose X-Contract-Version
+        is 0.18.228 or later): Wallet.balance = the real balance − the card debts of that currency with status open or next_payment
+        (per currency, never converted); Wallet.balances the same for every currency (a currency with only a card debt is
+        listed). A disputed debt is not counted in the balance or in cardDebt.total (the rider objected and cannot pay it
+        now: Pay now answers 409 card_debt_disputed); it is still listed in cardDebt.debts with status disputed. Wallet.cardDebt
+        { total, debts[] } (absent when the asked currency has no open, next_payment or disputed card debt) says how much
+        of the balance is card debt and for which ride (CardDebt, oldest first). Paid and waived debts are not counted or
+        listed. walletApplied / walletFirst keep using the REAL balance (a card debt is never paid from a fare).'
       required:
       - total
       - debts
