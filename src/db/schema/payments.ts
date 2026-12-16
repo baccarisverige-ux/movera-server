@@ -61,7 +61,7 @@ export interface PayoutsTable {
 export interface WalletEntriesTable {
   entry_id: string;
   rider_id: string;
-  kind: "topup" | "charge" | "refund" | "payout" | "adjustment" | "fee" | "debt_paid";
+  kind: "topup" | "charge" | "refund" | "payout" | "adjustment" | "fee" | "debt_paid" | "card_debt_paid";
   currency: string;
   amount_minor: ColumnType<string, number | string, number | string>;
   trip_id: string | null;

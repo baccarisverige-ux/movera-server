@@ -13,6 +13,7 @@ import "./cardSchema.js";
 import { contract } from "../contract/contract.js";
 import { notify } from "../notifications/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
+import { healCreditPaysCardDebt, payCardDebtWithCredit } from "./cardDebtWallet.js";
 
 type Lang = "en" | "sv" | "fr";
 
@@ -402,6 +403,8 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
     }
   }
   const state = await record(captured);
+  // v0.18.228 (debtWallet.creditPaysDebt, W3): Movera credit pays the new debt, in its own short transaction (never under the trip lock).
+  if (state === "debt") await payCardDebtWithCredit(db, trip.rider_id, trip.currency, now);
   // contract.json#cardPayments.debt: an old card debt past its retries is taken with this next card payment.
   if (state === "captured" && captured > 0) await chargeNextPaymentDebts(db, card, trip, customerId, now);
   return state;
@@ -613,6 +616,7 @@ export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settle
   });
   const due = await db.selectFrom("rider_card_debts").select(["debt_id", "rider_id", "currency", "amount_minor", "payment_method_id", "retries", "created_at"]).where("status", "=", "open").where("next_retry_at", "<=", now).where(notBackedOff(sql<string>`rider_card_debts.debt_id`, now)).orderBy("next_retry_at").limit(limit).execute();
   out.retried = await each(db, now, due, (d) => d.debt_id, async (debt) => (await retryDebt(db, card, debt, now)) !== "skipped");
+  await healCreditPaysCardDebt(db, now, limit); // v0.18.228 debtWallet.creditPaysDebt: heals a crash between the debt and the credit step
   // Fable 2 M1: card refunds queued by admin refunds (and over-charges) are sent here, no transaction open.
   try {
     out.refunded = await sendQueuedRefunds(db, cardServer(), now, limit);

@@ -35,7 +35,7 @@ describe("0198_card_debt_wallet on a database at 0177", () => {
              VALUES ('cdb_live', 'rdr_live_debt', 'trp_live_debt', 'SEK', 500, 'pm_live', 1, now(), 'open', now())`);
     const before = (await q(`SELECT * FROM rider_card_debts`)).rows;
 
-    expect(await migrate(database.pool)).toEqual(["0198_card_debt_wallet.sql"]);
+    expect(await migrate(database.pool)).toEqual(["0198_card_debt_wallet.sql", "0199_wallet_card_debt_paid.sql"]);
     expect((await q(`SELECT * FROM rider_card_debts`)).rows).toEqual(before.map((r) => ({ ...r, last_try_at: null, stop_reason: null, last_decline_code: null, disputed_reason: null, disputed_at: null, disputed_by: null })));
     expect((await q(`SELECT count(*)::int AS n FROM rider_card_debt_tries`)).rows).toEqual([{ n: 0 }]);
     await q(`UPDATE rider_card_debts SET status = 'disputed' WHERE debt_id = 'cdb_live'`);
