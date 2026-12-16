@@ -365,7 +365,8 @@ describe("5 debt retries (v0.18.228: daily, replacing 1 h / 24 h / 72 h), then t
     await db.updateTable("trips").set({ status: "no_show", ended_at: sim.clock.now, payment_status: "captured", fare_minor: 1000, wallet_applied_minor: 0 }).where("trip_id", "=", body["tripId"]).execute();
     calls.length = 0;
     await sweep();
-    expect(ops("charge")).toEqual([expect.objectContaining({ amountMinor: 700, idempotencyKey: `card_debt:${debtId}:next:${body["tripId"]}` })]);
+    // v0.18.228 (debtWallet.nextRide): the next ride's try uses the debt's next key (3 tries made: :3).
+    expect(ops("charge")).toEqual([expect.objectContaining({ amountMinor: 700, idempotencyKey: `card_debt:${debtId}:3` })]);
     expect((await db.selectFrom("rider_card_debts").select("status").where("debt_id", "=", debtId).executeTakeFirstOrThrow()).status).toBe("paid");
   });
 });

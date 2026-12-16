@@ -132,7 +132,8 @@ export interface StripeCardApi {
   hold(input: { amountMinor: number; currency: string; customerId: string; paymentMethodId: string; metadata: Record<string, string>; idempotencyKey: string; offSession?: boolean }): Promise<CardIntent>;
   capture(input: { paymentIntentId: string; amountMinor: number; idempotencyKey: string }): Promise<CardIntent>;
   /** An off-session charge on a saved card (the difference above the hold, a debt retry). */
-  charge(input: { amountMinor: number; currency: string; customerId: string; paymentMethodId: string; metadata: Record<string, string>; idempotencyKey: string }): Promise<CardIntent>;
+  /** v0.18.228 (contract.json#debtWallet.payNow): offSession false = the rider is in the app (Pay now): no off_session, 3-D Secure may answer requires_action. Default off-session. */
+  charge(input: { amountMinor: number; currency: string; customerId: string; paymentMethodId: string; metadata: Record<string, string>; idempotencyKey: string; offSession?: boolean }): Promise<CardIntent>;
   cancel(paymentIntentId: string): Promise<void>;
   retrieveIntent(id: string): Promise<StoredIntent>;
   /** Held (requires_capture / requires_action) PaymentIntents made in the window, for the orphan sweep. */
@@ -290,8 +291,10 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     async capture({ paymentIntentId, amountMinor, idempotencyKey }) {
       return intent(await post(`payment_intents/${encodeURIComponent(paymentIntentId)}/capture`, { amount_to_capture: String(amountMinor), "expand[]": "latest_charge.balance_transaction" }, idempotencyKey));
     },
-    async charge({ amountMinor, currency, customerId, paymentMethodId, metadata, idempotencyKey }) {
-      const form = meta({ amount: String(amountMinor), currency: currency.toLowerCase(), customer: customerId, payment_method: paymentMethodId, off_session: "true", confirm: "true", statement_descriptor_suffix: STATEMENT_SUFFIX, "expand[]": "latest_charge.balance_transaction" }, metadata);
+    async charge({ amountMinor, currency, customerId, paymentMethodId, metadata, idempotencyKey, offSession }) {
+      // v0.18.228 (debtWallet.payNow): an on-session charge (the rider is in the app) may ask for 3-D Secure (requires_action).
+      const session: Record<string, string> = offSession === false ? { "automatic_payment_methods[enabled]": "true", "automatic_payment_methods[allow_redirects]": "never" } : { off_session: "true" };
+      const form = meta({ amount: String(amountMinor), currency: currency.toLowerCase(), customer: customerId, payment_method: paymentMethodId, ...session, confirm: "true", statement_descriptor_suffix: STATEMENT_SUFFIX, "expand[]": "latest_charge.balance_transaction" }, metadata);
       return intent(await post("payment_intents", form, idempotencyKey));
     },
     async cancel(paymentIntentId) {

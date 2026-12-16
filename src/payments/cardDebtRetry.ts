@@ -128,19 +128,36 @@ const triesBefore = async (ex: Executor, d: Pick<DebtRow, "debt_id" | "retries">
  * answer with its decline / advice code (an op declined); any other error is thrown and leaves the op pending.
  * Exported so a test can stop a run right after the charge (a crash before the record).
  */
-export async function chargeDebtTry(db: Db, card: StripeCardApi, debt: DebtRow, now: Date, customerOf?: (riderId: string) => Promise<string>): Promise<{ key: string; k: number; op: OpRow }> {
+export type TryOptions = { kind?: TryKind; paymentMethodId?: string; key?: string };
+export type TryKind = "daily" | "next_ride" | "pay_now";
+/** The bank wants the rider (on-session 3-D Secure): not an answer yet, so never a try; the op stays pending. */
+export class DebtActionRequired extends Error {
+  constructor(readonly paymentIntentId: string) {
+    super(`card debt charge ${paymentIntentId} needs the rider's bank check`);
+    this.name = "DebtActionRequired";
+  }
+}
+export async function chargeDebtTry(db: Db, card: StripeCardApi, debt: DebtRow, now: Date, opts: TryOptions = {}): Promise<{ key: string; k: number; op: OpRow }> {
   const k = await triesBefore(db, debt);
-  const key = keyOf(debt.debt_id, k);
+  const key = opts.key ?? keyOf(debt.debt_id, k);
+  const kind = opts.kind ?? "daily";
   const planned = await plannedOp(db, key);
-  const customerId = planned ? "" : customerOf ? await customerOf(debt.rider_id) : await defaultCustomer(db, card, debt.rider_id, now);
-  const payload = { amountMinor: Number(debt.amount_minor), currency: debt.currency, customerId, paymentMethodId: debt.payment_method_id!, metadata: { purpose: "ride_debt", debtId: debt.debt_id } };
+  const customerId = planned ? "" : await defaultCustomer(db, card, debt.rider_id, now);
+  // Carry-over a1: the kind, card and session of the try are stored with it, so a run that finishes it after a crash
+  // records THAT kind (never "daily" by default).
+  const payload = { amountMinor: Number(debt.amount_minor), currency: debt.currency, customerId, paymentMethodId: opts.paymentMethodId ?? debt.payment_method_id!, metadata: { purpose: "ride_debt", debtId: debt.debt_id, riderId: debt.rider_id }, kind, offSession: kind !== "pay_now" };
   const op = await stripeOnce<typeof payload>(
     db,
     { key, kind: "charge", ref: debt.debt_id, payload },
     now,
     async (p, stripeKey) => {
       try {
-        return answerOf(await card.charge({ ...p, metadata: { ...p.metadata, op: key }, idempotencyKey: stripeKey }));
+        const intent = await card.charge({ amountMinor: p.amountMinor, currency: p.currency, customerId: p.customerId, paymentMethodId: p.paymentMethodId, metadata: { ...p.metadata, op: key }, idempotencyKey: stripeKey, offSession: p.offSession !== false });
+        if (intent.status === "requires_action") {
+          await db.updateTable("card_ops").set({ stripe_id: intent.id }).where("op_key", "=", key).where("status", "=", "pending").execute();
+          throw new DebtActionRequired(intent.id);
+        }
+        return answerOf(intent);
       } catch (e) {
         // debtWallet.hardStop: the decline is an answer (with its codes), never an outage.
         if (e instanceof CardDeclined) return { id: "", ok: false, result: { declineCode: e.declineCode, adviceCode: e.adviceCode ?? null } };
@@ -166,16 +183,21 @@ async function defaultCustomer(db: Db, card: StripeCardApi, riderId: string, now
  * the Fable 2 M1 rule of debtCharged). Declined: the try is counted, stop rules applied. Returns the state, or
  * "skipped" when another run recorded this try.
  */
-export async function recordDebtTry(db: Db, debtId: string, kind: "daily" | "next_ride" | "pay_now", k: number, key: string, op: OpRow, now: Date): Promise<"paid" | "declined" | "skipped"> {
+export async function recordDebtTry(db: Db, debtId: string, key: string, op: OpRow, now: Date): Promise<"paid" | "declined" | "skipped"> {
   if (op.status === "pending") return "skipped";
+  const stored = (op.payload ?? {}) as { kind?: TryKind; paymentMethodId?: string; offSession?: boolean };
+  const kind: TryKind = stored.kind ?? (key.includes(":next:") ? "next_ride" : "daily");
   const out = await db.transaction().execute(async (trx) => {
-    const d = await trx.selectFrom("rider_card_debts as d").leftJoin("trips as t", "t.trip_id", "d.trip_id").select(["d.debt_id", "d.rider_id", "d.trip_id", "d.status", "d.amount_minor", "d.currency", "d.payment_method_id", "d.retries", "t.zone_id", "t.ended_at", "d.created_at"]).where("d.debt_id", "=", debtId).forUpdate("d").executeTakeFirstOrThrow();
+    const d = await trx.selectFrom("rider_card_debts as d").leftJoin("trips as t", "t.trip_id", "d.trip_id").select(["d.debt_id", "d.rider_id", "d.trip_id", "d.status", "d.amount_minor", "d.currency", "d.payment_method_id", "d.retries", "d.paid_by", "t.zone_id", "t.ended_at", "d.created_at"]).where("d.debt_id", "=", debtId).forUpdate("d").executeTakeFirstOrThrow();
+    // The try's number is read under the debt lock (old retries + rows), so whichever path records next gets the next n.
+    const k = await triesBefore(trx, d);
+    const ownClaim = d.paid_by?.startsWith("claim:") ? { paid_by: null } : {};
     const declineCode = typeof op.result["declineCode"] === "string" ? op.result["declineCode"] : op.status === "declined" ? "card_declined" : null;
     const adviceCode = typeof op.result["adviceCode"] === "string" ? op.result["adviceCode"] : null;
     const result = op.status === "done" ? "paid" : declineCode !== null && OFF.has(declineCode) ? "action_required" : "declined";
     const inserted = await trx
       .insertInto("rider_card_debt_tries")
-      .values({ debt_id: debtId, n: k + 1, kind, payment_method_id: d.payment_method_id, off_session: kind !== "pay_now", result, decline_code: op.status === "done" ? null : declineCode, advice_code: op.status === "done" ? null : adviceCode, op_key: key, at: now })
+      .values({ debt_id: debtId, n: k + 1, kind, payment_method_id: stored.paymentMethodId ?? d.payment_method_id, off_session: stored.offSession ?? kind !== "pay_now", result, decline_code: op.status === "done" ? null : declineCode, advice_code: op.status === "done" ? null : adviceCode, op_key: key, at: now })
       .onConflict((oc) => oc.doNothing())
       .returning("n")
       .executeTakeFirst();
@@ -185,15 +207,15 @@ export async function recordDebtTry(db: Db, debtId: string, kind: "daily" | "nex
     if (op.status === "done") {
       const charged = (await plannedOp(trx, key))?.amountMinor ?? Number(d.amount_minor);
       if (owedNow > 0) await trx.updateTable("rider_card_debts").set({ status: "paid", paid_at: now, paid_by: kind === "daily" ? "retry" : kind, next_retry_at: null, paid_intent_id: op.stripeId, last_try_at: now, last_decline_code: null }).where("debt_id", "=", debtId).execute();
-      else await trx.updateTable("rider_card_debts").set({ last_try_at: now }).where("debt_id", "=", debtId).execute();
+      else await trx.updateTable("rider_card_debts").set({ last_try_at: now, ...ownClaim }).where("debt_id", "=", debtId).execute();
       if (charged > owedNow && op.stripeId) await queueRefundOn(trx, d.trip_id, op.stripeId, charged - owedNow, now);
       return { state: "paid" as const, d, amount: charged, notice: owedNow > 0 ? "paid" : null };
     }
-    const after = afterTry({ before: { status: d.status, tries: k }, paymentMethodId: d.payment_method_id ?? "", result: "declined", declineCode, adviceCode, maxTries: settings.maxTries });
+    const after = afterTry({ before: { status: d.status, tries: k }, paymentMethodId: stored.paymentMethodId ?? d.payment_method_id ?? "", result: "declined", declineCode, adviceCode, maxTries: settings.maxTries });
     const keep = d.status === "open" || d.status === "next_payment";
     await trx
       .updateTable("rider_card_debts")
-      .set({ last_try_at: now, last_decline_code: declineCode, ...(keep ? { status: after.status as "open" | "next_payment", stop_reason: after.stopReason, next_retry_at: null } : {}) })
+      .set({ last_try_at: now, last_decline_code: declineCode, ...ownClaim, ...(keep ? { status: after.status as "open" | "next_payment", stop_reason: after.stopReason, next_retry_at: null } : {}) })
       .where("debt_id", "=", debtId)
       .execute();
     const notice = after.stoppedPaymentMethodIds.length > 0 ? "tryStopped" : after.offSessionStoppedPaymentMethodIds.length > 0 ? "tryNeedsYou" : "tryFailed";
@@ -218,8 +240,9 @@ async function noticeTry(db: Db, d: { rider_id: string; trip_id: string; currenc
 export async function dailyTry(db: Db, card: StripeCardApi, debt: DebtRow, now: Date): Promise<boolean> {
   const k = await triesBefore(db, debt);
   const inFlight = await plannedOp(db, keyOf(debt.debt_id, k));
+  if (inFlight && (inFlight.payload as { kind?: string } | null)?.kind && (inFlight.payload as { kind?: string }).kind !== "daily") return false; // finished by the unrecorded pass with its own kind
   if (!inFlight) {
-    if (liveClaim(debt.paid_by, now) || !debt.payment_method_id) return false;
+    if ((liveClaim(debt.paid_by, now) && !debt.paid_by?.endsWith(`:${keyOf(debt.debt_id, k)}`)) || !debt.payment_method_id) return false;
     const zone = (await db.selectFrom("trips").select("zone_id").where("trip_id", "=", debt.trip_id).executeTakeFirst())?.zone_id ?? null;
     const settings = await retrySettingsOfZone(db, zone);
     const rows = await db.selectFrom("rider_card_debt_tries").select(["payment_method_id", "off_session", "result", "decline_code", "advice_code", "at"]).where("debt_id", "=", debt.debt_id).execute();
@@ -228,8 +251,29 @@ export async function dailyTry(db: Db, card: StripeCardApi, debt: DebtRow, now: 
     const rule = mayTry({ kind: "daily", debt: { status: debt.status, tries: k, stoppedPaymentMethodIds: stopped.hard, offSessionStoppedPaymentMethodIds: stopped.offSession }, hoursSinceLastTry: since, method: "card", paymentMethodId: debt.payment_method_id, settings, cardOffSessionTries: guardCounts(rows, debt.payment_method_id, now) });
     if (!rule.ok) return false;
   }
-  const { key, k: k2, op } = await chargeDebtTry(db, card, debt, now);
-  return (await recordDebtTry(db, debt.debt_id, "daily", k2, key, op, now)) !== "skipped";
+  const key = keyOf(debt.debt_id, k);
+  if (!(await claimDebt(db, debt.debt_id, "daily", key, DEBT_LEASE_MS, now))) return false;
+  const { op } = await chargeDebtTry(db, card, debt, now, { kind: "daily", key });
+  return (await recordDebtTry(db, debt.debt_id, key, op, now)) !== "skipped";
+}
+
+/** One claim for daily, next ride and Pay now (the paid_by lease, the format of the v0.18.223 next-ride claim). */
+export const DEBT_LEASE_MS = 10 * 60 * 1000;
+export const PAY_NOW_LEASE_MS = 30 * 60 * 1000;
+export const claimOf = (kind: TryKind, until: number, key: string) => `claim:${kind}:${until}:${key}`;
+/**
+ * Takes the debt for one try: only an open / next_payment debt that no live claim holds (a dead one, its lease over,
+ * is free), or one this same key already holds (a rerun). False = another path is trying it now.
+ */
+export async function claimDebt(db: Executor, debtId: string, kind: TryKind, key: string, leaseMs: number, now: Date): Promise<boolean> {
+  const res = await db
+    .updateTable("rider_card_debts")
+    .set({ paid_by: claimOf(kind, now.getTime() + leaseMs, key) })
+    .where("debt_id", "=", debtId)
+    .where("status", "in", ["open", "next_payment"])
+    .where((eb) => eb.or([eb("paid_by", "is", null), sql<boolean>`(paid_by LIKE 'claim:%' AND (split_part(paid_by, ':', 3)::bigint <= ${now.getTime()} OR paid_by LIKE ${"%:" + key}))`]))
+    .executeTakeFirst();
+  return Number(res.numUpdatedRows) === 1;
 }
 
 /**
@@ -258,8 +302,15 @@ export async function dailyCardDebtTries(db: Db, card: StripeCardApi, now: Date,
     .select(["d.debt_id", "d.rider_id", "d.trip_id", "d.currency", "d.amount_minor", "d.payment_method_id", "d.retries", "d.status", "d.created_at", "d.last_try_at", "d.paid_by", "o.op_key"])
     .where("o.kind", "=", "charge")
     .where("o.op_key", "like", "card_debt:%")
-    .where("o.op_key", "not like", "%:next:%")
-    .where(sql<boolean>`split_part(o.op_key, ':', 3) ~ '^[0-9]+$' AND split_part(o.op_key, ':', 3)::int >= d.retries`)
+    // Old-model keys below the old retries count were recorded by the old model; an old next-ride key only while its
+    // debt is still owed; a Pay now op still pending waits for its bank check (cleanupPayNowIntents).
+    .where(sql<boolean>`((split_part(o.op_key, ':', 3) ~ '^[0-9]+$' AND split_part(o.op_key, ':', 3)::int >= d.retries)
+      OR (split_part(o.op_key, ':', 3) = 'next' AND d.status IN ('open', 'next_payment'))
+      OR (split_part(o.op_key, ':', 3) = 'pay' AND o.status <> 'pending' AND coalesce(o.result->>'abandoned', 'false') <> 'true'))`)
+    // Carry-over a2: only the last 35 days are read again, plus anything still pending (of any age).
+    .where((eb) => eb.or([eb("o.status", "=", "pending"), eb("o.created_at", ">=", new Date(now.getTime() - 35 * 24 * HOUR_MS))]))
+    // A pending op made in this very run (its send just failed) is left to the next run's back-off, never resent at once.
+    .where((eb) => eb.or([eb("o.status", "<>", "pending"), eb("o.created_at", "<=", new Date(now.getTime() - 60_000))]))
     .where(({ not, exists, selectFrom }) => not(exists(selectFrom("rider_card_debt_tries as r").select("r.n").whereRef("r.op_key", "=", "o.op_key"))))
     .where(notBackedOff(sql<string>`d.debt_id`, now))
     .limit(limit)
@@ -269,8 +320,13 @@ export async function dailyCardDebtTries(db: Db, card: StripeCardApi, now: Date,
 
 /** Finishes one try left in the outbox (its stored payload, its own key) and records it. */
 async function finishTry(db: Db, card: StripeCardApi, debt: DebtRow & { op_key: string }, now: Date): Promise<boolean> {
-  const k = Number(debt.op_key.split(":")[2]);
-  if (k !== (await triesBefore(db, debt))) return false; // not the next try of this debt (recorded meanwhile)
-  const { key, op } = await chargeDebtTry(db, card, debt, now);
-  return (await recordDebtTry(db, debt.debt_id, "daily", k, key, op, now)) !== "skipped";
+  const planned = await plannedOp(db, debt.op_key);
+  if (!planned) return false;
+  if (planned.status === "pending") {
+    const kind = (planned.payload as { kind?: TryKind } | null)?.kind ?? (debt.op_key.includes(":next:") ? "next_ride" : "daily");
+    if (!(await claimDebt(db, debt.debt_id, kind, debt.op_key, DEBT_LEASE_MS, now)) && (debt.status === "open" || debt.status === "next_payment")) return false;
+    const { op } = await chargeDebtTry(db, card, debt, now, { key: debt.op_key, kind });
+    return (await recordDebtTry(db, debt.debt_id, debt.op_key, op, now)) !== "skipped";
+  }
+  return (await recordDebtTry(db, debt.debt_id, debt.op_key, planned, now)) !== "skipped";
 }

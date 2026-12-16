@@ -53,6 +53,8 @@ beforeEach(async () => {
   await db().updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now }).where("ended_at", "is", null).execute();
   await db().updateTable("trips").set({ card_state: "released" }).where("card_state", "=", "held").execute();
   await db().deleteFrom("card_job_failures").execute();
+  // Step 5 (debtWallet.nextRide): a card ride's capture takes the rider's open debts; each test starts without old ones.
+  await db().updateTable("rider_card_debts").set({ status: "waived" }).where("status", "in", ["open", "next_payment", "disputed"]).execute();
 });
 
 describe("W1: above the hold, ONE off-session charge of the full rest", () => {

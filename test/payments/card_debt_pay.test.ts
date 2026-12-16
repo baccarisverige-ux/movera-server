@@ -337,12 +337,16 @@ describe("GET /rider/card-debts (debtWallet.cardDebts)", () => {
 });
 
 describe("Q15 again: the driver never sees a debt taken with a card ride", () => {
-  it("the driver's trip view after a card ride that took a debt equals one without", async () => {
-    await debt(700, { status: "next_payment" });
+  it("the ride that takes a debt: every trip column but the card capture is unchanged (fare, earnings, commission, cash, receipt money)", async () => {
+    const a = await debt(700, { status: "next_payment" });
     const ride = await endedCardRide();
+    const before = await db().selectFrom("trips").selectAll().where("trip_id", "=", ride).executeTakeFirstOrThrow();
     await cardSweep(db(), sim.clock.now);
-    const finish = await db().selectFrom("trips").select(["cash_collected_minor", "driver_earnings_minor", "fare_minor"]).where("trip_id", "=", ride).executeTakeFirstOrThrow();
-    expect([Number(finish.cash_collected_minor ?? 0), Number(finish.fare_minor)]).toEqual([0, 2_000]);
+    expect(chargesOf(a.id)).toHaveLength(1);
+    const after = await db().selectFrom("trips").selectAll().where("trip_id", "=", ride).executeTakeFirstOrThrow();
+    const strip = (r: Record<string, unknown>) => Object.fromEntries(Object.entries(r).filter(([k]) => !["card_state", "card_captured_minor", "card_available_on", "payment_status", "updated_at", "version"].includes(k)));
+    expect(strip(after)).toEqual(strip(before));
+    expect([Number(after.fare_minor), Number(after.card_captured_minor), Number(after.cash_collected_minor ?? 0)]).toEqual([2_000, 2_000, 0]);
     expect(driver).toBeTruthy();
   });
 });

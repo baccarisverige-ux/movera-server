@@ -36,7 +36,7 @@ async function maxTriesOf(ex: Executor, zoneId: string | null): Promise<number> 
 }
 
 /** The rider's listed card debts (open, next_payment, disputed) as CardDebt, oldest first; one currency or all. */
-export async function cardDebtsOf(ex: Executor, riderId: string, currency?: string) {
+export async function cardDebtsOf(ex: Executor, riderId: string, currency?: string, only?: { debtId: string }) {
   let q = ex
     .selectFrom("rider_card_debts as d")
     .leftJoin("trips as t", "t.trip_id", "d.trip_id")
@@ -47,7 +47,7 @@ export async function cardDebtsOf(ex: Executor, riderId: string, currency?: stri
       eb.selectFrom("rider_card_debt_tries as r").select("r.result").whereRef("r.debt_id", "=", "d.debt_id").orderBy("r.n", "desc").limit(1).as("last_result"),
     ])
     .where("d.rider_id", "=", riderId)
-    .where("d.status", "in", [...LISTED]);
+    .where((eb) => (only ? eb("d.debt_id", "=", only.debtId) : eb("d.status", "in", [...LISTED])));
   if (currency !== undefined) q = q.where("d.currency", "=", currency);
   const rows = await q.orderBy("d.created_at").orderBy("d.debt_id").execute();
   const out = [];
@@ -122,7 +122,7 @@ export async function creditPaysCardDebt(trx: Trx, riderId: string, currency: st
     .where("d.rider_id", "=", riderId)
     .where("d.currency", "=", currency)
     .where("d.status", "in", [...COUNTED])
-    .where((eb) => eb.or([eb("d.paid_by", "is", null), sql<boolean>`d.paid_by LIKE 'claim:%' AND split_part(d.paid_by, ':', 3)::bigint <= ${now.getTime()}`]))
+    .where((eb) => eb.or([eb("d.paid_by", "is", null), sql<boolean>`(d.paid_by LIKE 'claim:%' AND split_part(d.paid_by, ':', 3)::bigint <= ${now.getTime()})`]))
     .orderBy("d.created_at")
     .orderBy("d.debt_id")
     .forUpdate("d")
@@ -166,7 +166,7 @@ export async function healCreditPaysCardDebt(db: Db, now: Date, limit = 50): Pro
       .select(["d.rider_id", "d.currency"])
       .distinct()
       .where("d.status", "in", [...COUNTED])
-      .where((eb) => eb.or([eb("d.paid_by", "is", null), sql<boolean>`d.paid_by LIKE 'claim:%' AND split_part(d.paid_by, ':', 3)::bigint <= ${now.getTime()}`]))
+      .where((eb) => eb.or([eb("d.paid_by", "is", null), sql<boolean>`(d.paid_by LIKE 'claim:%' AND split_part(d.paid_by, ':', 3)::bigint <= ${now.getTime()})`]))
       .where("w.balance_minor", ">", "0")
       .limit(limit)
       .execute();
