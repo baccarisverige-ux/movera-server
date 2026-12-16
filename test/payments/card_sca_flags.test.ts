@@ -123,7 +123,7 @@ describe("M3: a route change's 3-D Secure check is finished in the app, never ca
     expect(fake.ops("cancel")).toEqual([]);
     expect((await tripRow(tripId)).fare_minor).toBe(before.fare_minor);
     // The app reads the secret of its own route-change hold.
-    expect((await rider.get(`/rider/cards/intents/${pi}`)).body).toEqual({ paymentIntentId: pi, clientSecret: `${pi}_secret`, status: "requires_action" });
+    expect((await rider.get(`/rider/cards/intents/${pi}`)).body).toEqual({ paymentIntentId: pi, clientSecret: `${pi}_secret`, status: "requires_action", publishableKey: "pk_test_fake" }); // v0.18.228 (Fable step-8 G1, updated, not removed): + the PUBLIC key
     fake.confirm3ds(pi);
     fake.state.holdStatus = "requires_capture";
     const second = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, routeQuoteId, paymentIntentId: pi });

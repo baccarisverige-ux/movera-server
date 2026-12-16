@@ -480,7 +480,7 @@ describe("Fable fixes 2026-12-14", () => {
     const piId = (first.body["details"] as string[]).find((d) => d.startsWith("paymentIntentId:"))!.split(":")[1]!;
     // Fable security 6: never the secret in the error; the app reads it from its own intent.
     expect(JSON.stringify(first.body)).not.toContain("secret");
-    expect((await rider.get(`/rider/cards/intents/${piId}`)).body).toEqual({ paymentIntentId: piId, clientSecret: `${piId}_secret`, status: "requires_action" });
+    expect((await rider.get(`/rider/cards/intents/${piId}`)).body).toEqual({ paymentIntentId: piId, clientSecret: `${piId}_secret`, status: "requires_action", publishableKey: "pk_test_fake" }); // v0.18.228 (Fable step-8 G1, updated, not removed): + the PUBLIC key
     const otherRider = await sim.rider(2);
     expect((await otherRider.get(`/rider/cards/intents/${piId}`)).status).toBe(404);
     expect(ops("cancel")).toEqual([]);

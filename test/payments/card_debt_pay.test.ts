@@ -263,6 +263,34 @@ describe("Pay now (POST /rider/card-debts/{tripId}/pay)", () => {
     expect(await debtOf(a.id)).toMatchObject({ status: "paid", paid_by: "pay_now", paid_intent_id: pi });
     expect((await rowsOf(a.id)).map((r) => [r.kind, r.result, r.off_session])).toEqual([["pay_now", "paid", false]]);
   });
+  it("Fable step-8 G1: the 3-D Secure answer carries the PUBLIC key (pk_test_ / pk_live_), never a secret key", async () => {
+    const a = await debt();
+    fake.state.chargeRequiresAction = true;
+    const first = await pay(a.tripId, { paymentMethodId: pmOf(rider) });
+    const pi = ((first.body["details"] as string[]).find((d) => d.startsWith("paymentIntentId:")) ?? "").split(":")[1]!;
+    const secret = await rider.get(`/rider/cards/intents/${pi}`);
+    expect(secret.status).toBe(200);
+    expect(secret.body).toMatchObject({ paymentIntentId: pi, status: "requires_action", publishableKey: "pk_test_fake" });
+    expect(JSON.stringify(secret.body)).not.toMatch(/"(sk|rk)_/);
+    // A server set up with a secret key in the publishable slot never sends it: the key is left out.
+    const api = fake.api as { publishableKey: string };
+    const before = api.publishableKey;
+    try {
+      for (const wrong of ["sk_live_abc", "rk_live_abc", "sk_test_abc", ""]) {
+        api.publishableKey = wrong;
+        const again = await rider.get(`/rider/cards/intents/${pi}`);
+        expect(again.status).toBe(200);
+        expect(again.body["publishableKey"], wrong).toBeUndefined();
+        expect(JSON.stringify(again.body)).not.toMatch(/(sk|rk)_(live|test)/);
+      }
+    } finally {
+      api.publishableKey = before;
+    }
+    // Leave nothing open for the next cases: the bank check is finished and the debt paid.
+    fake.state.chargeRequiresAction = false;
+    fake.finishCharge3ds(pi);
+    expect((await pay(a.tripId, { paymentMethodId: pmOf(rider), paymentIntentId: pi })).status).toBe(200);
+  });
   it("3-D Secure adoption is refused for another rider's intent, another debt's, or one not succeeded", async () => {
     const a = await debt();
     const b = await debt(500);
