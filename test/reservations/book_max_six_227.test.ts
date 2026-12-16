@@ -129,3 +129,65 @@ describe("v0.18.227 a ride booked further ahead before the change is untouched",
     expect(row.hold_expires_at!.getTime()).toBeGreaterThanOrEqual(row.scheduled_at!.getTime());
   });
 });
+
+describe("v0.18.227 what 6 days means for the card hold (Fable B review; rideCard.ts holdEndOf / REHOLD_BEFORE_PICKUP_MS, unchanged)", () => {
+  /** A card ride booked 6 days − 1 min ahead; the hold's end is the network's capture_before when Stripe says it. */
+  async function bookedSixDays(captureBeforeDays: number | null) {
+    await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card", "apple_pay", "google_pay"], cardPayments: { on: true, holdPercent: 20 } }));
+    const pm = `pm_card__${rider.id}`;
+    if (!(await sim.db.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", pm).where("removed_at", "is", null).executeTakeFirst())) {
+      expect((await rider.post("/rider/cards", { paymentMethodId: pm, consent: true })).status).toBe(201);
+    }
+    await storedMaxAhead(null);
+    const bookedAt = sim.clock.now;
+    const original = fake.card.hold;
+    if (captureBeforeDays !== null) {
+      fake.card.hold = async (i) => ({ ...(await original(i)), captureBefore: new Date(bookedAt.getTime() + captureBeforeDays * DAY * 60_000) });
+    }
+    try {
+      const booked = await bookAt(6 * DAY - 1, { paymentMethod: "card", paymentMethodId: pm });
+      expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+      return booked.body["tripId"] as string;
+    } finally {
+      fake.card.hold = original;
+    }
+  }
+  const row = (tripId: string) => sim.db.selectFrom("trips").select(["card_state", "hold_expires_at", "scheduled_at", "payment_intent_id"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+
+  it("(a) the card network gives 7 days (capture_before = booking + 7 d): no new hold, the booking hold covers pickup", async () => {
+    const tripId = await bookedSixDays(7);
+    const before = await row(tripId);
+    expect(before.hold_expires_at!.getTime()).toBeGreaterThan(before.scheduled_at!.getTime());
+    const saved = sim.clock.now;
+    sim.clock.now = new Date(before.scheduled_at!.getTime() - 20 * 3600_000);
+    try {
+      fake.reset();
+      const out = await cardSweep(sim.db, sim.clock.now);
+      expect(out.renewed).toBe(0);
+      const after = await row(tripId);
+      expect([after.card_state, after.payment_intent_id]).toEqual(["held", before.payment_intent_id]);
+      expect(after.hold_expires_at!.getTime()).toBeGreaterThanOrEqual(after.scheduled_at!.getTime());
+    } finally {
+      sim.clock.now = saved;
+    }
+  });
+
+  it("(b) Stripe does not say (the server assumes 5 days): ONE new hold about a day before pickup, and it covers pickup", async () => {
+    const tripId = await bookedSixDays(null);
+    const before = await row(tripId);
+    expect(before.hold_expires_at!.getTime()).toBeLessThan(before.scheduled_at!.getTime());
+    const saved = sim.clock.now;
+    sim.clock.now = new Date(before.scheduled_at!.getTime() - 20 * 3600_000);
+    try {
+      fake.reset();
+      const out = await cardSweep(sim.db, sim.clock.now);
+      expect(out.renewed).toBe(1);
+      const after = await row(tripId);
+      expect(after.card_state).toBe("held");
+      expect(after.payment_intent_id).not.toBe(before.payment_intent_id);
+      expect(after.hold_expires_at!.getTime()).toBeGreaterThanOrEqual(after.scheduled_at!.getTime());
+    } finally {
+      sim.clock.now = saved;
+    }
+  });
+});
