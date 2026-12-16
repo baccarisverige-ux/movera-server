@@ -48,13 +48,13 @@ async function signIn(phone: string, as: "rider" | "driver"): Promise<string> {
   expect(v.statusCode, v.body).toBe(200);
   return v.json().accessToken as string;
 }
-/** 5 wrong codes on one e-mail challenge (the account change verify answers 400 to each; the try after them is 429). */
+/** 5 wrong codes on one e-mail challenge (step 2d: 1–4 answer 400, the 5th is already 429, as sign-in). */
 async function fiveWrong(me: string, address: string) {
   const s = await post("/account/email/change", { email: address }, me);
   expect(s.statusCode, s.body).toBe(200);
-  for (let i = 1; i <= OTP.maxAttempts + 1; i++) {
+  for (let i = 1; i <= OTP.maxAttempts; i++) {
     const r = await post("/account/email/verify", { challengeId: s.json().challengeId, code: "000000" }, me);
-    expect(r.statusCode).toBe(i <= OTP.maxAttempts ? 400 : 429);
+    expect(r.statusCode).toBe(i < OTP.maxAttempts ? 400 : 429);
   }
 }
 
@@ -95,8 +95,7 @@ describe.each(["rider", "driver"] as const)("2c %s: a start while the wrong trie
     const again = await post("/account/email/change", { email: `${as}-b@example.se` }, me);
     expect(again.statusCode).toBe(200);
     expect(mails).toHaveLength(2);
-    // The 5th wrong code overall is the last one taken; the try after it is locked.
-    expect((await post("/account/email/verify", { challengeId: again.json().challengeId, code: "000000" }, me)).statusCode).toBe(400);
+    // The 5th wrong code overall (step 2d: answered 429 itself).
     expect((await post("/account/email/verify", { challengeId: again.json().challengeId, code: "000000" }, me)).statusCode).toBe(429);
   });
 });
@@ -121,15 +120,15 @@ describe("2c: the refusal tells nothing about the address", () => {
   });
 });
 
-describe("2c facts: the phone change keeps no carry-over (unchanged)", () => {
-  it("5 wrong codes on a phone change → a new start gives a fresh code that works", async () => {
+describe("2c facts, changed by step 2d: the phone change now counts wrong tries per account too", () => {
+  it("5 wrong codes on a phone change → a new start is refused (429 otp_too_many_attempts); details in account_change_tries_2d", async () => {
     const me = await signIn(freshPhone(), "rider");
     const target = freshPhone();
     const s = (await post("/account/phone/change", { phone: target }, me)).json();
-    for (let i = 1; i <= OTP.maxAttempts + 1; i++) expect((await post("/account/phone/verify", { phone: target, sessionId: s.sessionId, code: "000000" }, me)).statusCode).toBe(i <= OTP.maxAttempts ? 400 : 429);
+    for (let i = 1; i <= OTP.maxAttempts; i++) expect((await post("/account/phone/verify", { phone: target, sessionId: s.sessionId, code: "000000" }, me)).statusCode).toBe(i < OTP.maxAttempts ? 400 : 429);
     advance(OTP.retryAfterSeconds + 1);
     const again = await post("/account/phone/change", { phone: target }, me);
-    expect(again.statusCode, again.body).toBe(200);
-    expect((await post("/account/phone/verify", { phone: target, sessionId: again.json().sessionId, code: TEST_CODE }, me)).statusCode).toBe(200);
+    expect(again.statusCode, again.body).toBe(429);
+    expect(again.json()).toMatchObject({ reason: "otp_too_many_attempts" });
   });
 });

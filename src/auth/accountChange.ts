@@ -77,20 +77,47 @@ async function startsLeft(ex: Executor, who: Who, kind: "phone" | "email", now: 
 async function recordStart(ex: Executor, who: Who, kind: "phone" | "email", now: Date): Promise<void> {
   await ex.insertInto("account_change_starts").values({ actor: who.actor, subject_id: who.subjectId, kind, at: now }).execute();
 }
-async function checkStart(ex: Executor, who: Who, kind: "phone" | "email", now: Date): Promise<void> {
-  await recentSignIn(ex, who, now);
-  await startsLeft(ex, who, kind, now);
-  await recordStart(ex, who, kind, now);
-}
 
 async function phoneHasAccount(ex: Executor, phone: string): Promise<boolean> {
   const r = await ex.selectFrom("riders").select("rider_id").where("phone", "=", phone).executeTakeFirst();
   const d = await ex.selectFrom("drivers").select("driver_id").where("phone", "=", phone).executeTakeFirst();
   return r !== undefined || d !== undefined;
 }
+/**
+ * P1 step 2d (Fable; contract accountChange "Wrong tries carry over a restart (5 per hour, auth.otp)"): the wrong codes
+ * of this account's phone change codes (otp_sessions.change_subject, migration 0180) in the last hour, and when that
+ * count falls below the limit again (each code's wrong tries leave the hour with it). Sign-in codes never count here.
+ */
+const changeSubjectOf = (who: Who) => `${who.actor}:${who.subjectId}`;
+async function phoneWrongTries(ex: Executor, who: Who, now: Date, except?: string): Promise<{ wrong: number; freeAt: Date | null }> {
+  let q = ex
+    .selectFrom("otp_sessions")
+    .select(["created_at", sql<number>`attempts - (CASE WHEN verified THEN 1 ELSE 0 END)`.as("wrong")])
+    .where("change_subject", "=", changeSubjectOf(who))
+    .where("created_at", ">", hourAgo(now))
+    .orderBy("created_at");
+  if (except) q = q.where("session_id", "!=", except);
+  const rows = await q.execute();
+  let wrong = rows.reduce((a, r) => a + Number(r.wrong), 0);
+  if (wrong < OTP.maxAttempts) return { wrong, freeAt: null };
+  for (const r of rows) {
+    wrong -= Number(r.wrong);
+    if (wrong < OTP.maxAttempts) return { wrong: wrong + Number(r.wrong), freeAt: new Date(new Date(r.created_at).getTime() + 3_600_000) };
+  }
+  return { wrong, freeAt: null };
+}
+const tooManyWrong = (freeAt: Date | null, now: Date) =>
+  new ApiError("rate_limited", "Too many wrong codes. Try again later.", { reason: "otp_too_many_attempts", retryAfterSeconds: Math.max(1, Math.ceil(((freeAt?.getTime() ?? now.getTime() + 3_600_000) - now.getTime()) / 1000)) });
+
 export async function startPhoneChange(deps: AuthDeps, who: Who, phone: string, client: ClientInfo, now: Date) {
   if (!PHONE.test(phone)) throw badRequest("Send the phone number in international form, e.g. +46701234567.", "invalid_phone");
-  await checkStart(deps.db, who, "phone", now);
+  await recentSignIn(deps.db, who, now);
+  // P1 step 2d: at 5 wrong codes this hour the start is refused BEFORE anything is counted or sent (no SMS, no cost),
+  // with the real wait. The lock is the account's own: the same answer for every number (also one that has an account).
+  const tries = await phoneWrongTries(deps.db, who, now);
+  if (tries.wrong >= OTP.maxAttempts) throw tooManyWrong(tries.freeAt, now);
+  await startsLeft(deps.db, who, "phone", now);
+  await recordStart(deps.db, who, "phone", now);
   if (await phoneHasAccount(deps.db, phone)) {
     // The same answer as a sent code (no code is sent): nobody learns that this number has an account.
     // v0.18.133: nor from the answer time, now that a real code is an SMS handed to the SMS company first.
@@ -98,7 +125,10 @@ export async function startPhoneChange(deps: AuthDeps, who: Who, phone: string, 
     const codeLength = await silentSmsWait(deps, phone, who.actor);
     return { requestId: newId("otp"), sessionId: newId("otp", now.getTime()), expiresAt: new Date(now.getTime() + OTP.expiresSeconds * 1000).toISOString(), retryAfterSeconds: OTP.retryAfterSeconds, codeLength };
   }
-  return requestOtp(deps, { phone, app: who.actor, requestId: newId("otp") }, client);
+  const challenge = await requestOtp(deps, { phone, app: who.actor, requestId: newId("otp") }, client);
+  // P1 step 2d: the code is this account's phone change code (its wrong tries count for the account).
+  await deps.db.updateTable("otp_sessions").set({ change_subject: changeSubjectOf(who) }).where("session_id", "=", challenge.sessionId).execute();
+  return challenge;
 }
 
 export async function verifyPhoneChange(deps: AuthDeps, who: Who, input: { phone: string; sessionId: string; code: string }, now: Date) {
@@ -108,8 +138,13 @@ export async function verifyPhoneChange(deps: AuthDeps, who: Who, input: { phone
     if (!s || s.phone !== input.phone || s.app !== who.actor || s.consumed_at !== null) return badRequest("This code is not active. Ask for a new one.", "invalid_otp_session");
     if (s.expires_at.getTime() <= now.getTime()) return new ApiError("otp_expired", "The code expired. Ask for a new one.");
     if (s.attempts >= s.max_attempts) return new ApiError("rate_limited", "Too many wrong codes. Ask for a new code.", { reason: "otp_too_many_attempts", retryAfterSeconds: OTP.retryAfterSeconds });
+    // P1 step 2d: the account's wrong codes of the hour on its earlier phone change codes count too.
+    const earlier = s.change_subject === changeSubjectOf(who) ? (await phoneWrongTries(trx, who, now, s.session_id)).wrong : 0;
+    if (earlier + s.attempts >= OTP.maxAttempts) return new ApiError("rate_limited", "Too many wrong codes. Ask for a new code.", { reason: "otp_too_many_attempts", retryAfterSeconds: OTP.retryAfterSeconds });
     if (!otpCodeMatches(deps, s, input.code)) {
       await trx.updateTable("otp_sessions").set({ attempts: s.attempts + 1 }).where("session_id", "=", s.session_id).execute();
+      // P1 step 2d (2): counted first, so the wrong code that reaches the limit (the 5th) already answers 429, as sign-in does.
+      if (earlier + s.attempts + 1 >= OTP.maxAttempts) return new ApiError("rate_limited", "Too many wrong codes. Ask for a new code.", { reason: "otp_too_many_attempts", retryAfterSeconds: OTP.retryAfterSeconds });
       return badRequest("That code is not right.", "invalid_otp_code");
     }
     await trx.updateTable("otp_sessions").set({ consumed_at: now, attempts: s.attempts + 1, verified: true }).where("session_id", "=", s.session_id).execute();
@@ -239,6 +274,8 @@ export async function verifyEmailChange(db: Db, who: Who, input: { challengeId: 
     if (c.attempts >= OTP.maxAttempts) return new ApiError("rate_limited", "Too many wrong codes. Ask for a new code.", { reason: "otp_too_many_attempts", retryAfterSeconds: EMAIL_CODE.retryAfterSeconds });
     if (!same(c.code_sha256, sha(`${c.challenge_id}:${input.code}`))) {
       await trx.updateTable("email_changes").set({ attempts: c.attempts + 1 }).where("challenge_id", "=", c.challenge_id).execute();
+      // P1 step 2d (2): counted first, so the wrong code that reaches the limit (the 5th) already answers 429, as sign-in does.
+      if (c.attempts + 1 >= OTP.maxAttempts) return new ApiError("rate_limited", "Too many wrong codes. Ask for a new code.", { reason: "otp_too_many_attempts", retryAfterSeconds: EMAIL_CODE.retryAfterSeconds });
       return badRequest("That code is not right.", "invalid_otp_code");
     }
     await trx.updateTable("email_changes").set({ expires_at: now }).where("challenge_id", "=", c.challenge_id).execute();
