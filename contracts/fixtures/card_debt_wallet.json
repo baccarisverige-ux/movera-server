@@ -956,6 +956,28 @@
       }
     },
     {
+      "id": "hard-stop-do-not-try-again-decline",
+      "kind": "daily",
+      "before": {
+        "status": "open",
+        "tries": 2
+      },
+      "paymentMethodId": "pm_a",
+      "result": "declined",
+      "declineCode": "do_not_try_again",
+      "adviceCode": null,
+      "maxTries": 8,
+      "expect": {
+        "status": "next_payment",
+        "tries": 3,
+        "stopReason": "do_not_try_again",
+        "stoppedPaymentMethodIds": [
+          "pm_a"
+        ],
+        "offSessionStoppedPaymentMethodIds": []
+      }
+    },
+    {
       "id": "hard-stop-authentication",
       "kind": "daily",
       "before": {

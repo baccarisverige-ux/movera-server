@@ -15465,7 +15465,8 @@
       "service_not_allowed",
       "invalid_expiry_month",
       "invalid_expiry_year",
-      "pin_try_exceeded"
+      "pin_try_exceeded",
+      "do_not_try_again"
     ],
     "hardStopAdviceCodes": [
       "do_not_try_again",
