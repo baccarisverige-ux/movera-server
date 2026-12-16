@@ -3,6 +3,7 @@ import { eraseStripeCustomers } from "../payments/cardErase.js";
 import type { Db, Executor } from "../db/db.js";
 import { CARD_JOB_LOCK, withRunLock } from "../payments/cardOps.js";
 import { releaseHeldShares, transferRunLocked } from "../payments/connect.js";
+import { sendBankNotices } from "../payments/bankChange.js";
 import { cancelOrphanHolds, cardFlows, cardSweep } from "../payments/rideCard.js";
 import type { TimerHandler } from "./timers.js";
 
@@ -61,6 +62,8 @@ async function cardJobParts(db: Db, now: Date): Promise<void> {
       lastOrphanSweep = now.getTime();
       return cancelOrphanHolds(db, now);
     }],
+    // v0.18.226 (contract.json#payoutHold.bankChange.notices): bank change SMS / e-mails that failed are tried again (3 tries).
+    ["bankNotices", () => sendBankNotices(db, now)],
     // Fable security M9: card payments on without the Connect webhook secret = one card alert.
     ["health", () => cardHealth(db, now)],
     // Fable research M6: erased riders' Stripe customers are deleted (not while a card debt or held ride is open).

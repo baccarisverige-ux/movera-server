@@ -9134,7 +9134,60 @@
   },
   "payoutHold": {
     "note": "v0.18.29 A2 (owner build-spec Q4 2026-11-02: 'can pause any one payment from his profile'): POST /admin/drivers/{driverId}/payout-hold { held, reason } (finance.edit, Idempotency-Key, audit payout.hold / payout.release) pauses or releases that driver's payouts from the driver's profile. While held no scheduled payout is made for him; his earnings stay unpaid. On release the next run pays every ended period he missed. Driver.payoutHold { reason, at, by } on the admin view (absent = not held). The driver app is not told the reason.",
-    "reasonMax": 300
+    "reasonMax": 300,
+    "bankChange": {
+      "since": "0.18.226",
+      "note": "Fable fix plan step 12, owner Q4 2026-12-16 ('pause payouts 72 h after a bank change; driver SMS + e-mail; admin sees it and can release early; admin setting'). When the bank account a driver's Stripe Connect account pays out to CHANGES, every payout to him pauses for `hours` (default 72) from that change. A bank hold is separate from the admin's manual hold (payoutHold.note): both can run; the timer only ends the bank hold; releasing one never touches the other.",
+      "detect": "Stripe Connect events account.external_account.created / .updated / .deleted (Connect webhook, each event id once). A REAL change = the default external account for a currency (default_for_currency true) now has a Stripe fingerprint different from the one stored for that currency (fallback when Stripe gives no fingerprint: last4 + bank name). The same fingerprint again (re-added, status or holder name changed) is not a change; .deleted of a non-default account is not a change. Every real change starts a full pause from that event.",
+      "firstBank": "No stored bank for the currency: an account still pending (onboarding not done) = baseline only, no pause; an ACTIVE account = a change (pause). The baseline is also stored, with no pause, when account.updated turns the account active (from the event's account object external_accounts).",
+      "payable": "A driver is paid only when payoutHold is not set AND no bank hold runs (bankHold.until in the future). This holds for every money path: the weekly payout run, the Stripe Connect transfer of a pending payout (also one made before a hold started) and the release of held driver shares — checked under the driver's row lock. Fable step 2: since 0.18.226 this also applies to the admin's manual hold for transfers and releases (as payoutHold.note already promised: 'While held no scheduled payout is made for him').",
+      "markPaidByHand": "POST /admin/payouts/{payoutId}/paid while a bank hold runs for that driver needs confirmBankHold: true, else 409 conflict reason bank_hold_active with details [\"until:<ISO time>\", \"newLast4:<4 digits>\", \"oldLast4:<4 digits>\" (absent when unknown)] (nothing changes; the admin shows the warning with both last 4 and asks to confirm); the audit line keeps bankHoldActive true and the hold's until.",
+      "notices": "The driver is told at once: in the app (bell + push), by SMS to his phone and by e-mail to his VERIFIED e-mail (none = SMS and app only; the admin row says so). Texts in his language (sv / fr / en): the bank account was changed, payouts are paused until <date time in his zone's time zone>, if this was not him contact support now; the new bank's last 4 only, never the old bank's digits in the SMS. A notice that failed to send is tried again by the card job, at most 3 tries in all, then left failed and shown on the admin row. The app notice is of kind bank_changed (fixtures/notice_groups.json: group money, important).",
+      "noticeTexts": {
+        "title": {
+          "en": "Bank account changed",
+          "sv": "Bankkontot har ändrats",
+          "fr": "Compte bancaire modifié"
+        },
+        "body": {
+          "en": "Your bank account for payouts was changed to one ending {last4}. Payouts are paused until {until}. If this was not you, contact Movera support now.",
+          "sv": "Ditt bankkonto för utbetalningar har ändrats till ett som slutar på {last4}. Utbetalningar är pausade till {until}. Om det inte var du, kontakta Moveras support nu.",
+          "fr": "Votre compte bancaire pour les versements a été remplacé par un compte se terminant par {last4}. Les versements sont suspendus jusqu'au {until}. Si ce n'était pas vous, contactez le support Movera maintenant."
+        }
+      },
+      "driverApp": "GET /driver/payout-account → DriverPayoutAccount.bankHold { until, newLast4 } while a bank hold runs (absent otherwise; an older app ignores it). The driver app shows on My bank and in the wallet: driverAppTexts.paused with the date and time in his time zone.",
+      "driverAppTexts": {
+        "paused": {
+          "en": "Payouts paused until {until} because your bank account was changed.",
+          "sv": "Utbetalningar pausade till {until} eftersom ditt bankkonto ändrades.",
+          "fr": "Versements suspendus jusqu'au {until} car votre compte bancaire a été modifié."
+        }
+      },
+      "admin": "Admin driver page: Driver.bankHold { since, until, newLast4, oldLast4?, bankName?, notices[] { channel sms | email | app, status sent | failed | pending | none } } (admin view only, absent = none running), shown apart from payoutHold, with Release early: POST /admin/drivers/{driverId}/bank-hold/release { reason } (finance.edit, Idempotency-Key, reason 3..300 else 400 reason_required, 409 conflict reason bank_hold_not_found when none runs; audited payout.bank_hold_release). The release pays him at the next run.",
+      "setting": "GET /admin/payments/bank-change-hold (finance.read) → { hours, updatedAt, updatedBy? }; PUT (settings.publish) { hours, reason } (hours integer 0..168, 0 = off: no pause and no notice; reason 3..300; audited payout.bank_hold_setting with before / after). A change applies to the next bank change; a pause already running keeps its end.",
+      "defaults": {
+        "hours": 72,
+        "hoursMin": 0,
+        "hoursMax": 168
+      },
+      "storage": "Server: per Connect account and external account the Stripe fingerprint (never shown, never logged), last4, bank name, currency and default flag; one row per bank hold (since, until, Stripe event, old / new last 4, release); the notices with their send state. The driver's account erase removes the fingerprints and bank rows and blanks the notices' addresses and texts.",
+      "errors": {
+        "bank_hold_not_found": "409 conflict: Release early when no bank hold runs",
+        "bank_hold_active": "409 conflict: Mark as paid by hand while a bank hold runs, without confirmBankHold true"
+      },
+      "errorTexts": {
+        "bank_hold_not_found": {
+          "en": "No bank change pause is running for this driver.",
+          "sv": "Ingen paus efter bankbyte pågår för den här föraren.",
+          "fr": "Aucune suspension après changement de banque n'est en cours pour ce chauffeur."
+        },
+        "bank_hold_active": {
+          "en": "This driver changed bank account recently and payouts are paused. Confirm to mark it paid anyway.",
+          "sv": "Föraren bytte nyligen bankkonto och utbetalningar är pausade. Bekräfta för att markera som betald ändå.",
+          "fr": "Ce chauffeur a récemment changé de compte bancaire et les versements sont suspendus. Confirmez pour le marquer payé quand même."
+        }
+      }
+    }
   },
   "walletCredit": {
     "note": "v0.18.29 A2 (owner G12 Q5 'Real credit + limit', Q-D 'Max 250 euro and equivalent', build-spec Q2 'One button on rider page', Q1 'One admin always'): the one way an admin gives a rider money is Add money to wallet on the rider's page. POST /admin/riders/{riderId}/wallet-credit { expectedVersion, amount, reason } (finance.edit, Idempotency-Key, audit rider.wallet_credit; v0.18.82: expectedVersion is required, the Rider.version the admin last saw; stale → 409 version_mismatch with the fresh admin Rider view, nothing added — contract.json#moneyBase.versionGuard). The amount is in the rider's currency: the country of the rider's latest trip (else of his last seen zone); a rider with no known country is refused 409 rider_country_unknown, an amount in another currency 400 wallet_currency_mismatch. One credit is at most CountryRules.walletCreditMax of the rider's COUNTRY (fix job 0, owner A2-1 2026-11-05 'Per country, in Pricing'): the value on the country's Standard in Pricing › Tips & limits; a zone's own value is ignored; missing or in another currency = the default below. The limit is in that country's currency and is checked only against a credit in that currency (wallet per currency, contract.json#walletPerCurrency of fix job 6): the credit goes into the rider's balance of that currency and is never converted. Above it 400 wallet_credit_too_large, details 'max <amountMinor> <currency>' (no second admin). The wallet gets a WalletEntry kind adjustment; the rider gets a bell + push kind wallet_credit (texts below) and sees it in the wallet history as 'Credit from Movera'. The balance never goes below 0 (credits are positive). v0.18.84 (debtModel.riderWallet): a balance may be below 0 because of unpaid fees; a credit is added to it as before and so lowers a debt first.",

@@ -12,6 +12,7 @@ import { contract } from "../contract/contract.js";
 import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
 import "./cardSchema.js";
 import { cardAttempt, cardLimitRoutes, markRefusal } from "./cardLimits.js";
+import { bankChangeRoutes } from "./bankChange.js";
 
 /** Fable security M13: reads of the rider cards / intents (each may call Stripe) per rider per minute. */
 export const CARD_READS_PER_MINUTE = 30;
@@ -36,6 +37,8 @@ export const consentTextOf = (lang: Lang): string => CP.consentTexts[lang] ?? CP
 export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret: string; clock?: () => Date }) {
   // v0.18.226: the admin's card attempt limits and the rider's card block (contract cardTestingLimits).
   await cardLimitRoutes(app, deps);
+  // v0.18.226: the bank change pause setting and Release early (contract payoutHold.bankChange).
+  await bankChangeRoutes(app, deps);
   const guard = { db: deps.db, jwtSecret: deps.jwtSecret, ...(deps.clock ? { clock: deps.clock } : {}) };
   const now = () => deps.clock?.() ?? new Date();
   const needCard = () => {

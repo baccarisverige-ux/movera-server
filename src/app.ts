@@ -69,6 +69,7 @@ import type { SmsProvider } from "./sms/sms.js";
 import { emailSenderFrom, type EmailSender } from "./email/resend.js";
 import { sosContactsProviderFrom, type CodeSmsSender } from "./sms/elks.js";
 import { smsSenderFrom } from "./sms/providers.js";
+import { bankNoticeSmsProvider, setBankNoticeSenders } from "./payments/bankChange.js";
 import { SMS_SIGN_IN } from "./auth/smsSignIn.js";
 import multipart from "@fastify/multipart";
 import { dispatchRoutes } from "./dispatch/routes.js";
@@ -359,6 +360,8 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     // v0.18.151 (contract.json#sosContactsSms.send): the SOS contacts SMS use the sign-in sender only with the server
     // switch on (default off); a test's injected `sms` stays as it is.
     const sosSms = sms ?? sosContactsProviderFrom(env.SOS_CONTACTS_SMS_SEND, codeSms);
+    // v0.18.226 (contract.json#payoutHold.bankChange.notices): a driver's bank change SMS (sign-in sender) and e-mail.
+    setBankNoticeSenders({ sms: sms ?? bankNoticeSmsProvider(codeSms), email: emailSender });
     await authRoutes(app, { db, jwtSecret, testSignInEnabled: env.MOVERA_ENV !== "production", fastTestSignIn: env.MOVERA_ENV === "staging", providers: signInProviders, ...(emailSender ? { email: emailSender } : {}), ...(codeSms ? { signInSms: codeSms } : {}), warn: (data, message) => app.log.warn(data, message), logCodes: env.MOVERA_ENV === "development", ...(clock ? { clock } : {}) });
     await notificationRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     // v0.18.193 (contract.json#diagnosticTrace): the apps' bug-log traces, the trace switch and the admin Bug traces.

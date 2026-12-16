@@ -54,3 +54,47 @@ S["SavedCard"]["properties"]["brand"]["description"] = (S["SavedCard"]["properti
 for _path, _m in (("/rider/cards/setup-intent", "post"), ("/rider/cards", "post"), ("/trips", "post"), ("/trips/{tripId}", "patch")):
     PATHS[_path][_m]["description"] += " " + _V226 + _CTL["inFlight"]
 PATHS["/admin/payments/card-limits"]["put"]["description"] += " " + _V226 + "perDay below perHour = 400 card_limits_invalid."
+
+# Step 2 (fix plan 12, owner Q4): a driver's bank change pauses his payouts (payoutHold.bankChange).
+_BC = C["payoutHold"]["bankChange"]
+_VBC = "v0.18.226 (contract.json#payoutHold.bankChange): "
+for _p in ("/admin/drivers/{driverId}/bank-hold/release", "/admin/payments/bank-change-hold"):
+    assert _p not in PATHS, _p + " exists before v0.18.226"
+S["DriverBankHold"] = obj(OrderedDict([
+    ("until", ref("Timestamp")),
+    ("newLast4", s("Last 4 of the new bank account (or card).", pattern="^[0-9]{4}$")),
+]), ["until", "newLast4"], _VBC + _BC["driverApp"], addl=False)
+S["DriverPayoutAccount"]["properties"]["bankHold"] = {"allOf": [ref("DriverBankHold")], "description": _VBC + "only while a bank hold runs; an older app ignores it."}
+S["AdminBankHoldNotice"] = obj(OrderedDict([
+    ("channel", s(enum=["sms", "email", "app"])),
+    ("status", s("none = no verified e-mail on file (e-mail only).", enum=["sent", "failed", "pending", "none"])),
+]), ["channel", "status"], _VBC + _BC["notices"], addl=False)
+S["AdminBankHold"] = obj(OrderedDict([
+    ("since", ref("Timestamp")),
+    ("until", ref("Timestamp")),
+    ("newLast4", s(pattern="^[0-9]{4}$")),
+    ("oldLast4", s("Absent when there was no stored bank (first bank on an active account).", pattern="^[0-9]{4}$")),
+    ("bankName", s(maxLength=120)),
+    ("notices", arr(ref("AdminBankHoldNotice"))),
+]), ["since", "until", "newLast4", "notices"], _VBC + _BC["admin"], addl=False)
+S["Driver"]["properties"]["bankHold"] = {"allOf": [ref("AdminBankHold")], "description": _VBC + "admin view only; absent = no bank hold runs. Separate from payoutHold."}
+S["PayoutPaidCommand"]["properties"]["confirmBankHold"] = b(_VBC + _BC["markPaidByHand"])
+S["AdminBankHoldRelease"] = obj(OrderedDict([("reason", s("3..300 characters (trimmed).", minLength=3, maxLength=300))]), ["reason"], _VBC + _BC["admin"], addl=False)
+op("post", "/admin/drivers/{driverId}/bank-hold/release", "adminReleaseDriverBankHold", "Release a bank change pause early", ["admin"], "Admin · Money",
+   params=[pref("DriverId")], body="AdminBankHoldRelease", ok=(204, None), mutation=True, permission="finance.edit", desc=_VBC + _BC["admin"])
+S["AdminBankChangeHoldSetting"] = obj(OrderedDict([
+    ("hours", i("0 = off.", minimum=_BC["defaults"]["hoursMin"], maximum=_BC["defaults"]["hoursMax"])),
+    ("updatedAt", ref("Timestamp")),
+    ("updatedBy", s(maxLength=128)),
+]), ["hours", "updatedAt"], _VBC + _BC["setting"], addl=False)
+S["AdminBankChangeHoldSettingCommand"] = obj(OrderedDict([
+    ("hours", i(minimum=_BC["defaults"]["hoursMin"], maximum=_BC["defaults"]["hoursMax"])),
+    ("reason", s(minLength=3, maxLength=300)),
+]), ["hours", "reason"], _VBC + _BC["setting"], addl=False)
+op("get", "/admin/payments/bank-change-hold", "adminGetBankChangeHoldSetting", "Payout pause after a bank change (hours)", ["admin"], "Admin · Money",
+   ok=(200, "AdminBankChangeHoldSetting"), read_only=True, permission="finance.read", desc=_VBC + _BC["setting"])
+op("put", "/admin/payments/bank-change-hold", "adminPutBankChangeHoldSetting", "Change the payout pause after a bank change", ["admin"], "Admin · Money",
+   body="AdminBankChangeHoldSettingCommand", ok=(200, "AdminBankChangeHoldSetting"), mutation=True, permission="settings.publish", desc=_VBC + _BC["setting"])
+PATHS["/admin/payouts/{payoutId}/paid"]["post"]["description"] = (PATHS["/admin/payouts/{payoutId}/paid"]["post"].get("description", "") + " " + _VBC + _BC["markPaidByHand"]).strip()
+PATHS["/admin/drivers/{driverId}/payout-hold"]["post"]["description"] = (PATHS["/admin/drivers/{driverId}/payout-hold"]["post"].get("description", "") + " " + _VBC + _BC["payable"]).strip()
+PATHS["/driver/payout-account"]["get"]["description"] = (PATHS["/driver/payout-account"]["get"].get("description", "") + " " + _VBC + _BC["driverApp"]).strip()

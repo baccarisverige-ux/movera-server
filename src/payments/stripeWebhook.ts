@@ -5,6 +5,7 @@ import { ApiError } from "../http/errors.js";
 import { accountUpdated } from "./connect.js";
 import { connectPayoutFailed, handleCardEvent } from "./cardEvents.js";
 import { setupFailedEvent } from "./cardLimits.js";
+import { externalAccountEvent, sendBankNotices } from "./bankChange.js";
 import { verifyStripeSignature, type StripeApi, type StripeEvent, type StripePaymentsTable, type StripePurpose } from "./stripe.js";
 
 /**
@@ -130,12 +131,18 @@ export async function stripeWebhookRoutes(app: FastifyInstance, deps: { db: Db; 
       }
       if (typeof event?.id !== "string" || typeof event.type !== "string") throw new ApiError("invalid_request", "The Stripe event is not valid.", { reason: "bad_signature" });
       if (event.livemode !== ((deps.stripe.mode ?? "test") === "live")) throw new ApiError("invalid_request", "The Stripe event is of the other mode (test or live) than this server.", { reason: "wrong_mode" });
-      await deps.db.transaction().execute(async (trx) => {
+      const hold = await deps.db.transaction().execute(async (trx) => {
         const first = await trx.insertInto("stripe_events").values({ event_id: event.id, type: event.type, received_at: now() }).onConflict((oc) => oc.column("event_id").doNothing()).returning("event_id").executeTakeFirst();
         if (first && event.type === "account.updated") await accountUpdated(trx, event.data?.object ?? {}, now());
         // Fable 2 (SHOULD): a payout from a driver's Connect account to his bank failed: an alert for the admin.
         if (first && event.type === "payout.failed") await connectPayoutFailed(trx, event, now());
+        // v0.18.226 (contract.json#payoutHold.bankChange): a bank account of the driver's Connect account changed. In the
+        // event's transaction, no catch: an error fails the event (not marked seen) and Stripe sends it again.
+        if (first && event.type.startsWith("account.external_account.")) return externalAccountEvent(trx, event as Parameters<typeof externalAccountEvent>[1], now());
+        return null;
       });
+      // After commit: the driver's SMS / e-mail (a failed send stays for the card job; never fails the event).
+      if (hold) await sendBankNotices(deps.db, now()).catch(() => 0);
       return { received: true };
     });
   });

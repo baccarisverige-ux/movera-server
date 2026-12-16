@@ -114,30 +114,32 @@ export async function reserveCardAttempt(db: Db, riderId: string, source: CardAt
   });
 }
 
-const quietly = async (what: string, work: () => Promise<unknown>) => {
+const quietly = async (what: string, riderId: string, work: () => Promise<unknown>, level: "warn" | "error" = "warn") => {
   try {
     await work();
   } catch (error) {
-    // Request paths only: counting never turns a card answer into a 500 (the answer itself is still given).
-    console.warn(JSON.stringify({ msg: `card limits: ${what} failed`, error: error instanceof Error ? error.message : String(error) }));
+    // Request paths only: counting never turns a card answer into a 500 (the answer itself is still given). A refusal
+    // that could not be counted is an error to see (Fable step 1 n1): its pending row only expires, uncounted.
+    console[level](JSON.stringify({ msg: `card limits: ${what} failed`, riderId, error: error instanceof Error ? error.message : String(error) }));
   }
 };
 
 /** Stripe answered: refused = the reserved row becomes a refusal of that source (and a block when a limit is reached). */
 async function refuseReserved(db: Db, id: string, riderId: string, source: CardAttemptSource, now: Date): Promise<void> {
-  await quietly("refusal", () =>
+  await quietly("refusal", riderId, () =>
     db.transaction().execute(async (trx) => {
       await lockRider(trx, riderId);
       await trx.updateTable("card_attempt_failures").set({ state: "refused", source, at: now }).where("failure_id", "=", id).execute();
       await trx.deleteFrom("card_attempt_failures").where("rider_id", "=", riderId).where("at", "<", new Date(now.getTime() - KEEP_MS)).execute();
       await blockIfOver(trx, riderId, now);
     }),
+    "error",
   );
 }
 
 /** Stripe answered with no refusal (success, 3-D Secure asked, an outage): the reserved row is removed. */
-async function releaseReserved(db: Db, id: string): Promise<void> {
-  await quietly("release", () => db.deleteFrom("card_attempt_failures").where("failure_id", "=", id).where("state", "=", "pending").execute());
+async function releaseReserved(db: Db, id: string, riderId: string): Promise<void> {
+  await quietly("release", riderId, () => db.deleteFrom("card_attempt_failures").where("failure_id", "=", id).where("state", "=", "pending").execute());
 }
 
 /**
@@ -145,7 +147,7 @@ async function releaseReserved(db: Db, id: string): Promise<void> {
  * counted). Its own short transaction on the POOL (Fable step 1 M2: never the caller's transaction, which may roll back).
  */
 export async function recordCardFailure(db: Db, riderId: string, source: CardAttemptSource, now: Date): Promise<void> {
-  await quietly("count", () =>
+  await quietly("count", riderId, () =>
     db.transaction().execute(async (trx) => {
       await lockRider(trx, riderId);
       await trx.insertInto("card_attempt_failures").values({ rider_id: riderId, at: now, source, event_id: null, state: "refused" }).execute();
@@ -177,13 +179,13 @@ export async function cardAttempt<T>(db: Db, riderId: string, source: CardAttemp
   const id = reserve ? await reserveCardAttempt(db, riderId, source, now) : null;
   try {
     const result = await run(ctx);
-    if (id) await releaseReserved(db, id);
+    if (id) await releaseReserved(db, id, riderId);
     return result;
   } catch (error) {
     if (countsAsRefusal(error) && !ctx.noCount) {
       if (id) await refuseReserved(db, id, riderId, ctx.source, now);
       else await recordCardFailure(db, riderId, ctx.source, now);
-    } else if (id) await releaseReserved(db, id);
+    } else if (id) await releaseReserved(db, id, riderId);
     throw error;
   }
 }

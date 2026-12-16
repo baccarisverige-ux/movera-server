@@ -17,6 +17,7 @@ import { notify } from "../notifications/service.js";
 import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 import { moneyShown } from "../rules/money.js";
 import { payoutDetails, type PayoutDetails } from "./payoutDetails.js";
+import { runningBankHold } from "../payments/bankChange.js";
 
 /**
  * Payouts (contract v0.9.0 §16, contract.json#payouts, fixtures/payouts.json; owner decisions of 2026-10-27).
@@ -387,14 +388,15 @@ export async function payoutDue(ex: Executor, row: PayoutDriverRow, now: Date, c
  * Two steps for one driver are kept apart by his entries' row locks and payouts_weekly_once, as before.
  * Returns false when his payouts are paused (read under the lock; payoutHold) or he is gone.
  */
-export async function lockPayoutDriver(trx: Trx, driverId: string): Promise<boolean> {
+export async function lockPayoutDriver(trx: Trx, driverId: string, now: Date): Promise<boolean> {
   const driver = await trx.selectFrom("drivers").select(["payout_hold_at"]).where("driver_id", "=", driverId).forKeyShare().executeTakeFirst();
-  return driver !== undefined && driver.payout_hold_at === null;
+  // v0.18.226 (contract.json#payoutHold.bankChange.payable): a running bank change pause holds his payouts too.
+  return driver !== undefined && driver.payout_hold_at === null && (await runningBankHold(trx, driverId, now)) === undefined;
 }
 
 /** One driver's payouts: every ended period from the oldest unpaid entry on. Returns the payouts made. */
 export async function closeDriverPeriods(trx: Trx, row: PayoutDriverRow, now: Date, cache: PayoutScheduleCache = newPayoutScheduleCache()): Promise<number> {
-  if (!(await lockPayoutDriver(trx, row.driver_id))) return 0;
+  if (!(await lockPayoutDriver(trx, row.driver_id, now))) return 0;
   const first = await firstUnpaidPeriod(trx, row, cache);
   let { period, entriesFrom } = first;
   let made = 0;
@@ -465,6 +467,8 @@ export async function nextPayoutOf(ex: Executor, driverId: string, now: Date): P
     .where("d.driver_id", "=", driverId)
     .executeTakeFirst();
   if (row === undefined || row.payout_hold_at !== null) return null;
+  // v0.18.226 (payoutHold.bankChange): no scheduled payout while a bank change pause runs (the app shows the pause).
+  if (await runningBankHold(ex, driverId, now)) return null;
   const timeZone = row.time_zone ?? countryTimeZone(row.country) ?? SCHEDULE.countryTimeZones["SE"]!;
   const live = row.country ? await ex.selectFrom("config_live").select("document").where("doc", "=", "country_rules").where("zone_id", "=", standardKey(row.country)).executeTakeFirst() : undefined;
   const { end } = await periodOf(ex, now, timeZone, payoutScheduleOf(live?.document as { payoutSchedule?: Partial<PayoutSchedule> } | undefined));
@@ -530,7 +534,7 @@ export async function createPayout(trx: Trx, who: Principal, body: { driverId: s
 }
 
 /** POST /admin/payouts/{payoutId}/paid: Mark as paid. */
-export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string, body: { note?: string; reason?: string }, now: Date) {
+export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string, body: { note?: string; reason?: string; confirmBankHold?: boolean }, now: Date) {
   // J8b round 2 (supervisor SF2; lock order driver → payouts, as "Driver paid Movera", Create payout and the payout
   // step): his driver row first. The payout row is written twice here (paid, then the frozen summary), and the second
   // write takes a key share on his driver row by the foreign key: with the payout locked first, this and a "Driver paid
@@ -546,12 +550,16 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   // Fable security H1 (contract.json#cardPayments.transferRefused): a transfer Stripe refused may be closed by the
   // admin with a required reason (paid another way); the outbox row is closed in this transaction, so the card job never
   // sends it after. A transfer being sent right now (lease live) or never refused stays 409.
+  // v0.18.226 (contract.json#payoutHold.bankChange.markPaidByHand): while a bank change pause runs, paying by hand
+  // needs the admin's explicit confirmBankHold (409 bank_hold_active otherwise; nothing changes).
+  const bankHold = await runningBankHold(trx, row.driver_id, now);
+  if (bankHold && body.confirmBankHold !== true) throw new ApiError("conflict", "This driver changed bank account recently and payouts are paused. Confirm to mark it paid anyway.", { reason: "bank_hold_active", details: [`until:${bankHold.until.toISOString()}`, `newLast4:${bankHold.new_last4}`, ...(bankHold.old_last4 ? [`oldLast4:${bankHold.old_last4}`] : [])] });
   const closedTransfer = await closeRefusedTransfer(trx, who, payoutId, body.reason, now);
   if (!closedTransfer && (await cardPaysPayout(trx, payoutId, row.driver_id))) throw new ApiError("conflict", "This payout is paid by card transfer (Stripe Connect).", { reason: "paid_by_card_transfer" });
   await trx.updateTable("payouts").set({ status: "paid", paid_at: now, paid_by: who.subjectId, ...(body.note ? { note: body.note } : {}) }).where("payout_id", "=", payoutId).execute();
   // v0.18.95 BQ-M26 (payoutSummary.frozenWhenPaid): the numbers at this moment are the payout's numbers from now on.
   await freezePayoutSummary(trx, row);
-  await audit(trx, { adminId: who.subjectId, action: "payout.paid", targetType: "payout", targetId: payoutId, zoneId: row.zone_id, detail: { ...(body.note ? { note: body.note } : {}), ...(closedTransfer ? { reason: body.reason, closedTransfer } : {}) }, at: now });
+  await audit(trx, { adminId: who.subjectId, action: "payout.paid", targetType: "payout", targetId: payoutId, zoneId: row.zone_id, detail: { ...(body.note ? { note: body.note } : {}), ...(closedTransfer ? { reason: body.reason, closedTransfer } : {}), ...(bankHold ? { bankHoldActive: true, bankHoldUntil: bankHold.until.toISOString() } : {}) }, at: now });
   // v0.18.202 step 4c (contract.json#driverNoticeGroups.payoutSent): the driver is told, in this transaction (push after commit).
   await payoutSentNotice(trx, row, now);
   return (await payoutViews(trx, [await payoutForAdmin(trx, who, payoutId)], "admin"))[0]!;

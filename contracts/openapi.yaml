@@ -6811,7 +6811,11 @@ paths:
         as the card job run); while the card job runs it is 409 conflict reason card_job_running (try again in a minute) and
         nothing is closed. A transfer_refused alert is closed (solved) when a retry sends the transfer and when the admin
         closes the transfer. A payout marked paid by hand pays its full amount: older cash commission is not netted from it
-        as the card transfer would (the admin settles that apart).'
+        as the card transfer would (the admin settles that apart). v0.18.226 (contract.json#payoutHold.bankChange): POST /admin/payouts/{payoutId}/paid
+        while a bank hold runs for that driver needs confirmBankHold: true, else 409 conflict reason bank_hold_active with
+        details ["until:<ISO time>", "newLast4:<4 digits>", "oldLast4:<4 digits>" (absent when unknown)] (nothing changes;
+        the admin shows the warning with both last 4 and asks to confirm); the audit line keeps bankHoldActive true and the
+        hold''s until.'
       tags:
       - Admin · Money
       x-actor:
@@ -17740,7 +17744,12 @@ paths:
         { held, reason } (finance.edit, Idempotency-Key, audit payout.hold / payout.release) pauses or releases that driver''s
         payouts from the driver''s profile. While held no scheduled payout is made for him; his earnings stay unpaid. On release
         the next run pays every ended period he missed. Driver.payoutHold { reason, at, by } on the admin view (absent = not
-        held). The driver app is not told the reason.'
+        held). The driver app is not told the reason. v0.18.226 (contract.json#payoutHold.bankChange): A driver is paid only
+        when payoutHold is not set AND no bank hold runs (bankHold.until in the future). This holds for every money path:
+        the weekly payout run, the Stripe Connect transfer of a pending payout (also one made before a hold started) and the
+        release of held driver shares — checked under the driver''s row lock. Fable step 2: since 0.18.226 this also applies
+        to the admin''s manual hold for transfers and releases (as payoutHold.note already promised: ''While held no scheduled
+        payout is made for him'').'
       tags:
       - Admin · People
       x-actor:
@@ -26541,7 +26550,10 @@ paths:
         sees ''Paid by card – collect nothing'' (cashToCollect 0, finish rules as v0.18.99) on the collect sheet, the finished
         ride and the ride list. A driver without a payout account still gets card rides: his share is kept (heldBalance) and
         everything kept is paid out when he adds his bank. Money › Bank shows ''Add bank to get paid'' (GET /driver/payout-account,
-        POST /driver/payout-account/onboarding-link opens Stripe Connect Express onboarding in the browser).'
+        POST /driver/payout-account/onboarding-link opens Stripe Connect Express onboarding in the browser). v0.18.226 (contract.json#payoutHold.bankChange):
+        GET /driver/payout-account → DriverPayoutAccount.bankHold { until, newLast4 } while a bank hold runs (absent otherwise;
+        an older app ignores it). The driver app shows on My bank and in the wallet: driverAppTexts.paused with the date and
+        time in his time zone.'
       tags:
       - Driver · Money
       x-actor:
@@ -27684,6 +27696,142 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AdminRiderCardBlock'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/drivers/{driverId}/bank-hold/release:
+    post:
+      operationId: adminReleaseDriverBankHold
+      summary: Release a bank change pause early
+      description: 'v0.18.226 (contract.json#payoutHold.bankChange): Admin driver page: Driver.bankHold { since, until, newLast4,
+        oldLast4?, bankName?, notices[] { channel sms | email | app, status sent | failed | pending | none } } (admin view
+        only, absent = none running), shown apart from payoutHold, with Release early: POST /admin/drivers/{driverId}/bank-hold/release
+        { reason } (finance.edit, Idempotency-Key, reason 3..300 else 400 reason_required, 409 conflict reason bank_hold_not_found
+        when none runs; audited payout.bank_hold_release). The release pays him at the next run.'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: finance.edit
+      parameters:
+      - $ref: '#/components/parameters/DriverId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBankHoldRelease'
+      responses:
+        '204':
+          description: No content
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/payments/bank-change-hold:
+    get:
+      operationId: adminGetBankChangeHoldSetting
+      summary: Payout pause after a bank change (hours)
+      description: 'v0.18.226 (contract.json#payoutHold.bankChange): GET /admin/payments/bank-change-hold (finance.read) →
+        { hours, updatedAt, updatedBy? }; PUT (settings.publish) { hours, reason } (hours integer 0..168, 0 = off: no pause
+        and no notice; reason 3..300; audited payout.bank_hold_setting with before / after). A change applies to the next
+        bank change; a pause already running keeps its end.'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: finance.read
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminBankChangeHoldSetting'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: adminPutBankChangeHoldSetting
+      summary: Change the payout pause after a bank change
+      description: 'v0.18.226 (contract.json#payoutHold.bankChange): GET /admin/payments/bank-change-hold (finance.read) →
+        { hours, updatedAt, updatedBy? }; PUT (settings.publish) { hours, reason } (hours integer 0..168, 0 = off: no pause
+        and no notice; reason 3..300; audited payout.bank_hold_setting with before / after). A change applies to the next
+        bank change; a pause already running keeps its end.'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: settings.publish
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBankChangeHoldSettingCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminBankChangeHoldSetting'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -30655,6 +30803,11 @@ components:
             the app sets him offline as before (POST offline) and the card says why. onlineStatus online and resumeOnline
             false or missing (an older server) -> offline + the app_restart card, as before. on_trip -> untouched. iOS and
             Android the same.'
+        bankHold:
+          allOf:
+          - $ref: '#/components/schemas/AdminBankHold'
+          description: 'v0.18.226 (contract.json#payoutHold.bankChange): admin view only; absent = no bank hold runs. Separate
+            from payoutHold.'
     DriverScheduledRides:
       type: object
       description: 'Owner decision 2 (v0.4.2): an admin''s reservations on/off for this one driver (CONTRACT.md §6.1). Missing
@@ -33212,6 +33365,13 @@ components:
             alert is closed (solved) when a retry sends the transfer and when the admin closes the transfer. A payout marked
             paid by hand pays its full amount: older cash commission is not netted from it as the card transfer would (the
             admin settles that apart).'
+        confirmBankHold:
+          type: boolean
+          description: 'v0.18.226 (contract.json#payoutHold.bankChange): POST /admin/payouts/{payoutId}/paid while a bank
+            hold runs for that driver needs confirmBankHold: true, else 409 conflict reason bank_hold_active with details
+            ["until:<ISO time>", "newLast4:<4 digits>", "oldLast4:<4 digits>" (absent when unknown)] (nothing changes; the
+            admin shows the warning with both last 4 and asks to confirm); the audit line keeps bankHoldActive true and the
+            hold''s until.'
     RiskSignal:
       type: object
       required:
@@ -56484,6 +56644,11 @@ components:
           - $ref: '#/components/schemas/Timestamp'
           - type: 'null'
           description: Next weekly payout; null while status is not active.
+        bankHold:
+          allOf:
+          - $ref: '#/components/schemas/DriverBankHold'
+          description: 'v0.18.226 (contract.json#payoutHold.bankChange): only while a bank hold runs; an older app ignores
+            it.'
       additionalProperties: false
     DriverPayoutOnboardingLink:
       type: object
@@ -57672,4 +57837,135 @@ components:
           minLength: 3
           maxLength: 300
           description: 3..300 characters (trimmed).
+      additionalProperties: false
+    DriverBankHold:
+      type: object
+      description: 'v0.18.226 (contract.json#payoutHold.bankChange): GET /driver/payout-account → DriverPayoutAccount.bankHold
+        { until, newLast4 } while a bank hold runs (absent otherwise; an older app ignores it). The driver app shows on My
+        bank and in the wallet: driverAppTexts.paused with the date and time in his time zone.'
+      required:
+      - until
+      - newLast4
+      properties:
+        until:
+          $ref: '#/components/schemas/Timestamp'
+        newLast4:
+          type: string
+          pattern: ^[0-9]{4}$
+          description: Last 4 of the new bank account (or card).
+      additionalProperties: false
+    AdminBankHoldNotice:
+      type: object
+      description: 'v0.18.226 (contract.json#payoutHold.bankChange): The driver is told at once: in the app (bell + push),
+        by SMS to his phone and by e-mail to his VERIFIED e-mail (none = SMS and app only; the admin row says so). Texts in
+        his language (sv / fr / en): the bank account was changed, payouts are paused until <date time in his zone''s time
+        zone>, if this was not him contact support now; the new bank''s last 4 only, never the old bank''s digits in the SMS.
+        A notice that failed to send is tried again by the card job, at most 3 tries in all, then left failed and shown on
+        the admin row. The app notice is of kind bank_changed (fixtures/notice_groups.json: group money, important).'
+      required:
+      - channel
+      - status
+      properties:
+        channel:
+          type: string
+          enum:
+          - sms
+          - email
+          - app
+        status:
+          type: string
+          enum:
+          - sent
+          - failed
+          - pending
+          - none
+          description: none = no verified e-mail on file (e-mail only).
+      additionalProperties: false
+    AdminBankHold:
+      type: object
+      description: 'v0.18.226 (contract.json#payoutHold.bankChange): Admin driver page: Driver.bankHold { since, until, newLast4,
+        oldLast4?, bankName?, notices[] { channel sms | email | app, status sent | failed | pending | none } } (admin view
+        only, absent = none running), shown apart from payoutHold, with Release early: POST /admin/drivers/{driverId}/bank-hold/release
+        { reason } (finance.edit, Idempotency-Key, reason 3..300 else 400 reason_required, 409 conflict reason bank_hold_not_found
+        when none runs; audited payout.bank_hold_release). The release pays him at the next run.'
+      required:
+      - since
+      - until
+      - newLast4
+      - notices
+      properties:
+        since:
+          $ref: '#/components/schemas/Timestamp'
+        until:
+          $ref: '#/components/schemas/Timestamp'
+        newLast4:
+          type: string
+          pattern: ^[0-9]{4}$
+        oldLast4:
+          type: string
+          pattern: ^[0-9]{4}$
+          description: Absent when there was no stored bank (first bank on an active account).
+        bankName:
+          type: string
+          maxLength: 120
+        notices:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminBankHoldNotice'
+      additionalProperties: false
+    AdminBankHoldRelease:
+      type: object
+      description: 'v0.18.226 (contract.json#payoutHold.bankChange): Admin driver page: Driver.bankHold { since, until, newLast4,
+        oldLast4?, bankName?, notices[] { channel sms | email | app, status sent | failed | pending | none } } (admin view
+        only, absent = none running), shown apart from payoutHold, with Release early: POST /admin/drivers/{driverId}/bank-hold/release
+        { reason } (finance.edit, Idempotency-Key, reason 3..300 else 400 reason_required, 409 conflict reason bank_hold_not_found
+        when none runs; audited payout.bank_hold_release). The release pays him at the next run.'
+      required:
+      - reason
+      properties:
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 300
+          description: 3..300 characters (trimmed).
+      additionalProperties: false
+    AdminBankChangeHoldSetting:
+      type: object
+      description: 'v0.18.226 (contract.json#payoutHold.bankChange): GET /admin/payments/bank-change-hold (finance.read) →
+        { hours, updatedAt, updatedBy? }; PUT (settings.publish) { hours, reason } (hours integer 0..168, 0 = off: no pause
+        and no notice; reason 3..300; audited payout.bank_hold_setting with before / after). A change applies to the next
+        bank change; a pause already running keeps its end.'
+      required:
+      - hours
+      - updatedAt
+      properties:
+        hours:
+          type: integer
+          minimum: 0
+          maximum: 168
+          description: 0 = off.
+        updatedAt:
+          $ref: '#/components/schemas/Timestamp'
+        updatedBy:
+          type: string
+          maxLength: 128
+      additionalProperties: false
+    AdminBankChangeHoldSettingCommand:
+      type: object
+      description: 'v0.18.226 (contract.json#payoutHold.bankChange): GET /admin/payments/bank-change-hold (finance.read) →
+        { hours, updatedAt, updatedBy? }; PUT (settings.publish) { hours, reason } (hours integer 0..168, 0 = off: no pause
+        and no notice; reason 3..300; audited payout.bank_hold_setting with before / after). A change applies to the next
+        bank change; a pause already running keeps its end.'
+      required:
+      - hours
+      - reason
+      properties:
+        hours:
+          type: integer
+          minimum: 0
+          maximum: 168
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 300
       additionalProperties: false
