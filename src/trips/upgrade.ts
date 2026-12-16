@@ -287,6 +287,9 @@ export async function confirmUpgrade(trx: Trx, riderId: string, tripId: string, 
   const quote = await trx.selectFrom("quotes").selectAll().where("quote_id", "=", body.upgradeQuoteId).forUpdate().executeTakeFirst();
   const q = quote as (typeof quote & { upgrade_for_trip_id?: string | null }) | undefined;
   if (q === undefined || q.rider_id !== riderId || q.upgrade_for_trip_id !== tripId) throw new ApiError("not_found", "No such upgrade price.", { reason: "upgrade_quote_not_found" });
+  // Fable 3a (RULE D, upgradeWhileSearching.payment): ride no longer pay-in-car; proper reason comes with 0.18.226.
+  // Nothing changes and nothing is held; a new upgrade-quote then answers upgrade_not_offered (payment_method).
+  if (trip.payment_method !== "cash") throw new ApiError("conflict", "This upgrade price ran out. Ask for a new one.", { reason: "upgrade_quote_expired" });
   if (nextStatus(trip.status as never, "upgrade_category", "rider", trip.kind) === null) {
     const accepted = trip.driver_id !== null;
     throw new ApiError("invalid_transition", accepted ? "A driver accepted the ride first; it keeps its category and price." : `A ${trip.status} ride cannot be upgraded.`, { reason: accepted ? "driver_already_accepted" : "upgrade_not_searching", projection: tripProjection(trip, "rider") });
