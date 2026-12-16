@@ -44,7 +44,7 @@ const card: StripeCardApi = {
   async createCustomerSession(i) { calls.push({ op: "custsession", ...i }); return { clientSecret: "cuss_test_fake" }; },
   async availableBalance() { return balance; },
   // v0.18.226 walletBinding: a wallet pm (an id naming google / apple) reads its wallet type and is on no customer.
-  async setPayoutSchedule() { return { before: { interval: "daily" } }; },
+  async setPayoutSchedule() {},
   async paymentMethod(id) {
     const walletType = id.startsWith("pm_card") || id.startsWith("pm_other") ? undefined : /gp|google/.test(id) ? "google_pay" : /ap|apple/.test(id) ? "apple_pay" : undefined;
     return { id, customerId: id.startsWith("pm_other") ? "cus_someone" : walletType ? null : `cus_${id.split("__")[1] ?? ""}`, brand: "visa", last4: "4242", ...(walletType ? { walletType } : {}) };
@@ -79,7 +79,7 @@ const card: StripeCardApi = {
   async openHolds() { return stripeHolds.filter((h) => h.status === "requires_capture" || h.status === "requires_action").map((h) => ({ ...h })); },
   async createAccount(i) { calls.push({ op: "account", ...i }); return { id: `acct_${i.driverId}` }; },
   async accountLink(i) { calls.push({ op: "link", ...i }); return { url: "https://connect.stripe.test/setup/x", expiresAt: new Date("2026-12-14T12:05:00Z") }; },
-  async account() { return { payoutsEnabled: false }; },
+  async account() { return { payoutsEnabled: false, payoutSchedule: null }; },
   async transfer(i) { calls.push({ op: "transfer", ...i }); const id = `tr_${++n}`; stripeMade.push({ key: i.transferGroup ?? i.idempotencyKey, kind: "transfer", id, status: "paid" }); return { id }; },
   async reverseTransfer(i) { calls.push({ op: "reverse", ...i }); return { id: `trr_${++n}` }; },
   async findIntentByOp(key) {

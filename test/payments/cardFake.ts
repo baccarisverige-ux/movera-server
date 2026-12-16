@@ -41,6 +41,8 @@ export function cardFake() {
     /** v0.18.226 payoutHold.bankChange.stripePayouts: the next N payout schedule calls fail with an outage / are refused (400). */
     scheduleOutages: 0,
     scheduleRefusals: 0,
+    /** The next N payout schedule calls reach "Stripe" (applied) but their answer is lost. */
+    scheduleLostAnswers: 0,
     /** The next N customer deletes fail with an outage (Fable step 11 follow-up). */
     deleteOutages: 0,
     /** Captures answer HTTP 400 (the hold is gone). */
@@ -49,7 +51,7 @@ export function cardFake() {
     probe: null as null | ((op: string) => Promise<void>),
   };
   /** Each Connect account's payout schedule as "Stripe" holds it (unknown = Stripe's default, daily). */
-  const schedules = new Map<string, { interval: string; delayDays?: number | "minimum"; weeklyAnchor?: string; monthlyAnchor?: number }>();
+  const schedules = new Map<string, { interval: string; delayDays?: number | "minimum"; weeklyAnchor?: string; monthlyAnchor?: number } | null>();
   const card: StripeCardApi = {
     async createCustomer(i) { calls.push({ op: "customer", ...i }); return { id: `cus_${i.riderId}` }; },
     async createSetupIntent(i) { calls.push({ op: "setup", ...i }); return { id: `seti_${++state.n}`, clientSecret: `seti_${state.n}_secret` }; },
@@ -121,14 +123,19 @@ export function cardFake() {
         state.scheduleRefusals--;
         throw new StripeRefused("account_invalid");
       }
-      const before = schedules.get(i.accountId) ?? { interval: "daily", delayDays: 2 };
       schedules.set(i.accountId, i.schedule);
-      return { before };
+      // Fable 2b fix F1: the POST reached Stripe but its answer is lost (time-out / crash after the call).
+      if (state.scheduleLostAnswers > 0) {
+        state.scheduleLostAnswers--;
+        throw new Error("stripe answer lost");
+      }
     },
-    async account() {
-      calls.push({ op: "account_read" });
+    async account(id: string) {
+      calls.push({ op: "account_read", id });
       if (state.probe) await state.probe("account");
-      return { payoutsEnabled: state.payoutsEnabled };
+      // Stripe's default for a new Express account in our tests: daily, 2 days (null = a schedule we cannot set back).
+      const payoutSchedule = schedules.has(id) ? schedules.get(id)! : { interval: "daily", delayDays: 2 };
+      return { payoutsEnabled: state.payoutsEnabled, payoutSchedule };
     },
     async transfer(i) {
       calls.push({ op: "transfer", ...i });
@@ -171,7 +178,7 @@ export function cardFake() {
     calls.length = 0;
     refunds.length = 0;
     paid.clear();
-    Object.assign(state, { scheduleOutages: 0, scheduleRefusals: 0, declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
+    Object.assign(state, { scheduleOutages: 0, scheduleRefusals: 0, scheduleLostAnswers: 0, declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
     refusedTransferKeys.clear();
   };
   const totalPaid = () => [...paid.values()].reduce((a, b) => a + b, 0);

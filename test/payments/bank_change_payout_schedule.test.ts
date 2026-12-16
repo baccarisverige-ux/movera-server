@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardJobRun } from "../../src/jobs/cardSweep.js";
 import { setBankNoticeSenders } from "../../src/payments/bankChange.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
-import { stripeSignatureHeader } from "../../src/payments/stripe.js";
+import { parsePayoutSchedule, stripeSignatureHeader } from "../../src/payments/stripe.js";
 import { PLACES, Sim, type Admin, type Driver } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
 
@@ -169,5 +169,95 @@ describe("2b: Stripe's own payouts are held during a bank change pause", () => {
     expect((await admin.post(`/admin/drivers/${driver.id}/payout-hold`, { held: true, reason: "check documents" })).status).toBe(200);
     await cardJobRun(db(), later(1000));
     expect(scheduleCalls()).toEqual([]);
+  });
+});
+
+describe("2b fix (Fable F1 / F2): the original schedule is stored before manual is sent, and never guessed", () => {
+  const pauseRow = () => db().selectFrom("card_ops").select(["op_key", "status", "payload", "lease_until"]).where("op_key", "like", `payout_pause:${acct()}:%`).executeTakeFirstOrThrow();
+
+  it("F1: manual reached Stripe but its answer was lost → the retry keeps the ORIGINAL (no second read) and the end sets it back", async () => {
+    await onboarded();
+    fake.schedules.set(acct(), { interval: "weekly", delayDays: 4, weeklyAnchor: "monday" });
+    fake.state.scheduleLostAnswers = 1;
+    await changeBank();
+    expect(fake.schedules.get(acct())).toEqual({ interval: "manual" });
+    let row = await pauseRow();
+    expect(row.status).toBe("pending");
+    expect(row.payload).toMatchObject({ read: true, before: { interval: "weekly", delayDays: 4, weeklyAnchor: "monday" } });
+    await cardJobRun(db(), later(5 * 60_000));
+    row = await pauseRow();
+    expect(row.status).toBe("done");
+    expect(row.payload).toMatchObject({ before: { interval: "weekly", delayDays: 4, weeklyAnchor: "monday" } });
+    expect(fake.ops("account_read").filter((c) => c["id"] === acct())).toHaveLength(1);
+    await cardJobRun(db(), later(72 * HOUR + 1000));
+    expect(scheduleCalls()).toEqual(["manual", "manual", "weekly"]);
+    expect(fake.schedules.get(acct())).toEqual({ interval: "weekly", delayDays: 4, weeklyAnchor: "monday" });
+  });
+
+  it("F1: a run that stored the original and died after sending manual (lease ended) → the next run keeps the stored ORIGINAL", async () => {
+    await onboarded();
+    fake.schedules.set(acct(), { interval: "monthly", delayDays: 3, monthlyAnchor: 15 });
+    // The webhook's own send fails before Stripe answers (an outage), so the op stays pending with its original stored.
+    fake.state.scheduleOutages = 1;
+    await changeBank();
+    let row = await pauseRow();
+    expect(row.payload).toMatchObject({ read: true, before: { interval: "monthly", delayDays: 3, monthlyAnchor: 15 } });
+    // Another copy then sent manual and died before recording it (its lease is over): Stripe says manual now.
+    fake.schedules.set(acct(), { interval: "manual" });
+    await db().updateTable("card_ops").set({ lease_until: new Date(sim.clock.now.getTime() - 1000) }).where("op_key", "=", row.op_key).execute();
+    await cardJobRun(db(), later(10 * 60_000));
+    row = await pauseRow();
+    expect(row.status).toBe("done");
+    expect(row.payload).toMatchObject({ before: { interval: "monthly", delayDays: 3, monthlyAnchor: 15 } });
+    await cardJobRun(db(), later(72 * HOUR + 1000));
+    expect(fake.schedules.get(acct())).toEqual({ interval: "monthly", delayDays: 3, monthlyAnchor: 15 });
+  });
+
+  it("F2: a schedule Stripe gives in a shape we cannot set back exactly is UNKNOWN: left manual with one alert, nothing invented", async () => {
+    await onboarded();
+    fake.schedules.set(acct(), null);
+    await changeBank();
+    expect((await pauseRow()).payload).toMatchObject({ read: true, before: null });
+    await cardJobRun(db(), later(72 * HOUR + 1000));
+    expect(scheduleCalls()).toEqual(["manual"]);
+    const raised = await alerts();
+    expect(raised).toHaveLength(1);
+    expect(raised[0]!.alert_key).toMatch(/^payout_schedule:payout_restore:/);
+  });
+
+  it("F2: parsePayoutSchedule defaults nothing", () => {
+    expect(parsePayoutSchedule(undefined)).toBeNull();
+    expect(parsePayoutSchedule({})).toBeNull();
+    expect(parsePayoutSchedule({ delay_days: 2 })).toBeNull();
+    expect(parsePayoutSchedule({ interval: "daily" })).toBeNull();
+    expect(parsePayoutSchedule({ interval: "hourly", delay_days: 2 })).toBeNull();
+    expect(parsePayoutSchedule({ interval: "weekly", delay_days: 2 })).toBeNull();
+    expect(parsePayoutSchedule({ interval: "weekly", delay_days: 2, weekly_payout_days: ["monday", "friday"] })).toBeNull();
+    expect(parsePayoutSchedule({ interval: "monthly", delay_days: 2, monthly_anchor: 40 })).toBeNull();
+    expect(parsePayoutSchedule({ interval: "manual" })).toEqual({ interval: "manual" });
+    expect(parsePayoutSchedule({ interval: "daily", delay_days: 2 })).toEqual({ interval: "daily", delayDays: 2 });
+    expect(parsePayoutSchedule({ interval: "weekly", delay_days: 7, weekly_anchor: "friday" })).toEqual({ interval: "weekly", delayDays: 7, weeklyAnchor: "friday" });
+    expect(parsePayoutSchedule({ interval: "monthly", delay_days: 3, monthly_anchor: 31 })).toEqual({ interval: "monthly", delayDays: 3, monthlyAnchor: 31 });
+  });
+
+  it("our own schedule change comes back as account.updated during the pause: nothing else moves (status, bank, hold, schedule ops)", async () => {
+    await onboarded();
+    fake.schedules.set(acct(), { interval: "weekly", delayDays: 4, weeklyAnchor: "monday" });
+    await changeBank("fp_new", "2222");
+    const holdsBefore = await db().selectFrom("driver_bank_holds").selectAll().where("driver_id", "=", driver.id).execute();
+    const banksBefore = await db().selectFrom("driver_bank_accounts").selectAll().where("account_id", "=", acct()).orderBy("external_id").execute();
+    const callsBefore = scheduleCalls();
+    const status = await connectEvent("account.updated", {
+      id: acct(), object: "account", payouts_enabled: true, charges_enabled: true, requirements: { disabled_reason: null },
+      settings: { payouts: { schedule: { interval: "manual" } } },
+      external_accounts: { object: "list", data: [bank("ba_someone_else", "fp_x", "9999")] },
+    });
+    expect(status).toBe(200);
+    expect((await db().selectFrom("driver_payout_accounts").select("status").where("driver_id", "=", driver.id).executeTakeFirstOrThrow()).status).toBe("active");
+    expect(await db().selectFrom("driver_bank_holds").selectAll().where("driver_id", "=", driver.id).execute()).toEqual(holdsBefore);
+    expect(await db().selectFrom("driver_bank_accounts").selectAll().where("account_id", "=", acct()).orderBy("external_id").execute()).toEqual(banksBefore);
+    expect(scheduleCalls()).toEqual(callsBefore);
+    await cardJobRun(db(), later(72 * HOUR + 1000));
+    expect(fake.schedules.get(acct())).toEqual({ interval: "weekly", delayDays: 4, weeklyAnchor: "monday" });
   });
 });
