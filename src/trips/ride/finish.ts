@@ -23,7 +23,7 @@ import { walletBalance } from "../../riders/wallet.js";
 import { countTrip } from "../../bonuses/counting.js";
 import { creditAtEnd, creditEndSet, lowerMoveraLines, writeMoveraCredit } from "../../finance/moveraCredit.js";
 import { previewTaximeter, receiptNumberSet } from "../../finance/taximeter.js";
-import { writeSellerSnapshot } from "../../finance/invoices.js";
+import { guardSellerSnapshot } from "../../finance/invoices.js";
 
 /* ---------------------------------------------------------------- the rider ends early */
 
@@ -55,7 +55,7 @@ export async function endEarly(trx: Trx, riderId: string, tripId: string, body: 
   });
   await creditTrip(trx, ended, now);
   // v0.18.226 (contract.json#sellerDetails.invoice.snapshot): the seller snapshot, in the ending transaction.
-  await writeSellerSnapshot(trx, ended, now);
+  await guardSellerSnapshot(trx, ended, now);
   // S5 J6 (contract.json#moneyBase.adminFare): the admin's change to the driver's pay is paid with the trip.
   if (ended.driver_id) await credit(trx, { driverId: ended.driver_id, tripId: ended.trip_id, kind: "adjustment", currency: ended.currency, amount: Number(ended.driver_adjustments_minor ?? 0) }, now);
   await settleDebt(trx, ended, debt, money.fare_minor, now);
@@ -265,7 +265,7 @@ export async function completeTrip(trx: Trx, who: { actor: "driver" | "admin"; s
   });
   await creditTrip(trx, done, now);
   // v0.18.226 (contract.json#sellerDetails.invoice.snapshot): the seller snapshot, in the ending transaction.
-  await writeSellerSnapshot(trx, done, now);
+  await guardSellerSnapshot(trx, done, now);
   // S5 J6 (contract.json#moneyBase.adminFare): the admin's change to the driver's pay is paid with the trip.
   if (done.driver_id) await credit(trx, { driverId: done.driver_id, tripId: done.trip_id, kind: "adjustment", currency: done.currency, amount: Number(done.driver_adjustments_minor ?? 0) }, now);
   await settleDebt(trx, done, debt, cash + wallet + moveraCredit, now);

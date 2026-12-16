@@ -43,6 +43,9 @@ CREATE TABLE IF NOT EXISTS invoice_settings (
 
 -- Each seller's own running number series (sellerDetails.invoice.number): one row per seller, locked while a number
 -- is taken, so numbers are unique and without gaps. The prefix is fixed at the seller's first invoice.
+-- The fallback prefix of a seller without a fleet code (F + a number from here; Fable 2B M3).
+CREATE SEQUENCE IF NOT EXISTS seller_invoice_prefix_seq;
+
 CREATE TABLE IF NOT EXISTS seller_invoice_sequences (
   seller_id   text PRIMARY KEY,
   prefix      text NOT NULL UNIQUE,
@@ -75,5 +78,6 @@ CREATE INDEX IF NOT EXISTS ride_credit_notes_invoice ON ride_credit_notes (invoi
 -- DROP TABLE IF EXISTS ride_credit_notes;
 -- DROP TABLE IF EXISTS ride_invoices;
 -- DROP TABLE IF EXISTS seller_invoice_sequences;
+-- DROP SEQUENCE IF EXISTS seller_invoice_prefix_seq;
 -- DROP TABLE IF EXISTS invoice_settings;
 -- DROP TABLE IF EXISTS trip_seller_snapshots;

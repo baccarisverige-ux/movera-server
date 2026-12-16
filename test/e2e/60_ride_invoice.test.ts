@@ -1,6 +1,8 @@
 import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { writeSellerSnapshot } from "../../src/finance/invoices.js";
+import { readFileSync } from "node:fs";
+import { vi } from "vitest";
+import { guardSellerSnapshot, invoiceNumberFor, writeSellerSnapshot } from "../../src/finance/invoices.js";
 import { newId } from "../../src/ids.js";
 import { insertTrip } from "../support/seed.js";
 import { fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "./harness.js";
@@ -221,5 +223,92 @@ describe("v0.18.226 ride invoice", () => {
     expect((await admin.send("PUT", "/admin/invoice-settings/SE", { ...(await admin.get("/admin/invoice-settings/SE")).body, reason: " " })).status).toBe(400);
     expect((await admin.get("/admin/invoice-settings/TN")).status).toBe(404);
     expect(await sql`SELECT 1`.execute(sim.db)).toBeDefined();
+  });
+});
+
+describe("v0.18.226 ride invoice: fix round (Fable 2B NO-GO)", () => {
+  it("M1: a failing snapshot never breaks the end of a ride; it is logged with the trip id", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await sql`ALTER TABLE trip_seller_snapshots RENAME TO trip_seller_snapshots_off`.execute(sim.db);
+    let tripId = "";
+    try {
+      tripId = await rideDone();
+    } finally {
+      await sql`ALTER TABLE trip_seller_snapshots_off RENAME TO trip_seller_snapshots`.execute(sim.db);
+    }
+    const trip = await sim.db.selectFrom("trips").select(["status", "payment_status", "receipt_number"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    expect(trip).toMatchObject({ status: "completed", payment_status: "captured" });
+    expect(trip.receipt_number).toEqual(expect.any(String));
+    expect(errors.mock.calls.some((c) => String(c[0]).includes(tripId) && String(c[0]).includes("seller snapshot"))).toBe(true);
+    errors.mockRestore();
+    expect((await invoiceOf(rider, tripId)).body).toMatchObject({ reason: "no_invoice_for_trip" });
+    // Every ending path calls the guarded writer, never the bare one.
+    const sites = ["src/trips/ride/finish.ts", "src/trips/ride/cancel.ts", "src/trips/service.ts"].map((f) => readFileSync(f, "utf8"));
+    expect(sites.join("\n").match(/await guardSellerSnapshot\(/g)).toHaveLength(5);
+    expect(sites.join("\n")).not.toMatch(/await writeSellerSnapshot\(/);
+  });
+
+  it("S3: no zone -> no snapshot (no silent default country), the outer transaction stays usable", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const orphan = await insertTrip(sim.db, rider.id, { status: "completed" });
+    await sim.db.updateTable("trips").set({ zone_id: "NO_SUCH_ZONE", ended_at: sim.clock.now, fare_lines: JSON.stringify([{ code: "base", amount: { amountMinor: 1000, currency: "SEK" } }]) } as never).where("trip_id", "=", orphan).execute();
+    const row = await sim.db.selectFrom("trips").selectAll().where("trip_id", "=", orphan).executeTakeFirstOrThrow();
+    const after = await sim.db.transaction().execute(async (trx) => {
+      await guardSellerSnapshot(trx, row, sim.clock.now);
+      return (await trx.selectFrom("trips").select("trip_id").where("trip_id", "=", orphan).executeTakeFirstOrThrow()).trip_id;
+    });
+    expect(after).toBe(orphan);
+    expect(await sim.db.selectFrom("trip_seller_snapshots").select("trip_id").where("trip_id", "=", orphan).executeTakeFirst()).toBeUndefined();
+    expect(errors.mock.calls.some((c) => String(c[0]).includes(orphan))).toBe(true);
+    errors.mockRestore();
+  });
+
+  it("M2: the seller's VAT data at the ride's end survives the owner's erasure", async () => {
+    expect((await admin.send("PUT", `/admin/fleets/${fleetId}/seller-details`, { expectedVersion: await fleetVersion(), vatRegistered: true, vatNumber: "SE556036079301", vatRegisteredFrom: "2026-01-01", reason: "Registered" })).status).toBe(200);
+    const ride = await rideDone();
+    expect((await sim.db.selectFrom("trip_seller_snapshots").select("seller").where("trip_id", "=", ride).executeTakeFirstOrThrow()).seller).toMatchObject({ vatRegistered: true, vatRegisteredFrom: "2026-01-01", vatNumber: "SE556036079301" });
+    // What the erasure of a one-person fleet's owner does (sellerDetails.erase): VAT data and history values blanked.
+    await sim.db.updateTable("fleets").set({ vat_number: null, vat_registered: null, vat_registered_from: null }).where("fleet_id", "=", fleetId).execute();
+    await sql`UPDATE seller_details_history SET before = jsonb_set(jsonb_set(before, '{address}', '""'), '{vatNumber}', 'null'), after = jsonb_set(jsonb_set(after, '{address}', '""'), '{vatNumber}', 'null'), erased = true WHERE subject_id = ${fleetId}`.execute(sim.db);
+    const inv = (await invoiceOf(rider, ride)).body.invoice;
+    expect(inv.seller).toMatchObject({ vatRegistered: true, vatNumber: "SE556036079301", name: "Movera Test AB" });
+    expect(inv.totals.vatMinor).toBeGreaterThan(0);
+    // Put the fleet back for the next tests.
+    expect((await admin.send("PUT", `/admin/fleets/${fleetId}/seller-details`, { expectedVersion: await fleetVersion(), vatRegistered: true, vatNumber: "SE556036079301", vatRegisteredFrom: "2026-01-01", reason: "Restore" })).status).toBe(200);
+  });
+
+  it("M3: code-less fleets made in the same moment get different, stable number prefixes", async () => {
+    const owners = [newId("drv"), newId("drv")];
+    for (const id of owners) await sim.db.insertInto("drivers").values({ driver_id: id, phone: `+4670999${id.slice(-4).replace(/\D/g, "1").padEnd(4, "1")}`.slice(0, 13), online_since: null, vehicle_id: null, scheduled_rides: null } as never).execute();
+    const ids = [newId("flt", sim.clock.now.getTime()), newId("flt", sim.clock.now.getTime())];
+    for (const [i, id] of ids.entries()) await sim.db.insertInto("fleets").values({ fleet_id: id, owner_driver_id: owners[i]!, name: `F${i}`, org_number: "556036-0793", address: "A", country: "SE", city_id: "stockholm_lan", zone_id: "Z001", created_at: sim.clock.now, updated_at: sim.clock.now } as never).execute();
+    expect(ids[0]!.slice(0, 10)).toBe(ids[1]!.slice(0, 10)); // same time part: the old fallback would have clashed
+    const a = await sim.db.transaction().execute((trx) => invoiceNumberFor(trx, ids[0]!));
+    const b = await sim.db.transaction().execute((trx) => invoiceNumberFor(trx, ids[1]!));
+    expect(a.replace(/-\d+$/, "")).not.toBe(b.replace(/-\d+$/, ""));
+    expect(a).toMatch(/-000001$/);
+    const a2 = await sim.db.transaction().execute((trx) => invoiceNumberFor(trx, ids[0]!));
+    expect(a2.replace(/-\d+$/, "")).toBe(a.replace(/-\d+$/, ""));
+    expect(a2).toMatch(/-000002$/);
+  });
+
+  it("S1: credit notes never add up to more than the invoice", async () => {
+    const ride = await rideDone();
+    const inv = (await invoiceOf(rider, ride)).body.invoice;
+    const at = (s: number) => new Date(new Date(inv.issuedAt).getTime() + s * 1000);
+    await sim.db.insertInto("refunds").values({ refund_id: newId("rfd"), trip_id: ride, rider_id: rider.id, currency: "SEK", amount_minor: inv.totals.amountMinor + 500, reason: "Too much", status: "done", created_by: "test", created_at: at(60) } as never).execute();
+    await sim.db.insertInto("refunds").values({ refund_id: newId("rfd"), trip_id: ride, rider_id: rider.id, currency: "SEK", amount_minor: 300, reason: "More", status: "done", created_by: "test", created_at: at(120) } as never).execute();
+    const notes = (await invoiceOf(rider, ride)).body.creditNotes as Array<{ totals: { amountMinor: number } }>;
+    expect(notes.reduce((s, n) => s + n.totals.amountMinor, 0)).toBe(inv.totals.amountMinor);
+    expect(notes).toHaveLength(1);
+  });
+
+  it("S4: a seller with no address gets no invoice: 409 invoice_seller_details_missing", async () => {
+    await sim.db.updateTable("fleets").set({ address: "" }).where("fleet_id", "=", fleetId).execute();
+    const ride = await rideDone();
+    await sim.db.updateTable("fleets").set({ address: "Testgatan 1, 151 72 Södertälje" }).where("fleet_id", "=", fleetId).execute();
+    const res = await invoiceOf(rider, ride);
+    expect(res.status).toBe(409);
+    expect(res.body.reason).toBe("invoice_seller_details_missing");
   });
 });

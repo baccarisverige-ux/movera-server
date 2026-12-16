@@ -35,6 +35,17 @@ describe("v0.18.226 invoice VAT arithmetic", () => {
     expect(vatStatusOn([...periods, { vatRegistered: false, vatRegisteredFrom: "2026-06-01", vatNumber: null }, { vatRegistered: null, vatRegisteredFrom: null, vatNumber: null }], "2026-07-01")).toEqual({ vatRegistered: false, vatNumber: null });
   });
 
+  it("a change written later replaces everything from its date on (an admin's back-date wins over an older later-dated entry)", () => {
+    const writes = [
+      { vatRegistered: true, vatRegisteredFrom: "2026-01-01", vatNumber: "SE556036079301" },
+      { vatRegistered: false, vatRegisteredFrom: "2026-12-16", vatNumber: null },
+      { vatRegistered: true, vatRegisteredFrom: "2026-01-01", vatNumber: "SE556036079301" }, // admin: registered since 1 January after all
+    ];
+    expect(vatStatusOn(writes, "2026-12-20")).toEqual({ vatRegistered: true, vatNumber: "SE556036079301" });
+    expect(vatStatusOn(writes.slice(0, 2), "2026-12-20")).toEqual({ vatRegistered: false, vatNumber: null });
+    expect(vatStatusOn(writes.slice(0, 2), "2026-06-01")).toEqual({ vatRegistered: true, vatNumber: "SE556036079301" });
+  });
+
   it("spreads a refund over the lines in proportion, to the minor unit", () => {
     expect(splitRefund([10000, 2000, 1000], 1300)).toEqual([1000, 200, 100]);
     const parts = splitRefund([9999, 1, 333], 777);
