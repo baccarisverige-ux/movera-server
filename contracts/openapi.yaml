@@ -27607,16 +27607,17 @@ paths:
         is no driver or fleet-owner invoice route -> RideInvoiceView { invoice RideInvoice, creditNotes [CreditNote] }. The
         first read makes the invoice (audit invoice.create, adminId when an admin made it); every admin read is audited (invoice.download).
         Errors 409 invalid_transition with reason no_invoice_for_trip, invoice_vat_rules_missing (Error.details = what is
-        missing), invoice_seller_vat_unknown. ?lang= is for the PDF later; the data has no texts. Owner 2026-12-16 (replaces
-        the earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set, else trips.started_at
-        set: the rider was in the car — so a ride ended early or cancelled by the driver with the rider on board counts) AND
-        whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive price paid 100 % by a
-        Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when a cancel or no-show
-        fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is then the driver''s fleet;
-        a driver in no fleet at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition, reason
-        no_invoice_for_trip. The seller snapshot is still written for every paid or fee end (record), with pickedUp. Reasons:
-        no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown, invoice_seller_details_missing, country_unknown,
-        reason_required, version_mismatch.'
+        missing), invoice_seller_vat_unknown. The data has no texts; the PDF: sellerDetails.invoice.pdf. Owner 2026-12-16
+        (replaces the earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set,
+        else trips.started_at set: the rider was in the car — so a ride ended early or cancelled by the driver with the rider
+        on board counts) AND whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive price
+        paid 100 % by a Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when a cancel
+        or no-show fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is then the
+        driver''s fleet; a driver in no fleet at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition,
+        reason no_invoice_for_trip. The seller snapshot is still written for every paid or fee end (record), with pickedUp.
+        Also none when no line is left after the country''s line rules (every line ''not on invoice''): 409 no_invoice_for_trip,
+        no number used (Fable 2C n1). Reasons: no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown,
+        invoice_seller_details_missing, country_unknown, reason_required, version_mismatch.'
       tags:
       - Rider · Booking
       x-actor:
@@ -27658,16 +27659,17 @@ paths:
         is no driver or fleet-owner invoice route -> RideInvoiceView { invoice RideInvoice, creditNotes [CreditNote] }. The
         first read makes the invoice (audit invoice.create, adminId when an admin made it); every admin read is audited (invoice.download).
         Errors 409 invalid_transition with reason no_invoice_for_trip, invoice_vat_rules_missing (Error.details = what is
-        missing), invoice_seller_vat_unknown. ?lang= is for the PDF later; the data has no texts. Owner 2026-12-16 (replaces
-        the earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set, else trips.started_at
-        set: the rider was in the car — so a ride ended early or cancelled by the driver with the rider on board counts) AND
-        whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive price paid 100 % by a
-        Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when a cancel or no-show
-        fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is then the driver''s fleet;
-        a driver in no fleet at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition, reason
-        no_invoice_for_trip. The seller snapshot is still written for every paid or fee end (record), with pickedUp. Reasons:
-        no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown, invoice_seller_details_missing, country_unknown,
-        reason_required, version_mismatch.'
+        missing), invoice_seller_vat_unknown. The data has no texts; the PDF: sellerDetails.invoice.pdf. Owner 2026-12-16
+        (replaces the earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set,
+        else trips.started_at set: the rider was in the car — so a ride ended early or cancelled by the driver with the rider
+        on board counts) AND whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive price
+        paid 100 % by a Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when a cancel
+        or no-show fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is then the
+        driver''s fleet; a driver in no fleet at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition,
+        reason no_invoice_for_trip. The seller snapshot is still written for every paid or fee end (record), with pickedUp.
+        Also none when no line is left after the country''s line rules (every line ''not on invoice''): 409 no_invoice_for_trip,
+        no number used (Fable 2C n1). Reasons: no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown,
+        invoice_seller_details_missing, country_unknown, reason_required, version_mismatch.'
       tags:
       - Admin · Trips
       x-actor:
@@ -27701,6 +27703,241 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /trips/{tripId}/invoice.pdf:
+    get:
+      operationId: getRiderTripInvoicePdf
+      summary: The invoice of his own ride as a PDF
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): v0.18.226 P1b 2C (Fable 2C answers 2026-12-16; layout
+        = the owner-approved pictures invoice-se-sv-no-footer, invoice-fr-fr, invoice-fr-fr-exempt): the invoice as a PDF,
+        made from the stored invoice data (RideInvoice) at each request and never stored. A4, the Inter font (SIL OFL 1.1,
+        the licence file ships with the server), no network or file read while rendering. Texts: sellerDetails.texts.invoice
+        + texts.invoice.pdf (sv/fr/en); the exempt sentence and the on-behalf sentence come from the country''s invoice settings
+        as stored on the invoice. Language: ?lang=sv|fr|en, else the rider''s app language (rider route) or the country''s
+        language (SE sv, FR fr; admin route), else en. Dates: sv YYYY-MM-DD, fr DD/MM/YYYY, en YYYY-MM-DD; times in the trip
+        zone''s time zone; money in the invoice currency with the language''s number format. GET /trips/{tripId}/invoice.pdf
+        (rider, own trip) and GET /admin/trips/{tripId}/invoice.pdf (trips.read, the trip''s zone; audited invoice.download
+        with format pdf), siblings of the JSON routes, which are unchanged. The first read of either makes the invoice like
+        the JSON route (one invoice, one number). Errors are JSON error bodies with the same 409 reasons as the JSON route
+        (no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown, invoice_seller_details_missing). The
+        credit note PDF is admin only for now: GET /admin/trips/{tripId}/credit-notes/{creditNoteId}.pdf (trips.read, audited
+        creditnote.download; a credit note id that is not one of this trip''s: 404 credit_note_not_found); the rider cannot
+        get a credit note himself yet (the admin sends it) — open item. ?lang other than sv, fr or en: 400. 200 answers: Content-Type
+        application/pdf; Content-Disposition attachment; filename="<number>.pdf" (the invoice or credit note NUMBER only;
+        no rider or company name); Cache-Control private, no-store. Owner 2026-12-16 (replaces the earlier fee rule): an invoice
+        exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set, else trips.started_at set: the rider was in
+        the car — so a ride ended early or cancelled by the driver with the rider on board counts) AND whose own price is
+        above 0 (the invoice lines add up to more than 0; a ride with a positive price paid 100 % by a Movera promotion keeps
+        its invoice). No invoice for a ride cancelled before pickup, also when a cancel or no-show fee was charged, whoever
+        keeps it (receipt only), and none when the price is 0. The seller is then the driver''s fleet; a driver in no fleet
+        at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition, reason no_invoice_for_trip.
+        The seller snapshot is still written for every paid or fee end (record), with pickedUp. Also none when no line is
+        left after the country''s line rules (every line ''not on invoice''): 409 no_invoice_for_trip, no number used (Fable
+        2C n1). Reasons: no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown, invoice_seller_details_missing,
+        country_unknown, reason_required, version_mismatch.'
+      tags:
+      - Rider · Booking
+      x-actor:
+      - rider
+      parameters:
+      - $ref: '#/components/parameters/TripId'
+      - name: lang
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - sv
+          - fr
+          - en
+        description: The PDF's language (sellerDetails.invoice.pdf.note).
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: The invoice PDF
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/trips/{tripId}/invoice.pdf:
+    get:
+      operationId: adminGetTripInvoicePdf
+      summary: A trip's invoice as a PDF (audited)
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): v0.18.226 P1b 2C (Fable 2C answers 2026-12-16; layout
+        = the owner-approved pictures invoice-se-sv-no-footer, invoice-fr-fr, invoice-fr-fr-exempt): the invoice as a PDF,
+        made from the stored invoice data (RideInvoice) at each request and never stored. A4, the Inter font (SIL OFL 1.1,
+        the licence file ships with the server), no network or file read while rendering. Texts: sellerDetails.texts.invoice
+        + texts.invoice.pdf (sv/fr/en); the exempt sentence and the on-behalf sentence come from the country''s invoice settings
+        as stored on the invoice. Language: ?lang=sv|fr|en, else the rider''s app language (rider route) or the country''s
+        language (SE sv, FR fr; admin route), else en. Dates: sv YYYY-MM-DD, fr DD/MM/YYYY, en YYYY-MM-DD; times in the trip
+        zone''s time zone; money in the invoice currency with the language''s number format. GET /trips/{tripId}/invoice.pdf
+        (rider, own trip) and GET /admin/trips/{tripId}/invoice.pdf (trips.read, the trip''s zone; audited invoice.download
+        with format pdf), siblings of the JSON routes, which are unchanged. The first read of either makes the invoice like
+        the JSON route (one invoice, one number). Errors are JSON error bodies with the same 409 reasons as the JSON route
+        (no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown, invoice_seller_details_missing). The
+        credit note PDF is admin only for now: GET /admin/trips/{tripId}/credit-notes/{creditNoteId}.pdf (trips.read, audited
+        creditnote.download; a credit note id that is not one of this trip''s: 404 credit_note_not_found); the rider cannot
+        get a credit note himself yet (the admin sends it) — open item. ?lang other than sv, fr or en: 400. 200 answers: Content-Type
+        application/pdf; Content-Disposition attachment; filename="<number>.pdf" (the invoice or credit note NUMBER only;
+        no rider or company name); Cache-Control private, no-store. Owner 2026-12-16 (replaces the earlier fee rule): an invoice
+        exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set, else trips.started_at set: the rider was in
+        the car — so a ride ended early or cancelled by the driver with the rider on board counts) AND whose own price is
+        above 0 (the invoice lines add up to more than 0; a ride with a positive price paid 100 % by a Movera promotion keeps
+        its invoice). No invoice for a ride cancelled before pickup, also when a cancel or no-show fee was charged, whoever
+        keeps it (receipt only), and none when the price is 0. The seller is then the driver''s fleet; a driver in no fleet
+        at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition, reason no_invoice_for_trip.
+        The seller snapshot is still written for every paid or fee end (record), with pickedUp. Also none when no line is
+        left after the country''s line rules (every line ''not on invoice''): 409 no_invoice_for_trip, no number used (Fable
+        2C n1). Reasons: no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown, invoice_seller_details_missing,
+        country_unknown, reason_required, version_mismatch.'
+      tags:
+      - Admin · Trips
+      x-actor:
+      - admin
+      x-permission: trips.read
+      parameters:
+      - $ref: '#/components/parameters/TripId'
+      - name: lang
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - sv
+          - fr
+          - en
+        description: The PDF's language (sellerDetails.invoice.pdf.note).
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: The invoice PDF
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /admin/trips/{tripId}/credit-notes/{creditNoteId}.pdf:
+    get:
+      operationId: adminGetTripCreditNotePdf
+      summary: A trip's credit note as a PDF (audited)
+      description: 'v0.18.226 (contract.json#sellerDetails.invoice): v0.18.226 P1b 2C (Fable 2C answers 2026-12-16; layout
+        = the owner-approved pictures invoice-se-sv-no-footer, invoice-fr-fr, invoice-fr-fr-exempt): the invoice as a PDF,
+        made from the stored invoice data (RideInvoice) at each request and never stored. A4, the Inter font (SIL OFL 1.1,
+        the licence file ships with the server), no network or file read while rendering. Texts: sellerDetails.texts.invoice
+        + texts.invoice.pdf (sv/fr/en); the exempt sentence and the on-behalf sentence come from the country''s invoice settings
+        as stored on the invoice. Language: ?lang=sv|fr|en, else the rider''s app language (rider route) or the country''s
+        language (SE sv, FR fr; admin route), else en. Dates: sv YYYY-MM-DD, fr DD/MM/YYYY, en YYYY-MM-DD; times in the trip
+        zone''s time zone; money in the invoice currency with the language''s number format. GET /trips/{tripId}/invoice.pdf
+        (rider, own trip) and GET /admin/trips/{tripId}/invoice.pdf (trips.read, the trip''s zone; audited invoice.download
+        with format pdf), siblings of the JSON routes, which are unchanged. The first read of either makes the invoice like
+        the JSON route (one invoice, one number). Errors are JSON error bodies with the same 409 reasons as the JSON route
+        (no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown, invoice_seller_details_missing). The
+        credit note PDF is admin only for now: GET /admin/trips/{tripId}/credit-notes/{creditNoteId}.pdf (trips.read, audited
+        creditnote.download; a credit note id that is not one of this trip''s: 404 credit_note_not_found); the rider cannot
+        get a credit note himself yet (the admin sends it) — open item. ?lang other than sv, fr or en: 400. 200 answers: Content-Type
+        application/pdf; Content-Disposition attachment; filename="<number>.pdf" (the invoice or credit note NUMBER only;
+        no rider or company name); Cache-Control private, no-store. Owner 2026-12-16 (replaces the earlier fee rule): an invoice
+        exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set, else trips.started_at set: the rider was in
+        the car — so a ride ended early or cancelled by the driver with the rider on board counts) AND whose own price is
+        above 0 (the invoice lines add up to more than 0; a ride with a positive price paid 100 % by a Movera promotion keeps
+        its invoice). No invoice for a ride cancelled before pickup, also when a cancel or no-show fee was charged, whoever
+        keeps it (receipt only), and none when the price is 0. The seller is then the driver''s fleet; a driver in no fleet
+        at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition, reason no_invoice_for_trip.
+        The seller snapshot is still written for every paid or fee end (record), with pickedUp. Also none when no line is
+        left after the country''s line rules (every line ''not on invoice''): 409 no_invoice_for_trip, no number used (Fable
+        2C n1). Reasons: no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown, invoice_seller_details_missing,
+        country_unknown, reason_required, version_mismatch.'
+      tags:
+      - Admin · Trips
+      x-actor:
+      - admin
+      x-permission: trips.read
+      parameters:
+      - $ref: '#/components/parameters/TripId'
+      - name: creditNoteId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - name: lang
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - sv
+          - fr
+          - en
+        description: The PDF's language (sellerDetails.invoice.pdf.note).
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: The credit note PDF
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /admin/invoice-settings/{country}:
     get:
       operationId: adminGetInvoiceSettings
@@ -58626,7 +58863,7 @@ components:
         is no driver or fleet-owner invoice route -> RideInvoiceView { invoice RideInvoice, creditNotes [CreditNote] }. The
         first read makes the invoice (audit invoice.create, adminId when an admin made it); every admin read is audited (invoice.download).
         Errors 409 invalid_transition with reason no_invoice_for_trip, invoice_vat_rules_missing (Error.details = what is
-        missing), invoice_seller_vat_unknown. ?lang= is for the PDF later; the data has no texts.'
+        missing), invoice_seller_vat_unknown. The data has no texts; the PDF: sellerDetails.invoice.pdf.'
       required:
       - invoice
       - creditNotes

@@ -130,6 +130,20 @@ op("get", "/trips/{tripId}/invoice", "getRiderTripInvoice", "The invoice of his 
    params=[pref("TripId")], ok=(200, "RideInvoiceView"), desc=_V2B + _IV["routes"] + _IR)
 op("get", "/admin/trips/{tripId}/invoice", "adminGetTripInvoice", "A trip's invoice (audited)", ["admin"], "Admin · Trips",
    params=[pref("TripId")], ok=(200, "RideInvoiceView"), permission="trips.read", desc=_V2B + _IV["routes"] + _IR)
+# v0.18.226 P1b step 2C (contract.json#sellerDetails.invoice.pdf): the PDF siblings; JSON error bodies with the same 409 reasons.
+_PDF = _IV["pdf"]
+_PDFC = {"application/pdf": {"schema": s(format="binary")}}
+_LANG = q("lang", s(enum=["sv", "fr", "en"]), "The PDF's language (sellerDetails.invoice.pdf.note).")
+_PD = _V2B + _PDF["note"] + " " + _PDF["routes"] + " " + _PDF["headers"] + _IR
+for _o in (
+    op("get", "/trips/{tripId}/invoice.pdf", "getRiderTripInvoicePdf", "The invoice of his own ride as a PDF", ["rider"], "Rider · Booking",
+       params=[pref("TripId"), _LANG], content=_PDFC, ok_desc="The invoice PDF", desc=_PD),
+    op("get", "/admin/trips/{tripId}/invoice.pdf", "adminGetTripInvoicePdf", "A trip's invoice as a PDF (audited)", ["admin"], "Admin · Trips",
+       params=[pref("TripId"), _LANG], content=_PDFC, ok_desc="The invoice PDF", permission="trips.read", desc=_PD),
+    op("get", "/admin/trips/{tripId}/credit-notes/{creditNoteId}.pdf", "adminGetTripCreditNotePdf", "A trip's credit note as a PDF (audited)", ["admin"], "Admin · Trips",
+       params=[pref("TripId"), {"name": "creditNoteId", "in": "path", "required": True, "schema": ref("Id")}, _LANG], content=_PDFC, ok_desc="The credit note PDF", permission="trips.read", desc=_PD),
+):
+    _o["responses"]["409"] = rref("Conflict")
 _CTRY = {"name": "country", "in": "path", "required": True, "schema": s(enum=["SE", "FR"])}
 op("get", "/admin/invoice-settings/{country}", "adminGetInvoiceSettings", "A country's invoice VAT settings", ["admin"], "Admin · Config",
    params=[_CTRY], ok=(200, "InvoiceSettings"), read_only=True, permission="settings.read", desc=_V2B + _IV["settings"])

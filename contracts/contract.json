@@ -15760,6 +15760,190 @@
           "sv": "Fakturan kan inte göras ännu. Försök igen senare.",
           "fr": "La facture n'est pas encore disponible. Réessayez plus tard.",
           "en": "The invoice is not available yet. Try again later."
+        },
+        "pdf": {
+          "invoiceDate": {
+            "sv": "Fakturadatum",
+            "fr": "Date de facture",
+            "en": "Invoice date"
+          },
+          "rideDate": {
+            "sv": "Resedatum",
+            "fr": "Date de la course",
+            "en": "Ride date"
+          },
+          "recipient": {
+            "sv": "Mottagare",
+            "fr": "Destinataire",
+            "en": "Recipient"
+          },
+          "seller": {
+            "sv": "Säljare (utförare av resan)",
+            "fr": "Vendeur (exploitant de la course)",
+            "en": "Seller (operator of the ride)"
+          },
+          "orgNumber": {
+            "sv": "Organisationsnr",
+            "fr": "N° d’entreprise (SIREN)",
+            "en": "Company number"
+          },
+          "vatNumber": {
+            "sv": "Momsregistreringsnr",
+            "fr": "N° de TVA intracommunautaire",
+            "en": "VAT number"
+          },
+          "licenceNumber": {
+            "sv": "Trafiktillstånd",
+            "fr": "N° d’inscription au registre VTC (REVTC)",
+            "en": "Licence number"
+          },
+          "plate": {
+            "sv": "Bilens registreringsnummer",
+            "fr": "Immatriculation du véhicule",
+            "en": "Vehicle registration"
+          },
+          "start": {
+            "sv": "Start",
+            "fr": "Départ",
+            "en": "Start"
+          },
+          "end": {
+            "sv": "Slut",
+            "fr": "Arrivée",
+            "en": "End"
+          },
+          "distance": {
+            "sv": "Total sträcka",
+            "fr": "Distance totale",
+            "en": "Total distance"
+          },
+          "minutes": {
+            "sv": "{n} minuter",
+            "fr": "{n} minutes",
+            "en": "{n} minutes"
+          },
+          "item": {
+            "sv": "Titel",
+            "fr": "Désignation",
+            "en": "Item"
+          },
+          "amountExVat": {
+            "sv": "Belopp exkl. moms",
+            "fr": "Montant HT",
+            "en": "Amount excl. VAT"
+          },
+          "vatPct": {
+            "sv": "Moms %",
+            "fr": "TVA %",
+            "en": "VAT %"
+          },
+          "lineTotal": {
+            "sv": "Totalt",
+            "fr": "Montant TTC",
+            "en": "Total"
+          },
+          "totalExVat": {
+            "sv": "Totalt exkl. moms",
+            "fr": "Total HT",
+            "en": "Total excl. VAT"
+          },
+          "vatAt": {
+            "sv": "Moms {pct} %",
+            "fr": "TVA {pct} %",
+            "en": "VAT {pct} %"
+          },
+          "vat": {
+            "sv": "Moms",
+            "fr": "TVA",
+            "en": "VAT"
+          },
+          "totalIncVat": {
+            "sv": "Totalt inkl. moms",
+            "fr": "Total TTC",
+            "en": "Total incl. VAT"
+          },
+          "totalDue": {
+            "sv": "Att betala",
+            "fr": "Total à payer",
+            "en": "Total due"
+          },
+          "promotion": {
+            "sv": "Movera-kampanj (betalas av Movera)",
+            "fr": "Promotion Movera (payée par Movera)",
+            "en": "Movera promotion (paid by Movera)"
+          },
+          "paidWith": {
+            "sv": "Betalt med {method}",
+            "fr": "Payé avec {method}",
+            "en": "Paid with {method}"
+          },
+          "creditFor": {
+            "sv": "Avser faktura {number} ({date})",
+            "fr": "Se rapporte à la facture {number} du {date}",
+            "en": "Relates to invoice {number} ({date})"
+          },
+          "page": {
+            "sv": "Sida {n} av {m}",
+            "fr": "Page {n} sur {m}",
+            "en": "Page {n} of {m}"
+          },
+          "groups": {
+            "ride": {
+              "sv": "Resa",
+              "fr": "Course",
+              "en": "Ride"
+            },
+            "waiting": {
+              "sv": "Väntetid",
+              "fr": "Temps d’attente",
+              "en": "Waiting time"
+            },
+            "airport": {
+              "sv": "Flygplatsavgift",
+              "fr": "Frais d’aéroport",
+              "en": "Airport fee"
+            },
+            "reservation_fee": {
+              "sv": "Bokningsavgift",
+              "fr": "Frais de réservation",
+              "en": "Booking fee"
+            },
+            "pickup_fee": {
+              "sv": "Upphämtningsavgift",
+              "fr": "Frais d’approche",
+              "en": "Pickup fee"
+            },
+            "extras": {
+              "sv": "Tillägg",
+              "fr": "Suppléments",
+              "en": "Extras"
+            },
+            "app_fee": {
+              "sv": "Serviceavgift",
+              "fr": "Frais de service",
+              "en": "Service fee"
+            },
+            "outstanding_fee": {
+              "sv": "Tidigare obetald avgift",
+              "fr": "Frais impayés antérieurs",
+              "en": "Earlier unpaid fee"
+            },
+            "tip": {
+              "sv": "Dricks",
+              "fr": "Pourboire",
+              "en": "Tip"
+            },
+            "cancel": {
+              "sv": "Avbokningsavgift",
+              "fr": "Frais d’annulation",
+              "en": "Cancellation fee"
+            },
+            "no_show": {
+              "sv": "Avgift för utebliven resa",
+              "fr": "Frais de non-présentation",
+              "en": "No-show fee"
+            }
+          }
         }
       }
     },
@@ -15767,7 +15951,7 @@
     "invoice": {
       "note": "v0.18.226 P1b step 2B (owner 2026-12-16: a simple RECEIPT like Uber for every ride, and an INVOICE (\"Faktura\" / \"Facture\") like Bolt on request, the SELLER = the fleet company, no Movera company block; Fable rulings 2026-12-16 after the SE/FR VAT research, Rules audits/receipts/FABLE-INVOICE-VAT-SE-FR-2026-12-16.md). The invoice is DATA in this version (JSON); the PDF comes after the owner approves the pictures. Server migration 0186.",
       "snapshot": "At every paid end (complete, early end, the driver's cancel with the rider on board) and every fee end (cancel / no-show fee) the server writes ONE seller snapshot per trip, in the same transaction: seller (the driver's fleet at that moment: name, org number, address, and its VAT answer, from-date and VAT number at that moment; licenceNumber slot, always absent today), car (plate, make, model from the accept snapshot), category label, route (pickup, dropoff, startedAt, endedAt), distanceMeters, durationSeconds, recipient (rider first name, guestName), the fare lines, the fee kind (cancel / no_show) and the driver's fee share, currency, country, the ride's end DAY in the zone's time zone. It is never rewritten (a later plate, address or VAT change, or an erased account, changes nothing in it) and is kept for the invoice retention years of the country (setting). No number is given at the end. Trips that ended before this release have no snapshot and never get an invoice. The snapshot never breaks the end of a ride: it is written in a savepoint of the ending transaction, and if it fails (e.g. a zone without a country or time zone: no default country is ever assumed) it is left out, logged at error level with the trip id, and the ride ends as without it (that trip then has no invoice: no_invoice_for_trip).",
-      "seller": "Owner 2026-12-16 (replaces the earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set, else trips.started_at set: the rider was in the car — so a ride ended early or cancelled by the driver with the rider on board counts) AND whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive price paid 100 % by a Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when a cancel or no-show fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is then the driver's fleet; a driver in no fleet at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition, reason no_invoice_for_trip. The seller snapshot is still written for every paid or fee end (record), with pickedUp.",
+      "seller": "Owner 2026-12-16 (replaces the earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set, else trips.started_at set: the rider was in the car — so a ride ended early or cancelled by the driver with the rider on board counts) AND whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive price paid 100 % by a Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when a cancel or no-show fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is then the driver's fleet; a driver in no fleet at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition, reason no_invoice_for_trip. The seller snapshot is still written for every paid or fee end (record), with pickedUp. Also none when no line is left after the country's line rules (every line 'not on invoice'): 409 no_invoice_for_trip, no number used (Fable 2C n1).",
       "number": "The invoice is made on the FIRST request (rider or admin) and then fixed forever: its number is the next of the SELLER's own running series <prefix>-<NNNNNN> (prefix = the fleet's code when it has one (fleets.code, unique, MV-XXXXX), else F + a number from a database sequence (unique), fixed at the first number of that fleet), allocated in the transaction that creates the invoice: unique and without gaps (two first requests at the same time -> one invoice, one number). Invoice date = its creation day; the ride day is printed separately. The receipt's receiptNumber (finish.receipt) is unchanged and separate.",
       "vat": "Computed ONCE when the invoice is made and stored on it. Seller VAT status = the one valid on the ride's end day from the history periods replayed in write order (an entry replaces every earlier-written entry dated on or after its from-date, so an admin's later back-dated correction counts; contract.json#sellerDetails.vatFrom); when that gives nothing, or 'registered' without a number (after the owner's erasure), the seller's answer stored in the snapshot at the ride's end; still unknown -> 409 invoice_seller_vat_unknown. A seller address that is empty in the snapshot -> 409 invoice_seller_details_missing (Error.details [address]); an empty address is never printed. Line rules = the country's invoice settings at creation time (contract.json#sellerDetails.invoice.settings). Each line's amount INCLUDES VAT; per line: vat = the amount x r / (100 + r) rounded half away from zero to the minor unit, ex = amount - vat, so ex + vat = the amount exactly, per line and in the totals. A seller not registered for VAT: every line has VAT 0 and the invoice carries the country's exempt sentence (setting). Any line type of the ride whose rule is unset, a country_rate line while the country rate is unset, or (not registered) an unset exempt sentence -> 409 invoice_vat_rules_missing with Error.details = the missing names (line types, vatRatePct, exemptText).",
       "lineTypes": [
@@ -15796,7 +15980,7 @@
       "lineTypesNote": "The invoice line types = the fare line codes that are part of Trip.fare / Receipt.total (not discount, which Movera pays outside the total; not pickup_pay or driver_bonus, which are the driver's), the tip (trips.tip, when there is one at creation) and the fee split by cancellation.feeKind into cancel and no_show. Which of them are the fleet's sale and their VAT is the accountant's answer, entered as settings; every rule starts unset.",
       "promotion": "A promotion paid by Movera (fare line discount, paidBy movera) is not a line: the invoice keeps total (all lines), paidByPromotion and charged = total - paidByPromotion, with the payment method (and card brand / last 4 when known). Which total the document prints is a setting slot for the accountant (not decided).",
       "creditNotes": "A refund done AFTER the invoice was made -> a credit note with its own number from the same seller series, naming the invoice number and date and the reduction ex VAT, VAT and total (the same rates as the invoice, pro rata over its VAT lines, the same rounding). The invoice is never rewritten. A refund done BEFORE the invoice was made -> no credit note; the invoice shows refundedBefore. The credit notes of an invoice never add up to more than the invoice (a refund may also cover the tip or lines not on the invoice; what is above is not a credit to it). In this version credit notes are made when the invoice is next read (rider or admin) and are listed with it; one server function makes them so the refund can call it later.",
-      "routes": "GET /trips/{tripId}/invoice (rider, own trip) and GET /admin/trips/{tripId}/invoice (trips.read, the trip's zone). No invoice in the driver app (owner 2026-12-16): there is no driver or fleet-owner invoice route -> RideInvoiceView { invoice RideInvoice, creditNotes [CreditNote] }. The first read makes the invoice (audit invoice.create, adminId when an admin made it); every admin read is audited (invoice.download). Errors 409 invalid_transition with reason no_invoice_for_trip, invoice_vat_rules_missing (Error.details = what is missing), invoice_seller_vat_unknown. ?lang= is for the PDF later; the data has no texts.",
+      "routes": "GET /trips/{tripId}/invoice (rider, own trip) and GET /admin/trips/{tripId}/invoice (trips.read, the trip's zone). No invoice in the driver app (owner 2026-12-16): there is no driver or fleet-owner invoice route -> RideInvoiceView { invoice RideInvoice, creditNotes [CreditNote] }. The first read makes the invoice (audit invoice.create, adminId when an admin made it); every admin read is audited (invoice.download). Errors 409 invalid_transition with reason no_invoice_for_trip, invoice_vat_rules_missing (Error.details = what is missing), invoice_seller_vat_unknown. The data has no texts; the PDF: sellerDetails.invoice.pdf.",
       "settings": "Per country, an admin setting, every value UNSET at the start (no number written in code): vatRatePct (the country rate, e.g. what the admin enters: SE 6, FR 10), lineRules { <lineType>: { rule country_rate | other_rate (with pct) | no_vat | not_on_invoice } }, exemptText { sv, fr, en } (the legal sentence of a seller not registered for VAT), onBehalfOn (true / false, default false for every country) with onBehalfText { sv, fr, en } (the line \"issued by Movera in the name and on behalf of the seller\"; owner 2026-12-16 \"Do like Bolt\": OFF by default, it can be switched on per country if the lawyer or accountant requires it; on needs a text, else 400 invalid_request), invoiceRetentionYears (the fleet invoice snapshots) and platformRetentionYears (Movera's own platform sales record). GET /admin/invoice-settings/{country} (settings.read) -> InvoiceSettings; PUT /admin/invoice-settings/{country} { expectedVersion, the values, reason 3..500 } (settings.publish, Idempotency-Key) -> InvoiceSettings, audited invoice.settings with the reason and the changed names. Countries: SE, FR (others 404 country_unknown).",
       "export": "Each invoice line keeps lineType, ratePct, exMinor, vatMinor with the seller id and the ride's end day, so the per-seller, per-day, per-rate sums of French e-reporting (from September 2027) are a plain sum later; no export in this version.",
       "reasons": [
@@ -15807,7 +15991,60 @@
         "country_unknown",
         "reason_required",
         "version_mismatch"
-      ]
+      ],
+      "pdf": {
+        "note": "v0.18.226 P1b 2C (Fable 2C answers 2026-12-16; layout = the owner-approved pictures invoice-se-sv-no-footer, invoice-fr-fr, invoice-fr-fr-exempt): the invoice as a PDF, made from the stored invoice data (RideInvoice) at each request and never stored. A4, the Inter font (SIL OFL 1.1, the licence file ships with the server), no network or file read while rendering. Texts: sellerDetails.texts.invoice + texts.invoice.pdf (sv/fr/en); the exempt sentence and the on-behalf sentence come from the country's invoice settings as stored on the invoice. Language: ?lang=sv|fr|en, else the rider's app language (rider route) or the country's language (SE sv, FR fr; admin route), else en. Dates: sv YYYY-MM-DD, fr DD/MM/YYYY, en YYYY-MM-DD; times in the trip zone's time zone; money in the invoice currency with the language's number format.",
+        "groups": {
+          "ride": [
+            "base",
+            "distance",
+            "time",
+            "fixed_route",
+            "surge",
+            "minimum_adjust",
+            "maximum_adjust",
+            "stops",
+            "rider_raise",
+            "rounding"
+          ],
+          "waiting": [
+            "waiting",
+            "stop_waiting"
+          ],
+          "airport": [
+            "airport"
+          ],
+          "reservation_fee": [
+            "reservation_fee"
+          ],
+          "pickup_fee": [
+            "pickup_fee"
+          ],
+          "extras": [
+            "extras"
+          ],
+          "app_fee": [
+            "app_fee"
+          ],
+          "outstanding_fee": [
+            "outstanding_fee"
+          ],
+          "tip": [
+            "tip"
+          ],
+          "cancel": [
+            "cancel"
+          ],
+          "no_show": [
+            "no_show"
+          ]
+        },
+        "groupsNote": "Presentation only: the stored invoice data keeps every line type. Invoice lines of the same group AND the same VAT % are printed as one row (amounts added); a group's title is texts.invoice.pdf.groups.<group>. A line type in no group (a future type) is printed under the extras title, never dropped.",
+        "layout": "Top: the Movera word mark left; the document title and number right, under it the invoice date and the ride date. Then the recipient (left: rider first name, the guest name when booked for a guest) and the seller (right: name, address, org number, VAT number when registered, licence number only when the invoice has one, the car's plate). Then the route (start and end with time, total distance and minutes). Then the table (item, amount excl. VAT, VAT %, total; a VAT-exempt seller prints a dash for the VAT %). Then the totals (excl. VAT, one VAT row per rate, total incl. VAT; for an exempt seller: excl. VAT, VAT dash, total due). Under the totals: the Movera promotion row when paidByPromotion > 0, and one 'paid with' row per payment part the invoice knows (today the snapshot knows the method and, for a saved card, brand and last 4; it cannot tell a wallet part of a card ride apart, so there is one row with the method) with the charged amount. Then the exempt sentence (exempt seller) and the on-behalf sentence (only when the country's switch was on when the invoice was made). A long name or address wraps; more lines than fit go to a next page with the table head repeated; every page has 'page n of m' when there are 2 or more.",
+        "paidWith": "card with brand + last 4: texts.invoice.pdf.paidWith with {method} = '<BRAND> •••• <last4>'; card without them: {method} = finish.paymentMethods.texts.card; apple_pay / google_pay: {method} = finish.paymentMethods.texts.apple_pay / google_pay; cash: finish.receipt.texts.paidInCar; wallet: finish.receipt.texts.paidWallet.",
+        "routes": "GET /trips/{tripId}/invoice.pdf (rider, own trip) and GET /admin/trips/{tripId}/invoice.pdf (trips.read, the trip's zone; audited invoice.download with format pdf), siblings of the JSON routes, which are unchanged. The first read of either makes the invoice like the JSON route (one invoice, one number). Errors are JSON error bodies with the same 409 reasons as the JSON route (no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown, invoice_seller_details_missing). The credit note PDF is admin only for now: GET /admin/trips/{tripId}/credit-notes/{creditNoteId}.pdf (trips.read, audited creditnote.download; a credit note id that is not one of this trip's: 404 credit_note_not_found); the rider cannot get a credit note himself yet (the admin sends it) — open item. ?lang other than sv, fr or en: 400.",
+        "headers": "200 answers: Content-Type application/pdf; Content-Disposition attachment; filename=\"<number>.pdf\" (the invoice or credit note NUMBER only; no rider or company name); Cache-Control private, no-store."
+      }
     }
   }
 }
