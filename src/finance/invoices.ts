@@ -116,7 +116,7 @@ export const INVOICE_COUNTRIES = ["SE", "FR"] as const;
 type Rule = { rule: "country_rate" | "other_rate" | "no_vat" | "not_on_invoice"; pct?: number };
 type Texts = { sv: string; fr: string; en: string };
 export type InvoiceSettings = {
-  country: string; version: number; vatRatePct: number | null; lineRules: Record<string, Rule>; exemptText: Texts | null; onBehalfText: Texts | null;
+  country: string; version: number; vatRatePct: number | null; lineRules: Record<string, Rule>; exemptText: Texts | null; onBehalfOn: boolean; onBehalfText: Texts | null;
   invoiceRetentionYears: number | null; platformRetentionYears: number | null; updatedAt?: string;
 };
 
@@ -127,15 +127,15 @@ export function knownInvoiceCountry(country: string): string {
 
 export async function readInvoiceSettings(ex: Executor, country: string): Promise<InvoiceSettings> {
   const row = await ex.selectFrom("invoice_settings").selectAll().where("country", "=", knownInvoiceCountry(country)).executeTakeFirst();
-  if (!row) return { country, version: 0, vatRatePct: null, lineRules: {}, exemptText: null, onBehalfText: null, invoiceRetentionYears: null, platformRetentionYears: null };
+  if (!row) return { country, version: 0, vatRatePct: null, lineRules: {}, exemptText: null, onBehalfOn: false, onBehalfText: null, invoiceRetentionYears: null, platformRetentionYears: null };
   return {
     country, version: row.version, vatRatePct: row.vat_rate_pct === null ? null : Number(row.vat_rate_pct), lineRules: (row.line_rules ?? {}) as Record<string, Rule>,
-    exemptText: (row.exempt_text ?? null) as Texts | null, onBehalfText: (row.on_behalf_text ?? null) as Texts | null,
+    exemptText: (row.exempt_text ?? null) as Texts | null, onBehalfOn: row.on_behalf_on, onBehalfText: (row.on_behalf_text ?? null) as Texts | null,
     invoiceRetentionYears: row.invoice_retention_years, platformRetentionYears: row.platform_retention_years, ...(row.updated_at ? { updatedAt: row.updated_at.toISOString() } : {}),
   };
 }
 
-const SETTING_KEYS = ["vatRatePct", "lineRules", "exemptText", "onBehalfText", "invoiceRetentionYears", "platformRetentionYears"] as const;
+const SETTING_KEYS = ["vatRatePct", "lineRules", "exemptText", "onBehalfOn", "onBehalfText", "invoiceRetentionYears", "platformRetentionYears"] as const;
 
 /** PUT /admin/invoice-settings/{country} (settings.publish): the whole document, a reason, audited with the changed names. */
 export async function saveInvoiceSettings(trx: Trx, adminId: string, country: string, body: Omit<InvoiceSettings, "country" | "version" | "updatedAt"> & { expectedVersion: number; reason: string }, now: Date): Promise<InvoiceSettings> {
@@ -145,13 +145,15 @@ export async function saveInvoiceSettings(trx: Trx, adminId: string, country: st
   for (const [type, rule] of Object.entries(body.lineRules)) {
     if (rule.rule === "other_rate" && !(typeof rule.pct === "number")) throw new ApiError("invalid_request", `Give the rate of ${type}.`, { reason: "invalid_request" });
   }
+  // Owner 2026-12-16 "Do like Bolt": the on-behalf line is off by default; switching it on needs its text.
+  if (body.onBehalfOn && body.onBehalfText === null) throw new ApiError("invalid_request", "Give the text of the line.", { reason: "invalid_request" });
   await sql`SELECT pg_advisory_xact_lock(hashtext(${`invoice_settings:${country}`}))`.execute(trx);
   const now0 = await readInvoiceSettings(trx, country);
   if (now0.version !== body.expectedVersion) throw new ApiError("version_mismatch", "The settings changed since you last saw them.", { projection: now0 });
   const changed = SETTING_KEYS.filter((k) => JSON.stringify(now0[k]) !== JSON.stringify(body[k]));
   const values = {
     vat_rate_pct: body.vatRatePct, line_rules: JSON.stringify(body.lineRules), exempt_text: body.exemptText === null ? null : JSON.stringify(body.exemptText),
-    on_behalf_text: body.onBehalfText === null ? null : JSON.stringify(body.onBehalfText), invoice_retention_years: body.invoiceRetentionYears,
+    on_behalf_on: body.onBehalfOn, on_behalf_text: body.onBehalfText === null ? null : JSON.stringify(body.onBehalfText), invoice_retention_years: body.invoiceRetentionYears,
     platform_retention_years: body.platformRetentionYears, version: now0.version + 1, updated_at: now, updated_by: adminId,
   };
   await trx.insertInto("invoice_settings").values({ country, ...values }).onConflict((c) => c.column("country").doUpdateSet(values)).execute();
@@ -233,7 +235,7 @@ async function createInvoice(trx: Trx, snap: Snapshot, trip: TripRow, by: Invoic
     payment: { ...snap.payment, chargedMinor: totals.amountMinor - snap.payment.paidByPromotionMinor },
     ...(Number(refunded.n) > 0 ? { refundedBeforeMinor: Number(refunded.n) } : {}),
     ...(!status.vatRegistered && settings.exemptText ? { exemptText: settings.exemptText } : {}),
-    ...(settings.onBehalfText ? { onBehalfText: settings.onBehalfText } : {}),
+    ...(settings.onBehalfOn && settings.onBehalfText ? { onBehalfText: settings.onBehalfText } : {}),
   };
   await trx.insertInto("ride_invoices").values({ invoice_id: invoiceId, trip_id: snap.trip_id, seller_id: snap.seller_id!, number, issued_at: now, data: JSON.stringify(data), created_by: `${by.actor}:${by.id}` }).execute();
   await audit(trx, { adminId: by.actor === "admin" ? by.id : null, action: "invoice.create", targetType: "trip", targetId: snap.trip_id, zoneId: trip.zone_id, detail: { by: by.actor, number }, at: now });

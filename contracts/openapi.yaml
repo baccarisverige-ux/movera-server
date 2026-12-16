@@ -27747,12 +27747,14 @@ paths:
       description: 'v0.18.226 (contract.json#sellerDetails.invoice): Per country, an admin setting, every value UNSET at the
         start (no number written in code): vatRatePct (the country rate, e.g. what the admin enters: SE 6, FR 10), lineRules
         { <lineType>: { rule country_rate | other_rate (with pct) | no_vat | not_on_invoice } }, exemptText { sv, fr, en }
-        (the legal sentence of a seller not registered for VAT), onBehalfText { sv, fr, en } (optional line "issued by Movera
-        in the name and on behalf of <seller>", empty by default, NOT decided), invoiceRetentionYears (the fleet invoice snapshots)
-        and platformRetentionYears (Movera''s own platform sales record). GET /admin/invoice-settings/{country} (settings.read)
-        -> InvoiceSettings; PUT /admin/invoice-settings/{country} { expectedVersion, the values, reason 3..500 } (settings.publish,
-        Idempotency-Key) -> InvoiceSettings, audited invoice.settings with the reason and the changed names. Countries: SE,
-        FR (others 404 country_unknown).'
+        (the legal sentence of a seller not registered for VAT), onBehalfOn (true / false, default false for every country)
+        with onBehalfText { sv, fr, en } (the line "issued by Movera in the name and on behalf of the seller"; owner 2026-12-16
+        "Do like Bolt": OFF by default, it can be switched on per country if the lawyer or accountant requires it; on needs
+        a text, else 400 invalid_request), invoiceRetentionYears (the fleet invoice snapshots) and platformRetentionYears
+        (Movera''s own platform sales record). GET /admin/invoice-settings/{country} (settings.read) -> InvoiceSettings; PUT
+        /admin/invoice-settings/{country} { expectedVersion, the values, reason 3..500 } (settings.publish, Idempotency-Key)
+        -> InvoiceSettings, audited invoice.settings with the reason and the changed names. Countries: SE, FR (others 404
+        country_unknown).'
       tags:
       - Admin · Config
       x-actor:
@@ -27800,12 +27802,14 @@ paths:
       description: 'v0.18.226 (contract.json#sellerDetails.invoice): Per country, an admin setting, every value UNSET at the
         start (no number written in code): vatRatePct (the country rate, e.g. what the admin enters: SE 6, FR 10), lineRules
         { <lineType>: { rule country_rate | other_rate (with pct) | no_vat | not_on_invoice } }, exemptText { sv, fr, en }
-        (the legal sentence of a seller not registered for VAT), onBehalfText { sv, fr, en } (optional line "issued by Movera
-        in the name and on behalf of <seller>", empty by default, NOT decided), invoiceRetentionYears (the fleet invoice snapshots)
-        and platformRetentionYears (Movera''s own platform sales record). GET /admin/invoice-settings/{country} (settings.read)
-        -> InvoiceSettings; PUT /admin/invoice-settings/{country} { expectedVersion, the values, reason 3..500 } (settings.publish,
-        Idempotency-Key) -> InvoiceSettings, audited invoice.settings with the reason and the changed names. Countries: SE,
-        FR (others 404 country_unknown).'
+        (the legal sentence of a seller not registered for VAT), onBehalfOn (true / false, default false for every country)
+        with onBehalfText { sv, fr, en } (the line "issued by Movera in the name and on behalf of the seller"; owner 2026-12-16
+        "Do like Bolt": OFF by default, it can be switched on per country if the lawyer or accountant requires it; on needs
+        a text, else 400 invalid_request), invoiceRetentionYears (the fleet invoice snapshots) and platformRetentionYears
+        (Movera''s own platform sales record). GET /admin/invoice-settings/{country} (settings.read) -> InvoiceSettings; PUT
+        /admin/invoice-settings/{country} { expectedVersion, the values, reason 3..500 } (settings.publish, Idempotency-Key)
+        -> InvoiceSettings, audited invoice.settings with the reason and the changed names. Countries: SE, FR (others 404
+        country_unknown).'
       tags:
       - Admin · Config
       x-actor:
@@ -57973,12 +57977,14 @@ components:
       description: 'v0.18.226 (contract.json#sellerDetails.invoice): Per country, an admin setting, every value UNSET at the
         start (no number written in code): vatRatePct (the country rate, e.g. what the admin enters: SE 6, FR 10), lineRules
         { <lineType>: { rule country_rate | other_rate (with pct) | no_vat | not_on_invoice } }, exemptText { sv, fr, en }
-        (the legal sentence of a seller not registered for VAT), onBehalfText { sv, fr, en } (optional line "issued by Movera
-        in the name and on behalf of <seller>", empty by default, NOT decided), invoiceRetentionYears (the fleet invoice snapshots)
-        and platformRetentionYears (Movera''s own platform sales record). GET /admin/invoice-settings/{country} (settings.read)
-        -> InvoiceSettings; PUT /admin/invoice-settings/{country} { expectedVersion, the values, reason 3..500 } (settings.publish,
-        Idempotency-Key) -> InvoiceSettings, audited invoice.settings with the reason and the changed names. Countries: SE,
-        FR (others 404 country_unknown).'
+        (the legal sentence of a seller not registered for VAT), onBehalfOn (true / false, default false for every country)
+        with onBehalfText { sv, fr, en } (the line "issued by Movera in the name and on behalf of the seller"; owner 2026-12-16
+        "Do like Bolt": OFF by default, it can be switched on per country if the lawyer or accountant requires it; on needs
+        a text, else 400 invalid_request), invoiceRetentionYears (the fleet invoice snapshots) and platformRetentionYears
+        (Movera''s own platform sales record). GET /admin/invoice-settings/{country} (settings.read) -> InvoiceSettings; PUT
+        /admin/invoice-settings/{country} { expectedVersion, the values, reason 3..500 } (settings.publish, Idempotency-Key)
+        -> InvoiceSettings, audited invoice.settings with the reason and the changed names. Countries: SE, FR (others 404
+        country_unknown).'
       required:
       - rule
       properties:
@@ -58000,18 +58006,21 @@ components:
       description: 'v0.18.226 (contract.json#sellerDetails.invoice): Per country, an admin setting, every value UNSET at the
         start (no number written in code): vatRatePct (the country rate, e.g. what the admin enters: SE 6, FR 10), lineRules
         { <lineType>: { rule country_rate | other_rate (with pct) | no_vat | not_on_invoice } }, exemptText { sv, fr, en }
-        (the legal sentence of a seller not registered for VAT), onBehalfText { sv, fr, en } (optional line "issued by Movera
-        in the name and on behalf of <seller>", empty by default, NOT decided), invoiceRetentionYears (the fleet invoice snapshots)
-        and platformRetentionYears (Movera''s own platform sales record). GET /admin/invoice-settings/{country} (settings.read)
-        -> InvoiceSettings; PUT /admin/invoice-settings/{country} { expectedVersion, the values, reason 3..500 } (settings.publish,
-        Idempotency-Key) -> InvoiceSettings, audited invoice.settings with the reason and the changed names. Countries: SE,
-        FR (others 404 country_unknown).'
+        (the legal sentence of a seller not registered for VAT), onBehalfOn (true / false, default false for every country)
+        with onBehalfText { sv, fr, en } (the line "issued by Movera in the name and on behalf of the seller"; owner 2026-12-16
+        "Do like Bolt": OFF by default, it can be switched on per country if the lawyer or accountant requires it; on needs
+        a text, else 400 invalid_request), invoiceRetentionYears (the fleet invoice snapshots) and platformRetentionYears
+        (Movera''s own platform sales record). GET /admin/invoice-settings/{country} (settings.read) -> InvoiceSettings; PUT
+        /admin/invoice-settings/{country} { expectedVersion, the values, reason 3..500 } (settings.publish, Idempotency-Key)
+        -> InvoiceSettings, audited invoice.settings with the reason and the changed names. Countries: SE, FR (others 404
+        country_unknown).'
       required:
       - country
       - version
       - vatRatePct
       - lineRules
       - exemptText
+      - onBehalfOn
       - onBehalfText
       - invoiceRetentionYears
       - platformRetentionYears
@@ -58096,6 +58105,9 @@ components:
                 maxLength: 500
             additionalProperties: false
           - type: 'null'
+        onBehalfOn:
+          type: boolean
+          description: 'Default false: the invoice prints onBehalfText only when true.'
         onBehalfText:
           oneOf:
           - type: object
@@ -58135,17 +58147,20 @@ components:
       description: 'v0.18.226 (contract.json#sellerDetails.invoice): Per country, an admin setting, every value UNSET at the
         start (no number written in code): vatRatePct (the country rate, e.g. what the admin enters: SE 6, FR 10), lineRules
         { <lineType>: { rule country_rate | other_rate (with pct) | no_vat | not_on_invoice } }, exemptText { sv, fr, en }
-        (the legal sentence of a seller not registered for VAT), onBehalfText { sv, fr, en } (optional line "issued by Movera
-        in the name and on behalf of <seller>", empty by default, NOT decided), invoiceRetentionYears (the fleet invoice snapshots)
-        and platformRetentionYears (Movera''s own platform sales record). GET /admin/invoice-settings/{country} (settings.read)
-        -> InvoiceSettings; PUT /admin/invoice-settings/{country} { expectedVersion, the values, reason 3..500 } (settings.publish,
-        Idempotency-Key) -> InvoiceSettings, audited invoice.settings with the reason and the changed names. Countries: SE,
-        FR (others 404 country_unknown).'
+        (the legal sentence of a seller not registered for VAT), onBehalfOn (true / false, default false for every country)
+        with onBehalfText { sv, fr, en } (the line "issued by Movera in the name and on behalf of the seller"; owner 2026-12-16
+        "Do like Bolt": OFF by default, it can be switched on per country if the lawyer or accountant requires it; on needs
+        a text, else 400 invalid_request), invoiceRetentionYears (the fleet invoice snapshots) and platformRetentionYears
+        (Movera''s own platform sales record). GET /admin/invoice-settings/{country} (settings.read) -> InvoiceSettings; PUT
+        /admin/invoice-settings/{country} { expectedVersion, the values, reason 3..500 } (settings.publish, Idempotency-Key)
+        -> InvoiceSettings, audited invoice.settings with the reason and the changed names. Countries: SE, FR (others 404
+        country_unknown).'
       required:
       - expectedVersion
       - vatRatePct
       - lineRules
       - exemptText
+      - onBehalfOn
       - onBehalfText
       - invoiceRetentionYears
       - platformRetentionYears
@@ -58226,6 +58241,9 @@ components:
                 maxLength: 500
             additionalProperties: false
           - type: 'null'
+        onBehalfOn:
+          type: boolean
+          description: 'Default false: the invoice prints onBehalfText only when true.'
         onBehalfText:
           oneOf:
           - type: object

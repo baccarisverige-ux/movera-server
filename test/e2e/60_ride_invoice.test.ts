@@ -190,6 +190,15 @@ describe("v0.18.226 ride invoice", () => {
     expect(inv.seller.vatNumber).toBeUndefined();
     expect(inv.totals.vatMinor).toBe(0);
     expect(inv.exemptText.sv).toBe("Undantagen från moms.");
+    // The "issued on behalf" line: off by default (owner "Do like Bolt"); on needs a text; only printed when on.
+    expect(inv.onBehalfText).toBeUndefined();
+    expect((await admin.get("/admin/invoice-settings/FR")).body).toMatchObject({ onBehalfOn: false, onBehalfText: null });
+    expect((await settings("SE", () => ({ onBehalfOn: true, onBehalfText: null }))).status).toBe(400);
+    expect((await settings("SE", () => ({ onBehalfOn: false, onBehalfText: { sv: "I säljarens namn.", fr: "Au nom du vendeur.", en: "On behalf of the seller." } }))).status).toBe(200);
+    const fourth = await rideDone();
+    expect((await invoiceOf(rider, fourth)).body.invoice.onBehalfText).toBeUndefined();
+    const audits = (await sim.db.selectFrom("admin_audit").select("detail").where("action", "=", "invoice.settings").execute()).map((a) => a.detail);
+    expect(audits).toContainEqual({ country: "SE", reason: "Accountant's answer", changed: ["onBehalfText"] });
   });
 
   it("no invoice: a trip ended before this release, and a fee Movera sells (no driver share)", async () => {

@@ -80,14 +80,15 @@ _SETP = OrderedDict([
     ("vatRatePct", {"oneOf": [n(exclusiveMinimum=0, exclusiveMaximum=100), {"type": "null"}]}),
     ("lineRules", obj(OrderedDict((k, ref("InvoiceLineRule")) for k in _LT), (), "Unset line types are absent.", addl=False)),
     ("exemptText", {"oneOf": [_TX, {"type": "null"}]}),
+    ("onBehalfOn", b("Default false: the invoice prints onBehalfText only when true.")),
     ("onBehalfText", {"oneOf": [_TX, {"type": "null"}]}),
     ("invoiceRetentionYears", {"oneOf": [i(minimum=1, maximum=30), {"type": "null"}]}),
     ("platformRetentionYears", {"oneOf": [i(minimum=1, maximum=30), {"type": "null"}]}),
 ])
 S["InvoiceSettings"] = obj(OrderedDict([("country", s(enum=["SE", "FR"])), ("version", i(minimum=0)), *_SETP.items(), ("updatedAt", ref("Timestamp"))]),
-    ["country", "version", "vatRatePct", "lineRules", "exemptText", "onBehalfText", "invoiceRetentionYears", "platformRetentionYears"], _V2B + _IV["settings"], addl=False)
+    ["country", "version", "vatRatePct", "lineRules", "exemptText", "onBehalfOn", "onBehalfText", "invoiceRetentionYears", "platformRetentionYears"], _V2B + _IV["settings"], addl=False)
 S["InvoiceSettingsCommand"] = obj(OrderedDict([("expectedVersion", i(minimum=0)), *_SETP.items(), ("reason", s(maxLength=500))]),
-    ["expectedVersion", "vatRatePct", "lineRules", "exemptText", "onBehalfText", "invoiceRetentionYears", "platformRetentionYears", "reason"], _V2B + _IV["settings"], addl=False)
+    ["expectedVersion", "vatRatePct", "lineRules", "exemptText", "onBehalfOn", "onBehalfText", "invoiceRetentionYears", "platformRetentionYears", "reason"], _V2B + _IV["settings"], addl=False)
 S["RideInvoiceLine"] = obj(OrderedDict([
     ("lineType", s(enum=_LT)), ("amountMinor", i("Including VAT.")), ("ratePct", n(minimum=0)), ("exMinor", i()), ("vatMinor", i()),
 ]), ["lineType", "amountMinor", "ratePct", "exMinor", "vatMinor"], _V2B + _IV["vat"], addl=False)

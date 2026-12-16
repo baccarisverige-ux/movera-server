@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS invoice_settings (
   vat_rate_pct             numeric(5, 2),
   line_rules               jsonb NOT NULL DEFAULT '{}',
   exempt_text              jsonb,
+  on_behalf_on             boolean NOT NULL DEFAULT false,
   on_behalf_text           jsonb,
   invoice_retention_years  integer,
   platform_retention_years integer,

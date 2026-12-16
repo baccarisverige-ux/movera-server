@@ -30,6 +30,7 @@ export interface InvoiceSettingsTable {
   vat_rate_pct: ColumnType<string | null, number | string | null | undefined, number | string | null>;
   line_rules: ColumnType<unknown, string | undefined, string>;
   exempt_text: JN;
+  on_behalf_on: ColumnType<boolean, boolean | undefined, boolean>;
   on_behalf_text: JN;
   invoice_retention_years: number | null;
   platform_retention_years: number | null;
