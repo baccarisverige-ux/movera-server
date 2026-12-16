@@ -14,6 +14,7 @@ import type { AreasTable, AreaSeedRunsTable } from "./areas.js";
 import type { CarCatalogueSeedRunsTable, CarMakesTable, CarModelsTable } from "./carCatalogue.js";
 import type { BiometricDevicesTable, BiometricStatusTable, BiometricTokenHistoryTable } from "./biometric.js";
 import type { BonusCampaignsTable, BonusProgressTable, BonusTripsCountedTable, BonusRiderDaysTable } from "./bonuses.js";
+import type { DocumentConfirmationsTable, FleetLicenceNumberHistoryTable } from "./documentNumbers.js";
 import type { RiderFeesTable, EarningsEntriesTable, PayoutsTable, WalletEntriesTable, RefundsTable, ReceiptSequencesTable } from "./payments.js";
 import type { MoveraSendsTable, SupportTicketsTable, SupportSettingsTable, AdminAlertBookTable, AdminAlertRecordsTable, AdminAlertQuietTable, AdminIncidentSettingsTable, ReviewRulesTable, ReviewPeopleTable, TicketMessagesTable, IncidentsTable, IncidentEventsTable } from "./support.js";
 
@@ -95,6 +96,9 @@ export interface Database {
   documents: DocumentsTable;
   document_files: DocumentFilesTable;
   document_renewals: DocumentRenewalsTable;
+  /** v0.18.226 (migrations 0210 / 0211, contract.json#documentNumbers). */
+  fleet_licence_number_history: FleetLicenceNumberHistoryTable;
+  document_confirmations: DocumentConfirmationsTable;
   legal_texts: LegalTextsTable;
   legal_acceptances: LegalAcceptancesTable;
   document_notices: DocumentNoticesTable;

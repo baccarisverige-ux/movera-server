@@ -10,6 +10,7 @@ import { COUNTRY_CURRENCY } from "../drivers/onboardingRules.js";
 import { outstandingByCurrency } from "../riders/service.js";
 import { audit } from "../admin/audit.js";
 import { openDeletionTicket, reactivationTicketNote } from "./deletionFollowUp.js";
+import { eraseFleetDocumentNumbers } from "../documents/documentNumbers.js";
 import { newId } from "../ids.js";
 
 /**
@@ -255,6 +256,8 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
     await run("driver_phone_data", sql`DELETE FROM driver_phone_data WHERE driver_id = ${a.id}`);
     await run("driver_locations", sql`DELETE FROM driver_locations WHERE driver_id = ${a.id}`);
     await run("documents", sql`DELETE FROM documents WHERE driver_id = ${a.id}`);
+    // v0.18.226 (contract.json#documentNumbers.erase): a one-person company loses its licence number and its history numbers.
+    await eraseFleetDocumentNumbers(trx, a.id);
     // Supervisor MUST: his own cars (no fleet) are anonymised in place, so trips keep their vehicle_id but the plate is
     // freed (unique index vehicles_plate) and make / model / colour go; a fleet's car stays the fleet's, he is only
     // taken off it. If the trip records must show the plate, that is for the lawyer (Rules plan/REMINDERS.md).

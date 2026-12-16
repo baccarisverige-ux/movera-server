@@ -6,6 +6,7 @@ import { audit } from "../admin/audit.js";
 import { onboardingSettings, ownerKindOf, typeInfo } from "../drivers/onboardingSettings.js";
 import { noticeDocumentReview } from "../drivers/reviewNotices.js";
 import { openFile, sealFile, type DocumentKey } from "./files.js";
+import { applyDocumentNumbers, type NumbersBody } from "./documentNumbers.js";
 
 /**
  * Driver and car documents (contract v0.5.3 §14). One row per owner and type; a new upload replaces it (back
@@ -318,7 +319,7 @@ export function addMonths(date: Date, months: number): Date {
   return out;
 }
 
-type ReviewBody = { decision: "approved" | "rejected"; expiresAt?: string | undefined; issuedAt?: string | undefined; note?: string | undefined };
+type ReviewBody = { decision: "approved" | "rejected"; expiresAt?: string | undefined; issuedAt?: string | undefined; note?: string | undefined } & NumbersBody;
 
 /** Doc dates: is the issue day (its UTC calendar day, as the admin sends it) after today in the country's own zone? */
 export function issuedDayInFuture(issued: Date, now: Date, country: string | null): boolean {
@@ -368,6 +369,8 @@ export async function reviewDocument(trx: Trx, who: { subjectId: string; zones: 
     if (file === undefined) throw badRequest("This document has no file yet; it cannot be approved.", "no_file");
   }
   const expiresAt = await approvalExpiry(trx, row, body, row.expires_at, now);
+  // v0.18.226 (contract.json#documentNumbers): the licence number / the tick, else refused.
+  if (body.decision === "approved") await applyDocumentNumbers(trx, who, row, body, now);
   await trx
     .updateTable("documents")
     .set({ status: body.decision, expires_at: expiresAt, reviewed_at: now, reviewed_by: who.subjectId, review_note: body.note ?? null, version: row.version + 1, updated_at: now })
@@ -393,6 +396,8 @@ async function reviewRenewal(trx: Trx, who: { subjectId: string; zones: string[]
     return renewalView(fresh, row, "admin");
   }
   const expiresAt = await approvalExpiry(trx, row, body, renewal.expires_at, now);
+  // v0.18.226 (contract.json#documentNumbers): a renewal needs the licence number / the tick too.
+  await applyDocumentNumbers(trx, who, row, body, now);
   const sealed = { key_id: renewal.key_id, iv: renewal.iv, tag: renewal.tag, ciphertext: renewal.ciphertext };
   await trx
     .updateTable("documents")

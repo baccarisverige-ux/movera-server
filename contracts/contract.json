@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.225",
+  "version": "0.18.226",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -15410,5 +15410,41 @@
     "riderApp": "Search: a result inside an enabled airport (or of type airport) shows a plane icon and an 'Airport' tag; tapping it as pickup or destination (and Set pickup / Set location with the pin at an airport) opens the airport screen: map + draggable sheet (keeps the top 15% map), title '<name> (<code>)', Terminal | Airline switch (Terminal default, selected #3D72EE white text), a 3D wheel with a tick sound and a light haptic per row, an airline A-Z list with Popular and initials circles, a pop-up for airlines with several terminals; the Set location pin (black) snaps only to the points.",
     "seed": "fixtures/airport_pickup.json: ARN (Terminals 2 & 3, Terminal 4, Terminal 5), BMA (one point), CDG (1, 2A-2G, 3), ORY (1-4). Every coordinate and airline is UNCONFIRMED (confirmed false); all seeded airports start disabled; the admin edits and enables them.",
     "migration": "Additive: one new table airport_pickups (one row per airport, the document as JSON, version, enabled). A never-saved airport reads as the seed (version 0, disabled) on the admin side; PUT with expectedVersion 0 creates it. The trip keeps airportPointId / airportLabel inside its pickup / drop-off place (no new trip column)."
+  },
+  "documentNumbers": {
+    "since": "0.18.226",
+    "apps": [
+      "server",
+      "admin",
+      "driver",
+      "rider"
+    ],
+    "note": "v0.18.226 (P1d, owner 2026-12-16; Rule 0; X-Api-Version stays `0.5`; additive, optional; server migrations 0210 (fleets.licence_number, licence_number_updated_at / _by, table fleet_licence_number_history) and 0211 (table document_confirmations); openapi part 2347): the numbers an invoice prints are confirmed by the admin when he approves the document that proves them. No AI reading of documents (later). Nothing is taken offline and no notice is sent by this version: an approved document stays approved; what is still to do shows only to admins (todo).",
+    "types": {
+      "licenceNumber": [
+        "taxi_traffic_permit",
+        "vtc_register_certificate"
+      ],
+      "orgNumber": [
+        "company_registration"
+      ],
+      "plate": [
+        "vehicle_registration"
+      ]
+    },
+    "licenceNumber": "The company's licence number (SE taxitrafiktillstånd of Transportstyrelsen, FR REVTC registration number). Approving (POST /admin/documents/{documentId}/review, decision approved) a document of type taxi_traffic_permit or vtc_register_certificate needs DocumentReviewCommand.licenceNumber, typed by the admin from the document: missing or blank 400 invalid_request reason licence_number_required. It is normalised (trim, one space between words, upper case) and must then be 1-30 letters, digits, spaces or hyphens starting with a letter or digit (no per-country format), else 400 reason invalid_licence_number. It is stored on the company of the document's account (the fleet whose owner is that driver): Fleet.licenceNumber; an account with no company is 409 invalid_transition reason no_company. A different number than the stored one writes one history row (source document_review, with the documentId) and raises Fleet.version; the same number writes nothing. Rejecting needs nothing.",
+    "confirm": "The \"matches the document\" tick. Approving a company_registration needs DocumentReviewCommand.confirm.orgNumber, approving a vehicle_registration needs confirm.plate: the value the admin saw next to the document (the company's Fleet.orgNumber / the car's Vehicle.plate) when he ticked. Missing or blank: 400 invalid_request reason org_number_confirm_required / plate_confirm_required. Compared without spaces, hyphens or dots, upper case, with the CURRENT stored value: different = 409 conflict reason org_number_changed / plate_changed (the admin reloads and checks again). The server keeps the exact current value it confirmed, who and when (one row per document and field). Rejecting needs nothing; other types need nothing.",
+    "renewal": "Approving a renewal (its documentId) of one of these four types needs the same: the admin panel prefills the licence number with Fleet.licenceNumber (editable) and shows the tick again against the current value.",
+    "notConfirmedAgain": "A confirmation is bound to the exact value: when the org number or the plate changes later (any path: the company's details, an admin car edit), that document reads not_confirmed again for the admin (checks and todo) until an admin ticks it again by approving its next upload or renewal; the document STAYS approved and nothing is sent to the driver. An approved licence document of a company without a number reads missing in the same way.",
+    "oldAdmin": "The server enforces it, so an admin build older than 0.18.226 cannot approve those four types (it shows the 400 error line); every other approval and every rejection works as before.",
+    "privacy": "A legal number (licence number, org number; a Swedish sole trader's org number is his personal number, plate) is never in an error text or a log line. The audit (fleet.licence_number with source / documentId / reason, document.confirm with type / field) keeps the last 4 characters only. Org numbers keep today's visibility (admins see them; not widened, not narrowed).",
+    "read": "Fleet.licenceNumber (optional): served to the fleet owner (GET /driver/fleet) and to admins (GET /admin/fleets, /admin/fleets/{fleetId}); never to a member. GET /admin/document-numbers?driverId= (the company documents of that account: licence document(s) and company_registration) or ?vehicleId= (its vehicle_registration), exactly one of the two, else 400 reason invalid_query; drivers.read; zone of the driver (his first zone) or of the car's fleet (else its driver), else 403 zone_out_of_scope. Each DocumentNumberCheck: documentId, documentType, documentStatus, field licenceNumber | orgNumber | plate, state confirmed | not_confirmed | missing (licenceNumber: confirmed when the company has a number, else missing; orgNumber / plate: confirmed when the stored confirmation equals the current value, else not_confirmed), value (the current value; absent while missing), confirmedAt (only when confirmed), fleetId, vehicleId.",
+    "todo": "GET /admin/document-numbers/todo?kind=&country= (drivers.read): APPROVED documents whose number is still to do, kind licence_number_missing (a licence document of a company with no licence number: every company approved before this version) | org_number_not_confirmed | plate_not_confirmed (never ticked, or the value changed since: at release every approved company_registration and vehicle_registration). Zone-scoped like the checks (an outside item is left out, never an error); kind outside the three is 400 invalid_query; country is the company's (a car without a company: its driver's). Each DocumentNumberTodo: kind, documentId, documentType, driverId (the account the document is on), fleetId, fleetName, vehicleId, country; NO number. At most 500 items, ordered by kind then company name; total counts them all. The admin panel shows it as a list \"Numbers to check\" with a filter per kind.",
+    "adminEdit": "PATCH /admin/fleets/{fleetId}/licence-number { expectedVersion, licenceNumber, reason 3-300 } (drivers.activate, the permission of the other fleet edits; Idempotency-Key): a corrected licence number. Normalised and checked as above (400 invalid_licence_number); the fleet's zone else 403 zone_out_of_scope; an old expectedVersion 409 version_mismatch. Answers FleetLicenceNumber { fleetId, licenceNumber, version, updatedAt }; a different number writes one history row (source admin_edit, with the reason) and raises Fleet.version. Clearing the number is not possible (Rule 21).",
+    "history": "fleet_licence_number_history keeps every number a company had (number, source document_review | admin_edit, documentId, reason, who, when). Read only by the server for now (no endpoint in this version).",
+    "erase": "Account erasure of a fleet OWNER (the rule of sellerDetails.erase): a company with no other member (no other driver, not erased, in it) loses its licence number, and its history rows lose the number and the reason (rows kept, erased true); a company with other members lives on and keeps them. The confirmations go with the documents.",
+    "driverApp": "No change required: the owner may show Fleet.licenceNumber on his company page later (optional field).",
+    "riderApp": "No change: the number reaches rider invoices through the seller details (sellerDetails, P1b), which copy Fleet.licenceNumber once it exists.",
+    "decisionC": "CLOSED (owner 2026-12-16, replaces \"back to not approved\"): licence documents approved before this version STAY approved (their expiry stays watched); nothing is moved back, no data step, nobody goes offline, nothing is sent. They appear in todo as licence_number_missing and the admin panel shows a red line \"Licence number missing\" on the permit row; the admin types each number with the licence number edit."
   }
 }

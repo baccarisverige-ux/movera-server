@@ -16,6 +16,10 @@ export interface FleetsTable {
   review_note: ColumnType<string | null, string | null | undefined, string | null>;
   reviewed_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   reviewed_by: ColumnType<string | null, string | null | undefined, string | null>;
+  /** v0.18.226 (migration 0210, documentNumbers.licenceNumber): the licence number the admin typed; NULL = none yet. */
+  licence_number: ColumnType<string | null, string | null | undefined, string | null>;
+  licence_number_updated_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  licence_number_updated_by: ColumnType<string | null, string | null | undefined, string | null>;
   version: Generated<number>;
   created_at: Timestamp;
   updated_at: Timestamp;

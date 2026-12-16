@@ -17,6 +17,8 @@ export type FleetRow = {
   review_note: string | null;
   version: number;
   created_at: Date;
+  /** v0.18.226 (migration 0210, documentNumbers): the licence number; NULL = none yet. */
+  licence_number?: string | null;
 };
 
 /** v0.18.54 §76: `perms` decides whether the owner e-mail comes back masked (drivers.viewSensitive). */
