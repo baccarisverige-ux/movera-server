@@ -15543,6 +15543,11 @@
         "en": "Paid with Movera credit: ride on {date}",
         "sv": "Betalt med Movera-saldo: resa {date}",
         "fr": "Payé avec le crédit Movera : course du {date}"
+      },
+      "payNowNoCard": {
+        "en": "Add a card to pay this now. It is also taken with your next ride paid by card.",
+        "sv": "Lägg till ett kort för att betala nu. Det dras också med din nästa resa som betalas med kort.",
+        "fr": "Ajoutez une carte pour payer maintenant. Il est aussi prélevé avec votre prochaine course payée par carte."
       }
     },
     "errors": {
