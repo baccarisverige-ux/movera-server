@@ -22,7 +22,8 @@ import "./cardSchema.js";
  */
 export type PreparedExtra = { intentId: string; amountMinor: number; holdEnd: Date };
 
-async function neededExtra(ex: Executor, trip: TripRow, newTotalMinor: number, now: Date): Promise<number> {
+/** The extra card hold a route change to newTotalMinor needs on top of what is held (0 when covered or not a held card ride). */
+export async function neededExtra(ex: Executor, trip: TripRow, newTotalMinor: number, now: Date): Promise<number> {
   if (trip.card_state !== "held" || !trip.payment_intent_id) return 0;
   const extras = await ex.selectFrom("trip_card_holds").select(["amount_minor", "hold_expires_at"]).where("trip_id", "=", trip.trip_id).where("status", "=", "held").execute();
   const mainLive = trip.hold_expires_at === null || trip.hold_expires_at.getTime() > now.getTime();

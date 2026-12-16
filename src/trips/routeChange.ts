@@ -1,5 +1,5 @@
 import { tripTimeRouter } from "../maps/liveTraffic.js";
-import { extraHoldForChange, releaseExtraHold, type PreparedExtra } from "../payments/extraHold.js";
+import { extraHoldForChange, neededExtra, releaseExtraHold, type PreparedExtra } from "../payments/extraHold.js";
 import { moneyText, type MoneyLike } from "../rules/money.js";
 import { schemaProblem } from "../contract/schemas.js";
 import { commissionOf } from "../rules/commission.js";
@@ -264,10 +264,14 @@ export async function quoteRouteChange(trx: Trx, routed: RoutedQuote | null, rid
       created_at: now,
     })
     .execute();
+  // Fable research M1 (contract.json#cardPayments.holdShown): on a card ride held at Stripe, a dearer change names the
+  // extra amount it would hold (shown on the added stop / switch before the rider confirms).
+  const extraHold = await neededExtra(trx, trip, total, now);
   return {
     routeQuoteId,
     tripId,
     total: money(total, trip.currency),
+    ...(extraHold > 0 ? { cardHold: { amount: money(extraHold, trip.currency) } } : {}),
     difference: money(total - fare, trip.currency),
     fareLines: lines.filter((l) => !["pickup_pay", "driver_bonus"].includes(l.code)),
     dropoff,

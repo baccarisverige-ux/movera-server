@@ -78,6 +78,17 @@ export async function holdPercentOf(ex: Executor, zoneId: string): Promise<numbe
   return cardSettingsOf(doc?.document, zone?.country).holdPercent;
 }
 
+/**
+ * Fable research M1 (contract.json#cardPayments.holdShown): the zone's hold % while its card switch is on, else null
+ * (card off, a cash-only country). The quote and the route-change quote name the amount held from it.
+ */
+export async function shownHoldPercentOf(ex: Executor, zoneId: string): Promise<number | null> {
+  const doc = await liveDocument(ex, "rider_app_config", zoneId);
+  const zone = await ex.selectFrom("zones").select("country").where("zone_id", "=", zoneId).executeTakeFirst();
+  const settings = cardSettingsOf(doc?.document, zone?.country);
+  return settings.on ? settings.holdPercent : null;
+}
+
 /** A hold placed at Stripe and not yet recorded on the trip (Fable 2 M10: placed with no transaction open where it can). */
 export type PlacedHold = { intentId: string; paymentMethodId: string; holdMinor: number; holdEnd: Date };
 type HoldInput = { tripId: string | null; riderId: string; zoneId: string; method: string; paymentMethodId: string | null; currency: string; amountMinor: number; idempotencyKey?: string; quoteId?: string; /** Fable security M3: a switch adopts only a 3-D Secure hold that names this trip. */ bindToTrip?: boolean };

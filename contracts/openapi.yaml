@@ -29470,6 +29470,18 @@ components:
           allOf:
           - $ref: '#/components/schemas/CardPaymentState'
           description: 'v0.18.223 Fable 2 (contract.json#cardPayments): admin trip read only; a ride ever held on a card.'
+        cardHold:
+          allOf:
+          - $ref: '#/components/schemas/CardHold'
+          description: 'Fable research M1: Fable research M1 (2026-12-15, PSD2 art. 75): the rider sees the amount held on
+            her card BEFORE she confirms. In a zone with card payments on, every Quote carries cardHold { amount } = ceil(total
+            × (100 + holdPercent) / 100) (the wallet part, if any, lowers the real hold, never raises it); a zone with card
+            payments off: no cardHold. A route-change quote (RouteQuote) on a ride held on a card carries cardHold { amount
+            } = the EXTRA amount it would hold (absent when none is needed). The rider''s trip (TripProjection, rider and
+            admin views) carries cardHold { amount } = the main hold while the card is held. POST /trips may send cardHoldShown
+            (the Money she saw); the server refuses a hold higher than that with HTTP 409 conflict reason card_hold_changed
+            (details cardHold:<amountMinor>, nothing held, nothing booked). The rider app shows holdShownTexts above the confirm
+            button (booking), on an added stop and on a payment switch.'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
@@ -29809,6 +29821,18 @@ components:
             first quote (if it has expired, the pin is priced again). My location / a pickup spot / an address search that
             lands inside the circle is treated the same (no quote; a search the rider typed is the rider''s own lookup and
             stays). At an enabled airport there is no circle: the terminal is chosen (contract.json#airportPickup).'
+        cardHold:
+          allOf:
+          - $ref: '#/components/schemas/CardHold'
+          description: 'Fable research M1: Fable research M1 (2026-12-15, PSD2 art. 75): the rider sees the amount held on
+            her card BEFORE she confirms. In a zone with card payments on, every Quote carries cardHold { amount } = ceil(total
+            × (100 + holdPercent) / 100) (the wallet part, if any, lowers the real hold, never raises it); a zone with card
+            payments off: no cardHold. A route-change quote (RouteQuote) on a ride held on a card carries cardHold { amount
+            } = the EXTRA amount it would hold (absent when none is needed). The rider''s trip (TripProjection, rider and
+            admin views) carries cardHold { amount } = the main hold while the card is held. POST /trips may send cardHoldShown
+            (the Money she saw); the server refuses a hold higher than that with HTTP 409 conflict reason card_hold_changed
+            (details cardHold:<amountMinor>, nothing held, nothing booked). The rider app shows holdShownTexts above the confirm
+            button (booking), on an added stop and on a payment switch.'
     RouteQuote:
       type: object
       description: 'Price for a route change after request; apply with PATCH /trips/{tripId}. Priced from the booking (owner
@@ -29857,6 +29881,18 @@ components:
           allOf:
           - $ref: '#/components/schemas/Place'
           description: 'v0.18.143: the new pickup, only on a quote made while searching.'
+        cardHold:
+          allOf:
+          - $ref: '#/components/schemas/CardHold'
+          description: 'Fable research M1: Fable research M1 (2026-12-15, PSD2 art. 75): the rider sees the amount held on
+            her card BEFORE she confirms. In a zone with card payments on, every Quote carries cardHold { amount } = ceil(total
+            × (100 + holdPercent) / 100) (the wallet part, if any, lowers the real hold, never raises it); a zone with card
+            payments off: no cardHold. A route-change quote (RouteQuote) on a ride held on a card carries cardHold { amount
+            } = the EXTRA amount it would hold (absent when none is needed). The rider''s trip (TripProjection, rider and
+            admin views) carries cardHold { amount } = the main hold while the card is held. POST /trips may send cardHoldShown
+            (the Money she saw); the server refuses a hold higher than that with HTTP 409 conflict reason card_hold_changed
+            (details cardHold:<amountMinor>, nothing held, nothing booked). The rider app shows holdShownTexts above the confirm
+            button (booking), on an added stop and on a payment switch.'
     Rider:
       type: object
       required:
@@ -40229,6 +40265,19 @@ components:
             cash or wallet is 400 invalid_request reason business_profile_card_only, and a business ride can never switch
             to cash (payment_method_locked). The rider app sends rideProfile business while the Business switch is on and
             shows only card / Apple Pay / Google Pay there.'
+        cardHoldShown:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'The cardHold amount the rider saw on the quote; a higher real hold is 409 card_hold_changed. Fable
+            research M1: Fable research M1 (2026-12-15, PSD2 art. 75): the rider sees the amount held on her card BEFORE she
+            confirms. In a zone with card payments on, every Quote carries cardHold { amount } = ceil(total × (100 + holdPercent)
+            / 100) (the wallet part, if any, lowers the real hold, never raises it); a zone with card payments off: no cardHold.
+            A route-change quote (RouteQuote) on a ride held on a card carries cardHold { amount } = the EXTRA amount it would
+            hold (absent when none is needed). The rider''s trip (TripProjection, rider and admin views) carries cardHold
+            { amount } = the main hold while the card is held. POST /trips may send cardHoldShown (the Money she saw); the
+            server refuses a hold higher than that with HTTP 409 conflict reason card_hold_changed (details cardHold:<amountMinor>,
+            nothing held, nothing booked). The rider app shows holdShownTexts above the confirm button (booking), on an added
+            stop and on a payment switch.'
       not:
         anyOf:
         - required:
@@ -56699,6 +56748,22 @@ components:
           maxLength: 1000
           description: Why it is closed.
       additionalProperties: false
+    CardHold:
+      type: object
+      description: 'The amount held (or to be held) on the rider''s card. Fable research M1: Fable research M1 (2026-12-15,
+        PSD2 art. 75): the rider sees the amount held on her card BEFORE she confirms. In a zone with card payments on, every
+        Quote carries cardHold { amount } = ceil(total × (100 + holdPercent) / 100) (the wallet part, if any, lowers the real
+        hold, never raises it); a zone with card payments off: no cardHold. A route-change quote (RouteQuote) on a ride held
+        on a card carries cardHold { amount } = the EXTRA amount it would hold (absent when none is needed). The rider''s
+        trip (TripProjection, rider and admin views) carries cardHold { amount } = the main hold while the card is held. POST
+        /trips may send cardHoldShown (the Money she saw); the server refuses a hold higher than that with HTTP 409 conflict
+        reason card_hold_changed (details cardHold:<amountMinor>, nothing held, nothing booked). The rider app shows holdShownTexts
+        above the confirm button (booking), on an added stop and on a payment switch.'
+      required:
+      - amount
+      properties:
+        amount:
+          $ref: '#/components/schemas/Money'
     AirportPoint:
       type: object
       description: 'v0.18.224 (contract.json#airportPickup): AirportPoint { pointId (^[a-z0-9_]{1,40}$, unique in the airport),

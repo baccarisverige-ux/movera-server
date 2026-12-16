@@ -15205,6 +15205,12 @@
       }
     },
     "holdRenewal": "Fable security H3 / research M2 (2026-12-15): the ONE new hold of a booked ride before pickup (and any renewal of a hold that ends) is made while the rider is NOT in the app: off-session (Stripe off_session=true, no setup_future_usage). Holds made while she is in the app (booking, route change, switch) keep setup_future_usage off_session. A renewal the bank refuses because it wants the rider to confirm (authentication_required) sends her ONE push + bell notice per ride (kind card_confirm_needed, renewalConfirm texts, opens movera-rider://trips/{tripId}); that renewal is NOT tried again blindly (the payment_failed alert renewal_refused is raised at once) and the server waits for the rider (holdReconfirm); without her the end charges off-session as before.",
+    "holdShown": "Fable research M1 (2026-12-15, PSD2 art. 75): the rider sees the amount held on her card BEFORE she confirms. In a zone with card payments on, every Quote carries cardHold { amount } = ceil(total × (100 + holdPercent) / 100) (the wallet part, if any, lowers the real hold, never raises it); a zone with card payments off: no cardHold. A route-change quote (RouteQuote) on a ride held on a card carries cardHold { amount } = the EXTRA amount it would hold (absent when none is needed). The rider's trip (TripProjection, rider and admin views) carries cardHold { amount } = the main hold while the card is held. POST /trips may send cardHoldShown (the Money she saw); the server refuses a hold higher than that with HTTP 409 conflict reason card_hold_changed (details cardHold:<amountMinor>, nothing held, nothing booked). The rider app shows holdShownTexts above the confirm button (booking), on an added stop and on a payment switch.",
+    "holdShownTexts": {
+      "en": "We reserve {amount} on your card. You pay only the final price.",
+      "sv": "Vi reserverar {amount} på ditt kort. Du betalar bara slutpriset.",
+      "fr": "Nous réservons {amount} sur votre carte. Vous ne payez que le prix final."
+    },
     "erasure": "Fable research M6 (2026-12-15, GDPR): when a rider's account is erased (accountDeletion), her Stripe customer is deleted too, with her saved cards at Stripe. The erase queues it; the server's card job deletes the customer at Stripe (with no database transaction open), then removes the customer record and marks her saved cards removed. A rider with an open card debt (open or next_payment) or a ride still held on her card keeps the customer until that is settled. Card payment records (holds, captures, refunds, disputes) stay as money records without her personal data.",
     "holdReconfirm": "Fable 3b (2026-12-15): the rider confirms the SAME card again with PATCH /trips/{tripId} { expectedVersion, paymentMethod, paymentMethodId } (the ride's own method and card). It acts only when the ride's hold needs it: the hold has ended, it ends before the booked pickup, or its renewal was refused (holdRenewal). Then the server places a NEW hold of the current price (less the wallet part) + holdPercent while she is in the app (on-session); 3-D Secure = HTTP 402 payment_action_required with details [\"paymentIntentId:<pi_...>\"] and the repeat with paymentMethodId = that pi_ id (adopted only for this trip). On success the new hold is the ride's (Trip.version + 1) and the old one is released. It is never counted in the switch limit (switchLimit). A healthy hold: the same card again changes nothing (200, no hold placed).",
     "renewalConfirm": {
@@ -15242,6 +15248,7 @@
       "card_not_found": "400 invalid_request: paymentMethodId is not one of the rider's saved cards",
       "paid_by_card_transfer": "409 conflict: a Connect payout cannot be marked paid by hand",
       "reason_required": "400 invalid_request: Mark as paid of a payout whose Connect transfer Stripe refused, without reason (transferRefused)",
+      "card_hold_changed": "409 conflict: POST /trips with cardHoldShown lower than the hold the server would place now (holdShown); details [\"cardHold:<amountMinor>\"]; nothing is held or booked; the app shows the new amount and asks again",
       "card_job_running": "409 conflict: Mark as paid of a refused Connect transfer while the card job is running (it holds the card job lock); nothing is closed, try again in a minute (transferRefused)",
       "card_in_use": "409 conflict: DELETE of a card that holds an open ride or a card debt",
       "card_setup_rate_limited": "429 rate_limited: more than 5 setup-intents per rider per hour or 20 per IP",
@@ -15311,6 +15318,11 @@
         "en": "Stripe refused this payout's transfer. Write how it was paid to mark it paid.",
         "sv": "Stripe nekade överföringen för den här utbetalningen. Skriv hur den betalades för att markera den som betald.",
         "fr": "Stripe a refusé le virement de ce versement. Indiquez comment il a été payé pour le marquer payé."
+      },
+      "card_hold_changed": {
+        "en": "The amount reserved on your card has changed. Check it and confirm again.",
+        "sv": "Beloppet som reserveras på ditt kort har ändrats. Kontrollera det och bekräfta igen.",
+        "fr": "Le montant réservé sur votre carte a changé. Vérifiez-le et confirmez à nouveau."
       },
       "card_job_running": {
         "en": "Card payouts are being sent right now. Try again in a minute.",

@@ -7,8 +7,8 @@ import { checkOpenBookedCap, checkWindow, planBookedRide } from "../reservations
 import { LIST_HELD } from "../reservations/view.js";
 import { appendTripEvent } from "../db/tripLog.js";
 import { checkPaymentMethod } from "./finish.js";
-import { cancelHoldQuietly, cardHoldAtBooking, placeCardHold, type PlacedHold } from "../payments/rideCard.js";
-import { isCardMethod } from "../payments/cardZone.js";
+import { cancelHoldQuietly, cardHoldAtBooking, placeCardHold, shownHoldPercentOf, type PlacedHold } from "../payments/rideCard.js";
+import { holdAmountOf, isCardMethod } from "../payments/cardZone.js";
 import { commissionOf } from "../rules/commission.js";
 import { TERMS_REASON, termsAccepted } from "../content/routes.js";
 import { sql } from "kysely";
@@ -66,6 +66,8 @@ type CreateTrip = {
   /** v0.18.174 (contract.json#priceChangeAsk): the quote the rider saw, and whether he accepted a higher fresh price. */
   agreedQuoteId?: string;
   priceAccepted?: boolean;
+  /** Fable research M1 (contract.json#cardPayments.holdShown): the card hold the rider saw on the quote. */
+  cardHoldShown?: { amountMinor: number; currency: string };
 };
 
 const samePlace = (a: Place, b: Place) => Math.abs(a.lat - b.lat) < 1e-7 && Math.abs(a.lng - b.lng) < 1e-7;
@@ -122,6 +124,15 @@ export async function prepareBookingHold(db: Db, riderId: string, request: unkno
   const debt = await riderDebt(db, riderId, quote.currency);
   const rules = await bookingRulesFor(db, quote.zone_id, body.kind, String(body.categoryId ?? quote.category_id), await quotedPricing(db, quote), debt > 0 ? true : body.walletFirst);
   const wallet = rules.walletFirst ? await walletCovers(db, riderId, quote.currency, Number(quote.total_minor)) : 0;
+  // Fable research M1 (contract.json#cardPayments.holdShown): never hold more than the rider saw. A booking that sends
+  // back the amount shown is refused (409 card_hold_changed, nothing held) when the real hold is higher.
+  const shown = body.cardHoldShown;
+  // Card off in the zone: nothing is held; the transaction answers the method.
+  const pct = shown && typeof shown.amountMinor === "number" ? await shownHoldPercentOf(db, quote.zone_id) : null;
+  if (shown && pct !== null) {
+    const expected = holdAmountOf(Math.max(0, Number(quote.total_minor) - wallet), pct);
+    if (expected > shown.amountMinor || shown.currency !== quote.currency) throw holdChanged(expected, quote.currency);
+  }
   try {
     await checkPaymentMethod(db, quote.zone_id, body.paymentMethod, supported);
     return await placeCardHold(db, { tripId: null, quoteId: quote.quote_id, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - wallet, idempotencyKey: `ride_hold:quote:${quote.quote_id}:${randomBytes(8).toString("hex")}` }, now);
@@ -136,6 +147,9 @@ export async function prepareBookingHold(db: Db, riderId: string, request: unkno
     return undefined;
   }
 }
+
+const holdChanged = (expectedMinor: number, currency: string) =>
+  new ApiError("conflict", "The amount held on your card changed. Check it and confirm again.", { reason: "card_hold_changed", details: [`cardHold:${expectedMinor}:${currency}`] });
 
 /** A prepared booking hold no trip took (the booking failed or was refused) is cancelled at once (never throws). */
 export async function dropUnusedBookingHold(db: Db, placed: PlacedHold | null | undefined): Promise<void> {

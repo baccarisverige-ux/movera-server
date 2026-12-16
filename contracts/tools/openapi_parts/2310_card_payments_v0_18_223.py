@@ -177,3 +177,11 @@ _mp["description"] = _mp.get("description", "") + " " + _CP["transferRefused"]
 assert "paymentIntentId" not in S["UpdateTripRequest"]["properties"]
 S["UpdateTripRequest"]["properties"]["paymentIntentId"] = s("Fable security M3: with routeQuoteId, after 402 payment_action_required: the extra hold whose bank check the app finished (adopted only for this rider, trip and route quote; else 402 payment_declined). " + _CP["routeChangeHold"], pattern=r"^pi_[A-Za-z0-9_]{1,120}$")
 _ri["description"] = _ri.get("description", "") + " Fable security M3: also the rider's own route-change hold (purpose ride_fare_extra). " + _CP["holdRenewal"]
+# Fable research M1 (2026-12-15, plan step 5, contract.json#cardPayments.holdShown): the hold amount shown before confirm.
+_HS = "Fable research M1: " + _CP["holdShown"]
+S["CardHold"] = obj({"amount": ref("Money")}, ["amount"], "The amount held (or to be held) on the rider's card. " + _HS)
+for _name in ("Quote", "RouteQuote", "TripProjection"):
+    assert "cardHold" not in S[_name]["properties"]
+    S[_name]["properties"]["cardHold"] = {"allOf": [ref("CardHold")], "description": _HS}
+assert "cardHoldShown" not in S["CreateTripRequest"]["properties"]
+S["CreateTripRequest"]["properties"]["cardHoldShown"] = {"allOf": [ref("Money")], "description": "The cardHold amount the rider saw on the quote; a higher real hold is 409 card_hold_changed. " + _HS}
