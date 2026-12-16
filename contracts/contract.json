@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.225",
+  "version": "0.18.227",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -15255,7 +15255,7 @@
       "card_limit_reached": "409 conflict: the rider already has 10 saved cards",
       "payment_method_locked": "400 invalid_request: a ride paid by card / apple_pay / google_pay cannot switch to cash (methodLocked); the message never offers paying in the car",
       "payment_switch_limit": "409 conflict: the ride's payment method was already switched to a card method 3 times (switchLimit)",
-      "business_profile_card_only": "400 invalid_request: a business ride (rideProfile business) is paid by card, Apple Pay or Google Pay only, never cash or the wallet (businessProfile)",
+      "business_profile_card_only": "400 invalid_request: a business ride (rideProfile business) is paid by card, Apple Pay or Google Pay only, never cash or the wallet (businessProfile); not sent from v0.18.227 (BUSINESS-ALL-METHODS: a business ride may be paid with every zone method except Klarna), kept for older servers and apps",
       "payout_country_not_supported": "409 conflict: Stripe payouts are not offered to drivers in this country (Tunisia: cash only)"
     },
     "errorTexts": {
@@ -15351,7 +15351,8 @@
       }
     },
     "errorTextsRule": "Fable 2 payment review (2026-12-14): errorTexts give every payment error reason in en / sv / fr; the apps show the text of the reason in the rider's / driver's language (never the server's English message). The server's own message is the en text.",
-    "businessProfile": "Fable 2 payment review (2026-12-14): Owner rule: the Business profile is paid by card, Apple Pay or Google Pay ONLY, never pay in car (cash) and never the wallet. POST /trips takes an optional rideProfile personal | business (default personal); a business booking with paymentMethod cash or wallet is 400 invalid_request reason business_profile_card_only, and a business ride can never switch to cash (payment_method_locked). The rider app sends rideProfile business while the Business switch is on and shows only card / Apple Pay / Google Pay there.",
+    "businessProfile": "v0.18.227 (owner 2026-12-15 option A, BUSINESS-ALL-METHODS): the Business profile pays with every payment method the zone offers, exactly as a personal ride: card, Apple Pay, Google Pay, pay in car (cash) and the Movera wallet (Movera credit, wallet first as for personal rides). Klarna is never offered to the Business profile (hidden there, not removed; owner 2026-12-15) once a Klarna method exists; there is none in this version. POST /trips keeps the optional rideProfile personal | business (default personal); the zone's method rules (payment_method_off / payment_method_not_available / card_not_found) apply to a business ride exactly as to a personal one. After booking a business ride follows the same switch rules as a personal ride (cardPayments.methodLocked / switchMethod): a ride paid by card, Apple Pay or Google Pay can never switch to pay in car (payment_method_locked), a pay-in-car ride can switch to card / Apple Pay / Google Pay, a wallet ride can switch to pay in car. The driver app shows a business ride exactly as a personal one (cashToCollect, 'Paid by card – collect nothing'). business_profile_card_only is not sent from v0.18.227; the reason stays listed with its texts for older servers, and the apps keep handling it. The rider app shows the Business profile the same methods as Personal (the zone's methods and paymentOptions) and keeps one default method per profile.",
+    "businessProfileBefore": "Replaced in v0.18.227 (kept, Rule 21): Fable 2 payment review (2026-12-14): Owner rule: the Business profile is paid by card, Apple Pay or Google Pay ONLY, never pay in car (cash) and never the wallet. POST /trips takes an optional rideProfile personal | business (default personal); a business booking with paymentMethod cash or wallet is 400 invalid_request reason business_profile_card_only, and a business ride can never switch to cash (payment_method_locked). The rider app sends rideProfile business while the Business switch is on and shows only card / Apple Pay / Google Pay there.",
     "switchLimit": "Fable 2 payment review (2026-12-14): A ride's payment method can be switched to a card method at most 3 times while a card hold is open (each switch places a new hold); the 4th is 409 conflict reason payment_switch_limit and nothing is held.",
     "noCarOffer": "Fable 2 payment review (2026-12-14): Owner rule: card, Apple Pay and Google Pay can never switch to pay in car, so no card-ride text (a decline, a 3-D Secure check, a refused switch, an extra hold of a route change) offers paying in the car; the rider is asked to choose another card.",
     "driverPayoutCountries": "Fable 2 payment review (2026-12-14): Stripe Connect payouts are for drivers of card-payment countries only: a driver of a cash-only country (Tunisia) cannot start Stripe onboarding (POST /driver/payout-account/onboarding-link → 409 conflict reason payout_country_not_supported).",

@@ -147,7 +147,7 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     if (raw["payExtraInCar"] !== undefined || typeof raw["paymentMethod"] === "string") {
       const row = await readOwnTrip(deps.db, id, { actor: "rider", subjectId: who.subjectId });
       const wanted = raw["payExtraInCar"] !== undefined ? "cash" : String(raw["paymentMethod"]);
-      if ((isCardMethod(row.payment_method) || row.ride_profile === "business") && wanted === "cash") {
+      if (isCardMethod(row.payment_method) && wanted === "cash") {
         throw badRequest("A ride paid by card, Apple Pay or Google Pay is always paid that way.", "payment_method_locked");
       }
     }

@@ -1,11 +1,11 @@
-# Movera API v0.18.225 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.227 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.225
+  version: 0.18.227
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.225 in this folder; this file must agree with them.
+    v0.18.227 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.225
+  version: 0.18.227
   source: contract.json
 paths:
   /auth/otp/request:
@@ -787,7 +787,9 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
           description: 'v0.18.223 Fable 2 (contract.json#cardPayments): business_profile_card_only (a business ride with cash
-            or the wallet).'
+            or the wallet). v0.18.227 (contract.json#cardPayments.businessProfile): business_profile_card_only is not sent
+            from v0.18.227 (a business ride may be paid with every zone method except Klarna); kept for older servers and
+            apps.'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -921,12 +923,19 @@ paths:
         → { paymentIntentId, clientSecret, status } of the rider''s own ride hold only (3-D Secure). POST /trips with paymentMethod
         card needs paymentMethodId = one of the rider''s saved, not deleted cards: missing → 400 invalid_request reason payment_method_required;
         unknown, deleted or another rider''s → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time
-        pm_ from the Apple Pay sheet as paymentMethodId (not saved). v0.18.223 Fable 2 (contract.json#cardPayments): Fable
-        2 payment review (2026-12-14): Owner rule: the Business profile is paid by card, Apple Pay or Google Pay ONLY, never
-        pay in car (cash) and never the wallet. POST /trips takes an optional rideProfile personal | business (default personal);
-        a business booking with paymentMethod cash or wallet is 400 invalid_request reason business_profile_card_only, and
-        a business ride can never switch to cash (payment_method_locked). The rider app sends rideProfile business while the
-        Business switch is on and shows only card / Apple Pay / Google Pay there. v0.18.224 (contract.json#airportPickup):
+        pm_ from the Apple Pay sheet as paymentMethodId (not saved). v0.18.223 Fable 2 (contract.json#cardPayments): v0.18.227
+        (owner 2026-12-15 option A, BUSINESS-ALL-METHODS): the Business profile pays with every payment method the zone offers,
+        exactly as a personal ride: card, Apple Pay, Google Pay, pay in car (cash) and the Movera wallet (Movera credit, wallet
+        first as for personal rides). Klarna is never offered to the Business profile (hidden there, not removed; owner 2026-12-15)
+        once a Klarna method exists; there is none in this version. POST /trips keeps the optional rideProfile personal |
+        business (default personal); the zone''s method rules (payment_method_off / payment_method_not_available / card_not_found)
+        apply to a business ride exactly as to a personal one. After booking a business ride follows the same switch rules
+        as a personal ride (cardPayments.methodLocked / switchMethod): a ride paid by card, Apple Pay or Google Pay can never
+        switch to pay in car (payment_method_locked), a pay-in-car ride can switch to card / Apple Pay / Google Pay, a wallet
+        ride can switch to pay in car. The driver app shows a business ride exactly as a personal one (cashToCollect, ''Paid
+        by card – collect nothing''). business_profile_card_only is not sent from v0.18.227; the reason stays listed with
+        its texts for older servers, and the apps keep handling it. The rider app shows the Business profile the same methods
+        as Personal (the zone''s methods and paymentOptions) and keeps one default method per profile. v0.18.224 (contract.json#airportPickup):
         POST /quotes and POST /trips: a pickup or drop-off with airportPointId must name a point of an enabled airport and
         lie within 30 m (haversine) of it, else 400 invalid_request reason airport_point_invalid. A place without airportPointId
         is unchanged (today exactly).'
@@ -40259,12 +40268,19 @@ components:
           - personal
           - business
           default: personal
-          description: 'v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14): Owner rule: the
-            Business profile is paid by card, Apple Pay or Google Pay ONLY, never pay in car (cash) and never the wallet.
-            POST /trips takes an optional rideProfile personal | business (default personal); a business booking with paymentMethod
-            cash or wallet is 400 invalid_request reason business_profile_card_only, and a business ride can never switch
-            to cash (payment_method_locked). The rider app sends rideProfile business while the Business switch is on and
-            shows only card / Apple Pay / Google Pay there.'
+          description: 'v0.18.223 Fable 2 (contract.json#cardPayments): v0.18.227 (owner 2026-12-15 option A, BUSINESS-ALL-METHODS):
+            the Business profile pays with every payment method the zone offers, exactly as a personal ride: card, Apple Pay,
+            Google Pay, pay in car (cash) and the Movera wallet (Movera credit, wallet first as for personal rides). Klarna
+            is never offered to the Business profile (hidden there, not removed; owner 2026-12-15) once a Klarna method exists;
+            there is none in this version. POST /trips keeps the optional rideProfile personal | business (default personal);
+            the zone''s method rules (payment_method_off / payment_method_not_available / card_not_found) apply to a business
+            ride exactly as to a personal one. After booking a business ride follows the same switch rules as a personal ride
+            (cardPayments.methodLocked / switchMethod): a ride paid by card, Apple Pay or Google Pay can never switch to pay
+            in car (payment_method_locked), a pay-in-car ride can switch to card / Apple Pay / Google Pay, a wallet ride can
+            switch to pay in car. The driver app shows a business ride exactly as a personal one (cashToCollect, ''Paid by
+            card – collect nothing''). business_profile_card_only is not sent from v0.18.227; the reason stays listed with
+            its texts for older servers, and the apps keep handling it. The rider app shows the Business profile the same
+            methods as Personal (the zone''s methods and paymentOptions) and keeps one default method per profile.'
         cardHoldShown:
           allOf:
           - $ref: '#/components/schemas/Money'

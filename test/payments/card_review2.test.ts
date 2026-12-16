@@ -282,17 +282,82 @@ describe("M10 no Stripe call while the trip row is locked; M3 no pay-in-car offe
 
 describe("M4 business profile, M5 contract shapes, M7 texts, SHOULD Tunisia onboarding", () => {
   const onAll = () => sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card", "apple_pay", "google_pay"], cardPayments: { on: true, holdPercent: 20 } }));
-  it("M4: a business ride with cash is refused (business_profile_card_only); by card it books, and never switches to cash", async () => {
-    await onAll();
+  // v0.18.227 step A BUSINESS-ALL-METHODS (owner 2026-12-15 option A; replaces M4): Business pays with every zone method,
+  // pay in car and the wallet included, and follows the personal switch rules.
+  const businessBase = async () => {
     const quotes = await rider.quote({ categoryIds: ["economy"] });
-    const base = { quoteId: quotes.body["quotes"][0].quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", rideProfile: "business" };
-    const cash = await rider.post("/trips", { ...base, paymentMethod: "cash" });
-    expect([cash.status, cash.body["reason"]], JSON.stringify(cash.body)).toEqual([400, "business_profile_card_only"]);
+    return { quoteId: quotes.body["quotes"][0].quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", rideProfile: "business" };
+  };
+  const businessCard = async () => {
     const pm = `pm_card__${rider.id}`;
     if (!(await sim.database.db.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", pm).where("removed_at", "is", null).executeTakeFirst())) await rider.post("/rider/cards", { paymentMethodId: pm, consent: true });
-    const card = await rider.post("/trips", { ...base, paymentMethod: "card", paymentMethodId: pm });
+    return pm;
+  };
+  const fundWallet = () =>
+    sim.database.db.insertInto("rider_wallets").values({ rider_id: rider.id, currency: "SEK", balance_minor: 100_000, updated_at: sim.clock.now }).onConflict((oc) => oc.columns(["rider_id", "currency"]).doUpdateSet({ balance_minor: 100_000 })).execute();
+  const emptyWallet = () => sim.database.db.deleteFrom("rider_wallets").where("rider_id", "=", rider.id).execute();
+  const switchTo = async (tripId: string, body: object) => {
+    const v = (await rider.get(`/trips/${tripId}`)).body["version"];
+    return rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, ...body });
+  };
+  it("A: a business ride with pay in car books (201, ride_profile business, never business_profile_card_only)", async () => {
+    await onAll();
+    await emptyWallet();
+    const cash = await rider.post("/trips", { ...(await businessBase()), paymentMethod: "cash" });
+    expect(cash.status, JSON.stringify(cash.body)).toBe(201);
+    expect(await tripRow(cash.body["tripId"] as string)).toMatchObject({ ride_profile: "business", payment_method: "cash" });
+  });
+  it("A: a business ride uses the Movera wallet balance first, as a personal one (walletFirst; paymentMethod wallet stays not bookable for anyone)", async () => {
+    await onAll();
+    await fundWallet();
+    const res = await rider.post("/trips", { ...(await businessBase()), paymentMethod: "cash", walletFirst: true });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(await tripRow(res.body["tripId"] as string)).toMatchObject({ ride_profile: "business", payment_method: "cash" });
+    expect(res.body["walletFirst"]).toBe(true);
+    expect(res.body["walletApplied"]).toEqual(expect.objectContaining({ currency: "SEK" }));
+    const asWallet = await rider.post("/trips", { ...(await businessBase()), paymentMethod: "wallet" });
+    expect([asWallet.status, asWallet.body["reason"]]).toEqual([400, "payment_method_not_available"]);
+    await emptyWallet();
+  });
+  it("A: a business card ride books and can never switch to pay in car (400 payment_method_locked), as a personal one", async () => {
+    await onAll();
+    const pm = await businessCard();
+    const card = await rider.post("/trips", { ...(await businessBase()), paymentMethod: "card", paymentMethodId: pm });
     expect(card.status, JSON.stringify(card.body)).toBe(201);
-    expect((await tripRow(card.body["tripId"] as string)).ride_profile).toBe("business");
+    const tripId = card.body["tripId"] as string;
+    expect((await tripRow(tripId)).ride_profile).toBe("business");
+    for (const change of [{ paymentMethod: "cash" }, { payExtraInCar: true, routeQuoteId: "rq_x" }]) {
+      const res = await switchTo(tripId, change);
+      expect([res.status, res.body["reason"]], JSON.stringify(change)).toEqual([400, "payment_method_locked"]);
+    }
+    expect((await tripRow(tripId)).payment_method).toBe("card");
+  });
+  it("A: a business pay-in-car ride can switch to card (the hold is placed first), as a personal one", async () => {
+    await onAll();
+    await emptyWallet();
+    const pm = await businessCard();
+    const cash = await rider.post("/trips", { ...(await businessBase()), paymentMethod: "cash" });
+    expect(cash.status, JSON.stringify(cash.body)).toBe(201);
+    const toCard = await switchTo(cash.body["tripId"] as string, { paymentMethod: "card", paymentMethodId: pm });
+    expect(toCard.status, JSON.stringify(toCard.body)).toBe(200);
+    expect(await tripRow(cash.body["tripId"] as string)).toMatchObject({ ride_profile: "business", payment_method: "card", payment_method_id: pm, card_state: "held" });
+  });
+  it("A: a business pay-in-car ride shows the driver and the admin the same cashToCollect as a personal one", async () => {
+    await onAll();
+    await emptyWallet();
+    const collect = async (profile: "business" | "personal") => {
+      const res = await rider.post("/trips", { ...(await businessBase()), rideProfile: profile, paymentMethod: "cash" });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      const tripId = res.body["tripId"] as string;
+      await sim.database.db.updateTable("trips").set({ driver_id: driver.id, accepted_at: sim.clock.now, status: "accepted" }).where("trip_id", "=", tripId).execute();
+      const seen = await owner.trip(tripId);
+      await sim.database.db.updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now }).where("trip_id", "=", tripId).execute();
+      return seen["cashToCollect"] as { amountMinor: number; currency: string } | undefined;
+    };
+    const business = await collect("business");
+    const personal = await collect("personal");
+    expect(business?.amountMinor).toBeGreaterThan(0);
+    expect(business).toEqual(personal);
   });
   it("M5: the card answers match the contract (SavedCard 201, 204 on remove, CardPaymentIntentSecret.status, CardDebt)", async () => {
     const { schemaProblem } = await import("../../src/contract/schemas.js");
