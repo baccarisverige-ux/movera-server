@@ -169,8 +169,9 @@ describe("P1c GET /driver/trips/{tripId}/details: a real cash trip (Stockholm, S
     expect(d.pickup).toEqual({ address: maskedAddress(NORRMALM.address), lat: 59.333, lng: 18.065 });
     expect(d.dropoff).toEqual({ address: maskedAddress(SODERMALM.address), lat: 59.314, lng: 18.074 });
     expect(d.stops).toEqual([]);
-    expect(d.waybill.pickup).toEqual(NORRMALM);
-    expect(d.waybill.dropoff).toEqual(SODERMALM);
+    // The waybill keeps the full address text, without a point (the sheet draws no map).
+    expect(d.waybill.pickup).toEqual({ address: NORRMALM.address });
+    expect(d.waybill.dropoff).toEqual({ address: SODERMALM.address });
     expect(d.pickedUp).toBe(true);
     // Owner Q2: the call button only while the 1-hour window is open (inAppCalls.callOpenUntil).
     expect(Date.parse(d.callOpenUntil) - Date.parse(d.endedAt)).toBe(60 * 60_000);
@@ -340,11 +341,38 @@ describe("P1c details: the other trip kinds (seeded rows, as GET /driver/trips r
     expect(maskedAddress("Avenue Habib Bourguiba, Tunis, Gouvernorat Tunis, Tunisie")).toBe("Avenue Habib Bourguiba, Tunis");
     expect(maskedAddress("Sergels torg")).toBe("Sergels torg");
     expect(maskedAddress("Arlanda Terminal 5, Sigtuna kommun")).toBe("Arlanda Terminal");
+    expect(maskedAddress("Arlanda Terminal 5")).toBe("Arlanda Terminal");
     expect(maskedAddress("")).toBe("");
+    // Supervisor a: a number that is part of the street NAME (a date) stays; every house / flat number goes (privacy first).
+    expect(maskedAddress("12 Avenue du 8 Mai 1945, 69008 Lyon, France")).toBe("Avenue du 8 Mai 1945, Lyon");
+    expect(maskedAddress("3 Rue du 4 Septembre, 75002 Paris")).toBe("Rue du 4 Septembre, Paris");
+    expect(maskedAddress("Väg 73, Nynäshamn")).toBe("Väg, Nynäshamn");
+    expect(maskedAddress("E4, Södertälje")).toBe("E4, Södertälje");
+    expect(maskedAddress("Storgatan 12 lgh 1101, Södertälje")).toBe("Storgatan, Södertälje");
+    expect(maskedAddress("Storgatan 12 Södertälje")).toBe("Storgatan Södertälje");
+    expect(maskedAddress("Rue de Mars 5, Paris")).toBe("Rue de Mars, Paris");
+  });
+
+  it("ended AFTER the pickup (the driver's end on board): a ride — waybill and ride check present, the cancel note never sent", async () => {
+    const check = { checkId: "rck_p1c", trigger: "long_stop", askedAt: clock.now.toISOString(), answerBy: clock.now.toISOString(), answers: { driver: "ok" } };
+    const id = await seeded("cancelled_by_driver", { payment_method: "cash", payment_status: "captured", fare_minor: 6_000, fare_lines: lines(["base", 6_000]), driver_earnings_minor: 4_500, commission_minor: 1_500, cash_collected_minor: 6_000, ended_by_command: "cancel", boarded_at: new Date(clock.now.getTime() - 300_000), ride_check: JSON.stringify(check), cancellation: JSON.stringify({ actor: "driver", reasonCode: "rider_behavior", at: clock.now.toISOString(), fee: null, note: "free text from the driver" }) }, [["trip", 4_500, 6_000]]);
+    const d = (await details(id)).json();
+    expect(d).toMatchObject({ status: "cancelled_by_driver", pickedUp: true, end: { endedEarly: true, endedBy: "driver" }, rideCheck: check });
+    expect(d.waybill).toMatchObject({ pickup: { address: "Pickup" } });
+    expect(d.cancellation).toEqual({ actor: "driver", reasonCode: "rider_behavior", at: clock.now.toISOString(), fee: null });
+    addsUp(d.summary);
+    paidSummaries.push(d.summary);
+  });
+
+  it("a trip not ended yet is refused (409 trip_not_ended): the page is for past trips only", async () => {
+    const id = await insertTrip(database.db, riderId || (riderId = await insertRider(database.db)), { status: "accepted", driverId: driverA.id });
+    const res = await details(id);
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ code: "invalid_transition", reason: "trip_not_ended" });
   });
 
   it("adds up on every paid end above; GET /driver/trips (the old app's read) has no new key", async () => {
-    expect(paidSummaries.length).toBeGreaterThanOrEqual(9);
+    expect(paidSummaries.length).toBeGreaterThanOrEqual(10);
     console.log("P1C-AWKWARD " + JSON.stringify(awkward));
     for (const s of paidSummaries) addsUp(s);
     const list = (await call(app, "GET", "/driver/trips?limit=50", driverA.headers)).json();

@@ -36,11 +36,12 @@ S["DriverTripDetailsSummary"] = obj(OrderedDict([
     ("cashCollected", money("Cash of his trip and tip entries.")),
     ("owedToMovera", money("TripProjection.finish.owedToMovera (above 0 he owes Movera).")),
 ]), ["currency", "earnings", "earned", "lines"], _V226D + _DTD["summary"] + " " + _DTD["addsUp"], addl=False)
+S["DriverTripWaybillPlace"] = obj({"address": s(maxLength=512)}, (), _V226D + "The full address text only (owner Q1); the waybill sheet draws no map, so no point.", addl=False)
 S["DriverTripWaybill"] = obj(OrderedDict([
     ("issuedAt", ref("Timestamp")),
-    ("pickup", ref("Place")),
-    ("dropoff", ref("Place")),
-    ("stops", arr(ref("Place"))),
+    ("pickup", ref("DriverTripWaybillPlace")),
+    ("dropoff", ref("DriverTripWaybillPlace")),
+    ("stops", arr(ref("DriverTripWaybillPlace"))),
     ("driverFirstName", s(maxLength=100)),
     ("vehicle", obj(OrderedDict([("make", s()), ("model", s()), ("color", s()), ("plate", s())]), (), "As set at accept.")),
     ("seats", i(minimum=1)),

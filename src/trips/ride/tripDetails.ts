@@ -5,6 +5,8 @@ import { isCardMethod } from "../../payments/cardZone.js";
 import { readOwnTrip } from "../commands.js";
 import { isPaidEnd, tripProjection } from "../projection.js";
 import { NET_KINDS } from "./history.js";
+import { ApiError } from "../../http/errors.js";
+import { TERMINAL, type TripStatus } from "../../rules/transitions.js";
 import { withCallOpenUntil } from "../../calls/openUntil.js";
 
 /**
@@ -57,8 +59,36 @@ const REGION_SUFFIXES = [" kommun", " län", " municipality", " county", " regio
 const REGION_PREFIXES = ["gouvernorat ", "département ", "région ", "délégation "];
 const POSTAL = /^[A-Z]{0,2}[-\s]?\d{3,5}(\s?\d{2,3})?$/;
 const POSTAL_FIRST = /^(?:[A-Z]{1,2}[-\s]?)?\d{3}\s?\d{2}\s+|^\d{4,5}\s+/;
-/** A house number token: 12, 12B, 12-14, 12/3, and the French bis / ter after a number. */
-const HOUSE_NUMBER = /^\d+[A-Za-z]?(?:[-–/]\d+[A-Za-z]?)?$|^(?:bis|ter)$/i;
+/** A number token: 12, 12B, 12-14, 12/3 (a house number, never let through), and the French bis / ter after a number. */
+const HOUSE_NUMBER = /^\d+[A-Za-z]?(?:[-–/]\d+[A-Za-z]?)?$/;
+const BIS_TER = /^(?:bis|ter|quater)$/i;
+/** A flat / door word and the token after it ("lgh 1101", "appt 3"): dropped with it. */
+const FLAT_WORDS = new Set(["lgh", "lgh.", "lägenhet", "apt", "apt.", "appt", "appt.", "apartment", "porte", "bâtiment", "bat", "bât."]);
+/** Month names: a day before a month or a year after one is part of a street NAME ("Avenue du 8 Mai 1945"). */
+const MONTHS = new Set(["januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober", "november", "december", "janvier", "février", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre", "january", "february", "march", "may", "june", "july", "august"]);
+
+/** The words of one address part without any house / flat number; a day or year of a date in a street name stays. */
+function withoutNumbers(part: string): string {
+  const words = part.split(/\s+/).filter(Boolean);
+  const out: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!;
+    if (FLAT_WORDS.has(w.toLowerCase())) {
+      i++; // the flat / door number after it
+      continue;
+    }
+    if (BIS_TER.test(w) && i > 0 && HOUSE_NUMBER.test(words[i - 1]!)) continue;
+    if (HOUSE_NUMBER.test(w)) {
+      const next = words[i + 1]?.toLowerCase();
+      const prev = words[i - 1]?.toLowerCase();
+      const day = /^\d{1,2}$/.test(w) && next !== undefined && MONTHS.has(next);
+      const year = /^\d{4}$/.test(w) && prev !== undefined && MONTHS.has(prev);
+      if (!day && !year) continue;
+    }
+    out.push(w);
+  }
+  return out.join(" ");
+}
 
 /**
  * driverTripDetails.places.mask (owner 2026-12-16 Q1 "the driver's trip history hides exact addresses"): an ended trip's
@@ -74,7 +104,7 @@ export function maskedAddress(address: string): string {
     const lower = part.toLowerCase();
     if (COUNTRIES.has(lower) || REGION_SUFFIXES.some((x) => lower.endsWith(x)) || REGION_PREFIXES.some((x) => lower.startsWith(x)) || POSTAL.test(part)) continue;
     part = part.replace(POSTAL_FIRST, "").trim();
-    part = part.split(/\s+/).filter((w) => !HOUSE_NUMBER.test(w)).join(" ").trim();
+    part = withoutNumbers(part).trim();
     if (!part || seen.has(part.toLowerCase())) continue;
     seen.add(part.toLowerCase());
     parts.push(part);
@@ -87,31 +117,44 @@ const round3 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Ma
 
 /**
  * driverTripDetails.places: THE one place where a past trip's pickup, stops and drop-off are shaped for the driver's
- * history. An ended trip: maskedAddress + the point rounded to 3 decimals (owner Q1, ruling: from the end of the trip). A
- * trip not ended yet: as stored. Only address, lat and lng go out. The waybill part keeps the full places (owner Q1).
+ * history (owner Q1; the route answers ended trips only): maskedAddress + the point rounded to 3 decimals. Only address,
+ * lat and lng go out. The waybill part keeps the full address text.
  */
-export function driverPlace(place: unknown, endedAt: Date | null): Place | null {
+export function driverPlace(place: unknown): Place | null {
   if (!place || typeof place !== "object") return null;
   const p = place as Place;
   const out: Place = {};
-  if (typeof p.address === "string") out.address = endedAt ? maskedAddress(p.address) : p.address;
-  const lat = endedAt ? round3(p.lat) : p.lat;
-  const lng = endedAt ? round3(p.lng) : p.lng;
-  if (typeof lat === "number") out.lat = lat;
-  if (typeof lng === "number") out.lng = lng;
+  if (typeof p.address === "string") out.address = maskedAddress(p.address);
+  const lat = round3(p.lat);
+  const lng = round3(p.lng);
+  if (lat !== undefined) out.lat = lat;
+  if (lng !== undefined) out.lng = lng;
   return out;
 }
+/** The waybill's place: the full address text only (owner Q1); the sheet draws no map, so no point goes with it. */
 const fullPlace = (place: unknown): Place | null => {
   if (!place || typeof place !== "object") return null;
   const p = place as Place;
-  return { ...(typeof p.address === "string" ? { address: p.address } : {}), ...(typeof p.lat === "number" ? { lat: p.lat } : {}), ...(typeof p.lng === "number" ? { lng: p.lng } : {}) };
+  return typeof p.address === "string" ? { address: p.address } : {};
 };
+
+/** The page's cancellation: who, why, when and the fee with his share; never the free-text note or the reversal details. */
+const CANCELLATION_KEYS = ["actor", "reasonCode", "at", "fee", "feeStatus", "feeKind", "driverShare"] as const;
+function cancellationShown(c: unknown): Record<string, unknown> | null {
+  if (!c || typeof c !== "object") return null;
+  const src = c as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of CANCELLATION_KEYS) if (src[k] !== undefined) out[k] = src[k];
+  return out;
+}
 
 const m = (amountMinor: number, currency: string): Money => ({ amountMinor, currency });
 const asMoney = (v: unknown): Money | undefined => (v && typeof v === "object" && typeof (v as Money).amountMinor === "number" ? (v as Money) : undefined);
 
 export async function driverTripDetails(ex: Executor, driverId: string, tripId: string): Promise<Record<string, unknown>> {
   const row: TripRow = await readOwnTrip(ex, tripId, { actor: "driver", subjectId: driverId });
+  // A past-trip page: a trip that has not ended yet is refused like GET /trips/{tripId}/path (the live screens read it).
+  if (!TERMINAL.has(row.status as TripStatus)) throw new ApiError("invalid_transition", "The trip has not ended yet.", { reason: "trip_not_ended" });
   const view = tripProjection(row, "driver");
   const currency = row.currency;
   const ended = row.ended_at ? new Date(row.ended_at) : null;
@@ -226,12 +269,12 @@ export async function driverTripDetails(ex: Executor, driverId: string, tripId: 
     ...(pickedUpAt && ended && ended.getTime() >= pickedUpAt.getTime() ? { durationSeconds: Math.round((ended.getTime() - pickedUpAt.getTime()) / 1000) } : {}),
     ...(row.distance_meters !== null && row.distance_meters !== undefined ? { distanceMeters: Number(row.distance_meters) } : {}),
     ...(finish ? { end: { endedEarly: finish.endedEarly === true, ...(finish.endedBy ? { endedBy: finish.endedBy } : {}), ...(finish.reasonCode ? { reasonCode: finish.reasonCode } : {}) } } : {}),
-    ...(view["cancellation"] ? { cancellation: view["cancellation"] } : {}),
+    ...(cancellationShown(view["cancellation"]) ? { cancellation: cancellationShown(view["cancellation"]) } : {}),
     ...(typeof call["callOpenUntil"] === "string" ? { callOpenUntil: call["callOpenUntil"] } : {}),
     ...(pickedUp && view["rideCheck"] ? { rideCheck: view["rideCheck"] } : {}),
-    pickup: driverPlace(row.pickup, ended),
-    dropoff: driverPlace(row.dropoff, ended),
-    stops: ((row.stops as unknown[] | null) ?? []).map((p) => driverPlace(p, ended)).filter((p): p is Place => p !== null),
+    pickup: driverPlace(row.pickup),
+    dropoff: driverPlace(row.dropoff),
+    stops: ((row.stops as unknown[] | null) ?? []).map((p) => driverPlace(p)).filter((p): p is Place => p !== null),
     ...(rider?.firstName ? { riderFirstName: rider.firstName } : {}),
     ...(typeof view["guestName"] === "string" ? { guestName: view["guestName"] } : {}),
     paymentMethod: method,
