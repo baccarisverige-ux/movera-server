@@ -27607,11 +27607,16 @@ paths:
         is no driver or fleet-owner invoice route -> RideInvoiceView { invoice RideInvoice, creditNotes [CreditNote] }. The
         first read makes the invoice (audit invoice.create, adminId when an admin made it); every admin read is audited (invoice.download).
         Errors 409 invalid_transition with reason no_invoice_for_trip, invoice_vat_rules_missing (Error.details = what is
-        missing), invoice_seller_vat_unknown. ?lang= is for the PDF later; the data has no texts. Ride or fee with a driver
-        whose fleet gets money (a ride; a fee whose driver share is above 0) -> the seller is that fleet. A fee with no driver,
-        or a driver share of 0 -> the seller is Movera: RECEIPT ONLY, no invoice (409 invalid_transition, reason no_invoice_for_trip).
-        A driver in no fleet at the end (old account) -> no invoice either. Reasons: no_invoice_for_trip, invoice_vat_rules_missing,
-        invoice_seller_vat_unknown, invoice_seller_details_missing, country_unknown, reason_required, version_mismatch.'
+        missing), invoice_seller_vat_unknown. ?lang= is for the PDF later; the data has no texts. Owner 2026-12-16 (replaces
+        the earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set, else trips.started_at
+        set: the rider was in the car — so a ride ended early or cancelled by the driver with the rider on board counts) AND
+        whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive price paid 100 % by a
+        Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when a cancel or no-show
+        fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is then the driver''s fleet;
+        a driver in no fleet at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition, reason
+        no_invoice_for_trip. The seller snapshot is still written for every paid or fee end (record), with pickedUp. Reasons:
+        no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown, invoice_seller_details_missing, country_unknown,
+        reason_required, version_mismatch.'
       tags:
       - Rider · Booking
       x-actor:
@@ -27653,11 +27658,16 @@ paths:
         is no driver or fleet-owner invoice route -> RideInvoiceView { invoice RideInvoice, creditNotes [CreditNote] }. The
         first read makes the invoice (audit invoice.create, adminId when an admin made it); every admin read is audited (invoice.download).
         Errors 409 invalid_transition with reason no_invoice_for_trip, invoice_vat_rules_missing (Error.details = what is
-        missing), invoice_seller_vat_unknown. ?lang= is for the PDF later; the data has no texts. Ride or fee with a driver
-        whose fleet gets money (a ride; a fee whose driver share is above 0) -> the seller is that fleet. A fee with no driver,
-        or a driver share of 0 -> the seller is Movera: RECEIPT ONLY, no invoice (409 invalid_transition, reason no_invoice_for_trip).
-        A driver in no fleet at the end (old account) -> no invoice either. Reasons: no_invoice_for_trip, invoice_vat_rules_missing,
-        invoice_seller_vat_unknown, invoice_seller_details_missing, country_unknown, reason_required, version_mismatch.'
+        missing), invoice_seller_vat_unknown. ?lang= is for the PDF later; the data has no texts. Owner 2026-12-16 (replaces
+        the earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set, else trips.started_at
+        set: the rider was in the car — so a ride ended early or cancelled by the driver with the rider on board counts) AND
+        whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive price paid 100 % by a
+        Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when a cancel or no-show
+        fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is then the driver''s fleet;
+        a driver in no fleet at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition, reason
+        no_invoice_for_trip. The seller snapshot is still written for every paid or fee end (record), with pickedUp. Reasons:
+        no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown, invoice_seller_details_missing, country_unknown,
+        reason_required, version_mismatch.'
       tags:
       - Admin · Trips
       x-actor:
@@ -46582,7 +46592,11 @@ components:
         { plate, make, model } (the accept snapshot), Receipt.driver { firstName, rating? } where rating is the PUBLIC rule
         riders already see (the average to one decimal, only with at least 5 ratings; else absent), Receipt.payment { brand,
         last4 } for a card ride with a saved card (Apple Pay / Google Pay: absent, nothing is stored). No company name or
-        number is on the receipt; the seller is on the invoice (contract.json#sellerDetails.invoice).'
+        number is on the receipt; the seller is on the invoice (contract.json#sellerDetails.invoice). Receipt.pickedUp (rider
+        view): true when the pickup happened (the rule of contract.json#sellerDetails.invoice.seller) — the rider app shows
+        the lost-items row only then. Receipt.invoiceAvailable (rider view): true when this trip can have an invoice (pickup
+        happened, price above 0, the seller is a fleet, a seller snapshot exists) — the app shows the download only then;
+        incomplete invoice settings do not change it (the download then answers 409 with its reason).'
       required:
       - tripId
       - issuedAt
@@ -46726,6 +46740,14 @@ components:
               maximum: 5
               description: Average to one decimal, only with at least 5 ratings.
           additionalProperties: false
+        pickedUp:
+          type: boolean
+          description: 'v0.18.226 (contract.json#finish.receipt.fields226): rider view: the pickup happened (the rider was
+            in the car); the lost-items row only then.'
+        invoiceAvailable:
+          type: boolean
+          description: 'v0.18.226 (contract.json#finish.receipt.fields226): rider view: this trip can have an invoice (contract.json#sellerDetails.invoice.seller);
+            the download only then.'
         payment:
           type: object
           description: 'v0.18.226 (contract.json#finish.receipt.fields226): a card ride with a saved card only.'

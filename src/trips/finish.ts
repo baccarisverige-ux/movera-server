@@ -16,6 +16,7 @@ import { debtPaidEnd, driverTotalOf, endInfoOf, tripProjection } from "./project
 import { credit } from "./ride.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
 import { CARD_METHODS, cardSettingsOf, isCardMethod } from "../payments/cardZone.js";
+import { invoiceFacts } from "../finance/invoices.js";
 
 /**
  * v0.18.10 (driver group 8 "Finish & cash", contract.json#finish, CONTRACT.md §36): which payment methods a zone offers
@@ -228,6 +229,8 @@ export async function receiptOf(ex: Executor, trip: TripRow, viewer: ReceiptView
     ...(trip.receipt_number ? { receiptNumber: trip.receipt_number } : {}),
     // v0.18.226 P1b (contract.json#finish.receipt.fields226): the simple receipt's ride facts, all optional.
     ...(await receiptFacts(ex, trip)),
+    // v0.18.226 (owner 2026-12-16): the lost-items row and the invoice download, rider view only.
+    ...(viewer === "rider" ? await invoiceFacts(ex, trip) : {}),
   };
 }
 

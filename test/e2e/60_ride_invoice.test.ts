@@ -279,7 +279,7 @@ describe("v0.18.226 ride invoice: fix round (Fable 2B NO-GO)", () => {
 
   it("M3: code-less fleets made in the same moment get different, stable number prefixes", async () => {
     const owners = [newId("drv"), newId("drv")];
-    for (const id of owners) await sim.db.insertInto("drivers").values({ driver_id: id, phone: `+4670999${id.slice(-4).replace(/\D/g, "1").padEnd(4, "1")}`.slice(0, 13), online_since: null, vehicle_id: null, scheduled_rides: null } as never).execute();
+    for (const [i, id] of owners.entries()) await sim.db.insertInto("drivers").values({ driver_id: id, phone: `+4670999001${i}`, online_since: null, vehicle_id: null, scheduled_rides: null } as never).execute();
     const ids = [newId("flt", sim.clock.now.getTime()), newId("flt", sim.clock.now.getTime())];
     for (const [i, id] of ids.entries()) await sim.db.insertInto("fleets").values({ fleet_id: id, owner_driver_id: owners[i]!, name: `F${i}`, org_number: "556036-0793", address: "A", country: "SE", city_id: "stockholm_lan", zone_id: "Z001", created_at: sim.clock.now, updated_at: sim.clock.now } as never).execute();
     expect(ids[0]!.slice(0, 10)).toBe(ids[1]!.slice(0, 10)); // same time part: the old fallback would have clashed
@@ -310,5 +310,47 @@ describe("v0.18.226 ride invoice: fix round (Fable 2B NO-GO)", () => {
     const res = await invoiceOf(rider, ride);
     expect(res.status).toBe(409);
     expect(res.body.reason).toBe("invoice_seller_details_missing");
+  });
+});
+
+describe("v0.18.226 ride invoice: only with pickup and a price above 0 (owner 2026-12-16)", () => {
+  async function crafted(set: Record<string, unknown>): Promise<string> {
+    const id = await insertTrip(sim.db, rider.id, { status: "completed", driverId: near.id });
+    await sim.db.updateTable("trips").set({ zone_id: "Z001", ended_at: sim.clock.now, payment_status: "captured", ...set } as never).where("trip_id", "=", id).execute();
+    const row = await sim.db.selectFrom("trips").selectAll().where("trip_id", "=", id).executeTakeFirstOrThrow();
+    await sim.db.transaction().execute((trx) => writeSellerSnapshot(trx, row, sim.clock.now));
+    return id;
+  }
+  const line = (code: string, amountMinor: number, extra: Record<string, unknown> = {}) => ({ code, amount: { amountMinor, currency: "SEK" }, ...extra });
+
+  it("a completed ride: pickedUp and invoiceAvailable true on the rider's receipt", async () => {
+    const ride = await rideDone();
+    expect((await rider.get(`/trips/${ride}/receipt`)).body).toMatchObject({ pickedUp: true, invoiceAvailable: true });
+  });
+
+  it("a cancel fee before pickup, even with a driver share: no invoice, pickedUp false", async () => {
+    const fee = await crafted({ status: "cancelled_by_rider", fare_minor: 5000, fare_lines: JSON.stringify([line("cancel_fee", 5000)]), cancellation: JSON.stringify({ actor: "rider", fee: { amountMinor: 5000, currency: "SEK" }, feeKind: "cancel", driverShare: { amountMinor: 2500, currency: "SEK" } }) });
+    expect((await invoiceOf(rider, fee)).body).toMatchObject({ reason: "no_invoice_for_trip" });
+    expect((await rider.get(`/trips/${fee}/receipt`)).body).toMatchObject({ pickedUp: false, invoiceAvailable: false });
+  });
+
+  it("a no-show fee with a driver share: no invoice", async () => {
+    const fee = await crafted({ status: "no_show", fare_minor: 5000, fare_lines: JSON.stringify([line("cancel_fee", 5000)]), cancellation: JSON.stringify({ actor: "driver", fee: { amountMinor: 5000, currency: "SEK" }, feeKind: "no_show", driverShare: { amountMinor: 2500, currency: "SEK" } }) });
+    expect((await invoiceOf(rider, fee)).body).toMatchObject({ reason: "no_invoice_for_trip" });
+  });
+
+  it("a ride with pickup whose price is 0: no invoice", async () => {
+    const zero = await crafted({ boarded_at: new Date(sim.clock.now.getTime() - 600_000), fare_minor: 0, fare_lines: JSON.stringify([line("base", 0)]) });
+    expect((await invoiceOf(rider, zero)).body).toMatchObject({ reason: "no_invoice_for_trip" });
+    expect((await rider.get(`/trips/${zero}/receipt`)).body).toMatchObject({ pickedUp: true, invoiceAvailable: false });
+  });
+
+  it("a ride with pickup paid 100 % by a Movera promotion keeps its invoice (price > 0, charged 0)", async () => {
+    const promo = await crafted({ boarded_at: new Date(sim.clock.now.getTime() - 600_000), fare_minor: 10000, fare_lines: JSON.stringify([line("base", 10000), line("discount", -10000, { paidBy: "movera" })]) });
+    const res = await invoiceOf(rider, promo);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.invoice.totals.amountMinor).toBe(10000);
+    expect(res.body.invoice.payment).toMatchObject({ paidByPromotionMinor: 10000, chargedMinor: 0 });
+    expect((await rider.get(`/trips/${promo}/receipt`)).body).toMatchObject({ pickedUp: true, invoiceAvailable: true });
   });
 });

@@ -127,6 +127,7 @@ export async function writeSellerSnapshot(trx: Executor, trip: TripRow, now: Dat
     duration_seconds: started ? Math.max(0, Math.round((trip.ended_at.getTime() - started.getTime()) / 1000)) : null,
     recipient: JSON.stringify({ ...(rider?.first_name ? { name: rider.first_name } : {}), ...(trip.guest_name ? { guestName: trip.guest_name } : {}) }),
     lines: JSON.stringify(lines),
+    picked_up: started !== null,
     fee: feeTrip ? JSON.stringify({ feeKind: cancellation?.feeKind ?? "cancel", driverShareMinor: share }) : null,
     payment: JSON.stringify({ method: trip.payment_method, ...(card ? { brand: card.brand, last4: card.last4 } : {}), paidByPromotionMinor: promotion }),
     currency: trip.currency,
@@ -194,10 +195,25 @@ type Snapshot = {
   seller: { fleetId: string; name: string; orgNumber: string; address: string; vatRegistered?: boolean | null; vatRegisteredFrom?: string | null; vatNumber?: string | null } | null;
   vehicle: Record<string, string> | null; category_label: string | null; route: Record<string, string>; distance_meters: number | null; duration_seconds: number | null;
   recipient: Record<string, string>; lines: Array<{ lineType: string; amountMinor: number }>; payment: { method: string; brand?: string; last4?: string; paidByPromotionMinor: number };
-  currency: string; country: string; ride_day: Date;
+  currency: string; country: string; ride_day: Date; picked_up: boolean;
 };
 type InvoiceLine = { lineType: string; amountMinor: number; ratePct: number; exMinor: number; vatMinor: number };
 export type InvoiceActor = { actor: "rider" | "admin"; id: string };
+
+/**
+ * Owner 2026-12-16 (sellerDetails.invoice.seller): an invoice only when the seller is a fleet, the pickup happened
+ * (boarded, else started) and the ride's own price is above 0 (a ride paid 100 % by a Movera promotion keeps it).
+ */
+export function invoiceable(snap: { seller_type: string; seller_id: string | null; picked_up: boolean; lines: unknown }): boolean {
+  const price = ((snap.lines as Array<{ amountMinor: number }>) ?? []).reduce((s, l) => s + Number(l.amountMinor), 0);
+  return snap.seller_type === "fleet" && snap.seller_id !== null && snap.picked_up && price > 0;
+}
+
+/** Receipt.pickedUp / Receipt.invoiceAvailable for the rider (finish.receipt.fields226). */
+export async function invoiceFacts(ex: Executor, trip: TripRow): Promise<{ pickedUp: boolean; invoiceAvailable: boolean }> {
+  const snap = await ex.selectFrom("trip_seller_snapshots").select(["seller_type", "seller_id", "picked_up", "lines"]).where("trip_id", "=", trip.trip_id).executeTakeFirst();
+  return { pickedUp: (trip.boarded_at ?? trip.started_at) !== null, invoiceAvailable: snap ? invoiceable(snap) : false };
+}
 
 const noInvoice = () => new ApiError("invalid_transition", "This trip has no invoice.", { reason: "no_invoice_for_trip" });
 
@@ -319,7 +335,7 @@ export async function creditNotes(trx: Trx, invoice: { invoice_id: string; trip_
 /** The RideInvoiceView of a trip: made on the first read (one invoice, one number under parallel reads), then fixed. */
 export async function rideInvoiceView(trx: Trx, trip: TripRow, by: InvoiceActor, now: Date) {
   const snap = (await trx.selectFrom("trip_seller_snapshots").selectAll().where("trip_id", "=", trip.trip_id).forUpdate().executeTakeFirst()) as Snapshot | undefined;
-  if (!snap || snap.seller_type !== "fleet" || !snap.seller_id) throw noInvoice();
+  if (!snap || !invoiceable(snap)) throw noInvoice();
   let row = await trx.selectFrom("ride_invoices").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirst();
   if (!row) {
     await createInvoice(trx, snap, trip, by, now);

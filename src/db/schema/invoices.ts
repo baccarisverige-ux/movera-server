@@ -17,6 +17,7 @@ export interface TripSellerSnapshotsTable {
   duration_seconds: number | null;
   recipient: J;
   lines: J;
+  picked_up: ColumnType<boolean, boolean | undefined, boolean>;
   fee: JN;
   payment: J;
   currency: string;

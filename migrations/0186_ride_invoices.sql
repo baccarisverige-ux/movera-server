@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS trip_seller_snapshots (
   duration_seconds integer,
   recipient        jsonb NOT NULL,
   lines            jsonb NOT NULL,
+  -- Owner 2026-12-16: the pickup happened (boarded_at, else started_at): only then can there be an invoice.
+  picked_up        boolean NOT NULL DEFAULT false,
   fee              jsonb,
   payment          jsonb NOT NULL,
   currency         char(3) NOT NULL,

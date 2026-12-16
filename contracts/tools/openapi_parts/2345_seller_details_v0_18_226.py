@@ -57,7 +57,7 @@ S["DriverReminder"]["description"] = (S["DriverReminder"].get("description", "")
 # (contract.json#sellerDetails.invoice), its settings and credit notes.
 _IV = _SD["invoice"]
 _RP = S["Receipt"]["properties"]
-for _f in ("startedAt", "endedAt", "durationSeconds", "categoryLabel", "vehicle", "driver", "payment"):
+for _f in ("startedAt", "endedAt", "durationSeconds", "categoryLabel", "vehicle", "driver", "payment", "pickedUp", "invoiceAvailable"):
     assert _f not in _RP, "Receipt." + _f + " exists before v0.18.226"
 _R226 = "v0.18.226 (contract.json#finish.receipt.fields226): "
 _RP["startedAt"] = {"allOf": [ref("Timestamp")], "description": _R226 + "boarded, else started; absent when unknown."}
@@ -66,6 +66,8 @@ _RP["durationSeconds"] = i(_R226 + "endedAt - startedAt.", minimum=0)
 _RP["categoryLabel"] = s(_R226 + "the category's name.")
 _RP["vehicle"] = obj(OrderedDict([("plate", s()), ("make", s()), ("model", s())]), (), _R226 + "the accept snapshot.", addl=False)
 _RP["driver"] = obj(OrderedDict([("firstName", s()), ("rating", n("Average to one decimal, only with at least 5 ratings.", minimum=1, maximum=5))]), ["firstName"], _R226 + "the public rule riders already see.", addl=False)
+_RP["pickedUp"] = b(_R226 + "rider view: the pickup happened (the rider was in the car); the lost-items row only then.")
+_RP["invoiceAvailable"] = b(_R226 + "rider view: this trip can have an invoice (contract.json#sellerDetails.invoice.seller); the download only then.")
 _RP["payment"] = obj(OrderedDict([("brand", s()), ("last4", s(pattern="^[0-9]{4}$"))]), ["brand", "last4"], _R226 + "a card ride with a saved card only.", addl=False)
 S["Receipt"]["description"] = (S["Receipt"].get("description", "") + " " + C["finish"]["receipt"]["fields226"]).strip()
 
