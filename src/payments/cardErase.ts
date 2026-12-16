@@ -20,7 +20,7 @@ export async function eraseStripeCustomers(db: Db, now: Date, limit = 50): Promi
     .where("kind", "=", "customer_delete")
     .where("status", "=", "pending")
     .where(notBackedOff(sql<string>`card_ops.op_key`, now))
-    .where(({ not, exists, selectFrom }) => not(exists(selectFrom("rider_card_debts").select("debt_id").whereRef("rider_card_debts.rider_id", "=", "card_ops.ref_id").where("status", "in", ["open", "next_payment"]))))
+    .where(({ not, exists, selectFrom }) => not(exists(selectFrom("rider_card_debts").select("debt_id").whereRef("rider_card_debts.rider_id", "=", "card_ops.ref_id").where("status", "in", ["open", "next_payment", "disputed"]))))
     .where(({ not, exists, selectFrom }) => not(exists(selectFrom("trips").select("trip_id").whereRef("trips.rider_id", "=", "card_ops.ref_id").where("card_state", "=", "held"))))
     .orderBy("created_at")
     .limit(limit)

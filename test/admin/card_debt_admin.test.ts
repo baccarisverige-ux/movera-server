@@ -178,7 +178,7 @@ describe("settings: RiderAppConfig.cardDebtRetry (debtWallet.settings)", () => {
     expect(await refusedWith({ enabled: true, triesPerDay: 1, maxTries: 8 })).toBe("accepted");
   });
   it("missing = the defaults; a driver_app_config never carries it", async () => {
-    await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc }), undefined, ["cardDebtRetry"]);
+    await sim.publish(owner, "rider_app_config", "Z001", (doc) => Object.fromEntries(Object.entries(doc).filter(([k]) => k !== "cardDebtRetry")) as Json);
     const a = await debt();
     const d = ((await overview())["debts"] as Json[]).find((x) => x["tripId"] === a.tripId)!;
     expect(d["maxTries"]).toBe(8);
