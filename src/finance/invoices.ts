@@ -283,6 +283,9 @@ async function createInvoice(trx: Trx, snap: Snapshot, trip: TripRow, by: Invoic
     const ratePct = !status.vatRegistered || rule.rule === "no_vat" ? 0 : rule.rule === "other_rate" ? rule.pct! : settings.vatRatePct!;
     lines.push({ lineType: l.lineType, amountMinor: l.amountMinor, ratePct, ...vatSplit(l.amountMinor, ratePct) });
   }
+  // Fable 2C n1: nothing left after the settings' rules (every line "not on invoice", or a price of 0): no invoice, and
+  // no number is used (the number comes after this check).
+  if (lines.length === 0 || lines.reduce((sum, l) => sum + l.amountMinor, 0) <= 0) throw noInvoice();
   const totals = totalsOf(lines);
   const refunded = await trx.selectFrom("refunds").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), sql<string>`0`).as("n")).where("trip_id", "=", snap.trip_id).where("status", "=", "done").executeTakeFirstOrThrow();
   const number = await invoiceNumberFor(trx, snap.seller_id!);

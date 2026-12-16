@@ -353,4 +353,20 @@ describe("v0.18.226 ride invoice: only with pickup and a price above 0 (owner 20
     expect(res.body.invoice.payment).toMatchObject({ paidByPromotionMinor: 10000, chargedMinor: 0 });
     expect((await rider.get(`/trips/${promo}/receipt`)).body).toMatchObject({ pickedUp: true, invoiceAvailable: true });
   });
+
+  it("2C n1: no line left after the settings' rules: 409 no_invoice_for_trip, no number used", async () => {
+    const only = await crafted({ boarded_at: new Date(sim.clock.now.getTime() - 600_000), fare_minor: 5000, fare_lines: JSON.stringify([line("base", 5000)]) });
+    const before = await sim.db.selectFrom("seller_invoice_sequences").select("last_number").where("seller_id", "=", fleetId).executeTakeFirstOrThrow();
+    const rules = (await admin.get("/admin/invoice-settings/SE")).body["lineRules"] as Json;
+    expect((await settings("SE", () => ({ lineRules: { ...rules, base: { rule: "not_on_invoice" } } }))).status).toBe(200);
+    const res = await invoiceOf(rider, only);
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body["reason"]).toBe("no_invoice_for_trip");
+    expect(await sim.db.selectFrom("ride_invoices").select("number").where("trip_id", "=", only).execute()).toHaveLength(0);
+    const after = await sim.db.selectFrom("seller_invoice_sequences").select("last_number").where("seller_id", "=", fleetId).executeTakeFirstOrThrow();
+    expect(after.last_number).toBe(before.last_number);
+    // The rule back: the same trip gets its invoice with the next number.
+    expect((await settings("SE", () => ({ lineRules: rules }))).status).toBe(200);
+    expect((await invoiceOf(rider, only)).status).toBe(200);
+  });
 });
