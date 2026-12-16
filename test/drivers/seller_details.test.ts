@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { eraseDueAccounts } from "../../src/accounts/deletion.js";
 import { TEST_PHONES } from "../../src/auth/testPhones.js";
 import { contract } from "../../src/contract/contract.js";
 import { normaliseOrgNumber, normaliseVatNumber } from "../../src/drivers/sellerDetails.js";
@@ -97,7 +98,7 @@ describe("v0.18.226 seller details: the fleet owner", () => {
     expect(before.vatRegistered).toBeUndefined();
     const set = await ownerPut("se", { vatNumber: "se 5560 3607 9301" });
     expect(set.statusCode, set.body).toBe(200);
-    expect(set.json()).toMatchObject({ fleetId: FLEET["se"], vatNumber: "SE556036079301", vatRegistered: true, version: before.version + 1 });
+    expect(set.json()).toMatchObject({ fleetId: FLEET["se"], vatNumber: "SE556036079301", vatRegistered: true, vatRegisteredFrom: "2026-12-16", version: before.version + 1 });
     const member = (await call(app, "GET", "/driver/fleet", H["member"]!)).json().fleet;
     expect(member).toMatchObject({ name: "se Trafik", orgNumber: "556036-0793", address: "Gatan 1, 111 22 Stockholm", vatNumber: "SE556036079301", vatRegistered: true });
     const stale = await call(app, "PUT", "/driver/fleet/seller-details", H["se"]!, { expectedVersion: before.version, vatRegistered: false });
@@ -110,8 +111,8 @@ describe("v0.18.226 seller details: the fleet owner", () => {
     expect(no.json().vatNumber).toBeUndefined();
     const rows = await db().selectFrom("seller_details_history").selectAll().where("subject_id", "=", FLEET["se"]!).orderBy("at").orderBy("change_id").execute();
     expect(rows.map((r) => [r.changed_by, r.before, r.after])).toEqual([
-      ["driver", { address: "Gatan 1, 111 22 Stockholm", vatRegistered: null, vatNumber: null }, { address: "Gatan 1, 111 22 Stockholm", vatRegistered: true, vatNumber: "SE556036079301" }],
-      ["driver", { address: "Gatan 1, 111 22 Stockholm", vatRegistered: true, vatNumber: "SE556036079301" }, { address: "Gatan 1, 111 22 Stockholm", vatRegistered: false, vatNumber: null }],
+      ["driver", { address: "Gatan 1, 111 22 Stockholm", vatRegistered: null, vatRegisteredFrom: null, vatNumber: null }, { address: "Gatan 1, 111 22 Stockholm", vatRegistered: true, vatRegisteredFrom: "2026-12-16", vatNumber: "SE556036079301" }],
+      ["driver", { address: "Gatan 1, 111 22 Stockholm", vatRegistered: true, vatRegisteredFrom: "2026-12-16", vatNumber: "SE556036079301" }, { address: "Gatan 1, 111 22 Stockholm", vatRegistered: false, vatRegisteredFrom: "2026-12-16", vatNumber: null }],
     ]);
   });
 
@@ -135,6 +136,8 @@ describe("v0.18.226 seller details: the fleet owner", () => {
     expect((await ownerPut("se", {})).json().reason).toBe("invalid_body");
     expect((await ownerPut("se", { orgNumber: "556036-0793" })).json().reason).toBe("invalid_body");
     expect((await ownerPut("se", { name: "New name" })).json().reason).toBe("invalid_body");
+    // The owner cannot back-date: the field is not his.
+    expect((await ownerPut("se", { vatRegistered: true, vatNumber: "SE556036079301", vatRegisteredFrom: "2026-01-01" })).json().reason).toBe("invalid_body");
   });
 
   it("a member is not the owner, for the VAT and for the address", async () => {
@@ -238,6 +241,61 @@ describe("v0.18.226 seller details: the admin", () => {
   });
 });
 
+describe("v0.18.226 seller details: the VAT from-date", () => {
+  it("is the day of each change of the answer; the admin may back-date with a reason, never into the future", async () => {
+    const day1 = (await ownerPut("fr", { vatRegistered: false })).json();
+    expect(day1).toMatchObject({ vatRegistered: false, vatRegisteredFrom: "2026-12-16" });
+    const saved = { now: clock.now, sup, fr: H["fr"]! };
+    clock.now = new Date("2026-12-20T23:30:00Z"); // 2026-12-21 in Paris
+    // Four days later: fresh sessions (tokens are short-lived).
+    sup = await adminSession(app, database.db, "super", { now: clock.now });
+    H["fr"] = (await signIn(app, TEST_PHONES[1]!, "driver")).headers;
+    try {
+      // No change of the answer: the date stays.
+      expect((await ownerPut("fr", { vatRegistered: false })).json().vatRegisteredFrom).toBe("2026-12-16");
+      const yes = (await ownerPut("fr", { vatRegistered: true, vatNumber: "FR44732829320" })).json();
+      expect(yes).toMatchObject({ vatRegistered: true, vatRegisteredFrom: "2026-12-21" });
+      const future = await adminPut("fr", { vatRegisteredFrom: "2026-12-22", reason: "Back-date check" });
+      expect(future.statusCode).toBe(400);
+      expect(future.json().reason).toBe("invalid_vat_from_date");
+      const back = await adminPut("fr", { vatRegisteredFrom: "2026-11-01", reason: "Registered since 1 November (certificate)" });
+      expect(back.statusCode, back.body).toBe(200);
+      expect(back.json()).toMatchObject({ vatRegistered: true, vatRegisteredFrom: "2026-11-01" });
+      const audit = await db().selectFrom("admin_audit").selectAll().where("action", "=", "fleet.seller_details").where("target_id", "=", FLEET["fr"]!).orderBy("at", "desc").executeTakeFirstOrThrow();
+      expect(audit.detail).toEqual({ reason: "Registered since 1 November (certificate)", fields: ["vatRegisteredFrom"], vatRegisteredFrom: "2026-11-01" });
+      // Yes -> no keeps the date of the change, not the back-dated one.
+      expect((await ownerPut("fr", { vatRegistered: false })).json()).toMatchObject({ vatRegistered: false, vatRegisteredFrom: "2026-12-21" });
+      // Back to unanswered (number removed without an answer from "yes"): the date goes.
+      await ownerPut("fr", { vatRegistered: true, vatNumber: "FR44732829320" });
+      const none = (await ownerPut("fr", { vatNumber: null })).json();
+      expect(none.vatRegistered).toBeUndefined();
+      expect(none.vatRegisteredFrom).toBeUndefined();
+    } finally {
+      clock.now = saved.now;
+      sup = saved.sup;
+      H["fr"] = saved.fr;
+    }
+  });
+});
+
+describe("v0.18.226 seller details: a legacy org number at sign-up", () => {
+  it("a 12-digit or spaced SE org number gives a clear VAT answer, never a 500", async () => {
+    const h = (await signIn(app, TEST_PHONES[4]!, "driver")).headers;
+    const body = (orgNumber: string, vatNumber: string) => signup({
+      firstName: "Vat", lastName: "Test", dateOfBirth: "1988-04-01", email: "vat@example.se", country: "SE", cityId: "stockholm_lan", language: "sv", accountType: "fleet", termsAccepted: true,
+      company: { name: "Vat AB", orgNumber, address: "Gatan 2", vatNumber },
+    });
+    const spaced = await call(app, "POST", "/driver/onboarding", h, body("5566 7788 99", "SE556036079301"));
+    expect(spaced.statusCode).toBe(400);
+    expect(spaced.json().reason).toBe("vat_org_mismatch");
+    const twelve = await call(app, "POST", "/driver/onboarding", h, body("165566778899", "SE556036079301"));
+    expect(twelve.statusCode).toBe(400);
+    expect(twelve.json().reason).toBe("vat_org_mismatch");
+    const ok = await call(app, "POST", "/driver/onboarding", h, body("165566778899", "SE556677889901"));
+    expect(ok.statusCode, ok.body).toBe(200);
+  });
+});
+
 describe("v0.18.226 seller details: the reminder", () => {
   it("red for the owner of a fleet not yet approved, orange once approved, never for old apps or members", async () => {
     await emptyAddress("fr");
@@ -251,5 +309,35 @@ describe("v0.18.226 seller details: the reminder", () => {
     expect(orange.blocksOnline).toBe((await kinds("approved", OLD)).blocksOnline);
     await emptyAddress("se");
     expect((await kinds("member", NEW)).items.map((i) => i.kind)).not.toContain("fleet_address_missing");
+  });
+});
+
+describe("v0.18.226 seller details: erasure of a fleet owner", () => {
+  it("a one-person fleet loses its VAT data and the address / VAT number of its history; a fleet with members is untouched", async () => {
+    const seBefore = await fleetOf("se");
+    const frHistory = await db().selectFrom("seller_details_history").select("change_id").where("subject_id", "=", FLEET["fr"]!).execute();
+    expect(frHistory.length).toBeGreaterThan(0);
+    for (const who of ["fr", "se"]) expect((await call(app, "POST", "/driver/account/deletion", H[who]!)).statusCode).toBe(202);
+    for (const country of ["SE", "FR"]) {
+      await db().deleteFrom("config_live").where("doc", "=", "country_rules").where("zone_id", "=", `standard-${country}`).execute();
+      await db().insertInto("config_live").values({ doc: "country_rules", zone_id: `standard-${country}`, version: 3, document: JSON.stringify({ country, accountDeletion: { eraseEnabled: true, eraseAfterDays: 30 } }), published_at: clock.now, published_by: null }).execute();
+    }
+    clock.now = new Date(clock.now.getTime() + 31 * 86_400_000);
+    expect((await eraseDueAccounts(db(), clock.now)).erased).toBeGreaterThanOrEqual(2);
+    const fr = await db().selectFrom("fleets").selectAll().where("fleet_id", "=", FLEET["fr"]!).executeTakeFirstOrThrow();
+    expect(fr).toMatchObject({ vat_number: null, vat_registered: null, vat_registered_from: null });
+    // Today's behaviour kept (reported, not changed here): the row, its status, name, org number and address stay.
+    expect(fr).toMatchObject({ name: "fr Trafik", org_number: "73282932000074" });
+    const rows = await db().selectFrom("seller_details_history").selectAll().where("subject_id", "=", FLEET["fr"]!).execute();
+    expect(rows).toHaveLength(frHistory.length);
+    for (const r of rows) {
+      expect(r.erased).toBe(true);
+      for (const side of [r.before, r.after] as Array<Record<string, unknown>>) expect(side).toMatchObject({ address: "", vatNumber: null });
+    }
+    expect(JSON.stringify(rows)).not.toContain("FR44732829320");
+    // "se" has a member: a company that lives on.
+    const se = await db().selectFrom("fleets").selectAll().where("fleet_id", "=", FLEET["se"]!).executeTakeFirstOrThrow();
+    expect({ vat: se.vat_number, registered: se.vat_registered }).toEqual({ vat: seBefore.vatNumber ?? null, registered: seBefore.vatRegistered ?? null });
+    expect((await db().selectFrom("seller_details_history").select("erased").where("subject_id", "=", FLEET["se"]!).execute()).every((r) => r.erased === false)).toBe(true);
   });
 });

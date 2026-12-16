@@ -16,6 +16,7 @@ export type FleetRow = {
   code: string | null;
   vat_number?: string | null;
   vat_registered?: boolean | null;
+  vat_registered_from?: Date | null;
   review_note: string | null;
   version: number;
   created_at: Date;

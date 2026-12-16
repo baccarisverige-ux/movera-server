@@ -20,7 +20,7 @@ import { cancelFleetInvitations, fleetInvitationViews, requestJoin, type InviteD
 import { notify } from "../notifications/service.js";
 import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 import { onboardingSettings, onboardingSettingsOf, signUpFieldsOf, type OnboardingSettings } from "./onboardingSettings.js";
-import { addressMissing, checkedVat } from "./sellerDetails.js";
+import { addressMissing, checkedVat, dayIn, isoDay } from "./sellerDetails.js";
 
 export { loadFleet, ownedFleet } from "./fleets.js";
 
@@ -53,6 +53,7 @@ export async function fleetView(ex: Executor, row: FleetRow, viewer: "owner" | "
     // v0.18.226 (contract.json#sellerDetails): the fleet's VAT number; absent = none.
     ...(row.vat_number ? { vatNumber: row.vat_number } : {}),
     ...(typeof row.vat_registered === "boolean" ? { vatRegistered: row.vat_registered } : {}),
+    ...(row.vat_registered_from ? { vatRegisteredFrom: isoDay(row.vat_registered_from) } : {}),
     country: row.country,
     cityId: row.city_id,
     // v0.18.161 (adminListFilters.carZones.fields): Fleet.zoneId on the admin's reads.
@@ -76,6 +77,12 @@ export async function fleetView(ex: Executor, row: FleetRow, viewer: "owner" | "
  * v0.18.159 (contract.json#fleetNeedsCar.adminView / refusal): a fleet that is not approved yet, has zero cars and whose
  * country's PUBLISHED fleetNeedsCarForApproval is on (missing = on) cannot be approved.
  */
+/** v0.18.226 (sellerDetails.vatFrom): today in the time zone of a zone, YYYY-MM-DD. */
+async function zoneDay(ex: Executor, zoneId: string, now: Date): Promise<string> {
+  const zone = await ex.selectFrom("zones").select("time_zone").where("zone_id", "=", zoneId).executeTakeFirst();
+  return dayIn(now, zone?.time_zone ?? "UTC");
+}
+
 export function blocksApproval(status: string, vehicleCount: number, settings: OnboardingSettings): boolean {
   return status !== "approved" && vehicleCount === 0 && settings.fleetNeedsCarForApproval !== false;
 }
@@ -105,6 +112,7 @@ export async function adminFleetViews(ex: Executor, rows: FleetRow[]): Promise<A
       ...(row.address ? { address: row.address } : {}),
       ...(row.vat_number ? { vatNumber: row.vat_number } : {}),
       ...(typeof row.vat_registered === "boolean" ? { vatRegistered: row.vat_registered } : {}),
+      ...(row.vat_registered_from ? { vatRegisteredFrom: isoDay(row.vat_registered_from) } : {}),
       country: row.country,
       cityId: row.city_id,
       zoneId: row.zone_id,
@@ -244,7 +252,7 @@ export async function submitOnboarding(trx: Trx, deps: InviteDeps, driverId: str
     const existing = await trx.selectFrom("fleets").select(["fleet_id", "version"]).where("owner_driver_id", "=", driverId).executeTakeFirst();
     // v0.18.226 (sellerDetails.startCompany): an optional VAT number, checked against the org number as typed.
     const vat = company.vatNumber === undefined ? undefined : checkedVat(company.vatNumber, d.country, company.orgNumber.trim());
-    const values = { name: company.name.trim(), org_number: company.orgNumber.trim(), address: company.address.trim(), country: d.country, city_id: d.cityId, zone_id: city.zoneId, ...(vat === undefined ? {} : { vat_number: vat, vat_registered: vat === null ? null : true }), updated_at: now };
+    const values = { name: company.name.trim(), org_number: company.orgNumber.trim(), address: company.address.trim(), country: d.country, city_id: d.cityId, zone_id: city.zoneId, ...(vat === undefined ? {} : { vat_number: vat, vat_registered: vat === null ? null : true, vat_registered_from: vat === null ? null : await zoneDay(trx, city.zoneId, now) }), updated_at: now };
     if (existing) await trx.updateTable("fleets").set({ ...values, version: existing.version + 1 }).where("fleet_id", "=", existing.fleet_id).execute();
     else {
       const fleetId = newId("flt", now.getTime());
@@ -445,7 +453,7 @@ export async function startOwnCompany(trx: Trx, driverId: string, body: unknown,
   const fleetId = newId("flt", now.getTime());
   // v0.18.226 (sellerDetails.startCompany): an optional VAT number.
   const vat = checkedVat(company.vatNumber, row.country!, company.orgNumber.trim());
-  await trx.insertInto("fleets").values({ fleet_id: fleetId, owner_driver_id: driverId, name: company.name.trim(), org_number: company.orgNumber.trim(), address: company.address.trim(), vat_number: vat, vat_registered: vat === null ? null : true, country: row.country!, city_id: row.city_id!, zone_id: city?.zoneId ?? row.zone_ids[0]!, created_at: now, updated_at: now }).execute();
+  await trx.insertInto("fleets").values({ fleet_id: fleetId, owner_driver_id: driverId, name: company.name.trim(), org_number: company.orgNumber.trim(), address: company.address.trim(), vat_number: vat, vat_registered: vat === null ? null : true, vat_registered_from: vat === null ? null : await zoneDay(trx, city?.zoneId ?? row.zone_ids[0]!, now), country: row.country!, city_id: row.city_id!, zone_id: city?.zoneId ?? row.zone_ids[0]!, created_at: now, updated_at: now }).execute();
   const online = ["online", "going_online"].includes(row.online_status);
   await trx
     .updateTable("drivers")

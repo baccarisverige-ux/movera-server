@@ -2,6 +2,7 @@ import { audit } from "../admin/audit.js";
 import { maskFleetView } from "../admin/masking.js";
 import type { Principal } from "../auth/guard.js";
 import { schemaProblem } from "../contract/schemas.js";
+import { sql } from "kysely";
 import type { Executor, Trx } from "../db/db.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
@@ -20,6 +21,8 @@ const TEXT = {
   vat: "This VAT number is not valid.",
   mismatch: "This VAT number does not belong to the registration number.",
   vatRequired: "Enter the VAT number.",
+  fromDate: "The date cannot be after today.",
+  vatAnswer: "Answer the VAT question first.",
   vatWithout: "Remove the VAT number or answer Yes to the VAT question.",
   addressRequired: "Enter the company address.",
   addressSet: "The address is already saved. Contact Movera to change it.",
@@ -81,17 +84,27 @@ export function checkedVat(raw: string | null | undefined, country: string, orgN
   return r.value;
 }
 
-type Snapshot = { address: string; vatRegistered: boolean | null; vatNumber: string | null };
-const snapshotOf = (f: FleetRow): Snapshot => ({ address: f.address, vatRegistered: f.vat_registered ?? null, vatNumber: f.vat_number ?? null });
+type Snapshot = { address: string; vatRegistered: boolean | null; vatRegisteredFrom: string | null; vatNumber: string | null };
+
+/** A `date` column as YYYY-MM-DD (node-postgres reads it as local midnight, so the local getters give the day back). */
+export function isoDay(d: Date | string | null | undefined): string | null {
+  if (d === null || d === undefined) return null;
+  if (typeof d === "string") return d.slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+/** Today in a time zone, YYYY-MM-DD. */
+export const dayIn = (now: Date, timeZone: string): string => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+
+const snapshotOf = (f: FleetRow): Snapshot => ({ address: f.address, vatRegistered: f.vat_registered ?? null, vatRegisteredFrom: isoDay(f.vat_registered_from), vatNumber: f.vat_number ?? null });
 const end4 = (v: string) => v.slice(-4);
 
-type Body = { expectedVersion: number; address?: string; vatRegistered?: boolean; vatNumber?: string | null; reason?: string };
+type Body = { expectedVersion: number; address?: string; vatRegistered?: boolean; vatNumber?: string | null; vatRegisteredFrom?: string; reason?: string };
 
 /**
  * The next company details of a fleet from a write (sellerDetails.ownerWrite / adminWrite / vatAnswer), or the 400 / 409
  * of the first rule it breaks.
  */
-export function nextSellerDetails(fleet: FleetRow, body: Body, by: "driver" | "admin"): Snapshot {
+export function nextSellerDetails(fleet: FleetRow, body: Body, by: "driver" | "admin", today: string): Snapshot {
   const now = snapshotOf(fleet);
   const next: Snapshot = { ...now };
   if (body.address !== undefined) {
@@ -107,6 +120,14 @@ export function nextSellerDetails(fleet: FleetRow, body: Body, by: "driver" | "a
   if (body.vatRegistered !== undefined) next.vatRegistered = body.vatRegistered;
   else if (body.vatNumber !== undefined) next.vatRegistered = next.vatNumber !== null ? true : now.vatRegistered === true ? null : now.vatRegistered;
   if (next.vatRegistered === true && next.vatNumber === null) throw badRequest(TEXT.vatRequired, "vat_number_required");
+  // sellerDetails.vatFrom: the day of each change of the answer; gone with the answer; an admin may set another day.
+  if (next.vatRegistered !== now.vatRegistered) next.vatRegisteredFrom = next.vatRegistered === null ? null : today;
+  if (body.vatRegisteredFrom !== undefined) {
+    if (by !== "admin") throw badRequest("The owner cannot set the date.", "invalid_body");
+    if (body.vatRegisteredFrom > today) throw badRequest(TEXT.fromDate, "invalid_vat_from_date");
+    if (next.vatRegistered === null) throw badRequest(TEXT.vatAnswer, "invalid_vat_from_date");
+    next.vatRegisteredFrom = body.vatRegisteredFrom;
+  }
   return next;
 }
 
@@ -123,10 +144,11 @@ export async function saveFleetSellerDetails(trx: Trx, fleetId: string, raw: unk
   const view = async (f: FleetRow) => (actor.by === "admin" ? maskFleetView(await fleetView(trx, f, "admin"), actor.admin) : fleetView(trx, f, viewer));
   if (fleet.version !== body.expectedVersion) throw new ApiError("version_mismatch", "The fleet changed since you last saw it.", { projection: await view(fleet) });
   const before = snapshotOf(fleet);
-  const after = nextSellerDetails(fleet, body, actor.by);
-  const fields = (["address", "vatRegistered", "vatNumber"] as const).filter((k) => before[k] !== after[k]);
+  const zone = await trx.selectFrom("zones").select("time_zone").where("zone_id", "=", fleet.zone_id).executeTakeFirst();
+  const after = nextSellerDetails(fleet, body, actor.by, dayIn(now, zone?.time_zone ?? "UTC"));
+  const fields = (["address", "vatRegistered", "vatRegisteredFrom", "vatNumber"] as const).filter((k) => before[k] !== after[k]);
   if (fields.length === 0) return view(fleet);
-  await trx.updateTable("fleets").set({ address: after.address, vat_registered: after.vatRegistered, vat_number: after.vatNumber, version: fleet.version + 1, updated_at: now }).where("fleet_id", "=", fleetId).execute();
+  await trx.updateTable("fleets").set({ address: after.address, vat_registered: after.vatRegistered, vat_registered_from: after.vatRegisteredFrom, vat_number: after.vatNumber, version: fleet.version + 1, updated_at: now }).where("fleet_id", "=", fleetId).execute();
   await trx.insertInto("seller_details_history").values({
     change_id: newId("sdh"), subject_type: "fleet", subject_id: fleetId, changed_by: actor.by,
     admin_id: actor.by === "admin" ? actor.admin.subjectId : null, reason, before: JSON.stringify(before), after: JSON.stringify(after), at: now,
@@ -134,7 +156,7 @@ export async function saveFleetSellerDetails(trx: Trx, fleetId: string, raw: unk
   if (actor.by === "admin") {
     await audit(trx, {
       adminId: actor.admin.subjectId, action: "fleet.seller_details", targetType: "fleet", targetId: fleetId, zoneId: fleet.zone_id, at: now,
-      detail: { reason, fields, ...(fields.includes("vatNumber") && after.vatNumber ? { vatNumberEnd: end4(after.vatNumber) } : {}) },
+      detail: { reason, fields, ...(fields.includes("vatNumber") && after.vatNumber ? { vatNumberEnd: end4(after.vatNumber) } : {}), ...(body.vatRegisteredFrom !== undefined ? { vatRegisteredFrom: after.vatRegisteredFrom } : {}) },
     });
   }
   return view(await loadFleet(trx, fleetId));
@@ -144,9 +166,26 @@ export async function saveFleetSellerDetails(trx: Trx, fleetId: string, raw: unk
 export async function sellerHistory(ex: Executor, fleetId: string) {
   const rows = await ex.selectFrom("seller_details_history").selectAll().where("subject_type", "=", "fleet").where("subject_id", "=", fleetId).orderBy("at", "desc").orderBy("change_id", "desc").limit(200).execute();
   return {
-    items: rows.map((r) => ({ at: r.at.toISOString(), by: r.changed_by, ...(r.admin_id ? { adminId: r.admin_id } : {}), ...(r.reason ? { reason: r.reason } : {}), before: r.before, after: r.after })),
+    items: rows.map((r) => ({ at: r.at.toISOString(), by: r.changed_by, ...(r.admin_id ? { adminId: r.admin_id } : {}), ...(r.reason ? { reason: r.reason } : {}), before: r.before, after: r.after, ...(r.erased ? { erased: true } : {}) })),
   };
 }
 
 /** A fleet whose address is empty (sellerDetails.approval / reminder / adminList). */
 export const addressMissing = (fleet: Pick<FleetRow, "address">): boolean => (fleet.address ?? "").trim() === "";
+
+/**
+ * Account erasure of a fleet OWNER (sellerDetails.erase): a fleet with no other member (no other driver, not erased, in
+ * it) loses its VAT number, answer and from-date, and the address / VAT number in its history rows are blanked (rows
+ * kept, erased true). A fleet with other members is a company that lives on: untouched. The fleet row's name, org
+ * number and address are today's behaviour and stay (reported to the orchestrator, not changed here).
+ */
+export async function eraseOwnedFleetSellerData(trx: Executor, ownerId: string): Promise<void> {
+  const fleet = await trx.selectFrom("fleets").select("fleet_id").where("owner_driver_id", "=", ownerId).executeTakeFirst();
+  if (!fleet) return;
+  const other = await trx.selectFrom("drivers").select("driver_id").where("fleet_id", "=", fleet.fleet_id).where("driver_id", "!=", ownerId).where("erased_at", "is", null).limit(1).executeTakeFirst();
+  if (other) return;
+  await trx.updateTable("fleets").set({ vat_number: null, vat_registered: null, vat_registered_from: null }).where("fleet_id", "=", fleet.fleet_id).execute();
+  await sql`UPDATE seller_details_history SET before = jsonb_set(jsonb_set(before, '{address}', '""'), '{vatNumber}', 'null'),
+    after = jsonb_set(jsonb_set(after, '{address}', '""'), '{vatNumber}', 'null'), erased = true
+    WHERE subject_type = 'fleet' AND subject_id = ${fleet.fleet_id}`.execute(trx);
+}

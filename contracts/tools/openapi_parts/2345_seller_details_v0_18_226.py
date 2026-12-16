@@ -10,6 +10,7 @@ for _n in ("Fleet", "FleetCompany"):
 _FP = S["Fleet"]["properties"]
 _FP["vatNumber"] = s(_V226 + "the fleet's VAT number, canonical; absent = none. " + _SD["fields"], minLength=2, maxLength=40)
 _FP["vatRegistered"] = b(_V226 + "true = VAT registered (with vatNumber), false = said not VAT registered, absent = not answered (never read as false). " + _SD["vatAnswer"])
+_FP["vatRegisteredFrom"] = s(_V226 + _SD["vatFrom"], format="date")
 _FP["addressMissing"] = b(_V226 + "true while Fleet.address is empty (admin and owner views); absent otherwise. " + _SD["approval"])
 S["FleetCompany"]["properties"]["vatNumber"] = s(_V226 + "optional. " + _SD["startCompany"], maxLength=40)
 _VATIN = {"oneOf": [s(maxLength=40), {"type": "null"}], "description": "null or \"\" removes it (" + _SD["vatAnswer"] + ")"}
@@ -24,9 +25,10 @@ S["AdminFleetSellerCommand"] = obj(OrderedDict([
     ("address", s("Empty after trimming -> 400 fleet_address_required.", maxLength=200)),
     ("vatRegistered", b()),
     ("vatNumber", _VATIN),
+    ("vatRegisteredFrom", s("Admin only: the day the VAT answer is valid from (not after today). " + _SD["vatFrom"], format="date")),
     ("reason", s("3..500 characters (trimmed); kept in the history and the audit.", maxLength=500)),
 ]), ["expectedVersion", "reason"], _V226 + _SD["adminWrite"], addl=False, minProperties=3)
-_SNAP = obj(OrderedDict([("address", s()), ("vatRegistered", {"oneOf": [b(), {"type": "null"}]}), ("vatNumber", {"oneOf": [s(), {"type": "null"}]})]), (), addl=False)
+_SNAP = {"oneOf": [obj(OrderedDict([("address", s()), ("vatRegistered", {"oneOf": [b(), {"type": "null"}]}), ("vatRegisteredFrom", {"oneOf": [s(format="date"), {"type": "null"}]}), ("vatNumber", {"oneOf": [s(), {"type": "null"}]})]), (), addl=False), {"type": "null"}]}
 S["SellerDetailsChange"] = obj(OrderedDict([
     ("at", ref("Timestamp")),
     ("by", s(enum=["driver", "admin"])),
@@ -34,6 +36,7 @@ S["SellerDetailsChange"] = obj(OrderedDict([
     ("reason", s(maxLength=500)),
     ("before", _SNAP),
     ("after", _SNAP),
+    ("erased", b("The one-person fleet's owner was erased; address and vatNumber are blanked.")),
 ]), ["at", "by", "before", "after"], _V226 + _SD["history"], addl=False)
 S["SellerDetailsHistory"] = obj({"items": arr(ref("SellerDetailsChange"), maxItems=200)}, ["items"], _V226 + "newest first, at most 200.", addl=False)
 _RS = " Errors: " + ", ".join(_SD["reasons"]) + " (texts: contract.json#sellerDetails.texts.reasons). " + _SD["privacy"]

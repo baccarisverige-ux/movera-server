@@ -17,6 +17,8 @@ export interface FleetsTable {
   vat_number: ColumnType<string | null, string | null | undefined, string | null>;
   /** v0.18.226 (migration 0185): true = VAT registered, false = not, NULL = not answered. */
   vat_registered: ColumnType<boolean | null, boolean | null | undefined, boolean | null>;
+  /** v0.18.226 (migration 0185, sellerDetails.vatFrom): the day the VAT answer is valid from. */
+  vat_registered_from: ColumnType<Date | null, string | null | undefined, string | null>;
   review_note: ColumnType<string | null, string | null | undefined, string | null>;
   reviewed_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   reviewed_by: ColumnType<string | null, string | null | undefined, string | null>;
@@ -56,5 +58,6 @@ export interface SellerDetailsHistoryTable {
   reason: ColumnType<string | null, string | null | undefined, string | null>;
   before: ColumnType<unknown, string, string>;
   after: ColumnType<unknown, string, string>;
+  erased: ColumnType<boolean, boolean | undefined, boolean>;
   at: Timestamp;
 }

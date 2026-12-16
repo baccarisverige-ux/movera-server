@@ -27454,10 +27454,10 @@ paths:
         vatRegistered false removes a stored vatNumber, and vatRegistered false sent WITH a non-empty vatNumber -> 400 vat_number_without_registration;
         a vatNumber sent without vatRegistered sets vatRegistered true; vatNumber null or "" with vatRegistered absent removes
         the number and leaves the answer unanswered (absent). Errors: invalid_vat_number, vat_org_mismatch, vat_number_required,
-        vat_number_without_registration, fleet_address_required, fleet_address_set, fleet_address_missing, not_fleet_owner,
-        reason_required, version_mismatch (texts: contract.json#sellerDetails.texts.reasons). An org or VAT number is a legal
-        identifier (for a Swedish sole trader the org number is his personnummer): it is never written to the server log,
-        Sentry, a push or SMS text, an error message or an audit detail in full.'
+        vat_number_without_registration, invalid_vat_from_date, fleet_address_required, fleet_address_set, fleet_address_missing,
+        not_fleet_owner, reason_required, version_mismatch (texts: contract.json#sellerDetails.texts.reasons). An org or VAT
+        number is a legal identifier (for a Swedish sole trader the org number is his personnummer): it is never written to
+        the server log, Sentry, a push or SMS text, an error message or an audit detail in full.'
       tags:
       - Driver · Fleet
       x-actor:
@@ -27508,10 +27508,10 @@ paths:
         (sellerDetails.audit). Admin writes are audited as fleet.seller_details, detail { reason, fields (the names that changed),
         vatNumberEnd? } where the VAT number is only its last 4 characters; the audit never holds a full VAT or org number
         or an address. Errors: invalid_vat_number, vat_org_mismatch, vat_number_required, vat_number_without_registration,
-        fleet_address_required, fleet_address_set, fleet_address_missing, not_fleet_owner, reason_required, version_mismatch
-        (texts: contract.json#sellerDetails.texts.reasons). An org or VAT number is a legal identifier (for a Swedish sole
-        trader the org number is his personnummer): it is never written to the server log, Sentry, a push or SMS text, an
-        error message or an audit detail in full.'
+        invalid_vat_from_date, fleet_address_required, fleet_address_set, fleet_address_missing, not_fleet_owner, reason_required,
+        version_mismatch (texts: contract.json#sellerDetails.texts.reasons). An org or VAT number is a legal identifier (for
+        a Swedish sole trader the org number is his personnummer): it is never written to the server log, Sentry, a push or
+        SMS text, an error message or an audit detail in full.'
       tags:
       - Admin · People
       x-actor:
@@ -27560,9 +27560,10 @@ paths:
       summary: Every change of a fleet's address and VAT details
       description: 'v0.18.226 (contract.json#sellerDetails): Every saved change of a fleet''s address, VAT answer or VAT number
         keeps one seller_details_history row { at, by driver | admin, adminId?, reason?, before { address, vatRegistered,
-        vatNumber }, after { ... } } with the FULL old and new values (who changed what and when must be provable). GET /admin/fleets/{fleetId}/seller-details/history
-        (drivers.viewSensitive, the fleet''s zone) -> SellerDetailsHistory { items, newest first, at most 200 }. A write that
-        changes nothing writes no row and keeps the version.'
+        vatRegisteredFrom, vatNumber }, after { ... }, erased? } } with the FULL old and new values (who changed what and
+        when must be provable). GET /admin/fleets/{fleetId}/seller-details/history (drivers.viewSensitive, the fleet''s zone)
+        -> SellerDetailsHistory { items, newest first, at most 200 }. A write that changes nothing writes no row and keeps
+        the version.'
       tags:
       - Admin · People
       x-actor:
@@ -30854,8 +30855,9 @@ components:
           description: 'v0.18.226 (contract.json#sellerDetails): the fleet''s VAT number, canonical; absent = none. Fleet.vatNumber?
             (canonical, contract.json#sellerDetails.normalise; absent = none), Fleet.vatRegistered? (true = VAT registered,
             with a vatNumber; false = the owner or an admin said "not VAT registered"; absent = not answered yet: never read
-            as false), Fleet.address (one line, as before; required for approval, contract.json#sellerDetails.approval). The
-            VAT number stays optional ("if he has one").'
+            as false), Fleet.vatRegisteredFrom? (YYYY-MM-DD, the day the current VAT answer is valid from; contract.json#sellerDetails.vatFrom),
+            Fleet.address (one line, as before; required for approval, contract.json#sellerDetails.approval). The VAT number
+            stays optional ("if he has one").'
         vatRegistered:
           type: boolean
           description: 'v0.18.226 (contract.json#sellerDetails): true = VAT registered (with vatNumber), false = said not
@@ -30864,6 +30866,17 @@ components:
             false sent WITH a non-empty vatNumber -> 400 vat_number_without_registration; a vatNumber sent without vatRegistered
             sets vatRegistered true; vatNumber null or "" with vatRegistered absent removes the number and leaves the answer
             unanswered (absent).'
+        vatRegisteredFrom:
+          type: string
+          format: date
+          description: 'v0.18.226 (contract.json#sellerDetails): A seller''s VAT status counts from a date (a seller passes
+            the small-business limit on a given day, SE and FR): Fleet.vatRegisteredFrom is the day the current vatRegistered
+            answer is valid from. When the answer changes (unanswered -> yes / no, yes -> no, no -> yes) it is set to the
+            day of the change in the time zone of the fleet''s zone; when the answer goes back to unanswered it is removed.
+            The OWNER never sends it (owner writes have no such field; he cannot back-date). An ADMIN may send vatRegisteredFrom
+            (YYYY-MM-DD, not after today in the fleet''s zone, else 400 invalid_vat_from_date) with the reason, alone or with
+            a new answer; it is audited and kept in the history. The history rows (before / after carry vatRegisteredFrom)
+            are the VAT status periods; the invoice (later step) uses the status valid on the ride''s end date.'
         addressMissing:
           type: boolean
           description: 'v0.18.226 (contract.json#sellerDetails): true while Fleet.address is empty (admin and owner views);
@@ -57537,6 +57550,18 @@ components:
             else 400 vat_number_required; vatRegistered false removes a stored vatNumber, and vatRegistered false sent WITH
             a non-empty vatNumber -> 400 vat_number_without_registration; a vatNumber sent without vatRegistered sets vatRegistered
             true; vatNumber null or "" with vatRegistered absent removes the number and leaves the answer unanswered (absent).)
+        vatRegisteredFrom:
+          type: string
+          format: date
+          description: 'Admin only: the day the VAT answer is valid from (not after today). A seller''s VAT status counts
+            from a date (a seller passes the small-business limit on a given day, SE and FR): Fleet.vatRegisteredFrom is the
+            day the current vatRegistered answer is valid from. When the answer changes (unanswered -> yes / no, yes -> no,
+            no -> yes) it is set to the day of the change in the time zone of the fleet''s zone; when the answer goes back
+            to unanswered it is removed. The OWNER never sends it (owner writes have no such field; he cannot back-date).
+            An ADMIN may send vatRegisteredFrom (YYYY-MM-DD, not after today in the fleet''s zone, else 400 invalid_vat_from_date)
+            with the reason, alone or with a new answer; it is audited and kept in the history. The history rows (before /
+            after carry vatRegisteredFrom) are the VAT status periods; the invoice (later step) uses the status valid on the
+            ride''s end date.'
         reason:
           type: string
           maxLength: 500
@@ -57547,9 +57572,10 @@ components:
       type: object
       description: 'v0.18.226 (contract.json#sellerDetails): Every saved change of a fleet''s address, VAT answer or VAT number
         keeps one seller_details_history row { at, by driver | admin, adminId?, reason?, before { address, vatRegistered,
-        vatNumber }, after { ... } } with the FULL old and new values (who changed what and when must be provable). GET /admin/fleets/{fleetId}/seller-details/history
-        (drivers.viewSensitive, the fleet''s zone) -> SellerDetailsHistory { items, newest first, at most 200 }. A write that
-        changes nothing writes no row and keeps the version.'
+        vatRegisteredFrom, vatNumber }, after { ... }, erased? } } with the FULL old and new values (who changed what and
+        when must be provable). GET /admin/fleets/{fleetId}/seller-details/history (drivers.viewSensitive, the fleet''s zone)
+        -> SellerDetailsHistory { items, newest first, at most 200 }. A write that changes nothing writes no row and keeps
+        the version.'
       required:
       - at
       - by
@@ -57569,33 +57595,50 @@ components:
           type: string
           maxLength: 500
         before:
-          type: object
-          properties:
-            address:
-              type: string
-            vatRegistered:
-              oneOf:
-              - type: boolean
-              - type: 'null'
-            vatNumber:
-              oneOf:
-              - type: string
-              - type: 'null'
-          additionalProperties: false
+          oneOf:
+          - type: object
+            properties:
+              address:
+                type: string
+              vatRegistered:
+                oneOf:
+                - type: boolean
+                - type: 'null'
+              vatRegisteredFrom:
+                oneOf:
+                - type: string
+                  format: date
+                - type: 'null'
+              vatNumber:
+                oneOf:
+                - type: string
+                - type: 'null'
+            additionalProperties: false
+          - type: 'null'
         after:
-          type: object
-          properties:
-            address:
-              type: string
-            vatRegistered:
-              oneOf:
-              - type: boolean
-              - type: 'null'
-            vatNumber:
-              oneOf:
-              - type: string
-              - type: 'null'
-          additionalProperties: false
+          oneOf:
+          - type: object
+            properties:
+              address:
+                type: string
+              vatRegistered:
+                oneOf:
+                - type: boolean
+                - type: 'null'
+              vatRegisteredFrom:
+                oneOf:
+                - type: string
+                  format: date
+                - type: 'null'
+              vatNumber:
+                oneOf:
+                - type: string
+                - type: 'null'
+            additionalProperties: false
+          - type: 'null'
+        erased:
+          type: boolean
+          description: The one-person fleet's owner was erased; address and vatNumber are blanked.
       additionalProperties: false
     SellerDetailsHistory:
       type: object

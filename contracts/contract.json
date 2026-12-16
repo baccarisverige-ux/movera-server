@@ -15427,11 +15427,11 @@
     "since": "0.18.226",
     "note": "Fix-plan step 10 (owner Q3 2026-12-16 and the owner answers of 2026-12-16 in Rules decisions/session-2026-12-15-answers.md): THE SELLER OF A RIDE IS THE DRIVER'S FLEET (COMPANY). Every driver who drives is in a fleet (a member, or the owner: a driver with his own car and company owns a one-car fleet; driverOnboarding.reminders no_fleet), so the seller details are the fleet's: Fleet.name, Fleet.orgNumber, Fleet.address, Fleet.vatNumber (if any). This version adds the fleet's VAT number and VAT answer, makes the address required for a NEW fleet approval, and lets the owner fill a missing address; name and org number stay in Movera's review flow. What the rider's receipt and the invoice print comes later (finish.receipt is unchanged here). Additive, optional; X-Api-Version stays `0.5`; server migration 0185 (fleets.vat_number, fleets.vat_registered, seller_details_history); openapi part 2345.",
     "who": "A fleet member and the fleet owner sell through the fleet; a member reads it (GET /driver/fleet, as My fleet shows it today) and never changes it. An old account without account type and without a fleet has no seller details (owner question open; nothing is built for it here).",
-    "fields": "Fleet.vatNumber? (canonical, contract.json#sellerDetails.normalise; absent = none), Fleet.vatRegistered? (true = VAT registered, with a vatNumber; false = the owner or an admin said \"not VAT registered\"; absent = not answered yet: never read as false), Fleet.address (one line, as before; required for approval, contract.json#sellerDetails.approval). The VAT number stays optional (\"if he has one\").",
+    "fields": "Fleet.vatNumber? (canonical, contract.json#sellerDetails.normalise; absent = none), Fleet.vatRegistered? (true = VAT registered, with a vatNumber; false = the owner or an admin said \"not VAT registered\"; absent = not answered yet: never read as false), Fleet.vatRegisteredFrom? (YYYY-MM-DD, the day the current VAT answer is valid from; contract.json#sellerDetails.vatFrom), Fleet.address (one line, as before; required for approval, contract.json#sellerDetails.approval). The VAT number stays optional (\"if he has one\").",
     "normalise": "A VAT number is normalised before it is checked and only the canonical form is stored and returned: spaces, dots and dashes removed, upper case; an empty value = no VAT number. The org-number rules below give the canonical org number the VAT check compares with (digits only); a stored Fleet.orgNumber is never re-checked or rewritten (fleets before v0.18.226 had a length check only) and the sign-up check of FleetCompany.orgNumber is unchanged in this version. An address is trimmed, inner spaces collapsed to one.",
     "validation": {
       "SE": "Org number: 10 digits (a 12-digit form starting 16, 19 or 20 drops those 2) whose last digit is the Luhn check digit of the 10; canonical NNNNNN-NNNN. VAT number: SE + the 10 digits of a valid org number + 01 (SE556036079301), else 400 invalid_vat_number; its 10 digits must be the fleet's org number's, else 400 vat_org_mismatch.",
-      "FR": "Org number: SIREN (9 digits, Luhn) or SIRET (14 digits: its first 9 a valid SIREN and the 14 Luhn-valid; La Poste's SIRET 356000000xxxxx instead has a digit sum that is a multiple of 5); canonical = the digits. VAT number: FR + a 2-character key + the SIREN; a numeric key must be (12 + 3 x (SIREN mod 97)) mod 97 (FR44732829320), a letter key (0-9 and A-Z without I and O) is accepted as written; else invalid_vat_number; its SIREN must be the first 9 digits of the fleet's org number, else vat_org_mismatch.",
+      "FR": "Org number: SIREN (9 digits, Luhn) or SIRET (14 digits: its first 9 a valid SIREN and the 14 Luhn-valid; La Poste's SIRET 356000000xxxxx instead has a digit sum that is a multiple of 5); canonical = the digits. VAT number: FR + a 2-character key + the SIREN; a numeric key must be (12 + 3 x (SIREN mod 97)) mod 97 (FR44732829320), a key with a letter (0-9 and A-Z without I and O, the newer French form) is accepted as written WITHOUT a key check; else invalid_vat_number; its SIREN must be the first 9 digits of the fleet's org number, else vat_org_mismatch.",
       "other": "Any other country (TN): org number 1..32 characters as typed; VAT number 2..32 letters and digits. No check digit."
     },
     "country": "The rules of Fleet.country decide the check.",
@@ -15571,15 +15571,16 @@
     "approval": "A NEW fleet approval needs a non-empty Fleet.address (owner 2026-12-16: \"seller details are required for approval, like the documents\"): POST /admin/fleets/{fleetId}/review with decision approved on a fleet that is not approved yet and whose address is empty -> 409 invalid_transition, reason fleet_address_missing (after the fleet_has_no_car check). Fleet.addressMissing (true, admin and owner views; absent otherwise) shows an empty address at any status; Fleet.approvalBlockedReason keeps its one value fleet_has_no_car (v0.18.159), so an admin app reads the address block from addressMissing on a fleet that is not approved. A fleet ALREADY approved with an empty address is never blocked or put on hold by this: it gets the due_soon reminder and the admin list filter only. VAT number and VAT answer are not needed for approval (an unanswered VAT question only holds back the invoice, later).",
     "reminder": "driverOnboarding.reminders kind fleet_address_missing, to the fleet OWNER only, while Fleet.address is empty: blocks_online (red) while the fleet is not approved (it then counts, like fleet_no_car, as a line that waits on the driver, so account_not_active is not sent with it), due_soon (orange) once approved; fix fleet_seller_details (My fleet > Company details). Sent only to driver apps whose X-Contract-Version is 0.18.226 or higher (an older app never gets a kind it does not know). Members never get it.",
     "adminList": "GET /admin/fleets?addressMissing=true: only fleets whose address is empty (any status; combine with status=approved for the already-approved ones).",
-    "history": "Every saved change of a fleet's address, VAT answer or VAT number keeps one seller_details_history row { at, by driver | admin, adminId?, reason?, before { address, vatRegistered, vatNumber }, after { ... } } with the FULL old and new values (who changed what and when must be provable). GET /admin/fleets/{fleetId}/seller-details/history (drivers.viewSensitive, the fleet's zone) -> SellerDetailsHistory { items, newest first, at most 200 }. A write that changes nothing writes no row and keeps the version.",
+    "history": "Every saved change of a fleet's address, VAT answer or VAT number keeps one seller_details_history row { at, by driver | admin, adminId?, reason?, before { address, vatRegistered, vatRegisteredFrom, vatNumber }, after { ... }, erased? } } with the FULL old and new values (who changed what and when must be provable). GET /admin/fleets/{fleetId}/seller-details/history (drivers.viewSensitive, the fleet's zone) -> SellerDetailsHistory { items, newest first, at most 200 }. A write that changes nothing writes no row and keeps the version.",
     "audit": "Admin writes are audited as fleet.seller_details, detail { reason, fields (the names that changed), vatNumberEnd? } where the VAT number is only its last 4 characters; the audit never holds a full VAT or org number or an address.",
     "privacy": "An org or VAT number is a legal identifier (for a Swedish sole trader the org number is his personnummer): it is never written to the server log, Sentry, a push or SMS text, an error message or an audit detail in full.",
-    "erase": "A fleet's details are a company's and are not erased with the owner's account (as today). What an old receipt or invoice printed is a per-trip snapshot that stays for the bookkeeping years (owner 2026-12-16; finish.receipt, later step).",
+    "erase": "A fleet's details are a company's and are not erased with the owner's account (today the fleet row, its status, name, org number and address stay as they are, and its members stay in it). ONE rule since v0.18.226: when the owner's account is erased and the fleet has no other member (no other driver, not erased, in it), its VAT number, VAT answer and VAT from-date are emptied and the address and VAT number in its seller_details_history rows are blanked (rows kept, erased true); a fleet with other members lives on untouched. What an old invoice printed is a per-trip snapshot that stays for the bookkeeping years (owner 2026-12-16; later step).",
     "reasons": [
       "invalid_vat_number",
       "vat_org_mismatch",
       "vat_number_required",
       "vat_number_without_registration",
+      "invalid_vat_from_date",
       "fleet_address_required",
       "fleet_address_set",
       "fleet_address_missing",
@@ -15704,8 +15705,19 @@
           "sv": "Ta bort momsnumret eller svara Ja på momsfrågan.",
           "fr": "Supprimez le numéro de TVA ou répondez Oui à la question TVA.",
           "en": "Remove the VAT number or answer Yes to the VAT question."
+        },
+        "invalid_vat_from_date": {
+          "sv": "Datumet kan inte vara efter i dag.",
+          "fr": "La date ne peut pas être après aujourd'hui.",
+          "en": "The date cannot be after today."
         }
+      },
+      "vatRegisteredFrom": {
+        "sv": "Momsregistrerad från",
+        "fr": "Assujetti à la TVA depuis",
+        "en": "VAT registered from"
       }
-    }
+    },
+    "vatFrom": "A seller's VAT status counts from a date (a seller passes the small-business limit on a given day, SE and FR): Fleet.vatRegisteredFrom is the day the current vatRegistered answer is valid from. When the answer changes (unanswered -> yes / no, yes -> no, no -> yes) it is set to the day of the change in the time zone of the fleet's zone; when the answer goes back to unanswered it is removed. The OWNER never sends it (owner writes have no such field; he cannot back-date). An ADMIN may send vatRegisteredFrom (YYYY-MM-DD, not after today in the fleet's zone, else 400 invalid_vat_from_date) with the reason, alone or with a new answer; it is audited and kept in the history. The history rows (before / after carry vatRegisteredFrom) are the VAT status periods; the invoice (later step) uses the status valid on the ride's end date."
   }
 }
