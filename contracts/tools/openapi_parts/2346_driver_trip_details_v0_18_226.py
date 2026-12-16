@@ -22,7 +22,7 @@ S["DriverTripDetailsSummary"] = obj(OrderedDict([
     ("extras", money("Sum of the extras group.")),
     ("discount", money("Sum of the discount group (negative).")),
     ("passengerPaid", money("Paid ends only: " + _DTD["passengerPaid"])),
-    ("moveraFeeShown", money("Owner Q6, the shown Movera fee: passengerPaid - earnings (paid end) or cancelFee - earnings (a fee); may be 0 or negative.")),
+    ("moveraCommission", {"allOf": [ref("Money")], "description": "Owner 2026-12-16: Movera's real commission, always >= 0 (the app prints the minus). " + _DTD["moveraCommission"]}),
     ("cancelFee", money("A cancel / no-show fee charged to the rider (not a paid ride).")),
     ("moveraKeepsNow", money("Paid ends only: TripProjection.moveraKeepsNow of the driver view.")),
     ("moveraCredit", money("Movera's credit paid on a pay-in-car trip.")),

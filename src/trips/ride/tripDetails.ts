@@ -59,31 +59,40 @@ const REGION_SUFFIXES = [" kommun", " län", " municipality", " county", " regio
 const REGION_PREFIXES = ["gouvernorat ", "département ", "région ", "délégation "];
 const POSTAL = /^[A-Z]{0,2}[-\s]?\d{3,5}(\s?\d{2,3})?$/;
 const POSTAL_FIRST = /^(?:[A-Z]{1,2}[-\s]?)?\d{3}\s?\d{2}\s+|^\d{4,5}\s+/;
-/** A number token: 12, 12B, 12-14, 12/3 (a house number, never let through), and the French bis / ter after a number. */
-const HOUSE_NUMBER = /^\d+[A-Za-z]?(?:[-–/]\d+[A-Za-z]?)?$/;
 const BIS_TER = /^(?:bis|ter|quater)$/i;
 /** A flat / door word and the token after it ("lgh 1101", "appt 3"): dropped with it. */
 const FLAT_WORDS = new Set(["lgh", "lgh.", "lägenhet", "apt", "apt.", "appt", "appt.", "apartment", "porte", "bâtiment", "bat", "bât."]);
 /** Month names: a day before a month or a year after one is part of a street NAME ("Avenue du 8 Mai 1945"). */
 const MONTHS = new Set(["januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober", "november", "december", "janvier", "février", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre", "january", "february", "march", "may", "june", "july", "august"]);
 
-/** The words of one address part without any house / flat number; a day or year of a date in a street name stays. */
+/** A road code (letters then digits): E4, A6, N7, D906, RN7. Upper-case only, so "nr12" never passes as one. */
+const ROAD_CODE = /^[A-Z]{1,3}\d{1,4}$/;
+/** A number label ("N° 12", "nr 5", "no. 3"): dropped with the number after it. */
+const NUMBER_LABELS = new Set(["n°", "nº", "no", "no.", "nr", "nr.", "num", "num."]);
+const hasDigit = (w: string) => /\d/.test(w);
+
+/**
+ * The words of one address part without any house / flat number (supervisor 1b: a token that CONTAINS a digit never
+ * passes: "12", "12B", "12bis", "12:a", "12A-C", "N°12", "nr12", "3tr", "4:e"), except a road code (E4, D906) and a date
+ * in a street name (a 1-2 digit day before a month, a 4-digit year after one: "Avenue du 8 Mai 1945").
+ */
 function withoutNumbers(part: string): string {
   const words = part.split(/\s+/).filter(Boolean);
   const out: string[] = [];
   for (let i = 0; i < words.length; i++) {
     const w = words[i]!;
-    if (FLAT_WORDS.has(w.toLowerCase())) {
-      i++; // the flat / door number after it
+    const lower = w.toLowerCase();
+    if (FLAT_WORDS.has(lower) || (NUMBER_LABELS.has(lower) && words[i + 1] !== undefined && hasDigit(words[i + 1]!))) {
+      i++; // the flat / door / labelled number after it
       continue;
     }
-    if (BIS_TER.test(w) && i > 0 && HOUSE_NUMBER.test(words[i - 1]!)) continue;
-    if (HOUSE_NUMBER.test(w)) {
+    if (BIS_TER.test(w) && i > 0 && hasDigit(words[i - 1]!)) continue;
+    if (hasDigit(w)) {
       const next = words[i + 1]?.toLowerCase();
       const prev = words[i - 1]?.toLowerCase();
       const day = /^\d{1,2}$/.test(w) && next !== undefined && MONTHS.has(next);
       const year = /^\d{4}$/.test(w) && prev !== undefined && MONTHS.has(prev);
-      if (!day && !year) continue;
+      if (!day && !year && !ROAD_CODE.test(w)) continue;
     }
     out.push(w);
   }
@@ -199,9 +208,10 @@ export async function driverTripDetails(ex: Executor, driverId: string, tripId: 
   // passengerPaid: what the passenger paid for THIS ride, tip excluded: fare (promotion lines included) − Movera's credit
   // paid − refunded − the earlier fee collected for Movera (= the server's riderPaid − tip − debtCollected).
   const passengerPaid = paid ? fare.amountMinor - creditPaid - refunded - debt : null;
-  // Owner Q6: the shown "Movera fee" IS passenger paid − your earnings (net; pickup pay, bonus, pay changes inside), so the
-  // three rows always add up. On a paid end it equals TripProjection.moveraKeepsNow (proven in the tests).
-  const moveraFeeShown = passengerPaid !== null ? passengerPaid - earnings : null;
+  // Owner 2026-12-16 (replaces Q6's net fee): the "Movera fee" row is Movera's REAL commission on the ride, never net, never
+  // negative: fare − debtCollected − driverEarnings (the stored trips.commission_minor + pickup pay + bonus: Movera's own
+  // money to him is not taken off it). Refunds, pay changes and Movera's credit do not change it (as the ledger).
+  const rideCommission = paid ? Math.max(0, Number(row.fare_minor) - debt - Number(row.driver_earnings_minor ?? 0)) : null;
   const waiting = lines.filter((l) => WAITING_CODES.has(l.code)).reduce((a, l) => a + l.amount.amountMinor, 0);
   const adjustments = asMoney(view["driverAdjustments"]);
   const cancellation = view["cancellation"] as { fee?: Money | null; feeStatus?: string } | undefined;
@@ -217,8 +227,9 @@ export async function driverTripDetails(ex: Executor, driverId: string, tripId: 
     ...(fare ? { fare, base: m(sumOf("base"), currency), extras: m(sumOf("extras"), currency) } : {}),
     ...(sumOf("discount") !== 0 ? { discount: m(sumOf("discount"), currency) } : {}),
     ...(passengerPaid !== null ? { passengerPaid: m(passengerPaid, currency) } : {}),
-    ...(moveraFeeShown !== null ? { moveraFeeShown: m(moveraFeeShown, currency) } : {}),
-    ...(cancelFee ? { cancelFee, moveraFeeShown: m(cancelFee.amountMinor - earnings, currency) } : {}),
+    ...(rideCommission !== null ? { moveraCommission: m(rideCommission, currency) } : {}),
+    // A cancel / no-show fee: Movera's part is the stored fee part (trips.commission_minor = fee − his share).
+    ...(cancelFee ? { cancelFee, moveraCommission: m(Math.max(0, Number(row.commission_minor ?? 0)), currency) } : {}),
     ...(keeps && paid ? { moveraKeepsNow: keeps } : {}),
     ...(creditPaid > 0 ? { moveraCredit: m(creditPaid, currency) } : {}),
     ...(refunded > 0 ? { refunded: m(refunded, currency) } : {}),
