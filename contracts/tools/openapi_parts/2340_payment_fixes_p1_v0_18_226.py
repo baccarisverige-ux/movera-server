@@ -78,6 +78,8 @@ S["AdminBankHold"] = obj(OrderedDict([
     ("notices", arr(ref("AdminBankHoldNotice"))),
 ]), ["since", "until", "newLast4", "notices"], _VBC + _BC["admin"], addl=False)
 S["Driver"]["properties"]["bankHold"] = {"allOf": [ref("AdminBankHold")], "description": _VBC + "admin view only; absent = no bank hold runs. Separate from payoutHold."}
+S["AdminStripePayouts"] = obj(OrderedDict([("state", s(enum=["pausing", "manual", "restoring"]))]), ["state"], _VBC + _BC["stripePayouts"], addl=False)
+S["Driver"]["properties"]["stripePayouts"] = {"allOf": [ref("AdminStripePayouts")], "description": _VBC + "admin view only; absent = Stripe pays out on the account's usual schedule."}
 S["PayoutPaidCommand"]["properties"]["confirmBankHold"] = b(_VBC + _BC["markPaidByHand"])
 S["AdminBankHoldRelease"] = obj(OrderedDict([("reason", s("3..300 characters (trimmed).", minLength=3, maxLength=300))]), ["reason"], _VBC + _BC["admin"], addl=False)
 op("post", "/admin/drivers/{driverId}/bank-hold/release", "adminReleaseDriverBankHold", "Release a bank change pause early", ["admin"], "Admin · Money",

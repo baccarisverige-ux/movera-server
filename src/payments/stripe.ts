@@ -105,6 +105,8 @@ export const STATEMENT_SUFFIX = "RIDE";
 
 /** A PaymentIntent's state as the card flows read it (requires_capture = held; succeeded = charged). */
 export type CardIntent = { id: string; status: string; amountMinor: number; clientSecret?: string; /** The card network's last moment to capture (Charge.payment_method_details.card.capture_before). */ captureBefore?: Date; /** Deep audit H2 (settled funds): when the charge's money is available in Movera's Stripe balance (balance_transaction.available_on). */ availableOn?: Date };
+/** A Connect account's payout schedule (Stripe settings.payouts.schedule). */
+export type PayoutSchedule = { interval: string; delayDays?: number | "minimum"; weeklyAnchor?: string; monthlyAnchor?: number };
 export type StoredIntent = CardIntent & { currency: string; paymentMethodId: string | null; metadata: Record<string, string> };
 /**
  * contract.json#cardPayments (Stripe TEST mode until the owner connects the real account). Holds are manual-capture
@@ -139,6 +141,11 @@ export interface StripeCardApi {
   createAccount(input: { driverId: string; country: string; idempotencyKey: string }): Promise<{ id: string }>;
   accountLink(input: { accountId: string; refreshUrl: string; returnUrl: string }): Promise<{ url: string; expiresAt: Date }>;
   account(id: string): Promise<{ payoutsEnabled: boolean }>;
+  /**
+   * v0.18.226 (contract.json#payoutHold.bankChange.stripePayouts): sets a Connect account's payout schedule and answers
+   * the schedule it had just before (read first). Used to hold Stripe's own payouts during a bank change pause.
+   */
+  setPayoutSchedule(input: { accountId: string; schedule: PayoutSchedule; idempotencyKey: string }): Promise<{ before: PayoutSchedule }>;
   transfer(input: { amountMinor: number; currency: string; destination: string; metadata: Record<string, string>; idempotencyKey: string; transferGroup?: string }): Promise<{ id: string }>;
   /**
    * Fable deep audit C1: a PaymentIntent made with metadata op = this card_ops key (search), or null. Stripe's search
@@ -343,6 +350,22 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     },
     async account(id) {
       return { payoutsEnabled: (await get(`accounts/${encodeURIComponent(id)}`))["payouts_enabled"] === true };
+    },
+    async setPayoutSchedule({ accountId, schedule, idempotencyKey }) {
+      const path = `accounts/${encodeURIComponent(accountId)}`;
+      const raw = (((await get(path))["settings"] ?? {}) as Record<string, Record<string, Record<string, unknown>>>)["payouts"]?.["schedule"] ?? {};
+      const before: PayoutSchedule = {
+        interval: String(raw["interval"] ?? "daily"),
+        ...(typeof raw["delay_days"] === "number" ? { delayDays: raw["delay_days"] } : {}),
+        ...(typeof raw["weekly_anchor"] === "string" ? { weeklyAnchor: raw["weekly_anchor"] } : {}),
+        ...(typeof raw["monthly_anchor"] === "number" ? { monthlyAnchor: raw["monthly_anchor"] } : {}),
+      };
+      const form: Record<string, string> = { "settings[payouts][schedule][interval]": schedule.interval };
+      if (schedule.interval !== "manual") form["settings[payouts][schedule][delay_days]"] = schedule.delayDays === undefined ? "minimum" : String(schedule.delayDays);
+      if (schedule.interval === "weekly" && schedule.weeklyAnchor) form["settings[payouts][schedule][weekly_anchor]"] = schedule.weeklyAnchor;
+      if (schedule.interval === "monthly" && schedule.monthlyAnchor !== undefined) form["settings[payouts][schedule][monthly_anchor]"] = String(schedule.monthlyAnchor);
+      await post(path, form, idempotencyKey);
+      return { before };
     },
     async transfer({ amountMinor, currency, destination, metadata, idempotencyKey, transferGroup }) {
       return { id: String((await post("transfers", meta({ amount: String(amountMinor), currency: currency.toLowerCase(), destination, ...(transferGroup ? { transfer_group: transferGroup } : {}) }, metadata), idempotencyKey))["id"]) };

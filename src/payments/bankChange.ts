@@ -15,6 +15,7 @@ import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
 import { notify } from "../notifications/service.js";
 import type { SmsProvider } from "../sms/sms.js";
 import type { CodeSmsSender } from "../sms/elks.js";
+import { queuePayoutPause, runPayoutSchedules, stripePayoutsViews } from "./bankPayoutSchedule.js";
 
 /**
  * Fable fix plan step 12, owner Q4 2026-12-16 (contract v0.18.226, contract.json#payoutHold.bankChange): when the bank a
@@ -140,6 +141,8 @@ export async function externalAccountEvent(trx: Trx, event: { id: string; type: 
     .executeTakeFirst();
   if (!hold) return null;
   await queueBankNotices(trx, account.driver_id, String(hold.hold_id), x.last4, until, now);
+  // Fable step 2b (contract stripePayouts): Stripe's own payouts of this account are held too (outbox, sent after commit).
+  await queuePayoutPause(trx, accountId, account.driver_id, String(hold.hold_id), now);
   return String(hold.hold_id);
 }
 
@@ -237,12 +240,14 @@ export async function adminBankHoldView(ex: Executor, driverId: string, now: Dat
 export async function adminBankHoldViews(ex: Executor, driverIds: string[], now: Date): Promise<Map<string, Record<string, unknown>>> {
   const out = new Map<string, Record<string, unknown>>();
   if (driverIds.length === 0) return out;
+  // Fable step 2b: Driver.stripePayouts while Stripe's own payouts are held (or not set back yet).
+  for (const [driverId, view] of await stripePayoutsViews(ex, driverIds, now)) out.set(driverId, { ...view });
   const holds = await ex.selectFrom("driver_bank_holds").selectAll().where("driver_id", "in", driverIds).where("released_at", "is", null).where("until", ">", now).orderBy("until", "desc").execute();
   const latest = new Map<string, (typeof holds)[number]>();
   for (const h of holds) if (!latest.has(h.driver_id)) latest.set(h.driver_id, h);
   if (latest.size === 0) return out;
   const notices = await ex.selectFrom("bank_change_notices").select(["hold_id", "channel", "status"]).where("hold_id", "in", [...latest.values()].map((h) => h.hold_id)).execute();
-  for (const [driverId, hold] of latest) out.set(driverId, bankHoldBody(hold, notices.filter((n) => String(n.hold_id) === String(hold.hold_id))));
+  for (const [driverId, hold] of latest) out.set(driverId, { ...out.get(driverId), ...bankHoldBody(hold, notices.filter((n) => String(n.hold_id) === String(hold.hold_id))) });
   return out;
 }
 
@@ -314,6 +319,8 @@ export async function bankChangeRoutes(app: FastifyInstance, deps: { db: Db; jwt
       await audit(trx, { adminId: who.subjectId, action: "payout.bank_hold_release", targetType: "driver", targetId: driverId, zoneId: zone ?? null, detail: { reason, until: hold.until.toISOString() }, at });
       return { status: 204, body: null };
     });
+    // Fable step 2b: after commit, Stripe's payout schedule is set back at once (a failure stays for the card job).
+    await runPayoutSchedules(deps.db, now(), driverId).catch(() => 0);
     return reply.code(204).send();
   });
 }

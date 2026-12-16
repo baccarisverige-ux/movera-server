@@ -30808,6 +30808,11 @@ components:
           - $ref: '#/components/schemas/AdminBankHold'
           description: 'v0.18.226 (contract.json#payoutHold.bankChange): admin view only; absent = no bank hold runs. Separate
             from payoutHold.'
+        stripePayouts:
+          allOf:
+          - $ref: '#/components/schemas/AdminStripePayouts'
+          description: 'v0.18.226 (contract.json#payoutHold.bankChange): admin view only; absent = Stripe pays out on the
+            account''s usual schedule.'
     DriverScheduledRides:
       type: object
       description: 'Owner decision 2 (v0.4.2): an admin''s reservations on/off for this one driver (CONTRACT.md §6.1). Missing
@@ -57912,6 +57917,36 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AdminBankHoldNotice'
+      additionalProperties: false
+    AdminStripePayouts:
+      type: object
+      description: 'v0.18.226 (contract.json#payoutHold.bankChange): Fable step 2b: our pause stops Movera''s transfers, but
+        money already in the driver''s Stripe balance is paid out by Stripe on the Connect account''s own payout schedule
+        (daily by default), so it could still reach the NEW bank. So a real bank change (a bank hold starts) also sets that
+        account''s Stripe payout schedule to MANUAL, and when no bank hold runs any more (its end, or Release early) the schedule
+        it had BEFORE is set back (read from Stripe at the pause, kept on the server, never assumed). How: an outbox row written
+        in the bank event''s transaction, sent right after commit (no database transaction open while Stripe answers) and
+        else by the card job; a send Stripe cannot answer is tried again with back-off, a refusal is tried again with a new
+        idempotency key (one transfer_refused alert), and after 3 failed tries one payout_schedule admin alert; nothing is
+        dropped. A second change during a pause makes the pause longer and keeps the ORIGINAL schedule (one restore, to the
+        schedule before the first change). If the schedule before was already manual (or Stripe did not say), it is left manual
+        and one admin alert asks to check the account in Stripe; it is never guessed. Not covered: money Stripe had already
+        paid out (or started paying out) before the event, and the seconds between the bank change at Stripe and our webhook
+        (Stripe may start a payout in between). The setting 0 (no pause) and the admin''s manual hold (payoutHold) never touch
+        Stripe''s schedule. The driver''s account erase and an account turned pending change nothing here: a pause still ends
+        and its restore is still sent (a refusal is retried and alerted as above). Admin view: Driver.stripePayouts { state
+        pausing | manual | restoring } (admin view only; absent = Stripe pays out on the account''s usual schedule): pausing
+        = the manual setting is not sent yet, manual = Stripe''s payouts are held, restoring = the pause ended and the schedule
+        is not set back yet.'
+      required:
+      - state
+      properties:
+        state:
+          type: string
+          enum:
+          - pausing
+          - manual
+          - restoring
       additionalProperties: false
     AdminBankHoldRelease:
       type: object

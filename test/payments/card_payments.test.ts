@@ -44,6 +44,7 @@ const card: StripeCardApi = {
   async createCustomerSession(i) { calls.push({ op: "custsession", ...i }); return { clientSecret: "cuss_test_fake" }; },
   async availableBalance() { return balance; },
   // v0.18.226 walletBinding: a wallet pm (an id naming google / apple) reads its wallet type and is on no customer.
+  async setPayoutSchedule() { return { before: { interval: "daily" } }; },
   async paymentMethod(id) {
     const walletType = id.startsWith("pm_card") || id.startsWith("pm_other") ? undefined : /gp|google/.test(id) ? "google_pay" : /ap|apple/.test(id) ? "apple_pay" : undefined;
     return { id, customerId: id.startsWith("pm_other") ? "cus_someone" : walletType ? null : `cus_${id.split("__")[1] ?? ""}`, brand: "visa", last4: "4242", ...(walletType ? { walletType } : {}) };

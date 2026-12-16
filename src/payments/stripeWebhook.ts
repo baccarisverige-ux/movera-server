@@ -6,6 +6,7 @@ import { accountUpdated } from "./connect.js";
 import { connectPayoutFailed, handleCardEvent } from "./cardEvents.js";
 import { setupFailedEvent } from "./cardLimits.js";
 import { externalAccountEvent, sendBankNotices } from "./bankChange.js";
+import { runPayoutSchedules } from "./bankPayoutSchedule.js";
 import { verifyStripeSignature, type StripeApi, type StripeEvent, type StripePaymentsTable, type StripePurpose } from "./stripe.js";
 
 /**
@@ -143,6 +144,8 @@ export async function stripeWebhookRoutes(app: FastifyInstance, deps: { db: Db; 
       });
       // After commit: the driver's SMS / e-mail (a failed send stays for the card job; never fails the event).
       if (hold) await sendBankNotices(deps.db, now()).catch(() => 0);
+      // Fable step 2b: the account's payout schedule goes to manual right away (a failure stays for the card job).
+      if (hold) await runPayoutSchedules(deps.db, now()).catch(() => 0);
       return { received: true };
     });
   });
