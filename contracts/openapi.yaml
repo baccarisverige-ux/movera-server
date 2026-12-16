@@ -2492,7 +2492,9 @@ paths:
         on a contract below 0.18.228 (X-Contract-Version below 0.18.228, or no X-Contract-Version) gets the REAL balance in
         Wallet.balance / balances and no cardDebt, and no Quote.cardDebt, exactly as before (like the DEBT_MODEL_SINCE gate).
         Reason: an older app reads a negative balance as unpaid fees (texts ''You owe X'' and the pay-in-car fee line) and
-        would tell the rider the driver collects it in the car, which is false for a card debt (Q15).'
+        would tell the rider the driver collects it in the car, which is false for a card debt (Q15). GET /wallet/entries:
+        such an app gets kind charge for a card_debt_paid entry (money that left the wallet; an unknown kind would break its
+        list); an app on 0.18.228 or later gets card_debt_paid. Every other kind is sent as before.'
   /wallet/entries:
     get:
       operationId: listWalletEntries
@@ -31214,7 +31216,13 @@ components:
             oldest debt first, in ONE transaction under the rider row lock (lockRiderRow first, the existing lock order):
             a WalletEntry kind card_debt_paid (−x, tripId = the debt''s ride) and the debt lowered by x (0 left = paid, paid_by
             credit, notice paidByCredit). So a real balance above 0 and an open card debt never stay together (a disputed
-            debt is not touched). This is not a card try: it does not count in the 8.'
+            debt is not touched). This is not a card try: it does not count in the 8. An app built on a contract below 0.18.228
+            (X-Contract-Version below 0.18.228, or no X-Contract-Version) gets the REAL balance in Wallet.balance / balances
+            and no cardDebt, and no Quote.cardDebt, exactly as before (like the DEBT_MODEL_SINCE gate). Reason: an older app
+            reads a negative balance as unpaid fees (texts ''You owe X'' and the pay-in-car fee line) and would tell the rider
+            the driver collects it in the car, which is false for a card debt (Q15). GET /wallet/entries: such an app gets
+            kind charge for a card_debt_paid entry (money that left the wallet; an unknown kind would break its list); an
+            app on 0.18.228 or later gets card_debt_paid. Every other kind is sent as before.'
         tripId:
           $ref: '#/components/schemas/Id'
         at:
@@ -31246,7 +31254,9 @@ components:
             REAL balance in Wallet.balance / balances and no cardDebt, and no Quote.cardDebt, exactly as before (like the
             DEBT_MODEL_SINCE gate). Reason: an older app reads a negative balance as unpaid fees (texts ''You owe X'' and
             the pay-in-car fee line) and would tell the rider the driver collects it in the car, which is false for a card
-            debt (Q15).'
+            debt (Q15). GET /wallet/entries: such an app gets kind charge for a card_debt_paid entry (money that left the
+            wallet; an unknown kind would break its list); an app on 0.18.228 or later gets card_debt_paid. Every other kind
+            is sent as before.'
         updatedAt:
           $ref: '#/components/schemas/Timestamp'
         balances:
@@ -31264,7 +31274,9 @@ components:
             (X-Contract-Version below 0.18.228, or no X-Contract-Version) gets the REAL balance in Wallet.balance / balances
             and no cardDebt, and no Quote.cardDebt, exactly as before (like the DEBT_MODEL_SINCE gate). Reason: an older app
             reads a negative balance as unpaid fees (texts ''You owe X'' and the pay-in-car fee line) and would tell the rider
-            the driver collects it in the car, which is false for a card debt (Q15).'
+            the driver collects it in the car, which is false for a card debt (Q15). GET /wallet/entries: such an app gets
+            kind charge for a card_debt_paid entry (money that left the wallet; an unknown kind would break its list); an
+            app on 0.18.228 or later gets card_debt_paid. Every other kind is sent as before.'
     SavedPaymentMethod:
       type: object
       required:

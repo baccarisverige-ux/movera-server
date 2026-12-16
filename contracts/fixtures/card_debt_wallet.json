@@ -233,6 +233,32 @@
       }
     }
   ],
+  "entriesKind": [
+    {
+      "id": "older-app-sees-charge",
+      "contractVersion": "0.18.225",
+      "kind": "card_debt_paid",
+      "expect": "charge"
+    },
+    {
+      "id": "no-contract-version-sees-charge",
+      "contractVersion": null,
+      "kind": "card_debt_paid",
+      "expect": "charge"
+    },
+    {
+      "id": "new-app-sees-card-debt-paid",
+      "contractVersion": "0.18.228",
+      "kind": "card_debt_paid",
+      "expect": "card_debt_paid"
+    },
+    {
+      "id": "other-kinds-unchanged",
+      "contractVersion": "0.18.225",
+      "kind": "fee",
+      "expect": "fee"
+    }
+  ],
   "creditPays": [
     {
       "id": "W3-credit-pays-all",

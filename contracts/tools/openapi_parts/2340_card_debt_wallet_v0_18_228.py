@@ -46,7 +46,7 @@ _WP["balance"]["description"] += " " + _V228 + _DW["shownBalance"] + " " + _DW["
 _WP["balances"]["description"] += " " + _V228 + "the same rule per currency (shown balance = real − card debts)."
 _WK = S["WalletEntry"]["properties"]["kind"]
 _WK["enum"].append("card_debt_paid")
-_WK["description"] += " " + _V228 + "card_debt_paid = Movera credit paid a card debt (negative, tripId = the debt's ride). " + _DW["creditPaysDebt"]
+_WK["description"] += " " + _V228 + "card_debt_paid = Movera credit paid a card debt (negative, tripId = the debt's ride). " + _DW["creditPaysDebt"] + " " + _DW["olderApps"]
 PATHS["/wallet"]["get"]["description"] = (PATHS["/wallet"]["get"].get("description", "") + " " + _V228 + _DW["shownBalance"] + " " + _DW["olderApps"]).strip()
 
 # Quote: the card debt the next in-app ride takes, shown before confirm.

@@ -385,3 +385,80 @@ describe("contracts fixtures/card_debt_wallet.json replayed on the server", () =
     });
   }
 });
+
+describe("Fable F1: GET /wallet/entries and the card_debt_paid kind (debtWallet.olderApps)", () => {
+  it("0.18.228 sees card_debt_paid; an older app and no X-Contract-Version see charge; other kinds unchanged", async () => {
+    await db().deleteFrom("wallet_entries").where("rider_id", "=", rider.id).execute();
+    await feeOwed(500);
+    const t = await seedDebt(1_000);
+    await adminCredit(3_000);
+    const kinds = async (headers: Record<string, string>) => ((await as(headers, "GET", "/wallet/entries?limit=50")).body["items"] as Json[]).map((e) => [e["kind"], e["amount"]["amountMinor"], e["tripId"] ?? null]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    const fresh = await kinds(NEW);
+    expect(fresh).toEqual(expect.arrayContaining([["card_debt_paid", -1_000, t], ["fee", -500, expect.any(String)], ["adjustment", 3_000, null]]));
+    const old = await kinds(OLD);
+    expect(old).toEqual(fresh.map((e) => (e[0] === "card_debt_paid" ? ["charge", e[1], e[2]] : e)).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
+    expect(await kinds({})).toEqual(old);
+  });
+});
+
+describe("Fable F2: credit taken by a card debt while a ride with the wallet reserved is running", () => {
+  const onCard = () => sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card", "apple_pay", "google_pay"], cardPayments: { on: true, holdPercent: 20 } }));
+  async function runningRide(method: "cash" | "card") {
+    await driver.moveTo(PLACES.nearSergels);
+    await sim.advance(5);
+    await driver.moveTo(PLACES.nearSergels);
+    const pm = `pm_card__${rider.id}`;
+    if (method === "card") {
+      await onCard();
+      const there = await db().selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", pm).where("removed_at", "is", null).where("consent_at", "is not", null).executeTakeFirst();
+      if (!there) {
+        await db().deleteFrom("rider_cards").where("payment_method_id", "=", pm).execute();
+        expect((await rider.post("/rider/cards", { paymentMethodId: pm, consent: true })).status).toBe(201);
+      }
+    }
+    const quotes = await rider.quote({ categoryIds: ["economy"] });
+    const booked = await rider.post("/trips", { quoteId: quotes.body["quotes"][0].quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: method, ...(method === "card" ? { paymentMethodId: pm } : {}) });
+    expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+    const tripId = booked.body["tripId"] as string;
+    await sim.tick();
+    const offer = (await driver.offerFor(tripId))!;
+    expect((await driver.accept(offer)).status).toBe(200);
+    await drive(driver, tripId, "in_trip");
+    return tripId;
+  }
+  async function finish(tripId: string) {
+    await sim.advance(60);
+    await driver.moveTo(PLACES.medborgar);
+    await sim.advance(17 * 60);
+    await driver.moveTo(PLACES.medborgar);
+    const done = await driver.command(tripId, "complete");
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    return done.body;
+  }
+  for (const method of ["cash", "card"] as const) {
+    it(`${method}: the ride completes, the wallet never goes below 0, the ${method === "cash" ? "cash" : "card"} part is the rest`, async () => {
+      await rawCredit(5_000);
+      const tripId = await runningRide(method);
+      const reserved = Number((await db().selectFrom("trips").select("wallet_applied_minor").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).wallet_applied_minor ?? 0);
+      expect(reserved).toBeGreaterThan(0);
+      // A card debt of 4,500 is made now; the credit pays it at once (the wallet keeps 500).
+      const t = await seedDebt(4_500);
+      const { payCardDebtWithCredit } = await import("../../src/payments/cardDebtWallet.js");
+      await payCardDebtWithCredit(db(), rider.id, "SEK", sim.clock.now);
+      expect(await debtRow(t)).toMatchObject({ status: "paid", paid_by: "credit" });
+      expect(await realBalance()).toBe(500);
+      const done = await finish(tripId);
+      const trip = await db().selectFrom("trips").select(["fare_minor", "wallet_applied_minor", "cash_collected_minor", "card_state"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+      expect(await realBalance()).toBeGreaterThanOrEqual(0);
+      expect(Number(trip.wallet_applied_minor)).toBe(Math.min(500, Number(trip.fare_minor)));
+      if (method === "cash") {
+        expect((done["cashToCollect"] as { amountMinor: number }).amountMinor).toBe(Number(trip.fare_minor) - Number(trip.wallet_applied_minor));
+      } else {
+        fake.reset();
+        await cardSweep(db(), sim.clock.now);
+        const captured = fake.ops("capture").reduce((s, c) => s + Number(c["amountMinor"]), 0) + fake.ops("charge").reduce((s, c) => s + Number(c["amountMinor"]), 0);
+        expect(captured).toBe(Number(trip.fare_minor) - Number(trip.wallet_applied_minor));
+      }
+    });
+  }
+});
