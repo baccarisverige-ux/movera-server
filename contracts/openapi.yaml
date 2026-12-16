@@ -11666,17 +11666,19 @@ paths:
         /trips/{tripId}); only once the trip is terminal (tripStatus.terminal), else 409 invalid_transition, reason trip_not_ended.
         The driven path is made from the trip''s own GPS trace (the fixes of POST /driver/location kept in the trip trace,
         §12) from boarding to the end: fixes with accuracy ≤ 50 m, a step only once the car moved 25 m, no step faster than
-        150 km/h, then evenly thinned to at most maxPoints. At least 2 such points are needed. No usable trace (the trace
-        was deleted after liveDrivers.traceKeepDays, or never sent): the server''s road route (§10, OSRM or the straight-line
-        estimate) from the pickup through the stops to the drop-off. v0.18.194 (contract.json#routeEtaEverywhere): Every map
-        in the rider app, the driver app and the admin panel draws a route only when it has MORE than two points (a road line).
-        A line of two points or fewer (the straight estimate, source estimate, or a straight join of the stops) is never drawn:
-        no line until the road line is there, or the last real road line kept and marked approximate. The driven GPS trace
-        (admin) is real and is drawn as it is. A straight JOIN of points (two points, or three or more points joined straight:
-        the stops, the waypoints, the asked points) is never a road line either: the server sends no geometry for it (POST
-        /routes points [], GET /routes/driving coordinates [], GET /trips/{tripId}/path points [] with source estimate) and
-        no client draws one. The only straight piece allowed is the short connector (at most 300 m) from the car to the nearest
-        point of a real road line.'
+        150 km/h, then evenly thinned to at most maxPoints. At least 2 such points are needed. For the trip''s driver (v0.18.226,
+        contract.json#driverTripDetails.places): the pins rounded to 3 decimals and the line without its first and last ~150
+        m; no line under 300 m. No usable trace (the trace was deleted after liveDrivers.traceKeepDays, or never sent): the
+        server''s road route (§10, OSRM or the straight-line estimate) from the pickup through the stops to the drop-off.
+        (for the trip''s driver: masked as in driven). v0.18.194 (contract.json#routeEtaEverywhere): Every map in the rider
+        app, the driver app and the admin panel draws a route only when it has MORE than two points (a road line). A line
+        of two points or fewer (the straight estimate, source estimate, or a straight join of the stops) is never drawn: no
+        line until the road line is there, or the last real road line kept and marked approximate. The driven GPS trace (admin)
+        is real and is drawn as it is. A straight JOIN of points (two points, or three or more points joined straight: the
+        stops, the waypoints, the asked points) is never a road line either: the server sends no geometry for it (POST /routes
+        points [], GET /routes/driving coordinates [], GET /trips/{tripId}/path points [] with source estimate) and no client
+        draws one. The only straight piece allowed is the short connector (at most 300 m) from the car to the nearest point
+        of a real road line.'
       tags:
       - Trips
       x-actor:
