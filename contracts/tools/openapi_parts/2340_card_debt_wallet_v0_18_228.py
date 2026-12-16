@@ -30,7 +30,7 @@ _CD["properties"]["tries"] = i(_V228 + "counted tries so far (daily + next ride 
 _CD["properties"]["maxTries"] = i(_V228 + "cardDebtRetry.maxTries of the zone of the ride.", minimum=1, maximum=8)
 _CD["properties"]["lastTryAt"] = _tsn228()
 _CD["properties"]["lastResult"] = {"type": ["string", "null"], "enum": ["paid", "declined", "action_required", None]}
-_CD["properties"]["stopReason"] = {"type": ["string", "null"], "description": _V228 + "max_tries, authentication_required (off-session tries stopped; Pay now with the same card allowed), or the Stripe decline / advice code of a hard stop (debtWallet.hardStop); null while daily tries run."}
+_CD["properties"]["stopReason"] = {"type": ["string", "null"], "description": _V228 + "max_tries, authentication_required / authentication_not_handled (off-session tries stopped; Pay now with the same card allowed), or the Stripe decline / advice code of a hard stop (debtWallet.hardStop); null while daily tries run."}
 _CD["properties"]["paymentMethodLast4"] = {"type": ["string", "null"], "pattern": "^[0-9]{4}$", "description": "The card the server tries (last 4)."}
 _CD["description"] = _CD.get("description", "") + " " + _V228 + _DW["nextRide"] + " " + _DW["dailyRetry"]
 PATHS["/rider/card-debts"]["get"]["description"] += " " + _V228 + _CP["cardDebts"]

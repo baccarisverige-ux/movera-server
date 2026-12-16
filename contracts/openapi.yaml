@@ -27473,19 +27473,19 @@ paths:
         paid + receipt. 402 payment_declined | payment_action_required (details paymentIntentId; the app finishes 3-D Secure
         with GET /rider/cards/intents/{paymentIntentId} and repeats the call with paymentIntentId), same flow as a hold. 404
         card_debt_not_found; 409 card_debt_not_open (paid or waived), card_debt_disputed, card_debt_card_stopped (that card
-        was hard-stopped for this debt; a card stopped only for authentication_required IS allowed here). Counts as a try;
-        allowed after the 8 and while cardDebtRetry.enabled is false. Stop at once, without waiting for maxTries: a decline
-        whose Stripe decline_code is in hardStopDeclineCodes (lost, stolen, closed / invalid account, fraud, revoked, expired,
-        wrong number or expiry, not supported, do_not_try_again) or whose Stripe advice_code is in hardStopAdviceCodes (do_not_try_again,
-        confirm_card_data): status next_payment, stopReason = that code, and that card is NEVER tried again for this debt
-        (daily, next ride or Pay now: 409 card_debt_card_stopped); only another card, Apple Pay or Google Pay; notice tryStopped.
-        authentication_required (offSessionStopDeclineCodes) is not a dead card, the bank wants the rider: the OFF-session
-        tries on that card stop (daily and next ride; status next_payment, stopReason authentication_required), but Pay now
-        with the SAME card is allowed (on-session, 3-D Secure); notice tryNeedsYou. Soft declines (insufficient_funds, generic_decline,
-        do_not_honor, try_again_later, processing_error, ...) are retried. Source: list written from Stripe''s decline-code
-        documentation as known on 2026-12-16 (decline codes and advice codes); the live page could not be opened from the
-        build or review containers; to be checked against docs.stripe.com/declines/codes before card is switched ON. Card-network
-        guard (Fable step-1 review; Visa about 15 tries in 30 days, Mastercard 10 in 24 hours and 35 in 30 days): an OFF-session
+        was hard-stopped for this debt; a card stopped only for authentication_required / authentication_not_handled IS allowed
+        here). Counts as a try; allowed after the 8 and while cardDebtRetry.enabled is false. Stop at once, without waiting
+        for maxTries: a decline whose Stripe decline_code is in hardStopDeclineCodes (lost, stolen, closed / invalid account,
+        fraud, revoked, expired, wrong number or expiry, not supported, PIN tries exceeded) or whose Stripe advice_code is
+        in hardStopAdviceCodes (do_not_try_again, confirm_card_data): status next_payment, stopReason = that code, and that
+        card is NEVER tried again for this debt (daily, next ride or Pay now: 409 card_debt_card_stopped); only another card,
+        Apple Pay or Google Pay; notice tryStopped. authentication_required and authentication_not_handled (offSessionStopDeclineCodes)
+        are not a dead card, the bank wants the rider: the OFF-session tries on that card stop (daily and next ride; status
+        next_payment, stopReason = that code), but Pay now with the SAME card is allowed (on-session, 3-D Secure); notice
+        tryNeedsYou. Soft declines (insufficient_funds, generic_decline, do_not_honor, try_again_later, processing_error,
+        ...) are retried. Source: Stripe''s decline codes and advice codes, checked against the live pages docs.stripe.com/declines/codes
+        and docs.stripe.com/declines/card on 2026-12-16 (Fable); check again when card is switched ON. Card-network guard
+        (Fable step-1 review; Visa about 15 tries in 30 days, Mastercard 10 in 24 hours and 35 in 30 days): an OFF-session
         try (daily or next ride) is skipped when that card already has 14 off-session tries for this debt in the last 30 days,
         or 9 in the last 24 hours. A skipped try is not a try: no row, no notice, no charge. Pay now (on-session) is not limited
         by it. While support handles an objection to the debt, an admin marks it disputed (POST /admin/payments/card-debts/{tripId}/dispute
@@ -30022,12 +30022,12 @@ components:
             outbox key card_debt:<debtId>:<n>) right after that ride''s capture succeeds, never inside that ride''s fare,
             commission, driver earnings or receipt total. It counts as a try. After the 8 tries are used (W2) each next in-app
             ride still tries once; a card hard-stopped for the debt is NEVER tried again for it, and a card stopped for authentication_required
-            is not tried off-session again (another card, Apple Pay or Google Pay is; hardStop). The networkGuard applies.
-            A pay-in-car or wallet ride takes nothing (noCash). A disputed debt is not taken. Owner Q15 (2026-12-16, NO):
-            a pay-in-car trip never collects a card debt: it is not in the outstanding_fee line, not in cashToCollect / cashDue,
-            not in Rider.outstanding / outstandingByCurrency, not in the driver''s earnings, and nothing new goes to the driver
-            app. The debt stays for the daily try, the next ride paid in the app or Pay now. The older pay-in-car fee debts
-            (real negative balance) are collected in the car exactly as before.'
+            / authentication_not_handled is not tried off-session again (another card, Apple Pay or Google Pay is; hardStop).
+            The networkGuard applies. A pay-in-car or wallet ride takes nothing (noCash). A disputed debt is not taken. Owner
+            Q15 (2026-12-16, NO): a pay-in-car trip never collects a card debt: it is not in the outstanding_fee line, not
+            in cashToCollect / cashDue, not in Rider.outstanding / outstandingByCurrency, not in the driver''s earnings, and
+            nothing new goes to the driver app. The debt stays for the daily try, the next ride paid in the app or Pay now.
+            The older pay-in-car fee debts (real negative balance) are collected in the car exactly as before.'
     RouteQuote:
       type: object
       description: 'Price for a route change after request; apply with PATCH /trips/{tripId}. Priced from the booking (owner
@@ -56604,14 +56604,15 @@ components:
         outbox key card_debt:<debtId>:<n>) right after that ride''s capture succeeds, never inside that ride''s fare, commission,
         driver earnings or receipt total. It counts as a try. After the 8 tries are used (W2) each next in-app ride still
         tries once; a card hard-stopped for the debt is NEVER tried again for it, and a card stopped for authentication_required
-        is not tried off-session again (another card, Apple Pay or Google Pay is; hardStop). The networkGuard applies. A pay-in-car
-        or wallet ride takes nothing (noCash). A disputed debt is not taken. Owner 2026-12-15: a server job tries each open
-        card debt on its saved card / Apple Pay / Google Pay (the ride''s payment method, off-session) once a day: due when
-        24 h / triesPerDay have passed since its last try (or since it was made), while tries < maxTries, never when cardDebtRetry.enabled
-        is false (of the zone of the debt''s ride), never while disputed, never on a hard-stopped card or a card stopped for
-        authentication_required, never past the networkGuard. One outbox key per try (card_debt:<debtId>:<n>, n = the try
-        number), so two server copies or a rerun never charge twice. All tries used without payment: status next_payment,
-        stopReason max_tries. At most 3 a day (triesPerDay) and the networkGuard keep it within the card networks'' limits.'
+        / authentication_not_handled is not tried off-session again (another card, Apple Pay or Google Pay is; hardStop).
+        The networkGuard applies. A pay-in-car or wallet ride takes nothing (noCash). A disputed debt is not taken. Owner
+        2026-12-15: a server job tries each open card debt on its saved card / Apple Pay / Google Pay (the ride''s payment
+        method, off-session) once a day: due when 24 h / triesPerDay have passed since its last try (or since it was made),
+        while tries < maxTries, never when cardDebtRetry.enabled is false (of the zone of the debt''s ride), never while disputed,
+        never on a hard-stopped card or a card stopped for authentication_required / authentication_not_handled, never past
+        the networkGuard. One outbox key per try (card_debt:<debtId>:<n>, n = the try number), so two server copies or a rerun
+        never charge twice. All tries used without payment: status next_payment, stopReason max_tries. At most 3 a day (triesPerDay)
+        and the networkGuard keep it within the card networks'' limits.'
       required:
       - amount
       - tripId
@@ -56679,9 +56680,9 @@ components:
           type:
           - string
           - 'null'
-          description: 'v0.18.228 (contract.json#debtWallet): max_tries, authentication_required (off-session tries stopped;
-            Pay now with the same card allowed), or the Stripe decline / advice code of a hard stop (debtWallet.hardStop);
-            null while daily tries run.'
+          description: 'v0.18.228 (contract.json#debtWallet): max_tries, authentication_required / authentication_not_handled
+            (off-session tries stopped; Pay now with the same card allowed), or the Stripe decline / advice code of a hard
+            stop (debtWallet.hardStop); null while daily tries run.'
         paymentMethodLast4:
           type:
           - string
@@ -57647,19 +57648,19 @@ components:
         next in-app ride (W2) and Pay now are allowed beyond it and are still recorded and counted. NOT tries: the one end-of-ride
         try (W1), Movera credit paying it down, and a try skipped by the networkGuard. Stop at once, without waiting for maxTries:
         a decline whose Stripe decline_code is in hardStopDeclineCodes (lost, stolen, closed / invalid account, fraud, revoked,
-        expired, wrong number or expiry, not supported, do_not_try_again) or whose Stripe advice_code is in hardStopAdviceCodes
+        expired, wrong number or expiry, not supported, PIN tries exceeded) or whose Stripe advice_code is in hardStopAdviceCodes
         (do_not_try_again, confirm_card_data): status next_payment, stopReason = that code, and that card is NEVER tried again
         for this debt (daily, next ride or Pay now: 409 card_debt_card_stopped); only another card, Apple Pay or Google Pay;
-        notice tryStopped. authentication_required (offSessionStopDeclineCodes) is not a dead card, the bank wants the rider:
-        the OFF-session tries on that card stop (daily and next ride; status next_payment, stopReason authentication_required),
-        but Pay now with the SAME card is allowed (on-session, 3-D Secure); notice tryNeedsYou. Soft declines (insufficient_funds,
-        generic_decline, do_not_honor, try_again_later, processing_error, ...) are retried. Source: list written from Stripe''s
-        decline-code documentation as known on 2026-12-16 (decline codes and advice codes); the live page could not be opened
-        from the build or review containers; to be checked against docs.stripe.com/declines/codes before card is switched
-        ON. Card-network guard (Fable step-1 review; Visa about 15 tries in 30 days, Mastercard 10 in 24 hours and 35 in 30
-        days): an OFF-session try (daily or next ride) is skipped when that card already has 14 off-session tries for this
-        debt in the last 30 days, or 9 in the last 24 hours. A skipped try is not a try: no row, no notice, no charge. Pay
-        now (on-session) is not limited by it.'
+        notice tryStopped. authentication_required and authentication_not_handled (offSessionStopDeclineCodes) are not a dead
+        card, the bank wants the rider: the OFF-session tries on that card stop (daily and next ride; status next_payment,
+        stopReason = that code), but Pay now with the SAME card is allowed (on-session, 3-D Secure); notice tryNeedsYou. Soft
+        declines (insufficient_funds, generic_decline, do_not_honor, try_again_later, processing_error, ...) are retried.
+        Source: Stripe''s decline codes and advice codes, checked against the live pages docs.stripe.com/declines/codes and
+        docs.stripe.com/declines/card on 2026-12-16 (Fable); check again when card is switched ON. Card-network guard (Fable
+        step-1 review; Visa about 15 tries in 30 days, Mastercard 10 in 24 hours and 35 in 30 days): an OFF-session try (daily
+        or next ride) is skipped when that card already has 14 off-session tries for this debt in the last 30 days, or 9 in
+        the last 24 hours. A skipped try is not a try: no row, no notice, no charge. Pay now (on-session) is not limited by
+        it.'
       required:
       - n
       - kind
@@ -57739,10 +57740,10 @@ components:
         DriverAppConfig has no such field. Owner 2026-12-15: a server job tries each open card debt on its saved card / Apple
         Pay / Google Pay (the ride''s payment method, off-session) once a day: due when 24 h / triesPerDay have passed since
         its last try (or since it was made), while tries < maxTries, never when cardDebtRetry.enabled is false (of the zone
-        of the debt''s ride), never while disputed, never on a hard-stopped card or a card stopped for authentication_required,
-        never past the networkGuard. One outbox key per try (card_debt:<debtId>:<n>, n = the try number), so two server copies
-        or a rerun never charge twice. All tries used without payment: status next_payment, stopReason max_tries. At most
-        3 a day (triesPerDay) and the networkGuard keep it within the card networks'' limits.'
+        of the debt''s ride), never while disputed, never on a hard-stopped card or a card stopped for authentication_required
+        / authentication_not_handled, never past the networkGuard. One outbox key per try (card_debt:<debtId>:<n>, n = the
+        try number), so two server copies or a rerun never charge twice. All tries used without payment: status next_payment,
+        stopReason max_tries. At most 3 a day (triesPerDay) and the networkGuard keep it within the card networks'' limits.'
       properties:
         enabled:
           type: boolean
@@ -57769,8 +57770,8 @@ components:
         paid + receipt. 402 payment_declined | payment_action_required (details paymentIntentId; the app finishes 3-D Secure
         with GET /rider/cards/intents/{paymentIntentId} and repeats the call with paymentIntentId), same flow as a hold. 404
         card_debt_not_found; 409 card_debt_not_open (paid or waived), card_debt_disputed, card_debt_card_stopped (that card
-        was hard-stopped for this debt; a card stopped only for authentication_required IS allowed here). Counts as a try;
-        allowed after the 8 and while cardDebtRetry.enabled is false.'
+        was hard-stopped for this debt; a card stopped only for authentication_required / authentication_not_handled IS allowed
+        here). Counts as a try; allowed after the 8 and while cardDebtRetry.enabled is false.'
       required:
       - paymentMethodId
       properties:

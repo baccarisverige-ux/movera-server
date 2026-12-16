@@ -934,7 +934,7 @@
       }
     },
     {
-      "id": "hard-stop-do-not-try-again-decline",
+      "id": "hard-stop-pin-try-exceeded",
       "kind": "next_ride",
       "before": {
         "status": "open",
@@ -942,13 +942,13 @@
       },
       "paymentMethodId": "pm_a",
       "result": "declined",
-      "declineCode": "do_not_try_again",
+      "declineCode": "pin_try_exceeded",
       "adviceCode": null,
       "maxTries": 8,
       "expect": {
         "status": "next_payment",
         "tries": 5,
-        "stopReason": "do_not_try_again",
+        "stopReason": "pin_try_exceeded",
         "stoppedPaymentMethodIds": [
           "pm_a"
         ],
@@ -971,6 +971,28 @@
         "status": "next_payment",
         "tries": 3,
         "stopReason": "authentication_required",
+        "stoppedPaymentMethodIds": [],
+        "offSessionStoppedPaymentMethodIds": [
+          "pm_a"
+        ]
+      }
+    },
+    {
+      "id": "hard-stop-authentication-not-handled",
+      "kind": "daily",
+      "before": {
+        "status": "open",
+        "tries": 1
+      },
+      "paymentMethodId": "pm_a",
+      "result": "declined",
+      "declineCode": "authentication_not_handled",
+      "adviceCode": null,
+      "maxTries": 8,
+      "expect": {
+        "status": "next_payment",
+        "tries": 2,
+        "stopReason": "authentication_not_handled",
         "stoppedPaymentMethodIds": [],
         "offSessionStoppedPaymentMethodIds": [
           "pm_a"
