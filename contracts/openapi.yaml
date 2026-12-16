@@ -56498,7 +56498,10 @@ components:
           description: Stripe PaymentMethod id (pm_...).
         brand:
           type: string
-          description: visa, mastercard, amex, ...
+          description: 'visa, mastercard, amex, ... v0.18.226 (contract.json#cardPayments): SavedCard.brand may be "link":
+            a saved payment method of type link (Stripe Link) has no card object, so the server reports brand "link" (last4
+            "0000", no expiry from Stripe) instead of the former fallback "card". Every other brand is unchanged; an Apple
+            Pay / Google Pay card keeps its card brand (walletBinding reads its wallet type separately).'
         last4:
           type: string
           pattern: ^[0-9]{4}$

@@ -119,7 +119,7 @@ export interface StripeCardApi {
   createCustomerSession(input: { customerId: string }): Promise<{ clientSecret: string }>;
   /** The platform's available balance in a currency (minor units), for the check before the weekly transfers. */
   availableBalance(currency: string): Promise<number>;
-  paymentMethod(id: string): Promise<{ id: string; customerId: string | null; brand: string; last4: string; expMonth?: number; expYear?: number; /** v0.18.226 walletBinding: card.wallet.type (apple_pay / google_pay); absent for a plain card. */ walletType?: string }>;
+  paymentMethod(id: string): Promise<{ id: string; customerId: string | null; brand: string; last4: string; expMonth?: number; expYear?: number; /** v0.18.226 walletBinding: card.wallet.type (apple_pay / google_pay); absent for a plain card. */ walletType?: string; /** v0.18.226 savedCardBrandLink: the payment method type (card, link, ...). */ type?: string }>;
   detachPaymentMethod(id: string): Promise<void>;
   /** Fable research M6 (GDPR erase): deletes the rider's Stripe customer (and her saved cards at Stripe). Gone = done. */
   deleteCustomer?(customerId: string): Promise<void>;
@@ -269,7 +269,11 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     async paymentMethod(id) {
       const pm = await get(`payment_methods/${encodeURIComponent(id)}`);
       const c = (pm["card"] ?? {}) as Record<string, unknown>;
-      return { id: String(pm["id"]), customerId: pm["customer"] ? String(pm["customer"]) : null, brand: String(c["brand"] ?? "card"), last4: String(c["last4"] ?? "0000"), ...(typeof c["exp_month"] === "number" ? { expMonth: c["exp_month"] } : {}), ...(typeof c["exp_year"] === "number" ? { expYear: c["exp_year"] } : {}), ...(typeof (c["wallet"] as Record<string, unknown> | null | undefined)?.["type"] === "string" ? { walletType: String((c["wallet"] as Record<string, unknown>)["type"]) } : {}) };
+      const type = typeof pm["type"] === "string" ? pm["type"] : undefined;
+      const wallet = (c["wallet"] as Record<string, unknown> | null | undefined)?.["type"];
+      // v0.18.226 savedCardBrandLink: a Link payment method has no card object; its brand is "link" (was "card").
+      const brand = typeof c["brand"] === "string" ? c["brand"] : type === "link" ? "link" : "card";
+      return { id: String(pm["id"]), customerId: pm["customer"] ? String(pm["customer"]) : null, brand, last4: String(c["last4"] ?? "0000"), ...(typeof c["exp_month"] === "number" ? { expMonth: c["exp_month"] } : {}), ...(typeof c["exp_year"] === "number" ? { expYear: c["exp_year"] } : {}), ...(type ? { type } : {}), ...(typeof wallet === "string" ? { walletType: wallet } : {}) };
     },
     async detachPaymentMethod(id) {
       await post(`payment_methods/${encodeURIComponent(id)}/detach`, {});

@@ -15411,6 +15411,10 @@
     "walletBinding": {
       "since": "0.18.226",
       "rule": "Fable security H2 (0.18.226): a ride paid by apple_pay or google_pay sends the one-time pm_ of the wallet sheet; before any hold the server reads that payment method from Stripe: its card.wallet.type must be the ride's method (apple_pay / google_pay) and it must not belong to another rider's Stripe customer, else HTTP 400 invalid_request reason payment_method_not_available and nothing is held. A ride paid by card keeps the rule of savedCards (the pm_ must be in the rider's own rider_cards, else 400 card_not_found). An adopted hold (paymentMethodId = a pi_ after 3-D Secure, at booking, switch or same-card re-confirm) must carry a payment method that fits the ride's method by the same rule (card: in her rider_cards; apple_pay / google_pay: the wallet type), else 402 payment_declined. A route change's adopted extra hold must be on the ride's own payment method. The same rule holds at booking, at a switch, at a same-card re-confirm and for a route change's extra hold."
+    },
+    "savedCardBrandLink": {
+      "since": "0.18.226",
+      "rule": "SavedCard.brand may be \"link\": a saved payment method of type link (Stripe Link) has no card object, so the server reports brand \"link\" (last4 \"0000\", no expiry from Stripe) instead of the former fallback \"card\". Every other brand is unchanged; an Apple Pay / Google Pay card keeps its card brand (walletBinding reads its wallet type separately)."
     }
   },
   "driverPayoutDetails": {

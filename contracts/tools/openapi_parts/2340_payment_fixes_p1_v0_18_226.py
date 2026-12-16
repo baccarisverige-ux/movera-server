@@ -47,3 +47,6 @@ for _path, _m in (("/rider/cards/setup-intent", "post"), ("/rider/cards", "post"
     PATHS[_path][_m]["description"] = (PATHS[_path][_m].get("description", "") + _BLK).strip()
 for _path, _m in (("/trips", "post"), ("/trips/{tripId}", "patch")):
     PATHS[_path][_m]["description"] += " " + _V226 + _WB["rule"]
+# Step 1 add (asked for P2): SavedCard.brand may be "link" (Stripe Link has no card object).
+S["SavedCard"]["properties"]["brand"] = dict(S["SavedCard"]["properties"]["brand"])
+S["SavedCard"]["properties"]["brand"]["description"] = (S["SavedCard"]["properties"]["brand"].get("description", "") + " " + _V226 + _CP226["savedCardBrandLink"]["rule"]).strip()
