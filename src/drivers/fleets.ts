@@ -14,6 +14,9 @@ export type FleetRow = {
   owner_driver_id: string;
   status: "pending" | "approved" | "rejected" | "blocked";
   code: string | null;
+  vat_number?: string | null;
+  vat_registered?: boolean | null;
+  vat_registered_from?: Date | null;
   review_note: string | null;
   version: number;
   created_at: Date;

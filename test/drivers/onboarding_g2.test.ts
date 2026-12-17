@@ -6,7 +6,7 @@ import { loadDriver } from "../../src/drivers/service.js";
 import type { OnboardingSettings } from "../../src/drivers/onboardingSettings.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
-import { approveDriverDocuments, approveFleetDocuments, approveVehicleDocuments, signup } from "../support/seed.js";
+import { approveDriverDocuments, approveFleetDocuments, approveVehicleDocuments, recordVatAnswer, signup } from "../support/seed.js";
 import { call, signIn, testWorld } from "../support/world.js";
 
 /**
@@ -70,6 +70,7 @@ async function activate(who: Who) {
 }
 async function approveFleet(who: Who) {
   const fleet = (await call(app, "GET", `/admin/fleets/${FLEET[who]}`, sup.headers)).json().fleet;
+  await recordVatAnswer(database.db, FLEET[who]!);
   const res = await call(app, "POST", `/admin/fleets/${FLEET[who]}/review`, sup.headers, { expectedVersion: fleet.version, decision: "approved" });
   expect(res.statusCode).toBe(200);
   return res.json().code as string;

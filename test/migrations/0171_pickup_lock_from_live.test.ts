@@ -43,7 +43,7 @@ describe("0171_pickup_lock on a database at 0170 (the live server)", () => {
     const before = (await q(`SELECT * FROM quotes ORDER BY quote_id`)).rows;
 
     // v0.18.223: 0172_card_payments (CARD-APPLEPAY) and v0.18.224: 0173_airport_pickups follow in the same start.
-    expect(await migrate(database.pool)).toEqual(["0171_pickup_lock.sql", "0172_card_payments.sql", "0173_airport_pickups.sql", "0174_payout_adjustments.sql", "0175_card_review_fixes.sql", "0176_refund_destination_card.sql", "0177_card_transfer_refusals.sql", "0210_fleet_licence_number.sql", "0211_document_confirmations.sql"]);
+    expect(await migrate(database.pool)).toEqual(["0171_pickup_lock.sql", "0172_card_payments.sql", "0173_airport_pickups.sql", "0174_payout_adjustments.sql", "0175_card_review_fixes.sql", "0176_refund_destination_card.sql", "0177_card_transfer_refusals.sql", "0185_seller_details.sql", "0186_ride_invoices.sql", "0210_fleet_licence_number.sql", "0211_document_confirmations.sql"]);
     const after = (await q(`SELECT * FROM quotes ORDER BY quote_id`)).rows;
     expect(after).toEqual(before.map((r) => ({ ...r, batch_id: null, lock_root_id: null, surge_until: null, pickup_lock_meters: null })));
     const cols = await columns(q);

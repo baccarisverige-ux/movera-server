@@ -37,7 +37,7 @@ const many = z.union([z.string(), z.array(z.string())]).optional().transform((v)
 const Page = { cursor: z.string().max(512).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) };
 // v0.18.161 (contract.json#adminListFilters.carZones): both lists take zoneId / zoneIds / country like the other admin
 // lists (zoneFilter.ts): strict (an unknown key is 400 unknown_filter), a named zone outside the admin's is 403.
-const FleetsQuery = { ...Page, ...TotalQuery, status: many, q: z.string().max(100).optional(), ...ZoneFilterQuery };
+const FleetsQuery = { ...Page, ...TotalQuery, status: many, q: z.string().max(100).optional(), addressMissing: z.enum(["true", "false"]).transform((v) => v === "true").optional(), vatUnknown: z.enum(["true", "false"]).transform((v) => v === "true").optional(), ...ZoneFilterQuery };
 const VehiclesQuery = { ...Page, ...TotalQuery, status: many, driverId: ID.optional(), fleetId: ID.optional(), categoryId: z.string().regex(/^[a-z][a-z0-9_]{1,39}$/).optional(), q: z.string().max(100).optional(), ...ZoneFilterQuery };
 const FleetReviewBody = z.object({ ...Version, decision: z.enum(["approved", "rejected", "blocked"]), note: z.string().max(1000).optional() });
 const VersionBody = z.object(Version);

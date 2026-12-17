@@ -99,6 +99,15 @@ export async function approveVehicleDocuments(db: Db, vehicleId: string, driverI
   }
 }
 
+/**
+ * v0.18.226 step 2G (contract.json#sellerDetails.approval): a NEW company approval needs the VAT answer, which the admin
+ * records from the company's documents. Tests that approve a company give it "not VAT registered" here when it has no
+ * answer yet (the admin write itself is tested in test/drivers/seller_details.test.ts and vat_answer.test.ts).
+ */
+export async function recordVatAnswer(db: Db, fleetId: string): Promise<void> {
+  await db.updateTable("fleets").set({ vat_registered: false }).where("fleet_id", "=", fleetId).where("vat_registered", "is", null).execute();
+}
+
 /** Approves every required fleet (company) document on the owner's account. */
 export async function approveFleetDocuments(db: Db, ownerId: string, only?: string[]): Promise<void> {
   const { requiredDocuments } = await import("../../src/drivers/onboardingRules.js");

@@ -23,6 +23,7 @@ import { walletBalance } from "../../riders/wallet.js";
 import { countTrip } from "../../bonuses/counting.js";
 import { creditAtEnd, creditEndSet, lowerMoveraLines, writeMoveraCredit } from "../../finance/moveraCredit.js";
 import { previewTaximeter, receiptNumberSet } from "../../finance/taximeter.js";
+import { guardSellerSnapshot } from "../../finance/invoices.js";
 
 /* ---------------------------------------------------------------- the rider ends early */
 
@@ -53,6 +54,8 @@ export async function endEarly(trx: Trx, riderId: string, tripId: string, body: 
     set: { ...money, ...keptChange(trip, money), cancellation: JSON.stringify(cancellation), end_info: JSON.stringify(info), ended_by_command: "end_early", ended_at: now, payment_status: "captured", cash_collected_minor: cashPart(trip, money.fare_minor - wallet - moveraCredit), wallet_applied_minor: wallet, ...creditSet, ...(await receiptNumberSet(trx, trip, now)), rating_status: "pending", driver_rating_status: "pending" },
   });
   await creditTrip(trx, ended, now);
+  // v0.18.226 (contract.json#sellerDetails.invoice.snapshot): the seller snapshot, in the ending transaction.
+  await guardSellerSnapshot(trx, ended, now);
   // S5 J6 (contract.json#moneyBase.adminFare): the admin's change to the driver's pay is paid with the trip.
   if (ended.driver_id) await credit(trx, { driverId: ended.driver_id, tripId: ended.trip_id, kind: "adjustment", currency: ended.currency, amount: Number(ended.driver_adjustments_minor ?? 0) }, now);
   await settleDebt(trx, ended, debt, money.fare_minor, now);
@@ -261,6 +264,8 @@ export async function completeTrip(trx: Trx, who: { actor: "driver" | "admin"; s
     set: { ...money, ...keptChange(trip, money), ended_by_command: "complete", ended_at: now, payment_status: "captured", cash_collected_minor: cash, wallet_applied_minor: wallet, ...creditSet, ...(await receiptNumberSet(trx, trip, now)), rating_status: "pending", driver_rating_status: "pending" },
   });
   await creditTrip(trx, done, now);
+  // v0.18.226 (contract.json#sellerDetails.invoice.snapshot): the seller snapshot, in the ending transaction.
+  await guardSellerSnapshot(trx, done, now);
   // S5 J6 (contract.json#moneyBase.adminFare): the admin's change to the driver's pay is paid with the trip.
   if (done.driver_id) await credit(trx, { driverId: done.driver_id, tripId: done.trip_id, kind: "adjustment", currency: done.currency, amount: Number(done.driver_adjustments_minor ?? 0) }, now);
   await settleDebt(trx, done, debt, cash + wallet + moveraCredit, now);
@@ -292,7 +297,10 @@ export async function rateTrip(trx: Trx, who: { actor: "rider" | "driver"; subje
     // v0.18.10 (owner G8 Q1): after the rider's early end both sides rate.
     (trip.status === "cancelled_by_rider" && trip.ended_by_command === "end_early");
   const column = who.actor === "rider" ? "rating_status" : "driver_rating_status";
-  if (!allowed || trip[column] !== "pending") {
+  // v0.18.226 P1b 2D (owner 2026-12-16, rider trip details "Rate your ride"): the rider's skipped rating may still be
+  // submitted once later; a submitted rating stays final. The driver's side is unchanged (a skip is final).
+  const open = trip[column] === "pending" || (who.actor === "rider" && trip[column] === "skipped" && !rating.skip);
+  if (!allowed || !open) {
     throw new ApiError("invalid_transition", allowed ? "This trip was already rated." : "This trip cannot be rated.", { reason: allowed ? "already_rated" : "rating_not_allowed", projection: tripProjection(trip, who.actor) });
   }
   // v0.18.43 §64 (fix job 10, contract.json#blockedPairs.rating): "don't match again" only at ≤ atStars while on;
