@@ -6506,7 +6506,19 @@ paths:
         refunds (400 refund_too_large); only a paid ended trip (409 not_paid). fromDriver true (''take from driver'', owner
         decision 31): the driver loses his share of the refunded money (an earnings adjustment − share), now also in driverTotal
         / driverAdjustments. The rider chooses where the money goes (POST /rider/refunds/{refundId}/destination); the admin
-        marks a Swish / bank refund paid (POST /admin/refunds/{refundId}/paid, finance.edit). Lists: GET /admin/refunds/payouts.'
+        marks a Swish / bank refund paid (POST /admin/refunds/{refundId}/paid, finance.edit). Lists: GET /admin/refunds/payouts.
+        v0.18.226 (contract.json#adminApproval): Counted actions (0.18.226): POST /admin/trips/{tripId}/refund (action trip.refund),
+        POST /admin/refunds/{refundId}/paid (refund.paid: a Swish / bank refund paid by hand), POST /admin/riders/{riderId}/fees/{tripId}/stripe-refund
+        (rider.fee_stripe_refund). Every other admin action runs at once as before. The amount compared is the money that
+        leaves Movera in that currency, and for a trip refund the TOTAL on that trip: refunds already made + requests still
+        waiting for a second admin + this one, so splitting never beats the maximum (100 + 100 over 150 → the second waits).
+        A refund paid by hand compares the trip''s refunds total; a fee refund compares the fee payment''s amount + its waiting
+        requests. When no other admin could approve (no other ACTIVE admin with that right covering the zone; the staging
+        test admin ADMIN_TEST_EMAIL never counts), the requester sends secondFactor { totpCode | recoveryCode } in the same
+        call: right → the action runs at once, audited <action>.self_approved_2fa; no code → 403 forbidden reason second_factor_required;
+        not set up → 403 reason totp_not_enrolled (''Set up two-step sign-in to approve amounts over the limit.''); wrong
+        → 403 invalid_totp_code (counted for the sign-in lock). While another admin could approve, a code is not enough: the
+        request waits.'
       tags:
       - Admin · Trips
       x-actor:
@@ -6550,6 +6562,30 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+        '202':
+          description: 'v0.18.226 (contract.json#adminApproval): Over the maximum (switch ON) the action does NOT move money:
+            it answers 202 { status: pending_approval, approvalId, action, targetId, requestedAt } and waits in the approvals
+            queue (24 hours, then expired: nothing happens). Approval.amount { amountMinor, currency } is shown in the list.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - pending_approval
+                  approvalId:
+                    $ref: '#/components/schemas/Id'
+                  action:
+                    type: string
+                  targetId:
+                    $ref: '#/components/schemas/Id'
+                  requestedAt:
+                    $ref: '#/components/schemas/Timestamp'
+                required:
+                - status
+                - approvalId
   /admin/trips/{tripId}/adjust:
     post:
       operationId: adminAdjustTrip
@@ -16475,7 +16511,18 @@ paths:
       operationId: adminMarkRefundPaid
       summary: Mark a Swish / bank refund as paid
       description: 'v0.18.13 (audit M4: served since v0.18.10, now in the paths). 409 conflict reason already_paid or no_payout
-        (the rider has not chosen Swish or bank). Written in the audit (refund.paid).'
+        (the rider has not chosen Swish or bank). Written in the audit (refund.paid). v0.18.226 (contract.json#adminApproval):
+        Counted actions (0.18.226): POST /admin/trips/{tripId}/refund (action trip.refund), POST /admin/refunds/{refundId}/paid
+        (refund.paid: a Swish / bank refund paid by hand), POST /admin/riders/{riderId}/fees/{tripId}/stripe-refund (rider.fee_stripe_refund).
+        Every other admin action runs at once as before. The amount compared is the money that leaves Movera in that currency,
+        and for a trip refund the TOTAL on that trip: refunds already made + requests still waiting for a second admin + this
+        one, so splitting never beats the maximum (100 + 100 over 150 → the second waits). A refund paid by hand compares
+        the trip''s refunds total; a fee refund compares the fee payment''s amount + its waiting requests. When no other admin
+        could approve (no other ACTIVE admin with that right covering the zone; the staging test admin ADMIN_TEST_EMAIL never
+        counts), the requester sends secondFactor { totpCode | recoveryCode } in the same call: right → the action runs at
+        once, audited <action>.self_approved_2fa; no code → 403 forbidden reason second_factor_required; not set up → 403
+        reason totp_not_enrolled (''Set up two-step sign-in to approve amounts over the limit.''); wrong → 403 invalid_totp_code
+        (counted for the sign-in lock). While another admin could approve, a code is not enough: the request waits.'
       tags:
       - Admin · Money
       x-actor:
@@ -16522,6 +16569,30 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+        '202':
+          description: 'v0.18.226 (contract.json#adminApproval): Over the maximum (switch ON) the action does NOT move money:
+            it answers 202 { status: pending_approval, approvalId, action, targetId, requestedAt } and waits in the approvals
+            queue (24 hours, then expired: nothing happens). Approval.amount { amountMinor, currency } is shown in the list.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - pending_approval
+                  approvalId:
+                    $ref: '#/components/schemas/Id'
+                  action:
+                    type: string
+                  targetId:
+                    $ref: '#/components/schemas/Id'
+                  requestedAt:
+                    $ref: '#/components/schemas/Timestamp'
+                required:
+                - status
+                - approvalId
   /admin/auth/sign-in-locks/unlock:
     post:
       operationId: unlockSignIn
@@ -20800,7 +20871,18 @@ paths:
         a card refund; only the rest goes to the wallet. A paidTwice payment with an overpaid part gives back only that part
         (a Stripe part refund; the fee stays paid); charge.refunded counts when amount_refunded equals what was asked. A Waive
         of a fee that a card paid in part flags those card payments paidTwice (overpaid = their amount). Lock order also in
-        waive and reverse no-show: the rider row before the trip row.'
+        waive and reverse no-show: the rider row before the trip row. v0.18.226 (contract.json#adminApproval): Counted actions
+        (0.18.226): POST /admin/trips/{tripId}/refund (action trip.refund), POST /admin/refunds/{refundId}/paid (refund.paid:
+        a Swish / bank refund paid by hand), POST /admin/riders/{riderId}/fees/{tripId}/stripe-refund (rider.fee_stripe_refund).
+        Every other admin action runs at once as before. The amount compared is the money that leaves Movera in that currency,
+        and for a trip refund the TOTAL on that trip: refunds already made + requests still waiting for a second admin + this
+        one, so splitting never beats the maximum (100 + 100 over 150 → the second waits). A refund paid by hand compares
+        the trip''s refunds total; a fee refund compares the fee payment''s amount + its waiting requests. When no other admin
+        could approve (no other ACTIVE admin with that right covering the zone; the staging test admin ADMIN_TEST_EMAIL never
+        counts), the requester sends secondFactor { totpCode | recoveryCode } in the same call: right → the action runs at
+        once, audited <action>.self_approved_2fa; no code → 403 forbidden reason second_factor_required; not set up → 403
+        reason totp_not_enrolled (''Set up two-step sign-in to approve amounts over the limit.''); wrong → 403 invalid_totp_code
+        (counted for the sign-in lock). While another admin could approve, a code is not enough: the request waits.'
       tags:
       - Admin · People
       x-actor:
@@ -20839,6 +20921,30 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+        '202':
+          description: 'v0.18.226 (contract.json#adminApproval): Over the maximum (switch ON) the action does NOT move money:
+            it answers 202 { status: pending_approval, approvalId, action, targetId, requestedAt } and waits in the approvals
+            queue (24 hours, then expired: nothing happens). Approval.amount { amountMinor, currency } is shown in the list.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - pending_approval
+                  approvalId:
+                    $ref: '#/components/schemas/Id'
+                  action:
+                    type: string
+                  targetId:
+                    $ref: '#/components/schemas/Id'
+                  requestedAt:
+                    $ref: '#/components/schemas/Timestamp'
+                required:
+                - status
+                - approvalId
   /admin/payments/stripe-status:
     get:
       operationId: adminStripeStatus
@@ -28168,6 +28274,101 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /admin/payments/second-approval:
+    get:
+      operationId: adminGetSecondApproval
+      summary: Second approver for refunds (setting)
+      description: 'v0.18.226 (contract.json#adminApproval): GET /admin/payments/second-approval (finance.read) → { on, maxMinor
+        { CUR: minor }, defaults { on, maxMinor }, updatedAt?, updatedBy? }. PUT { on, maxMinor, reason, totpCode | recoveryCode
+        } super admin only (403 missing_permission); every change needs a reason 3..300 (400 reason_required) and the caller''s
+        fresh second factor through adminTwoFactor.freshCode (not enrolled → 403 totp_not_enrolled; wrong → 403 invalid_totp_code,
+        counted; locked → 429 sign_in_locked); audited approval.settings_update with before / after / reason. No row = the
+        defaults: ON, 2 000 kr (SEK 200000) and 180 EUR (EUR 18000). A maximum is any whole number > 0 in minor units (editable,
+        no upper cap).'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      x-permission: finance.read
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminApprovalSetting'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: adminPutSecondApproval
+      summary: Change the second approver for refunds (super admin)
+      description: 'v0.18.226 (contract.json#adminApproval): GET /admin/payments/second-approval (finance.read) → { on, maxMinor
+        { CUR: minor }, defaults { on, maxMinor }, updatedAt?, updatedBy? }. PUT { on, maxMinor, reason, totpCode | recoveryCode
+        } super admin only (403 missing_permission); every change needs a reason 3..300 (400 reason_required) and the caller''s
+        fresh second factor through adminTwoFactor.freshCode (not enrolled → 403 totp_not_enrolled; wrong → 403 invalid_totp_code,
+        counted; locked → 429 sign_in_locked); audited approval.settings_update with before / after / reason. No row = the
+        defaults: ON, 2 000 kr (SEK 200000) and 180 EUR (EUR 18000). A maximum is any whole number > 0 in minor units (editable,
+        no upper cap). A currency with NO maximum set (TND today) is held at every amount while the switch is ON: the second
+        admin (or the single admin''s fresh code) decides. The super admin adds a maximum for it in the setting.'
+      tags:
+      - Admin · Money
+      x-actor:
+      - admin
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminApprovalSettingCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminApprovalSetting'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -34159,7 +34360,9 @@ components:
         targetId:
           $ref: '#/components/schemas/Id'
         amount:
-          $ref: '#/components/schemas/Money'
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'v0.18.226 (contract.json#adminApproval): the money asked for (absent on approvals that are not money).'
         reason:
           type: string
         status:
@@ -41975,6 +42178,11 @@ components:
           type: string
           minLength: 1
           maxLength: 1000
+        secondFactor:
+          allOf:
+          - $ref: '#/components/schemas/AdminSecondFactor'
+          description: 'v0.18.226 (contract.json#adminApproval): only for a single admin''s own approval of an amount over
+            the maximum.'
     AdminAdjustCommand:
       type: object
       description: Driver pay (v0.18.82 driverPay; the rider's price never changes) / waiting / cancel-fee correction; runs
@@ -47389,6 +47597,11 @@ components:
         note:
           type: string
           maxLength: 1000
+        secondFactor:
+          allOf:
+          - $ref: '#/components/schemas/AdminSecondFactor'
+          description: 'v0.18.226 (contract.json#adminApproval): only for a single admin''s own approval of an amount over
+            the maximum.'
     CountryLimits:
       type: object
       description: 'v0.18.14: v0.18.14 (owner rule 16, deep fix 2026-11-02; g1-g3 H2, M2, M6): admin limits per country in
@@ -50712,6 +50925,11 @@ components:
         reason:
           type: string
           maxLength: 300
+        secondFactor:
+          allOf:
+          - $ref: '#/components/schemas/AdminSecondFactor'
+          description: 'v0.18.226 (contract.json#adminApproval): only for a single admin''s own approval of an amount over
+            the maximum.'
       additionalProperties: false
     StripeStatus:
       type: object
@@ -58562,4 +58780,91 @@ components:
           type: string
           minLength: 3
           maxLength: 300
+      additionalProperties: false
+    AdminSecondFactor:
+      type: object
+      description: 'v0.18.226 (contract.json#adminApproval): When no other admin could approve (no other ACTIVE admin with
+        that right covering the zone; the staging test admin ADMIN_TEST_EMAIL never counts), the requester sends secondFactor
+        { totpCode | recoveryCode } in the same call: right → the action runs at once, audited <action>.self_approved_2fa;
+        no code → 403 forbidden reason second_factor_required; not set up → 403 reason totp_not_enrolled (''Set up two-step
+        sign-in to approve amounts over the limit.''); wrong → 403 invalid_totp_code (counted for the sign-in lock). While
+        another admin could approve, a code is not enough: the request waits.'
+      properties:
+        totpCode:
+          type: string
+          pattern: ^[0-9]{6}$
+          writeOnly: true
+          description: The 6-digit code of the authenticator app.
+        recoveryCode:
+          type: string
+          minLength: 10
+          maxLength: 20
+          writeOnly: true
+      additionalProperties: false
+    AdminApprovalSetting:
+      type: object
+      description: 'v0.18.226 (contract.json#adminApproval): GET /admin/payments/second-approval (finance.read) → { on, maxMinor
+        { CUR: minor }, defaults { on, maxMinor }, updatedAt?, updatedBy? }. PUT { on, maxMinor, reason, totpCode | recoveryCode
+        } super admin only (403 missing_permission); every change needs a reason 3..300 (400 reason_required) and the caller''s
+        fresh second factor through adminTwoFactor.freshCode (not enrolled → 403 totp_not_enrolled; wrong → 403 invalid_totp_code,
+        counted; locked → 429 sign_in_locked); audited approval.settings_update with before / after / reason. No row = the
+        defaults: ON, 2 000 kr (SEK 200000) and 180 EUR (EUR 18000). A maximum is any whole number > 0 in minor units (editable,
+        no upper cap). A currency with NO maximum set (TND today) is held at every amount while the switch is ON: the second
+        admin (or the single admin''s fresh code) decides. The super admin adds a maximum for it in the setting.'
+      required:
+      - 'on'
+      - maxMinor
+      - defaults
+      properties:
+        'on':
+          type: boolean
+        maxMinor:
+          type: object
+          additionalProperties:
+            type: integer
+            minimum: 1
+          description: Per currency (ISO 4217), minor units.
+        defaults:
+          type: object
+        updatedAt:
+          $ref: '#/components/schemas/Timestamp'
+        updatedBy:
+          type: string
+          maxLength: 128
+      additionalProperties: false
+    AdminApprovalSettingCommand:
+      type: object
+      description: 'v0.18.226 (contract.json#adminApproval): GET /admin/payments/second-approval (finance.read) → { on, maxMinor
+        { CUR: minor }, defaults { on, maxMinor }, updatedAt?, updatedBy? }. PUT { on, maxMinor, reason, totpCode | recoveryCode
+        } super admin only (403 missing_permission); every change needs a reason 3..300 (400 reason_required) and the caller''s
+        fresh second factor through adminTwoFactor.freshCode (not enrolled → 403 totp_not_enrolled; wrong → 403 invalid_totp_code,
+        counted; locked → 429 sign_in_locked); audited approval.settings_update with before / after / reason. No row = the
+        defaults: ON, 2 000 kr (SEK 200000) and 180 EUR (EUR 18000). A maximum is any whole number > 0 in minor units (editable,
+        no upper cap).'
+      required:
+      - 'on'
+      - maxMinor
+      - reason
+      properties:
+        'on':
+          type: boolean
+        maxMinor:
+          type: object
+          additionalProperties:
+            type: integer
+            minimum: 1
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 300
+        totpCode:
+          type: string
+          pattern: ^[0-9]{6}$
+          writeOnly: true
+          description: The 6-digit code of the authenticator app.
+        recoveryCode:
+          type: string
+          minLength: 10
+          maxLength: 20
+          writeOnly: true
       additionalProperties: false

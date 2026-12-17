@@ -37,6 +37,10 @@ export default async function setup(): Promise<() => Promise<void>> {
   const pool = new pg.Pool({ connectionString: urlFor(TEMPLATE_DB), max: 1 });
   try {
     await migrate(pool);
+    // v0.18.226 (contract.json#adminApproval): production starts with the second approver ON (no settings row). The test
+    // template turns it OFF, so the money tests that are not about it keep their single-admin flows; the tests of the
+    // second approver (test/admin/second_approval.test.ts) delete this row (= the production default) or set it.
+    await pool.query(`INSERT INTO admin_approval_settings (id, on_switch, max_minor, updated_at, updated_by) VALUES (1, false, '{"SEK":200000,"EUR":18000}', now(), 'test-template') ON CONFLICT (id) DO NOTHING`);
   } finally {
     await pool.end();
   }

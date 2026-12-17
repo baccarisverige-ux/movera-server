@@ -5,6 +5,7 @@ import { CARD_JOB_LOCK, withRunLock } from "../payments/cardOps.js";
 import { releaseHeldShares, transferRunLocked } from "../payments/connect.js";
 import { sendBankNotices } from "../payments/bankChange.js";
 import { runPayoutSchedules } from "../payments/bankPayoutSchedule.js";
+import { sendApprovedFeeRefunds } from "../admin/secondApproval.js";
 import { cancelOrphanHolds, cardFlows, cardSweep } from "../payments/rideCard.js";
 import type { TimerHandler } from "./timers.js";
 
@@ -67,6 +68,8 @@ async function cardJobParts(db: Db, now: Date): Promise<void> {
     ["bankNotices", () => sendBankNotices(db, now)],
     // Fable step 2b (contract.json#payoutHold.bankChange.stripePayouts): Stripe's own payouts held / set back.
     ["payoutSchedules", () => runPayoutSchedules(db, now)],
+    // v0.18.226 (contract.json#adminApproval): fee refunds a second admin approved, through the outbox (once each).
+    ["approvedFeeRefunds", () => sendApprovedFeeRefunds(db, now)],
     // Fable security M9: card payments on without the Connect webhook secret = one card alert.
     ["health", () => cardHealth(db, now)],
     // Fable research M6: erased riders' Stripe customers are deleted (not while a card debt or held ride is open).

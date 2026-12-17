@@ -22,6 +22,8 @@ import { activeSendOf } from "../dispatch/radarSends.js";
 import { listAudit, listDrivers, listPayments, listRiders, listTrips, setDriverStatus, setRiderStatus, moderateRider } from "./lists.js";
 import { audit } from "./audit.js";
 import { adminAdjust, adminAssign, adminCancel, adminComplete, adminDriverBonus, adminNoShow, adminReverseNoShow, adminPinUnlock, adminRadarGroup, adminReassign, adminStopRadarZone, adminRefund, adminTrip, markRefundPaid, nearbyDrivers, tripOffers } from "./trips.js";
+import { feeRefundGate, SecondFactorBody } from "./secondApproval.js";
+import { withSecondFactorFailures } from "./secondFactor.js";
 
 /** contract §3.1, §7: the admin's trip tools, lists, account status, audit; the rider's wallet and refunds. */
 
@@ -44,7 +46,8 @@ const NoShowBody = z.object({ ...Version, note: Note, waiveFee: z.boolean().opti
 // v0.18.82 S5 J6 (contract.json#moneyBase.adminFare): driverPay = the driver's new pay; the old fare stays in the schema only to be refused (400 fare_is_driver_pay).
 const CompleteBody = z.object({ ...Version, note: Note, driverPay: Money.optional(), fare: Money.optional() });
 const AdjustBody = z.object({ ...Version, driverPay: Money.optional(), fare: Money.optional(), waitingSeconds: z.number().int().min(0).optional(), waiveCancelFee: z.boolean().optional(), reason: Note });
-const RefundBody = z.object({ ...Version, amount: Money, paymentId: z.string().optional(), reason: Note, fromDriver: z.boolean().optional() });
+// v0.18.226 adminApproval: secondFactor = the single admin's own fresh code for an amount over the limit.
+const RefundBody = z.object({ ...Version, amount: Money, paymentId: z.string().optional(), reason: Note, fromDriver: z.boolean().optional(), secondFactor: SecondFactorBody });
 const BonusBody = z.object({ ...Version, amount: Money, priority: z.boolean().optional(), note: z.string().max(1000).optional(), applyTo: ApplyTo.optional() });
 const DriverStatusBody = z.object({ ...Version, accountStatus: z.enum(["pending", "active", "on_hold", "suspended"]), note: Note });
 const RiderStatusBody = z.object({ ...Version, status: z.enum(["active", "suspended"]), note: Note });
@@ -139,7 +142,8 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
       const who = await authenticateAdmin(request, guard, permission);
       const tripId = tripParam(request);
       const body = parseBody(schema, request.body);
-      const result = await runIdempotent(deps.db, idem(request, who), async (trx) => run(trx, who, tripId, body));
+      // v0.18.226: a wrong fresh code (adminApproval self-approval) is counted after the rollback (secondFactor.ts).
+      const result = await withSecondFactorFailures(deps.db, who.subjectId, request.ip, now(), () => runIdempotent(deps.db, idem(request, who), async (trx) => run(trx, who, tripId, body)));
       return reply.status(result.status).send(result.body);
     });
   };
@@ -209,11 +213,12 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     return tripNotes(deps.db, who, tripParam(request));
   });
 
-  app.post(`${API_PREFIX}/admin/refunds/:refundId/paid`, async (request) => {
+  app.post(`${API_PREFIX}/admin/refunds/:refundId/paid`, async (request, reply) => {
     const who = await authenticateAdmin(request, guard, "finance.edit");
     const { refundId } = parseBody(z.object({ refundId: ID }), request.params);
-    const body = parseBody(z.object({ note: z.string().max(1000).optional() }), request.body ?? {});
-    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await markRefundPaid(trx, who, refundId, clean(body), now()) }))).body;
+    const body = parseBody(z.object({ note: z.string().max(1000).optional(), secondFactor: SecondFactorBody }), request.body ?? {});
+    const result = await withSecondFactorFailures(deps.db, who.subjectId, request.ip, now(), () => runIdempotent(deps.db, idem(request, who), async (trx) => markRefundPaid(trx, who, refundId, clean(body), now())));
+    return reply.status(result.status).send(result.body);
   });
 
   /* ---- account status */
@@ -277,11 +282,19 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     const { riderId } = parseBody(z.object({ riderId: ID }), request.params);
     return listFeePayments(deps.db, who, riderId);
   });
-  app.post(`${API_PREFIX}/admin/riders/:riderId/fees/:tripId/stripe-refund`, async (request) => {
+  app.post(`${API_PREFIX}/admin/riders/:riderId/fees/:tripId/stripe-refund`, async (request, reply) => {
     const who = await authenticateAdmin(request, guard, "finance.edit");
     const { riderId, tripId } = parseBody(z.object({ riderId: ID, tripId: ID }), request.params);
-    const body = parseBody(StripeRefundBody, request.body);
-    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await refundFeePayment(trx, deps.stripe, who, riderId, tripId, body, now()) }))).body;
+    const body = parseBody(StripeRefundBody.extend({ secondFactor: SecondFactorBody }), request.body);
+    // v0.18.226 adminApproval: over the maximum the fee refund waits for a second admin (sent later through the outbox).
+    const result = await withSecondFactorFailures(deps.db, who.subjectId, request.ip, now(), () =>
+      runIdempotent(deps.db, idem(request, who), async (trx) => {
+        const held = await feeRefundGate(trx, who, riderId, tripId, body, now());
+        if (held) return held;
+        return { status: 200, body: await refundFeePayment(trx, deps.stripe, who, riderId, tripId, body, now()) };
+      }),
+    );
+    return reply.status(result.status).send(result.body);
   });
 
   /* ---- the rider's wallet and refunds */

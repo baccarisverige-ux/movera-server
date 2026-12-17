@@ -26,6 +26,7 @@ import { authRoutes } from "./auth/routes.js";
 import { adminAuthRoutes } from "./admin/routes.js";
 import { setTotpKeys, setTotpMailer, totpKeyFrom } from "./admin/totp.js";
 import { adminTotpRoutes } from "./admin/totpRoutes.js";
+import { secondApprovalRoutes, setApprovalRobotEmail, setApprovalStripe } from "./admin/secondApproval.js";
 import { configRoutes } from "./config/routes.js";
 import { EstimateRouter, type Router } from "./maps/routing.js";
 import { quoteRoutes } from "./quotes/routes.js";
@@ -380,6 +381,9 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     if (!totpKey) app.log.warn("ADMIN_TOTP_KEY is not set: admin two-step sign-in cannot be set up or required until it is");
     setTotpMailer(emailSender);
     await adminTotpRoutes(app, { db, jwtSecret, panelUrl: env.ADMIN_PANEL_URL, ...(clock ? { clock } : {}) });
+    // v0.18.226 (contract.json#adminApproval): the second approver setting; the robot never counts as another admin.
+    setApprovalRobotEmail(env.ADMIN_TEST_EMAIL);
+    await secondApprovalRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     await pricingRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     await contentRoutes(app, { db, jwtSecret, defaultZoneId: env.DEFAULT_ZONE_ID, ...(clock ? { clock } : {}) });
     // v0.18.5 (G1-B2): terms and privacy per country.
@@ -462,6 +466,7 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     await stripeWebhookRoutes(app, { db, stripe: payments, uses: { rider_fee: riderFeeUse, driver_invoice: driverInvoiceUse }, connectSecret: env.STRIPE_CONNECT_WEBHOOK_SECRET, ...(clock ? { clock } : {}) });
     // v0.18.223: saved cards, card debts, the driver's payout account (Stripe Connect Express).
     await cardRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
+    setApprovalStripe(payments);
     await adminTripRoutes(app, { db, jwtSecret, currency: "SEK", stripe: payments, ...(clock ? { clock } : {}) });
     // v0.18.38 §62: in-app call steps (answer, end, signal) and the admin call log.
     await callRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });

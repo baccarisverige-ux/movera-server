@@ -141,3 +141,30 @@ op("put", "/admin/security/two-factor", "adminPutTwoFactorSetting", "Require two
    body="AdminTwoFactorSettingCommand", ok=(200, "AdminTwoFactorSetting"), mutation=True, desc=_VTF + _TF["switch"] + " " + _TF["replay"])
 op("post", "/admin/agents/{adminId}/totp/reset", "adminTotpReset", "Reset another admin's two-step sign-in (super admin)", ["admin"], "Admin · Auth",
    params=[pref("AdminId")], body="AdminTotpResetCommand", ok=(204, None), mutation=True, desc=_VTF + _TF["reset"])
+
+# v0.18.226 part (payment builder P1, step 4 part A: fix plan 13b, owner Q5 + P1 4a): second approver for admin refunds (contract.json#adminApproval).
+_AP = C["adminApproval"]
+_VAP = "v0.18.226 (contract.json#adminApproval): "
+assert "/admin/payments/second-approval" not in PATHS
+S["AdminSecondFactor"] = obj(OrderedDict([("totpCode", _TOTP), ("recoveryCode", s(minLength=10, maxLength=20, writeOnly=True))]), [], _VAP + _AP["selfApproval"], addl=False)
+for _schema in ("AdminRefundCommand", "RefundPaidCommand", "StripeRefundBody"):
+    if _schema in S:
+        S[_schema].setdefault("properties", {})["secondFactor"] = {"allOf": [ref("AdminSecondFactor")], "description": _VAP + "only for a single admin's own approval of an amount over the maximum."}
+S["Approval"].setdefault("properties", {})["amount"] = {"allOf": [ref("Money")], "description": _VAP + "the money asked for (absent on approvals that are not money)."}
+_PENDING = {"description": _VAP + _AP["held"], "content": {"application/json": {"schema": {"type": "object", "properties": {"status": s(enum=["pending_approval"]), "approvalId": ref("Id"), "action": s(), "targetId": ref("Id"), "requestedAt": ref("Timestamp")}, "required": ["status", "approvalId"]}}}}
+for _p in ("/admin/trips/{tripId}/refund", "/admin/refunds/{refundId}/paid", "/admin/riders/{riderId}/fees/{tripId}/stripe-refund"):
+    _o = PATHS[_p]["post"]
+    _o["responses"]["202"] = _PENDING
+    _o["description"] = (_o.get("description", "") + " " + _VAP + _AP["scope"] + " " + _AP["compare"] + " " + _AP["selfApproval"]).strip()
+S["AdminApprovalSetting"] = obj(OrderedDict([
+    ("on", b()), ("maxMinor", {"type": "object", "additionalProperties": i(minimum=1), "description": "Per currency (ISO 4217), minor units."}),
+    ("defaults", {"type": "object"}), ("updatedAt", ref("Timestamp")), ("updatedBy", s(maxLength=128)),
+]), ["on", "maxMinor", "defaults"], _VAP + _AP["setting"] + " " + _AP["failClosed"], addl=False)
+S["AdminApprovalSettingCommand"] = obj(OrderedDict([
+    ("on", b()), ("maxMinor", {"type": "object", "additionalProperties": i(minimum=1)}), ("reason", s(minLength=3, maxLength=300)),
+    ("totpCode", _TOTP), ("recoveryCode", s(minLength=10, maxLength=20, writeOnly=True)),
+]), ["on", "maxMinor", "reason"], _VAP + _AP["setting"], addl=False)
+op("get", "/admin/payments/second-approval", "adminGetSecondApproval", "Second approver for refunds (setting)", ["admin"], "Admin · Money",
+   ok=(200, "AdminApprovalSetting"), read_only=True, permission="finance.read", desc=_VAP + _AP["setting"])
+op("put", "/admin/payments/second-approval", "adminPutSecondApproval", "Change the second approver for refunds (super admin)", ["admin"], "Admin · Money",
+   body="AdminApprovalSettingCommand", ok=(200, "AdminApprovalSetting"), mutation=True, desc=_VAP + _AP["setting"] + " " + _AP["failClosed"])

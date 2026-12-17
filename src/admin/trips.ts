@@ -36,6 +36,7 @@ import { reassignHeldBooked } from "../reservations/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
 import { noticeDriverRefund } from "../notifications/refundDriverNotice.js";
 import { reverseMoveraCredit } from "../finance/moveraCredit.js";
+import type { SecondFactorProof } from "./secondFactor.js";
 
 /**
  * The admin's trip tools (contract §3, §3.1; owner decisions 30–34): cancel, reassign, direct assign, radar
@@ -668,24 +669,48 @@ async function noticeRefund(trx: Trx, trip: TripRow, amount: Money, now: Date) {
 
 registerApprovalHandler(REFUND_ACTION, async (trx, payload, _approvedBy, requestedBy, now) => createRefund(trx, payload as RefundPayload, requestedBy, now, true));
 
-export async function adminRefund(trx: Trx, who: Principal, tripId: string, body: Omit<RefundPayload, "tripId">, now: Date): Promise<{ status: number; body: unknown }> {
+/**
+ * v0.18.226 (contract.json#adminApproval, Fable A1): the money of a trip's refunds that counts against the maximum —
+ * the refunds already made, the requests still waiting for a second admin, and this one (splitting never beats it).
+ */
+async function tripRefundTotal(trx: Trx, tripId: string, currency: string, now: Date, extraMinor: number): Promise<number> {
+  const done = await trx.selectFrom("refunds").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), eb.val("0")).as("n")).where("trip_id", "=", tripId).where("currency", "=", currency).executeTakeFirstOrThrow();
+  const waiting = await trx.selectFrom("approvals").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), eb.val("0")).as("n")).where("action", "=", REFUND_ACTION).where("target_id", "=", tripId).where("currency", "=", currency).where("status", "=", "pending_approval").where("expires_at", ">", now).executeTakeFirstOrThrow();
+  return Number(done.n) + Number(waiting.n) + extraMinor;
+}
+
+export async function adminRefund(trx: Trx, who: Principal, tripId: string, body: Omit<RefundPayload, "tripId"> & { secondFactor?: SecondFactorProof | undefined }, now: Date): Promise<{ status: number; body: unknown }> {
+  const { secondFactor, ...rest } = body;
   const trip = await adminTrip(trx, who, tripId);
   // Checked now too, so a request that cannot work is refused at once instead of waiting for a second admin.
-  expectVersion(trip, body.expectedVersion, "admin");
-  await refundRoom(trx, trip, body.amount);
-  const ran = await runOrRequest<Record<string, unknown>>(trx, who, { action: REFUND_ACTION, targetType: "refund", targetId: tripId, zoneId: trip.zone_id, payload: { ...body, tripId }, approvePermission: "approval.decide" }, now);
+  expectVersion(trip, rest.expectedVersion, "admin");
+  await refundRoom(trx, trip, rest.amount);
+  const money = { amountMinor: rest.amount.amountMinor, currency: rest.amount.currency, totalMinor: await tripRefundTotal(trx, tripId, rest.amount.currency, now, rest.amount.amountMinor), secondFactor };
+  const ran = await runOrRequest<Record<string, unknown>>(trx, who, { action: REFUND_ACTION, targetType: "refund", targetId: tripId, zoneId: trip.zone_id, payload: { ...rest, tripId }, approvePermission: "approval.decide", money }, now);
   return ran.ran ? { status: 201, body: ran.result } : { status: 202, body: ran.pending };
 }
 
+/** v0.18.226 adminApproval: a refund paid by hand (Swish / bank) above the maximum waits for a second admin too. */
+export const REFUND_PAID_ACTION = "refund.paid";
+async function setRefundPaid(trx: Trx, refundId: string, paidBy: string, now: Date) {
+  const r = await trx.selectFrom("refunds").selectAll().where("refund_id", "=", refundId).forUpdate().executeTakeFirst();
+  if (!r) throw new ApiError("not_found", "No such refund.", { reason: "refund_not_found" });
+  if (r.payout_status !== "pending") throw new ApiError("conflict", r.payout_status === "paid" ? "This refund is already paid." : "The rider has not chosen Swish or a bank account.", { reason: r.payout_status === "paid" ? "already_paid" : "no_payout" });
+  await trx.updateTable("refunds").set({ payout_status: "paid", paid_at: now, paid_by: paidBy }).where("refund_id", "=", refundId).execute();
+  return refundView((await trx.selectFrom("refunds").selectAll().where("refund_id", "=", refundId).executeTakeFirstOrThrow()));
+}
+registerApprovalHandler(REFUND_PAID_ACTION, async (trx, payload, _approvedBy, requestedBy, now) => setRefundPaid(trx, String(payload["refundId"]), requestedBy, now));
+
 /** POST /admin/refunds/{refundId}/paid: the admin sent the Swish or bank payment by hand. */
-export async function markRefundPaid(trx: Trx, who: Principal, refundId: string, body: { note?: string }, now: Date) {
+export async function markRefundPaid(trx: Trx, who: Principal, refundId: string, body: { note?: string; secondFactor?: SecondFactorProof | undefined }, now: Date): Promise<{ status: number; body: unknown }> {
   const r = await trx.selectFrom("refunds").selectAll().where("refund_id", "=", refundId).forUpdate().executeTakeFirst();
   if (!r) throw new ApiError("not_found", "No such refund.", { reason: "refund_not_found" });
   const trip = await adminTrip(trx, who, r.trip_id);
   if (r.payout_status !== "pending") throw new ApiError("conflict", r.payout_status === "paid" ? "This refund is already paid." : "The rider has not chosen Swish or a bank account.", { reason: r.payout_status === "paid" ? "already_paid" : "no_payout" });
-  await trx.updateTable("refunds").set({ payout_status: "paid", paid_at: now, paid_by: who.subjectId }).where("refund_id", "=", refundId).execute();
-  await audit(trx, { adminId: who.subjectId, action: "refund.paid", targetType: "refund", targetId: refundId, zoneId: trip.zone_id, detail: { note: body.note ?? null, destination: r.destination }, at: now });
-  return refundView((await trx.selectFrom("refunds").selectAll().where("refund_id", "=", refundId).executeTakeFirstOrThrow()));
+  // Fable A1: the trip's total refunds (this one is already in them).
+  const money = { amountMinor: Number(r.amount_minor), currency: r.currency, totalMinor: await tripRefundTotal(trx, r.trip_id, r.currency, now, 0), secondFactor: body.secondFactor };
+  const ran = await runOrRequest<Record<string, unknown>>(trx, who, { action: REFUND_PAID_ACTION, targetType: "refund", targetId: refundId, zoneId: trip.zone_id, payload: { refundId, note: body.note ?? null, destination: r.destination }, approvePermission: "approval.decide", money }, now);
+  return ran.ran ? { status: 200, body: ran.result } : { status: 202, body: ran.pending };
 }
 
 /* ---------------------------------------------------------------- reads */

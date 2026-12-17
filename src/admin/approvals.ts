@@ -7,6 +7,7 @@ import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { audit } from "./audit.js";
 import type { Selectable } from "kysely";
+import type { MoneyGate } from "./secondApproval.js";
 
 /**
  * The two-person rule (contract §3.1). A Super admin's big change runs at once and is audited (owner decision 14);
@@ -25,6 +26,8 @@ export type ApprovalRequest = {
   zoneId: string | null;
   payload: Record<string, unknown>;
   approvePermission: string;
+  /** v0.18.226 (contract.json#adminApproval): a money action — held above the maximum, see secondApproval.ts moneyGate. */
+  money?: MoneyGate;
 };
 
 export type PendingApproval = { status: "pending_approval"; approvalId: string; action: string; targetId: string; requestedAt: string };
@@ -52,7 +55,16 @@ export async function runOrRequest<T>(trx: Trx, who: Principal, request: Approva
   const handler = handlers.get(request.action);
   if (handler === undefined) throw new Error(`No approval handler for ${request.action}`);
   {
-    if (isApprovalExempt(who)) {
+    // v0.18.226 adminApproval: a money action runs at once only within the maximum (or switch OFF), or self-approved
+    // with a fresh two-step code when no other admin could approve; else it waits for a second admin.
+    // Loaded here, not at import: secondApproval.ts imports this file (and the money modules) back.
+    const decision = request.money ? await (await import("./secondApproval.js")).moneyGate(trx, who, request.approvePermission, request.zoneId, request.money, now) : isApprovalExempt(who) ? "run" : "file";
+    if (decision === "self_approved") {
+      const result = (await handler(trx, request.payload, who.subjectId, who.subjectId, now)) as T;
+      await audit(trx, { adminId: who.subjectId, action: `${request.action}.self_approved_2fa`, targetType: request.targetType, targetId: request.targetId, zoneId: request.zoneId, detail: { ...request.payload, ...(request.money ? { amountMinor: request.money.amountMinor, totalMinor: request.money.totalMinor, currency: request.money.currency } : {}), ...resultDetail(result) }, at: now });
+      return { ran: true as const, result };
+    }
+    if (decision === "run") {
       const result = (await handler(trx, request.payload, null, who.subjectId, now)) as T;
       // v0.7.1 (contract.json#pricingHistory): one line per publish, with what the publish did (the app documents it rewrote).
       await audit(trx, { adminId: who.subjectId, action: request.action, targetType: request.targetType, targetId: request.targetId, zoneId: request.zoneId, detail: { direct: true, ...request.payload, ...resultDetail(result) }, at: now });
@@ -85,6 +97,7 @@ export async function fileApproval(trx: Trx, who: Principal, request: ApprovalRe
         decided_by: null,
         decided_at: null,
         decision_note: null,
+        ...(request.money ? { amount_minor: request.money.amountMinor, currency: request.money.currency } : {}),
       })
       .execute();
     await audit(trx, { adminId: who.subjectId, action: `${request.action}.requested`, targetType: request.targetType, targetId: request.targetId, zoneId: request.zoneId, detail: { approvalId, ...request.payload }, at: now });
@@ -103,6 +116,8 @@ export type ApprovalView = {
   decidedBy?: string;
   decidedAt?: string;
   decisionNote?: string;
+  /** v0.18.226 adminApproval: the money asked for. */
+  amount?: { amountMinor: number; currency: string };
 };
 
 function view(row: Selectable<ApprovalsTable>, now: Date): ApprovalView {
@@ -119,6 +134,7 @@ function view(row: Selectable<ApprovalsTable>, now: Date): ApprovalView {
     ...(row.decided_by ? { decidedBy: row.decided_by } : {}),
     ...(row.decided_at ? { decidedAt: row.decided_at.toISOString() } : {}),
     ...(row.decision_note ? { decisionNote: row.decision_note } : {}),
+    ...(row.amount_minor !== null && row.amount_minor !== undefined && row.currency ? { amount: { amountMinor: Number(row.amount_minor), currency: row.currency } } : {}),
   };
 }
 

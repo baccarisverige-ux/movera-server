@@ -12032,6 +12032,49 @@
     },
     "sessions": "Access tokens live auth.admin.accessExpiresSeconds (900 s); a refresh moves the session's end 12 hours on each time, so a session has no fixed end while it is used. That is why sessions opened with a password only end when the switch goes ON (for every admin who has not set it up), when an admin sets it up through a session (his other sessions), and at a reset (that admin's sessions); a refresh of an ended session answers 401."
   },
+  "adminApproval": {
+    "since": "0.18.226",
+    "note": "Fix plan 13b, owner Q5 2026-12-16 ('second admin approval above 2,000 kr (refunds, manual payouts); admin setting; while single admin, self-approve with 2FA code') and P1 4a ('Super admin can switch on off and max … defaults when ON: 2,000 kr SEK, 180 EUR'; START ON). It uses the existing approvals queue (GET /admin/approvals, POST /admin/approvals/{approvalId}/approve | reject). Part A (0.18.226): the three admin REFUND actions; payouts and the other money actions wait for the owner (part B).",
+    "scope": "Counted actions (0.18.226): POST /admin/trips/{tripId}/refund (action trip.refund), POST /admin/refunds/{refundId}/paid (refund.paid: a Swish / bank refund paid by hand), POST /admin/riders/{riderId}/fees/{tripId}/stripe-refund (rider.fee_stripe_refund). Every other admin action runs at once as before.",
+    "compare": "The amount compared is the money that leaves Movera in that currency, and for a trip refund the TOTAL on that trip: refunds already made + requests still waiting for a second admin + this one, so splitting never beats the maximum (100 + 100 over 150 → the second waits). A refund paid by hand compares the trip's refunds total; a fee refund compares the fee payment's amount + its waiting requests.",
+    "setting": "GET /admin/payments/second-approval (finance.read) → { on, maxMinor { CUR: minor }, defaults { on, maxMinor }, updatedAt?, updatedBy? }. PUT { on, maxMinor, reason, totpCode | recoveryCode } super admin only (403 missing_permission); every change needs a reason 3..300 (400 reason_required) and the caller's fresh second factor through adminTwoFactor.freshCode (not enrolled → 403 totp_not_enrolled; wrong → 403 invalid_totp_code, counted; locked → 429 sign_in_locked); audited approval.settings_update with before / after / reason. No row = the defaults: ON, 2 000 kr (SEK 200000) and 180 EUR (EUR 18000). A maximum is any whole number > 0 in minor units (editable, no upper cap).",
+    "settingInfo": {
+      "what": "A second admin must approve admin refunds over the maximum.",
+      "default": "ON; 2 000 kr, 180 EUR; no TND maximum (TND refunds always need the second approver while ON).",
+      "range": "Any maximum above 0 per currency.",
+      "who": "Super admins, with their own two-step code and a reason.",
+      "effect": "Over the maximum the refund waits for another admin (or the only admin's own code); within it, it runs at once.",
+      "audit": "Every change is in the audit with before, after and reason."
+    },
+    "failClosed": "A currency with NO maximum set (TND today) is held at every amount while the switch is ON: the second admin (or the single admin's fresh code) decides. The super admin adds a maximum for it in the setting.",
+    "held": "Over the maximum (switch ON) the action does NOT move money: it answers 202 { status: pending_approval, approvalId, action, targetId, requestedAt } and waits in the approvals queue (24 hours, then expired: nothing happens). Approval.amount { amountMinor, currency } is shown in the list.",
+    "approve": "Another active admin with approval.decide (or a super admin) whose zones cover the request approves or rejects it (with a note); never the requester (403 own_request). The action runs IN the approver's transaction after its target is checked again; approving twice answers 409 approval_approved (once). A card refund part or a fee refund never calls Stripe there: it is written to the outbox and sent after the commit (key = the approval), so it is refunded exactly once even if the server stops in between.",
+    "selfApproval": "When no other admin could approve (no other ACTIVE admin with that right covering the zone; the staging test admin ADMIN_TEST_EMAIL never counts), the requester sends secondFactor { totpCode | recoveryCode } in the same call: right → the action runs at once, audited <action>.self_approved_2fa; no code → 403 forbidden reason second_factor_required; not set up → 403 reason totp_not_enrolled ('Set up two-step sign-in to approve amounts over the limit.'); wrong → 403 invalid_totp_code (counted for the sign-in lock). While another admin could approve, a code is not enough: the request waits.",
+    "requester": "The requester sees his own requests in the approvals list, also rejected (with the approver's note) and expired ones, with the amount.",
+    "audit": "admin_audit is append-only in the database (migration 0183): UPDATE, DELETE and TRUNCATE are refused for everyone; only the database owner can remove that rule. Lines: <action>.requested, <action>.approved | .rejected, <action>.self_approved_2fa, approval.settings_update.",
+    "deploy": "The second approver starts ON: until the owner has set up two-step sign-in (needs ADMIN_TOTP_KEY on the server), refunds over 2 000 kr / 180 EUR, and every TND refund, are refused for a single admin.",
+    "errors": [
+      "second_factor_required",
+      "own_request"
+    ],
+    "errorTexts": {
+      "second_factor_required": {
+        "en": "This amount is over the limit. Enter your two-step sign-in code to approve it yourself.",
+        "sv": "Beloppet är över gränsen. Ange din tvåstegskod för att godkänna det själv.",
+        "fr": "Ce montant dépasse la limite. Saisissez votre code de connexion en deux étapes pour l'approuver vous-même."
+      },
+      "own_request": {
+        "en": "A second admin must approve your own request.",
+        "sv": "En annan administratör måste godkänna din egen begäran.",
+        "fr": "Un autre administrateur doit approuver votre propre demande."
+      },
+      "pending": {
+        "en": "Over the limit: waiting for a second admin.",
+        "sv": "Över gränsen: väntar på en andra administratör.",
+        "fr": "Au-dessus de la limite : en attente d'un second administrateur."
+      }
+    }
+  },
   "driverOneStreamFallback": {
     "note": "v0.18.150 (L20 stream backup; owner 2026-11-21 08:10 'Switch to old two (Rec.)': 'when first down we can use second as backup', Rules plan/NUMBERS.md): when the one live connection (GET /driver/stream, driverOneStream, v0.18.122) fails several tries in a row, the driver app opens the two old streams (GET /driver/offers/stream + GET /driver/config/stream) so offers keep coming, and asks the one stream again after some minutes or at app restart. The admin switch realtime.oneStream stays the main choice. Not money, not safety. X-Api-Version stays 0.5; additive, one optional object; no new endpoint, status or reason; no migration.",
     "setting": "DriverAppConfig.realtime.oneStreamFallback { failuresInARow, retryOneAfterMinutes } in the zone's driver document (its own, else its country standard), saved and published like realtime.oneStream (PUT /admin/config/driver_app_config + POST /admin/config/driver_app_config/publish, settings.edit / settings.publish). failuresInARow: whole number 1-10, default 3 (configDefaults.driverOneStreamFallback.failuresInARow). retryOneAfterMinutes: whole number 1-60, default 10 (configDefaults.driverOneStreamFallback.retryOneAfterMinutes). Both keys optional; a missing key takes its default. Kept on a save that leaves it out (configDocs.keptKeys.driver_app_config).",

@@ -42,7 +42,7 @@ describe("0176_refund_destination_card on a database at 0175", () => {
     await expect(add("rfd_card_before", "card")).rejects.toThrow(); // at 0175 card is refused
     const before = (await q(`SELECT * FROM refunds ORDER BY refund_id`)).rows;
 
-    expect(await migrate(database.pool)).toEqual(["0176_refund_destination_card.sql", "0177_card_transfer_refusals.sql", "0178_card_testing_limits.sql", "0179_bank_change_hold.sql", "0180_phone_change_tries.sql", "0181_admin_totp.sql"]);
+    expect(await migrate(database.pool)).toEqual(["0176_refund_destination_card.sql", "0177_card_transfer_refusals.sql", "0178_card_testing_limits.sql", "0179_bank_change_hold.sql", "0180_phone_change_tries.sql", "0181_admin_totp.sql", "0182_second_approval.sql", "0183_admin_audit_append_only.sql"]);
     expect((await q(`SELECT * FROM refunds ORDER BY refund_id`)).rows).toEqual(before);
     await add("rfd_card", "card");
     await expect(add("rfd_other", "cash")).rejects.toThrow();
