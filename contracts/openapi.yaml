@@ -10267,7 +10267,12 @@ paths:
         are published with the same version rule but never reach the apps. v0.18.86 (J5b, contract.json#commissionSteps.validation):
         pricing with invalid CategoryPricing.commissionSteps → invalid_request, reason commission_steps_invalid, details ["step:<index>",
         "problem:<code>"] (not_a_list, too_many_steps, pct_or_amount, up_to_missing, pct_out_of_range, amount_out_of_range,
-        above_not_last, last_not_above, up_to_out_of_range, up_to_not_increasing); nothing is saved.'
+        above_not_last, last_not_above, up_to_out_of_range, up_to_not_increasing); nothing is saved. v0.18.226 (contract.json#cardPayments.cardNeedsTwoFactor):
+        POST /admin/config/rider_app_config|driver_app_config/publish and POST /admin/config/{doc}/restore: a document whose
+        result has cardPayments.on true while the switch is OFF = 400 invalid_request reason card_needs_two_factor; nothing
+        is published. Any such publish or restore counts, not only OFF to ON. A draft save is never refused. The automatic
+        rewrites of the app documents after a pricing, dispatch or country-rules publish keep the zone''s own cardPayments
+        and are never refused. A cash-only country still answers card_payments_cash_only first.'
       tags:
       - Admin · Config
       x-actor:
@@ -13024,7 +13029,12 @@ paths:
         caps and the read limits) is kept the same way: a Restore or Undo last publish of country_rules keeps the mapCars
         that is live now. v0.18.139 (driverPayRequest): Restore keeps driverPayRequest (pricingHistory.restoreKeeps). v0.18.136
         (stripeFees): Restore keeps riderFeeStripe (pricingHistory.restoreKeeps). v0.18.208 (contract.json#mapCars): Restore
-        keeps mapCars (pricingHistory.restoreKeeps).'
+        keeps mapCars (pricingHistory.restoreKeeps). v0.18.226 (contract.json#cardPayments.cardNeedsTwoFactor): POST /admin/config/rider_app_config|driver_app_config/publish
+        and POST /admin/config/{doc}/restore: a document whose result has cardPayments.on true while the switch is OFF = 400
+        invalid_request reason card_needs_two_factor; nothing is published. Any such publish or restore counts, not only OFF
+        to ON. A draft save is never refused. The automatic rewrites of the app documents after a pricing, dispatch or country-rules
+        publish keep the zone''s own cardPayments and are never refused. A cash-only country still answers card_payments_cash_only
+        first.'
       tags:
       - Admin · Config
       x-actor:
@@ -28449,7 +28459,11 @@ paths:
         after / reason). While OFF, an admin who has set it up still needs his code at sign-in; while ON, every admin needs
         it, and one who has not set it up is sent to the forced enrol. A code is accepted only for a 30-second step AFTER
         the last step used by that admin (stored, under the admin''s row lock), so the same code never works twice — at sign-in,
-        the switch, a reset and (from 0.18.226 step 4) the single-admin self-approval, which all use the same server check.'
+        the switch, a reset and (from 0.18.226 step 4) the single-admin self-approval, which all use the same server check.
+        v0.18.226 (contract.json#cardPayments.cardNeedsTwoFactor): PUT /admin/security/two-factor { required: false } while
+        any live rider_app_config or driver_app_config (zones and standards) has cardPayments.on true = 409 conflict reason
+        two_factor_needed_for_card; nothing changes. The caller''s fresh code is checked first, as before (a wrong code is
+        counted).'
       tags:
       - Admin · Auth
       x-actor:

@@ -155,6 +155,13 @@ export const enrolRequired = (jwtSecret: string, adminId: string, now: Date) =>
 
 /* ---- state ---- */
 
+/**
+ * v0.18.226 P1 step 8 (Fable A2): the switch read FOR SHARE by a card publish, so the switch's own upsert (a row lock)
+ * waits for that publish, and a publish waits for a running switch: the two never both pass their own check.
+ */
+export async function totpRequiredLocked(trx: Trx): Promise<boolean> {
+  return (await trx.selectFrom("admin_security_settings").select("totp_required").where("id", "=", 1).forShare().executeTakeFirst())?.totp_required === true;
+}
 export async function totpRequired(ex: Executor): Promise<boolean> {
   return (await ex.selectFrom("admin_security_settings").select("totp_required").where("id", "=", 1).executeTakeFirst())?.totp_required === true;
 }

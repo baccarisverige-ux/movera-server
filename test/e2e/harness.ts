@@ -262,7 +262,19 @@ export class Sim {
     }
     const put = await admin.put(`/admin/config/${doc}`, { expectedVersion: start.version, ...at, document, ...(removeKeys ? { removeKeys } : {}) });
     if (put.status !== 200) throw new Error(`put ${doc}: ${put.status} ${JSON.stringify(put.body)}`);
-    const published = await admin.post(`/admin/config/${doc}/publish`, { expectedVersion: put.body["version"], ...at });
+    // v0.18.226 P1 step 8 (cardPayments.cardNeedsTwoFactor): card ON publishes only while "2FA required" is ON. A test that
+    // publishes card ON gets it switched on for that publish only (straight in the table, as a seed; sign-in is unchanged
+    // for the admins already signed in) and back as it was; the guard itself is tested in card_needs_two_factor.test.ts.
+    const cardOn = (doc === "rider_app_config" || doc === "driver_app_config") && (document["cardPayments"] as { on?: unknown } | undefined)?.on === true;
+    const before = cardOn ? await this.database.db.selectFrom("admin_security_settings").selectAll().where("id", "=", 1).executeTakeFirst() : undefined;
+    if (cardOn) await this.database.db.insertInto("admin_security_settings").values({ id: 1, totp_required: true, updated_at: this.clock.now, updated_by: null }).onConflict((oc) => oc.column("id").doUpdateSet({ totp_required: true })).execute();
+    let published: Awaited<ReturnType<Admin["post"]>>;
+    try {
+      published = await admin.post(`/admin/config/${doc}/publish`, { expectedVersion: put.body["version"], ...at });
+    } finally {
+      if (cardOn && before) await this.database.db.updateTable("admin_security_settings").set({ totp_required: before.totp_required }).where("id", "=", 1).execute();
+      else if (cardOn) await this.database.db.deleteFrom("admin_security_settings").where("id", "=", 1).execute();
+    }
     if (published.status !== 200) throw new Error(`publish ${doc}: ${published.status} ${JSON.stringify(published.body)}`);
     return published.body;
   }

@@ -15769,7 +15769,29 @@
       "eventsChecked": "The events the server acts on, to enable on each endpoint in the Stripe dashboard (owner step). Checked 2026-12-17 against Stripe's API event list (docs.stripe.com/api/events/types): every name exists; refund.failed, setup_intent.setup_failed and transfer.reversed were read from a shortened copy of that page, so those three are to be checked by the owner in the dashboard when enabling them. Other event types reaching an endpoint are answered 200 and change nothing.",
       "ignored": "The server also has a case for transfer.failed, which is not in Stripe's current event list: it never arrives and is kept as a harmless dead case (no event to enable).",
       "owner": "Owner steps (named only; a builder never does them): enable the events above on both endpoints; create the Connect endpoint if it does not exist; set STRIPE_CONNECT_WEBHOOK_SECRET on the production host; follow rotation when a secret is rolled. No new environment variable: both names already exist."
-    }
+    },
+    "cardNeedsTwoFactor": {
+      "since": "0.18.226",
+      "note": "P1 step 8 (a) (Fable rulings A1-A6): card payments are never ON for a zone while two-step sign-in is optional for admins (adminTwoFactor: the switch 'Require two-step sign-in for every admin').",
+      "publish": "POST /admin/config/rider_app_config|driver_app_config/publish and POST /admin/config/{doc}/restore: a document whose result has cardPayments.on true while the switch is OFF = 400 invalid_request reason card_needs_two_factor; nothing is published. Any such publish or restore counts, not only OFF to ON. A draft save is never refused. The automatic rewrites of the app documents after a pricing, dispatch or country-rules publish keep the zone's own cardPayments and are never refused. A cash-only country still answers card_payments_cash_only first.",
+      "switchOff": "PUT /admin/security/two-factor { required: false } while any live rider_app_config or driver_app_config (zones and standards) has cardPayments.on true = 409 conflict reason two_factor_needed_for_card; nothing changes. The caller's fresh code is checked first, as before (a wrong code is counted).",
+      "race": "One lock: the publish reads the switch row FOR SHARE before its check; the switch writes its row first and then reads the live documents. Whichever starts second waits for the first and then sees its result.",
+      "stripe": "The guard does not look at the Stripe keys or webhooks (per server copy; a zone with card ON and Stripe off already answers 503 and raises the card health alert); they are on the card-on list.",
+      "admin": "While the switch is OFF the card switch of the zone's app document shows a note with a link to the security setting (read from GET /admin/security/two-factor); the two reasons are shown in the admin's language.",
+      "errorTexts": {
+        "card_needs_two_factor": {
+          "en": "Card payments need two-step sign-in for every admin. Turn on \"Require two-step sign-in for every admin\" first, then publish again.",
+          "sv": "Kortbetalning kräver tvåstegsinloggning för alla administratörer. Slå på \"Kräv tvåstegsinloggning för alla administratörer\" först och publicera sedan igen.",
+          "fr": "Le paiement par carte exige la connexion en deux étapes pour tous les administrateurs. Activez d'abord « Exiger la connexion en deux étapes pour tous les administrateurs », puis publiez à nouveau."
+        },
+        "two_factor_needed_for_card": {
+          "en": "Card payments are on in at least one zone. Turn them off first, or keep two-step sign-in required.",
+          "sv": "Kortbetalning är på i minst en zon. Stäng av den först, eller behåll kravet på tvåstegsinloggning.",
+          "fr": "Le paiement par carte est activé dans au moins une zone. Désactivez-le d'abord, ou gardez la connexion en deux étapes obligatoire."
+        }
+      }
+    },
+    "cardOnList": "v0.18.226 P1 step 8 (c): the checkable list of everything to do before card payments are switched ON in any zone (keys, both webhook endpoints and their events, rotation, admin two-step sign-in, money settings, Apple / Google Pay, builds, real-Stripe test runs, open owner decisions) is movera-server docs/CARD-ON-LIST.md: each row says who, where and how to check it is done. No secrets, key values or e-mail addresses in it."
   },
   "driverPayoutDetails": {
     "since": "0.18.225",

@@ -209,3 +209,9 @@ for _p, _k in _PB_ROUTES + [("/admin/trips/{tripId}/refund", None), ("/admin/ref
         _o["description"] = (_o.get("description", "") + " " + _VPB + _PB["actions"][_k] + " " + _PB["aware"]).strip()
 S["Approval"]["properties"]["run"] = {"type": "object", "additionalProperties": False, "required": ["count", "total"], "description": _VPB + _PB["queueRun"],
                                       "properties": {"count": {"type": "integer", "minimum": 0}, "total": {"type": "array", "items": ref("Money")}}}
+# v0.18.226 part (payment builder P1, step 8 (a)): card ON needs two-step sign-in required (contract.json#cardPayments.cardNeedsTwoFactor).
+_CN = C["cardPayments"]["cardNeedsTwoFactor"]
+_VCN = "v0.18.226 (contract.json#cardPayments.cardNeedsTwoFactor): "
+for _p in ("/admin/config/{doc}/publish", "/admin/config/{doc}/restore"):
+    PATHS[_p]["post"]["description"] = (PATHS[_p]["post"].get("description", "") + " " + _VCN + _CN["publish"]).strip()
+PATHS["/admin/security/two-factor"]["put"]["description"] = (PATHS["/admin/security/two-factor"]["put"].get("description", "") + " " + _VCN + _CN["switchOff"]).strip()

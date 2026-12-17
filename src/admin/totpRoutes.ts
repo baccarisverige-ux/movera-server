@@ -8,6 +8,9 @@ import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
 import { ADMIN, openAdminSession, type AdminDeps } from "./auth.js";
 import { requireFreshSecondFactor, withSecondFactorFailures } from "./secondFactor.js";
+import { anyCardOnLive } from "../payments/cardZone.js"; // v0.18.226 P1 step 8
+import { contract } from "../contract/contract.js";
+const TWO_FACTOR_NEEDED_FOR_CARD = (contract as unknown as { cardPayments: { cardNeedsTwoFactor: { errorTexts: Record<string, { en: string }> } } }).cardPayments.cardNeedsTwoFactor.errorTexts["two_factor_needed_for_card"]!.en;
 import { verify as argonVerify } from "@node-rs/argon2";
 import { confirmEnrol, endAdminSessionsFor, enrolledAt, readEnrolToken, recoveryCodesLeft, removeTotp, startEnrol, totpEvent, totpKeyConfigured, totpRequired, unavailable } from "./totp.js";
 
@@ -138,6 +141,9 @@ export async function adminTotpRoutes(app: FastifyInstance, deps: AdminDeps): Pr
       const before = await totpRequired(trx);
       const values = { totp_required: body.required, updated_at: at, updated_by: who.subjectId };
       await trx.insertInto("admin_security_settings").values({ id: 1, ...values }).onConflict((oc) => oc.column("id").doUpdateSet(values)).execute();
+      // v0.18.226 P1 step 8 (Fable A1-A3, A6): never OFF while a zone or standard has card ON. Checked AFTER the upsert
+      // (it holds the row lock a card publish reads FOR SHARE), so the two cannot both pass; the throw rolls back.
+      if (!body.required && (await anyCardOnLive(trx))) throw new ApiError("conflict", TWO_FACTOR_NEEDED_FOR_CARD, { reason: "two_factor_needed_for_card" });
       // Fable F2 (a): sessions of admins without two-step sign-in were opened with a password only: they end now
       // (they sign in again and get the forced set-up). The caller is enrolled: his session stays.
       if (body.required && !before) await endAdminSessionsFor(trx, "not_enrolled", "two_factor_required", at);

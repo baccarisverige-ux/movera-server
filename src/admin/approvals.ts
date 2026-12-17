@@ -50,7 +50,6 @@ function resultDetail(result: unknown): Record<string, unknown> {
 /** v0.7.2 (owner 2026-10-28, one admin is enough everywhere): every admin runs the change at once, written in the audit. */
 export const isApprovalExempt = (_who: Principal) => true;
 
-/** Runs the change now for an approval-exempt admin, otherwise files it for a second admin. */
 /**
  * Fable step 7 (i): an audit line never stores who asked's zones / role / permissions. The approval payload keeps them
  * (the handler re-checks them when a second admin approves later); the audit gets the payload without them.
@@ -61,6 +60,7 @@ const auditable = (payload: Record<string, unknown>): Record<string, unknown> =>
   return rest;
 };
 
+/** Runs the change now for an approval-exempt admin, otherwise files it for a second admin. */
 export async function runOrRequest<T>(trx: Trx, who: Principal, request: ApprovalRequest, now: Date): Promise<RunOutcome<T>> {
   const handler = handlers.get(request.action);
   if (handler === undefined) throw new Error(`No approval handler for ${request.action}`);
