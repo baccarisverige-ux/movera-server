@@ -24,6 +24,8 @@ import { ApiError, badRequest, notFound } from "./http/errors.js";
 import { API_PREFIX } from "./http/prefix.js";
 import { authRoutes } from "./auth/routes.js";
 import { adminAuthRoutes } from "./admin/routes.js";
+import { setTotpKeys, setTotpMailer, totpKeyFrom } from "./admin/totp.js";
+import { adminTotpRoutes } from "./admin/totpRoutes.js";
 import { configRoutes } from "./config/routes.js";
 import { EstimateRouter, type Router } from "./maps/routing.js";
 import { quoteRoutes } from "./quotes/routes.js";
@@ -372,6 +374,11 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     // SMS: none until the owner picks a provider; messages are kept in sms_outbox as skipped.
     const invites = { sms: { provider: sms, warn: (data: Record<string, unknown>, message: string) => app.log.warn(data, message) }, appLink: env.DRIVER_APP_LINK };
     await adminAuthRoutes(app, { db, jwtSecret, panelUrl: env.ADMIN_PANEL_URL, ...(clock ? { clock } : {}) });
+    // v0.18.226 (contract.json#adminTwoFactor): the sealing key (none = enrol answers 503) and the admin notice e-mails.
+    const totpKey = totpKeyFrom(env.ADMIN_TOTP_KEY);
+    setTotpKeys(totpKey ? [totpKey] : []);
+    setTotpMailer(emailSender);
+    await adminTotpRoutes(app, { db, jwtSecret, panelUrl: env.ADMIN_PANEL_URL, ...(clock ? { clock } : {}) });
     await pricingRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     await contentRoutes(app, { db, jwtSecret, defaultZoneId: env.DEFAULT_ZONE_ID, ...(clock ? { clock } : {}) });
     // v0.18.5 (G1-B2): terms and privacy per country.

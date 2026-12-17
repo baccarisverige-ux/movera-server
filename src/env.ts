@@ -227,6 +227,24 @@ const schema = z.object({
   ADMIN_TEST_NAME: z.string().min(1).max(120).optional(),
   ADMIN_TEST_PASSWORD_RESET: z.string().min(1).max(200).optional(),
   /**
+   * v0.18.226 (contract.json#adminTwoFactor, fix plan 13a): the key that seals admins' two-step sign-in secrets
+   * (AES-256-GCM): 32 random bytes, base64. REQUIRED in production (set on the TEST and PROD servers before the server
+   * deploy, never in the repository). Without it (staging / development) an enrol answers 503 totp_unavailable and
+   * nothing is stored. Never logged.
+   */
+  ADMIN_TOTP_KEY: z
+    .string()
+    .refine((v) => Buffer.from(v, "base64").length === 32, "32 bytes, base64")
+    .optional(),
+  /**
+   * v0.18.226 (adminTwoFactor.testRobot): the authenticator secret (base32) of ADMIN_TEST_EMAIL, so automated checks on
+   * staging can compute its codes; set at start. Staging and development only (refused in production).
+   */
+  ADMIN_TEST_TOTP_SECRET: z
+    .string()
+    .regex(/^[A-Z2-7]{16,64}$/, "base32 (A-Z, 2-7), 16 to 64 characters")
+    .optional(),
+  /**
    * Push (contract v0.18.3 R7): the Firebase service account JSON (project movera-200b2). Sends every bell notice as an
    * FCM push and serves GET /push/config. Unset or unusable: push is off, nothing else changes. Never logged.
    */
@@ -344,11 +362,16 @@ const schema = z.object({
   if (env.MOVERA_ENV === "production" && env.DOCUMENT_FILES_KEY === undefined) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["DOCUMENT_FILES_KEY"], message: "required when MOVERA_ENV is production" });
   }
+  // v0.18.226 (adminTwoFactor.storage): admins' authenticator secrets are never stored without this key.
+  if (env.MOVERA_ENV === "production" && env.ADMIN_TOTP_KEY === undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["ADMIN_TOTP_KEY"], message: "required when MOVERA_ENV is production" });
+  }
   if (env.MOVERA_ENV === "production") {
     const stagingOnly = [
       ["SEED_TEST_ON_START", env.SEED_TEST_ON_START],
       ["ADMIN_BOOTSTRAP_EMAIL", env.ADMIN_BOOTSTRAP_EMAIL !== undefined],
       ["ADMIN_TEST_EMAIL", env.ADMIN_TEST_EMAIL !== undefined],
+      ["ADMIN_TEST_TOTP_SECRET", env.ADMIN_TEST_TOTP_SECRET !== undefined],
       ["MOVERA_EXTRA_TEST_PHONES", env.MOVERA_EXTRA_TEST_PHONES.length > 0],
       ["LOAD_COUNTERS", env.LOAD_COUNTERS],
     ] as const;

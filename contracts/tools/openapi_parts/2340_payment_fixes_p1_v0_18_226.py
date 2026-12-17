@@ -100,3 +100,43 @@ op("put", "/admin/payments/bank-change-hold", "adminPutBankChangeHoldSetting", "
 PATHS["/admin/payouts/{payoutId}/paid"]["post"]["description"] = (PATHS["/admin/payouts/{payoutId}/paid"]["post"].get("description", "") + " " + _VBC + _BC["markPaidByHand"]).strip()
 PATHS["/admin/drivers/{driverId}/payout-hold"]["post"]["description"] = (PATHS["/admin/drivers/{driverId}/payout-hold"]["post"].get("description", "") + " " + _VBC + _BC["payable"]).strip()
 PATHS["/driver/payout-account"]["get"]["description"] = (PATHS["/driver/payout-account"]["get"].get("description", "") + " " + _VBC + _BC["driverApp"]).strip()
+
+# v0.18.226 part (payment builder P1, step 3: fix plan 13a, owner Q6): admin two-step sign-in (contract.json#adminTwoFactor).
+_TF = C["adminTwoFactor"]
+_VTF = "v0.18.226 (contract.json#adminTwoFactor): "
+for _p in ("/admin/auth/totp", "/admin/auth/totp/enrol", "/admin/auth/totp/enrol/confirm", "/admin/security/two-factor", "/admin/agents/{adminId}/totp/reset"):
+    assert _p not in PATHS, _p + " exists before v0.18.226"
+_TOTP = s("The 6-digit code of the authenticator app.", pattern="^[0-9]{6}$", writeOnly=True)
+S["AdminSignInRequest"]["properties"]["totpCode"] = dict(_TOTP, description=_VTF + _TF["signIn"])
+S["AdminSignInRequest"]["properties"]["recoveryCode"] = s(_VTF + _TF["recovery"], minLength=10, maxLength=20, writeOnly=True)
+PATHS["/admin/auth/sign-in"]["post"]["description"] = (PATHS["/admin/auth/sign-in"]["post"].get("description", "") + " " + _VTF + _TF["signIn"] + " " + _TF["lockout"] + " The answer has recoveryCodesLeft (integer) after a sign-in with a recovery code.").strip()
+PATHS["/admin/auth/setup-password"]["post"]["description"] = (PATHS["/admin/auth/setup-password"]["post"].get("description", "") + " " + _VTF + _TF["newAdmin"]).strip()
+S["AdminTotpEnrolStart"] = obj(OrderedDict([
+    ("secret", s("Base32, shown once (to type into the app when the QR code cannot be scanned).", pattern="^[A-Z2-7]+$")),
+    ("otpauthUrl", s("For the QR code.", pattern="^otpauth://totp/")),
+    ("expiresAt", ref("Timestamp")),
+]), ["secret", "otpauthUrl", "expiresAt"], _VTF + _TF["enrol"], addl=False)
+S["AdminTotpEnrolConfirm"] = obj(OrderedDict([("code", _TOTP)]), ["code"], _VTF + _TF["enrol"], addl=False)
+S["AdminTotpEnrolConfirmed"] = obj(OrderedDict([
+    ("recoveryCodes", arr(s(pattern="^[a-z0-9]{5}-[a-z0-9]{5}$"), minItems=10, maxItems=10)),
+    ("enrolledAt", ref("Timestamp")),
+    ("accessToken", s()), ("refreshToken", s()), ("expiresIn", i(minimum=1)), ("actor", s(enum=["admin"])), ("admin", {"type": "object"}),
+]), ["recoveryCodes"], _VTF + _TF["enrol"] + " " + _TF["recovery"] + " With the enrol token the answer is the admin session (accessToken, refreshToken, expiresIn, actor, admin) plus recoveryCodes; with a session it is { enrolledAt, recoveryCodes }.")
+S["AdminTotpState"] = obj(OrderedDict([
+    ("enrolled", b()), ("enrolledAt", ref("Timestamp")), ("recoveryCodesLeft", i(minimum=0, maximum=10)), ("required", b()),
+]), ["enrolled", "recoveryCodesLeft", "required"], _VTF + _TF["enrol"], addl=False)
+S["AdminTwoFactorSetting"] = obj(OrderedDict([("required", b()), ("updatedAt", ref("Timestamp")), ("updatedBy", s(maxLength=128))]), ["required"], _VTF + _TF["switch"], addl=False)
+S["AdminTwoFactorSettingCommand"] = obj(OrderedDict([("required", b()), ("totpCode", _TOTP), ("reason", s("Required when turning it off.", minLength=3, maxLength=300))]), ["required", "totpCode"], _VTF + _TF["switch"], addl=False)
+S["AdminTotpResetCommand"] = obj(OrderedDict([("totpCode", dict(_TOTP, description="The super admin's OWN fresh code.")), ("reason", s(minLength=3, maxLength=300))]), ["totpCode", "reason"], _VTF + _TF["reset"], addl=False)
+op("post", "/admin/auth/totp/enrol", "adminTotpEnrolStart", "Start setting up two-step sign-in", ["admin"], "Admin · Auth",
+   ok=(200, "AdminTotpEnrolStart"), desc=_VTF + _TF["enrol"] + " " + _TF["enrolToken"])
+op("post", "/admin/auth/totp/enrol/confirm", "adminTotpEnrolConfirm", "Confirm two-step sign-in with a first code", ["admin"], "Admin · Auth",
+   body="AdminTotpEnrolConfirm", ok=(200, "AdminTotpEnrolConfirmed"), desc=_VTF + _TF["enrol"] + " " + _TF["enrolToken"] + " " + _TF["lockout"])
+op("get", "/admin/auth/totp", "adminTotpState", "My two-step sign-in", ["admin"], "Admin · Auth",
+   ok=(200, "AdminTotpState"), read_only=True, desc=_VTF + _TF["enrol"])
+op("get", "/admin/security/two-factor", "adminGetTwoFactorSetting", "Is two-step sign-in required for every admin", ["admin"], "Admin · Auth",
+   ok=(200, "AdminTwoFactorSetting"), read_only=True, desc=_VTF + _TF["switch"])
+op("put", "/admin/security/two-factor", "adminPutTwoFactorSetting", "Require two-step sign-in for every admin (super admin)", ["admin"], "Admin · Auth",
+   body="AdminTwoFactorSettingCommand", ok=(200, "AdminTwoFactorSetting"), mutation=True, desc=_VTF + _TF["switch"] + " " + _TF["replay"])
+op("post", "/admin/agents/{adminId}/totp/reset", "adminTotpReset", "Reset another admin's two-step sign-in (super admin)", ["admin"], "Admin · Auth",
+   params=[pref("AdminId")], body="AdminTotpResetCommand", ok=(204, None), mutation=True, desc=_VTF + _TF["reset"])

@@ -7,6 +7,7 @@ import { signAccessToken } from "../auth/jwt.js";
 import { ACCESS_TTL_SECONDS, endAdminSessions, rotateRefresh, startSession, type ClientInfo } from "../auth/service.js";
 import { audit } from "./audit.js";
 import { isAdminRole, permissionsOf, type AdminRole } from "./permissions.js";
+import { enrolledAt, enrolRequired, totpEvent, totpRequired, useRecoveryCode, verifyFreshTotp } from "./totp.js";
 
 /** Admin sign-in (contract v0.5.1 §9; owner decisions 9 and 14): e-mail + password, one-time setup links. */
 
@@ -36,7 +37,7 @@ export type AdminMe = {
   approvalExempt: boolean;
 };
 
-export type AdminSession = { accessToken: string; refreshToken: string; expiresIn: number; actor: "admin"; admin: AdminMe };
+export type AdminSession = { accessToken: string; refreshToken: string; expiresIn: number; actor: "admin"; admin: AdminMe; /** v0.18.226 adminTwoFactor.recovery: after a sign-in with a recovery code. */ recoveryCodesLeft?: number };
 
 type AdminRow = {
   admin_id: string;
@@ -97,7 +98,7 @@ async function openSession(trx: Trx, deps: AdminDeps, row: AdminRow, client: Cli
 
 /* ---------------------------------------------------------------- sign-in */
 
-export async function adminSignIn(deps: AdminDeps, input: { email: string; password: string }, client: ClientInfo): Promise<AdminSession> {
+export async function adminSignIn(deps: AdminDeps, input: { email: string; password: string; totpCode?: string | undefined; recoveryCode?: string | undefined }, client: ClientInfo): Promise<AdminSession> {
   const now = deps.clock?.() ?? new Date();
   const email = normalizeEmail(input.email);
   const since = new Date(now.getTime() - ADMIN.failureWindowMs);
@@ -109,10 +110,42 @@ export async function adminSignIn(deps: AdminDeps, input: { email: string; passw
     await deps.db.insertInto("admin_sign_in_failures").values({ email, ip: client.ip ?? null, at: now }).execute();
     throw invalidCredentials();
   }
-  return deps.db.transaction().execute(async (trx) => {
+  // v0.18.226 (contract.json#adminTwoFactor.signIn): the second step. An enrolled admin always needs his code (also while
+  // the switch is OFF); while it is ON an admin with no two-step sign-in gets the forced enrol (no session yet).
+  const enrolled = (await enrolledAt(deps.db, row.admin_id)) !== null;
+  if (!enrolled && (await totpRequired(deps.db))) throw enrolRequired(deps.jwtSecret, row.admin_id, now);
+  if (enrolled && input.totpCode === undefined && input.recoveryCode === undefined) {
+    // Not a failure: the password was right; the panel now asks for the code.
+    throw new ApiError("unauthenticated", "Enter the code from your authenticator app.", { reason: "totp_required" });
+  }
+  let after: (() => Promise<void>) | null = null;
+  let left: number | undefined;
+  const outcome = await deps.db.transaction().execute(async (trx): Promise<AdminSession | "invalid_totp_code" | "invalid_recovery_code"> => {
+    if (enrolled && input.totpCode !== undefined) {
+      if (!(await verifyFreshTotp(trx, row.admin_id, input.totpCode, now))) return "invalid_totp_code";
+    } else if (enrolled && input.recoveryCode !== undefined) {
+      const rest = await useRecoveryCode(trx, row.admin_id, input.recoveryCode, now);
+      if (rest === null) return "invalid_recovery_code";
+      left = rest;
+      after = await totpEvent(trx, { by: row.admin_id, adminId: row.admin_id, action: "recovery_used", detail: { recoveryCodesLeft: rest } }, now);
+    }
     await trx.deleteFrom("admin_sign_in_failures").where("email", "=", email).execute();
     return openSession(trx, deps, row, client, now);
   });
+  if (typeof outcome === "string") {
+    // A wrong code counts like a wrong password (the same lock: a locked account cannot be probed with codes).
+    await deps.db.insertInto("admin_sign_in_failures").values({ email, ip: client.ip ?? null, at: now }).execute();
+    throw new ApiError("unauthenticated", outcome === "invalid_totp_code" ? "That code is not right." : "That recovery code is not right or was used.", { reason: outcome });
+  }
+  if (after) await (after as () => Promise<void>)();
+  return left === undefined ? outcome : { ...outcome, recoveryCodesLeft: left };
+}
+
+/** v0.18.226: a session for an admin who just confirmed the forced enrol (totpRoutes). */
+export async function openAdminSession(trx: Trx, deps: AdminDeps, adminId: string, client: ClientInfo, now: Date): Promise<AdminSession> {
+  const row = (await trx.selectFrom("admins").selectAll().where("admin_id", "=", adminId).executeTakeFirst()) as AdminRow | undefined;
+  if (!row || !row.active || row.password_hash === null) throw invalidCredentials();
+  return openSession(trx, deps, row, client, now);
 }
 
 async function assertNotLocked(ex: Executor, email: string, ip: string | undefined, since: Date, now: Date): Promise<void> {
@@ -180,7 +213,7 @@ export async function setupPassword(deps: AdminDeps, input: { setupToken: string
     throw badRequest(`Choose a password of at least ${ADMIN.passwordMinLength} characters.`, "weak_password");
   }
   const passwordHash = await argonHash(input.password);
-  return deps.db.transaction().execute(async (trx) => {
+  const outcome = await deps.db.transaction().execute(async (trx): Promise<AdminSession | { enrol: string }> => {
     const state = await readLink(trx, input.setupToken, now, true);
     if (!state.ok) throw state.error;
     await trx.updateTable("admin_setup_links").set({ used_at: now }).where("token_sha256", "=", state.tokenHash).execute();
@@ -188,8 +221,13 @@ export async function setupPassword(deps: AdminDeps, input: { setupToken: string
     // A new password ends every other session of this admin.
     await trx.updateTable("auth_sessions").set({ revoked_at: now, revoked_reason: "password_set" }).where("actor", "=", "admin").where("subject_id", "=", state.row.admin_id).where("revoked_at", "is", null).execute();
     await trx.deleteFrom("admin_sign_in_failures").where("email", "=", state.row.email).execute();
+    // v0.18.226 (adminTwoFactor.newAdmin): while two-step sign-in is required, a new admin's password is saved but no
+    // session opens before the enrol (forced enrol, below, after this commit).
+    if ((await totpRequired(trx)) && (await enrolledAt(trx, state.row.admin_id)) === null) return { enrol: state.row.admin_id };
     return openSession(trx, deps, { ...state.row, password_hash: passwordHash }, client, now);
   });
+  if ("enrol" in outcome) throw enrolRequired(deps.jwtSecret, outcome.enrol, now);
+  return outcome;
 }
 
 /* ---------------------------------------------------------------- refresh and me */

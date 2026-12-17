@@ -28,7 +28,7 @@ describe("MOVERA_EXTRA_TEST_PHONES", () => {
   });
 
   it("is refused in production", () => {
-    expect(() => readEnv({ MOVERA_ENV: "production", DATABASE_URL: "postgres://unused@localhost/x", JWT_SECRET: SECRET, DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64"), MOVERA_EXTRA_TEST_PHONES: "+46701740611" })).toThrow(/MOVERA_EXTRA_TEST_PHONES/);
+    expect(() => readEnv({ MOVERA_ENV: "production", DATABASE_URL: "postgres://unused@localhost/x", JWT_SECRET: SECRET, ADMIN_TOTP_KEY: Buffer.alloc(32, 7).toString("base64"), DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64"), MOVERA_EXTRA_TEST_PHONES: "+46701740611" })).toThrow(/MOVERA_EXTRA_TEST_PHONES/);
   });
 
   it("start seeds the six plus the extra numbers outside production, none in production", () => {

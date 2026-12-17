@@ -100,6 +100,8 @@ export class Sim {
       DATABASE_URL: sim.database.url,
       // A fresh random signing key per run (never a literal in the code).
       JWT_SECRET: randomBytes(32).toString("hex"),
+      // v0.18.226 (adminTwoFactor): a fresh sealing key per run, so tests can enrol admins in two-step sign-in.
+      ADMIN_TOTP_KEY: randomBytes(32).toString("base64"),
       SEED_TEST_ON_START: "true",
       ADMIN_BOOTSTRAP_EMAIL: BOOTSTRAP_EMAIL,
       ADMIN_PANEL_URL: "https://admin.example.test/live/",
