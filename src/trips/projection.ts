@@ -86,7 +86,7 @@ export function hideDriverMoney(projection: Record<string, unknown>): Record<str
   without("finish", ["driverTotal", "earningsBreakdown", "owedToMovera"]);
   without("tip", ["driverShare"]);
   // v0.18.87: what Movera keeps now (moneyBase.commissionRow) is driver and admin only.
-  for (const key of ["driverTotal", "earningsBreakdown", "driverAdjustments", "debtCollected", "moneySplit", "moveraKeepsNow"]) delete out[key];
+  for (const key of ["driverTotal", "earningsBreakdown", "driverAdjustments", "driverRefundTaken", "debtCollected", "moneySplit", "moveraKeepsNow"]) delete out[key];
   // v0.18.89 §90 (priceDisplay.tripCashToCollect): the rider's view is unchanged — the cash part only once the wallet paid part.
   // v0.18.209 (moveraCredit.weeklyCap.apply): kept with a Movera credit, so the rider sees what he pays in the car.
   if (out["walletApplied"] === undefined && out["moveraCredit"] === undefined) delete out["cashToCollect"];
@@ -439,6 +439,7 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
     projection["earningsBreakdown"] = earningsLinesOf(row).map((l) => ({ code: l.code, amount: { amountMinor: l.amountMinor, currency } }));
     const adjustments = cappedChangeOf(row);
     if (adjustments !== 0) projection["driverAdjustments"] = { amountMinor: adjustments, currency };
+    if (Number(row.driver_refund_taken_minor ?? 0) > 0) projection["driverRefundTaken"] = { amountMinor: Number(row.driver_refund_taken_minor), currency }; // v0.18.226 P1 step 5 R3: part of driverAdjustments
   }
   const debt = debtOf(lines);
   if (viewer !== "rider" && debt > 0) projection["debtCollected"] = { amountMinor: debt, currency };

@@ -179,3 +179,4 @@ S["Refund"].setdefault("properties", {})["reasonCode"] = {"allOf": [ref("RefundR
 S["Refund"]["properties"]["driverShare"] = {"allOf": [ref("Money")], "description": _VRR + "the share taken from the driver (0 when none). " + _RR["noShareLeft"]}
 _o = PATHS["/admin/trips/{tripId}/refund"]["post"]
 _o["description"] = (_o.get("description", "") + " " + _VRR + _RR["rule"] + " " + _RR["late"] + " " + _RR["disputes"] + " " + _RR["approval"]).strip()
+S["Approval"]["properties"]["reasonCode"] = {"allOf": [ref("RefundReasonCode")], "description": _VRR + _RR["approval"]}

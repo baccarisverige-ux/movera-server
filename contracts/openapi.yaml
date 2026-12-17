@@ -30442,6 +30442,15 @@ components:
             (the Money she saw); the server refuses a hold higher than that with HTTP 409 conflict reason card_hold_changed
             (details cardHold:<amountMinor>, nothing held, nothing booked). The rider app shows holdShownTexts above the confirm
             button (booking), on an added stop and on a payment switch.'
+        driverRefundTaken:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'v0.18.226 (contract.json#finish.refund.reasons.driverView): Fable R3 (owner "driver sees it"): the
+            driver and admin trip views carry driverRefundTaken (Money, only when > 0): the part of driverAdjustments ("Changed
+            by Movera") that rider refunds with reason driver_fault took back (trips.driver_refund_taken_minor, the sum of
+            Refund.driverShare on the trip). It only explains part of the existing amount: driverTotal, driverAdjustments
+            and earningsBreakdown are the same with or without it. Never in the rider view or the rider stream. Old driver
+            apps ignore it. The driver_refund_taken notice texts (finish.refund.driverNotice) stay word for word.'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
@@ -34406,6 +34415,12 @@ components:
           $ref: '#/components/schemas/Timestamp'
         decisionNote:
           type: string
+        reasonCode:
+          allOf:
+          - $ref: '#/components/schemas/RefundReasonCode'
+          description: 'v0.18.226 (contract.json#finish.refund.reasons): The reason pick is part of the second-approval request
+            (adminApproval) and the approver cannot change it; the approvals queue shows it; the driver''s share is taken
+            only when the refund really runs.'
     AuditEntry:
       type: object
       required:

@@ -8170,7 +8170,13 @@
             "fr": "Geste commercial : Movera paie"
           }
         },
-        "server": "Migration 0184_refund_reason (additive): refunds.reason_code text NULL CHECK in the three codes, refunds.driver_share_minor bigint NOT NULL DEFAULT 0."
+        "server": "Migration 0184_refund_reason (additive): refunds.reason_code text NULL CHECK in the three codes, refunds.driver_share_minor bigint NOT NULL DEFAULT 0.",
+        "driverView": "Fable R3 (owner \"driver sees it\"): the driver and admin trip views carry driverRefundTaken (Money, only when > 0): the part of driverAdjustments (\"Changed by Movera\") that rider refunds with reason driver_fault took back (trips.driver_refund_taken_minor, the sum of Refund.driverShare on the trip). It only explains part of the existing amount: driverTotal, driverAdjustments and earningsBreakdown are the same with or without it. Never in the rider view or the rider stream. Old driver apps ignore it. The driver_refund_taken notice texts (finish.refund.driverNotice) stay word for word.",
+        "driverTexts": {
+          "en": "Rider refund (your part)",
+          "sv": "Återbetalning till resenären (din del)",
+          "fr": "Remboursement au passager (votre part)"
+        }
       }
     },
     "admin": {

@@ -29,7 +29,8 @@ describe("0182 + 0183 on a database at 0181", () => {
     const q = (text: string, values: unknown[] = []) => database.pool.query(text, values);
     await q(`INSERT INTO approvals (approval_id, action, target_type, target_id, approve_permission, requested_by, requested_at, expires_at) VALUES ('apr_old', 'trip.refund', 'refund', 'trp_1', 'approval.decide', 'adm_1', now(), now() + interval '1 day')`);
     await q(`INSERT INTO admin_audit (admin_id, action, target_type, target_id, detail, at) VALUES (NULL, 'old.line', 'x', '1', '{}', now())`);
-    expect(await migrate(database.pool)).toEqual(["0182_second_approval.sql", "0183_admin_audit_append_only.sql", "0184_refund_reason.sql"]);
+    // Merge-proof (Fable rehearsal): later branches add 0185+; only this file's range is asserted.
+    expect((await migrate(database.pool)).filter((f) => f < "0185")).toEqual(["0182_second_approval.sql", "0183_admin_audit_append_only.sql", "0184_refund_reason.sql"]);
     expect((await q(`SELECT approval_id, amount_minor, currency FROM approvals`)).rows).toEqual([{ approval_id: "apr_old", amount_minor: null, currency: null }]);
     expect((await q(`SELECT count(*)::int AS n FROM admin_approval_settings`)).rows).toEqual([{ n: 0 }]);
     await expect(q(`UPDATE admin_audit SET action = 'x'`)).rejects.toThrow(/append-only/);

@@ -174,3 +174,27 @@ describe("card disputes on the trip's payment", () => {
     expect((await refund(owner, won, wonFare, { reasonCode: "goodwill" })).status).toBe(201);
   });
 });
+
+describe("R3: the driver sees which part of 'Changed by Movera' is a rider refund", () => {
+  it("driver and admin views carry driverRefundTaken (= the share); the rider view and the rider stream never; totals are the same", async () => {
+    const tripId = await completedTrip();
+    const riderEvents = await rider.events(tripId);
+    const before = await driver.trip(tripId);
+    expect(before["driverRefundTaken"]).toBeUndefined();
+    const made = await refund(owner, tripId, 5000, { reasonCode: "driver_fault" });
+    const share = (made.body["driverShare"] as { amountMinor: number }).amountMinor;
+    const seen = await driver.trip(tripId);
+    expect(seen["driverRefundTaken"]).toEqual({ amountMinor: share, currency: "SEK" });
+    expect((await owner.trip(tripId))["driverRefundTaken"]).toEqual({ amountMinor: share, currency: "SEK" });
+    // It only explains part of the change: the driver's one number and the change line are what they were without it.
+    expect(seen["driverAdjustments"]).toEqual({ amountMinor: -share, currency: "SEK" });
+    expect((seen["driverTotal"] as { amountMinor: number }).amountMinor).toBe((before["driverTotal"] as { amountMinor: number }).amountMinor - share);
+    expect((await rider.trip(tripId))["driverRefundTaken"]).toBeUndefined();
+    await riderEvents.waitFor((e) => e.data["projection"]?.["paymentStatus"] === "partially_refunded");
+    expect(riderEvents.events.some((e) => JSON.stringify(e.data).includes("driverRefundTaken"))).toBe(false);
+    // Goodwill on another trip: no field.
+    const other = await completedTrip();
+    await refund(owner, other, 5000, { reasonCode: "goodwill" });
+    expect((await driver.trip(other))["driverRefundTaken"]).toBeUndefined();
+  });
+});
