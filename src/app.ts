@@ -27,6 +27,7 @@ import { adminAuthRoutes } from "./admin/routes.js";
 import { setTotpKeys, setTotpMailer, totpKeyFrom } from "./admin/totp.js";
 import { adminTotpRoutes } from "./admin/totpRoutes.js";
 import { secondApprovalRoutes, setApprovalRobotEmail, setApprovalStripe } from "./admin/secondApproval.js";
+import { walletAgreementRoutes } from "./payments/walletAgreement.js";
 import { configRoutes } from "./config/routes.js";
 import { EstimateRouter, type Router } from "./maps/routing.js";
 import { quoteRoutes } from "./quotes/routes.js";
@@ -466,6 +467,7 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     await stripeWebhookRoutes(app, { db, stripe: payments, uses: { rider_fee: riderFeeUse, driver_invoice: driverInvoiceUse }, connectSecret: env.STRIPE_CONNECT_WEBHOOK_SECRET, ...(clock ? { clock } : {}) });
     // v0.18.223: saved cards, card debts, the driver's payout account (Stripe Connect Express).
     await cardRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
+    await walletAgreementRoutes(app, { db, jwtSecret, paymentMethods, ...(clock ? { clock } : {}) }); // v0.18.226 P1 step 6 (cardPayments.walletAgreement)
     setApprovalStripe(payments);
     await adminTripRoutes(app, { db, jwtSecret, currency: "SEK", stripe: payments, ...(clock ? { clock } : {}) });
     // v0.18.38 §62: in-app call steps (answer, end, signal) and the admin call log.

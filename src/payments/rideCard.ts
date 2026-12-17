@@ -14,6 +14,7 @@ import { adoptedMethodFits, cardAttempt, checkWalletPaymentMethod } from "./card
 import { contract } from "../contract/contract.js";
 import { notify } from "../notifications/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
+import { checkWalletAgreement, isWalletMethod, recordWalletAgreement, tripWalletOffSessionAllowed, type WalletAgreementInput, type WalletType } from "./walletAgreement.js";
 
 type Lang = "en" | "sv" | "fr";
 
@@ -91,8 +92,8 @@ export async function shownHoldPercentOf(ex: Executor, zoneId: string): Promise<
 }
 
 /** A hold placed at Stripe and not yet recorded on the trip (Fable 2 M10: placed with no transaction open where it can). */
-export type PlacedHold = { intentId: string; paymentMethodId: string; holdMinor: number; holdEnd: Date };
-type HoldInput = { tripId: string | null; riderId: string; zoneId: string; method: string; paymentMethodId: string | null; currency: string; amountMinor: number; idempotencyKey?: string; quoteId?: string; /** Fable security M3: a switch adopts only a 3-D Secure hold that names this trip. */ bindToTrip?: boolean; /** v0.18.226 cardTestingLimits: which attempt this is (counting source; a re-confirm is never blocked). */ attempt?: "hold" | "switch" | "reconfirm" };
+export type PlacedHold = { intentId: string; paymentMethodId: string; holdMinor: number; holdEnd: Date; /** v0.18.226 P1 step 6: a wallet hold whose agreement was checked; recorded with the hold. */ walletAgreement?: { riderId: string; wallet: WalletType } };
+type HoldInput = { tripId: string | null; riderId: string; zoneId: string; method: string; paymentMethodId: string | null; currency: string; amountMinor: number; idempotencyKey?: string; quoteId?: string; /** Fable security M3: a switch adopts only a 3-D Secure hold that names this trip. */ bindToTrip?: boolean; /** v0.18.226 cardTestingLimits: which attempt this is (counting source; a re-confirm is never blocked). */ attempt?: "hold" | "switch" | "reconfirm"; /** v0.18.226 P1 step 6: the rider's wallet agreement (apple_pay / google_pay). */ walletAgreement?: WalletAgreementInput };
 
 /**
  * The Stripe step of a ride hold (contract.json#cardPayments.hold): checks, then a manual-capture PaymentIntent of
@@ -141,6 +142,8 @@ export async function placeCardHold(ex: Executor, trip: HoldInput, now: Date, po
       }
       const customerId = await customerOf(ex, card, trip.riderId, now);
       // v0.18.226 walletBinding: an apple_pay / google_pay pm_ is that wallet type and not another customer's.
+      // v0.18.226 P1 step 6 (cardPayments.walletAgreement): and the rider accepted the current agreement (nothing held without).
+      if (trip.method !== "card") checkWalletAgreement(trip.method, trip.walletAgreement);
       if (trip.method !== "card") await checkWalletPaymentMethod(card, { method: trip.method, paymentMethodId: pmId, customerId }, ctx);
       try {
         intent = await card.hold({ amountMinor: holdMinor, currency: trip.currency, customerId, paymentMethodId: pmId, metadata: { purpose: "ride_fare", ...(trip.tripId ? { tripId: trip.tripId } : {}), ...(trip.quoteId ? { quoteId: trip.quoteId } : {}), riderId: trip.riderId }, idempotencyKey: trip.idempotencyKey ?? `ride_hold:${trip.tripId ?? `quote:${trip.quoteId}`}` });
@@ -161,7 +164,7 @@ export async function placeCardHold(ex: Executor, trip: HoldInput, now: Date, po
         throw declined();
       }
     }
-    return { intentId: intent.id, paymentMethodId, holdMinor, holdEnd: holdEndOf(intent, now) };
+    return { intentId: intent.id, paymentMethodId, holdMinor, holdEnd: holdEndOf(intent, now), ...(isWalletMethod(trip.method) && trip.walletAgreement?.accepted === true ? { walletAgreement: { riderId: trip.riderId, wallet: trip.method } } : {}) };
   });
 }
 
@@ -181,6 +184,12 @@ export async function recordCardHold(trx: Trx, tripId: string, placed: PlacedHol
     await sql`ROLLBACK TO SAVEPOINT card_hold_claim`.execute(trx);
     if ((error as { constraint?: string }).constraint === "trips_payment_intent_once") throw declined();
     throw error;
+  }
+  // v0.18.226 P1 step 6 (cardPayments.walletAgreement): the agreement is stored in the booking's / switch's transaction
+  // (a rollback leaves no row); never for a card.
+  if (placed.walletAgreement) {
+    const lang = await noticeLanguage(trx, { actor: "rider", id: placed.walletAgreement.riderId });
+    await recordWalletAgreement(trx, { riderId: placed.walletAgreement.riderId, wallet: placed.walletAgreement.wallet, lang, tripId }, new Date());
   }
 }
 
@@ -408,7 +417,7 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
     } else if (op.status === "declined") refused = true;
   }
   const rest = due - captured;
-  if (rest > 0 && !refused && trip.payment_method_id) {
+  if (rest > 0 && !refused && trip.payment_method_id && (await tripWalletOffSessionAllowed(db, trip.trip_id))) {
     const extra = await chargeOnceOp(db, card, `ride_extra:${trip.trip_id}:${rest}`, trip.trip_id, { amountMinor: rest, currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_extra", tripId: trip.trip_id } }, now);
     if (extra.status === "done") {
       captured += rest;
@@ -500,6 +509,12 @@ export const RENEW_TRIES = 3;
 export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now: Date): Promise<boolean> {
   if (!trip.payment_method_id || !trip.hold_expires_at) return false;
   const customerId = await customerOf(db, card, trip.rider_id, now);
+  // v0.18.226 P1 step 6 (cardPayments.walletAgreement.offSession): a wallet ride without an accepted agreement is not
+  // renewed off-session; the rider is asked in the app (the same path as a bank that wants the rider).
+  if (!(await tripWalletOffSessionAllowed(db, trip.trip_id))) {
+    await askRiderToConfirm(db, trip, now);
+    return false;
+  }
   const refusedOps = await renewalRefusals(db, trip.trip_id, trip.hold_expires_at);
   const refused = refusedOps.length;
   if (refused >= RENEW_TRIES) return false;

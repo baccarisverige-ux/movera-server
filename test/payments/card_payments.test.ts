@@ -129,7 +129,7 @@ async function savedCard(): Promise<string> {
 async function bookCard(method = "card", pmId?: string): Promise<{ status: number; body: Json; quote: Json }> {
   const quotes = await rider.quote({ categoryIds: ["economy"] });
   const quote = quotes.body["quotes"][0];
-  const res = await rider.post("/trips", { quoteId: quote.quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: method, ...(pmId ? { paymentMethodId: pmId } : {}) });
+  const res = await rider.post("/trips", { quoteId: quote.quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: method, ...(pmId ? { paymentMethodId: pmId } : {}), ...(method === "apple_pay" || method === "google_pay" ? { walletAgreement: { version: 1, accepted: true } } : {}) });
   return { status: res.status, body: res.body, quote };
 }
 const sweep = () => cardSweep(sim.database.db, sim.clock.now);
@@ -1069,7 +1069,7 @@ describe("owner 2026-12-14 (final): after booking only a switch TO pay in car is
       expect(res.body["reason"]).toBe("payment_method_locked");
     }
     const v0 = (await rider.get(`/trips/${cardTrip}`)).body["version"];
-    const nonCash = await rider.send("PATCH", `/trips/${cardTrip}`, { expectedVersion: v0, paymentMethod: "apple_pay", paymentMethodId: "pm_apay_lock" });
+    const nonCash = await rider.send("PATCH", `/trips/${cardTrip}`, { expectedVersion: v0, paymentMethod: "apple_pay", walletAgreement: { version: 1, accepted: true }, paymentMethodId: "pm_apay_lock" });
     expect(nonCash.status, JSON.stringify(nonCash.body)).toBe(200);
     expect(await tripRow(cardTrip)).toMatchObject({ payment_method: "apple_pay", payment_method_id: "pm_apay_lock" });
     await endAll();
@@ -1173,15 +1173,15 @@ describe("owner 2026-12-14: switch the payment method during a ride (a hold on t
     const tripId = body["tripId"] as string;
     const old = (await tripRow(tripId)).payment_intent_id!;
     declineHold = true;
-    const refused = await sw(tripId, { paymentMethod: "google_pay", paymentMethodId: "pm_gpay_sw" });
+    const refused = await sw(tripId, { paymentMethod: "google_pay", walletAgreement: { version: 1, accepted: true }, paymentMethodId: "pm_gpay_sw" });
     expect([refused.status, refused.body["reason"]]).toEqual([402, "payment_declined"]);
     declineHold = false;
     holdStatus = "requires_action";
-    const check = await sw(tripId, { paymentMethod: "apple_pay", paymentMethodId: "pm_apay_sw" });
+    const check = await sw(tripId, { paymentMethod: "apple_pay", walletAgreement: { version: 1, accepted: true }, paymentMethodId: "pm_apay_sw" });
     expect([check.status, check.body["reason"]]).toEqual([402, "payment_action_required"]);
     holdStatus = "requires_capture";
     expect(await tripRow(tripId)).toMatchObject({ payment_method: "card", payment_intent_id: old });
-    const ok = await sw(tripId, { paymentMethod: "google_pay", paymentMethodId: "pm_gpay_sw" });
+    const ok = await sw(tripId, { paymentMethod: "google_pay", walletAgreement: { version: 1, accepted: true }, paymentMethodId: "pm_gpay_sw" });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     const row = await tripRow(tripId);
     expect(row.payment_method).toBe("google_pay");
@@ -1204,7 +1204,7 @@ describe("owner 2026-12-14: switch the payment method during a ride (a hold on t
     const { body } = await bookCard("card", pm);
     expect((await sw(body["tripId"] as string, { paymentMethod: "cash" })).body["reason"]).toBe("payment_method_locked");
     await endAll();
-    expect((await sw(body["tripId"] as string, { paymentMethod: "apple_pay", paymentMethodId: "pm_x" })).body["reason"]).toBe("trip_ended");
+    expect((await sw(body["tripId"] as string, { paymentMethod: "apple_pay", walletAgreement: { version: 1, accepted: true }, paymentMethodId: "pm_x" })).body["reason"]).toBe("trip_ended");
   });
 });
 

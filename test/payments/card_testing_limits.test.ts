@@ -31,7 +31,7 @@ async function savedCard(who: Rider = rider): Promise<string> {
 }
 async function book(method: string, paymentMethodId?: string, who: Rider = rider) {
   const quotes = await who.quote({ categoryIds: ["economy"] });
-  return who.post("/trips", { quoteId: quotes.body["quotes"][0].quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: method, ...(paymentMethodId ? { paymentMethodId } : {}) });
+  return who.post("/trips", { quoteId: quotes.body["quotes"][0].quoteId, categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: method, ...(paymentMethodId ? { paymentMethodId } : {}), ...(method === "apple_pay" || method === "google_pay" ? { walletAgreement: { version: 1, accepted: true } } : {}) });
 }
 const endAll = () => db().updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now, card_state: null }).where("ended_at", "is", null).execute();
 async function declineBookings(n: number, who: Rider = rider) {
@@ -191,7 +191,7 @@ describe("H2: refused card attempts block card methods for the rider (database c
     const quote = await rider.post(`/trips/${tripId}/route-quote`, { expectedVersion: v, dropoff: { address: "Bromma", lat: 59.3544, lng: 17.9415 }, stops: [] });
     const change = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, routeQuoteId: quote.body["routeQuoteId"] });
     expect(change.body["reason"]).toBe("payment_declined");
-    const sw = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, paymentMethod: "google_pay", paymentMethodId: `pm_gpay_${tripId}` });
+    const sw = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, paymentMethod: "google_pay", walletAgreement: { version: 1, accepted: true }, paymentMethodId: `pm_gpay_${tripId}` });
     expect(sw.body["reason"]).toBe("payment_declined");
     expect((await failures()).map((f) => f.source).sort()).toEqual(["route_change", "switch"]);
   });
@@ -217,7 +217,7 @@ describe("H2: the wallet binding (apple_pay / google_pay pm_ and adopted pi_)", 
     const booked = await book("cash");
     const tripId = booked.body["tripId"] as string;
     const v = (await rider.get(`/trips/${tripId}`)).body["version"];
-    const sw = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, paymentMethod: "apple_pay", paymentMethodId: "pm_plain_card_3" });
+    const sw = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, paymentMethod: "apple_pay", walletAgreement: { version: 1, accepted: true }, paymentMethodId: "pm_plain_card_3" });
     expect([sw.status, sw.body["reason"]]).toEqual([400, "payment_method_not_available"]);
     expect(holdsMade()).toBe(0);
   });
@@ -234,7 +234,7 @@ describe("H2: the wallet binding (apple_pay / google_pay pm_ and adopted pi_)", 
     const tripId = booked.body["tripId"] as string;
     const swPi = (await fake.card.hold({ amountMinor: 99_999, currency: "SEK", customerId: `cus_${rider.id}`, paymentMethodId: "pm_plain_card_10", metadata: { purpose: "ride_fare", riderId: rider.id, tripId }, idempotencyKey: `p1-adopt-sw-${tripId}` })).id;
     const v = (await rider.get(`/trips/${tripId}`)).body["version"];
-    const sw = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, paymentMethod: "google_pay", paymentMethodId: swPi });
+    const sw = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, paymentMethod: "google_pay", walletAgreement: { version: 1, accepted: true }, paymentMethodId: swPi });
     expect([sw.status, sw.body["reason"]]).toEqual([402, "payment_declined"]);
     expect((await failures()).map((f) => f.source)).toEqual(["adopt", "adopt", "adopt"]);
   });

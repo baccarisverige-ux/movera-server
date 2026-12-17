@@ -15655,6 +15655,38 @@
     "savedCardBrandLink": {
       "since": "0.18.226",
       "rule": "SavedCard.brand may be \"link\": a saved payment method of type link (Stripe Link) has no card object, so the server reports brand \"link\" (last4 \"0000\", no expiry from Stripe) instead of the former fallback \"card\". Every other brand is unchanged; an Apple Pay / Google Pay card keeps its card brand (walletBinding reads its wallet type separately)."
+    },
+    "walletAgreement": {
+      "since": "0.18.226",
+      "note": "Payment builder P1 step 6 (Fable fix plan 6, owner Q2 2026-12-16, Rules decisions/session-2026-12-15-answers.md:69: \"Apple/Google Pay sheet shows a later-charge agreement line; use Apple merchant token; allows re-hold for booked rides, debt retry, extras\"). Version 1 wording pending owner OK: nobody has accepted v1 while card payments are OFF in every zone, so a wording change before card-on is a text edit, not a version bump.",
+      "version": 1,
+      "texts": {
+        "en": "By paying with {wallet} you allow Movera to charge it later for this ride: a new hold if a booked ride waits longer than the hold lasts, extra costs of the ride, and any amount you still owe after a ride, also when you are not in the app.",
+        "sv": "Genom att betala med {wallet} tillåter du Movera att debitera den senare för den här resan: en ny reservation om en bokad resa väntar längre än reservationen gäller, extra kostnader för resan och belopp du fortfarande är skyldig efter en resa, även när du inte har appen öppen.",
+        "fr": "En payant avec {wallet}, vous autorisez Movera à le débiter plus tard pour cette course : une nouvelle autorisation si une course programmée attend plus longtemps que l'autorisation, les frais supplémentaires de la course et tout montant restant dû après une course, même lorsque vous n'êtes pas dans l'application."
+      },
+      "walletNames": {
+        "apple_pay": "Apple Pay",
+        "google_pay": "Google Pay"
+      },
+      "served": "GET /rider/wallet-agreement?method=apple_pay|google_pay&zoneId=<the ride's zone> (rider) → { version, text }: the text in the rider's language (her language, else the zone country's, else en; {wallet} filled in), the same pattern as the card consentText. Answered only when that wallet can be used in the zone now; else the usual 400 (payment_method_not_available / payment_method_off). The app reads it each time it opens the wallet payment step of a booking or a method switch and may reuse that answer within that one booking flow only; it is not kept across bookings or app starts. A stale version is refused 409 wallet_agreement_outdated; the app then reads again and asks again.",
+      "rule": "Every request that places a wallet hold from the app (POST /trips and PATCH /trips/{tripId} switching TO apple_pay / google_pay) carries walletAgreement { version, accepted: true }. Missing or accepted not true = 400 invalid_request reason wallet_agreement_required, nothing held; a version that is not the current one = 409 conflict reason wallet_agreement_outdated (the app shows the new text and asks again), nothing held. The server stores it in the booking's (or switch's) transaction, one row per rider + wallet type + version: first accepted_at kept, last_accepted_at moved at every later wallet ride. A new version is asked at the rider's next wallet ride only. No app-version exception: a wallet ride (apple_pay / google_pay) without an accepted current agreement is refused for every app version, so an older app can never book or switch to a wallet ride, even after a zone switches card on.",
+      "offSession": "Charges without a new wallet sheet (hold renewal of a booked ride, the extra hold of a route change, debt retry, extras) need an accepted agreement of ANY version for that rider and wallet type; without one nothing is charged: the renewal is not made (the existing \"the rider must confirm in the app\" path), the extra hold is not placed, a debt stays for the rider's next in-app ride.",
+      "erasure": "When the rider is erased the agreement rows are kept as proof (rider id, wallet type, version, accepted_at, last_accepted_at, first trip, the text hash) with the language removed; no name or card detail is in them. This happens in the same step as the saved cards' erase (rider_cards), so with exactly the same timing: only after the Stripe customer was deleted, never while the rider still has an open / next_payment / disputed card debt or a held ride.",
+      "errorTexts": {
+        "wallet_agreement_required": {
+          "en": "Accept the payment agreement to pay with Apple Pay or Google Pay.",
+          "sv": "Godkänn betalningsavtalet för att betala med Apple Pay eller Google Pay.",
+          "fr": "Acceptez l'accord de paiement pour payer avec Apple Pay ou Google Pay."
+        },
+        "wallet_agreement_outdated": {
+          "en": "The payment agreement has changed. Read it and accept it again.",
+          "sv": "Betalningsavtalet har ändrats. Läs det och godkänn det igen.",
+          "fr": "L'accord de paiement a changé. Lisez-le et acceptez-le à nouveau."
+        }
+      },
+      "appleMerchantToken": "Facts (docs.stripe.com/apple-pay/merchant-tokens, read 2026-12-17): the Apple Pay request asks for a merchant token (MPAN) with one of recurringPaymentRequest (paymentDescription, managementURL, regularBilling), deferredPaymentRequest (deferredBilling with deferredPaymentDate) or automaticReloadPaymentRequest; Stripe stores the token on the PaymentMethod and later off-session charges use that PaymentMethod as before. If Apple returns a device token (DPAN) instead, nothing changes on the server. Which request type covers unscheduled merchant-initiated charges (debt retry, extras) is not stated on that page: a question for Stripe (card-on list). The managementURL page is the owner's. Recommendation (P2b decides in its D-4 with its Fable): deferredPaymentRequest for a BOOKED ride (charge at a later date, up to the hold); unscheduled debt retry / extras: ask Stripe which request covers them. Open point for D-4: a ride-now (not booked) Apple Pay ride, which request, if any.",
+      "server": "Table wallet_agreements (rider_id, wallet_type, text_version, text_hash, language, accepted_at, last_accepted_at, first_trip_id; primary key rider_id + wallet_type + text_version); migration number given by the orchestrator."
     }
   },
   "driverPayoutDetails": {

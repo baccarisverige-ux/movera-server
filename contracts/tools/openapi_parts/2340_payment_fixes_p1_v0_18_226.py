@@ -180,3 +180,15 @@ S["Refund"]["properties"]["driverShare"] = {"allOf": [ref("Money")], "descriptio
 _o = PATHS["/admin/trips/{tripId}/refund"]["post"]
 _o["description"] = (_o.get("description", "") + " " + _VRR + _RR["rule"] + " " + _RR["late"] + " " + _RR["disputes"] + " " + _RR["approval"]).strip()
 S["Approval"]["properties"]["reasonCode"] = {"allOf": [ref("RefundReasonCode")], "description": _VRR + _RR["approval"]}
+
+# v0.18.226 part (payment builder P1, step 6: owner Q2): the wallet agreement (contract.json#cardPayments.walletAgreement).
+_WA = C["cardPayments"]["walletAgreement"]
+_VWA = "v0.18.226 (contract.json#cardPayments.walletAgreement): "
+assert "WalletAgreementAccept" not in S and "/rider/wallet-agreement" not in PATHS
+S["WalletAgreementAccept"] = obj(OrderedDict([("version", i(minimum=1)), ("accepted", b("true: the rider saw the text and agreed."))]), ["version", "accepted"], _VWA + _WA["rule"], addl=False)
+S["WalletAgreementText"] = obj(OrderedDict([("version", i(minimum=1)), ("text", s("The agreement in the rider's language, {wallet} filled in."))]), ["version", "text"], _VWA + _WA["served"], addl=False)
+op("get", "/rider/wallet-agreement", "riderWalletAgreement", "The wallet agreement to show before Apple Pay / Google Pay", ["rider"], "Rider · Payments",
+   params=[{"name": "method", "in": "query", "required": True, "schema": s(enum=["apple_pay", "google_pay"])}, {"name": "zoneId", "in": "query", "required": True, "schema": ref("Id")}],
+   ok=(200, "WalletAgreementText"), read_only=True, desc=_VWA + _WA["served"])
+for _schema in ("CreateTripRequest", "UpdateTripRequest"):
+    S[_schema].setdefault("properties", {})["walletAgreement"] = {"allOf": [ref("WalletAgreementAccept")], "description": _VWA + "only with paymentMethod apple_pay / google_pay. " + _WA["rule"]}

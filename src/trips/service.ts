@@ -61,6 +61,7 @@ type CreateTrip = {
   scheduledAt?: string;
   paymentMethod: string;
   paymentMethodId?: string;
+  /** v0.18.226 P1 step 6 (cardPayments.walletAgreement): sent with apple_pay / google_pay. */ walletAgreement?: { version: number; accepted: boolean };
   notes?: string;
   /** v0.18.33 (owner Q6): the per-ride wallet switch; missing = on. */
   walletFirst?: boolean;
@@ -136,7 +137,7 @@ export async function prepareBookingHold(db: Db, riderId: string, request: unkno
   }
   try {
     await checkPaymentMethod(db, quote.zone_id, body.paymentMethod, supported);
-    return await placeCardHold(db, { tripId: null, quoteId: quote.quote_id, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - wallet, idempotencyKey: `ride_hold:quote:${quote.quote_id}:${randomBytes(8).toString("hex")}` }, now, db);
+    return await placeCardHold(db, { tripId: null, quoteId: quote.quote_id, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, walletAgreement: body.walletAgreement, currency: quote.currency, amountMinor: Number(quote.total_minor) - wallet, idempotencyKey: `ride_hold:quote:${quote.quote_id}:${randomBytes(8).toString("hex")}` }, now, db);
   } catch (error) {
     // Only Stripe's answers (402 declined / bank check) come from here; any other problem (method off, card not saved,
     // card payments not available) is left to the booking transaction, which answers it in its usual order.
@@ -322,7 +323,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   }
   // v0.18.223 (contract.json#cardPayments.hold): a card / Apple Pay ride (now or booked) is HELD now, never captured at
   // booking; a refused card is 402 payment_declined and this whole booking rolls back (nothing is booked).
-  const heldIntent = await cardHoldAtBooking(trx, { tripId, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - walletApplied }, now, options.placedHold, options.pool);
+  const heldIntent = await cardHoldAtBooking(trx, { tripId, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, walletAgreement: body.walletAgreement, currency: quote.currency, amountMinor: Number(quote.total_minor) - walletApplied }, now, options.placedHold, options.pool);
   // Fable 2026-12-14 (2): any error after the hold rolls the booking back; the hold is cancelled at once (and the orphan
   // sweep cancels one whose transaction failed later, at commit).
   try {

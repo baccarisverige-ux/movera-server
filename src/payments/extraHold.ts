@@ -8,6 +8,7 @@ import { cancelHoldQuietly, cancelLogged, cardFlows, customerOf, declined, HOLD_
 import { CardDeclined, type CardIntent, type StoredIntent } from "./stripe.js";
 import "./cardSchema.js";
 import { recordCardFailure } from "./cardLimits.js";
+import { tripWalletOffSessionAllowed } from "./walletAgreement.js";
 
 /**
  * Owner rule 2026-12-14 (contract.json#cardPayments.routeChangeHold): on a card ride whose card is held, a stop or new
@@ -52,6 +53,7 @@ export async function prepareExtraHold(db: Db, riderId: string, tripId: string, 
   if (!trip.payment_method_id) throw declined();
   const customerId = await customerOf(db, card, trip.rider_id, now);
   if (paymentIntentId) return adoptExtraHold(db, card, trip, routeQuoteId, amount, paymentIntentId, now);
+  if (!(await tripWalletOffSessionAllowed(db, trip.trip_id))) throw declined(); // v0.18.226 P1 step 6 (walletAgreement.offSession)
   const key = `ride_hold_extra:${trip.trip_id}:${routeQuoteId}`;
   await claimOp(db, { key, kind: "hold_extra", ref: trip.trip_id, payload: { amountMinor: amount } }, now);
   let intent: CardIntent;
