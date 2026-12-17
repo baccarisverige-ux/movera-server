@@ -2,7 +2,7 @@ import { z } from "zod";
 import { parseExtraTestPhones } from "./auth/testPhones.js";
 import { smsStartupWarnings } from "./sms/elks.js";
 import { infobipStartupWarnings } from "./sms/providers.js";
-import { stripeKeyStatus } from "./payments/stripeKeys.js";
+import { stripeKeyStatus, webhookSecretsOk } from "./payments/stripeKeys.js";
 import { GOOGLE_PER_MINUTE_DEFAULT, GOOGLE_TIMEOUT_MS_DEFAULT } from "./maps/googleRoutes.js";
 import { OSRM_BREAKER_COOLDOWN_SECONDS_DEFAULT, OSRM_BREAKER_FAILURES_DEFAULT, OSRM_TIMEOUT_MS_DEFAULT } from "./maps/osrmSettings.js";
 import { READ_RETRY_DEFAULTS } from "./realtime/retry.js";
@@ -437,5 +437,7 @@ export function startupWarnings(env: Env): string[] {
   if (stripe.mode === "off" && stripe.reason !== "no_keys") out.push(`Stripe keys are not usable (${stripe.reason}): card payments are off.`);
   // Fable security M9: card flows can run but the Connect endpoint has no secret: driver account and payout events are lost.
   if (stripe.mode !== "off" && !env.STRIPE_CONNECT_WEBHOOK_SECRET) out.push("STRIPE_CONNECT_WEBHOOK_SECRET is not set: Stripe Connect events (driver accounts, payouts) are not received while card payments are on.");
+  // Fable step 7 G1: set but not usable (a bad item, an empty item or more than two): named, never its value.
+  else if (stripe.mode !== "off" && !webhookSecretsOk(env.STRIPE_CONNECT_WEBHOOK_SECRET)) out.push("STRIPE_CONNECT_WEBHOOK_SECRET is not valid (one or two whsec_ secrets, comma-separated): Stripe Connect events (driver accounts, payouts) are not received while card payments are on.");
   return out;
 }

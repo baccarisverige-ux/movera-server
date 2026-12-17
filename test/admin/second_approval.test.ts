@@ -237,3 +237,34 @@ describe("A3: a single admin approves his own with a fresh two-step code", () =>
     expect((await refund(solo, tripId, 5000, { secondFactor: { totpCode: codeOf(secret) } })).status).toBe(202);
   });
 });
+
+describe("Fable step 7 (i): the audit never stores the requester's zones / role / permissions", () => {
+  it("the audit lines of a direct run, a filed request and a self-approval (Part B wallet credit) carry no _requester / perms", async () => {
+    await setting(true, { SEK: 1000 });
+    const other = await sim.rider(2);
+    await db().updateTable("riders").set({ last_seen_zone_id: "Z001" }).where("rider_id", "=", other.id).execute(); // a known place (no trip needed)
+    const credit = async (by: Admin, amountMinor: number, extra: Record<string, unknown> = {}) => {
+      const v = (await db().selectFrom("riders").select("version").where("rider_id", "=", other.id).executeTakeFirstOrThrow()).version;
+      return by.post(`/admin/riders/${other.id}/wallet-credit`, { expectedVersion: v, amount: { amountMinor, currency: "SEK" }, reason: "goodwill", approvalAware: true, ...extra });
+    };
+    await allActive();
+    const direct = await credit(owner, 300);
+    expect(direct.status, JSON.stringify(direct.body)).toBe(200); // direct
+    expect((await credit(owner, 2000)).status).toBe(202); // filed (another approver is active)
+    const solo = await sim.admin("super");
+    const secret = await enrol(solo);
+    await onlyActive([solo.id]);
+    try {
+      const self = await credit(solo, 2000, { secondFactor: { totpCode: codeOf(secret) } });
+      expect(self.status, JSON.stringify(self.body)).toBe(200);
+    } finally {
+      await allActive();
+    }
+    const lines = await db().selectFrom("admin_audit").select(["action", "detail"]).where("target_id", "=", other.id).where("action", "like", "money.wallet_credit%").execute();
+    expect(lines.map((l) => l.action).sort()).toEqual(["money.wallet_credit", "money.wallet_credit.requested", "money.wallet_credit.self_approved_2fa"]);
+    for (const l of lines) expect(JSON.stringify(l.detail), l.action).not.toMatch(/_requester|"perms"|"zones"/);
+    // The approval payload keeps it (the handler needs who asked when a second admin approves).
+    const filed = await db().selectFrom("approvals").select("payload").where("target_id", "=", other.id).executeTakeFirstOrThrow();
+    expect(JSON.stringify(filed.payload)).toMatch(/_requester/);
+  });
+});

@@ -7,6 +7,7 @@ import { connectPayoutFailed, handleCardEvent } from "./cardEvents.js";
 import { setupFailedEvent } from "./cardLimits.js";
 import { externalAccountEvent, sendBankNotices } from "./bankChange.js";
 import { runPayoutSchedules } from "./bankPayoutSchedule.js";
+import { webhookSecretsOk } from "./stripeKeys.js";
 import { verifyStripeSignature, type StripeApi, type StripeEvent, type StripePaymentsTable, type StripePurpose } from "./stripe.js";
 
 /**
@@ -121,7 +122,7 @@ export async function stripeWebhookRoutes(app: FastifyInstance, deps: { db: Db; 
     scope.post(`${API_PREFIX}/webhooks/stripe-connect`, async (request) => {
       const raw = typeof request.body === "string" ? request.body : "";
       const secret = deps.connectSecret ?? "";
-      if (!deps.stripe || !secret.startsWith("whsec_")) throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });
+      if (!deps.stripe || !webhookSecretsOk(secret)) throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" }); // Fable step 7 G1
       const header = request.headers["stripe-signature"];
       if (!verifyStripeSignature(raw, typeof header === "string" ? header : undefined, secret, now())) throw new ApiError("invalid_request", "The Stripe signature is not valid.", { reason: "bad_signature" });
       let event: StripeEvent;

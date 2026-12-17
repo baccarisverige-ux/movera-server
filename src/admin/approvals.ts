@@ -51,6 +51,16 @@ function resultDetail(result: unknown): Record<string, unknown> {
 export const isApprovalExempt = (_who: Principal) => true;
 
 /** Runs the change now for an approval-exempt admin, otherwise files it for a second admin. */
+/**
+ * Fable step 7 (i): an audit line never stores who asked's zones / role / permissions. The approval payload keeps them
+ * (the handler re-checks them when a second admin approves later); the audit gets the payload without them.
+ */
+const auditable = (payload: Record<string, unknown>): Record<string, unknown> => {
+  const { _requester, ...rest } = payload;
+  void _requester;
+  return rest;
+};
+
 export async function runOrRequest<T>(trx: Trx, who: Principal, request: ApprovalRequest, now: Date): Promise<RunOutcome<T>> {
   const handler = handlers.get(request.action);
   if (handler === undefined) throw new Error(`No approval handler for ${request.action}`);
@@ -61,13 +71,13 @@ export async function runOrRequest<T>(trx: Trx, who: Principal, request: Approva
     const decision = request.money ? await (await import("./secondApproval.js")).moneyGate(trx, who, request.approvePermission, request.zoneId, request.money, now) : isApprovalExempt(who) ? "run" : "file";
     if (decision === "self_approved") {
       const result = (await handler(trx, request.payload, who.subjectId, who.subjectId, now)) as T;
-      await audit(trx, { adminId: who.subjectId, action: `${request.action}.self_approved_2fa`, targetType: request.targetType, targetId: request.targetId, zoneId: request.zoneId, detail: { ...request.payload, ...(request.money ? { amountMinor: request.money.amountMinor, totalMinor: request.money.totalMinor, currency: request.money.currency } : {}), ...resultDetail(result) }, at: now });
+      await audit(trx, { adminId: who.subjectId, action: `${request.action}.self_approved_2fa`, targetType: request.targetType, targetId: request.targetId, zoneId: request.zoneId, detail: { ...auditable(request.payload), ...(request.money ? { amountMinor: request.money.amountMinor, totalMinor: request.money.totalMinor, currency: request.money.currency } : {}), ...resultDetail(result) }, at: now });
       return { ran: true as const, result };
     }
     if (decision === "run") {
       const result = (await handler(trx, request.payload, null, who.subjectId, now)) as T;
       // v0.7.1 (contract.json#pricingHistory): one line per publish, with what the publish did (the app documents it rewrote).
-      await audit(trx, { adminId: who.subjectId, action: request.action, targetType: request.targetType, targetId: request.targetId, zoneId: request.zoneId, detail: { direct: true, ...request.payload, ...resultDetail(result) }, at: now });
+      await audit(trx, { adminId: who.subjectId, action: request.action, targetType: request.targetType, targetId: request.targetId, zoneId: request.zoneId, detail: { direct: true, ...auditable(request.payload), ...resultDetail(result) }, at: now });
       return { ran: true as const, result };
     }
     return { ran: false as const, pending: await fileApproval(trx, who, request, now) };
@@ -100,7 +110,7 @@ export async function fileApproval(trx: Trx, who: Principal, request: ApprovalRe
         ...(request.money ? { amount_minor: request.money.amountMinor, currency: request.money.currency } : {}),
       })
       .execute();
-    await audit(trx, { adminId: who.subjectId, action: `${request.action}.requested`, targetType: request.targetType, targetId: request.targetId, zoneId: request.zoneId, detail: { approvalId, ...request.payload }, at: now });
+    await audit(trx, { adminId: who.subjectId, action: `${request.action}.requested`, targetType: request.targetType, targetId: request.targetId, zoneId: request.zoneId, detail: { approvalId, ...auditable(request.payload) }, at: now });
     return { status: "pending_approval" as const, approvalId, action: request.action, targetId: request.targetId, requestedAt: now.toISOString() };
   }
 }

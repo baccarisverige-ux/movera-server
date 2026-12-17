@@ -15719,6 +15719,43 @@
       },
       "appleMerchantToken": "Facts (docs.stripe.com/apple-pay/merchant-tokens, read 2026-12-17): the Apple Pay request asks for a merchant token (MPAN) with one of recurringPaymentRequest (paymentDescription, managementURL, regularBilling), deferredPaymentRequest (deferredBilling with deferredPaymentDate) or automaticReloadPaymentRequest; Stripe stores the token on the PaymentMethod and later off-session charges use that PaymentMethod as before. If Apple returns a device token (DPAN) instead, nothing changes on the server. Which request type covers unscheduled merchant-initiated charges (debt retry, extras) is not stated on that page: a question for Stripe (card-on list). The managementURL page is the owner's. Recommendation (P2b decides in its D-4 with its Fable): deferredPaymentRequest for a BOOKED ride (charge at a later date, up to the hold); unscheduled debt retry / extras: ask Stripe which request covers them. Open point for D-4: a ride-now (not booked) Apple Pay ride, which request, if any.",
       "server": "Table wallet_agreements (rider_id, wallet_type, text_version, text_hash, language, accepted_at, last_accepted_at, first_trip_id; primary key rider_id + wallet_type + text_version); migration number given by the orchestrator."
+    },
+    "webhooks": {
+      "since": "0.18.226",
+      "note": "Fable fix plan step 7 (security M1 / M9, built on main 2026-12-15, completed in 0.18.226 by builder P1): how Stripe reaches the server, which events each endpoint needs, and how a webhook secret is rotated without losing an event. Server only; no screen except the admin's Stripe status card (stripeFees.status).",
+      "endpoints": {
+        "platform": "POST /webhooks/stripe (no sign-in): the platform account's events, signed with STRIPE_WEBHOOK_SECRET. An event that carries account (a connected account's event) is answered 200 and ignored: never acted on, never stored as seen.",
+        "connect": "POST /webhooks/stripe-connect (no sign-in): the drivers' connected accounts' events, signed with STRIPE_CONNECT_WEBHOOK_SECRET. Without a usable secret it answers 503 payments_unavailable, a startup warning names the variable (never its value) and the card health alert connect_webhook_secret_missing is raised while a zone has card payments on."
+      },
+      "writeLimit": "Both webhook routes are not counted by the general write limit (rateLimit): Stripe sends many events from few addresses, and a 429 makes Stripe retry and finally disable the endpoint. The Stripe signature check (HMAC-SHA256, t at most 300 s from now) and the per-event-id once rule (stripe_events) stay.",
+      "secrets": "Each setting holds one secret, or at most two (new, old) comma-separated while Stripe rolls it; spaces around an item are ignored; any one of them verifies. EVERY item must be whsec_ followed by at least one character. An empty item, a third item or any other value = the setting is not usable: for STRIPE_WEBHOOK_SECRET card payments are off with reason bad_webhook_secret (the admin's Stripe status card says the allowed form in plain words); for STRIPE_CONNECT_WEBHOOK_SECRET the Connect endpoint answers 503 and it counts as missing (startup warning 'is not valid', health alert).",
+      "rotation": "Owner / operations steps, never done by the server or a builder: (1) in the Stripe dashboard roll the endpoint's signing secret with an overlap (Stripe keeps signing with the old one for that time); (2) on the host set the variable to 'new,old' and redeploy; (3) after the overlap ends set it to 'new' only and redeploy. The same for the Connect endpoint and STRIPE_CONNECT_WEBHOOK_SECRET. A secret is never written in a repository, a document, a ticket or a log.",
+      "events": {
+        "platform": [
+          "payment_intent.succeeded",
+          "payment_intent.payment_failed",
+          "payment_intent.processing",
+          "payment_intent.canceled",
+          "charge.refunded",
+          "charge.refund.updated",
+          "refund.failed",
+          "charge.dispute.created",
+          "charge.dispute.updated",
+          "charge.dispute.closed",
+          "setup_intent.setup_failed",
+          "transfer.reversed"
+        ],
+        "connect": [
+          "account.updated",
+          "account.external_account.created",
+          "account.external_account.updated",
+          "account.external_account.deleted",
+          "payout.failed"
+        ]
+      },
+      "eventsChecked": "The events the server acts on, to enable on each endpoint in the Stripe dashboard (owner step). Checked 2026-12-17 against Stripe's API event list (docs.stripe.com/api/events/types): every name exists; refund.failed, setup_intent.setup_failed and transfer.reversed were read from a shortened copy of that page, so those three are to be checked by the owner in the dashboard when enabling them. Other event types reaching an endpoint are answered 200 and change nothing.",
+      "ignored": "The server also has a case for transfer.failed, which is not in Stripe's current event list: it never arrives and is kept as a harmless dead case (no event to enable).",
+      "owner": "Owner steps (named only; a builder never does them): enable the events above on both endpoints; create the Connect endpoint if it does not exist; set STRIPE_CONNECT_WEBHOOK_SECRET on the production host; follow rotation when a secret is rolled. No new environment variable: both names already exist."
     }
   },
   "driverPayoutDetails": {
