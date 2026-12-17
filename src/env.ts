@@ -228,9 +228,9 @@ const schema = z.object({
   ADMIN_TEST_PASSWORD_RESET: z.string().min(1).max(200).optional(),
   /**
    * v0.18.226 (contract.json#adminTwoFactor, fix plan 13a): the key that seals admins' two-step sign-in secrets
-   * (AES-256-GCM): 32 random bytes, base64. REQUIRED in production (set on the TEST and PROD servers before the server
-   * deploy, never in the repository). Without it (staging / development) an enrol answers 503 totp_unavailable and
-   * nothing is stored. Never logged.
+   * (AES-256-GCM): 32 random bytes, base64. Set on the TEST and PROD servers before the deploy, never in the repository.
+   * Fable F5: the server starts without it (one warning): then 2FA cannot be set up or required (503
+   * totp_unavailable); a value that is not 32 bytes base64 is still a start error. Never logged.
    */
   ADMIN_TOTP_KEY: z
     .string()
@@ -361,10 +361,6 @@ const schema = z.object({
   }
   if (env.MOVERA_ENV === "production" && env.DOCUMENT_FILES_KEY === undefined) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["DOCUMENT_FILES_KEY"], message: "required when MOVERA_ENV is production" });
-  }
-  // v0.18.226 (adminTwoFactor.storage): admins' authenticator secrets are never stored without this key.
-  if (env.MOVERA_ENV === "production" && env.ADMIN_TOTP_KEY === undefined) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["ADMIN_TOTP_KEY"], message: "required when MOVERA_ENV is production" });
   }
   if (env.MOVERA_ENV === "production") {
     const stagingOnly = [

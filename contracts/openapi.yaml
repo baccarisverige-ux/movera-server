@@ -10669,9 +10669,10 @@ paths:
       summary: Choose the password from a one-time setup link
       description: 'Password shorter than 10 → 400 invalid_request (weak_password); unknown token → 400 invalid_request (invalid_setup_token);
         a link older than 72 h → 410 otp_expired (setup_link_expired); used already → 410 otp_expired (setup_link_used). Signs
-        the admin in. v0.18.226 (contract.json#adminTwoFactor): POST /admin/auth/setup-password for a new admin while the
-        switch is ON: the password is saved and the link used, but no session opens: 401 reason totp_enrol_required with the
-        enrol token, then the enrol as above.'
+        the admin in. v0.18.226 (contract.json#adminTwoFactor): POST /admin/auth/setup-password for an admin who HAS set up
+        two-step sign-in (any switch state): the password is saved and the link used, but no session opens: 401 reason totp_required
+        (sign in with the new password and the code). For a new admin while the switch is ON: the password is saved and the
+        link used, but no session opens: 401 reason totp_enrol_required with the enrol token, then the enrol as above.'
       tags:
       - Admin · Auth
       x-actor:
@@ -27864,16 +27865,22 @@ paths:
       operationId: adminTotpEnrolStart
       summary: Start setting up two-step sign-in
       description: 'v0.18.226 (contract.json#adminTwoFactor): POST /admin/auth/totp/enrol (enrol token, or a normal admin
-        session for an admin who sets it up himself) → { secret, otpauthUrl, expiresAt } (10 minutes; a new call replaces
-        it); 409 reason totp_already_enrolled when set up; 503 unavailable reason totp_unavailable when the server has no
-        ADMIN_TOTP_KEY (nothing is stored). POST /admin/auth/totp/enrol/confirm { code } → with the enrol token: AdminSession
-        + recoveryCodes[10]; with a session: { enrolledAt, recoveryCodes[10] }. A wrong code → 400 invalid_request reason
-        invalid_totp_code; an ended enrol → 409 reason totp_enrol_expired. GET /admin/auth/totp → { enrolled, enrolledAt?,
+        session for an admin who sets it up himself; with a session the body is { password } — missing → 400 reason password_required,
+        wrong → 401 reason invalid_credentials, counted for the lock, so a stolen session cannot bind another authenticator)
+        → { secret, otpauthUrl, expiresAt } (10 minutes; a new call replaces it); 409 reason totp_already_enrolled when set
+        up; 503 unavailable reason totp_unavailable when the server has no ADMIN_TOTP_KEY (nothing is stored). POST /admin/auth/totp/enrol/confirm
+        { code } → with the enrol token: AdminSession + recoveryCodes[10]; with a session: { enrolledAt, recoveryCodes[10]
+        }, and the admin''s OTHER sessions end (they were opened with a password only). A wrong code → 400 invalid_request
+        reason invalid_totp_code; an ended enrol → 409 reason totp_enrol_expired. GET /admin/auth/totp → { enrolled, enrolledAt?,
         recoveryCodesLeft, required }. The forced enrol has no session yet: the 401 totp_enrol_required carries details [''enrolToken:<token>''],
         a 10-minute token that only POST /admin/auth/totp/enrol and /admin/auth/totp/enrol/confirm accept (as Authorization:
         Bearer); every other route answers 401 to it. It dies at the confirm (the admin is then enrolled; a second use answers
         409 totp_already_enrolled) and after 10 minutes (401 reason totp_enrol_expired: sign in again). The server never writes
-        it to its log, the audit or an error report.'
+        it to its log, the audit or an error report. Access tokens live auth.admin.accessExpiresSeconds (900 s); a refresh
+        moves the session''s end 12 hours on each time, so a session has no fixed end while it is used. That is why sessions
+        opened with a password only end when the switch goes ON (for every admin who has not set it up), when an admin sets
+        it up through a session (his other sessions), and at a reset (that admin''s sessions); a refresh of an ended session
+        answers 401.'
       tags:
       - Admin · Auth
       x-actor:
@@ -27881,6 +27888,12 @@ paths:
       parameters:
       - $ref: '#/components/parameters/RequestId'
       - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminTotpEnrolStartCommand'
       responses:
         '200':
           description: OK
@@ -27910,11 +27923,13 @@ paths:
       operationId: adminTotpEnrolConfirm
       summary: Confirm two-step sign-in with a first code
       description: 'v0.18.226 (contract.json#adminTwoFactor): POST /admin/auth/totp/enrol (enrol token, or a normal admin
-        session for an admin who sets it up himself) → { secret, otpauthUrl, expiresAt } (10 minutes; a new call replaces
-        it); 409 reason totp_already_enrolled when set up; 503 unavailable reason totp_unavailable when the server has no
-        ADMIN_TOTP_KEY (nothing is stored). POST /admin/auth/totp/enrol/confirm { code } → with the enrol token: AdminSession
-        + recoveryCodes[10]; with a session: { enrolledAt, recoveryCodes[10] }. A wrong code → 400 invalid_request reason
-        invalid_totp_code; an ended enrol → 409 reason totp_enrol_expired. GET /admin/auth/totp → { enrolled, enrolledAt?,
+        session for an admin who sets it up himself; with a session the body is { password } — missing → 400 reason password_required,
+        wrong → 401 reason invalid_credentials, counted for the lock, so a stolen session cannot bind another authenticator)
+        → { secret, otpauthUrl, expiresAt } (10 minutes; a new call replaces it); 409 reason totp_already_enrolled when set
+        up; 503 unavailable reason totp_unavailable when the server has no ADMIN_TOTP_KEY (nothing is stored). POST /admin/auth/totp/enrol/confirm
+        { code } → with the enrol token: AdminSession + recoveryCodes[10]; with a session: { enrolledAt, recoveryCodes[10]
+        }, and the admin''s OTHER sessions end (they were opened with a password only). A wrong code → 400 invalid_request
+        reason invalid_totp_code; an ended enrol → 409 reason totp_enrol_expired. GET /admin/auth/totp → { enrolled, enrolledAt?,
         recoveryCodesLeft, required }. The forced enrol has no session yet: the 401 totp_enrol_required carries details [''enrolToken:<token>''],
         a 10-minute token that only POST /admin/auth/totp/enrol and /admin/auth/totp/enrol/confirm accept (as Authorization:
         Bearer); every other route answers 401 to it. It dies at the confirm (the admin is then enrolled; a second use answers
@@ -27965,11 +27980,13 @@ paths:
       operationId: adminTotpState
       summary: My two-step sign-in
       description: 'v0.18.226 (contract.json#adminTwoFactor): POST /admin/auth/totp/enrol (enrol token, or a normal admin
-        session for an admin who sets it up himself) → { secret, otpauthUrl, expiresAt } (10 minutes; a new call replaces
-        it); 409 reason totp_already_enrolled when set up; 503 unavailable reason totp_unavailable when the server has no
-        ADMIN_TOTP_KEY (nothing is stored). POST /admin/auth/totp/enrol/confirm { code } → with the enrol token: AdminSession
-        + recoveryCodes[10]; with a session: { enrolledAt, recoveryCodes[10] }. A wrong code → 400 invalid_request reason
-        invalid_totp_code; an ended enrol → 409 reason totp_enrol_expired. GET /admin/auth/totp → { enrolled, enrolledAt?,
+        session for an admin who sets it up himself; with a session the body is { password } — missing → 400 reason password_required,
+        wrong → 401 reason invalid_credentials, counted for the lock, so a stolen session cannot bind another authenticator)
+        → { secret, otpauthUrl, expiresAt } (10 minutes; a new call replaces it); 409 reason totp_already_enrolled when set
+        up; 503 unavailable reason totp_unavailable when the server has no ADMIN_TOTP_KEY (nothing is stored). POST /admin/auth/totp/enrol/confirm
+        { code } → with the enrol token: AdminSession + recoveryCodes[10]; with a session: { enrolledAt, recoveryCodes[10]
+        }, and the admin''s OTHER sessions end (they were opened with a password only). A wrong code → 400 invalid_request
+        reason invalid_totp_code; an ended enrol → 409 reason totp_enrol_expired. GET /admin/auth/totp → { enrolled, enrolledAt?,
         recoveryCodesLeft, required }.'
       tags:
       - Admin · Auth
@@ -28008,12 +28025,15 @@ paths:
       operationId: adminGetTwoFactorSetting
       summary: Is two-step sign-in required for every admin
       description: 'v0.18.226 (contract.json#adminTwoFactor): GET /admin/security/two-factor → { required, updatedAt?, updatedBy?
-        } (any signed-in admin). PUT /admin/security/two-factor { required, totpCode, reason? } (super admin only, else 403
-        forbidden reason missing_permission). It ships OFF. Turning it ON needs the super admin to be enrolled himself (else
-        403 reason totp_not_enrolled) and a fresh code of his own (403 reason invalid_totp_code); turning it OFF needs a fresh
-        code AND a reason 3..300 (400 reason_required). Both are audited (admin.totp_required_on / admin.totp_required_off,
-        before / after / reason). While OFF, an admin who has set it up still needs his code at sign-in; while ON, every admin
-        needs it, and one who has not set it up is sent to the forced enrol.'
+        } (any signed-in admin). PUT /admin/security/two-factor { required, totpCode | recoveryCode, reason? } (super admin
+        only, else 403 forbidden reason missing_permission). It ships OFF. Turning it ON needs the super admin to be enrolled
+        himself (else 403 reason totp_not_enrolled) and a fresh code of his own (403 reason invalid_totp_code); turning it
+        OFF needs a fresh code — or one of his recovery codes, which need no server key — AND a reason 3..300 (400 reason_required).
+        Without ADMIN_TOTP_KEY on the server, turning it ON answers 503 unavailable reason totp_unavailable. Turning it ON
+        ends, in the same step, every session of every admin who has not set it up (they sign in again and get the forced
+        set-up); the caller''s session stays. Both are audited (admin.totp_required_on / admin.totp_required_off, before /
+        after / reason). While OFF, an admin who has set it up still needs his code at sign-in; while ON, every admin needs
+        it, and one who has not set it up is sent to the forced enrol.'
       tags:
       - Admin · Auth
       x-actor:
@@ -28050,15 +28070,17 @@ paths:
       operationId: adminPutTwoFactorSetting
       summary: Require two-step sign-in for every admin (super admin)
       description: 'v0.18.226 (contract.json#adminTwoFactor): GET /admin/security/two-factor → { required, updatedAt?, updatedBy?
-        } (any signed-in admin). PUT /admin/security/two-factor { required, totpCode, reason? } (super admin only, else 403
-        forbidden reason missing_permission). It ships OFF. Turning it ON needs the super admin to be enrolled himself (else
-        403 reason totp_not_enrolled) and a fresh code of his own (403 reason invalid_totp_code); turning it OFF needs a fresh
-        code AND a reason 3..300 (400 reason_required). Both are audited (admin.totp_required_on / admin.totp_required_off,
-        before / after / reason). While OFF, an admin who has set it up still needs his code at sign-in; while ON, every admin
-        needs it, and one who has not set it up is sent to the forced enrol. A code is accepted only for a 30-second step
-        AFTER the last step used by that admin (stored, under the admin''s row lock), so the same code never works twice —
-        at sign-in, the switch, a reset and (from 0.18.226 step 4) the single-admin self-approval, which all use the same
-        server check.'
+        } (any signed-in admin). PUT /admin/security/two-factor { required, totpCode | recoveryCode, reason? } (super admin
+        only, else 403 forbidden reason missing_permission). It ships OFF. Turning it ON needs the super admin to be enrolled
+        himself (else 403 reason totp_not_enrolled) and a fresh code of his own (403 reason invalid_totp_code); turning it
+        OFF needs a fresh code — or one of his recovery codes, which need no server key — AND a reason 3..300 (400 reason_required).
+        Without ADMIN_TOTP_KEY on the server, turning it ON answers 503 unavailable reason totp_unavailable. Turning it ON
+        ends, in the same step, every session of every admin who has not set it up (they sign in again and get the forced
+        set-up); the caller''s session stays. Both are audited (admin.totp_required_on / admin.totp_required_off, before /
+        after / reason). While OFF, an admin who has set it up still needs his code at sign-in; while ON, every admin needs
+        it, and one who has not set it up is sent to the forced enrol. A code is accepted only for a 30-second step AFTER
+        the last step used by that admin (stored, under the admin''s row lock), so the same code never works twice — at sign-in,
+        the switch, a reset and (from 0.18.226 step 4) the single-admin self-approval, which all use the same server check.'
       tags:
       - Admin · Auth
       x-actor:
@@ -28106,8 +28128,9 @@ paths:
       description: 'v0.18.226 (contract.json#adminTwoFactor): POST /admin/agents/{adminId}/totp/reset { totpCode, reason }
         (super admin only; his own fresh code; reason 3..300) → 204; the other admin sets it up again at his next sign-in
         (forced while ON). 409 reason totp_not_enrolled; 400 reason totp_reset_self for one''s own account (use a recovery
-        code, or the server command). Audited admin.totp_reset with the reason. Server command for a single owner who lost
-        both his phone and his codes: npm run admin -- totp-reset --email <e-mail> (server shell; audited).'
+        code, or the server command). Audited admin.totp_reset with the reason; the other admin''s sessions end. An unknown
+        admin → 404 reason admin_not_found (checked before the zone rule). Server command for a single owner who lost both
+        his phone and his codes: npm run admin -- totp-reset --email <e-mail> (server shell; audited; ends that admin''s sessions).'
       tags:
       - Admin · Auth
       x-actor:
@@ -38834,7 +38857,7 @@ components:
           description: 'v0.18.226 (contract.json#adminTwoFactor): 10 recovery codes (format xxxxx-xxxxx, letters and digits,
             case and the dash do not matter), shown ONCE at the confirm; the panel asks the admin to save them. Each works
             once instead of a code and counts as a sign-in; the answer says how many are left (recoveryCodesLeft); a new enrol
-            replaces them all.'
+            replaces them all. They are drawn without bias (crypto random integers).'
     SetupPasswordRequest:
       type: object
       description: One-time link token (single use, 72 h). Password at least 10 characters, stored as argon2id.
@@ -58331,11 +58354,13 @@ components:
     AdminTotpEnrolStart:
       type: object
       description: 'v0.18.226 (contract.json#adminTwoFactor): POST /admin/auth/totp/enrol (enrol token, or a normal admin
-        session for an admin who sets it up himself) → { secret, otpauthUrl, expiresAt } (10 minutes; a new call replaces
-        it); 409 reason totp_already_enrolled when set up; 503 unavailable reason totp_unavailable when the server has no
-        ADMIN_TOTP_KEY (nothing is stored). POST /admin/auth/totp/enrol/confirm { code } → with the enrol token: AdminSession
-        + recoveryCodes[10]; with a session: { enrolledAt, recoveryCodes[10] }. A wrong code → 400 invalid_request reason
-        invalid_totp_code; an ended enrol → 409 reason totp_enrol_expired. GET /admin/auth/totp → { enrolled, enrolledAt?,
+        session for an admin who sets it up himself; with a session the body is { password } — missing → 400 reason password_required,
+        wrong → 401 reason invalid_credentials, counted for the lock, so a stolen session cannot bind another authenticator)
+        → { secret, otpauthUrl, expiresAt } (10 minutes; a new call replaces it); 409 reason totp_already_enrolled when set
+        up; 503 unavailable reason totp_unavailable when the server has no ADMIN_TOTP_KEY (nothing is stored). POST /admin/auth/totp/enrol/confirm
+        { code } → with the enrol token: AdminSession + recoveryCodes[10]; with a session: { enrolledAt, recoveryCodes[10]
+        }, and the admin''s OTHER sessions end (they were opened with a password only). A wrong code → 400 invalid_request
+        reason invalid_totp_code; an ended enrol → 409 reason totp_enrol_expired. GET /admin/auth/totp → { enrolled, enrolledAt?,
         recoveryCodesLeft, required }.'
       required:
       - secret
@@ -58356,11 +58381,13 @@ components:
     AdminTotpEnrolConfirm:
       type: object
       description: 'v0.18.226 (contract.json#adminTwoFactor): POST /admin/auth/totp/enrol (enrol token, or a normal admin
-        session for an admin who sets it up himself) → { secret, otpauthUrl, expiresAt } (10 minutes; a new call replaces
-        it); 409 reason totp_already_enrolled when set up; 503 unavailable reason totp_unavailable when the server has no
-        ADMIN_TOTP_KEY (nothing is stored). POST /admin/auth/totp/enrol/confirm { code } → with the enrol token: AdminSession
-        + recoveryCodes[10]; with a session: { enrolledAt, recoveryCodes[10] }. A wrong code → 400 invalid_request reason
-        invalid_totp_code; an ended enrol → 409 reason totp_enrol_expired. GET /admin/auth/totp → { enrolled, enrolledAt?,
+        session for an admin who sets it up himself; with a session the body is { password } — missing → 400 reason password_required,
+        wrong → 401 reason invalid_credentials, counted for the lock, so a stolen session cannot bind another authenticator)
+        → { secret, otpauthUrl, expiresAt } (10 minutes; a new call replaces it); 409 reason totp_already_enrolled when set
+        up; 503 unavailable reason totp_unavailable when the server has no ADMIN_TOTP_KEY (nothing is stored). POST /admin/auth/totp/enrol/confirm
+        { code } → with the enrol token: AdminSession + recoveryCodes[10]; with a session: { enrolledAt, recoveryCodes[10]
+        }, and the admin''s OTHER sessions end (they were opened with a password only). A wrong code → 400 invalid_request
+        reason invalid_totp_code; an ended enrol → 409 reason totp_enrol_expired. GET /admin/auth/totp → { enrolled, enrolledAt?,
         recoveryCodesLeft, required }.'
       required:
       - code
@@ -58374,16 +58401,18 @@ components:
     AdminTotpEnrolConfirmed:
       type: object
       description: 'v0.18.226 (contract.json#adminTwoFactor): POST /admin/auth/totp/enrol (enrol token, or a normal admin
-        session for an admin who sets it up himself) → { secret, otpauthUrl, expiresAt } (10 minutes; a new call replaces
-        it); 409 reason totp_already_enrolled when set up; 503 unavailable reason totp_unavailable when the server has no
-        ADMIN_TOTP_KEY (nothing is stored). POST /admin/auth/totp/enrol/confirm { code } → with the enrol token: AdminSession
-        + recoveryCodes[10]; with a session: { enrolledAt, recoveryCodes[10] }. A wrong code → 400 invalid_request reason
-        invalid_totp_code; an ended enrol → 409 reason totp_enrol_expired. GET /admin/auth/totp → { enrolled, enrolledAt?,
+        session for an admin who sets it up himself; with a session the body is { password } — missing → 400 reason password_required,
+        wrong → 401 reason invalid_credentials, counted for the lock, so a stolen session cannot bind another authenticator)
+        → { secret, otpauthUrl, expiresAt } (10 minutes; a new call replaces it); 409 reason totp_already_enrolled when set
+        up; 503 unavailable reason totp_unavailable when the server has no ADMIN_TOTP_KEY (nothing is stored). POST /admin/auth/totp/enrol/confirm
+        { code } → with the enrol token: AdminSession + recoveryCodes[10]; with a session: { enrolledAt, recoveryCodes[10]
+        }, and the admin''s OTHER sessions end (they were opened with a password only). A wrong code → 400 invalid_request
+        reason invalid_totp_code; an ended enrol → 409 reason totp_enrol_expired. GET /admin/auth/totp → { enrolled, enrolledAt?,
         recoveryCodesLeft, required }. 10 recovery codes (format xxxxx-xxxxx, letters and digits, case and the dash do not
         matter), shown ONCE at the confirm; the panel asks the admin to save them. Each works once instead of a code and counts
-        as a sign-in; the answer says how many are left (recoveryCodesLeft); a new enrol replaces them all. With the enrol
-        token the answer is the admin session (accessToken, refreshToken, expiresIn, actor, admin) plus recoveryCodes; with
-        a session it is { enrolledAt, recoveryCodes }.'
+        as a sign-in; the answer says how many are left (recoveryCodesLeft); a new enrol replaces them all. They are drawn
+        without bias (crypto random integers). With the enrol token the answer is the admin session (accessToken, refreshToken,
+        expiresIn, actor, admin) plus recoveryCodes; with a session it is { enrolledAt, recoveryCodes }.'
       required:
       - recoveryCodes
       properties:
@@ -58412,11 +58441,13 @@ components:
     AdminTotpState:
       type: object
       description: 'v0.18.226 (contract.json#adminTwoFactor): POST /admin/auth/totp/enrol (enrol token, or a normal admin
-        session for an admin who sets it up himself) → { secret, otpauthUrl, expiresAt } (10 minutes; a new call replaces
-        it); 409 reason totp_already_enrolled when set up; 503 unavailable reason totp_unavailable when the server has no
-        ADMIN_TOTP_KEY (nothing is stored). POST /admin/auth/totp/enrol/confirm { code } → with the enrol token: AdminSession
-        + recoveryCodes[10]; with a session: { enrolledAt, recoveryCodes[10] }. A wrong code → 400 invalid_request reason
-        invalid_totp_code; an ended enrol → 409 reason totp_enrol_expired. GET /admin/auth/totp → { enrolled, enrolledAt?,
+        session for an admin who sets it up himself; with a session the body is { password } — missing → 400 reason password_required,
+        wrong → 401 reason invalid_credentials, counted for the lock, so a stolen session cannot bind another authenticator)
+        → { secret, otpauthUrl, expiresAt } (10 minutes; a new call replaces it); 409 reason totp_already_enrolled when set
+        up; 503 unavailable reason totp_unavailable when the server has no ADMIN_TOTP_KEY (nothing is stored). POST /admin/auth/totp/enrol/confirm
+        { code } → with the enrol token: AdminSession + recoveryCodes[10]; with a session: { enrolledAt, recoveryCodes[10]
+        }, and the admin''s OTHER sessions end (they were opened with a password only). A wrong code → 400 invalid_request
+        reason invalid_totp_code; an ended enrol → 409 reason totp_enrol_expired. GET /admin/auth/totp → { enrolled, enrolledAt?,
         recoveryCodesLeft, required }.'
       required:
       - enrolled
@@ -58437,12 +58468,15 @@ components:
     AdminTwoFactorSetting:
       type: object
       description: 'v0.18.226 (contract.json#adminTwoFactor): GET /admin/security/two-factor → { required, updatedAt?, updatedBy?
-        } (any signed-in admin). PUT /admin/security/two-factor { required, totpCode, reason? } (super admin only, else 403
-        forbidden reason missing_permission). It ships OFF. Turning it ON needs the super admin to be enrolled himself (else
-        403 reason totp_not_enrolled) and a fresh code of his own (403 reason invalid_totp_code); turning it OFF needs a fresh
-        code AND a reason 3..300 (400 reason_required). Both are audited (admin.totp_required_on / admin.totp_required_off,
-        before / after / reason). While OFF, an admin who has set it up still needs his code at sign-in; while ON, every admin
-        needs it, and one who has not set it up is sent to the forced enrol.'
+        } (any signed-in admin). PUT /admin/security/two-factor { required, totpCode | recoveryCode, reason? } (super admin
+        only, else 403 forbidden reason missing_permission). It ships OFF. Turning it ON needs the super admin to be enrolled
+        himself (else 403 reason totp_not_enrolled) and a fresh code of his own (403 reason invalid_totp_code); turning it
+        OFF needs a fresh code — or one of his recovery codes, which need no server key — AND a reason 3..300 (400 reason_required).
+        Without ADMIN_TOTP_KEY on the server, turning it ON answers 503 unavailable reason totp_unavailable. Turning it ON
+        ends, in the same step, every session of every admin who has not set it up (they sign in again and get the forced
+        set-up); the caller''s session stays. Both are audited (admin.totp_required_on / admin.totp_required_off, before /
+        after / reason). While OFF, an admin who has set it up still needs his code at sign-in; while ON, every admin needs
+        it, and one who has not set it up is sent to the forced enrol.'
       required:
       - required
       properties:
@@ -58457,15 +58491,17 @@ components:
     AdminTwoFactorSettingCommand:
       type: object
       description: 'v0.18.226 (contract.json#adminTwoFactor): GET /admin/security/two-factor → { required, updatedAt?, updatedBy?
-        } (any signed-in admin). PUT /admin/security/two-factor { required, totpCode, reason? } (super admin only, else 403
-        forbidden reason missing_permission). It ships OFF. Turning it ON needs the super admin to be enrolled himself (else
-        403 reason totp_not_enrolled) and a fresh code of his own (403 reason invalid_totp_code); turning it OFF needs a fresh
-        code AND a reason 3..300 (400 reason_required). Both are audited (admin.totp_required_on / admin.totp_required_off,
-        before / after / reason). While OFF, an admin who has set it up still needs his code at sign-in; while ON, every admin
-        needs it, and one who has not set it up is sent to the forced enrol.'
+        } (any signed-in admin). PUT /admin/security/two-factor { required, totpCode | recoveryCode, reason? } (super admin
+        only, else 403 forbidden reason missing_permission). It ships OFF. Turning it ON needs the super admin to be enrolled
+        himself (else 403 reason totp_not_enrolled) and a fresh code of his own (403 reason invalid_totp_code); turning it
+        OFF needs a fresh code — or one of his recovery codes, which need no server key — AND a reason 3..300 (400 reason_required).
+        Without ADMIN_TOTP_KEY on the server, turning it ON answers 503 unavailable reason totp_unavailable. Turning it ON
+        ends, in the same step, every session of every admin who has not set it up (they sign in again and get the forced
+        set-up); the caller''s session stays. Both are audited (admin.totp_required_on / admin.totp_required_off, before /
+        after / reason). While OFF, an admin who has set it up still needs his code at sign-in; while ON, every admin needs
+        it, and one who has not set it up is sent to the forced enrol. Exactly one of totpCode / recoveryCode.'
       required:
       - required
-      - totpCode
       properties:
         required:
           type: boolean
@@ -58473,20 +58509,46 @@ components:
           type: string
           pattern: ^[0-9]{6}$
           writeOnly: true
-          description: The 6-digit code of the authenticator app.
+          description: The caller's fresh code (required to turn it ON).
+        recoveryCode:
+          type: string
+          minLength: 10
+          maxLength: 20
+          writeOnly: true
+          description: Instead of totpCode, only to turn it OFF.
         reason:
           type: string
           minLength: 3
           maxLength: 300
           description: Required when turning it off.
       additionalProperties: false
+    AdminTotpEnrolStartCommand:
+      type: object
+      description: 'v0.18.226 (contract.json#adminTwoFactor): POST /admin/auth/totp/enrol (enrol token, or a normal admin
+        session for an admin who sets it up himself; with a session the body is { password } — missing → 400 reason password_required,
+        wrong → 401 reason invalid_credentials, counted for the lock, so a stolen session cannot bind another authenticator)
+        → { secret, otpauthUrl, expiresAt } (10 minutes; a new call replaces it); 409 reason totp_already_enrolled when set
+        up; 503 unavailable reason totp_unavailable when the server has no ADMIN_TOTP_KEY (nothing is stored). POST /admin/auth/totp/enrol/confirm
+        { code } → with the enrol token: AdminSession + recoveryCodes[10]; with a session: { enrolledAt, recoveryCodes[10]
+        }, and the admin''s OTHER sessions end (they were opened with a password only). A wrong code → 400 invalid_request
+        reason invalid_totp_code; an ended enrol → 409 reason totp_enrol_expired. GET /admin/auth/totp → { enrolled, enrolledAt?,
+        recoveryCodesLeft, required }.'
+      properties:
+        password:
+          type: string
+          minLength: 1
+          maxLength: 256
+          writeOnly: true
+          description: Required with a session (not with the enrol token).
+      additionalProperties: false
     AdminTotpResetCommand:
       type: object
       description: 'v0.18.226 (contract.json#adminTwoFactor): POST /admin/agents/{adminId}/totp/reset { totpCode, reason }
         (super admin only; his own fresh code; reason 3..300) → 204; the other admin sets it up again at his next sign-in
         (forced while ON). 409 reason totp_not_enrolled; 400 reason totp_reset_self for one''s own account (use a recovery
-        code, or the server command). Audited admin.totp_reset with the reason. Server command for a single owner who lost
-        both his phone and his codes: npm run admin -- totp-reset --email <e-mail> (server shell; audited).'
+        code, or the server command). Audited admin.totp_reset with the reason; the other admin''s sessions end. An unknown
+        admin → 404 reason admin_not_found (checked before the zone rule). Server command for a single owner who lost both
+        his phone and his codes: npm run admin -- totp-reset --email <e-mail> (server shell; audited; ends that admin''s sessions).'
       required:
       - totpCode
       - reason

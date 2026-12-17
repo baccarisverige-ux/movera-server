@@ -1,10 +1,11 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { hash as argonHash, verify as argonVerify } from "@node-rs/argon2";
 import type { ColumnType, Generated } from "kysely";
 import type { Db, Executor, Trx } from "../db/db.js";
 import type { EmailSender } from "../email/resend.js";
 import { ApiError } from "../http/errors.js";
 import { audit } from "./audit.js";
+import { sessionsRevoked } from "../auth/sessionCache.js";
 
 /**
  * v0.18.226 (contract.json#adminTwoFactor; fix plan 13a, owner Q6 2026-12-16): admin two-step sign-in with an
@@ -104,7 +105,9 @@ let keys: TotpKey[] = [];
 export function setTotpKeys(next: TotpKey[]): void {
   keys = next;
 }
-const unavailable = () => new ApiError("unavailable", "Two-step sign-in is not set up on this server yet.", { reason: "totp_unavailable" });
+/** Fable F5: is a sealing key configured (no key = nothing can be set up, the switch cannot go ON). */
+export const totpKeyConfigured = (): boolean => keys.length > 0;
+export const unavailable = () => new ApiError("unavailable", "Two-step sign-in is not set up on this server yet.", { reason: "totp_unavailable" });
 function seal(secret: Buffer): { secret_enc: Buffer; key_id: string } {
   const key = keys[0];
   if (!key) throw unavailable();
@@ -178,8 +181,8 @@ export async function startEnrol(db: Db, admin: { adminId: string; email: string
 
 const RECOVERY_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
 function recoveryCode(): string {
-  const bytes = randomBytes(10);
-  const chars = [...bytes].map((b) => RECOVERY_ALPHABET[b % RECOVERY_ALPHABET.length]).join("");
+  // Fable F4: crypto.randomInt draws without modulo bias.
+  const chars = Array.from({ length: 10 }, () => RECOVERY_ALPHABET[randomInt(RECOVERY_ALPHABET.length)]).join("");
   return `${chars.slice(0, 5)}-${chars.slice(5)}`;
 }
 const normalRecovery = (code: string) => code.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -210,7 +213,16 @@ async function newRecoveryCodes(trx: Trx, adminId: string, now: Date): Promise<s
 export async function verifyFreshTotp(trx: Trx, adminId: string, code: string, now: Date): Promise<boolean> {
   const row = await trx.selectFrom("admin_totp").selectAll().where("admin_id", "=", adminId).forUpdate().executeTakeFirst();
   if (!row) return false;
-  const step = matchStep(unseal(row), code, now, Number(row.last_step));
+  let secret: Buffer;
+  try {
+    secret = unseal(row);
+  } catch {
+    // Fable F4: the key is missing or changed. One log line (never the secret) so the owner knows: the admin can still
+    // sign in with a recovery code, else `npm run admin -- totp-reset --email …` (contract adminTwoFactor.storage).
+    console.error(JSON.stringify({ msg: "totp_secret_unreadable", adminId, keyId: row.key_id, fix: "recovery code, or npm run admin -- totp-reset" }));
+    throw unavailable();
+  }
+  const step = matchStep(secret, code, now, Number(row.last_step));
   if (step === null) return false;
   await trx.updateTable("admin_totp").set({ last_step: step }).where("admin_id", "=", adminId).execute();
   return true;
@@ -275,4 +287,17 @@ export async function totpEvent(trx: Trx, row: { by: string | null; adminId: str
     if (!mailer || !to || !text) return;
     await mailer.send({ to, subject: "Movera admin: two-step sign-in", text }).catch(() => undefined);
   };
+}
+
+/**
+ * Fable F2: ends admin sessions (and tells every server copy at once). `who` = one admin, or "not_enrolled" = every
+ * admin without two-step sign-in; `except` keeps the caller's own session. In the caller's transaction.
+ */
+export async function endAdminSessionsFor(trx: Trx, who: { adminId: string } | "not_enrolled", reason: string, now: Date, except?: string): Promise<number> {
+  let q = trx.updateTable("auth_sessions").set({ revoked_at: now, revoked_reason: reason }).where("actor", "=", "admin").where("revoked_at", "is", null);
+  q = who === "not_enrolled" ? q.where("subject_id", "not in", trx.selectFrom("admin_totp").select("admin_id")) : q.where("subject_id", "=", who.adminId);
+  if (except) q = q.where("session_id", "!=", except);
+  const ended = await q.returning("session_id").execute();
+  await sessionsRevoked(trx, ended.map((r) => r.session_id));
+  return ended.length;
 }

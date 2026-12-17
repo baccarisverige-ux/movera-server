@@ -213,7 +213,7 @@ export async function setupPassword(deps: AdminDeps, input: { setupToken: string
     throw badRequest(`Choose a password of at least ${ADMIN.passwordMinLength} characters.`, "weak_password");
   }
   const passwordHash = await argonHash(input.password);
-  const outcome = await deps.db.transaction().execute(async (trx): Promise<AdminSession | { enrol: string }> => {
+  const outcome = await deps.db.transaction().execute(async (trx): Promise<AdminSession | { enrol: string } | { code: string }> => {
     const state = await readLink(trx, input.setupToken, now, true);
     if (!state.ok) throw state.error;
     await trx.updateTable("admin_setup_links").set({ used_at: now }).where("token_sha256", "=", state.tokenHash).execute();
@@ -223,10 +223,13 @@ export async function setupPassword(deps: AdminDeps, input: { setupToken: string
     await trx.deleteFrom("admin_sign_in_failures").where("email", "=", state.row.email).execute();
     // v0.18.226 (adminTwoFactor.newAdmin): while two-step sign-in is required, a new admin's password is saved but no
     // session opens before the enrol (forced enrol, below, after this commit).
-    if ((await totpRequired(trx)) && (await enrolledAt(trx, state.row.admin_id)) === null) return { enrol: state.row.admin_id };
+    // Fable F1: an ENROLLED admin's link saves the password but never opens a session: he signs in with his code.
+    if ((await enrolledAt(trx, state.row.admin_id)) !== null) return { code: state.row.admin_id };
+    if (await totpRequired(trx)) return { enrol: state.row.admin_id };
     return openSession(trx, deps, { ...state.row, password_hash: passwordHash }, client, now);
   });
   if ("enrol" in outcome) throw enrolRequired(deps.jwtSecret, outcome.enrol, now);
+  if ("code" in outcome) throw new ApiError("unauthenticated", "Password saved. Sign in with it and the code from your authenticator app.", { reason: "totp_required" });
   return outcome;
 }
 

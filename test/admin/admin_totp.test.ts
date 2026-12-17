@@ -5,6 +5,7 @@ import { buildApp } from "../../src/app.js";
 import { createAdmin, createSetupLink } from "../../src/admin/auth.js";
 import { base32Decode, base32Encode, enrolToken, setTotpKeys, setTotpMailer, totpCode, totpKeyFrom, totpStep, verifyFreshTotp } from "../../src/admin/totp.js";
 import { resetTotpByEmail } from "../../src/admin/totpRoutes.js";
+import { createLink } from "./totp_fix_helpers.js";
 import { readEnv } from "../../src/env.js";
 import { prepareTestWeek } from "../../src/testWeek.js";
 import { Sim, type Admin } from "../e2e/harness.js";
@@ -29,7 +30,7 @@ const audits = (action: string) => db().selectFrom("admin_audit").selectAll().wh
 
 /** Enrols a signed-in admin from his session; answers the secret and the recovery codes. */
 async function enrol(admin: Admin): Promise<{ secret: string; recoveryCodes: string[] }> {
-  const start = await admin.post("/admin/auth/totp/enrol", {});
+  const start = await admin.post("/admin/auth/totp/enrol", { password: PASSWORD });
   expect(start.status, JSON.stringify(start.body)).toBe(200);
   const secret = String(start.body["secret"]);
   const done = await admin.post("/admin/auth/totp/enrol/confirm", { code: codeOf(secret) });
@@ -73,7 +74,7 @@ describe("enrol, sign in with the code, replay, recovery codes", () => {
   it("switch OFF and not enrolled: sign-in is as before; enrol + confirm gives 10 recovery codes; audit and e-mail hold no secret", async () => {
     const admin = await sim.admin("support");
     expect((await signIn(admin.login)).status).toBe(200);
-    const start = await admin.post("/admin/auth/totp/enrol", {});
+    const start = await admin.post("/admin/auth/totp/enrol", { password: PASSWORD });
     expect(start.body["otpauthUrl"]).toMatch(/^otpauth:\/\/totp\/Movera%20Admin%3A.*\?secret=[A-Z2-7]+&issuer=Movera%20Admin&algorithm=SHA1&digits=6&period=30$/);
     const wrong = await admin.post("/admin/auth/totp/enrol/confirm", { code: "000000" === codeOf(String(start.body["secret"])) ? "111111" : "000000" });
     expect(wrong.status).toBe(400);
@@ -90,7 +91,7 @@ describe("enrol, sign in with the code, replay, recovery codes", () => {
     // The secret is stored sealed only.
     const row = await db().selectFrom("admin_totp").selectAll().where("admin_id", "=", admin.id).executeTakeFirstOrThrow();
     expect(Buffer.from(row.secret_enc).includes(base32Decode(String(start.body["secret"])))).toBe(false);
-    expect((await admin.post("/admin/auth/totp/enrol", {})).body["reason"]).toBe("totp_already_enrolled");
+    expect((await admin.post("/admin/auth/totp/enrol", { password: PASSWORD })).body["reason"]).toBe("totp_already_enrolled");
   });
 
   it("enrolled: no code → 401 totp_required (not a failure); wrong → invalid_totp_code; right → 200; the SAME code again → refused; the next step works", async () => {
@@ -222,8 +223,7 @@ describe("reset", () => {
     expect((await signIn(other.login)).status).toBe(200);
     expect((await audits("admin.totp_reset")).find((a) => a.target_id === other.id)!.detail).toMatchObject({ reason: "lost phone" });
     expect(mails.map((m) => m.to)).toEqual([other.login]);
-    await enrol(other);
-    expect(await resetTotpByEmail(db(), other.login, sim.clock.now)).toBe(true);
+    // (the CLI reset and the sessions it ends: the F2 (c) test below)
     expect(await resetTotpByEmail(db(), other.login, sim.clock.now)).toBe(false);
   });
 });
@@ -233,7 +233,7 @@ describe("keys, logs, env", () => {
     const admin = await sim.admin("support");
     setTotpKeys([]);
     try {
-      const res = await admin.post("/admin/auth/totp/enrol", {});
+      const res = await admin.post("/admin/auth/totp/enrol", { password: PASSWORD });
       expect([res.status, res.body["reason"]]).toEqual([503, "totp_unavailable"]);
       expect(await db().selectFrom("admin_totp_pending").selectAll().where("admin_id", "=", admin.id).execute()).toEqual([]);
     } finally {
@@ -269,14 +269,6 @@ describe("keys, logs, env", () => {
     }
   });
 
-  it("env: production needs ADMIN_TOTP_KEY (32 bytes base64); ADMIN_TEST_TOTP_SECRET is refused in production", () => {
-    const base = { MOVERA_ENV: "production", DATABASE_URL: "postgres://x@y/z?sslmode=require", JWT_SECRET: "p".repeat(40), DOCUMENT_FILES_KEY: Buffer.alloc(32).toString("base64") };
-    expect(() => readEnv(base)).toThrow(/ADMIN_TOTP_KEY/);
-    expect(() => readEnv({ ...base, ADMIN_TOTP_KEY: Buffer.alloc(16).toString("base64") })).toThrow(/ADMIN_TOTP_KEY/);
-    expect(readEnv({ ...base, ADMIN_TOTP_KEY: Buffer.alloc(32, 1).toString("base64") }).ADMIN_TOTP_KEY).toBeDefined();
-    expect(() => readEnv({ ...base, ADMIN_TOTP_KEY: Buffer.alloc(32, 1).toString("base64"), ADMIN_TEST_TOTP_SECRET: "JBSWY3DPEHPK3PXP" })).toThrow(/ADMIN_TEST_TOTP_SECRET/);
-  });
-
   it("staging robot: ADMIN_TEST_EMAIL + ADMIN_TEST_TOTP_SECRET → enrolled at start; a code computed from the secret signs it in", async () => {
     const secret = "JBSWY3DPEHPK3PXPJBSWY3DP";
     const env = readEnv({ MOVERA_ENV: "staging", DATABASE_URL: sim.database.url, JWT_SECRET: sim.env.JWT_SECRET!, ADMIN_TOTP_KEY: sim.env.ADMIN_TOTP_KEY!, ADMIN_TEST_EMAIL: "robot@movera.test", ADMIN_TEST_TOTP_SECRET: secret, ADMIN_PANEL_URL: "https://admin.example.test/live/" });
@@ -290,5 +282,168 @@ describe("keys, logs, env", () => {
     await sim.request("POST", "/admin/auth/setup-password", undefined, { setupToken: new URL(String(link)).hash.replace("#token=", ""), password: PASSWORD }, { key: null });
     later(31);
     expect((await signIn("robot@movera.test", { totpCode: codeOf(secret) })).status).toBe(200);
+  });
+});
+
+/* ---- Fable step 3 fix round F1–F5 ---- */
+const me = (token: string) => sim.request("GET", "/admin/auth/me", token);
+const refresh = (refreshToken: string) => sim.request("POST", "/admin/auth/refresh", undefined, { refreshToken }, { key: null });
+async function secondSession(email: string, secret?: string) {
+  if (secret) later(31);
+  const res = await signIn(email, secret ? { totpCode: codeOf(secret) } : {});
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return { access: String(res.body["accessToken"]), refresh: String(res.body["refreshToken"]) };
+}
+
+describe("F1: a setup / reset link never opens a session for an ENROLLED admin", () => {
+  it("saves the password, uses the link, opens NO session: 401 totp_required; then password + code signs in", async () => {
+    const admin = await sim.admin("support");
+    const { secret } = await enrol(admin);
+    const link = await createLink(sim, admin.id);
+    const before = await db().selectFrom("auth_sessions").select("session_id").where("subject_id", "=", admin.id).execute();
+    const res = await sim.request("POST", "/admin/auth/setup-password", undefined, { setupToken: link, password: "another long password" }, { key: null });
+    expect([res.status, res.body["reason"]]).toEqual([401, "totp_required"]);
+    expect(res.body["accessToken"]).toBeUndefined();
+    const after = await db().selectFrom("auth_sessions").select("session_id").where("subject_id", "=", admin.id).execute();
+    expect(after.length).toBe(before.length);
+    expect((await sim.request("POST", "/admin/auth/setup-password", undefined, { setupToken: link, password: "another long password" }, { key: null })).status).toBe(410);
+    later(31);
+    expect((await sim.request("POST", "/admin/auth/sign-in", undefined, { email: admin.login, password: "another long password", totpCode: codeOf(secret) }, { key: null })).status).toBe(200);
+  });
+});
+
+describe("F2: sessions opened with a password only end", () => {
+  it("(a) switch ON ends every session of every admin who is NOT enrolled (refresh too); the enrolled caller keeps his", async () => {
+    const superB = await sim.admin("super");
+    const { secret } = await enrol(superB);
+    const plain = await sim.admin("support");
+    const plainSession = await secondSession(plain.login);
+    await setRequired(superB, secret, true);
+    expect((await me(plain.token)).status).toBe(401);
+    expect((await me(plainSession.access)).status).toBe(401);
+    expect((await refresh(plainSession.refresh)).status).toBe(401);
+    expect((await superB.get("/admin/auth/me")).status).toBe(200);
+    await setRequired(superB, secret, false);
+  });
+
+  it("(b) enrolling through a session ends that admin's OTHER sessions", async () => {
+    const admin = await sim.admin("support");
+    const other = await secondSession(admin.login);
+    await enrol(admin);
+    expect((await me(other.access)).status).toBe(401);
+    expect((await refresh(other.refresh)).status).toBe(401);
+    expect((await admin.get("/admin/auth/me")).status).toBe(200);
+  });
+
+  it("(c) a reset (panel or CLI) ends the target's sessions", async () => {
+    const superB = await sim.admin("super");
+    const { secret } = await enrol(superB);
+    const target = await sim.admin("support");
+    const t = await enrol(target);
+    const s1 = await secondSession(target.login, t.secret);
+    expect((await superB.post(`/admin/agents/${target.id}/totp/reset`, { totpCode: codeOf(secret), reason: "lost phone" })).status).toBe(204);
+    expect((await me(s1.access)).status).toBe(401);
+    expect((await refresh(s1.refresh)).status).toBe(401);
+    const s2 = await secondSession(target.login);
+    const again = await target.sim.request("POST", "/admin/auth/totp/enrol", s2.access, { password: PASSWORD }, { key: randomBytes(8).toString("hex") });
+    const sec2 = String(again.body["secret"]);
+    expect((await target.sim.request("POST", "/admin/auth/totp/enrol/confirm", s2.access, { code: codeOf(sec2) }, { key: randomBytes(8).toString("hex") })).status).toBe(200);
+    expect(await resetTotpByEmail(db(), target.login, sim.clock.now)).toBe(true);
+    expect((await me(s2.access)).status).toBe(401);
+  });
+});
+
+describe("F3: setting up an authenticator through a session needs the password", () => {
+  it("no password → 400; a wrong one → 401 and counts for the lock; locked → 429; the right one works", async () => {
+    const admin = await sim.admin("support");
+    expect((await admin.post("/admin/auth/totp/enrol", {})).status).toBe(400);
+    const wrong = await admin.post("/admin/auth/totp/enrol", { password: "not the password" });
+    expect([wrong.status, wrong.body["reason"]]).toEqual([401, "invalid_credentials"]);
+    expect(await db().selectFrom("admin_sign_in_failures").selectAll().where("email", "=", admin.login).execute()).toHaveLength(1);
+    for (let i = 0; i < 4; i++) await admin.post("/admin/auth/totp/enrol", { password: "not the password" });
+    const locked = await admin.post("/admin/auth/totp/enrol", { password: PASSWORD });
+    expect([locked.status, locked.body["reason"]]).toEqual([429, "sign_in_locked"]);
+    await db().deleteFrom("admin_sign_in_failures").execute();
+    expect((await admin.post("/admin/auth/totp/enrol", { password: PASSWORD })).status).toBe(200);
+  });
+});
+
+describe("F4 small", () => {
+  it("reset of an unknown admin = 404 admin_not_found, also for a super admin limited to one zone (no zone leak)", async () => {
+    for (const zones of [undefined, ["Z001"]]) {
+      const superB = await sim.admin("super", zones);
+      const { secret } = await enrol(superB);
+      const res = await superB.post("/admin/agents/adm_nobody_here/totp/reset", { totpCode: codeOf(secret), reason: "lost phone" });
+      expect([res.status, res.body["reason"]]).toEqual([404, "admin_not_found"]);
+      later(31);
+    }
+  });
+
+  it("an enrolled admin whose secret cannot be opened (key missing / changed): 503 totp_unavailable + one log line without the secret; a recovery code still signs in", async () => {
+    const admin = await sim.admin("support");
+    const { secret, recoveryCodes } = await enrol(admin);
+    const lines: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => void lines.push(args.map(String).join(" "));
+    setTotpKeys([totpKeyFrom(randomBytes(32).toString("base64"))!]);
+    try {
+      const res = await signIn(admin.login, { totpCode: codeOf(secret) });
+      expect([res.status, res.body["reason"]]).toEqual([503, "totp_unavailable"]);
+      expect(lines.filter((l) => l.includes("totp_secret_unreadable"))).toHaveLength(1);
+      expect(lines.join("\n")).not.toContain(secret);
+      setTotpKeys([]);
+      const viaRecovery = await signIn(admin.login, { recoveryCode: recoveryCodes[0]! });
+      expect(viaRecovery.status, JSON.stringify(viaRecovery.body)).toBe(200);
+    } finally {
+      console.error = original;
+      setTotpKeys([totpKeyFrom(sim.env.ADMIN_TOTP_KEY)!]);
+    }
+  });
+});
+
+describe("F5: the server starts WITHOUT ADMIN_TOTP_KEY, also in production", () => {
+  it("env: production without the key is valid; a wrong-format key is still a start error; the robot secret is still refused in production", () => {
+    const base = { MOVERA_ENV: "production", DATABASE_URL: "postgres://x@y/z?sslmode=require", JWT_SECRET: "p".repeat(40), DOCUMENT_FILES_KEY: Buffer.alloc(32).toString("base64") };
+    expect(readEnv(base).ADMIN_TOTP_KEY).toBeUndefined();
+    expect(() => readEnv({ ...base, ADMIN_TOTP_KEY: "not-32-bytes" })).toThrow(/ADMIN_TOTP_KEY/);
+    expect(() => readEnv({ ...base, ADMIN_TEST_TOTP_SECRET: "JBSWY3DPEHPK3PXP" })).toThrow(/ADMIN_TEST_TOTP_SECRET/);
+  });
+
+  it("no key: ONE startup warning (no secret); enrol 503; switch ON 503 even for an enrolled super admin; OFF still possible (with a recovery code)", async () => {
+    const database = await freshDatabase();
+    const lines: string[] = [];
+    const env = readEnv({ MOVERA_ENV: "staging", DATABASE_URL: database.url, JWT_SECRET: "totp-nokey".padEnd(48, "t") });
+    const app = await buildApp({ env, logger: { stream: new Writable({ write: (c, _e, done) => (lines.push(String(c)), done()) }) }, db: database.db });
+    try {
+      expect(lines.filter((l) => l.includes("ADMIN_TOTP_KEY"))).toHaveLength(1);
+    } finally {
+      await app.close();
+      await database.drop();
+      setTotpKeys([totpKeyFrom(sim.env.ADMIN_TOTP_KEY)!]);
+    }
+    const superB = await sim.admin("super");
+    const { secret, recoveryCodes } = await enrol(superB);
+    await setRequired(superB, secret, true);
+    setTotpKeys([]);
+    try {
+      const on = await superB.put("/admin/security/two-factor", { required: true, totpCode: "123456" });
+      expect([on.status, on.body["reason"]]).toEqual([503, "totp_unavailable"]);
+      const off = await superB.put("/admin/security/two-factor", { required: false, recoveryCode: recoveryCodes[1]!, reason: "key lost" });
+      expect(off.status, JSON.stringify(off.body)).toBe(200);
+      expect(off.body["required"]).toBe(false);
+    } finally {
+      setTotpKeys([totpKeyFrom(sim.env.ADMIN_TOTP_KEY)!]);
+    }
+  });
+
+  it("no key: enrol through a session answers 503 totp_unavailable and nothing is stored", async () => {
+    const admin = await sim.admin("support");
+    setTotpKeys([]);
+    try {
+      const res = await admin.post("/admin/auth/totp/enrol", { password: PASSWORD });
+      expect([res.status, res.body["reason"]]).toEqual([503, "totp_unavailable"]);
+    } finally {
+      setTotpKeys([totpKeyFrom(sim.env.ADMIN_TOTP_KEY)!]);
+    }
   });
 });

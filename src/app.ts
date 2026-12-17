@@ -377,6 +377,7 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     // v0.18.226 (contract.json#adminTwoFactor): the sealing key (none = enrol answers 503) and the admin notice e-mails.
     const totpKey = totpKeyFrom(env.ADMIN_TOTP_KEY);
     setTotpKeys(totpKey ? [totpKey] : []);
+    if (!totpKey) app.log.warn("ADMIN_TOTP_KEY is not set: admin two-step sign-in cannot be set up or required until it is");
     setTotpMailer(emailSender);
     await adminTotpRoutes(app, { db, jwtSecret, panelUrl: env.ADMIN_PANEL_URL, ...(clock ? { clock } : {}) });
     await pricingRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });

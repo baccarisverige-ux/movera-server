@@ -126,10 +126,11 @@ S["AdminTotpState"] = obj(OrderedDict([
     ("enrolled", b()), ("enrolledAt", ref("Timestamp")), ("recoveryCodesLeft", i(minimum=0, maximum=10)), ("required", b()),
 ]), ["enrolled", "recoveryCodesLeft", "required"], _VTF + _TF["enrol"], addl=False)
 S["AdminTwoFactorSetting"] = obj(OrderedDict([("required", b()), ("updatedAt", ref("Timestamp")), ("updatedBy", s(maxLength=128))]), ["required"], _VTF + _TF["switch"], addl=False)
-S["AdminTwoFactorSettingCommand"] = obj(OrderedDict([("required", b()), ("totpCode", _TOTP), ("reason", s("Required when turning it off.", minLength=3, maxLength=300))]), ["required", "totpCode"], _VTF + _TF["switch"], addl=False)
+S["AdminTwoFactorSettingCommand"] = obj(OrderedDict([("required", b()), ("totpCode", dict(_TOTP, description="The caller's fresh code (required to turn it ON).")), ("recoveryCode", s("Instead of totpCode, only to turn it OFF.", minLength=10, maxLength=20, writeOnly=True)), ("reason", s("Required when turning it off.", minLength=3, maxLength=300))]), ["required"], _VTF + _TF["switch"] + " Exactly one of totpCode / recoveryCode.", addl=False)
+S["AdminTotpEnrolStartCommand"] = obj(OrderedDict([("password", s("Required with a session (not with the enrol token).", minLength=1, maxLength=256, writeOnly=True))]), [], _VTF + _TF["enrol"], addl=False)
 S["AdminTotpResetCommand"] = obj(OrderedDict([("totpCode", dict(_TOTP, description="The super admin's OWN fresh code.")), ("reason", s(minLength=3, maxLength=300))]), ["totpCode", "reason"], _VTF + _TF["reset"], addl=False)
 op("post", "/admin/auth/totp/enrol", "adminTotpEnrolStart", "Start setting up two-step sign-in", ["admin"], "Admin · Auth",
-   ok=(200, "AdminTotpEnrolStart"), desc=_VTF + _TF["enrol"] + " " + _TF["enrolToken"])
+   body="AdminTotpEnrolStartCommand", ok=(200, "AdminTotpEnrolStart"), desc=_VTF + _TF["enrol"] + " " + _TF["enrolToken"] + " " + _TF["sessions"])
 op("post", "/admin/auth/totp/enrol/confirm", "adminTotpEnrolConfirm", "Confirm two-step sign-in with a first code", ["admin"], "Admin · Auth",
    body="AdminTotpEnrolConfirm", ok=(200, "AdminTotpEnrolConfirmed"), desc=_VTF + _TF["enrol"] + " " + _TF["enrolToken"] + " " + _TF["lockout"])
 op("get", "/admin/auth/totp", "adminTotpState", "My two-step sign-in", ["admin"], "Admin · Auth",
