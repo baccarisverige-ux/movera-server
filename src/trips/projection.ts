@@ -405,6 +405,9 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
     ...headingField(row, overrides.now ?? new Date()),
     ...(row.waiting ? { waiting: waitingNow(row, row.waiting as WaitingRow, overrides.now ?? new Date()) } : {}),
     ...(row.cancellation ? { cancellation: row.cancellation } : {}),
+    // v0.18.226 P1b 2D (contract.json#finish.receipt.fields226.pickedUp): an ended trip tells the rider whether he was
+    // picked up (a ride cancelled before pickup: false; it has no receipt). Live trips have no key.
+    ...(viewer === "rider" && TERMINAL.has(row.status as TripStatus) ? { pickedUp: (row.boarded_at ?? row.started_at) != null } : {}),
     // v0.18.186 (contract.json#upgradeWhileSearching.projection): the rider switched category while searching.
     ...(row.upgraded_from_category_id && row.upgraded_at ? { upgrade: { fromCategoryId: row.upgraded_from_category_id, toCategoryId: row.category_id, at: new Date(row.upgraded_at).toISOString() } } : {}),
     // v0.18.9 (contract.json#onTrip): the server's ride check (every viewer) and the latest route change.

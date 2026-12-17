@@ -1,4 +1,4 @@
-import { signup } from "../support/seed.js";
+import { recordVatAnswer, signup } from "../support/seed.js";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_PHONES } from "../../src/auth/testPhones.js";
@@ -35,7 +35,11 @@ type Who = keyof typeof PEOPLE;
 const reminders = async (who: Who, version?: string) => (await call(app, "GET", "/driver/reminders", { ...H[who]!, ...(version ? { "x-contract-version": version } : {}) })).json() as { items: Array<{ kind: string; level: string; fix?: unknown }>; blocksOnline: number };
 const kinds = async (who: Who, version?: string) => (await reminders(who, version)).items.map((i) => i.kind);
 const fleetOf = async (who: Who) => (await call(app, "GET", `/admin/fleets/${FLEET[who]}`, sup.headers)).json().fleet;
-const review = async (who: Who, decision: string) => call(app, "POST", `/admin/fleets/${FLEET[who]}/review`, sup.headers, { expectedVersion: (await fleetOf(who)).version, decision, note: "ok" });
+const review = async (who: Who, decision: string) => {
+  // v0.18.226 step 2G: an approval also needs the VAT answer, recorded by the admin (support/seed recordVatAnswer).
+  if (decision === "approved") await recordVatAnswer(database.db, FLEET[who]!);
+  return call(app, "POST", `/admin/fleets/${FLEET[who]}/review`, sup.headers, { expectedVersion: (await fleetOf(who)).version, decision, note: "ok" });
+};
 const addCar = (who: Who, plate: string) => call(app, "POST", "/driver/vehicles", H[who]!, { make: "Volvo", model: "V60", color: "Black", seats: 4, year: 2022, plate, fuel: "hybrid" });
 async function setting(country: string, on: unknown) {
   const draft = (await call(app, "GET", `/admin/config/onboarding?country=${country}`, sup.headers)).json();

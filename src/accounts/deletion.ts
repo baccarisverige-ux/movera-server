@@ -12,6 +12,7 @@ import { outstandingByCurrency } from "../riders/service.js";
 import { audit } from "../admin/audit.js";
 import { openDeletionTicket, reactivationTicketNote } from "./deletionFollowUp.js";
 import { newId } from "../ids.js";
+import { eraseOwnedFleetSellerData } from "../drivers/sellerDetails.js";
 
 /**
  * contract v0.18.134 (contract.json#accountDeletion; owner button 2026-11-20 "Accept, keep debt (Rec.)", Rules
@@ -263,6 +264,8 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
     // taken off it. If the trip records must show the plate, that is for the lawyer (Rules plan/REMINDERS.md).
     await run("vehicles", sql`UPDATE vehicles SET plate = 'ERASED-' || vehicle_id, make = '', model = '', color = '', status = 'blocked', version = version + 1, updated_at = ${now} WHERE driver_id = ${a.id} AND fleet_id IS NULL`);
     await run("vehicles_fleet", sql`UPDATE vehicles SET driver_id = NULL, version = version + 1, updated_at = ${now} WHERE driver_id = ${a.id} AND fleet_id IS NOT NULL`);
+    // v0.18.226 (contract.json#sellerDetails.erase): the owner of a one-person fleet takes its VAT data with him.
+    await eraseOwnedFleetSellerData(trx, a.id);
     // Privacy Q2 open (FLAGGED): first_name / last_name stay for the money records (payouts, earnings point at the id).
     await trx
       .updateTable("drivers")
