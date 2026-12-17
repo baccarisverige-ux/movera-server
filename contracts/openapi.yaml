@@ -28638,12 +28638,13 @@ paths:
       operationId: riderWalletAgreement
       summary: The wallet agreement to show before Apple Pay / Google Pay
       description: 'v0.18.226 (contract.json#cardPayments.walletAgreement): GET /rider/wallet-agreement?method=apple_pay|google_pay&zoneId=<the
-        ride''s zone> (rider) → { version, text }: the text in the rider''s language (her language, else the zone country''s,
-        else en; {wallet} filled in), the same pattern as the card consentText. Answered only when that wallet can be used
-        in the zone now; else the usual 400 (payment_method_not_available / payment_method_off). The app reads it each time
-        it opens the wallet payment step of a booking or a method switch and may reuse that answer within that one booking
-        flow only; it is not kept across bookings or app starts. A stale version is refused 409 wallet_agreement_outdated;
-        the app then reads again and asks again.'
+        ride''s zone> (rider) → { version, text, accepted }: the text in the rider''s language (her language, else the zone
+        country''s, else en; {wallet} filled in), the same pattern as the card consentText. Answered only when that wallet
+        can be used in the zone now; else the usual 400 (payment_method_not_available / payment_method_off). accepted = this
+        rider has an agreement row for THIS wallet type and the CURRENT version (the server remembers it, so a new phone does
+        not ask again). The app reads GET /rider/wallet-agreement when the wallet payment step opens; accepted true = no sheet;
+        it never keeps the answer across app starts. A stale version is refused 409 wallet_agreement_outdated; the app then
+        reads again and asks again.'
       tags:
       - Rider · Payments
       x-actor:
@@ -41643,13 +41644,16 @@ components:
           - $ref: '#/components/schemas/WalletAgreementAccept'
           description: 'v0.18.226 (contract.json#cardPayments.walletAgreement): only with paymentMethod apple_pay / google_pay.
             Every request that places a wallet hold from the app (POST /trips and PATCH /trips/{tripId} switching TO apple_pay
-            / google_pay) carries walletAgreement { version, accepted: true }. Missing or accepted not true = 400 invalid_request
-            reason wallet_agreement_required, nothing held; a version that is not the current one = 409 conflict reason wallet_agreement_outdated
-            (the app shows the new text and asks again), nothing held. The server stores it in the booking''s (or switch''s)
-            transaction, one row per rider + wallet type + version: first accepted_at kept, last_accepted_at moved at every
-            later wallet ride. A new version is asked at the rider''s next wallet ride only. No app-version exception: a wallet
-            ride (apple_pay / google_pay) without an accepted current agreement is refused for every app version, so an older
-            app can never book or switch to a wallet ride, even after a zone switches card on.'
+            / google_pay) carries walletAgreement { version, accepted: true }. It is sent only when the rider has agreed to
+            this version: the app shows the agreement sheet the first time she pays a ride with that wallet and again after
+            every version change (GET /rider/wallet-agreement accepted false), not on every booking (owner 2026-12-17). Missing
+            or accepted not true = 400 invalid_request reason wallet_agreement_required, nothing held; a version that is not
+            the current one = 409 conflict reason wallet_agreement_outdated (the app shows the new text and asks again), nothing
+            held. The server stores it in the booking''s (or switch''s) transaction, one row per rider + wallet type + version:
+            first accepted_at kept, last_accepted_at moved at every later wallet ride. A new version is asked at the rider''s
+            next wallet ride only. No app-version exception: a wallet ride (apple_pay / google_pay) without an accepted current
+            agreement is refused for every app version, so an older app can never book or switch to a wallet ride, even after
+            a zone switches card on.'
       not:
         anyOf:
         - required:
@@ -41724,13 +41728,16 @@ components:
           - $ref: '#/components/schemas/WalletAgreementAccept'
           description: 'v0.18.226 (contract.json#cardPayments.walletAgreement): only with paymentMethod apple_pay / google_pay.
             Every request that places a wallet hold from the app (POST /trips and PATCH /trips/{tripId} switching TO apple_pay
-            / google_pay) carries walletAgreement { version, accepted: true }. Missing or accepted not true = 400 invalid_request
-            reason wallet_agreement_required, nothing held; a version that is not the current one = 409 conflict reason wallet_agreement_outdated
-            (the app shows the new text and asks again), nothing held. The server stores it in the booking''s (or switch''s)
-            transaction, one row per rider + wallet type + version: first accepted_at kept, last_accepted_at moved at every
-            later wallet ride. A new version is asked at the rider''s next wallet ride only. No app-version exception: a wallet
-            ride (apple_pay / google_pay) without an accepted current agreement is refused for every app version, so an older
-            app can never book or switch to a wallet ride, even after a zone switches card on.'
+            / google_pay) carries walletAgreement { version, accepted: true }. It is sent only when the rider has agreed to
+            this version: the app shows the agreement sheet the first time she pays a ride with that wallet and again after
+            every version change (GET /rider/wallet-agreement accepted false), not on every booking (owner 2026-12-17). Missing
+            or accepted not true = 400 invalid_request reason wallet_agreement_required, nothing held; a version that is not
+            the current one = 409 conflict reason wallet_agreement_outdated (the app shows the new text and asks again), nothing
+            held. The server stores it in the booking''s (or switch''s) transaction, one row per rider + wallet type + version:
+            first accepted_at kept, last_accepted_at moved at every later wallet ride. A new version is asked at the rider''s
+            next wallet ride only. No app-version exception: a wallet ride (apple_pay / google_pay) without an accepted current
+            agreement is refused for every app version, so an older app can never book or switch to a wallet ride, even after
+            a zone switches card on.'
     RouteQuoteRequest:
       type: object
       required:
@@ -59401,13 +59408,15 @@ components:
       type: object
       description: 'v0.18.226 (contract.json#cardPayments.walletAgreement): Every request that places a wallet hold from the
         app (POST /trips and PATCH /trips/{tripId} switching TO apple_pay / google_pay) carries walletAgreement { version,
-        accepted: true }. Missing or accepted not true = 400 invalid_request reason wallet_agreement_required, nothing held;
-        a version that is not the current one = 409 conflict reason wallet_agreement_outdated (the app shows the new text
-        and asks again), nothing held. The server stores it in the booking''s (or switch''s) transaction, one row per rider
-        + wallet type + version: first accepted_at kept, last_accepted_at moved at every later wallet ride. A new version
-        is asked at the rider''s next wallet ride only. No app-version exception: a wallet ride (apple_pay / google_pay) without
-        an accepted current agreement is refused for every app version, so an older app can never book or switch to a wallet
-        ride, even after a zone switches card on.'
+        accepted: true }. It is sent only when the rider has agreed to this version: the app shows the agreement sheet the
+        first time she pays a ride with that wallet and again after every version change (GET /rider/wallet-agreement accepted
+        false), not on every booking (owner 2026-12-17). Missing or accepted not true = 400 invalid_request reason wallet_agreement_required,
+        nothing held; a version that is not the current one = 409 conflict reason wallet_agreement_outdated (the app shows
+        the new text and asks again), nothing held. The server stores it in the booking''s (or switch''s) transaction, one
+        row per rider + wallet type + version: first accepted_at kept, last_accepted_at moved at every later wallet ride.
+        A new version is asked at the rider''s next wallet ride only. No app-version exception: a wallet ride (apple_pay /
+        google_pay) without an accepted current agreement is refused for every app version, so an older app can never book
+        or switch to a wallet ride, even after a zone switches card on.'
       required:
       - version
       - accepted
@@ -59417,20 +59426,24 @@ components:
           minimum: 1
         accepted:
           type: boolean
-          description: 'true: the rider saw the text and agreed.'
+          description: 'true: the rider has agreed to this version: the app shows the agreement sheet the first time she pays
+            a ride with that wallet and again after every version change (GET /rider/wallet-agreement accepted false), not
+            on every booking.'
       additionalProperties: false
     WalletAgreementText:
       type: object
       description: 'v0.18.226 (contract.json#cardPayments.walletAgreement): GET /rider/wallet-agreement?method=apple_pay|google_pay&zoneId=<the
-        ride''s zone> (rider) → { version, text }: the text in the rider''s language (her language, else the zone country''s,
-        else en; {wallet} filled in), the same pattern as the card consentText. Answered only when that wallet can be used
-        in the zone now; else the usual 400 (payment_method_not_available / payment_method_off). The app reads it each time
-        it opens the wallet payment step of a booking or a method switch and may reuse that answer within that one booking
-        flow only; it is not kept across bookings or app starts. A stale version is refused 409 wallet_agreement_outdated;
-        the app then reads again and asks again.'
+        ride''s zone> (rider) → { version, text, accepted }: the text in the rider''s language (her language, else the zone
+        country''s, else en; {wallet} filled in), the same pattern as the card consentText. Answered only when that wallet
+        can be used in the zone now; else the usual 400 (payment_method_not_available / payment_method_off). accepted = this
+        rider has an agreement row for THIS wallet type and the CURRENT version (the server remembers it, so a new phone does
+        not ask again). The app reads GET /rider/wallet-agreement when the wallet payment step opens; accepted true = no sheet;
+        it never keeps the answer across app starts. A stale version is refused 409 wallet_agreement_outdated; the app then
+        reads again and asks again.'
       required:
       - version
       - text
+      - accepted
       properties:
         version:
           type: integer
@@ -59438,4 +59451,8 @@ components:
         text:
           type: string
           description: The agreement in the rider's language, {wallet} filled in.
+        accepted:
+          type: boolean
+          description: 'Owner 2026-12-17: true = this rider already agreed to this wallet type at the CURRENT version (no
+            sheet); false = show the agreement sheet.'
       additionalProperties: false

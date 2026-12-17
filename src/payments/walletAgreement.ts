@@ -94,7 +94,7 @@ export async function eraseWalletAgreements(trx: Trx, riderId: string): Promise<
 }
 
 /**
- * GET /rider/wallet-agreement?method=apple_pay|google_pay&zoneId= (rider): { version, text } in the rider's language
+ * GET /rider/wallet-agreement?method=apple_pay|google_pay&zoneId= (rider): { version, text, accepted } in the rider's language
  * (noticeLanguage: hers, else the zone country's, else en), the same pattern as the card consentText. Only when that
  * wallet can be used in the zone now (checkPaymentMethod: card switch on, method on), else its usual 400.
  */
@@ -105,6 +105,9 @@ export async function walletAgreementRoutes(app: FastifyInstance, deps: { db: Db
     const q = parseBody(z.object({ method: z.enum(WALLET_TYPES), zoneId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) }), request.query);
     await checkPaymentMethod(deps.db, q.zoneId, q.method, deps.paymentMethods);
     const lang = await noticeLanguage(deps.db, { actor: "rider", id: who.subjectId }, q.zoneId);
-    return { version: WALLET_AGREEMENT.version, text: walletAgreementText(lang, q.method) };
+    // Owner 2026-12-17: the app shows the sheet only when accepted is false (first wallet ride, or a new version); the
+    // server remembers it per rider + wallet type + CURRENT version, so a new phone does not ask again.
+    const row = await deps.db.selectFrom("wallet_agreements").select("rider_id").where("rider_id", "=", who.subjectId).where("wallet_type", "=", q.method).where("text_version", "=", WALLET_AGREEMENT.version).executeTakeFirst();
+    return { version: WALLET_AGREEMENT.version, text: walletAgreementText(lang, q.method), accepted: row !== undefined };
   });
 }

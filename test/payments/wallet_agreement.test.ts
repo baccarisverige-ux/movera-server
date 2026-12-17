@@ -231,3 +231,29 @@ describe("Fable W1/W2/W4 (step 6 GO conditions)", () => {
     expect(holds()).toBe(before + 1);
   });
 });
+
+describe("owner 2026-12-17: the sheet shows the first time and after a version change only (GET accepted)", () => {
+  it("accepted: false before, true after a wallet booking, false for the other wallet type, false when only an older version is stored", async () => {
+    await db().deleteFrom("wallet_agreements").where("rider_id", "=", rider.id).execute();
+    const read = async (method: string) => (await rider.get(`/rider/wallet-agreement?method=${method}&zoneId=Z001`)).body;
+    const before = await read("apple_pay");
+    expect(before).toMatchObject({ version: WALLET_AGREEMENT.version, accepted: false });
+    expect(String(before["text"])).toContain("Apple Pay");
+    expect((await book("apple_pay", "pm_apple_pay_seen", { walletAgreement: WA() })).status).toBe(201);
+    expect((await read("apple_pay"))["accepted"]).toBe(true);
+    expect((await read("google_pay"))["accepted"]).toBe(false);
+    await endAll();
+    // A version bump: the stored row is of the older version only → asked again (the current version raised for this check).
+    const current = WALLET_AGREEMENT.version;
+    (WALLET_AGREEMENT as { version: number }).version = current + 1;
+    try {
+      const bumped = await read("apple_pay");
+      expect([bumped["version"], bumped["accepted"]]).toEqual([current + 1, false]);
+    } finally {
+      (WALLET_AGREEMENT as { version: number }).version = current;
+    }
+    // The request rule is unchanged: a wallet booking still carries the agreement (none = 400).
+    const without = await book("apple_pay", "pm_apple_pay_seen2");
+    expect([without.status, without.body["reason"]]).toEqual([400, "wallet_agreement_required"]);
+  });
+});

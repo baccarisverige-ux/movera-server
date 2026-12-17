@@ -185,8 +185,8 @@ S["Approval"]["properties"]["reasonCode"] = {"allOf": [ref("RefundReasonCode")],
 _WA = C["cardPayments"]["walletAgreement"]
 _VWA = "v0.18.226 (contract.json#cardPayments.walletAgreement): "
 assert "WalletAgreementAccept" not in S and "/rider/wallet-agreement" not in PATHS
-S["WalletAgreementAccept"] = obj(OrderedDict([("version", i(minimum=1)), ("accepted", b("true: the rider saw the text and agreed."))]), ["version", "accepted"], _VWA + _WA["rule"], addl=False)
-S["WalletAgreementText"] = obj(OrderedDict([("version", i(minimum=1)), ("text", s("The agreement in the rider's language, {wallet} filled in."))]), ["version", "text"], _VWA + _WA["served"], addl=False)
+S["WalletAgreementAccept"] = obj(OrderedDict([("version", i(minimum=1)), ("accepted", b("true: the rider has agreed to this version: the app shows the agreement sheet the first time she pays a ride with that wallet and again after every version change (GET /rider/wallet-agreement accepted false), not on every booking."))]), ["version", "accepted"], _VWA + _WA["rule"], addl=False)
+S["WalletAgreementText"] = obj(OrderedDict([("version", i(minimum=1)), ("text", s("The agreement in the rider's language, {wallet} filled in.")), ("accepted", b("Owner 2026-12-17: true = this rider already agreed to this wallet type at the CURRENT version (no sheet); false = show the agreement sheet."))]), ["version", "text", "accepted"], _VWA + _WA["served"], addl=False)
 op("get", "/rider/wallet-agreement", "riderWalletAgreement", "The wallet agreement to show before Apple Pay / Google Pay", ["rider"], "Rider · Payments",
    params=[{"name": "method", "in": "query", "required": True, "schema": s(enum=["apple_pay", "google_pay"])}, {"name": "zoneId", "in": "query", "required": True, "schema": ref("Id")}],
    ok=(200, "WalletAgreementText"), read_only=True, desc=_VWA + _WA["served"])
