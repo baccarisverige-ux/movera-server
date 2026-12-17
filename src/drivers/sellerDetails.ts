@@ -183,3 +183,49 @@ export async function eraseOwnedFleetSellerData(trx: Executor, ownerId: string):
       WHERE subject_type = 'fleet' AND subject_id = ${fleet.fleet_id}`.execute(trx);
   }
 }
+
+/** What a document review may record (sellerDetails.adminWrite; Fable 2G for P1d's document review). */
+export type DocumentSellerValues = { vatRegistered?: boolean; vatNumber?: string | null; address?: string };
+type FromDocumentCheck = { ok: true; changed: string[] } | { ok: false; reason: string; status: number; code: string };
+
+const definedValues = (values: DocumentSellerValues) => ({
+  ...(values.address !== undefined ? { address: values.address } : {}),
+  ...(values.vatRegistered !== undefined ? { vatRegistered: values.vatRegistered } : {}),
+  ...(values.vatNumber !== undefined ? { vatNumber: values.vatNumber } : {}),
+});
+
+/**
+ * Pure: would recording these values from a document pass the seller-details rules, and which fields would change?
+ * The refusals are the write's own (all 400 invalid_request: invalid_vat_number, vat_org_mismatch, vat_number_required,
+ * vat_number_without_registration, fleet_address_required). `today` = YYYY-MM-DD in the fleet's zone (the from-date).
+ */
+export function validateSellerDetailsFromDocument(fleet: FleetRow, values: DocumentSellerValues, today: string): FromDocumentCheck {
+  try {
+    const before = snapshotOf(fleet);
+    const after = nextSellerDetails(fleet, { expectedVersion: fleet.version, ...definedValues(values) }, today);
+    return { ok: true, changed: (["address", "vatRegistered", "vatRegisteredFrom", "vatNumber"] as const).filter((k) => before[k] !== after[k]) };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, reason: error.options.reason ?? error.code, status: error.status, code: error.code };
+    throw error;
+  }
+}
+
+/**
+ * v0.18.226 step 2G (owner 2026-12-17: VAT beside the F-skattsedel / Kbis, the address beside the company registration):
+ * records address / VAT answer / VAT number from an approved document through the ONE writer (saveFleetSellerDetails) in
+ * the CALLER's transaction. It reads the fleet's current version itself, refuses (the 400s above) before any write, and is
+ * a no-op when nothing changes (no version bump, no history row, no audit: a renewal approval does not churn the fleet).
+ * The history and audit reason is "Document review: <document type> <documentId>". Returns the admin Fleet view.
+ */
+export async function recordSellerDetailsFromDocument(trx: Trx, fleetId: string, values: DocumentSellerValues, admin: Principal, documentId: string, now: Date) {
+  const fleet = await loadFleet(trx, fleetId, true);
+  const zone = await trx.selectFrom("zones").select("time_zone").where("zone_id", "=", fleet.zone_id).executeTakeFirst();
+  const body = { expectedVersion: fleet.version, ...definedValues(values) };
+  const after = nextSellerDetails(fleet, body, dayIn(now, zone?.time_zone ?? "UTC")); // throws the refusal before any write
+  const before = snapshotOf(fleet);
+  if ((["address", "vatRegistered", "vatRegisteredFrom", "vatNumber"] as const).every((k) => before[k] === after[k])) {
+    return maskFleetView(await fleetView(trx, fleet, "admin"), admin);
+  }
+  const doc = await trx.selectFrom("documents").select("type").where("document_id", "=", documentId).executeTakeFirst();
+  return saveFleetSellerDetails(trx, fleetId, { ...body, reason: `Document review: ${doc?.type ?? "document"} ${documentId}` }, admin, now);
+}
