@@ -8,6 +8,8 @@
 -- file again safely.
 ALTER TABLE refunds ADD COLUMN IF NOT EXISTS reason_code text;
 ALTER TABLE refunds ADD COLUMN IF NOT EXISTS driver_share_minor bigint NOT NULL DEFAULT 0;
+-- Fable A': the earnings entry of the take-back, so the driver's payout week shows it as its own line (NULL on older refunds).
+ALTER TABLE refunds ADD COLUMN IF NOT EXISTS driver_entry_id text;
 -- Fable R3: the trip's total taken back for refunds (the driver's view explains part of "Changed by Movera" with it).
 ALTER TABLE trips ADD COLUMN IF NOT EXISTS driver_refund_taken_minor bigint NOT NULL DEFAULT 0;
 ALTER TABLE refunds DROP CONSTRAINT IF EXISTS refunds_reason_code_check;
@@ -17,5 +19,6 @@ ALTER TABLE refunds VALIDATE CONSTRAINT refunds_reason_code_check;
 -- undo:
 -- ALTER TABLE refunds DROP CONSTRAINT IF EXISTS refunds_reason_code_check;
 -- ALTER TABLE trips DROP COLUMN IF EXISTS driver_refund_taken_minor;
+-- ALTER TABLE refunds DROP COLUMN IF EXISTS driver_entry_id;
 -- ALTER TABLE refunds DROP COLUMN IF EXISTS driver_share_minor;
 -- ALTER TABLE refunds DROP COLUMN IF EXISTS reason_code;

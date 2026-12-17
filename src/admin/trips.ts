@@ -634,8 +634,8 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
     // Checker (7): never more than the driver still has on this trip (his one number never goes below 0).
     const share = Math.min(driverTotalOf(trip), fare > 0 ? Math.round((Math.min(p.amount.amountMinor, fare) * Number(trip.driver_earnings_minor ?? 0)) / fare) : 0);
     if (share > 0) {
-      await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "adjustment", currency: trip.currency, amount: -share }, now);
-      await trx.updateTable("refunds").set({ driver_share_minor: share }).where("refund_id", "=", refundId).execute(); // v0.18.226 step 5
+      const entryId = await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "adjustment", currency: trip.currency, amount: -share }, now);
+      await trx.updateTable("refunds").set({ driver_share_minor: share, driver_entry_id: entryId ?? null }).where("refund_id", "=", refundId).execute(); // v0.18.226 step 5
       // v0.18.10 (contract.json#finish.driverMoney): the driver's one number on the trip moves with it.
       await trx.updateTable("trips").set({ driver_adjustments_minor: sql`driver_adjustments_minor - ${share}`, driver_refund_taken_minor: sql`driver_refund_taken_minor + ${share}` }).where("trip_id", "=", trip.trip_id).execute();
       // v0.18.91 job A7 (contract.json#finish.refund.driverNotice): the driver is told how much and why (bell + push).

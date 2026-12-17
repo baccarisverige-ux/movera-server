@@ -198,3 +198,47 @@ describe("R3: the driver sees which part of 'Changed by Movera' is a rider refun
     expect((await driver.trip(other))["driverRefundTaken"]).toBeUndefined();
   });
 });
+
+describe("A': the driver's payout week shows the take-back as its own line; every stored number stays the same", () => {
+  it("a week with rides + a driver_fault refund + an admin adjustment + a goodwill refund (share 0): one 'correction' line, Rides up by the same amount, totals equal", async () => {
+    await db().updateTable("drivers").set({ language: "sv" }).where("driver_id", "=", driver.id).execute();
+    await sim.advance(3600);
+    const start = new Date(sim.clock.now.getTime() - 1000);
+    const a = await completedTrip();
+    const b = await completedTrip();
+    const fault = await refund(owner, a, 5000, { reasonCode: "driver_fault" });
+    const share = (fault.body["driverShare"] as { amountMinor: number }).amountMinor;
+    expect(share).toBeGreaterThan(0);
+    expect((await refund(owner, b, 5000, { reasonCode: "goodwill" })).status).toBe(201);
+    expect((await owner.post(`/admin/drivers/${driver.id}/payout-adjustments`, { type: "bonus", amount: { amountMinor: 2000, currency: "SEK" }, reason: "Helgbonus" })).status).toBe(201);
+    await sim.advance(60);
+    const made = await owner.post("/admin/payouts", { driverId: driver.id, from: start.toISOString(), to: sim.clock.now.toISOString() });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const payoutId = String(made.body["payoutId"]);
+    const stored = async () => db().selectFrom("payouts").select(["amount_minor", "trip_count", "lines"]).where("payout_id", "=", payoutId).executeTakeFirstOrThrow();
+    const storedBefore = await stored();
+    type View = { payoutId: string; amount: unknown; tripCount?: unknown; breakdown: Record<string, { amountMinor: number } | undefined>; adjustments: Array<Record<string, unknown>> };
+    const adminView = async () => ((await owner.get(`/admin/payouts?driverId=${driver.id}&limit=50`)).body["items"] as Array<View>).find((p) => p.payoutId === payoutId)!;
+    const driverView = async () => ((await driver.send("GET", "/driver/payouts?limit=10")).body["items"] as Array<View>).find((p) => p.payoutId === payoutId)!;
+    const nowAdmin = await adminView();
+    const nowDriver = await driverView();
+    const lineOf = (v: View) => v.adjustments.filter((x) => String(x["adjustmentId"]).startsWith("rft_"));
+    expect(lineOf(nowDriver).map((x) => [x["type"], x["label"], x["amount"], x["tripId"]])).toEqual([["correction", "Återbetalning till resenären (din del)", { amountMinor: -share, currency: "SEK" }, a]]);
+    expect(lineOf(nowAdmin).map((x) => [x["type"], x["label"]])).toEqual([["correction", "Rider refund (your part)"]]);
+    // The goodwill refund (share 0) has no line; the admin bonus is still there.
+    expect(nowDriver.adjustments.filter((x) => x["tripId"] === b)).toEqual([]);
+    expect(nowDriver.adjustments.some((x) => x["label"] === "Helgbonus")).toBe(true);
+    // Today's behaviour (an older refund without the entry id) for comparison: the take-back hidden in Rides.
+    await db().updateTable("refunds").set({ driver_entry_id: null }).where("trip_id", "=", a).execute();
+    const oldDriver = await driverView();
+    expect(lineOf(oldDriver)).toEqual([]);
+    const m = (v: View, k: string) => Number((v.breakdown[k] ?? { amountMinor: 0 }).amountMinor);
+    expect(m(nowDriver, "rides")).toBe(m(oldDriver, "rides") + share);
+    expect(m(nowDriver, "ridesAndTips")).toBe(m(oldDriver, "ridesAndTips") + share);
+    expect(m(nowDriver, "other")).toBe(m(oldDriver, "other") - share);
+    expect(m(nowDriver, "rides") + m(nowDriver, "other")).toBe(m(oldDriver, "rides") + m(oldDriver, "other"));
+    expect(nowDriver["amount"]).toEqual(oldDriver["amount"]);
+    expect(nowDriver["tripCount"] ?? null).toEqual(oldDriver["tripCount"] ?? null);
+    expect(await stored()).toEqual(storedBefore);
+  });
+});

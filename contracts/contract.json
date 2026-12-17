@@ -8176,7 +8176,8 @@
           "en": "Rider refund (your part)",
           "sv": "Återbetalning till resenären (din del)",
           "fr": "Remboursement au passager (votre part)"
-        }
+        },
+        "driverWeek": "Fable A' (owner \"driver sees it\"): in the driver's payout week (Payout.adjustments, GET /driver/payouts and /driver/payouts/week) and the admin payout detail, each driver_fault take-back is its own item: type correction (an existing type, so old and new driver apps show it), adjustmentId rft_<refundId>, label driverTexts in the driver's language (pickNoticeLanguage: his own, else his country's, else en; English for the admin), tripId + tripDate, amount = − Refund.driverShare. Its earnings entry (refunds.driver_entry_id) is then counted in Other instead of Rides: Rides goes up and Other goes down by the same amount; the payout amount, its stored lines, the trip count and the week total never change. Refunds made before 0.18.226 (no driver_entry_id) stay inside Rides as before; a refund with share 0 has no item."
       }
     },
     "admin": {
