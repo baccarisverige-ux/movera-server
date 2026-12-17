@@ -253,6 +253,9 @@ describe("GET /rider/pickup-eta (v0.18.204)", () => {
   it("load: 200 sessions polling every 12 s for a minute stay inside the time budget and the cache's read count", async () => {
     for (let i = 0; i < 4; i++) await place(ids[i]!, north(1000 + i * 700));
     const heads = await sessions(200);
+    // One un-timed warm-up round (route, JIT, first driver read), then its cache entry expires; the count starts after it.
+    expect((await Promise.all(heads.map((h, i) => eta(north((i % 40) * 50), h)))).every((r) => r.statusCode === 200)).toBe(true);
+    later(12);
     const before = driverReadCount();
     const times: number[] = [];
     for (let round = 0; round < 5; round++) {
@@ -270,7 +273,12 @@ describe("GET /rider/pickup-eta (v0.18.204)", () => {
     // 5 rounds 12 s apart, cache 10 s: one read per round.
     expect(driverReadCount() - before).toBe(5);
     console.log(`pickup-eta load: ${times.length} requests, p50 ${times[Math.floor(times.length / 2)]!.toFixed(1)} ms, p95 ${p95.toFixed(1)} ms, driver reads ${driverReadCount() - before}`);
-    expect(p95).toBeLessThan(500);
+    // Each sample is one of 200 requests in flight at once on one in-process event loop (app.inject), so it measures
+    // mostly queueing behind the others, i.e. the runner's speed. Measured 2026-12-14…16: CI p95 250–513 ms over 24
+    // runs (red only at 509.3 / 512.8 ms: movera-server runs 49922202671 and 49912365676, attempt 1, green on re-run);
+    // locally 158–167 ms. The cache guard is the read count above, not the time: with the cache off it is 1000 reads
+    // while p95 barely moves (238–269 ms locally). So 500 ms locally, 1000 ms (about 2x the worst CI p95) on CI.
+    expect(p95).toBeLessThan(process.env.CI ? 1000 : 500);
   }, 120_000);
 });
 
