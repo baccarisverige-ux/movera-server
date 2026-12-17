@@ -447,3 +447,31 @@ describe("F5: the server starts WITHOUT ADMIN_TOTP_KEY, also in production", () 
     }
   });
 });
+
+describe("F6: wrong fresh codes on the switch and the reset count for the sign-in lock (one lock)", () => {
+  const wrongOf = (secret: string) => (codeOf(secret) === "000000" ? "111111" : "000000");
+  it("switch: 5 wrong codes → the right code is refused 429; the failures survive the rollback; his sign-in is locked too", async () => {
+    const superB = await sim.admin("super");
+    const { secret } = await enrol(superB);
+    for (let i = 0; i < 5; i++) {
+      const r = await superB.put("/admin/security/two-factor", { required: true, totpCode: wrongOf(secret) });
+      expect([r.status, r.body["reason"]]).toEqual([403, "invalid_totp_code"]);
+    }
+    expect(await db().selectFrom("admin_sign_in_failures").selectAll().where("email", "=", superB.login).execute()).toHaveLength(5);
+    const locked = await superB.put("/admin/security/two-factor", { required: true, totpCode: codeOf(secret) });
+    expect([locked.status, locked.body["reason"]]).toEqual([429, "sign_in_locked"]);
+    expect((await signIn(superB.login, { totpCode: codeOf(secret) })).body["reason"]).toBe("sign_in_locked");
+    expect((await db().selectFrom("admin_security_settings").select("totp_required").executeTakeFirst())?.totp_required ?? false).toBe(false);
+  });
+
+  it("reset: 5 wrong codes → the right code is refused 429 and nothing is reset", async () => {
+    const superB = await sim.admin("super");
+    const { secret } = await enrol(superB);
+    const target = await sim.admin("support");
+    await enrol(target);
+    for (let i = 0; i < 5; i++) expect((await superB.post(`/admin/agents/${target.id}/totp/reset`, { totpCode: wrongOf(secret), reason: "lost phone" })).status).toBe(403);
+    const locked = await superB.post(`/admin/agents/${target.id}/totp/reset`, { totpCode: codeOf(secret), reason: "lost phone" });
+    expect([locked.status, locked.body["reason"]]).toEqual([429, "sign_in_locked"]);
+    expect(await db().selectFrom("admin_totp").select("admin_id").where("admin_id", "=", target.id).execute()).toHaveLength(1);
+  });
+});

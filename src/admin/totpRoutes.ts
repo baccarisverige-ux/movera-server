@@ -7,8 +7,9 @@ import { runIdempotent } from "../http/idempotency.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
 import { ADMIN, openAdminSession, type AdminDeps } from "./auth.js";
+import { requireFreshSecondFactor, withSecondFactorFailures } from "./secondFactor.js";
 import { verify as argonVerify } from "@node-rs/argon2";
-import { confirmEnrol, endAdminSessionsFor, enrolledAt, readEnrolToken, recoveryCodesLeft, removeTotp, startEnrol, totpEvent, totpKeyConfigured, totpRequired, unavailable, useRecoveryCode, verifyFreshTotp } from "./totp.js";
+import { confirmEnrol, endAdminSessionsFor, enrolledAt, readEnrolToken, recoveryCodesLeft, removeTotp, startEnrol, totpEvent, totpKeyConfigured, totpRequired, unavailable } from "./totp.js";
 
 /**
  * v0.18.226 (contract.json#adminTwoFactor): the enrol, the admin's own state, the switch "required" and a super admin's
@@ -34,7 +35,6 @@ const needReason = (raw: unknown): string => {
   if (!r.success) throw badRequest("Write a reason (3 to 300 characters).", "reason_required");
   return r.data;
 };
-const wrongCode = () => new ApiError("forbidden", "Enter a new code from your authenticator app.", { reason: "invalid_totp_code" });
 
 export async function adminTotpRoutes(app: FastifyInstance, deps: AdminDeps): Promise<void> {
   const guard = { db: deps.db, jwtSecret: deps.jwtSecret, ...(deps.clock ? { clock: deps.clock } : {}) };
@@ -129,12 +129,12 @@ export async function adminTotpRoutes(app: FastifyInstance, deps: AdminDeps): Pr
     // Fable F5: without the key nobody can set it up, so it can never be turned ON (explicitly, not by luck).
     if (body.required && !totpKeyConfigured()) throw unavailable();
     let after: (() => Promise<void>) | null = null;
-    const result = await runIdempotent(deps.db, idem(request, who.subjectId), async (trx) => {
+    const result = await withSecondFactorFailures(deps.db, who.subjectId, request.ip, now(), () => runIdempotent(deps.db, idem(request, who.subjectId), async (trx) => {
       const at = now();
       // Only an enrolled super admin, with a fresh code of his own (also proves he can still sign in after turning it ON).
       if (!(await enrolledAt(trx, who.subjectId))) throw new ApiError("forbidden", "Set up two-step sign-in for your own account first.", { reason: "totp_not_enrolled" });
-      const fresh = body.totpCode !== undefined ? await verifyFreshTotp(trx, who.subjectId, body.totpCode, at) : (await useRecoveryCode(trx, who.subjectId, body.recoveryCode!, at)) !== null;
-      if (!fresh) throw wrongCode();
+      // Fable F6: the one fresh-second-factor check (lock first; a wrong code is counted).
+      await requireFreshSecondFactor(trx, who.subjectId, { totpCode: body.totpCode, recoveryCode: body.recoveryCode }, at);
       const before = await totpRequired(trx);
       const values = { totp_required: body.required, updated_at: at, updated_by: who.subjectId };
       await trx.insertInto("admin_security_settings").values({ id: 1, ...values }).onConflict((oc) => oc.column("id").doUpdateSet(values)).execute();
@@ -143,7 +143,7 @@ export async function adminTotpRoutes(app: FastifyInstance, deps: AdminDeps): Pr
       if (body.required && !before) await endAdminSessionsFor(trx, "not_enrolled", "two_factor_required", at);
       after = await totpEvent(trx, { by: who.subjectId, adminId: who.subjectId, action: body.required ? "required_on" : "required_off", detail: { before: { required: before }, after: { required: body.required }, ...(reason ? { reason } : {}) } }, at);
       return { status: 200, body: null };
-    });
+    }));
     if (after && !result.replayed) await (after as () => Promise<void>)();
     return switchView();
   });
@@ -164,16 +164,16 @@ export async function adminTotpRoutes(app: FastifyInstance, deps: AdminDeps): Pr
     const reason = needReason(body.reason);
     if (adminId === who.subjectId) throw badRequest("Use a recovery code, or the server's admin command, for your own account.", "totp_reset_self");
     let after: (() => Promise<void>) | null = null;
-    const result = await runIdempotent(deps.db, idem(request, who.subjectId), async (trx) => {
+    const result = await withSecondFactorFailures(deps.db, who.subjectId, request.ip, now(), () => runIdempotent(deps.db, idem(request, who.subjectId), async (trx) => {
       const at = now();
       if (!(await trx.selectFrom("admins").select("admin_id").where("admin_id", "=", adminId).executeTakeFirst())) throw notFound("No such admin.", "admin_not_found");
-      if (!(await verifyFreshTotp(trx, who.subjectId, body.totpCode, at))) throw wrongCode();
+      await requireFreshSecondFactor(trx, who.subjectId, { totpCode: body.totpCode }, at);
       if (!(await removeTotp(trx, adminId))) throw new ApiError("conflict", "This admin has no two-step sign-in.", { reason: "totp_not_enrolled" });
       // Fable F2 (c): the target's sessions end with the reset.
       await endAdminSessionsFor(trx, { adminId }, "two_factor_reset", at);
       after = await totpEvent(trx, { by: who.subjectId, adminId, action: "reset", detail: { reason } }, at);
       return { status: 204, body: null };
-    });
+    }));
     if (after && !result.replayed) await (after as () => Promise<void>)();
     return reply.code(204).send();
   });
