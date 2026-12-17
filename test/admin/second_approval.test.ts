@@ -38,7 +38,7 @@ async function completedTrip() {
   return tripId;
 }
 const refund = async (by: Admin, tripId: string, amountMinor: number, extra: Record<string, unknown> = {}) =>
-  by.tripCommand(tripId, "refund", { expectedVersion: (await by.trip(tripId)).version, amount: { amountMinor, currency: "SEK" }, reason: "detour", ...extra });
+  by.tripCommand(tripId, "refund", { expectedVersion: (await by.trip(tripId)).version, amount: { amountMinor, currency: "SEK" }, reason: "detour", approvalAware: true, ...extra });
 const refundsOf = async (tripId: string) => (await db().selectFrom("refunds").select("amount_minor").where("trip_id", "=", tripId).execute()).map((r) => Number(r.amount_minor));
 async function enrol(admin: Admin): Promise<string> {
   const start = await admin.post("/admin/auth/totp/enrol", { password: PASSWORD });
@@ -75,9 +75,9 @@ beforeEach(async () => {
 describe("defaults and the setting", () => {
   it("no settings row (production) = ON, 2 000 kr SEK / 180 EUR", async () => {
     await db().deleteFrom("admin_approval_settings").execute();
-    expect(await approvalSettings(db())).toEqual({ on: true, maxMinor: { SEK: 200000, EUR: 18000 } });
+    expect(await approvalSettings(db())).toEqual({ on: true, maxMinor: { SEK: 200000, EUR: 18000, TND: 600000 } });
     const view = await finance.get("/admin/payments/second-approval");
-    expect(view.body).toMatchObject({ on: true, maxMinor: { SEK: 200000, EUR: 18000 }, defaults: { on: true, maxMinor: { SEK: 200000, EUR: 18000 } } });
+    expect(view.body).toMatchObject({ on: true, maxMinor: { SEK: 200000, EUR: 18000, TND: 600000 }, defaults: { on: true, maxMinor: { SEK: 200000, EUR: 18000, TND: 600000 } } });
   });
 
   it("PUT: super only; needs a reason and his fresh second factor (not enrolled = 403, no back door); audited before / after; wrong codes count", async () => {
@@ -147,7 +147,7 @@ describe("refunds over the maximum wait for a second admin", () => {
     const r = await db().selectFrom("refunds").select("refund_id").where("trip_id", "=", tripId).executeTakeFirstOrThrow();
     await db().updateTable("refunds").set({ payout_status: "pending", destination: "swish" }).where("refund_id", "=", r.refund_id).execute();
     await setting(true, { SEK: 100 });
-    const paid = await owner.post(`/admin/refunds/${r.refund_id}/paid`, { note: "swish sent" });
+    const paid = await owner.post(`/admin/refunds/${r.refund_id}/paid`, { note: "swish sent", approvalAware: true });
     expect(paid.status, JSON.stringify(paid.body)).toBe(202);
     expect((await db().selectFrom("refunds").select("payout_status").where("refund_id", "=", r.refund_id).executeTakeFirstOrThrow()).payout_status).toBe("pending");
     expect((await finance.post(`/admin/approvals/${String(paid.body["approvalId"])}/approve`, {})).status).toBe(200);
@@ -164,7 +164,7 @@ describe("A4: an approved fee refund goes to Stripe exactly once, through the ou
     const tripId = await completedTrip();
     await db().insertInto("rider_fees").values({ trip_id: tripId, rider_id: rider.id, kind: "cancel", currency: "SEK", amount_minor: 6000, status: "paid", created_at: sim.clock.now }).execute();
     await db().insertInto("stripe_payments").values({ payment_intent_id: `pi_a4_${tripId}`, purpose: "rider_fee", subject_id: rider.id, ref_id: tripId, currency: "SEK", amount_minor: 6000, status: "succeeded", client_secret: null, refund_id: null, created_at: sim.clock.now, paid_at: sim.clock.now, refunded_at: null }).execute();
-    const asked = await owner.post(`/admin/riders/${rider.id}/fees/${tripId}/stripe-refund`, { reason: "fee was wrong" });
+    const asked = await owner.post(`/admin/riders/${rider.id}/fees/${tripId}/stripe-refund`, { reason: "fee was wrong", approvalAware: true });
     expect(asked.status, JSON.stringify(asked.body)).toBe(202);
     expect(refunds).toEqual([]);
     // The approval commits, and the server dies before anything is sent (no post-commit send here).
@@ -186,7 +186,7 @@ describe("S1: an approved fee refund with nothing left to send is closed loudly"
     const tripId = await completedTrip();
     await db().insertInto("rider_fees").values({ trip_id: tripId, rider_id: rider.id, kind: "cancel", currency: "SEK", amount_minor: 6000, status: "paid", created_at: sim.clock.now }).execute();
     await db().insertInto("stripe_payments").values({ payment_intent_id: `pi_s1_${tripId}`, purpose: "rider_fee", subject_id: rider.id, ref_id: tripId, currency: "SEK", amount_minor: 6000, status: "succeeded", client_secret: null, refund_id: null, created_at: sim.clock.now, paid_at: sim.clock.now, refunded_at: null }).execute();
-    const asked = await owner.post(`/admin/riders/${rider.id}/fees/${tripId}/stripe-refund`, { reason: "fee was wrong" });
+    const asked = await owner.post(`/admin/riders/${rider.id}/fees/${tripId}/stripe-refund`, { reason: "fee was wrong", approvalAware: true });
     expect(asked.status, JSON.stringify(asked.body)).toBe(202);
     const financeWho = { actor: "admin" as const, subjectId: finance.id, sessionId: "s", zones: ["*"], role: "finance", perms: ["approval.decide", "finance.edit"] };
     await db().transaction().execute((trx) => decideApproval(trx, financeWho, String(asked.body["approvalId"]), "approve", undefined, sim.clock.now));

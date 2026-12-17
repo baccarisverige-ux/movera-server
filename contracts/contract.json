@@ -12087,12 +12087,12 @@
   "adminApproval": {
     "since": "0.18.226",
     "note": "Fix plan 13b, owner Q5 2026-12-16 ('second admin approval above 2,000 kr (refunds, manual payouts); admin setting; while single admin, self-approve with 2FA code') and P1 4a ('Super admin can switch on off and max … defaults when ON: 2,000 kr SEK, 180 EUR'; START ON). It uses the existing approvals queue (GET /admin/approvals, POST /admin/approvals/{approvalId}/approve | reject). Part A (0.18.226): the three admin REFUND actions; payouts and the other money actions wait for the owner (part B).",
-    "scope": "Counted actions (0.18.226): POST /admin/trips/{tripId}/refund (action trip.refund), POST /admin/refunds/{refundId}/paid (refund.paid: a Swish / bank refund paid by hand), POST /admin/riders/{riderId}/fees/{tripId}/stripe-refund (rider.fee_stripe_refund). Every other admin action runs at once as before.",
+    "scope": "Counted actions (0.18.226): POST /admin/trips/{tripId}/refund (action trip.refund), POST /admin/refunds/{refundId}/paid (refund.paid: a Swish / bank refund paid by hand), POST /admin/riders/{riderId}/fees/{tripId}/stripe-refund (rider.fee_stripe_refund). Every other admin action runs at once as before. Part B (owner 2026-12-17, see partB): also rider wallet credit, a payout made by hand, the weekly payout run, payout adjustments, a trip's driver pay change (trip.adjust and driver-pay), a driver bonus on a trip and a no-show reversal that gives the fee back.",
     "compare": "The amount compared is the money that leaves Movera in that currency, and for a trip refund the TOTAL on that trip: refunds already made + requests still waiting for a second admin + this one, so splitting never beats the maximum (100 + 100 over 150 → the second waits). A refund paid by hand compares the trip's refunds total; a fee refund compares the fee payment's amount + its waiting requests.",
-    "setting": "GET /admin/payments/second-approval (finance.read) → { on, maxMinor { CUR: minor }, defaults { on, maxMinor }, updatedAt?, updatedBy? }. PUT { on, maxMinor, reason, totpCode | recoveryCode } super admin only (403 missing_permission); every change needs a reason 3..300 (400 reason_required) and the caller's fresh second factor through adminTwoFactor.freshCode (not enrolled → 403 totp_not_enrolled; wrong → 403 invalid_totp_code, counted; locked → 429 sign_in_locked); audited approval.settings_update with before / after / reason. No row = the defaults: ON, 2 000 kr (SEK 200000) and 180 EUR (EUR 18000). A maximum is any whole number > 0 in minor units (editable, no upper cap).",
+    "setting": "GET /admin/payments/second-approval (finance.read) → { on, maxMinor { CUR: minor }, defaults { on, maxMinor }, updatedAt?, updatedBy? }. PUT { on, maxMinor, reason, totpCode | recoveryCode } super admin only (403 missing_permission); every change needs a reason 3..300 (400 reason_required) and the caller's fresh second factor through adminTwoFactor.freshCode (not enrolled → 403 totp_not_enrolled; wrong → 403 invalid_totp_code, counted; locked → 429 sign_in_locked); audited approval.settings_update with before / after / reason. No row = the defaults: ON, 2 000 kr (SEK 200000) and 180 EUR (EUR 18000). A maximum is any whole number > 0 in minor units (editable, no upper cap). Default TND maximum (owner Q-A 2026-12-17): 600 TND (TND 600000: TND has 3 decimals, contract currencies.TND.exponent).",
     "settingInfo": {
-      "what": "A second admin must approve admin refunds over the maximum.",
-      "default": "ON; 2 000 kr, 180 EUR; no TND maximum (TND refunds always need the second approver while ON).",
+      "what": "A second admin must approve admin refunds and the other money actions (wallet credit, payouts by hand, the weekly payout run, payout adjustments, driver pay changes, driver bonuses, no-show reversals) over the maximum.",
+      "default": "ON; 2 000 kr, 180 EUR, 600 TND (a currency without a maximum always needs the second approver while ON).",
       "range": "Any maximum above 0 per currency.",
       "who": "Super admins, with their own two-step code and a reason.",
       "effect": "Over the maximum the refund waits for another admin (or the only admin's own code); within it, it runs at once.",
@@ -12124,7 +12124,39 @@
         "en": "Over the limit: waiting for a second admin.",
         "sv": "Över gränsen: väntar på en andra administratör.",
         "fr": "Au-dessus de la limite : en attente d'un second administrateur."
+      },
+      "admin_update_required": {
+        "en": "This amount needs a second admin. Reload the admin panel to send it for approval.",
+        "sv": "Beloppet kräver en andra administratör. Ladda om adminpanelen för att skicka det för godkännande.",
+        "fr": "Ce montant nécessite un second administrateur. Rechargez le panneau d'administration pour l'envoyer en approbation."
+      },
+      "payout_changed": {
+        "en": "The payout changed since it was asked. Ask again.",
+        "sv": "Utbetalningen har ändrats sedan den begärdes. Begär igen.",
+        "fr": "Le versement a changé depuis la demande. Redemandez-le."
+      },
+      "run_changed": {
+        "en": "The run changed since it was asked. Ask again.",
+        "sv": "Utbetalningskörningen har ändrats sedan den begärdes. Begär igen.",
+        "fr": "Le lot de versements a changé depuis la demande. Redemandez-le."
       }
+    },
+    "partB": {
+      "note": "Owner answers 2026-12-17 (via the orchestrator): Q-A Tunisia maximum 600 TND; Q-B1 for payouts the second approval sits on the two DECISIONS (approving the weekly payout run: ONE approval when the run total is over the maximum; creating a payout by hand over the maximum), mark as paid needs none; Q-B2 YES, all: rider wallet credit, payout adjustments, changing a trip's driver pay, driver bonus on a trip, a no-show reversal (taking back a share), card debt write-off (there is no write-off route: a debt is only lowered by a trip refund, which counts with its whole amount).",
+      "actions": {
+        "walletCredit": "POST /admin/riders/{riderId}/wallet-credit (approval action money.wallet_credit): the credited amount; the credits to one rider in the last 24 hours add up (done + waiting + this); zone = the rider's place (last trip, else home zone).",
+        "payoutByHand": "POST /admin/payouts (money.payout_create): the payout(s) it would create, each currency against its own maximum, one approval; the payouts of one driver in the last 24 hours add up; zone = the driver's zone. The amounts asked are kept and computed again at approval: different = the approval is rejected with payout_changed, never a different amount.",
+        "payoutRun": "POST /admin/payouts/runs/approve (money.payout_run): the run's total per currency, one approval for the run when any currency is over its maximum; the queue row shows the count and the total per currency; no window (one run is one decision); no zone (several zones): only admins of every zone can approve. A run that changed before approval is rejected with run_changed.",
+        "payoutAdjustment": "POST /admin/drivers/{driverId}/payout-adjustments (money.payout_adjustment): the absolute amount (adding or taking money); the adjustments to one driver in the last 24 hours add up; zone = the driver's zone.",
+        "driverPay": "POST /admin/trips/{tripId}/driver-pay (money.driver_pay) and the driver pay of POST /admin/trips/{tripId}/adjust (trip.adjust): the absolute change (both ways); all pay changes of one trip add up; zone = the trip's zone.",
+        "driverBonus": "POST /admin/trips/{tripId}/driver-bonus (money.driver_bonus): the bonus; all bonuses of one trip add up; zone = the trip's zone.",
+        "reverseNoShow": "POST /admin/trips/{tripId}/reverse-no-show (money.reverse_no_show): the no-show fee given back (owed or paid), whether or not the driver's share is taken back; zone = the trip's zone."
+      },
+      "aware": "Held (202) only for a panel that sends approvalAware: true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum without it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything runs as before. (The flag is retired later, when the admin panel's contract-version header exists; nothing to do now.)",
+      "approve": "The approval is the request; the approver's transaction runs it once, checking the target again (a second admin's later approval reads the target's current version; a run at once or a self-approval keeps the version the admin saw, so a second click is still refused).",
+      "notCounted": "Not counted: mark a payout as paid, the driver's \"paid Movera\" (money in), a rider fee marked paid (money in), creating a bonus campaign, a fee waiver of trip.adjust.",
+      "releaseNote": "Deploy list: between the server deploy and the admin merge, amounts over the limit on these actions (and refunds) are refused with \"reload the panel\"; nothing is shown as done.",
+      "queueRun": "GET /admin/approvals: a weekly payout run's row carries run { count, total [Money] } (the count of payouts and the total per currency, never added); amount stays the currency most over its maximum."
     }
   },
   "driverOneStreamFallback": {

@@ -119,6 +119,8 @@ export type ApprovalView = {
   /** v0.18.226 adminApproval: the money asked for. */
   amount?: { amountMinor: number; currency: string };
   reasonCode?: string;
+  /** v0.18.226 Part B (Fable ruling 7): a weekly payout run shows its count and its total per currency (never added). */
+  run?: { count: number; total: { amountMinor: number; currency: string }[] };
 };
 
 function view(row: Selectable<ApprovalsTable>, now: Date): ApprovalView {
@@ -138,8 +140,15 @@ function view(row: Selectable<ApprovalsTable>, now: Date): ApprovalView {
     ...(row.amount_minor !== null && row.amount_minor !== undefined && row.currency ? { amount: { amountMinor: Number(row.amount_minor), currency: row.currency } } : {}),
     // v0.18.226 P1 step 5 (finish.refund.reasons.approval): the refund's reason pick, shown in the queue (never changed there).
     ...(reasonCodeOf(row.payload) ? { reasonCode: reasonCodeOf(row.payload)! } : {}),
+    ...(runOf(row.payload) ? { run: runOf(row.payload)! } : {}),
   };
 }
+const runOf = (payload: unknown): ApprovalView["run"] | null => {
+  const p = payload as { count?: unknown; total?: unknown } | null;
+  if (typeof p?.count !== "number" || !Array.isArray(p.total)) return null;
+  const total = p.total.filter((m): m is { amountMinor: number; currency: string } => typeof m?.amountMinor === "number" && typeof m?.currency === "string").map((m) => ({ amountMinor: m.amountMinor, currency: m.currency }));
+  return { count: p.count, total };
+};
 const reasonCodeOf = (payload: unknown): string | null => {
   const code = (payload as { reasonCode?: unknown } | null)?.reasonCode;
   return code === "driver_fault" || code === "movera_fault" || code === "goodwill" ? code : null;
@@ -163,7 +172,11 @@ export async function decideApproval(trx: Trx, who: Principal, approvalId: strin
       if (handler === undefined) throw new Error(`No approval handler for ${row.action}`);
       approvedResult = await handler(trx, row.payload as Record<string, unknown>, who.subjectId, row.requested_by, now);
     }
-    const status = decision === "approve" ? "approved" : "rejected";
+    // v0.18.226 Part B: a handler that finds the request no longer true (a payout run / payout that changed) rejects it
+    // with the reason as the note (nothing was written); both the approver and the requester see it.
+    const refused = (approvedResult as { rejectApproval?: { reason: string; message: string } } | undefined)?.rejectApproval;
+    if (refused) note = `${refused.reason}: ${refused.message}`;
+    const status = decision === "approve" && !refused ? "approved" : "rejected";
     await trx
       .updateTable("approvals")
       .set({ status, decided_by: who.subjectId, decided_at: now, decision_note: note ?? null })

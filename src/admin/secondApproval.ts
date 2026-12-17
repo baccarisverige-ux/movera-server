@@ -34,7 +34,8 @@ declare module "../db/schema.js" {
   }
 }
 
-export const APPROVAL_DEFAULTS = { on: true, maxMinor: { SEK: 200_000, EUR: 18_000 } as Record<string, number> };
+// Part B (owner Q-A 2026-12-17): 600 TND. TND has 3 decimals (contract.json#currencies.TND.exponent, rules/money.ts currencyInfo): 600 000 millimes.
+export const APPROVAL_DEFAULTS = { on: true, maxMinor: { SEK: 200_000, EUR: 18_000, TND: 600_000 } as Record<string, number> };
 export type ApprovalSettings = { on: boolean; maxMinor: Record<string, number>; updatedAt?: Date; updatedBy?: string };
 
 export async function approvalSettings(ex: Executor): Promise<ApprovalSettings> {
@@ -57,11 +58,13 @@ export async function otherApprovers(ex: Executor, requesterId: string, permissi
   if (roles.length === 0) return 0;
   let q = ex.selectFrom("admins").select((eb) => eb.fn.countAll<string>().as("n")).where("active", "=", true).where("admin_id", "!=", requesterId).where("role", "in", roles).where("password_hash", "is not", null);
   if (robotEmail) q = q.where("email", "!=", robotEmail);
-  if (zoneId) q = q.where((eb) => eb.or([eb("zone_ids", "is", null), sql<boolean>`${zoneId} = ANY(zone_ids)`]));
+  // Part B (Fable ruling 4): an action without a zone (a payout run over several zones) only counts all-zones admins.
+  q = zoneId ? q.where((eb) => eb.or([eb("zone_ids", "is", null), sql<boolean>`${zoneId} = ANY(zone_ids)`])) : q.where("zone_ids", "is", null);
   return Number((await q.executeTakeFirstOrThrow()).n);
 }
 
-export type MoneyGate = { totalMinor: number; amountMinor: number; currency: string; secondFactor?: SecondFactorProof | undefined };
+/** aware: the panel sends approvalAware (it shows a 202 as "waiting"); without it an amount over the limit is refused, nothing filed. */
+export type MoneyGate = { totalMinor: number; amountMinor: number; currency: string; aware?: boolean | undefined; secondFactor?: SecondFactorProof | undefined };
 /**
  * In the request's transaction: "run" (switch OFF, or the total within the maximum), "self_approved" (no other admin
  * could approve and the requester's fresh code was right) or "file" (a second admin decides). A single admin without a
@@ -72,6 +75,8 @@ export async function moneyGate(trx: Trx, who: Principal, permission: string, zo
   if (!s.on) return "run";
   const max = s.maxMinor[gate.currency];
   if (max !== undefined && Math.abs(gate.totalMinor) <= max) return "run";
+  // Fable ruling 9: an older panel would show a held request as done; it is told to reload instead (nothing moves).
+  if (gate.aware !== true) throw new ApiError("conflict", ADMIN_UPDATE_REQUIRED, { reason: "admin_update_required" });
   if ((await otherApprovers(trx, who.subjectId, permission, zoneId)) > 0) return "file";
   if (!(await enrolledAt(trx, who.subjectId))) throw new ApiError("forbidden", "Set up two-step sign-in to approve amounts over the limit.", { reason: "totp_not_enrolled" });
   if (!gate.secondFactor || (gate.secondFactor.totpCode === undefined && gate.secondFactor.recoveryCode === undefined)) {
@@ -81,6 +86,7 @@ export async function moneyGate(trx: Trx, who: Principal, permission: string, zo
   return "self_approved";
 }
 
+export const ADMIN_UPDATE_REQUIRED = "This amount needs a second admin. Reload the admin panel to send it for approval.";
 export const SecondFactorBody = z.object({ totpCode: z.string().regex(/^[0-9]{6}$/).optional(), recoveryCode: z.string().min(10).max(20).optional() }).optional();
 
 /* ---- the fee refund of an approval: through the outbox, sent by the card job after the approval's commit (Fable A4) ---- */
@@ -189,14 +195,14 @@ export async function secondApprovalRoutes(app: FastifyInstance, deps: { db: Db;
  * POST /admin/riders/{riderId}/fees/{tripId}/stripe-refund (Fable Part A route 5): the refund of a fee's card payment
  * over the maximum is filed for a second admin (answer 202) or self-approved with a fresh code; null = go on as before.
  */
-export async function feeRefundGate(trx: Trx, who: Principal, riderId: string, tripId: string, body: { reason: string; secondFactor?: SecondFactorProof | undefined }, now: Date): Promise<{ status: number; body: unknown } | null> {
+export async function feeRefundGate(trx: Trx, who: Principal, riderId: string, tripId: string, body: { reason: string; secondFactor?: SecondFactorProof | undefined; approvalAware?: boolean | undefined }, now: Date): Promise<{ status: number; body: unknown } | null> {
   const trip = await trx.selectFrom("trips").select(["zone_id"]).where("trip_id", "=", tripId).where("rider_id", "=", riderId).executeTakeFirst();
   if (!trip || !adminCoversZone(who, trip.zone_id)) return null; // the refund itself answers (404 / 403) as before
   const paid = await trx.selectFrom("stripe_payments").selectAll().where("purpose", "=", "rider_fee").where("ref_id", "=", tripId).where("subject_id", "=", riderId).where("status", "=", "succeeded").orderBy("paid_twice", "desc").orderBy("created_at").executeTakeFirst();
   if (!paid) return null;
   const back = refundMinorOf(paid as unknown as Parameters<typeof refundMinorOf>[0]);
   const waiting = await trx.selectFrom("approvals").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), eb.val("0")).as("n")).where("action", "=", FEE_REFUND_ACTION).where("target_id", "=", tripId).where("status", "=", "pending_approval").where("expires_at", ">", now).executeTakeFirstOrThrow();
-  const money: MoneyGate = { amountMinor: back, currency: paid.currency, totalMinor: back + Number(waiting.n), secondFactor: body.secondFactor };
+  const money: MoneyGate = { amountMinor: back, currency: paid.currency, totalMinor: back + Number(waiting.n), aware: body.approvalAware === true, secondFactor: body.secondFactor };
   const decision = await moneyGate(trx, who, "approval.decide", trip.zone_id, money, now);
   if (decision === "run") return null;
   if (decision === "self_approved") {

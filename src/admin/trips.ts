@@ -538,12 +538,19 @@ async function adjustTrip(trx: Trx, p: AdjustPayload, now: Date): Promise<Record
 
 registerApprovalHandler(ADJUST_ACTION, async (trx, payload, _approvedBy, _requestedBy, now) => adjustTrip(trx, payload as AdjustPayload, now));
 
-export async function adminAdjust(trx: Trx, who: Principal, tripId: string, body: Omit<AdjustPayload, "tripId">, now: Date): Promise<{ status: number; body: unknown }> {
-  refuseOldFare(body);
+export async function adminAdjust(trx: Trx, who: Principal, tripId: string, body: Omit<AdjustPayload, "tripId"> & { approvalAware?: boolean | undefined; secondFactor?: SecondFactorProof | undefined }, now: Date): Promise<{ status: number; body: unknown }> {
+  const { approvalAware, secondFactor, ...given } = body;
+  refuseOldFare(given);
   const trip = await adminTrip(trx, who, tripId);
   // The audit line (trip.adjust) carries the driver's pay before and after (contract.json#moneyBase.adminFare).
-  const pay = body.driverPay !== undefined ? { before: { amountMinor: payWithoutTip(trip), currency: trip.currency }, after: body.driverPay } : {};
-  const ran = await runOrRequest<Record<string, unknown>>(trx, who, { action: ADJUST_ACTION, targetType: "trip", targetId: tripId, zoneId: trip.zone_id, payload: { ...body, ...pay, tripId }, approvePermission: "approval.decide" }, now);
+  const pay = given.driverPay !== undefined ? { before: { amountMinor: payWithoutTip(trip), currency: trip.currency }, after: given.driverPay } : {};
+  // v0.18.226 Part B (contract.json#adminApproval.partB): a driver pay change counts against the maximum, |change| both
+  // ways, per trip with the other pay changes of this trip (done + waiting + this). Waiting time and a fee waiver: not money here.
+  const change = given.driverPay !== undefined ? Math.abs(given.driverPay.amountMinor - payWithoutTip(trip)) : 0;
+  const { doneAndWaiting, TRIP_ADJUST_FAMILY } = await import("./moneyApprovals.js");
+  const money = change > 0 ? { amountMinor: change, currency: trip.currency, totalMinor: change + (await doneAndWaiting(trx, TRIP_ADJUST_FAMILY, tripId, trip.currency, null, now)), aware: approvalAware === true, secondFactor } : undefined;
+  const fields = { ...given, ...(change > 0 ? { gateMinor: change, gateCurrency: trip.currency } : {}) };
+  const ran = await runOrRequest<Record<string, unknown>>(trx, who, { action: ADJUST_ACTION, targetType: "trip", targetId: tripId, zoneId: trip.zone_id, payload: { ...fields, ...pay, tripId }, approvePermission: "approval.decide", ...(money ? { money } : {}) }, now);
   return ran.ran ? { status: 200, body: ran.result } : { status: 202, body: ran.pending as PendingApproval };
 }
 
@@ -695,15 +702,15 @@ async function tripRefundTotal(trx: Trx, tripId: string, currency: string, now: 
   return Number(done.n) + Number(waiting.n) + extraMinor;
 }
 
-export async function adminRefund(trx: Trx, who: Principal, tripId: string, body: Omit<RefundPayload, "tripId" | "reasonSource"> & { secondFactor?: SecondFactorProof | undefined }, now: Date): Promise<{ status: number; body: unknown }> {
-  const { secondFactor, ...given } = body;
+export async function adminRefund(trx: Trx, who: Principal, tripId: string, body: Omit<RefundPayload, "tripId" | "reasonSource"> & { secondFactor?: SecondFactorProof | undefined; approvalAware?: boolean | undefined }, now: Date): Promise<{ status: number; body: unknown }> {
+  const { secondFactor, approvalAware, ...given } = body;
   const rest = refundReasonOf(given);
   const trip = await adminTrip(trx, who, tripId);
   // Checked now too, so a request that cannot work is refused at once instead of waiting for a second admin.
   expectVersion(trip, rest.expectedVersion, "admin");
   const { inquiryOpen } = await refundRoom(trx, trip, rest.amount);
   if (inquiryOpen) Object.assign(rest, { inquiryOpen: true }); // F1: in the payload, so the audit detail carries it
-  const money = { amountMinor: rest.amount.amountMinor, currency: rest.amount.currency, totalMinor: await tripRefundTotal(trx, tripId, rest.amount.currency, now, rest.amount.amountMinor), secondFactor };
+  const money = { amountMinor: rest.amount.amountMinor, currency: rest.amount.currency, totalMinor: await tripRefundTotal(trx, tripId, rest.amount.currency, now, rest.amount.amountMinor), aware: approvalAware === true, secondFactor };
   const ran = await runOrRequest<Record<string, unknown>>(trx, who, { action: REFUND_ACTION, targetType: "refund", targetId: tripId, zoneId: trip.zone_id, payload: { ...rest, tripId }, approvePermission: "approval.decide", money }, now);
   return ran.ran ? { status: 201, body: ran.result } : { status: 202, body: ran.pending };
 }
@@ -733,13 +740,13 @@ async function setRefundPaid(trx: Trx, refundId: string, paidBy: string, now: Da
 registerApprovalHandler(REFUND_PAID_ACTION, async (trx, payload, _approvedBy, requestedBy, now) => setRefundPaid(trx, String(payload["refundId"]), requestedBy, now));
 
 /** POST /admin/refunds/{refundId}/paid: the admin sent the Swish or bank payment by hand. */
-export async function markRefundPaid(trx: Trx, who: Principal, refundId: string, body: { note?: string; secondFactor?: SecondFactorProof | undefined }, now: Date): Promise<{ status: number; body: unknown }> {
+export async function markRefundPaid(trx: Trx, who: Principal, refundId: string, body: { note?: string; secondFactor?: SecondFactorProof | undefined; approvalAware?: boolean | undefined }, now: Date): Promise<{ status: number; body: unknown }> {
   const r = await trx.selectFrom("refunds").selectAll().where("refund_id", "=", refundId).forUpdate().executeTakeFirst();
   if (!r) throw new ApiError("not_found", "No such refund.", { reason: "refund_not_found" });
   const trip = await adminTrip(trx, who, r.trip_id);
   if (r.payout_status !== "pending") throw new ApiError("conflict", r.payout_status === "paid" ? "This refund is already paid." : "The rider has not chosen Swish or a bank account.", { reason: r.payout_status === "paid" ? "already_paid" : "no_payout" });
   // Fable A1: the trip's total refunds (this one is already in them).
-  const money = { amountMinor: Number(r.amount_minor), currency: r.currency, totalMinor: await tripRefundTotal(trx, r.trip_id, r.currency, now, 0), secondFactor: body.secondFactor };
+  const money = { amountMinor: Number(r.amount_minor), currency: r.currency, totalMinor: await tripRefundTotal(trx, r.trip_id, r.currency, now, 0), aware: body.approvalAware === true, secondFactor: body.secondFactor };
   const ran = await runOrRequest<Record<string, unknown>>(trx, who, { action: REFUND_PAID_ACTION, targetType: "refund", targetId: refundId, zoneId: trip.zone_id, payload: { refundId, note: body.note ?? null, destination: r.destination }, approvePermission: "approval.decide", money }, now);
   return ran.ran ? { status: 200, body: ran.result } : { status: 202, body: ran.pending };
 }

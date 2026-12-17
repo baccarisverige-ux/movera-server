@@ -192,3 +192,20 @@ op("get", "/rider/wallet-agreement", "riderWalletAgreement", "The wallet agreeme
    ok=(200, "WalletAgreementText"), read_only=True, desc=_VWA + _WA["served"])
 for _schema in ("CreateTripRequest", "UpdateTripRequest"):
     S[_schema].setdefault("properties", {})["walletAgreement"] = {"allOf": [ref("WalletAgreementAccept")], "description": _VWA + "only with paymentMethod apple_pay / google_pay. " + _WA["rule"]}
+
+# v0.18.226 part (payment builder P1, step 4 part B: owner 2026-12-17): the other money actions + approvalAware (contract.json#adminApproval.partB).
+_PB = C["adminApproval"]["partB"]
+_VPB = "v0.18.226 (contract.json#adminApproval.partB): "
+_PB_ROUTES = [("/admin/riders/{riderId}/wallet-credit", "walletCredit"), ("/admin/payouts", "payoutByHand"), ("/admin/payouts/runs/approve", "payoutRun"), ("/admin/drivers/{driverId}/payout-adjustments", "payoutAdjustment"),
+              ("/admin/trips/{tripId}/adjust", "driverPay"), ("/admin/trips/{tripId}/driver-pay", "driverPay"), ("/admin/trips/{tripId}/driver-bonus", "driverBonus"), ("/admin/trips/{tripId}/reverse-no-show", "reverseNoShow")]
+for _p, _k in _PB_ROUTES + [("/admin/trips/{tripId}/refund", None), ("/admin/refunds/{refundId}/paid", None), ("/admin/riders/{riderId}/fees/{tripId}/stripe-refund", None)]:
+    _o = PATHS[_p]["post"]
+    _name = _o["requestBody"]["content"]["application/json"]["schema"]["$ref"].split("/")[-1]
+    assert "approvalAware" not in S[_name].get("properties", {}), _name
+    S[_name].setdefault("properties", {})["approvalAware"] = b(_VPB + _PB["aware"])
+    if _k:
+        S[_name]["properties"].setdefault("secondFactor", {"allOf": [ref("AdminSecondFactor")], "description": _VAP + "only for a single admin's own approval of an amount over the maximum."})
+        _o["responses"]["202"] = _PENDING
+        _o["description"] = (_o.get("description", "") + " " + _VPB + _PB["actions"][_k] + " " + _PB["aware"]).strip()
+S["Approval"]["properties"]["run"] = {"type": "object", "additionalProperties": False, "required": ["count", "total"], "description": _VPB + _PB["queueRun"],
+                                      "properties": {"count": {"type": "integer", "minimum": 0}, "total": {"type": "array", "items": ref("Money")}}}

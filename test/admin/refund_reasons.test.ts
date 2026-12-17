@@ -31,7 +31,7 @@ async function completedTrip() {
   return tripId;
 }
 const refund = async (by: Admin, tripId: string, amountMinor: number, extra: Record<string, unknown> = {}) =>
-  by.tripCommand(tripId, "refund", { expectedVersion: (await by.trip(tripId)).version, amount: { amountMinor, currency: "SEK" }, reason: "detour", ...extra });
+  by.tripCommand(tripId, "refund", { expectedVersion: (await by.trip(tripId)).version, amount: { amountMinor, currency: "SEK" }, reason: "detour", approvalAware: true, ...extra });
 const takeBacks = async (tripId: string) =>
   (await db().selectFrom("earnings_entries").select(["amount_minor", "payout_id"]).where("trip_id", "=", tripId).where("kind", "=", "adjustment").execute()).map((e) => ({ amount: Number(e.amount_minor), payoutId: e.payout_id }));
 const refundRows = async (tripId: string) =>

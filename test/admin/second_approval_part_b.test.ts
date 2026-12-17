@@ -1,0 +1,215 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+// The app first (approvals.ts, imported first, meets an older import cycle through guard.ts).
+import { bookAndAccept, drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Rider } from "../e2e/harness.js";
+import { moneyGate, otherApprovers, setApprovalRobotEmail } from "../../src/admin/secondApproval.js";
+import { makePayouts } from "../../src/admin/payouts.js";
+import { CURRENCIES } from "../../src/rules/money.js";
+import { driverTotalOf } from "../../src/trips/projection.js";
+
+/**
+ * P1 step 4 Part B (owner 2026-12-17 Q-A 600 TND / Q-B1 / Q-B2; contract v0.18.226 adminApproval.partB): the second
+ * approver on the other money actions, and Fable ruling 9: held (202) only for a panel that sends approvalAware; an older
+ * panel over the limit gets 409 admin_update_required and nothing is filed. Under the limit everything runs as before.
+ */
+let sim: Sim;
+let osrm: Awaited<ReturnType<typeof fakeOsrm>>;
+let owner: Admin;
+let finance: Admin;
+let rider: Rider;
+let driver: Driver;
+const db = () => sim.database.db;
+const SEK = (amountMinor: number) => ({ amountMinor, currency: "SEK" });
+type Json = Record<string, unknown>;
+
+async function setting(on: boolean, maxMinor: Record<string, number>) {
+  await db().deleteFrom("admin_approval_settings").execute();
+  await db().insertInto("admin_approval_settings").values({ id: 1, on_switch: on, max_minor: JSON.stringify(maxMinor), updated_at: sim.clock.now }).execute();
+}
+async function completedTrip() {
+  const { tripId } = await bookAndAccept(sim, rider, driver);
+  await drive(driver, tripId, "in_trip");
+  await sim.advance(60);
+  await driver.moveTo(PLACES.medborgar);
+  expect((await driver.command(tripId, "complete", {})).body.status).toBe("completed");
+  return tripId;
+}
+const approvals = async (action?: string) => (await db().selectFrom("approvals").select(["approval_id", "action", "status"]).execute()).filter((a) => !action || a.action === action);
+const riderVersion = async () => (await db().selectFrom("riders").select("version").where("rider_id", "=", rider.id).executeTakeFirstOrThrow()).version;
+const tripVersion = async (tripId: string) => Number((await owner.trip(tripId))["version"]);
+const walletSum = async () => Number((await db().selectFrom("wallet_entries").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), eb.val("0")).as("n")).where("rider_id", "=", rider.id).executeTakeFirstOrThrow()).n);
+async function noShowTrip(): Promise<string> {
+  const tripId = await completedTrip();
+  await db().updateTable("trips").set({ status: "no_show" }).where("trip_id", "=", tripId).execute();
+  await db().insertInto("rider_fees").values({ trip_id: tripId, rider_id: rider.id, kind: "no_show", currency: "SEK", amount_minor: 5000, status: "owed", created_at: sim.clock.now }).execute();
+  return tripId;
+}
+
+/** Each counted route: how to send it with (aware) and without (an older panel) approvalAware. */
+type Route = { name: string; action: string; send: (aware: boolean) => Promise<{ status: number; body: Json }> };
+async function routes(): Promise<Route[]> {
+  const a = await completedTrip();
+  const b = await completedTrip();
+  const r = await completedTrip();
+  const ns = await noShowTrip();
+  const c = (await bookAndAccept(sim, rider, driver)).tripId; // trip.adjust changes the pay before the paid end (made last: it stays open)
+  const flag = (aware: boolean) => (aware ? { approvalAware: true } : {});
+  return [
+    { name: "wallet credit", action: "money.wallet_credit", send: async (aware) => owner.post(`/admin/riders/${rider.id}/wallet-credit`, { expectedVersion: await riderVersion(), amount: SEK(500), reason: "goodwill", ...flag(aware) }) },
+    { name: "driver pay", action: "money.driver_pay", send: async (aware) => owner.post(`/admin/trips/${a}/driver-pay`, { expectedVersion: await tripVersion(a), change: SEK(500), reason: "long wait", ...flag(aware) }) },
+    { name: "driver bonus", action: "money.driver_bonus", send: async (aware) => owner.tripCommand(b, "driver-bonus", { expectedVersion: await tripVersion(b), amount: SEK(500), ...flag(aware) }) },
+    { name: "trip refund (Part A)", action: "trip.refund", send: async (aware) => owner.tripCommand(r, "refund", { expectedVersion: await tripVersion(r), amount: SEK(500), reason: "detour", reasonCode: "goodwill", ...flag(aware) }) },
+    { name: "reverse no-show", action: "money.reverse_no_show", send: async (aware) => owner.tripCommand(ns, "reverse-no-show", { expectedVersion: await tripVersion(ns), reason: "rider was there", ...flag(aware) }) },
+    { name: "payout adjustment", action: "money.payout_adjustment", send: async (aware) => owner.post(`/admin/drivers/${driver.id}/payout-adjustments`, { type: "bonus", amount: SEK(500), reason: "weekend", ...flag(aware) }) },
+    { name: "payout by hand", action: "money.payout_create", send: async (aware) => owner.post("/admin/payouts", { driverId: driver.id, from: new Date(sim.clock.now.getTime() - 3 * 86_400_000).toISOString(), to: sim.clock.now.toISOString(), ...flag(aware) }) },
+    { name: "trip adjust (driver pay)", action: "trip.adjust", send: async (aware) => {
+      const row = await db().selectFrom("trips").selectAll().where("trip_id", "=", c).executeTakeFirstOrThrow();
+      return owner.tripCommand(c, "adjust", { expectedVersion: row.version, driverPay: SEK(driverTotalOf(row) + 500), reason: "fix", ...flag(aware) });
+    } },
+  ];
+}
+
+beforeAll(async () => {
+  osrm = await fakeOsrm({ distance: 8000, duration: 1080 });
+  sim = await Sim.start({ osrmUrl: osrm.url });
+  owner = await sim.owner();
+  finance = await sim.admin("finance");
+  await sim.admin("super"); // a second admin who may decide trips.intervene actions (driver bonus, no-show reversal)
+  rider = await sim.rider(0);
+  driver = await sim.driver(0, PLACES.nearSergels);
+});
+afterAll(async () => {
+  setApprovalRobotEmail(undefined);
+  await sim.stop();
+  await osrm.close();
+});
+beforeEach(async () => {
+  await db().updateTable("admins").set({ active: true }).execute();
+  // An open trip (the trip.adjust case) is cancelled through the admin, so its driver is free again.
+  for (const t of await db().selectFrom("trips").select(["trip_id", "version"]).where("ended_at", "is", null).execute()) { const res = await owner.tripCommand(t.trip_id, "cancel", { expectedVersion: t.version, reasonCode: "admin_operational", note: "test cleanup" }); if (res.status >= 300) console.log("CLEANUP", res.status, JSON.stringify(res.body).slice(0, 300)); }
+});
+
+describe("anti-splitting and exactly once", () => {
+  it("wallet credit: 6 kr then 6 kr to one rider within 24 h over a 10 kr maximum → the second waits; the approval credits it once", async () => {
+    await setting(true, { SEK: 1000 });
+    await completedTrip();
+    const start = await walletSum();
+    expect((await owner.post(`/admin/riders/${rider.id}/wallet-credit`, { expectedVersion: await riderVersion(), amount: SEK(600), reason: "one", approvalAware: true })).status).toBe(200);
+    const second = await owner.post(`/admin/riders/${rider.id}/wallet-credit`, { expectedVersion: await riderVersion(), amount: SEK(600), reason: "two", approvalAware: true });
+    expect(second.status, JSON.stringify(second.body)).toBe(202);
+    expect(await walletSum()).toBe(start + 600);
+    const approvalId = String(second.body["approvalId"]);
+    expect((await finance.post(`/admin/approvals/${approvalId}/approve`, {})).status).toBe(200);
+    expect(await walletSum()).toBe(start + 1200);
+    expect((await finance.post(`/admin/approvals/${approvalId}/approve`, {})).status).toBe(409);
+    expect(await walletSum()).toBe(start + 1200);
+  });
+
+  it("per trip: a driver pay change of 6 kr, then −6 kr on the same trip over 10 kr (|change| both ways) → the second waits", async () => {
+    await setting(true, { SEK: 1000 });
+    const tripId = await completedTrip();
+    expect((await owner.post(`/admin/trips/${tripId}/driver-pay`, { expectedVersion: await tripVersion(tripId), change: SEK(600), reason: "wait", approvalAware: true })).status).toBe(200);
+    const second = await owner.post(`/admin/trips/${tripId}/driver-pay`, { expectedVersion: await tripVersion(tripId), change: SEK(-600), reason: "undo", approvalAware: true });
+    expect(second.status, JSON.stringify(second.body)).toBe(202);
+  });
+
+  it("payout adjustments to one driver add up in 24 h, both signs (|amount|)", async () => {
+    await setting(true, { SEK: 1000 });
+    expect((await owner.post(`/admin/drivers/${driver.id}/payout-adjustments`, { type: "correction", amount: SEK(-600), reason: "fix one", approvalAware: true })).status).toBe(201);
+    expect((await owner.post(`/admin/drivers/${driver.id}/payout-adjustments`, { type: "bonus", amount: SEK(600), reason: "fix two", approvalAware: true })).status).toBe(202);
+  });
+});
+
+describe("ruling 9: approvalAware", () => {
+  it("over the limit: an older panel (no flag) → 409 admin_update_required, nothing filed or moved; the new panel → 202", async () => {
+    await setting(true, { SEK: 100 });
+    for (const route of await routes()) {
+      await sim.advance(2);
+      const before = (await approvals(route.action)).length;
+      const old = await route.send(false);
+      expect([old.status, old.body["reason"]], route.name).toEqual([409, "admin_update_required"]);
+      expect(old.body["message"]).toBe("This amount needs a second admin. Reload the admin panel to send it for approval.");
+      expect((await approvals(route.action)).length, route.name).toBe(before);
+      const held = await route.send(true);
+      expect([held.status, held.body["status"]], `${route.name} ${JSON.stringify(held.body)}`).toEqual([202, "pending_approval"]);
+      expect((await approvals(route.action)).length, route.name).toBe(before + 1);
+    }
+  });
+
+  it("under the limit: both an older panel and the new one run at once", async () => {
+    await setting(true, { SEK: 100_000_000 });
+    for (const route of await routes()) {
+      const old = await route.send(false);
+      expect(old.status, `${route.name} ${JSON.stringify(old.body)}`).toBeLessThan(300);
+      expect(old.status, route.name).not.toBe(202);
+    }
+  });
+});
+
+describe("payouts: the numbers asked are the numbers approved", () => {
+  it("a payout by hand whose amount changed before approval is REJECTED payout_changed (nothing created)", async () => {
+    await setting(true, { SEK: 100 });
+    await completedTrip();
+    const from = new Date(sim.clock.now.getTime() - 3600_000).toISOString();
+    const asked = await owner.post("/admin/payouts", { driverId: driver.id, from, to: sim.clock.now.toISOString(), approvalAware: true });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+    const entry = await db().selectFrom("earnings_entries").select("entry_id").where("driver_id", "=", driver.id).where("payout_id", "is", null).orderBy("at", "desc").executeTakeFirstOrThrow();
+    await db().updateTable("earnings_entries").set({ amount_minor: 1 }).where("entry_id", "=", entry.entry_id).execute();
+    const payoutsBefore = (await db().selectFrom("payouts").select("payout_id").where("driver_id", "=", driver.id).execute()).length;
+    const decided = await finance.post(`/admin/approvals/${String(asked.body["approvalId"])}/approve`, {});
+    expect([decided.status, decided.body["status"]]).toEqual([200, "rejected"]);
+    expect(String(decided.body["decisionNote"])).toMatch(/^payout_changed/);
+    expect((await db().selectFrom("payouts").select("payout_id").where("driver_id", "=", driver.id).execute()).length).toBe(payoutsBefore);
+  });
+
+  it("the weekly run: one approval for the run (zone null: only all-zones admins count); a run that changed is REJECTED run_changed", async () => {
+    await setting(true, { SEK: 100 });
+    await completedTrip();
+    const periodEnd = new Date(sim.clock.now.getTime() + 1000);
+    await db().transaction().execute((trx) => makePayouts(trx, { driverId: driver.id, from: new Date(periodEnd.getTime() - 7 * 86_400_000), to: periodEnd, source: "weekly", by: null, waitForApproval: true }, periodEnd));
+    const rows = await db().selectFrom("payouts").select(["payout_id", "amount_minor", "currency"]).where("status", "=", "pending_approval").where("period_end", "=", periodEnd).execute();
+    const total = [{ amountMinor: rows.reduce((s, p) => s + Number(p.amount_minor), 0), currency: "SEK" }];
+    const asked = await owner.post("/admin/payouts/runs/approve", { country: "SE", periodEnd: periodEnd.toISOString(), reason: "weekly", expectedCount: rows.length, expectedTotal: total, approvalAware: true });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+    const row = await db().selectFrom("approvals").select(["zone_id", "amount_minor"]).where("approval_id", "=", String(asked.body["approvalId"])).executeTakeFirstOrThrow();
+    expect(row.zone_id).toBeNull();
+    // Fable ruling 7: the queue row carries the run's count and total per currency.
+    const queue = await finance.get("/admin/approvals?status=pending_approval");
+    const listed = (queue.body["items"] as { approvalId: string; run?: unknown }[]).find((i) => i.approvalId === String(asked.body["approvalId"]));
+    expect(listed?.run).toEqual({ count: rows.length, total });
+    await db().updateTable("payouts").set({ amount_minor: Number(rows[0]!.amount_minor) + 1 }).where("payout_id", "=", rows[0]!.payout_id).execute();
+    const decided = await finance.post(`/admin/approvals/${String(asked.body["approvalId"])}/approve`, {});
+    expect([decided.status, decided.body["status"]]).toEqual([200, "rejected"]);
+    expect(String(decided.body["decisionNote"])).toMatch(/^run_changed/);
+    expect((await db().selectFrom("payouts").select("status").where("payout_id", "=", rows[0]!.payout_id).executeTakeFirstOrThrow()).status).toBe("pending_approval");
+  });
+
+  it("zone null counts only all-zones approvers", async () => {
+    const before = await otherApprovers(db(), owner.id, "finance.edit", null);
+    await db().updateTable("admins").set({ zone_ids: ["Z001"] }).where("admin_id", "=", finance.id).execute();
+    expect(await otherApprovers(db(), owner.id, "finance.edit", null)).toBe(before - 1);
+    expect(await otherApprovers(db(), owner.id, "finance.edit", "Z001")).toBeGreaterThanOrEqual(1);
+    await db().updateTable("admins").set({ zone_ids: null }).where("admin_id", "=", finance.id).execute();
+  });
+});
+
+describe("TND and the debt-cut refund", () => {
+  it("TND: 3 decimals (currencyInfo), default 600 TND = 600 000; 599.999 runs, 600.001 is held", async () => {
+    expect(CURRENCIES.TND.exponent).toBe(3);
+    expect(600 * 10 ** CURRENCIES.TND.exponent).toBe(600_000);
+    await db().deleteFrom("admin_approval_settings").execute();
+    const who = { actor: "admin" as const, subjectId: owner.id, sessionId: "s", zones: ["*"], role: "super" };
+    const gate = (totalMinor: number) => db().transaction().execute((trx) => moneyGate(trx, who, "finance.edit", null, { amountMinor: totalMinor, totalMinor, currency: "TND", aware: true }, sim.clock.now));
+    expect(await gate(599_999)).toBe("run");
+    expect(await gate(600_001)).toBe("file");
+  });
+
+  it("a refund that is all 'debt cut' still meets the gate (the whole refund amount): 202, the card debt untouched", async () => {
+    await setting(true, { SEK: 100 });
+    const tripId = await completedTrip();
+    await db().updateTable("trips").set({ payment_method: "card", payment_intent_id: `pi_dc_${tripId}`, card_state: "debt" }).where("trip_id", "=", tripId).execute();
+    await db().insertInto("rider_card_debts").values({ debt_id: `cdb_dc_${tripId}`, rider_id: rider.id, trip_id: tripId, currency: "SEK", amount_minor: 5000, payment_method_id: null, retries: 0, next_retry_at: null, status: "open", created_at: sim.clock.now, paid_at: null }).execute();
+    const asked = await owner.tripCommand(tripId, "refund", { expectedVersion: await tripVersion(tripId), amount: SEK(3000), reason: "wrong", reasonCode: "goodwill", approvalAware: true });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+    expect((await db().selectFrom("rider_card_debts").select(["amount_minor", "status"]).where("debt_id", "=", `cdb_dc_${tripId}`).executeTakeFirstOrThrow())).toEqual({ amount_minor: "5000", status: "open" });
+  });
+});

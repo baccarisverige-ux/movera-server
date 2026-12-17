@@ -5644,8 +5644,14 @@ paths:
     post:
       operationId: adminCreatePayout
       summary: Create payout by hand (driver + date range)
-      description: v0.9.0. Same calculation as the weekly job; trips already in a payout are never counted again. 409 nothing_to_pay
-        when no trip is left.
+      description: 'v0.9.0. Same calculation as the weekly job; trips already in a payout are never counted again. 409 nothing_to_pay
+        when no trip is left. v0.18.226 (contract.json#adminApproval.partB): POST /admin/payouts (money.payout_create): the
+        payout(s) it would create, each currency against its own maximum, one approval; the payouts of one driver in the last
+        24 hours add up; zone = the driver''s zone. The amounts asked are kept and computed again at approval: different =
+        the approval is rejected with payout_changed, never a different amount. Held (202) only for a panel that sends approvalAware:
+        true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum without
+        it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything runs as before.
+        (The flag is retired later, when the admin panel''s contract-version header exists; nothing to do now.)'
       tags:
       - Admin · Money
       x-actor:
@@ -5687,6 +5693,30 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+        '202':
+          description: 'v0.18.226 (contract.json#adminApproval): Over the maximum (switch ON) the action does NOT move money:
+            it answers 202 { status: pending_approval, approvalId, action, targetId, requestedAt } and waits in the approvals
+            queue (24 hours, then expired: nothing happens). Approval.amount { amountMinor, currency } is shown in the list.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - pending_approval
+                  approvalId:
+                    $ref: '#/components/schemas/Id'
+                  action:
+                    type: string
+                  targetId:
+                    $ref: '#/components/schemas/Id'
+                  requestedAt:
+                    $ref: '#/components/schemas/Timestamp'
+                required:
+                - status
+                - approvalId
   /admin/tickets:
     get:
       operationId: adminListTickets
@@ -6509,27 +6539,29 @@ paths:
         marks a Swish / bank refund paid (POST /admin/refunds/{refundId}/paid, finance.edit). Lists: GET /admin/refunds/payouts.
         v0.18.226 (contract.json#adminApproval): Counted actions (0.18.226): POST /admin/trips/{tripId}/refund (action trip.refund),
         POST /admin/refunds/{refundId}/paid (refund.paid: a Swish / bank refund paid by hand), POST /admin/riders/{riderId}/fees/{tripId}/stripe-refund
-        (rider.fee_stripe_refund). Every other admin action runs at once as before. The amount compared is the money that
-        leaves Movera in that currency, and for a trip refund the TOTAL on that trip: refunds already made + requests still
-        waiting for a second admin + this one, so splitting never beats the maximum (100 + 100 over 150 → the second waits).
-        A refund paid by hand compares the trip''s refunds total; a fee refund compares the fee payment''s amount + its waiting
-        requests. When no other admin could approve (no other ACTIVE admin with that right covering the zone; the staging
-        test admin ADMIN_TEST_EMAIL never counts), the requester sends secondFactor { totpCode | recoveryCode } in the same
-        call: right → the action runs at once, audited <action>.self_approved_2fa; no code → 403 forbidden reason second_factor_required;
-        not set up → 403 reason totp_not_enrolled (''Set up two-step sign-in to approve amounts over the limit.''); wrong
-        → 403 invalid_totp_code (counted for the sign-in lock). While another admin could approve, a code is not enough: the
-        request waits. v0.18.226 (contract.json#finish.refund.reasons): POST /admin/trips/{tripId}/refund takes reasonCode
-        (driver_fault | movera_fault | goodwill) next to the free-text reason. driver_fault: the driver''s share of the refunded
-        money is taken (the earnings adjustment - share of finish.refund.existing, the same cap and the same driverNotice);
-        movera_fault and goodwill: Movera pays, the driver is never touched. The reason never changes where the rider''s money
-        goes (card part back to the card, the rest to the rider''s choice), for card, pay-in-car and wallet alike. fromDriver
-        is derived from reasonCode; both sent and not matching (fromDriver true with movera_fault / goodwill, or false with
-        driver_fault) = 400 reason_conflict. The new admin panel always sends reasonCode; the command palette never picks
-        one for the admin (it opens the trip''s refund control). One handling whether or not the driver was already paid:
-        the take-back is an earnings adjustment dated now, so it lowers the driver''s NEXT payout (a payout may go below 0
-        and is carried, olderOwes); an already-made payout, paid or not, is never reopened and no Stripe transfer is reversed.
-        A card dispute on the trip''s payment (Stripe status): while a FORMAL dispute is open (needs_response or under_review,
-        not closed) the refund is refused, 409 trip_disputed; an open INQUIRY (warning_needs_response, warning_under_review)
+        (rider.fee_stripe_refund). Every other admin action runs at once as before. Part B (owner 2026-12-17, see partB):
+        also rider wallet credit, a payout made by hand, the weekly payout run, payout adjustments, a trip''s driver pay change
+        (trip.adjust and driver-pay), a driver bonus on a trip and a no-show reversal that gives the fee back. The amount
+        compared is the money that leaves Movera in that currency, and for a trip refund the TOTAL on that trip: refunds already
+        made + requests still waiting for a second admin + this one, so splitting never beats the maximum (100 + 100 over
+        150 → the second waits). A refund paid by hand compares the trip''s refunds total; a fee refund compares the fee payment''s
+        amount + its waiting requests. When no other admin could approve (no other ACTIVE admin with that right covering the
+        zone; the staging test admin ADMIN_TEST_EMAIL never counts), the requester sends secondFactor { totpCode | recoveryCode
+        } in the same call: right → the action runs at once, audited <action>.self_approved_2fa; no code → 403 forbidden reason
+        second_factor_required; not set up → 403 reason totp_not_enrolled (''Set up two-step sign-in to approve amounts over
+        the limit.''); wrong → 403 invalid_totp_code (counted for the sign-in lock). While another admin could approve, a
+        code is not enough: the request waits. v0.18.226 (contract.json#finish.refund.reasons): POST /admin/trips/{tripId}/refund
+        takes reasonCode (driver_fault | movera_fault | goodwill) next to the free-text reason. driver_fault: the driver''s
+        share of the refunded money is taken (the earnings adjustment - share of finish.refund.existing, the same cap and
+        the same driverNotice); movera_fault and goodwill: Movera pays, the driver is never touched. The reason never changes
+        where the rider''s money goes (card part back to the card, the rest to the rider''s choice), for card, pay-in-car
+        and wallet alike. fromDriver is derived from reasonCode; both sent and not matching (fromDriver true with movera_fault
+        / goodwill, or false with driver_fault) = 400 reason_conflict. The new admin panel always sends reasonCode; the command
+        palette never picks one for the admin (it opens the trip''s refund control). One handling whether or not the driver
+        was already paid: the take-back is an earnings adjustment dated now, so it lowers the driver''s NEXT payout (a payout
+        may go below 0 and is carried, olderOwes); an already-made payout, paid or not, is never reopened and no Stripe transfer
+        is reversed. A card dispute on the trip''s payment (Stripe status): while a FORMAL dispute is open (needs_response
+        or under_review, not closed) the refund is refused, 409 trip_disputed; an open INQUIRY (warning_needs_response, warning_under_review)
         does not block (refunding the rider is how an inquiry is settled) and the refund''s audit detail carries inquiryOpen
         true; a LOST dispute''s amount is taken off what can still be refunded (the rider already has that money back); WON
         and warning_closed change nothing. The driver''s trip share is taken back at most once for money going back to the
@@ -6614,7 +6646,13 @@ paths:
         { expectedVersion, fare?, waitingSeconds?, waiveCancelFee?, reason? } (trips.intervene): price adjust and waiting
         (waitingSeconds = the pickup waiting that is charged). v0.18.82 (owner Q-M7, Q-S5-8): { expectedVersion, driverPay?,
         waitingSeconds?, waiveCancelFee?, reason } — driverPay = the driver''s new pay, typed directly; the rider''s price
-        never changes; fare is refused (400 fare_is_driver_pay) (contract.json#moneyBase.adminFare).'
+        never changes; fare is refused (400 fare_is_driver_pay) (contract.json#moneyBase.adminFare). v0.18.226 (contract.json#adminApproval.partB):
+        POST /admin/trips/{tripId}/driver-pay (money.driver_pay) and the driver pay of POST /admin/trips/{tripId}/adjust (trip.adjust):
+        the absolute change (both ways); all pay changes of one trip add up; zone = the trip''s zone. Held (202) only for
+        a panel that sends approvalAware: true in the body of these routes and the three refund routes; an older panel is
+        told to reload: over the maximum without it = 409 conflict reason admin_update_required, nothing filed or moved; within
+        the maximum everything runs as before. (The flag is retired later, when the admin panel''s contract-version header
+        exists; nothing to do now.)'
       tags:
       - Admin · Trips
       x-actor:
@@ -6658,11 +6696,40 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+        '202':
+          description: 'v0.18.226 (contract.json#adminApproval): Over the maximum (switch ON) the action does NOT move money:
+            it answers 202 { status: pending_approval, approvalId, action, targetId, requestedAt } and waits in the approvals
+            queue (24 hours, then expired: nothing happens). Approval.amount { amountMinor, currency } is shown in the list.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - pending_approval
+                  approvalId:
+                    $ref: '#/components/schemas/Id'
+                  action:
+                    type: string
+                  targetId:
+                    $ref: '#/components/schemas/Id'
+                  requestedAt:
+                    $ref: '#/components/schemas/Timestamp'
+                required:
+                - status
+                - approvalId
   /admin/trips/{tripId}/driver-bonus:
     post:
       operationId: adminAddDriverBonus
       summary: Add money to the trip for the driver (paid by Movera)
-      description: Not a lifecycle transition (status unchanged; paymentStatus/fare change and emit payment_updated / trip_projection).
+      description: 'Not a lifecycle transition (status unchanged; paymentStatus/fare change and emit payment_updated / trip_projection).
+        v0.18.226 (contract.json#adminApproval.partB): POST /admin/trips/{tripId}/driver-bonus (money.driver_bonus): the bonus;
+        all bonuses of one trip add up; zone = the trip''s zone. Held (202) only for a panel that sends approvalAware: true
+        in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum without
+        it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything runs as before.
+        (The flag is retired later, when the admin panel''s contract-version header exists; nothing to do now.)'
       tags:
       - Admin · Trips
       x-actor:
@@ -6706,6 +6773,30 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+        '202':
+          description: 'v0.18.226 (contract.json#adminApproval): Over the maximum (switch ON) the action does NOT move money:
+            it answers 202 { status: pending_approval, approvalId, action, targetId, requestedAt } and waits in the approvals
+            queue (24 hours, then expired: nothing happens). Approval.amount { amountMinor, currency } is shown in the list.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - pending_approval
+                  approvalId:
+                    $ref: '#/components/schemas/Id'
+                  action:
+                    type: string
+                  targetId:
+                    $ref: '#/components/schemas/Id'
+                  requestedAt:
+                    $ref: '#/components/schemas/Timestamp'
+                required:
+                - status
+                - approvalId
   /admin/trips/{tripId}/offers:
     get:
       operationId: adminListTripOffers
@@ -15425,7 +15516,12 @@ paths:
         it: commission = − share); true: an earnings adjustment of − share in the trip currency, earnings 0. A fee carried
         by a ride going on now → 409 conflict (reason fee_on_running_trip), as for a waive. The reversed no-show no longer
         counts in the rider''s no-show count. Again on a reversed trip: 200 with the trip as it is, nothing changes, no second
-        audit row (the first reason stays).'
+        audit row (the first reason stays). v0.18.226 (contract.json#adminApproval.partB): POST /admin/trips/{tripId}/reverse-no-show
+        (money.reverse_no_show): the no-show fee given back (owed or paid), whether or not the driver''s share is taken back;
+        zone = the trip''s zone. Held (202) only for a panel that sends approvalAware: true in the body of these routes and
+        the three refund routes; an older panel is told to reload: over the maximum without it = 409 conflict reason admin_update_required,
+        nothing filed or moved; within the maximum everything runs as before. (The flag is retired later, when the admin panel''s
+        contract-version header exists; nothing to do now.)'
       tags:
       - Admin · Trips
       x-actor:
@@ -15469,6 +15565,30 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+        '202':
+          description: 'v0.18.226 (contract.json#adminApproval): Over the maximum (switch ON) the action does NOT move money:
+            it answers 202 { status: pending_approval, approvalId, action, targetId, requestedAt } and waits in the approvals
+            queue (24 hours, then expired: nothing happens). Approval.amount { amountMinor, currency } is shown in the list.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - pending_approval
+                  approvalId:
+                    $ref: '#/components/schemas/Id'
+                  action:
+                    type: string
+                  targetId:
+                    $ref: '#/components/schemas/Id'
+                  requestedAt:
+                    $ref: '#/components/schemas/Timestamp'
+                required:
+                - status
+                - approvalId
   /admin/trips/{tripId}/pin/unlock:
     post:
       operationId: adminUnlockTripPin
@@ -16322,7 +16442,12 @@ paths:
         would go below 0), currency_mismatch. Checker: the size of one change (plus or minus) is at most CountryRules.driverPayChangeMax
         of the trip''s zone (Admin › Tips & limits, per zone or country; default SE 1000 kr, FR 100 €, TN 100 DT — v0.18.82,
         owner Q-S5-6 confirmed 2026-11-13) → else 400 driver_pay_above_max. A refund taken from the driver never takes more
-        than his one number on the trip (never below 0).'
+        than his one number on the trip (never below 0). v0.18.226 (contract.json#adminApproval.partB): POST /admin/trips/{tripId}/driver-pay
+        (money.driver_pay) and the driver pay of POST /admin/trips/{tripId}/adjust (trip.adjust): the absolute change (both
+        ways); all pay changes of one trip add up; zone = the trip''s zone. Held (202) only for a panel that sends approvalAware:
+        true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum without
+        it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything runs as before.
+        (The flag is retired later, when the admin panel''s contract-version header exists; nothing to do now.)'
       tags:
       - Admin · Trips
       x-actor:
@@ -16384,6 +16509,30 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+        '202':
+          description: 'v0.18.226 (contract.json#adminApproval): Over the maximum (switch ON) the action does NOT move money:
+            it answers 202 { status: pending_approval, approvalId, action, targetId, requestedAt } and waits in the approvals
+            queue (24 hours, then expired: nothing happens). Approval.amount { amountMinor, currency } is shown in the list.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - pending_approval
+                  approvalId:
+                    $ref: '#/components/schemas/Id'
+                  action:
+                    type: string
+                  targetId:
+                    $ref: '#/components/schemas/Id'
+                  requestedAt:
+                    $ref: '#/components/schemas/Timestamp'
+                required:
+                - status
+                - approvalId
   /rider/refunds:
     get:
       operationId: listRiderRefunds
@@ -16532,15 +16681,18 @@ paths:
         (the rider has not chosen Swish or bank). Written in the audit (refund.paid). v0.18.226 (contract.json#adminApproval):
         Counted actions (0.18.226): POST /admin/trips/{tripId}/refund (action trip.refund), POST /admin/refunds/{refundId}/paid
         (refund.paid: a Swish / bank refund paid by hand), POST /admin/riders/{riderId}/fees/{tripId}/stripe-refund (rider.fee_stripe_refund).
-        Every other admin action runs at once as before. The amount compared is the money that leaves Movera in that currency,
-        and for a trip refund the TOTAL on that trip: refunds already made + requests still waiting for a second admin + this
-        one, so splitting never beats the maximum (100 + 100 over 150 → the second waits). A refund paid by hand compares
-        the trip''s refunds total; a fee refund compares the fee payment''s amount + its waiting requests. When no other admin
-        could approve (no other ACTIVE admin with that right covering the zone; the staging test admin ADMIN_TEST_EMAIL never
-        counts), the requester sends secondFactor { totpCode | recoveryCode } in the same call: right → the action runs at
-        once, audited <action>.self_approved_2fa; no code → 403 forbidden reason second_factor_required; not set up → 403
-        reason totp_not_enrolled (''Set up two-step sign-in to approve amounts over the limit.''); wrong → 403 invalid_totp_code
-        (counted for the sign-in lock). While another admin could approve, a code is not enough: the request waits.'
+        Every other admin action runs at once as before. Part B (owner 2026-12-17, see partB): also rider wallet credit, a
+        payout made by hand, the weekly payout run, payout adjustments, a trip''s driver pay change (trip.adjust and driver-pay),
+        a driver bonus on a trip and a no-show reversal that gives the fee back. The amount compared is the money that leaves
+        Movera in that currency, and for a trip refund the TOTAL on that trip: refunds already made + requests still waiting
+        for a second admin + this one, so splitting never beats the maximum (100 + 100 over 150 → the second waits). A refund
+        paid by hand compares the trip''s refunds total; a fee refund compares the fee payment''s amount + its waiting requests.
+        When no other admin could approve (no other ACTIVE admin with that right covering the zone; the staging test admin
+        ADMIN_TEST_EMAIL never counts), the requester sends secondFactor { totpCode | recoveryCode } in the same call: right
+        → the action runs at once, audited <action>.self_approved_2fa; no code → 403 forbidden reason second_factor_required;
+        not set up → 403 reason totp_not_enrolled (''Set up two-step sign-in to approve amounts over the limit.''); wrong
+        → 403 invalid_totp_code (counted for the sign-in lock). While another admin could approve, a code is not enough: the
+        request waits.'
       tags:
       - Admin · Money
       x-actor:
@@ -17968,7 +18120,13 @@ paths:
         <amountMinor> <currency>'' (no second admin). The wallet gets a WalletEntry kind adjustment; the rider gets a bell
         + push kind wallet_credit (texts below) and sees it in the wallet history as ''Credit from Movera''. The balance never
         goes below 0 (credits are positive). v0.18.84 (debtModel.riderWallet): a balance may be below 0 because of unpaid
-        fees; a credit is added to it as before and so lowers a debt first.'
+        fees; a credit is added to it as before and so lowers a debt first. v0.18.226 (contract.json#adminApproval.partB):
+        POST /admin/riders/{riderId}/wallet-credit (approval action money.wallet_credit): the credited amount; the credits
+        to one rider in the last 24 hours add up (done + waiting + this); zone = the rider''s place (last trip, else home
+        zone). Held (202) only for a panel that sends approvalAware: true in the body of these routes and the three refund
+        routes; an older panel is told to reload: over the maximum without it = 409 conflict reason admin_update_required,
+        nothing filed or moved; within the maximum everything runs as before. (The flag is retired later, when the admin panel''s
+        contract-version header exists; nothing to do now.)'
       tags:
       - Admin · People
       x-actor:
@@ -18031,6 +18189,30 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+        '202':
+          description: 'v0.18.226 (contract.json#adminApproval): Over the maximum (switch ON) the action does NOT move money:
+            it answers 202 { status: pending_approval, approvalId, action, targetId, requestedAt } and waits in the approvals
+            queue (24 hours, then expired: nothing happens). Approval.amount { amountMinor, currency } is shown in the list.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - pending_approval
+                  approvalId:
+                    $ref: '#/components/schemas/Id'
+                  action:
+                    type: string
+                  targetId:
+                    $ref: '#/components/schemas/Id'
+                  requestedAt:
+                    $ref: '#/components/schemas/Timestamp'
+                required:
+                - status
+                - approvalId
   /admin/payouts/runs/approve:
     post:
       operationId: adminApprovePayoutRun
@@ -18060,7 +18242,14 @@ paths:
         (an admin older than v0.18.102) = 400 invalid_request, reason expected_total_required: a run is never approved blind.
         A match approves as before (answer PayoutRunApproved, total = what he saw; audit payout.run_approve also keeps expectedCount
         and expectedTotal). A second click after a success still gets 409 nothing_to_approve. The other checks keep their
-        order: reason_required, nothing_to_approve, zone_out_of_scope, then this guard.'
+        order: reason_required, nothing_to_approve, zone_out_of_scope, then this guard. v0.18.226 (contract.json#adminApproval.partB):
+        POST /admin/payouts/runs/approve (money.payout_run): the run''s total per currency, one approval for the run when
+        any currency is over its maximum; the queue row shows the count and the total per currency; no window (one run is
+        one decision); no zone (several zones): only admins of every zone can approve. A run that changed before approval
+        is rejected with run_changed. Held (202) only for a panel that sends approvalAware: true in the body of these routes
+        and the three refund routes; an older panel is told to reload: over the maximum without it = 409 conflict reason admin_update_required,
+        nothing filed or moved; within the maximum everything runs as before. (The flag is retired later, when the admin panel''s
+        contract-version header exists; nothing to do now.)'
       tags:
       - Admin · Finance
       x-actor:
@@ -18103,6 +18292,30 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+        '202':
+          description: 'v0.18.226 (contract.json#adminApproval): Over the maximum (switch ON) the action does NOT move money:
+            it answers 202 { status: pending_approval, approvalId, action, targetId, requestedAt } and waits in the approvals
+            queue (24 hours, then expired: nothing happens). Approval.amount { amountMinor, currency } is shown in the list.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - pending_approval
+                  approvalId:
+                    $ref: '#/components/schemas/Id'
+                  action:
+                    type: string
+                  targetId:
+                    $ref: '#/components/schemas/Id'
+                  requestedAt:
+                    $ref: '#/components/schemas/Timestamp'
+                required:
+                - status
+                - approvalId
   /admin/riders/{riderId}/fees/{tripId}/mark-paid:
     post:
       operationId: adminMarkRiderFeePaid
@@ -20892,15 +21105,18 @@ paths:
         waive and reverse no-show: the rider row before the trip row. v0.18.226 (contract.json#adminApproval): Counted actions
         (0.18.226): POST /admin/trips/{tripId}/refund (action trip.refund), POST /admin/refunds/{refundId}/paid (refund.paid:
         a Swish / bank refund paid by hand), POST /admin/riders/{riderId}/fees/{tripId}/stripe-refund (rider.fee_stripe_refund).
-        Every other admin action runs at once as before. The amount compared is the money that leaves Movera in that currency,
-        and for a trip refund the TOTAL on that trip: refunds already made + requests still waiting for a second admin + this
-        one, so splitting never beats the maximum (100 + 100 over 150 → the second waits). A refund paid by hand compares
-        the trip''s refunds total; a fee refund compares the fee payment''s amount + its waiting requests. When no other admin
-        could approve (no other ACTIVE admin with that right covering the zone; the staging test admin ADMIN_TEST_EMAIL never
-        counts), the requester sends secondFactor { totpCode | recoveryCode } in the same call: right → the action runs at
-        once, audited <action>.self_approved_2fa; no code → 403 forbidden reason second_factor_required; not set up → 403
-        reason totp_not_enrolled (''Set up two-step sign-in to approve amounts over the limit.''); wrong → 403 invalid_totp_code
-        (counted for the sign-in lock). While another admin could approve, a code is not enough: the request waits.'
+        Every other admin action runs at once as before. Part B (owner 2026-12-17, see partB): also rider wallet credit, a
+        payout made by hand, the weekly payout run, payout adjustments, a trip''s driver pay change (trip.adjust and driver-pay),
+        a driver bonus on a trip and a no-show reversal that gives the fee back. The amount compared is the money that leaves
+        Movera in that currency, and for a trip refund the TOTAL on that trip: refunds already made + requests still waiting
+        for a second admin + this one, so splitting never beats the maximum (100 + 100 over 150 → the second waits). A refund
+        paid by hand compares the trip''s refunds total; a fee refund compares the fee payment''s amount + its waiting requests.
+        When no other admin could approve (no other ACTIVE admin with that right covering the zone; the staging test admin
+        ADMIN_TEST_EMAIL never counts), the requester sends secondFactor { totpCode | recoveryCode } in the same call: right
+        → the action runs at once, audited <action>.self_approved_2fa; no code → 403 forbidden reason second_factor_required;
+        not set up → 403 reason totp_not_enrolled (''Set up two-step sign-in to approve amounts over the limit.''); wrong
+        → 403 invalid_totp_code (counted for the sign-in lock). While another admin could approve, a code is not enough: the
+        request waits.'
       tags:
       - Admin · People
       x-actor:
@@ -27577,7 +27793,12 @@ paths:
         trip_not_found (400, the adjustment); driver_not_found and zone_out_of_scope as every admin driver route. Fable re-review
         (2026-12-15): the same adjustment (type, amount, reason and trip) still waiting for the driver''s next payout is refused
         with 409 conflict reason duplicate_adjustment, details ["adjustmentId:<the waiting one>"]; nothing is written (two
-        admins, or one admin twice with a new Idempotency-Key).'
+        admins, or one admin twice with a new Idempotency-Key). v0.18.226 (contract.json#adminApproval.partB): POST /admin/drivers/{driverId}/payout-adjustments
+        (money.payout_adjustment): the absolute amount (adding or taking money); the adjustments to one driver in the last
+        24 hours add up; zone = the driver''s zone. Held (202) only for a panel that sends approvalAware: true in the body
+        of these routes and the three refund routes; an older panel is told to reload: over the maximum without it = 409 conflict
+        reason admin_update_required, nothing filed or moved; within the maximum everything runs as before. (The flag is retired
+        later, when the admin panel''s contract-version header exists; nothing to do now.)'
       tags:
       - Admin · Money
       x-actor:
@@ -27620,6 +27841,30 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+        '202':
+          description: 'v0.18.226 (contract.json#adminApproval): Over the maximum (switch ON) the action does NOT move money:
+            it answers 202 { status: pending_approval, approvalId, action, targetId, requestedAt } and waits in the approvals
+            queue (24 hours, then expired: nothing happens). Approval.amount { amountMinor, currency } is shown in the list.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - pending_approval
+                  approvalId:
+                    $ref: '#/components/schemas/Id'
+                  action:
+                    type: string
+                  targetId:
+                    $ref: '#/components/schemas/Id'
+                  requestedAt:
+                    $ref: '#/components/schemas/Timestamp'
+                required:
+                - status
+                - approvalId
     get:
       operationId: adminDriverPendingPayoutAdjustments
       summary: The driver's adjustments not yet in a payout
@@ -28302,7 +28547,7 @@ paths:
         fresh second factor through adminTwoFactor.freshCode (not enrolled → 403 totp_not_enrolled; wrong → 403 invalid_totp_code,
         counted; locked → 429 sign_in_locked); audited approval.settings_update with before / after / reason. No row = the
         defaults: ON, 2 000 kr (SEK 200000) and 180 EUR (EUR 18000). A maximum is any whole number > 0 in minor units (editable,
-        no upper cap).'
+        no upper cap). Default TND maximum (owner Q-A 2026-12-17): 600 TND (TND 600000: TND has 3 decimals, contract currencies.TND.exponent).'
       tags:
       - Admin · Money
       x-actor:
@@ -28345,8 +28590,9 @@ paths:
         fresh second factor through adminTwoFactor.freshCode (not enrolled → 403 totp_not_enrolled; wrong → 403 invalid_totp_code,
         counted; locked → 429 sign_in_locked); audited approval.settings_update with before / after / reason. No row = the
         defaults: ON, 2 000 kr (SEK 200000) and 180 EUR (EUR 18000). A maximum is any whole number > 0 in minor units (editable,
-        no upper cap). A currency with NO maximum set (TND today) is held at every amount while the switch is ON: the second
-        admin (or the single admin''s fresh code) decides. The super admin adds a maximum for it in the setting.'
+        no upper cap). Default TND maximum (owner Q-A 2026-12-17): 600 TND (TND 600000: TND has 3 decimals, contract currencies.TND.exponent).
+        A currency with NO maximum set (TND today) is held at every amount while the switch is ON: the second admin (or the
+        single admin''s fresh code) decides. The super admin adds a maximum for it in the setting.'
       tags:
       - Admin · Money
       x-actor:
@@ -33961,6 +34207,18 @@ components:
         note:
           type: string
           maxLength: 1000
+        approvalAware:
+          type: boolean
+          description: 'v0.18.226 (contract.json#adminApproval.partB): Held (202) only for a panel that sends approvalAware:
+            true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum
+            without it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything
+            runs as before. (The flag is retired later, when the admin panel''s contract-version header exists; nothing to
+            do now.)'
+        secondFactor:
+          allOf:
+          - $ref: '#/components/schemas/AdminSecondFactor'
+          description: 'v0.18.226 (contract.json#adminApproval): only for a single admin''s own approval of an amount over
+            the maximum.'
     PayoutPaidCommand:
       type: object
       description: 'v0.9.0: Mark as paid.'
@@ -34481,6 +34739,23 @@ components:
           description: 'v0.18.226 (contract.json#finish.refund.reasons): The reason pick is part of the second-approval request
             (adminApproval) and the approver cannot change it; the approvals queue shows it; the driver''s share is taken
             only when the refund really runs.'
+        run:
+          type: object
+          additionalProperties: false
+          required:
+          - count
+          - total
+          description: 'v0.18.226 (contract.json#adminApproval.partB): GET /admin/approvals: a weekly payout run''s row carries
+            run { count, total [Money] } (the count of payouts and the total per currency, never added); amount stays the
+            currency most over its maximum.'
+          properties:
+            count:
+              type: integer
+              minimum: 0
+            total:
+              type: array
+              items:
+                $ref: '#/components/schemas/Money'
     AuditEntry:
       type: object
       required:
@@ -42127,6 +42402,18 @@ components:
             follow the zone''s dispatch settings: in-zone drivers first, drivers of same-country neighbour zones (neighbours
             on) only when no in-zone driver is free; never beyond the widest step of that kind (exclusive.steps / radar.steps,
             else radius.steps), limits.maxPickupKm or limits.maxPickupEtaMin (km / 24 km/h).'
+        approvalAware:
+          type: boolean
+          description: 'v0.18.226 (contract.json#adminApproval.partB): Held (202) only for a panel that sends approvalAware:
+            true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum
+            without it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything
+            runs as before. (The flag is retired later, when the admin panel''s contract-version header exists; nothing to
+            do now.)'
+        secondFactor:
+          allOf:
+          - $ref: '#/components/schemas/AdminSecondFactor'
+          description: 'v0.18.226 (contract.json#adminApproval): only for a single admin''s own approval of an amount over
+            the maximum.'
     NearbyDriver:
       type: object
       required:
@@ -42317,6 +42604,13 @@ components:
           type: boolean
           description: 'v0.18.226 (contract.json#finish.refund.reasons): older panels; derived from reasonCode when both are
             sent (not matching = 400 reason_conflict).'
+        approvalAware:
+          type: boolean
+          description: 'v0.18.226 (contract.json#adminApproval.partB): Held (202) only for a panel that sends approvalAware:
+            true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum
+            without it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything
+            runs as before. (The flag is retired later, when the admin panel''s contract-version header exists; nothing to
+            do now.)'
     AdminAdjustCommand:
       type: object
       description: Driver pay (v0.18.82 driverPay; the rider's price never changes) / waiting / cancel-fee correction; runs
@@ -42373,6 +42667,18 @@ components:
             on adjust / complete (a rider price in admins before v0.18.82) is refused: 400 invalid_request, reason fare_is_driver_pay
             (''Type the driver''s pay (driverPay); the rider''s price cannot be changed.''), nothing written — never read
             as a driver pay, so an older admin can never pay a wrong amount by mistake.'
+        approvalAware:
+          type: boolean
+          description: 'v0.18.226 (contract.json#adminApproval.partB): Held (202) only for a panel that sends approvalAware:
+            true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum
+            without it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything
+            runs as before. (The flag is retired later, when the admin panel''s contract-version header exists; nothing to
+            do now.)'
+        secondFactor:
+          allOf:
+          - $ref: '#/components/schemas/AdminSecondFactor'
+          description: 'v0.18.226 (contract.json#adminApproval): only for a single admin''s own approval of an amount over
+            the maximum.'
     DriverStatusCommand:
       type: object
       required:
@@ -46474,6 +46780,18 @@ components:
           type: boolean
           description: Take back the driver's share of the no-show fee (default false, owner decision 34).
           default: false
+        approvalAware:
+          type: boolean
+          description: 'v0.18.226 (contract.json#adminApproval.partB): Held (202) only for a panel that sends approvalAware:
+            true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum
+            without it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything
+            runs as before. (The flag is retired later, when the admin panel''s contract-version header exists; nothing to
+            do now.)'
+        secondFactor:
+          allOf:
+          - $ref: '#/components/schemas/AdminSecondFactor'
+          description: 'v0.18.226 (contract.json#adminApproval): only for a single admin''s own approval of an amount over
+            the maximum.'
     AdminPinUnlockCommand:
       type: object
       description: 'v0.18.8: GET /admin/trips/{tripId} carries pickupPin, pinVerified, pinAttempts and pinBlocked (the admin
@@ -47400,6 +47718,18 @@ components:
           type: string
           minLength: 1
           maxLength: 1000
+        approvalAware:
+          type: boolean
+          description: 'v0.18.226 (contract.json#adminApproval.partB): Held (202) only for a panel that sends approvalAware:
+            true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum
+            without it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything
+            runs as before. (The flag is retired later, when the admin panel''s contract-version header exists; nothing to
+            do now.)'
+        secondFactor:
+          allOf:
+          - $ref: '#/components/schemas/AdminSecondFactor'
+          description: 'v0.18.226 (contract.json#adminApproval): only for a single admin''s own approval of an amount over
+            the maximum.'
     HeadingCheckSettings:
       type: object
       description: 'v0.18.13: v0.18.13 (owner G5-8, decisions/driver-g5.md item 8 + notes): the smart late rule for live trips.
@@ -47736,6 +48066,13 @@ components:
           - $ref: '#/components/schemas/AdminSecondFactor'
           description: 'v0.18.226 (contract.json#adminApproval): only for a single admin''s own approval of an amount over
             the maximum.'
+        approvalAware:
+          type: boolean
+          description: 'v0.18.226 (contract.json#adminApproval.partB): Held (202) only for a panel that sends approvalAware:
+            true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum
+            without it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything
+            runs as before. (The flag is retired later, when the admin panel''s contract-version header exists; nothing to
+            do now.)'
     CountryLimits:
       type: object
       description: 'v0.18.14: v0.18.14 (owner rule 16, deep fix 2026-11-02; g1-g3 H2, M2, M6): admin limits per country in
@@ -48494,6 +48831,18 @@ components:
           type: string
           minLength: 1
           maxLength: 300
+        approvalAware:
+          type: boolean
+          description: 'v0.18.226 (contract.json#adminApproval.partB): Held (202) only for a panel that sends approvalAware:
+            true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum
+            without it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything
+            runs as before. (The flag is retired later, when the admin panel''s contract-version header exists; nothing to
+            do now.)'
+        secondFactor:
+          allOf:
+          - $ref: '#/components/schemas/AdminSecondFactor'
+          description: 'v0.18.226 (contract.json#adminApproval): only for a single admin''s own approval of an amount over
+            the maximum.'
     PayoutRunApproveCommand:
       type: object
       required:
@@ -48524,6 +48873,18 @@ components:
           minItems: 1
           description: 'v0.18.102 (payoutMode.approveGuard): the run''s Payout.amount summed per currency as the admin saw
             it, one Money per currency.'
+        approvalAware:
+          type: boolean
+          description: 'v0.18.226 (contract.json#adminApproval.partB): Held (202) only for a panel that sends approvalAware:
+            true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum
+            without it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything
+            runs as before. (The flag is retired later, when the admin panel''s contract-version header exists; nothing to
+            do now.)'
+        secondFactor:
+          allOf:
+          - $ref: '#/components/schemas/AdminSecondFactor'
+          description: 'v0.18.226 (contract.json#adminApproval): only for a single admin''s own approval of an amount over
+            the maximum.'
     PayoutRunApproved:
       type: object
       required:
@@ -51064,6 +51425,13 @@ components:
           - $ref: '#/components/schemas/AdminSecondFactor'
           description: 'v0.18.226 (contract.json#adminApproval): only for a single admin''s own approval of an amount over
             the maximum.'
+        approvalAware:
+          type: boolean
+          description: 'v0.18.226 (contract.json#adminApproval.partB): Held (202) only for a panel that sends approvalAware:
+            true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum
+            without it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything
+            runs as before. (The flag is retired later, when the admin panel''s contract-version header exists; nothing to
+            do now.)'
       additionalProperties: false
     StripeStatus:
       type: object
@@ -58382,6 +58750,18 @@ components:
           allOf:
           - $ref: '#/components/schemas/Id'
           description: 'Optional: one of this driver''s trips.'
+        approvalAware:
+          type: boolean
+          description: 'v0.18.226 (contract.json#adminApproval.partB): Held (202) only for a panel that sends approvalAware:
+            true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum
+            without it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything
+            runs as before. (The flag is retired later, when the admin panel''s contract-version header exists; nothing to
+            do now.)'
+        secondFactor:
+          allOf:
+          - $ref: '#/components/schemas/AdminSecondFactor'
+          description: 'v0.18.226 (contract.json#adminApproval): only for a single admin''s own approval of an amount over
+            the maximum.'
       additionalProperties: false
     PayoutAdjustmentList:
       type: object
@@ -58943,8 +59323,9 @@ components:
         fresh second factor through adminTwoFactor.freshCode (not enrolled → 403 totp_not_enrolled; wrong → 403 invalid_totp_code,
         counted; locked → 429 sign_in_locked); audited approval.settings_update with before / after / reason. No row = the
         defaults: ON, 2 000 kr (SEK 200000) and 180 EUR (EUR 18000). A maximum is any whole number > 0 in minor units (editable,
-        no upper cap). A currency with NO maximum set (TND today) is held at every amount while the switch is ON: the second
-        admin (or the single admin''s fresh code) decides. The super admin adds a maximum for it in the setting.'
+        no upper cap). Default TND maximum (owner Q-A 2026-12-17): 600 TND (TND 600000: TND has 3 decimals, contract currencies.TND.exponent).
+        A currency with NO maximum set (TND today) is held at every amount while the switch is ON: the second admin (or the
+        single admin''s fresh code) decides. The super admin adds a maximum for it in the setting.'
       required:
       - 'on'
       - maxMinor
@@ -58974,7 +59355,7 @@ components:
         fresh second factor through adminTwoFactor.freshCode (not enrolled → 403 totp_not_enrolled; wrong → 403 invalid_totp_code,
         counted; locked → 429 sign_in_locked); audited approval.settings_update with before / after / reason. No row = the
         defaults: ON, 2 000 kr (SEK 200000) and 180 EUR (EUR 18000). A maximum is any whole number > 0 in minor units (editable,
-        no upper cap).'
+        no upper cap). Default TND maximum (owner Q-A 2026-12-17): 600 TND (TND 600000: TND has 3 decimals, contract currencies.TND.exponent).'
       required:
       - 'on'
       - maxMinor

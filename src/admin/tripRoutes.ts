@@ -2,9 +2,10 @@ import { addTripNote, flagTrip, openTripCase, revealTripContact, tripNotes } fro
 import { needStripe, serverStripeStatus, type StripeApi } from "../payments/stripe.js";
 import { cardAdminRoutes, cardPaymentOf } from "./cardAdmin.js";
 import { listFeePayments, refundFeePayment, startFeePayment, StripeRefundBody } from "../riders/feeStripe.js";
-import { adminDriverPay, adminReceipt, resendReceipt } from "../trips/finish.js";
+import { adminReceipt, resendReceipt } from "../trips/finish.js";
 import { ModerationBody } from "../riders/moderation.js";
-import { WalletCreditBody, creditRiderWallet } from "../riders/walletCredit.js";
+import { WalletCreditBody } from "../riders/walletCredit.js";
+import { driverBonusGated, driverPayGated, reverseNoShowGated, walletCreditGated } from "./moneyApprovals.js";
 import { FeeMarkPaidBody, markRiderFeePaid } from "../riders/feeMarkPaid.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -21,7 +22,7 @@ import { withDriverPosition } from "../trips/service.js";
 import { activeSendOf } from "../dispatch/radarSends.js";
 import { listAudit, listDrivers, listPayments, listRiders, listTrips, setDriverStatus, setRiderStatus, moderateRider } from "./lists.js";
 import { audit } from "./audit.js";
-import { adminAdjust, adminAssign, adminCancel, adminComplete, adminDriverBonus, adminNoShow, adminReverseNoShow, adminPinUnlock, adminRadarGroup, adminReassign, adminStopRadarZone, adminRefund, REFUND_REASON_CODES, adminTrip, markRefundPaid, nearbyDrivers, tripOffers } from "./trips.js";
+import { adminAdjust, adminAssign, adminCancel, adminComplete, adminDriverBonus, adminNoShow, adminPinUnlock, adminRadarGroup, adminReassign, adminStopRadarZone, adminRefund, REFUND_REASON_CODES, adminTrip, markRefundPaid, nearbyDrivers, tripOffers } from "./trips.js";
 import { feeRefundGate, SecondFactorBody } from "./secondApproval.js";
 import { withSecondFactorFailures } from "./secondFactor.js";
 
@@ -47,7 +48,9 @@ const NoShowBody = z.object({ ...Version, note: Note, waiveFee: z.boolean().opti
 const CompleteBody = z.object({ ...Version, note: Note, driverPay: Money.optional(), fare: Money.optional() });
 const AdjustBody = z.object({ ...Version, driverPay: Money.optional(), fare: Money.optional(), waitingSeconds: z.number().int().min(0).optional(), waiveCancelFee: z.boolean().optional(), reason: Note });
 // v0.18.226 adminApproval: secondFactor = the single admin's own fresh code for an amount over the limit.
-const RefundBody = z.object({ ...Version, amount: Money, paymentId: z.string().optional(), reason: Note, fromDriver: z.boolean().optional(), reasonCode: z.enum(REFUND_REASON_CODES).optional(), secondFactor: SecondFactorBody }); // reasonCode: v0.18.226 step 5
+const RefundBody = z.object({ ...Version, amount: Money, paymentId: z.string().optional(), reason: Note, fromDriver: z.boolean().optional(), reasonCode: z.enum(REFUND_REASON_CODES).optional(), secondFactor: SecondFactorBody, approvalAware: z.boolean().optional() }); // reasonCode: v0.18.226 step 5
+// v0.18.226 Part B (contract.json#adminApproval.partB): a panel that shows a held request (202) as waiting says so.
+const GATE = { approvalAware: z.boolean().optional(), secondFactor: SecondFactorBody };
 const BonusBody = z.object({ ...Version, amount: Money, priority: z.boolean().optional(), note: z.string().max(1000).optional(), applyTo: ApplyTo.optional() });
 const DriverStatusBody = z.object({ ...Version, accountStatus: z.enum(["pending", "active", "on_hold", "suspended"]), note: Note });
 const RiderStatusBody = z.object({ ...Version, status: z.enum(["active", "suspended"]), note: Note });
@@ -157,15 +160,24 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
   command("radar-zone/stop", "trips.intervene", z.object({ note: z.string().max(1000).optional() }), async (trx, who, id, body) => ({ status: 200, body: await adminStopRadarZone(trx, who, id, clean(body) as never, now()) }));
   command("no-show", "trips.intervene", NoShowBody, (trx, who, id, body) => view(adminNoShow(trx, who, id, clean(body) as never, now())));
   // v0.18.8 (contract.json#arrivedWaiting.reverseNoShow): reason required; the driver keeps his share unless taken back.
-  command("reverse-no-show", "trips.intervene", z.object({ expectedVersion: z.number().int().min(1), reason: z.string().trim().min(1).max(1000), takeBackDriverShare: z.boolean().optional() }), (trx, who, id, body) => view(adminReverseNoShow(trx, who, id, clean(body) as never, now())));
+  command("reverse-no-show", "trips.intervene", z.object({ expectedVersion: z.number().int().min(1), reason: z.string().trim().min(1).max(1000), takeBackDriverShare: z.boolean().optional(), ...GATE }), async (trx, who, id, body) => {
+    // v0.18.226 Part B: giving the no-show fee back counts against the maximum (contract.json#adminApproval.partB).
+    const { approvalAware, secondFactor, ...rest } = body;
+    const ran = await reverseNoShowGated(trx, who, id, { ...(clean(rest) as object), aware: approvalAware, secondFactor } as never, now());
+    return ran.status === 200 ? { status: 200, body: tripProjection(ran.body as never, "admin") } : ran;
+  });
   command("pin/unlock", "trips.intervene", z.object({ expectedVersion: z.number().int().min(1), reason: z.string().trim().min(1).max(1000) }), (trx, who, id, body) => view(adminPinUnlock(trx, who, id, clean(body) as never, now())));
   command("complete", "trips.intervene", CompleteBody, (trx, who, id, body) => view(adminComplete(trx, who, id, clean(body) as never, now())));
-  command("driver-bonus", "trips.intervene", BonusBody, async (trx, who, id, body) => {
-    const trip = await adminDriverBonus(trx, who, id, clean(body) as never, now());
+  command("driver-bonus", "trips.intervene", BonusBody.extend(GATE), async (trx, who, id, body) => {
+    // v0.18.226 Part B: the bonus counts against the maximum, per trip (contract.json#adminApproval.partB).
+    const { approvalAware, secondFactor, ...rest } = body;
+    const ran = await driverBonusGated(trx, who, id, { ...(clean(rest) as object), aware: approvalAware, secondFactor } as never, now());
+    if (ran.status !== 200) return ran;
+    const trip = ran.body as Awaited<ReturnType<typeof adminDriverBonus>>;
     // Owner decision 2026-11-01: who got the money at once (exclusive to the nearest, radar to the others).
     return { status: 200, body: { ...tripProjection(trip, "admin"), ...(trip.moneySend ? { moneySend: trip.moneySend } : {}) } };
   });
-  command("adjust", "trips.intervene", AdjustBody, (trx, who, id, body) => adminAdjust(trx, who, id, clean(body) as never, now()));
+  command("adjust", "trips.intervene", AdjustBody.extend(GATE), (trx, who, id, body) => adminAdjust(trx, who, id, clean(body) as never, now()));
   command("refund", "payments.refund", RefundBody, (trx, who, id, body) => {
     const { paymentId: _p, ...rest } = clean(body);
     void _p;
@@ -203,10 +215,12 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
   });
   tool("receipt/resend", "trips.intervene", z.object({ reason: z.string().trim().min(1).max(1000) }), 200, (trx, who, id, body) => resendReceipt(trx, who, id, body, now()));
   // The trip's zone is checked before the body (another zone's admin gets 403, never a body error).
-  tool("driver-pay", "finance.edit", z.unknown(), 200, async (trx, who, id, raw) => {
+  // v0.18.226 Part B: a driver pay change counts against the maximum, per trip with the fare / pay changes (202 held).
+  command("driver-pay", "finance.edit", z.unknown(), async (trx, who, id, raw) => {
     await adminTrip(trx, who, id);
-    const body = parseBody(z.object({ expectedVersion: z.number().int().min(1), change: Money, reason: z.string().trim().min(1).max(1000) }), raw);
-    return tripProjection(await adminDriverPay(trx, who, id, body, now()), "admin");
+    const { approvalAware, secondFactor, ...body } = parseBody(z.object({ expectedVersion: z.number().int().min(1), change: Money, reason: z.string().trim().min(1).max(1000), ...GATE }), raw);
+    const ran = await driverPayGated(trx, who, id, { ...body, aware: approvalAware, secondFactor }, now());
+    return ran.status === 200 ? { status: 200, body: tripProjection(ran.body as never, "admin") } : ran;
   });
   app.get(`${API_PREFIX}/admin/trips/:tripId/notes`, async (request) => {
     const who = await authenticateAdmin(request, guard, "trips.read");
@@ -216,7 +230,7 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
   app.post(`${API_PREFIX}/admin/refunds/:refundId/paid`, async (request, reply) => {
     const who = await authenticateAdmin(request, guard, "finance.edit");
     const { refundId } = parseBody(z.object({ refundId: ID }), request.params);
-    const body = parseBody(z.object({ note: z.string().max(1000).optional(), secondFactor: SecondFactorBody }), request.body ?? {});
+    const body = parseBody(z.object({ note: z.string().max(1000).optional(), secondFactor: SecondFactorBody, approvalAware: z.boolean().optional() }), request.body ?? {});
     const result = await withSecondFactorFailures(deps.db, who.subjectId, request.ip, now(), () => runIdempotent(deps.db, idem(request, who), async (trx) => markRefundPaid(trx, who, refundId, clean(body), now())));
     return reply.status(result.status).send(result.body);
   });
@@ -244,11 +258,13 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
   });
 
   // v0.18.39 A2 (owner G12 Q5, build-spec Q2): Add money to wallet, the one way to give a rider money.
-  app.post(`${API_PREFIX}/admin/riders/:riderId/wallet-credit`, async (request) => {
+  app.post(`${API_PREFIX}/admin/riders/:riderId/wallet-credit`, async (request, reply) => {
     const who = await authenticateAdmin(request, guard, "finance.edit");
     const { riderId } = parseBody(z.object({ riderId: ID }), request.params);
-    const body = parseBody(WalletCreditBody, request.body);
-    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await creditRiderWallet(trx, who, riderId, body, now()) }))).body;
+    const { approvalAware, secondFactor, ...body } = parseBody(WalletCreditBody.extend(GATE), request.body);
+    // v0.18.226 Part B: a credit counts against the maximum, per rider in 24 h (contract.json#adminApproval.partB).
+    const result = await withSecondFactorFailures(deps.db, who.subjectId, request.ip, now(), () => runIdempotent(deps.db, idem(request, who), async (trx) => walletCreditGated(trx, who, riderId, { ...(body as object), aware: approvalAware, secondFactor } as never, now())));
+    return reply.status(result.status).send(result.body);
   });
 
   // v0.18.39 fix job 0 (owner A2-2): Mark as paid on an owed fee, with a reason (no "Ask rider to pay").
@@ -285,7 +301,7 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
   app.post(`${API_PREFIX}/admin/riders/:riderId/fees/:tripId/stripe-refund`, async (request, reply) => {
     const who = await authenticateAdmin(request, guard, "finance.edit");
     const { riderId, tripId } = parseBody(z.object({ riderId: ID, tripId: ID }), request.params);
-    const body = parseBody(StripeRefundBody.extend({ secondFactor: SecondFactorBody }), request.body);
+    const body = parseBody(StripeRefundBody.extend({ secondFactor: SecondFactorBody, approvalAware: z.boolean().optional() }), request.body);
     // v0.18.226 adminApproval: over the maximum the fee refund waits for a second admin (sent later through the outbox).
     const result = await withSecondFactorFailures(deps.db, who.subjectId, request.ip, now(), () =>
       runIdempotent(deps.db, idem(request, who), async (trx) => {
