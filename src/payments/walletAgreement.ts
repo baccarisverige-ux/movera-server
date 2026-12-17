@@ -49,8 +49,6 @@ export function walletAgreementText(lang: Lang, wallet: WalletType): string {
 }
 export const walletTextHash = (lang: Lang, wallet: WalletType): string => createHash("sha256").update(walletAgreementText(lang, wallet)).digest("hex");
 
-/** RiderAppConfig.cardPayments.walletAgreement { version, texts } (served next to the zone's card switch). */
-export const walletAgreementConfig = () => ({ version: WALLET_AGREEMENT.version, texts: { ...WALLET_AGREEMENT.texts } });
 
 export type WalletAgreementInput = { version?: unknown; accepted?: unknown } | undefined;
 

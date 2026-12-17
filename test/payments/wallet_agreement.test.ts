@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { cardSweep, renewHold, setCardStripe } from "../../src/payments/rideCard.js";
+import { createHash } from "node:crypto";
+import { cardSweep, recordCardHold, renewHold, setCardStripe } from "../../src/payments/rideCard.js";
 import { walletOffSessionAllowed, WALLET_AGREEMENT } from "../../src/payments/walletAgreement.js";
 import { PLACES, Sim, type Admin, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
@@ -73,7 +74,7 @@ describe("booking with Apple Pay / Google Pay", () => {
     expect(row!.text_hash).toMatch(/^[0-9a-f]{64}$/);
     expect(row!.language).toMatch(/^(sv|fr|en)$/);
     await endAll();
-    await new Promise((r) => setTimeout(r, 15));
+    await sim.advance(1); // Fable W2: the row moves with the booking clock, not the wall clock
     expect((await book("apple_pay", "pm_apple_pay_4", { walletAgreement: WA() })).status).toBe(201);
     const again = await rows();
     expect(again).toHaveLength(1);
@@ -181,5 +182,52 @@ describe("the rest at the end of a wallet ride (settleTrip) needs the agreement 
     const tripId = await endedWalletRide();
     await cardSweep(db(), sim.clock.now);
     expect((await charges(tripId)).map((c) => c.op_key)).toEqual([`ride_extra:${tripId}:100`]);
+  });
+});
+
+describe("Fable W1/W2/W4 (step 6 GO conditions)", () => {
+  it("W1+W2: a rider with no language reads the Paris text in French; the stored hash is that French text's, language fr, at the booking clock", async () => {
+    await db().deleteFrom("wallet_agreements").where("rider_id", "=", rider.id).execute();
+    const before = await db().selectFrom("riders").select(["language", "last_seen_zone_id"]).where("rider_id", "=", rider.id).executeTakeFirstOrThrow();
+    await db().updateTable("riders").set({ language: null, last_seen_zone_id: "Z001" }).where("rider_id", "=", rider.id).execute();
+    await sim.publish(owner, "rider_app_config", "FR-PC", (doc) => ({ ...doc, paymentMethods: ["cash", "card", "apple_pay", "google_pay"], cardPayments: { on: true, holdPercent: 20 } }));
+    try {
+      const shown = await rider.get("/rider/wallet-agreement?method=apple_pay&zoneId=FR-PC");
+      expect(shown.status, JSON.stringify(shown.body)).toBe(200);
+      const text = String(shown.body["text"]);
+      expect(text).toContain("Apple Pay");
+      const tripId = (await rider.book()).tripId;
+      const at = new Date("2026-12-17T08:15:00.000Z");
+      await db().transaction().execute((trx) => recordCardHold(trx, tripId, { intentId: `pi_w1_${tripId}`, paymentMethodId: "pm_apple_pay_w1", holdMinor: 100, holdEnd: new Date(at.getTime() + 3_600_000), walletAgreement: { riderId: rider.id, wallet: "apple_pay", zoneId: "FR-PC", at } }));
+      const [row] = await rows();
+      expect(row).toMatchObject({ wallet_type: "apple_pay", language: "fr", text_hash: createHash("sha256").update(text, "utf8").digest("hex") });
+      expect(row!.accepted_at).toEqual(at);
+      expect(row!.last_accepted_at).toEqual(at);
+    } finally {
+      await db().updateTable("riders").set({ language: before.language, last_seen_zone_id: before.last_seen_zone_id }).where("rider_id", "=", rider.id).execute();
+    }
+  });
+
+  it("W4: a dearer route on a wallet ride without a row: the existing 402 payment_declined, no extra hold; with a row: as before", async () => {
+    const FAR = { address: "Bromma", lat: 59.3544, lng: 17.9415 };
+    const change = async (tripId: string) => {
+      const v = (await rider.get(`/trips/${tripId}`)).body["version"];
+      const quote = await rider.post(`/trips/${tripId}/route-quote`, { expectedVersion: v, dropoff: FAR, stops: [] });
+      expect(quote.status, JSON.stringify(quote.body)).toBe(201);
+      return rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, routeQuoteId: quote.body["routeQuoteId"] });
+    };
+    const booked = await book("apple_pay", "pm_apple_pay_w4", { walletAgreement: WA() });
+    expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+    const tripId = String(booked.body["tripId"]);
+    await db().deleteFrom("wallet_agreements").where("rider_id", "=", rider.id).execute();
+    const before = holds();
+    const refused = await change(tripId);
+    expect([refused.status, refused.body["reason"]]).toEqual([402, "payment_declined"]);
+    expect(holds()).toBe(before);
+    expect(await db().selectFrom("trip_card_holds").select("payment_intent_id").where("trip_id", "=", tripId).execute()).toEqual([]);
+    await db().insertInto("wallet_agreements").values({ rider_id: rider.id, wallet_type: "apple_pay", text_version: 1, text_hash: "d".repeat(64), language: "sv", accepted_at: sim.clock.now, last_accepted_at: sim.clock.now, first_trip_id: null }).execute();
+    const ok = await change(tripId);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(holds()).toBe(before + 1);
   });
 });

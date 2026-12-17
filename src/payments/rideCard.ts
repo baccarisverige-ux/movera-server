@@ -92,7 +92,7 @@ export async function shownHoldPercentOf(ex: Executor, zoneId: string): Promise<
 }
 
 /** A hold placed at Stripe and not yet recorded on the trip (Fable 2 M10: placed with no transaction open where it can). */
-export type PlacedHold = { intentId: string; paymentMethodId: string; holdMinor: number; holdEnd: Date; /** v0.18.226 P1 step 6: a wallet hold whose agreement was checked; recorded with the hold. */ walletAgreement?: { riderId: string; wallet: WalletType } };
+export type PlacedHold = { intentId: string; paymentMethodId: string; holdMinor: number; holdEnd: Date; /** v0.18.226 P1 step 6: a wallet hold whose agreement was checked; recorded with the hold. */ walletAgreement?: { riderId: string; wallet: WalletType; /** Fable W1: the zone the route resolved the text for. */ zoneId: string; /** Fable W2: the booking clock. */ at: Date } };
 type HoldInput = { tripId: string | null; riderId: string; zoneId: string; method: string; paymentMethodId: string | null; currency: string; amountMinor: number; idempotencyKey?: string; quoteId?: string; /** Fable security M3: a switch adopts only a 3-D Secure hold that names this trip. */ bindToTrip?: boolean; /** v0.18.226 cardTestingLimits: which attempt this is (counting source; a re-confirm is never blocked). */ attempt?: "hold" | "switch" | "reconfirm"; /** v0.18.226 P1 step 6: the rider's wallet agreement (apple_pay / google_pay). */ walletAgreement?: WalletAgreementInput };
 
 /**
@@ -164,7 +164,7 @@ export async function placeCardHold(ex: Executor, trip: HoldInput, now: Date, po
         throw declined();
       }
     }
-    return { intentId: intent.id, paymentMethodId, holdMinor, holdEnd: holdEndOf(intent, now), ...(isWalletMethod(trip.method) && trip.walletAgreement?.accepted === true ? { walletAgreement: { riderId: trip.riderId, wallet: trip.method } } : {}) };
+    return { intentId: intent.id, paymentMethodId, holdMinor, holdEnd: holdEndOf(intent, now), ...(isWalletMethod(trip.method) && trip.walletAgreement?.accepted === true ? { walletAgreement: { riderId: trip.riderId, wallet: trip.method, zoneId: trip.zoneId, at: now } } : {}) };
   });
 }
 
@@ -188,8 +188,9 @@ export async function recordCardHold(trx: Trx, tripId: string, placed: PlacedHol
   // v0.18.226 P1 step 6 (cardPayments.walletAgreement): the agreement is stored in the booking's / switch's transaction
   // (a rollback leaves no row); never for a card.
   if (placed.walletAgreement) {
-    const lang = await noticeLanguage(trx, { actor: "rider", id: placed.walletAgreement.riderId });
-    await recordWalletAgreement(trx, { riderId: placed.walletAgreement.riderId, wallet: placed.walletAgreement.wallet, lang, tripId }, new Date());
+    // Fable W1/W2: ONE language resolution with the route (hers, else the zone's country, else en) and the caller's clock.
+    const lang = await noticeLanguage(trx, { actor: "rider", id: placed.walletAgreement.riderId }, placed.walletAgreement.zoneId);
+    await recordWalletAgreement(trx, { riderId: placed.walletAgreement.riderId, wallet: placed.walletAgreement.wallet, lang, tripId }, placed.walletAgreement.at);
   }
 }
 
