@@ -22,7 +22,7 @@ let app: FastifyInstance;
 const sms = new FakeCodeSms();
 const clock = { now: new Date("2026-12-16T15:00:00Z") };
 const advance = (seconds: number) => (clock.now = new Date(clock.now.getTime() + seconds * 1000));
-const PHONES = Array.from({ length: 12 }, (_, i) => `+467017436${String(i).padStart(2, "0")}`);
+const PHONES = Array.from({ length: 24 }, (_, i) => `+467017436${String(i).padStart(2, "0")}`);
 let nextPhone = 0;
 const freshPhone = () => PHONES[nextPhone++]!;
 let se = 0;
@@ -155,3 +155,50 @@ describe("2d (2) the 5th wrong code answers 429 on both account changes; a right
     expect(ok.json()).toEqual({ phone: target });
   });
 });
+
+describe("2d notes N1 / N3 (Fable): the 429 at the limit gives the REAL wait; parallel wrong codes never pass 5", () => {
+  it("N1 phone: the 5th wrong code answers 'Try again later' with the wait until the hour frees (not the 60 s resend wait)", async () => {
+    const me = await signIn(freshPhone());
+    const target = realSE();
+    const s = (await phoneStart(me, target)).json();
+    const wrong = wrongFor(sms.lastCode());
+    for (let i = 0; i < OTP.maxAttempts - 1; i++) await phoneVerify(me, target, s.sessionId, wrong);
+    advance(20);
+    const fifth = await phoneVerify(me, target, s.sessionId, wrong);
+    expect(fifth.statusCode).toBe(429);
+    expect(fifth.json()).toMatchObject({ reason: "otp_too_many_attempts", message: "Too many wrong codes. Try again later." });
+    const wait = Number(fifth.headers["retry-after"]);
+    expect(wait).toBeGreaterThan(3600 - 200);
+    expect(wait).toBeLessThanOrEqual(3600 - 20);
+  });
+
+  it("N1 e-mail: the 5th wrong code answers 'Try again later' with the wait until the hour frees", async () => {
+    const me = await signIn(freshPhone());
+    const s = (await post("/account/email/change", { email: "n1-2d@example.se" }, me)).json();
+    for (let i = 0; i < OTP.maxAttempts - 1; i++) await post("/account/email/verify", { challengeId: s.challengeId, code: "000000" }, me);
+    advance(60);
+    const fifth = await post("/account/email/verify", { challengeId: s.challengeId, code: "000000" }, me);
+    expect(fifth.statusCode).toBe(429);
+    expect(fifth.json()).toMatchObject({ reason: "otp_too_many_attempts", message: "Too many wrong codes. Try again later." });
+    const wait = Number(fifth.headers["retry-after"]);
+    expect(wait).toBeGreaterThan(3600 - 120);
+    expect(wait).toBeLessThanOrEqual(3600 - 60);
+  });
+
+  it("N3: 12 wrong codes sent AT ONCE on two live change codes of one account: at most 5 are counted (4 × 400, the rest 429)", async () => {
+    const me = await signIn(freshPhone());
+    const a = realSE();
+    const sa = (await phoneStart(me, a)).json();
+    const wa = wrongFor(sms.lastCode());
+    const b = realSE();
+    const sb = (await phoneStart(me, b)).json();
+    const wb = wrongFor(sms.lastCode());
+    const answers = await Promise.all(Array.from({ length: 12 }, (_, i) => (i % 2 === 0 ? phoneVerify(me, a, sa.sessionId, wa) : phoneVerify(me, b, sb.sessionId, wb))));
+    const codes = answers.map((r) => r.statusCode);
+    expect(codes.filter((c) => c === 400).length).toBe(OTP.maxAttempts - 1);
+    expect(codes.filter((c) => c === 429).length).toBe(12 - (OTP.maxAttempts - 1));
+    const counted = await database.db.selectFrom("otp_sessions").select((eb) => eb.fn.sum<string>("attempts").as("n")).where("session_id", "in", [sa.sessionId, sb.sessionId]).executeTakeFirstOrThrow();
+    expect(Number(counted.n)).toBe(OTP.maxAttempts);
+  });
+});
+
