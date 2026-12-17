@@ -272,9 +272,9 @@ describe("M10 no Stripe call while the trip row is locked; M3 no pay-in-car offe
     const tripId = (await rider.book()).tripId;
     expect((await sw(tripId, { paymentMethod: "card", paymentMethodId: pm })).status).toBe(200);
     const methods = ["apple_pay", "google_pay", "apple_pay"] as const;
-    for (const m of methods) expect((await sw(tripId, { paymentMethod: m, paymentMethodId: `pm_${m}_${tripId}` })).status).toBe(200);
+    for (const m of methods) expect((await sw(tripId, { paymentMethod: m, paymentMethodId: `pm_${m}_${tripId}`, walletAgreement: { version: 1, accepted: true } })).status).toBe(200);
     fake.reset();
-    const fourth = await sw(tripId, { paymentMethod: "google_pay", paymentMethodId: `pm_gp2_${tripId}` });
+    const fourth = await sw(tripId, { paymentMethod: "google_pay", walletAgreement: { version: 1, accepted: true }, paymentMethodId: `pm_gp2_${tripId}` });
     expect([fourth.status, fourth.body["reason"]]).toEqual([409, "payment_switch_limit"]);
     expect(fake.ops("hold")).toEqual([]);
   });

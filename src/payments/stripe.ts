@@ -105,6 +105,26 @@ export const STATEMENT_SUFFIX = "RIDE";
 
 /** A PaymentIntent's state as the card flows read it (requires_capture = held; succeeded = charged). */
 export type CardIntent = { id: string; status: string; amountMinor: number; clientSecret?: string; /** The card network's last moment to capture (Charge.payment_method_details.card.capture_before). */ captureBefore?: Date; /** Deep audit H2 (settled funds): when the charge's money is available in Movera's Stripe balance (balance_transaction.available_on). */ availableOn?: Date };
+/** A Connect account's payout schedule (Stripe settings.payouts.schedule). */
+export type PayoutSchedule = { interval: string; delayDays?: number | "minimum"; weeklyAnchor?: string; monthlyAnchor?: number };
+/**
+ * Fable 2b fix F2: Stripe's settings.payouts.schedule (API 2024-06-20: interval, delay_days, weekly_anchor,
+ * monthly_anchor) as a schedule we can set back exactly, or null = unknown. Nothing is defaulted: a missing or other
+ * interval, a missing delay_days, a weekly without its weekday or a monthly without its day is unknown.
+ */
+const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+export function parsePayoutSchedule(raw: unknown): PayoutSchedule | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const interval = r["interval"];
+  if (interval === "manual") return { interval: "manual" };
+  if (interval !== "daily" && interval !== "weekly" && interval !== "monthly") return null;
+  const delay = r["delay_days"];
+  if (typeof delay !== "number" || !Number.isInteger(delay) || delay < 0) return null;
+  if (interval === "weekly") return typeof r["weekly_anchor"] === "string" && WEEKDAYS.includes(r["weekly_anchor"]) ? { interval, delayDays: delay, weeklyAnchor: r["weekly_anchor"] } : null;
+  if (interval === "monthly") return typeof r["monthly_anchor"] === "number" && Number.isInteger(r["monthly_anchor"]) && r["monthly_anchor"] >= 1 && r["monthly_anchor"] <= 31 ? { interval, delayDays: delay, monthlyAnchor: r["monthly_anchor"] } : null;
+  return { interval, delayDays: delay };
+}
 export type StoredIntent = CardIntent & { currency: string; paymentMethodId: string | null; metadata: Record<string, string> };
 /**
  * contract.json#cardPayments (Stripe TEST mode until the owner connects the real account). Holds are manual-capture
@@ -119,7 +139,7 @@ export interface StripeCardApi {
   createCustomerSession(input: { customerId: string }): Promise<{ clientSecret: string }>;
   /** The platform's available balance in a currency (minor units), for the check before the weekly transfers. */
   availableBalance(currency: string): Promise<number>;
-  paymentMethod(id: string): Promise<{ id: string; customerId: string | null; brand: string; last4: string; expMonth?: number; expYear?: number }>;
+  paymentMethod(id: string): Promise<{ id: string; customerId: string | null; brand: string; last4: string; expMonth?: number; expYear?: number; /** v0.18.226 walletBinding: card.wallet.type (apple_pay / google_pay); absent for a plain card. */ walletType?: string; /** v0.18.226 savedCardBrandLink: the payment method type (card, link, ...). */ type?: string }>;
   detachPaymentMethod(id: string): Promise<void>;
   /** Fable research M6 (GDPR erase): deletes the rider's Stripe customer (and her saved cards at Stripe). Gone = done. */
   deleteCustomer?(customerId: string): Promise<void>;
@@ -138,7 +158,13 @@ export interface StripeCardApi {
   openHolds(window: { createdAfter: Date; createdBefore: Date }): Promise<StoredIntent[]>;
   createAccount(input: { driverId: string; country: string; idempotencyKey: string }): Promise<{ id: string }>;
   accountLink(input: { accountId: string; refreshUrl: string; returnUrl: string }): Promise<{ url: string; expiresAt: Date }>;
-  account(id: string): Promise<{ payoutsEnabled: boolean }>;
+  /** payoutSchedule (v0.18.226 stripePayouts): the account's settings.payouts.schedule, or null when it is not one we can set back (parsePayoutSchedule). */
+  account(id: string): Promise<{ payoutsEnabled: boolean; payoutSchedule: PayoutSchedule | null }>;
+  /**
+   * v0.18.226 (contract.json#payoutHold.bankChange.stripePayouts): sets a Connect account's payout schedule (one POST).
+   * Used to hold Stripe's own payouts during a bank change pause and to set the stored original back.
+   */
+  setPayoutSchedule(input: { accountId: string; schedule: PayoutSchedule; idempotencyKey: string }): Promise<void>;
   transfer(input: { amountMinor: number; currency: string; destination: string; metadata: Record<string, string>; idempotencyKey: string; transferGroup?: string }): Promise<{ id: string }>;
   /**
    * Fable deep audit C1: a PaymentIntent made with metadata op = this card_ops key (search), or null. Stripe's search
@@ -269,7 +295,11 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     async paymentMethod(id) {
       const pm = await get(`payment_methods/${encodeURIComponent(id)}`);
       const c = (pm["card"] ?? {}) as Record<string, unknown>;
-      return { id: String(pm["id"]), customerId: pm["customer"] ? String(pm["customer"]) : null, brand: String(c["brand"] ?? "card"), last4: String(c["last4"] ?? "0000"), ...(typeof c["exp_month"] === "number" ? { expMonth: c["exp_month"] } : {}), ...(typeof c["exp_year"] === "number" ? { expYear: c["exp_year"] } : {}) };
+      const type = typeof pm["type"] === "string" ? pm["type"] : undefined;
+      const wallet = (c["wallet"] as Record<string, unknown> | null | undefined)?.["type"];
+      // v0.18.226 savedCardBrandLink: a Link payment method has no card object; its brand is "link" (was "card").
+      const brand = typeof c["brand"] === "string" ? c["brand"] : type === "link" ? "link" : "card";
+      return { id: String(pm["id"]), customerId: pm["customer"] ? String(pm["customer"]) : null, brand, last4: String(c["last4"] ?? "0000"), ...(typeof c["exp_month"] === "number" ? { expMonth: c["exp_month"] } : {}), ...(typeof c["exp_year"] === "number" ? { expYear: c["exp_year"] } : {}), ...(type ? { type } : {}), ...(typeof wallet === "string" ? { walletType: wallet } : {}) };
     },
     async detachPaymentMethod(id) {
       await post(`payment_methods/${encodeURIComponent(id)}/detach`, {});
@@ -338,7 +368,17 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
       return { url: String(link["url"]), expiresAt: new Date(Number(link["expires_at"]) * 1000) };
     },
     async account(id) {
-      return { payoutsEnabled: (await get(`accounts/${encodeURIComponent(id)}`))["payouts_enabled"] === true };
+      const body = await get(`accounts/${encodeURIComponent(id)}`);
+      const schedule = (((body["settings"] ?? {}) as Record<string, Record<string, unknown>>)["payouts"] ?? {})["schedule"];
+      return { payoutsEnabled: body["payouts_enabled"] === true, payoutSchedule: parsePayoutSchedule(schedule) };
+    },
+    async setPayoutSchedule({ accountId, schedule, idempotencyKey }) {
+      const path = `accounts/${encodeURIComponent(accountId)}`;
+      const form: Record<string, string> = { "settings[payouts][schedule][interval]": schedule.interval };
+      if (schedule.interval !== "manual") form["settings[payouts][schedule][delay_days]"] = schedule.delayDays === undefined ? "minimum" : String(schedule.delayDays);
+      if (schedule.interval === "weekly" && schedule.weeklyAnchor) form["settings[payouts][schedule][weekly_anchor]"] = schedule.weeklyAnchor;
+      if (schedule.interval === "monthly" && schedule.monthlyAnchor !== undefined) form["settings[payouts][schedule][monthly_anchor]"] = String(schedule.monthlyAnchor);
+      await post(path, form, idempotencyKey);
     },
     async transfer({ amountMinor, currency, destination, metadata, idempotencyKey, transferGroup }) {
       return { id: String((await post("transfers", meta({ amount: String(amountMinor), currency: currency.toLowerCase(), destination, ...(transferGroup ? { transfer_group: transferGroup } : {}) }, metadata), idempotencyKey))["id"]) };

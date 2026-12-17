@@ -62,11 +62,11 @@ describe("stripeKeyStatus: one mode at a time, production = live, staging = test
   });
 
   it("a start-up warning names the reason of a setup mistake, never a key", () => {
-    const env = readEnv({ MOVERA_ENV: "production", DATABASE_URL: "postgres://unused@localhost/x", JWT_SECRET: SECRET, DOCUMENT_FILES_KEY: DOC_KEY, ...TEST });
+    const env = readEnv({ MOVERA_ENV: "production", DATABASE_URL: "postgres://unused@localhost/x", JWT_SECRET: SECRET, ADMIN_TOTP_KEY: Buffer.alloc(32, 7).toString("base64"), DOCUMENT_FILES_KEY: DOC_KEY, ...TEST });
     const lines = startupWarnings(env).filter((l) => l.includes("Stripe"));
     expect(lines).toEqual([expect.stringContaining("test_keys_in_production")]);
     expect(lines.join(" ")).not.toContain("FAKE");
-    expect(startupWarnings(readEnv({ MOVERA_ENV: "production", DATABASE_URL: "postgres://unused@localhost/x", JWT_SECRET: SECRET, DOCUMENT_FILES_KEY: DOC_KEY })).some((l) => l.includes("Stripe"))).toBe(false);
+    expect(startupWarnings(readEnv({ MOVERA_ENV: "production", DATABASE_URL: "postgres://unused@localhost/x", JWT_SECRET: SECRET, ADMIN_TOTP_KEY: Buffer.alloc(32, 7).toString("base64"), DOCUMENT_FILES_KEY: DOC_KEY })).some((l) => l.includes("Stripe"))).toBe(false);
   });
 });
 
@@ -82,7 +82,7 @@ describe("the server with its env keys: admin status, health alert, webhook mode
   });
   const start = async (env: Record<string, string>) => {
     await app?.close();
-    app = await buildApp({ env: readEnv({ DATABASE_URL: database.url, JWT_SECRET: SECRET, DOCUMENT_FILES_KEY: DOC_KEY, ...env }), logger: false, db: database.db, clock: () => clock.now });
+    app = await buildApp({ env: readEnv({ DATABASE_URL: database.url, JWT_SECRET: SECRET, ADMIN_TOTP_KEY: Buffer.alloc(32, 7).toString("base64"), DOCUMENT_FILES_KEY: DOC_KEY, ...env }), logger: false, db: database.db, clock: () => clock.now });
     return app;
   };
   const status = async (a: FastifyInstance) => {

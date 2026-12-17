@@ -13,6 +13,7 @@ import { stopCommand } from "./stops.js";
 import { checkPin, riderPin, verifyPin } from "./pin.js";
 import { driverReceipt, giveTip, riderReceipt } from "./finish.js";
 import { driverTrips } from "./ride/history.js";
+import { driverTripDetails } from "./ride/tripDetails.js";
 import { completePreview, completeTrip, PriceChanged, driverCancel, driverEarnings, driverStep, endEarly, noShow, rateTrip } from "./ride.js";
 import { moveraBalanceOf } from "../drivers/owes.js";
 
@@ -190,6 +191,12 @@ const tripId = (request: FastifyRequest) => parseBody(z.object({ tripId: ID }), 
   app.get(`${API_PREFIX}/driver/trips/:tripId/receipt`, async (request) => {
     const who = await authenticate(request, guard, ["driver"]);
     return driverReceipt(deps.db, who.subjectId, tripId(request));
+  });
+
+  // v0.18.226 P1c (contract.json#driverTripDetails, owner 2026-12-16): one past trip's Trip details page and its waybill (own trip only).
+  app.get(`${API_PREFIX}/driver/trips/:tripId/details`, async (request) => {
+    const who = await authenticate(request, guard, ["driver"]);
+    return driverTripDetails(deps.db, who.subjectId, tripId(request));
   });
 
   // v0.18.124 C10 (contract.json#driverTripHistory; owner G11 Q10 "Load from server"): the driver's own ended trips, paged.

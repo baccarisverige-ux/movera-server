@@ -74,6 +74,8 @@ export interface TripsTable {
   tip: ColumnType<unknown, string | null | undefined, string | null>;
   end_info: ColumnType<unknown, string | null | undefined, string | null>;
   driver_adjustments_minor: ColumnType<string, number | string | undefined, number | string>;
+  /** v0.18.226 P1 step 5 R3 (migration 0184): the total taken back from the driver for refunds on this trip. */
+  driver_refund_taken_minor: ColumnType<string, number | string | undefined, number | string>;
   refunded_minor: ColumnType<string, number | string | undefined, number | string>;
   config_versions: JsonDefault;
   distance_meters: ColumnType<number | null, number | null | undefined, number | null>;

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_PHONES } from "../../src/auth/testPhones.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
-import { approveDriverDocuments, approveVehicleDocuments, signup } from "../support/seed.js";
+import { approveDriverDocuments, approveVehicleDocuments, recordVatAnswer, signup } from "../support/seed.js";
 import { call, signIn, testWorld } from "../support/world.js";
 
 /** contract v0.5.3 §14: the details screen, fleets with a join code (an invitation the owner accepts), fleet cars, documents, the admin side. */
@@ -146,9 +146,11 @@ describe("the admin approves the fleet and gets the code", () => {
     const list = (await call(app, "GET", "/admin/fleets?status=pending", admin.headers)).json();
     expect(list.items).toEqual([expect.objectContaining({ fleetId, name: "Åkessons Taxi AB", status: "pending" })]);
     // v0.18.159 (fleetNeedsCar): no approval while the fleet has no car; the owner adds his first car (checked below).
+    await recordVatAnswer(database.db, fleetId);
     const noCar = await call(app, "POST", `/admin/fleets/${fleetId}/review`, admin.headers, { expectedVersion: list.items[0].version, decision: "approved", note: "Papers checked" });
     expect(noCar.json()).toMatchObject({ code: "invalid_transition", reason: "fleet_has_no_car" });
     firstCar = await call(app, "POST", "/driver/vehicles", owner, { make: "Volvo", model: "V90", year: 2023, color: "Black", plate: "FLT 001", seats: 4, categoryIds: ["economy", "comfort"] });
+    await recordVatAnswer(database.db, fleetId);
     const review = await call(app, "POST", `/admin/fleets/${fleetId}/review`, admin.headers, { expectedVersion: list.items[0].version, decision: "approved", note: "Papers checked" });
     expect(review.statusCode).toBe(200);
     expect(review.json()).toMatchObject({ status: "approved" });
