@@ -119,6 +119,60 @@ describe("anti-splitting and exactly once", () => {
   });
 });
 
+/** Fable fact 1: a direct run (decision "run") writes the audit line doneAndWaiting counts: its action, target and gateMinor / gateCurrency. */
+const directLine = async (action: string, targetId: string) =>
+  (await db().selectFrom("admin_audit").select(["detail"]).where("action", "=", action).where("target_id", "=", targetId).orderBy("at", "desc").execute()).map((r) => r.detail as Json).find((d) => d["direct"] === true);
+
+describe("anti-splitting: two under-the-limit actions on one target add up (Fable fact 1)", () => {
+  it("driver bonus: 6 kr then 6 kr on one trip over a 10 kr maximum → the second waits", async () => {
+    await setting(true, { SEK: 1000 });
+    const tripId = await completedTrip();
+    expect((await owner.tripCommand(tripId, "driver-bonus", { expectedVersion: await tripVersion(tripId), amount: SEK(600), approvalAware: true })).status).toBe(200);
+    expect(await directLine("money.driver_bonus", tripId)).toMatchObject({ gateMinor: 600, gateCurrency: "SEK" });
+    const second = await owner.tripCommand(tripId, "driver-bonus", { expectedVersion: await tripVersion(tripId), amount: SEK(600), approvalAware: true });
+    expect(second.status, JSON.stringify(second.body)).toBe(202);
+  });
+
+  it("driver pay family: trip.adjust +6 kr then driver-pay +6 kr on the same trip over 10 kr → the second waits", async () => {
+    await setting(true, { SEK: 1000 });
+    const tripId = (await bookAndAccept(sim, rider, driver)).tripId;
+    const row = await db().selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    const adjusted = await owner.tripCommand(tripId, "adjust", { expectedVersion: row.version, driverPay: SEK(driverTotalOf(row) + 600), reason: "fix", approvalAware: true });
+    expect(adjusted.status, JSON.stringify(adjusted.body)).toBe(200);
+    expect(await directLine("trip.adjust", tripId)).toMatchObject({ gateMinor: 600, gateCurrency: "SEK" });
+    const second = await owner.post(`/admin/trips/${tripId}/driver-pay`, { expectedVersion: await tripVersion(tripId), change: SEK(600), reason: "wait", approvalAware: true });
+    expect(second.status, JSON.stringify(second.body)).toBe(202);
+  });
+
+  it("payout by hand: two payouts to one driver in 24 h add up; the second alone is within the maximum but waits", async () => {
+    await setting(false, {}); // OFF: the first still runs directly and is counted
+    await completedTrip();
+    const t0 = new Date(sim.clock.now.getTime() - 3600_000).toISOString();
+    const t1 = sim.clock.now.toISOString();
+    const first = await owner.post("/admin/payouts", { driverId: driver.id, from: t0, to: t1, approvalAware: true });
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const line = await directLine("money.payout_create", driver.id);
+    expect(line).toMatchObject({ gateCurrency: "SEK" });
+    const a = Number(line!["gateMinor"]);
+    expect(a).toBeGreaterThan(0);
+    await sim.advance(5);
+    await completedTrip();
+    await setting(true, { SEK: a + 1 });
+    const second = await owner.post("/admin/payouts", { driverId: driver.id, from: t1, to: sim.clock.now.toISOString(), approvalAware: true });
+    expect(second.status, JSON.stringify(second.body)).toBe(202);
+    const held = await db().selectFrom("approvals").select(["amount_minor"]).where("approval_id", "=", String(second.body["approvalId"])).executeTakeFirstOrThrow();
+    expect(Number(held.amount_minor)).toBeLessThanOrEqual(a); // alone it would have run
+  });
+
+  it("wallet credit and payout adjustment direct runs write the counted line too", async () => {
+    await setting(true, { SEK: 100_000 });
+    expect((await owner.post(`/admin/riders/${rider.id}/wallet-credit`, { expectedVersion: await riderVersion(), amount: SEK(300), reason: "goodwill", approvalAware: true })).status).toBe(200);
+    expect(await directLine("money.wallet_credit", rider.id)).toMatchObject({ gateMinor: 300, gateCurrency: "SEK" });
+    expect((await owner.post(`/admin/drivers/${driver.id}/payout-adjustments`, { type: "bonus", amount: SEK(-300), reason: "fix", approvalAware: true })).status).toBe(201);
+    expect(await directLine("money.payout_adjustment", driver.id)).toMatchObject({ gateMinor: 300, gateCurrency: "SEK" });
+  });
+});
+
 describe("ruling 9: approvalAware", () => {
   it("over the limit: an older panel (no flag) → 409 admin_update_required, nothing filed or moved; the new panel → 202", async () => {
     await setting(true, { SEK: 100 });
@@ -176,6 +230,9 @@ describe("payouts: the numbers asked are the numbers approved", () => {
     const queue = await finance.get("/admin/approvals?status=pending_approval");
     const listed = (queue.body["items"] as { approvalId: string; run?: unknown }[]).find((i) => i.approvalId === String(asked.body["approvalId"]));
     expect(listed?.run).toEqual({ count: rows.length, total });
+    // Fable fact 2: the requester's zones / role / permissions stay in the stored payload only; the list never returns them.
+    expect(Object.keys(listed!).sort()).toEqual(["action", "amount", "approvalId", "requestedAt", "requestedBy", "run", "status", "targetId", "targetType"]);
+    expect(JSON.stringify(queue.body)).not.toMatch(/_requester|"perms"|"zones"|gateMinor/);
     await db().updateTable("payouts").set({ amount_minor: Number(rows[0]!.amount_minor) + 1 }).where("payout_id", "=", rows[0]!.payout_id).execute();
     const decided = await finance.post(`/admin/approvals/${String(asked.body["approvalId"])}/approve`, {});
     expect([decided.status, decided.body["status"]]).toEqual([200, "rejected"]);
