@@ -29545,7 +29545,14 @@ components:
             (optional Money, the same rule and number: driver and admin views, paid ends only, never on the rider view or
             stream; owner 2026-12-16 ''one Movera fee everywhere''): the driver app''s home and per-trip waybill ''Movera-provision''
             row and the Ride completed ''Moveras provision'' row show it, falling back to moveraKeepsNow on an older server.
-            moveraKeepsNow keeps its meaning and value.'
+            moveraKeepsNow keeps its meaning and value. Admin (owner 2026-12-17, option A): the admin live trip page (the
+            Money card and ''Who gets what'') shows TripProjection.moveraCommission on a paid ride as its own row ''Moveras
+            avgift'' (en "Movera''s fee", fr ''Frais Movera''; printed with a minus, 0 without a sign) next to the net row,
+            which keeps TripProjection.moveraKeepsNow under the label ''Movera behåller nu'' (en ''Movera keeps now'', fr
+            ''Movera garde maintenant''); an older server, a cancel / no-show fee end or a trip under way (no moveraCommission)
+            keeps the single moveraKeepsNow row ''Moveras provision'' as before. For the admin live trip page this REPLACES
+            the one-number rule of moneyBase.commissionRow.admin; the admin still never adds or subtracts, and every other
+            admin place keeps that rule.'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
@@ -57421,7 +57428,14 @@ components:
             same rule and number: driver and admin views, paid ends only, never on the rider view or stream; owner 2026-12-16
             ''one Movera fee everywhere''): the driver app''s home and per-trip waybill ''Movera-provision'' row and the Ride
             completed ''Moveras provision'' row show it, falling back to moveraKeepsNow on an older server. moveraKeepsNow
-            keeps its meaning and value.'
+            keeps its meaning and value. Admin (owner 2026-12-17, option A): the admin live trip page (the Money card and
+            ''Who gets what'') shows TripProjection.moveraCommission on a paid ride as its own row ''Moveras avgift'' (en
+            "Movera''s fee", fr ''Frais Movera''; printed with a minus, 0 without a sign) next to the net row, which keeps
+            TripProjection.moveraKeepsNow under the label ''Movera behåller nu'' (en ''Movera keeps now'', fr ''Movera garde
+            maintenant''); an older server, a cancel / no-show fee end or a trip under way (no moveraCommission) keeps the
+            single moveraKeepsNow row ''Moveras provision'' as before. For the admin live trip page this REPLACES the one-number
+            rule of moneyBase.commissionRow.admin; the admin still never adds or subtracts, and every other admin place keeps
+            that rule.'
         cancelFee:
           allOf:
           - $ref: '#/components/schemas/Money'
