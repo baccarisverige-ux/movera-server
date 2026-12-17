@@ -6528,11 +6528,15 @@ paths:
         one for the admin (it opens the trip''s refund control). One handling whether or not the driver was already paid:
         the take-back is an earnings adjustment dated now, so it lowers the driver''s NEXT payout (a payout may go below 0
         and is carried, olderOwes); an already-made payout, paid or not, is never reopened and no Stripe transfer is reversed.
-        A card dispute on the trip''s payment: while one is OPEN (not closed) the refund is refused, 409 trip_disputed; a
-        LOST dispute''s amount is taken off what can still be refunded (the rider already has that money back), so the same
-        money is never paid twice and the driver''s share never taken twice; a WON (or warning-closed) dispute changes nothing.
-        The reason pick is part of the second-approval request (adminApproval) and the approver cannot change it; the approvals
-        queue shows it; the driver''s share is taken only when the refund really runs.'
+        A card dispute on the trip''s payment (Stripe status): while a FORMAL dispute is open (needs_response or under_review,
+        not closed) the refund is refused, 409 trip_disputed; an open INQUIRY (warning_needs_response, warning_under_review)
+        does not block (refunding the rider is how an inquiry is settled) and the refund''s audit detail carries inquiryOpen
+        true; a LOST dispute''s amount is taken off what can still be refunded (the rider already has that money back); WON
+        and warning_closed change nothing. The driver''s trip share is taken back at most once for money going back to the
+        rider: a lost dispute takes no more than the trip share left after driver_fault refunds and earlier lost disputes
+        of the ride (an inquiry refunded, then escalated and lost for the same money, never takes it twice; pickup pay, bonus
+        and tip are never reached). The reason pick is part of the second-approval request (adminApproval) and the approver
+        cannot change it; the approvals queue shows it; the driver''s share is taken only when the refund really runs.'
       tags:
       - Admin · Trips
       x-actor:

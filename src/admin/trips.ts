@@ -593,16 +593,18 @@ async function refundRoom(ex: Executor, trip: TripRow, amount: Money) {
     throw new ApiError("invalid_transition", "Only a paid trip can be refunded.", { reason: "not_paid", projection: tripProjection(trip, "admin") });
   }
   if (amount.amountMinor <= 0) throw badRequest("The refund must be more than 0.", "invalid_amount");
-  // v0.18.226 P1 step 5 (contract.json#finish.refund.reasons.disputes): an open card dispute = refused; a lost one's money
-  // is already back with the rider (and the driver's share already taken), so it is off the room; a won one changes nothing.
+  // v0.18.226 P1 step 5 (contract.json#finish.refund.reasons.disputes): an open FORMAL dispute = refused; an open inquiry
+  // (warning_*) is not (refunding settles it; noted in the audit); a lost one's money is already back with the rider, so it
+  // is off the room; won and warning_closed change nothing.
   const disputes = await ex.selectFrom("card_disputes").select(["status", "closed_at", "amount_minor"]).where("trip_id", "=", trip.trip_id).execute();
-  if (disputes.some((d) => d.closed_at === null)) throw new ApiError("conflict", "The bank is handling a dispute for this ride. Refund after it is decided.", { reason: "trip_disputed", projection: tripProjection(trip, "admin") });
+  const inquiryOpen = disputes.some((d) => d.closed_at === null && d.status.startsWith("warning_") && d.status !== "warning_closed");
+  if (disputes.some((d) => d.closed_at === null && (d.status === "needs_response" || d.status === "under_review"))) throw new ApiError("conflict", "The bank is handling a dispute for this ride. Refund after it is decided.", { reason: "trip_disputed", projection: tripProjection(trip, "admin") });
   const lost = disputes.filter((d) => d.status === "lost").reduce((sum, d) => sum + Number(d.amount_minor), 0);
   const done = await ex.selectFrom("refunds").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), sql<string>`0`).as("n")).where("trip_id", "=", trip.trip_id).where("status", "=", "done").executeTakeFirstOrThrow();
   const paid = paidByRider(trip);
   const left = paid - Number(done.n) - lost;
   if (amount.amountMinor > left) throw badRequest(`At most ${moneyText({ amountMinor: Math.max(0, left), currency: trip.currency as CurrencyCode })} is left to refund.`, "refund_too_large");
-  return { paid, left };
+  return { paid, left, inquiryOpen };
 }
 
 async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: Date, approved = false): Promise<Record<string, unknown>> {
@@ -699,7 +701,8 @@ export async function adminRefund(trx: Trx, who: Principal, tripId: string, body
   const trip = await adminTrip(trx, who, tripId);
   // Checked now too, so a request that cannot work is refused at once instead of waiting for a second admin.
   expectVersion(trip, rest.expectedVersion, "admin");
-  await refundRoom(trx, trip, rest.amount);
+  const { inquiryOpen } = await refundRoom(trx, trip, rest.amount);
+  if (inquiryOpen) Object.assign(rest, { inquiryOpen: true }); // F1: in the payload, so the audit detail carries it
   const money = { amountMinor: rest.amount.amountMinor, currency: rest.amount.currency, totalMinor: await tripRefundTotal(trx, tripId, rest.amount.currency, now, rest.amount.amountMinor), secondFactor };
   const ran = await runOrRequest<Record<string, unknown>>(trx, who, { action: REFUND_ACTION, targetType: "refund", targetId: tripId, zoneId: trip.zone_id, payload: { ...rest, tripId }, approvePermission: "approval.decide", money }, now);
   return ran.ran ? { status: 201, body: ran.result } : { status: 202, body: ran.pending };
