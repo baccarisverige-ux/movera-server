@@ -91,7 +91,7 @@ S["InvoiceSettingsCommand"] = obj(OrderedDict([("expectedVersion", i(minimum=0))
 S["RideInvoiceLine"] = obj(OrderedDict([
     ("lineType", s(enum=_LT)), ("amountMinor", i("Including VAT.")), ("ratePct", n(minimum=0)), ("exMinor", i()), ("vatMinor", i()),
 ]), ["lineType", "amountMinor", "ratePct", "exMinor", "vatMinor"], _V2B + _IV["vat"], addl=False)
-_SELLER = obj(OrderedDict([("fleetId", ref("Id")), ("name", s()), ("orgNumber", s()), ("address", s()), ("vatRegistered", b()), ("vatNumber", s()), ("licenceNumber", s("Slot; absent today (owner question)."))]),
+_SELLER = obj(OrderedDict([("fleetId", ref("Id")), ("name", s()), ("orgNumber", s()), ("address", s()), ("vatRegistered", b()), ("vatNumber", s()), ("licenceNumber", s("Present when the company has a licence number recorded, absent otherwise (Fleet.licenceNumber at the ride's end, copied into the seller snapshot)."))]),
     ["fleetId", "name", "orgNumber", "address", "vatRegistered"], addl=False)
 S["RideInvoice"] = obj(OrderedDict([
     ("invoiceId", ref("Id")), ("number", s()), ("issuedAt", ref("Timestamp")), ("tripId", ref("Id")), ("rideDay", s(format="date")),

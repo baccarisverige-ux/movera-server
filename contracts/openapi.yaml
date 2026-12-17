@@ -61167,34 +61167,34 @@ components:
       description: 'v0.18.226 (contract.json#sellerDetails.invoice): At every paid end (complete, early end, the driver''s
         cancel with the rider on board) and every fee end (cancel / no-show fee) the server writes ONE seller snapshot per
         trip, in the same transaction: seller (the driver''s fleet at that moment: name, org number, address, and its VAT
-        answer, from-date and VAT number at that moment; licenceNumber slot, always absent today), car (plate, make, model
-        from the accept snapshot), category label, route (pickup, dropoff, startedAt, endedAt), distanceMeters, durationSeconds,
-        recipient (rider first name, guestName), the fare lines, the fee kind (cancel / no_show) and the driver''s fee share,
-        currency, country, the ride''s end DAY in the zone''s time zone. It is never rewritten (a later plate, address or
-        VAT change, or an erased account, changes nothing in it) and is kept for the invoice retention years of the country
-        (setting). No number is given at the end. Trips that ended before this release have no snapshot and never get an invoice.
-        The snapshot never breaks the end of a ride: it is written in a savepoint of the ending transaction, and if it fails
-        (e.g. a zone without a country or time zone: no default country is ever assumed) it is left out, logged at error level
-        with the trip id, and the ride ends as without it (that trip then has no invoice: no_invoice_for_trip). The invoice
-        is made on the FIRST request (rider or admin) and then fixed forever: its number is the next of the SELLER''s own
-        running series <prefix>-<NNNNNN> (prefix = the fleet''s code when it has one (fleets.code, unique, MV-XXXXX), else
-        F + a number from a database sequence (unique), fixed at the first number of that fleet), allocated in the transaction
-        that creates the invoice: unique and without gaps (two first requests at the same time -> one invoice, one number).
-        Invoice date = its creation day; the ride day is printed separately. The receipt''s receiptNumber (finish.receipt)
-        is unchanged and separate. Computed ONCE when the invoice is made and stored on it. Seller VAT status = the one valid
-        on the ride''s end day from the history periods replayed in write order (an entry replaces every earlier-written entry
-        dated on or after its from-date, so an admin''s later back-dated correction counts; contract.json#sellerDetails.vatFrom);
-        when that gives nothing, or ''registered'' without a number (after the owner''s erasure), the seller''s answer stored
-        in the snapshot at the ride''s end; still unknown -> 409 invoice_seller_vat_unknown. A seller address that is empty
-        in the snapshot -> 409 invoice_seller_details_missing (Error.details [address]); an empty address is never printed.
-        Line rules = the country''s invoice settings at creation time (contract.json#sellerDetails.invoice.settings). Each
-        line''s amount INCLUDES VAT; per line: vat = the amount x r / (100 + r) rounded half away from zero to the minor unit,
-        ex = amount - vat, so ex + vat = the amount exactly, per line and in the totals. A seller not registered for VAT:
-        every line has VAT 0 and the invoice carries the country''s exempt sentence (setting). Any line type of the ride whose
-        rule is unset, a country_rate line while the country rate is unset, or (not registered) an unset exempt sentence ->
-        409 invoice_vat_rules_missing with Error.details = the missing names (line types, vatRatePct, exemptText). Each invoice
-        line keeps lineType, ratePct, exMinor, vatMinor with the seller id and the ride''s end day, so the per-seller, per-day,
-        per-rate sums of French e-reporting (from September 2027) are a plain sum later; no export in this version.'
+        answer, from-date and VAT number at that moment; licenceNumber: present when the company has a licence number recorded,
+        absent otherwise), car (plate, make, model from the accept snapshot), category label, route (pickup, dropoff, startedAt,
+        endedAt), distanceMeters, durationSeconds, recipient (rider first name, guestName), the fare lines, the fee kind (cancel
+        / no_show) and the driver''s fee share, currency, country, the ride''s end DAY in the zone''s time zone. It is never
+        rewritten (a later plate, address or VAT change, or an erased account, changes nothing in it) and is kept for the
+        invoice retention years of the country (setting). No number is given at the end. Trips that ended before this release
+        have no snapshot and never get an invoice. The snapshot never breaks the end of a ride: it is written in a savepoint
+        of the ending transaction, and if it fails (e.g. a zone without a country or time zone: no default country is ever
+        assumed) it is left out, logged at error level with the trip id, and the ride ends as without it (that trip then has
+        no invoice: no_invoice_for_trip). The invoice is made on the FIRST request (rider or admin) and then fixed forever:
+        its number is the next of the SELLER''s own running series <prefix>-<NNNNNN> (prefix = the fleet''s code when it has
+        one (fleets.code, unique, MV-XXXXX), else F + a number from a database sequence (unique), fixed at the first number
+        of that fleet), allocated in the transaction that creates the invoice: unique and without gaps (two first requests
+        at the same time -> one invoice, one number). Invoice date = its creation day; the ride day is printed separately.
+        The receipt''s receiptNumber (finish.receipt) is unchanged and separate. Computed ONCE when the invoice is made and
+        stored on it. Seller VAT status = the one valid on the ride''s end day from the history periods replayed in write
+        order (an entry replaces every earlier-written entry dated on or after its from-date, so an admin''s later back-dated
+        correction counts; contract.json#sellerDetails.vatFrom); when that gives nothing, or ''registered'' without a number
+        (after the owner''s erasure), the seller''s answer stored in the snapshot at the ride''s end; still unknown -> 409
+        invoice_seller_vat_unknown. A seller address that is empty in the snapshot -> 409 invoice_seller_details_missing (Error.details
+        [address]); an empty address is never printed. Line rules = the country''s invoice settings at creation time (contract.json#sellerDetails.invoice.settings).
+        Each line''s amount INCLUDES VAT; per line: vat = the amount x r / (100 + r) rounded half away from zero to the minor
+        unit, ex = amount - vat, so ex + vat = the amount exactly, per line and in the totals. A seller not registered for
+        VAT: every line has VAT 0 and the invoice carries the country''s exempt sentence (setting). Any line type of the ride
+        whose rule is unset, a country_rate line while the country rate is unset, or (not registered) an unset exempt sentence
+        -> 409 invoice_vat_rules_missing with Error.details = the missing names (line types, vatRatePct, exemptText). Each
+        invoice line keeps lineType, ratePct, exMinor, vatMinor with the seller id and the ride''s end day, so the per-seller,
+        per-day, per-rate sums of French e-reporting (from September 2027) are a plain sum later; no export in this version.'
       required:
       - invoiceId
       - number
@@ -61243,7 +61243,8 @@ components:
               type: string
             licenceNumber:
               type: string
-              description: Slot; absent today (owner question).
+              description: Present when the company has a licence number recorded, absent otherwise (Fleet.licenceNumber at
+                the ride's end, copied into the seller snapshot).
           additionalProperties: false
         vehicle:
           type: object
