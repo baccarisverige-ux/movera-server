@@ -209,7 +209,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   await checkMinTripLive(trx, quote.zone_id, body);
   // v0.18.10 (contract.json#finish.paymentMethods.booking): off in the zone's admin settings, coming soon (the server does
   // not take it yet) or not a method at all, each with its own reason; never a silent fail.
-  await checkPaymentMethod(trx, quote.zone_id, body.paymentMethod, options.paymentMethods);
+  await checkPaymentMethod(trx, quote.zone_id, body.paymentMethod, options.paymentMethods, { business: (request as { rideProfile?: unknown }).rideProfile === "business" });
   // v0.18.227 BUSINESS-ALL-METHODS (contract.json#cardPayments.businessProfile, owner 2026-12-15 option A): a business
   // ride pays with every zone method, pay in car and the wallet included (checkPaymentMethod above applies as for a
   // personal one). business_profile_card_only (Fable 2 M4, cardPayments.businessProfileBefore) is not sent any more.

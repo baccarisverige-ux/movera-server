@@ -35,6 +35,7 @@ import { pricingProblems } from "./pricingRules.js";
 import { KEPT_KEYS, checkRemoveKeys, withKeptKeys } from "./keptKeys.js";
 import { checkPayRequestSetting } from "../drivers/payRequestSetting.js";
 import { checkRiderFeeStripeSetting } from "./riderFeeStripeSetting.js";
+import { checkAppPaymentMethods } from "../payments/appMethods.js";
 import { perMinWithAppFee } from "../rules/fare.js";
 import { pricingStepsProblem } from "../rules/commissionSteps.js";
 import { randomBytes } from "node:crypto";
@@ -131,6 +132,8 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "country_rules") checkPromotionsNeedCredit(document);
   // v0.18.189 (contract.json#biometricSignIn.setting): CountryRules.biometricSignIn (country standard only; enabled, maxAgeDays).
   if (doc === "country_rules") checkBiometricSignIn(zone.kind, document);
+  // v0.18.229 (contract.json#appPaymentMethods.publish / approveWait): the wait range, then supported, then ready.
+  if (doc === "country_rules") checkAppPaymentMethods(zone.country, document);
   // v0.18.86 J5b (contract.json#commissionSteps.validation): the steps have their own reason and details, so they are
   // checked before the schema (which would answer invalid_document); the warn rule is advisory and never refused here.
   if (doc === "pricing") {

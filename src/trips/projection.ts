@@ -11,6 +11,7 @@ import { cancelPreviewOf } from "./cancelPreview.js";
 import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { statusTarget } from "./etaNow.js";
 import { taximeterOf } from "../finance/taximeter.js";
+import { appPaymentMethodField, viewerPaymentMethod } from "../payments/appMethods.js";
 
 /**
  * TripProjection (contract §2) from a trips row, per viewer: the rider never sees the driver's money
@@ -375,7 +376,9 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
     ...(((row.stop_visits as unknown[] | null) ?? []).length ? { stopVisits: row.stop_visits } : {}),
     fare: money(row.fare_minor, currency),
     fareLines: viewer === "rider" ? lines.filter((l) => !DRIVER_ONLY_LINES.has(l.code)) : lines,
-    paymentMethod: row.payment_method,
+    // v0.18.229 (contract.json#appPaymentMethods.viewers): "card" + appPaymentMethod for the driver / rider; admin: the real id.
+    paymentMethod: viewerPaymentMethod(row.payment_method, viewer),
+    ...appPaymentMethodField(row.payment_method, viewer),
     ...(row.payment_method_id ? { paymentMethodId: row.payment_method_id } : {}),
     // Fable research M1 (contract.json#cardPayments.holdShown): what is held on the rider's card now (rider / admin).
     ...(viewer !== "driver" && row.card_state === "held" && row.hold_amount_minor !== null && row.hold_amount_minor !== undefined ? { cardHold: { amount: money(Number(row.hold_amount_minor), currency) } } : {}),

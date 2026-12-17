@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.227",
+  "version": "0.18.229",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -66,19 +66,25 @@
     "apple_pay",
     "google_pay",
     "cash",
-    "wallet"
+    "wallet",
+    "klarna",
+    "revolut_pay",
+    "link"
   ],
   "paymentMethodAliases": {
     "note": "Read-only aliases accepted for one release (v0.3 ids). Never sent. v0.18.10: google / google_pay removed (owner G8 item 2: no Google Pay). v0.18.223: google_pay is a PaymentMethod again (cardPayments.googlePay); the alias 'google' stays removed.",
     "apple": "apple_pay"
   },
   "zonePaymentMethods": {
-    "note": "Owner Q7, changed by owner G8 item 2 (2026-10-29, v0.18.10): every country offers at most these methods, in this order: cash (shown as 'Pay in car'), card, Apple Pay. Google Pay is removed everywhere. config paymentMethods is the admin's per-country / per-zone on list (a subset); the server adds what it can take today (finish.paymentMethods.served). No swish, no d17. The wallet is not a method here: it is one balance per currency, used first (features.wallet, wallet.usedFirst). v0.18.223 (cardPayments.googlePay, owner 2026-12-14): google_pay is back after apple_pay, Android only.",
+    "note": "Owner Q7, changed by owner G8 item 2 (2026-10-29, v0.18.10): every country offers at most these methods, in this order: cash (shown as 'Pay in car'), card, Apple Pay. Google Pay is removed everywhere. config paymentMethods is the admin's per-country / per-zone on list (a subset); the server adds what it can take today (finish.paymentMethods.served). No swish, no d17. The wallet is not a method here: it is one balance per currency, used first (features.wallet, wallet.usedFirst). v0.18.223 (cardPayments.googlePay, owner 2026-12-14): google_pay is back after apple_pay, Android only. v0.18.229 (appPaymentMethods): klarna, revolut_pay and link follow google_pay; each is offered only behind its country switch and the server's readiness (appPaymentMethods.served), never as a tip method.",
     "values": [
       "cash",
       "card",
       "apple_pay",
-      "google_pay"
+      "google_pay",
+      "klarna",
+      "revolut_pay",
+      "link"
     ]
   },
   "languages": {
@@ -7743,7 +7749,10 @@
         "cash",
         "card",
         "apple_pay",
-        "google_pay"
+        "google_pay",
+        "klarna",
+        "revolut_pay",
+        "link"
       ],
       "removed": [
         "google_pay"
@@ -15417,5 +15426,342 @@
     "riderApp": "Search: a result inside an enabled airport (or of type airport) shows a plane icon and an 'Airport' tag; tapping it as pickup or destination (and Set pickup / Set location with the pin at an airport) opens the airport screen: map + draggable sheet (keeps the top 15% map), title '<name> (<code>)', Terminal | Airline switch (Terminal default, selected #3D72EE white text), a 3D wheel with a tick sound and a light haptic per row, an airline A-Z list with Popular and initials circles, a pop-up for airlines with several terminals; the Set location pin (black) snaps only to the points.",
     "seed": "fixtures/airport_pickup.json: ARN (Terminals 2 & 3, Terminal 4, Terminal 5), BMA (one point), CDG (1, 2A-2G, 3), ORY (1-4). Every coordinate and airline is UNCONFIRMED (confirmed false); all seeded airports start disabled; the admin edits and enables them.",
     "migration": "Additive: one new table airport_pickups (one row per airport, the document as JSON, version, enabled). A never-saved airport reads as the seed (version 0, disabled) on the admin side; PUT with expectedVersion 0 creates it. The trip keeps airportPointId / airportLabel inside its pickup / drop-off place (no new trip column)."
+  },
+  "businessReceiptEmail": {
+    "since": "0.18.227",
+    "note": "v0.18.227 (P2b payment screens D-5, owner 2026-12-15 pictures 9a-9g, Rules plan/PAYMENT-3-BUILDERS-2026-12-16.md row P2b): a Business rider's WORK E-MAIL, the address the receipts of his business rides go to. One per rider, proved with a 6-digit code sent to that address. Its own server tables (migration 0195: rider_business_receipt_emails one row per rider { email, verified_at }, rider_business_receipt_email_challenges); it is NOT the account e-mail (emailVerified) and changes nothing there. Additive; X-Api-Version stays 0.5. Rider app and admin only; the driver app is not affected.",
+    "numbers": {
+      "codeLength": 6,
+      "expiresSeconds": 600,
+      "resendAfterSeconds": 60,
+      "maxWrongTries": 5,
+      "sentPerHour": 3,
+      "startsPerHour": 10,
+      "maxLength": 200,
+      "note": "A code has 6 digits and lasts 600 s (10 minutes). A new code for the same address only 60 s after the last one (otp_resend_too_soon). At most 5 wrong tries; the wrong tries of the last hour carry over to a new code, so a rider at 5 gets no new code until the newest code that reached 5 is an hour old (otp_too_many_attempts). Per hour, counted for the rider AND for the address (sha256 of the lower-cased address) separately: at most 3 starts whose e-mail was sent (delivery 'sent'; a 'pending_provider' start does not use one of the 3, as emailVerified.delivery) and at most 10 starts of any kind (429 change_too_many). The limits hold across server copies (per-rider and per-address database locks). The address is at most 200 characters after trimming, lower-cased."
+    },
+    "read": "GET /rider/business-receipt-email (rider): 200 { verified: { email, verifiedAt } | null, pending: { challengeId, email, expiresAt, resendAt } | null }. verified = the address the receipts go to now; pending = the newest code still open (not expired), so the app reopens on the code step after leaving the screen. An older server answers 404: the apps hide the Receipts section (never an error).",
+    "start": "POST /rider/business-receipt-email/start (rider) { email } (also Resend and a new address): 202 { challengeId, expiresAt, resendAt, delivery: 'sent' | 'pending_provider' }. The address is trimmed and lower-cased; a new code ends the rider's open one. The e-mail (subject and text in the rider's language sv / fr / en, valid 10 minutes, the code itself never stored, only sha256(challengeId:code)) is sent after the limits; delivery is never 'sent' unless the provider accepted it (emailVerified.delivery). Refusals: 400 invalid_request reason invalid_email (not an address or over 200 characters); 429 rate_limited reason otp_resend_too_soon (Retry-After = the seconds left of the 60), otp_too_many_attempts (Retry-After = until the newest code that reached 5 wrong tries is an hour old) or change_too_many (Retry-After 3600). Nothing is stored or sent on a refusal.",
+    "verify": "POST /rider/business-receipt-email/verify (rider) { challengeId, code }: 200 { email, verifiedAt }; the address becomes the rider's verified one, replacing the old one, and the code is used up. Refusals: 400 invalid_request reason invalid_email_challenge (no such code, or another rider's), invalid_otp_code (wrong code: one wrong try more); 400 otp_expired (code older than 10 minutes); 429 rate_limited reason otp_too_many_attempts (5 wrong tries: ask for a new code). The verified address is never changed by a refusal.",
+    "change": "Owner 2026-12-16 (option a): to change a VERIFIED work e-mail the rider taps the verified row and the address field opens again (no Change button on the verified row, no new picture). The old address stays verified, shown above the field, and the receipts keep going to it until the new one is verified; going back without verifying changes nothing. 'Change' under the code (picture 9f) goes back to the address as typed. No DELETE route (the pictures show Change only).",
+    "admin": "GET /admin/riders/{riderId}/business-receipt-email (riders.read; zone scope): 200 { riderId, status: 'none' | 'verified', email: string | null, verifiedAt: timestamp | null, sensitiveMasked?: true }. Read only. The address is masked like the rider's own e-mail (sensitiveMasked true) unless the admin may see sensitive rider data. Refusals: 404 not_found reason rider_not_found; 403 forbidden reason zone_out_of_scope. The admin rider page shows one row 'Work e-mail' with the address and Verified / Not verified; the row is hidden when the route is missing (older server), forbidden or fails.",
+    "hook": "For P1's receipt e-mail (later): the server function businessReceiptAddressForRider(executor, riderId) -> string | null (src/riders/businessReceiptEmail.ts) gives the VERIFIED work address or null; a pending code is never an address. Name, file and shape stay stable.",
+    "privacy": "The address is never written to logs (apps and server); it travels only in request and answer bodies. Codes are stored only as sha256. Typed addresses are kept only as long as the limits need them: codes older than 24 hours are deleted at the next start, and after a verify the rider's codes for OTHER addresses older than one hour are deleted. Account erasure deletes both tables' rows of the rider.",
+    "apps": {
+      "rider": "Section 'Receipts' at the bottom of the Payments tab and of the Payment sheet, Business profile only (pictures 9a-9c; mounted in step D-2): 9d '+ Work e-mail / Add work e-mail to get receipts' (orange #B54708) -> 9e address field (e-mail keyboard) + Verify, 'We send a code to this e-mail.' -> 9f 6-digit code (number pad, one-time-code autofill), 'Resend m:ss' counting down to resendAt, then 'Resend'; 'Code sent to <address> · Change' -> 9g envelope, address, 'Verified', check mark. The verified row is one screen-reader button 'Work e-mail, Verified, <address>, Change'. Error reasons -> texts: invalid_email -> invalid; invalid_otp_code -> wrongCode; otp_expired and invalid_email_challenge -> expired; otp_too_many_attempts -> tooManyWrong; change_too_many -> tooManyCodes; otp_resend_too_soon -> waitIn (from Retry-After); delivery 'pending_provider' -> notSent; anything else -> failed.",
+      "admin": "Rider page: read-only row 'Work e-mail' (texts.admin.workEmail) with the address (masked unless allowed) and the badge Verified / Not verified (emailVerified.texts).",
+      "driver": "Not affected (no screen, field or call)."
+    },
+    "texts": {
+      "rider": {
+        "receiptsTitle": {
+          "en": "Receipts",
+          "fr": "Reçus",
+          "sv": "Kvitton"
+        },
+        "workEmailTitle": {
+          "en": "Work e-mail",
+          "fr": "E-mail professionnel",
+          "sv": "Jobbmejl"
+        },
+        "workEmailAddHint": {
+          "en": "Add work e-mail to get receipts",
+          "fr": "Ajoutez un e-mail professionnel pour recevoir les reçus",
+          "sv": "Lägg till jobbmejl för att få kvitton"
+        },
+        "workEmailFieldLabel": {
+          "en": "Work e-mail",
+          "fr": "E-mail professionnel",
+          "sv": "Jobbmejl"
+        },
+        "workEmailVerify": {
+          "en": "Verify",
+          "fr": "Vérifier",
+          "sv": "Verifiera"
+        },
+        "workEmailWeSend": {
+          "en": "We send a code to this e-mail.",
+          "fr": "Nous envoyons un code à cette adresse.",
+          "sv": "Vi skickar en kod till den här adressen."
+        },
+        "workEmailCodeLabel": {
+          "en": "Code from the e-mail",
+          "fr": "Code reçu par e-mail",
+          "sv": "Kod från mejlet"
+        },
+        "workEmailResendIn": {
+          "en": "Resend {time}",
+          "fr": "Renvoyer {time}",
+          "sv": "Skicka igen {time}"
+        },
+        "workEmailResend": {
+          "en": "Resend",
+          "fr": "Renvoyer",
+          "sv": "Skicka igen"
+        },
+        "workEmailCodeSentTo": {
+          "en": "Code sent to {email}",
+          "fr": "Code envoyé à {email}",
+          "sv": "Kod skickad till {email}"
+        },
+        "workEmailChange": {
+          "en": "Change",
+          "fr": "Modifier",
+          "sv": "Ändra"
+        },
+        "workEmailVerified": {
+          "en": "Verified",
+          "fr": "Vérifié",
+          "sv": "Verifierad"
+        },
+        "workEmailInvalid": {
+          "en": "Enter a valid e-mail.",
+          "fr": "Saisissez une adresse e-mail valide.",
+          "sv": "Skriv en giltig e-postadress."
+        },
+        "workEmailWrongCode": {
+          "en": "That code is not right.",
+          "fr": "Ce code n’est pas correct.",
+          "sv": "Koden stämmer inte."
+        },
+        "workEmailExpired": {
+          "en": "The code expired. Ask for a new one.",
+          "fr": "Le code a expiré. Demandez-en un nouveau.",
+          "sv": "Koden har gått ut. Be om en ny."
+        },
+        "workEmailTooManyWrong": {
+          "en": "Too many wrong codes. Try again later.",
+          "fr": "Trop de codes erronés. Réessayez plus tard.",
+          "sv": "För många fel koder. Försök igen senare."
+        },
+        "workEmailTooManyCodes": {
+          "en": "Too many codes asked. Try again later.",
+          "fr": "Trop de codes demandés. Réessayez plus tard.",
+          "sv": "För många koder. Försök igen senare."
+        },
+        "workEmailWaitIn": {
+          "en": "You can ask for a new code in {time}.",
+          "fr": "Vous pourrez demander un nouveau code dans {time}.",
+          "sv": "Du kan be om en ny kod om {time}."
+        },
+        "workEmailNotSent": {
+          "en": "We could not send the e-mail right now. Try again in a moment.",
+          "fr": "Nous n’avons pas pu envoyer l’e-mail. Réessayez dans un instant.",
+          "sv": "Vi kunde inte skicka mejlet just nu. Försök igen om en stund."
+        },
+        "workEmailFailed": {
+          "en": "Something went wrong. Try again.",
+          "fr": "Un problème est survenu. Réessayez.",
+          "sv": "Något gick fel. Försök igen."
+        }
+      },
+      "admin": {
+        "workEmail": {
+          "en": "Work e-mail",
+          "fr": "E-mail professionnel",
+          "sv": "Jobbmejl"
+        }
+      },
+      "mailSubject": {
+        "en": "Your Movera code",
+        "fr": "Votre code Movera",
+        "sv": "Din Movera-kod"
+      }
+    },
+    "rule0": "Order: contract -> server (migration 0195, the four routes, the hook function, erasure) -> admin (read-only row) -> driver (not affected) -> rider (Receipts section; mounted on the Payments tab / Payment sheet in D-2)."
+  },
+  "appPaymentMethods": {
+    "since": "0.18.229",
+    "note": "P2 step K (owner order 2026-12-16; Fable K0 ruling): Klarna, Revolut Pay and Link as payment methods. Each has its own country switch (default OFF) AND a server readiness value (all false in this version), so nothing a rider can reach changes until a later server release marks a method ready after a recorded Stripe test-mode run. The hold flow (redirect / app switch, capture, renewal) is a later step; this version defines the methods, the switches, the served rule, the viewer rule, the refusals and the driver texts.",
+    "methods": [
+      "klarna",
+      "revolut_pay",
+      "link"
+    ],
+    "switch": {
+      "document": "country_rules",
+      "key": "appPaymentMethods",
+      "standardOnly": true,
+      "defaults": {
+        "klarna": {
+          "enabled": false
+        },
+        "revolut_pay": {
+          "enabled": false
+        },
+        "link": {
+          "enabled": false
+        },
+        "approveWaitSeconds": 120
+      },
+      "rule": "CountryRules.appPaymentMethods { klarna: { enabled }, revolut_pay: { enabled }, link: { enabled } } on the country standard only (a zone's own value is ignored), like riderFeeStripe. Missing = off; any other shape = 400 invalid_document. Admin › Settings › Payment methods › Pay in the app."
+    },
+    "support": {
+      "klarna": {
+        "SE": [
+          "SEK"
+        ],
+        "FR": [
+          "EUR"
+        ]
+      },
+      "revolut_pay": {
+        "FR": [
+          "EUR"
+        ]
+      },
+      "link": {
+        "SE": [
+          "SEK"
+        ],
+        "FR": [
+          "EUR"
+        ]
+      }
+    },
+    "supportNote": "Where Stripe offers the method on paper (country of the platform account and currency): Klarna SE + FR, Revolut Pay FR only (no SEK), Link SE + FR. A server constant, not a setting.",
+    "ready": {
+      "klarna": {
+        "SE": false,
+        "FR": false
+      },
+      "revolut_pay": {
+        "FR": false
+      },
+      "link": {
+        "SE": false,
+        "FR": false
+      }
+    },
+    "readiness": "A method is ready in a country only after a recorded Stripe test-mode run of the real ride flow (hold, capture less, cancel of an unused hold, partial refund, Connect as the server pays drivers, and off-session where a ride rule needs it); the value is set by a server release, never by an admin. All values are false in v0.18.229. While false the admin switch is locked ('Not ready: the payment test for this method has not been done').",
+    "served": "A method of this list is in RiderAppConfig.paymentOptions (and the served zone paymentMethods list) only when ALL hold: the country switch is on; it is supported there for the zone's currency; it is ready there; the zone's cardPayments.on is true; the server has Stripe; the country is not cash-only; the admin's zone paymentMethods list includes it; and the rider app's X-Contract-Version header is at least 0.18.229 (missing or older = the methods are left out of both lists). Otherwise it is left out entirely: never listed as coming_soon.",
+    "viewers": {
+      "driver": "Every trip read of the driver (GET and command answers), his stream (and its replays) and offers say paymentMethod \"card\" when the trip's method is klarna, revolut_pay or link, plus the optional appPaymentMethod with the real id. An older driver app therefore shows 'Paid by card – collect nothing' (cashToCollect stays 0) and is never shown a cash screen; a v0.18.229 driver app reads appPaymentMethod and shows 'Paid in the app – collect nothing'.",
+      "rider": "The rider's trip reads and stream say paymentMethod \"card\" plus appPaymentMethod with the real id, the same way, so an older rider app never meets an id it cannot show. Only requests (booking, switch) and paymentOptions carry the real ids, gated by the version rule of served.",
+      "admin": "The admin always sees the real id (trip, lists, receipts)."
+    },
+    "booking": "POST /trips, PATCH /trips/{tripId} (switch) and the upgrade with klarna, revolut_pay or link where it is not served (switch off, not supported, not ready, currency not supported, older app) are 400 invalid_request reason payment_method_not_available, the same as any unknown method: no Stripe call and no trip row. A switch TO one of them during a ride is refused the same way.",
+    "business": "A business ride (rideProfile business) with klarna is 400 invalid_request reason payment_method_not_for_business (Klarna is for consumers only; owner 2026-12-15 'Klarna hidden in Business'). business_profile_card_only is never reused: it meant the opposite rule and is not sent since v0.18.227.",
+    "publish": "Admin publish of country_rules with appPaymentMethods.<m>.enabled true where the method is not supported for that country = 400 payment_method_not_supported_here; supported but not ready = 400 payment_method_not_ready. enabled false is always accepted.",
+    "adminRead": "GET /admin/config/country_rules?country=XX serves the read-only appPaymentMethodsStatus { klarna|revolut_pay|link: { supported, ready } } so the admin can show the true lock reason.",
+    "errors": {
+      "payment_method_not_supported_here": "400 invalid_request: the method is not offered by the payment company in that country or currency (publish)",
+      "payment_method_not_ready": "400 invalid_request: the payment test of the method has not been done yet (publish)",
+      "payment_method_not_for_business": "400 invalid_request: a business ride cannot be paid with Klarna (booking)",
+      "approve_wait_out_of_range": "400 invalid_request: approveWaitSeconds must be a whole number of seconds from 30 to 600 (publish)"
+    },
+    "errorTexts": {
+      "payment_method_not_supported_here": {
+        "en": "This payment method is not offered in this country.",
+        "sv": "Den här betalningsmetoden erbjuds inte i det här landet.",
+        "fr": "Ce moyen de paiement n'est pas proposé dans ce pays."
+      },
+      "payment_method_not_ready": {
+        "en": "Not ready: the payment test for this method has not been done.",
+        "sv": "Inte klar: betalningstestet för den här metoden är inte gjort.",
+        "fr": "Pas prêt : le test de paiement de ce moyen n'a pas été fait."
+      },
+      "payment_method_not_for_business": {
+        "en": "Klarna cannot be used for business rides. Choose another method.",
+        "sv": "Klarna kan inte användas för företagsresor. Välj en annan metod.",
+        "fr": "Klarna ne peut pas être utilisé pour les courses professionnelles. Choisissez un autre moyen."
+      },
+      "approve_wait_out_of_range": {
+        "en": "The wait for approval must be from 30 seconds to 10 minutes.",
+        "sv": "Väntetiden för godkännande måste vara mellan 30 sekunder och 10 minuter.",
+        "fr": "Le délai d'approbation doit être compris entre 30 secondes et 10 minutes."
+      }
+    },
+    "redirect": "Reserved for the hold step (not sent in v0.18.229): an app method that needs the rider's approval in another app answers the existing 402 conflict payment_action_required with details [\"paymentIntentId:pi_…\", \"nextAction:redirect\"]; the app finishes it with Stripe (returnURL movera-rider://stripe-redirect) and repeats with paymentMethodId = that pi_, adopted only when held. Card holds keep allow_redirects never, byte for byte.",
+    "rideRules": {
+      "note": "Each rule carries its own status: 'decided by owner 2026-12-16' (or 2026-12-17), 'open' (no value invented) or 'waiting for owner confirmation'. They apply to the later hold step; nothing here is served before a method is ready.",
+      "routeChange": {
+        "status": "decided by owner 2026-12-16",
+        "rule": "A route change that raises the price on a Klarna or Revolut Pay ride needs the rider to APPROVE AGAIN in the Klarna / Revolut app during the ride; the new route and price are NOT applied until approved. Not approved (refused, or no answer within appPaymentMethods.approveWaitSeconds): the ride AUTO-SWITCHES to the rider's saved card and the route change goes through on the card's normal hold. How it is made safe (part of the rule): (1) the card hold for the whole ride (current price less what the wallet covers, with holdPercent, as a normal switch to card) is placed FIRST; only when it succeeds is the ride switched, the route change applied and the Klarna / Revolut hold released; card refused or the bank asks to confirm = nothing changes (no switch, no route change, the ride continues as booked); (2) only the rider's default method for the ride's profile, and only when it is a usable SAVED CARD (a rider_cards row of that rider, not removed, not expired), never a choice among several cards; an Apple Pay / Google Pay wallet token is not a saved card, so such a default is the case 'no usable saved card' (noSavedCard: the route is not changed); (3) it counts as one switch for cardPayments.switchLimit and goes through the card-attempt limits like any card attempt; (4) the rider is told at once in the app and by push which card and the new held amount (autoSwitchedToCard)."
+      },
+      "noSavedCard": {
+        "status": "decided by owner 2026-12-17",
+        "rule": "No usable saved card and no approval: the route is NOT changed and the ride continues at the booked price. This includes a profile default that is an Apple Pay / Google Pay wallet token (not a saved card)."
+      },
+      "consent": {
+        "status": "decided by owner 2026-12-17",
+        "rule": "Owner: \"Card saved it's treated as card.\" The auto-switch uses the saved card as a normal card payment under the normal card rules and terms: no special consent line before it, no extra Terms sentence. The notice after the switch (autoSwitchedToCard) stays."
+      },
+      "approveWait": {
+        "status": "decided by owner 2026-12-17",
+        "rule": "2 minutes by default, an admin setting: appPaymentMethods.approveWait."
+      },
+      "switchTo": {
+        "status": "decided by owner 2026-12-16",
+        "rule": "A running ride cannot switch TO klarna or revolut_pay; only to card / Apple Pay / Google Pay. FROM them to a card method is allowed; never to pay in car (locked like card)."
+      },
+      "switchToLink": {
+        "status": "open",
+        "rule": "No switch TO link during a ride either (no rider entry point exists; the owner parked Link's entry)."
+      },
+      "bookedRevolutPay": {
+        "status": "decided by owner 2026-12-16",
+        "rule": "Revolut Pay for rides now and rides booked up to 5 days ahead (revolutPayMaxAheadDays 5, below the zone's maxAheadDays). Further ahead = 400 invalid_request reason booking_too_far with details ['limit:5', 'method:revolut_pay']. The rider learns it before choosing the time: the served paymentOptions item of revolut_pay carries maxAheadDays 5 (reserved for the hold step: sent only once a method is served)."
+      },
+      "bookedKlarna": {
+        "status": "decided by owner 2026-12-16",
+        "rule": "Klarna for booked rides within the zone's window (its hold lasts 28 days)."
+      },
+      "bookedLink": {
+        "status": "open",
+        "rule": "Link: like the card behind it, after the proof run."
+      },
+      "aboveHoldKlarna": {
+        "status": "decided by owner 2026-12-16",
+        "rule": "Klarna ride ending above its hold: the held amount is captured; the rest becomes wallet debt taken with the next in-app ride; never a daily retry on Klarna; the debt is stored without a payment method (payment_method_id null) and no end-of-ride off-session try is made (P3 rule; done in the hold step in P3's files, reviewed by P3's supervisor)."
+      },
+      "aboveHoldRevolutLink": {
+        "status": "open",
+        "rule": "Revolut Pay / Link: as card only if the proof run shows off-session works, else the Klarna rule."
+      },
+      "revolutPayMaxAheadDays": 5,
+      "autoSwitchedToCard": {
+        "title": {
+          "en": "Paid with your card now",
+          "sv": "Betalas nu med ditt kort",
+          "fr": "Payé maintenant avec votre carte"
+        },
+        "body": {
+          "en": "You did not approve the new price in {method}, so your {card} is used for this ride. Held now: {amount}.",
+          "sv": "Du godkände inte det nya priset i {method}, så ditt {card} används för den här resan. Reserverat nu: {amount}.",
+          "fr": "Vous n'avez pas approuvé le nouveau prix dans {method} : votre {card} est utilisée pour cette course. Bloqué maintenant : {amount}."
+        },
+        "note": "In the app and by push (kind payment_auto_switched); {card} is brand + last 4 from the server, {amount} the new held amount, {method} Klarna or Revolut Pay."
+      }
+    },
+    "tips": "Tips are never paid with klarna, revolut_pay or link (TipMethod stays cash, card, apple_pay, google_pay; card tips are themselves coming soon).",
+    "toProve": [
+      "To prove: Revolut Pay - a saved method takes an off-session MANUAL-capture hold (Stripe shows only automatic capture).",
+      "To prove: Link - how long a hold lasts (capture_before on the charge); the server assumes 5 days until proven.",
+      "To prove: Link - capture of less than the hold.",
+      "To prove: Revolut Pay and Link - on_behalf_of and separate charges and transfers to a connected account as the server pays drivers.",
+      "To prove: Klarna - off-session charges (Stripe: private preview; expected to fail).",
+      "To prove: each method - the full ride path hold, capture less, cancel of an unused hold, partial refund, with ids and statuses recorded."
+    ],
+    "driverTexts": {
+      "paidInAppCollectNothing": {
+        "en": "Paid in the app – collect nothing",
+        "sv": "Betalt i appen – ta inte betalt",
+        "fr": "Payé dans l'app – rien à encaisser"
+      },
+      "paidInAppCollectNothingSub": {
+        "en": "The rider paid in the app with Klarna, Revolut Pay or Link. Take no money from the rider.",
+        "sv": "Resenären betalade i appen med Klarna, Revolut Pay eller Link. Ta inte emot några pengar.",
+        "fr": "Le passager a payé dans l'app avec Klarna, Revolut Pay ou Link. N'encaissez rien."
+      }
+    },
+    "servedItem": "Reserved for the hold step: a served paymentOptions item of revolut_pay carries maxAheadDays (rideRules.revolutPayMaxAheadDays 5); other items carry none.",
+    "approveWait": {
+      "key": "appPaymentMethods.approveWaitSeconds",
+      "default": 120,
+      "min": 30,
+      "max": 600,
+      "rule": "Owner 2026-12-16/17: how long the rider has to approve a price-raising route change in the Klarna / Revolut app before the auto-switch to the saved card (routeChange). An admin setting on the country standard, beside the switches: CountryRules.appPaymentMethods.approveWaitSeconds, whole seconds 30-600, default 120 (2 minutes) when missing. Outside the range or not a whole number = 400 invalid_request reason approve_wait_out_of_range. Changes are audited like every config publish. Editable even while the methods are not ready. Read by the later hold step (one server reader)."
+    }
   }
 }
