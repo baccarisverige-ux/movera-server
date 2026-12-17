@@ -18,6 +18,7 @@ import { ADMIN_ROLES, permissionsOf, type AdminRole } from "./permissions.js";
 import { requireFreshSecondFactor, withSecondFactorFailures, type SecondFactorProof } from "./secondFactor.js";
 import { enrolledAt } from "./totp.js";
 import "../payments/cardSchema.js";
+import { alertOnce } from "../payments/cardEvents.js";
 
 /**
  * v0.18.226 (contract.json#adminApproval; fix plan 13b, owner Q5 + P1 4a "START ON"): admin refunds above a maximum per
@@ -119,8 +120,15 @@ export async function sendApprovedFeeRefunds(db: Db, now: Date): Promise<number>
       sent++;
     } catch (error) {
       if (error instanceof ApiError && (error.options.reason === "no_stripe_payment" || error.status === 409)) {
-        // Nothing left to refund (already refunded since): closed, never retried for ever.
-        await recordOp(db, op.op_key, { id: op.op_key, ok: false, result: { reason: error.options.reason ?? "conflict" } }, now);
+        // Nothing left to refund (already refunded since): closed, never retried for ever. Fable S1: a second admin
+        // approved money back and none moved, so one audit line and one card alert say so (same transaction).
+        const why = error.options.reason ?? "conflict";
+        await db.transaction().execute(async (trx) => {
+          await recordOp(trx, op.op_key, { id: op.op_key, ok: false, result: { reason: why } }, now);
+          const trip = await trx.selectFrom("trips").select("zone_id").where("trip_id", "=", p.tripId).executeTakeFirst();
+          await audit(trx, { adminId: null, action: `${FEE_REFUND_ACTION}.approved_not_sent`, targetType: "rider", targetId: p.riderId, zoneId: trip?.zone_id ?? null, detail: { tripId: p.tripId, approvalId: p.approvalId ?? null, requestedBy: p.requestedBy, reason: why }, at: now });
+          await alertOnce(trx, `approved_fee_refund_not_sent:${op.op_key}`, { zoneId: trip?.zone_id ?? null, tripId: p.tripId, title: "An approved fee refund was not sent", detail: `Nothing left to refund on the fee's card payment (${why}). Rider ${p.riderId}, approval ${p.approvalId ?? "-"}.` }, now);
+        });
         continue;
       }
       await noteFailure(db, op.op_key, error, now);

@@ -178,6 +178,31 @@ describe("A4: an approved fee refund goes to Stripe exactly once, through the ou
   });
 });
 
+describe("S1: an approved fee refund with nothing left to send is closed loudly", () => {
+  it("approved, then refunded elsewhere → no Stripe call, op closed, ONE audit line approved_not_sent + ONE card alert; again = nothing new", async () => {
+    await setting(true, { SEK: 100 });
+    const refunds: string[] = [];
+    setApprovalStripe({ refund: async (i: { paymentIntentId: string }) => (refunds.push(i.paymentIntentId), { id: `re_${i.paymentIntentId}` }) } as unknown as StripeApi);
+    const tripId = await completedTrip();
+    await db().insertInto("rider_fees").values({ trip_id: tripId, rider_id: rider.id, kind: "cancel", currency: "SEK", amount_minor: 6000, status: "paid", created_at: sim.clock.now }).execute();
+    await db().insertInto("stripe_payments").values({ payment_intent_id: `pi_s1_${tripId}`, purpose: "rider_fee", subject_id: rider.id, ref_id: tripId, currency: "SEK", amount_minor: 6000, status: "succeeded", client_secret: null, refund_id: null, created_at: sim.clock.now, paid_at: sim.clock.now, refunded_at: null }).execute();
+    const asked = await owner.post(`/admin/riders/${rider.id}/fees/${tripId}/stripe-refund`, { reason: "fee was wrong" });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+    const financeWho = { actor: "admin" as const, subjectId: finance.id, sessionId: "s", zones: ["*"], role: "finance", perms: ["approval.decide", "finance.edit"] };
+    await db().transaction().execute((trx) => decideApproval(trx, financeWho, String(asked.body["approvalId"]), "approve", undefined, sim.clock.now));
+    // Refunded some other way before the card job runs: nothing is left.
+    await db().updateTable("stripe_payments").set({ status: "refunded" }).where("payment_intent_id", "=", `pi_s1_${tripId}`).execute();
+    expect(await sendApprovedFeeRefunds(db(), sim.clock.now)).toBe(0);
+    expect(await sendApprovedFeeRefunds(db(), sim.clock.now)).toBe(0);
+    expect(refunds).toEqual([]);
+    const lines = await db().selectFrom("admin_audit").select(["detail"]).where("action", "=", "rider.fee_stripe_refund.approved_not_sent").where("target_id", "=", rider.id).execute();
+    expect(lines).toHaveLength(1);
+    expect(JSON.stringify(lines[0]!.detail)).toContain("no_stripe_payment");
+    expect(await db().selectFrom("card_alerts").select("title").where("trip_id", "=", tripId).where("alert_key", "like", "approved_fee_refund_not_sent:%").execute()).toEqual([{ title: "An approved fee refund was not sent" }]);
+    expect((await db().selectFrom("card_ops").select("status").where("kind", "=", "approved_fee_refund").where("ref_id", "=", rider.id).execute()).map((o) => o.status).filter((st) => st === "pending")).toEqual([]);
+  });
+});
+
 describe("A6: admin_audit is append-only in the database", () => {
   it("UPDATE, DELETE and TRUNCATE are refused; INSERT works", async () => {
     await expect(db().updateTable("admin_audit").set({ action: "changed" }).execute()).rejects.toThrow(/append-only/);
