@@ -47,7 +47,12 @@ async function inReview(ownerKind: "driver" | "vehicle", ownerId: string, type: 
   return row.document_id;
 }
 
-const review = (id: string, body: unknown, headers = sup) => call(app, "POST", `/admin/documents/${id}/review`, headers, body);
+/** v0.18.226 versionGate: an admin panel of this version declares it; the fields are required only then. */
+const NEW_PANEL = { "x-contract-version": "0.18.226" };
+const review = (id: string, body: unknown, headers: Record<string, string> = { ...sup, ...NEW_PANEL }) => call(app, "POST", `/admin/documents/${id}/review`, headers, body);
+/** The other typed fields of a company_registration (P1d-2): the address in SE; the address and the VAT answer in FR. */
+const SE_KBIS = { address: "Testgatan 1, 151 72 Södertälje" };
+const FR_KBIS = { address: "1 rue de Paris, 75001 Paris", vat: { registered: false } };
 const fleetOf = (fleetId: string) => database.db.selectFrom("fleets").selectAll().where("fleet_id", "=", fleetId).executeTakeFirstOrThrow();
 const audits = async () => JSON.stringify((await database.db.selectFrom("admin_audit").select(["action", "detail"]).execute()));
 
@@ -68,13 +73,14 @@ afterAll(async () => {
   await database.drop();
 });
 
-describe("old admin build (today's body) on each of the four types", () => {
-  it("approve is 400 with its reason and a plain text without a number; reject still works", async () => {
+describe("versionGate: a panel of 0.18.226 without the fields is refused; an older panel approves as before", () => {
+  it("a 0.18.226 panel: approve is 400 with its reason and a plain text without a number; reject still works", async () => {
     const cases: Array<[string, () => Promise<string>, Record<string, unknown>, string]> = [
       ["taxi_traffic_permit", () => inReview("driver", se.ownerId, "taxi_traffic_permit"), { expiresAt: "2028-01-01T00:00:00Z" }, "licence_number_required"],
       ["vtc_register_certificate", () => inReview("driver", fr.ownerId, "vtc_register_certificate"), { issuedAt: "2026-01-02T00:00:00Z" }, "licence_number_required"],
       ["company_registration", () => inReview("driver", fr.ownerId, "company_registration"), { issuedAt: "2026-12-01T00:00:00Z" }, "org_number_confirm_required"],
-      ["vehicle_registration", () => inReview("vehicle", se.vehicleId, "vehicle_registration"), { expiresAt: "2028-01-01T00:00:00Z" }, "plate_confirm_required"],
+      ["vehicle_registration", () => inReview("vehicle", se.vehicleId, "vehicle_registration"), { expiresAt: "2028-01-01T00:00:00Z" }, "plate_required"],
+      ["tax_settings", () => inReview("driver", se.ownerId, "tax_settings"), {}, "vat_required"],
     ];
     for (const [type, open, dates, reason] of cases) {
       const id = await open();
@@ -84,6 +90,42 @@ describe("old admin build (today's body) on each of the four types", () => {
       expect(res.json().message, type).toMatch(/^[A-Za-z ,.:-]+$/);
       expect((await review(id, { decision: "rejected", note: "Unreadable" })).json(), type).toMatchObject({ status: "rejected" });
     }
+  });
+});
+
+describe("versionGate: older panel (no X-Contract-Version, or a lower one)", () => {
+  it("approves each type as before, stores no number, audits \"approved without numbers (older panel)\"; a sent field is still checked", async () => {
+    const fleetBefore = await fleetOf(se.fleetId);
+    const cases: Array<[string, () => Promise<string>, Record<string, unknown>, Record<string, string>]> = [
+      ["taxi_traffic_permit", () => inReview("driver", se.ownerId, "taxi_traffic_permit"), { expiresAt: "2028-01-01T00:00:00Z" }, sup],
+      ["company_registration", () => inReview("driver", se.ownerId, "company_registration"), {}, { ...sup, "x-contract-version": "0.18.225" }],
+      ["vehicle_registration", () => inReview("vehicle", se.vehicleId, "vehicle_registration"), { expiresAt: "2028-01-01T00:00:00Z" }, { ...sup, "x-contract-version": "nonsense" }],
+      ["tax_settings", () => inReview("driver", se.ownerId, "tax_settings"), {}, sup],
+    ];
+    for (const [type, open, dates, headers] of cases) {
+      const id = await open();
+      const res = await review(id, { decision: "approved", ...dates }, headers);
+      expect(res.statusCode, `${type} ${res.body}`).toBe(200);
+      expect(res.json(), type).toMatchObject({ status: "approved" });
+      const rows = await database.db.selectFrom("admin_audit").select("detail").where("action", "=", "document.review").where("target_id", "=", id).execute();
+      const approval = rows.map((r) => JSON.stringify(r.detail)).filter((d) => d.includes('"to":"approved"'));
+      expect(approval.at(-1), type).toContain("approved without numbers (older panel)");
+      expect(await database.db.selectFrom("document_confirmations").select("field").where("document_id", "=", id).execute(), type).toEqual([]);
+    }
+    const fleetAfter = await fleetOf(se.fleetId);
+    expect([fleetAfter.licence_number, fleetAfter.vat_registered, fleetAfter.version]).toEqual([fleetBefore.licence_number, fleetBefore.vat_registered, fleetBefore.version]);
+    // The paper then shows the number as still to do (licence missing; org / plate never ticked = approved_before).
+    const items = (await call(app, "GET", `/admin/document-numbers?driverId=${se.ownerId}`, sup)).json().items as Array<{ field: string; state: string }>;
+    expect(items.find((i) => i.field === "licenceNumber")?.state).toBe("missing");
+    expect(items.find((i) => i.field === "orgNumber")?.state).toBe("approved_before");
+    expect(items.find((i) => i.field === "vat")?.state).toBe("missing");
+    // A field that IS sent by an older panel is still checked.
+    const reg = await inReview("vehicle", se.vehicleId, "vehicle_registration");
+    const wrong = await review(reg, { decision: "approved", expiresAt: "2028-01-01T00:00:00Z", plate: "XYZ 999" }, sup);
+    expect(wrong.statusCode).toBe(409);
+    expect(wrong.json()).toMatchObject({ code: "conflict", reason: "plate_mismatch" });
+    expect(wrong.body).not.toContain("XYZ");
+    expect((await review(reg, { decision: "approved", expiresAt: "2028-01-01T00:00:00Z", plate: "TST 001" })).statusCode).toBe(200);
   });
 });
 
@@ -152,32 +194,40 @@ describe("licence number typed at approval (taxi_traffic_permit / vtc_register_c
   });
 });
 
-describe("matches-the-document tick (company_registration / vehicle_registration)", () => {
+describe("org number tick (company_registration) and typed plate (vehicle_registration)", () => {
   it("org number: missing tick 400; a value that is not the current one 409 org_number_changed; the right one is stored", async () => {
     const id = await inReview("driver", fr.ownerId, "company_registration");
     const old = await review(id, { decision: "approved", issuedAt: "2026-12-01T00:00:00Z" });
     expect(old.statusCode).toBe(400);
     expect(old.json()).toMatchObject({ reason: "org_number_confirm_required" });
     expect(old.body).not.toContain("987");
-    const stale = await review(id, { decision: "approved", issuedAt: "2026-12-01T00:00:00Z", confirm: { orgNumber: "111 222 333" } });
+    const stale = await review(id, { decision: "approved", issuedAt: "2026-12-01T00:00:00Z", confirm: { orgNumber: "111 222 333" }, ...FR_KBIS });
     expect(stale.statusCode).toBe(409);
     expect(stale.json()).toMatchObject({ reason: "org_number_changed" });
     expect(stale.body).not.toContain("111 222 333");
     // Spaces and hyphens do not matter.
-    const ok = await review(id, { decision: "approved", issuedAt: "2026-12-01T00:00:00Z", confirm: { orgNumber: "987654321" } });
+    const ok = await review(id, { decision: "approved", issuedAt: "2026-12-01T00:00:00Z", confirm: { orgNumber: "987654321" }, ...FR_KBIS });
     expect(ok.statusCode, ok.body).toBe(200);
     const row = await database.db.selectFrom("document_confirmations").selectAll().where("document_id", "=", id).executeTakeFirstOrThrow();
     expect(row).toMatchObject({ field: "org_number", value_confirmed: "987 654 321" });
   });
-  it("plate: missing tick 400; another plate 409 plate_changed; the right one is stored", async () => {
+  it("plate typed: missing 400 plate_required (the old confirm.plate is not read); another plate 409 plate_mismatch and the car keeps its plate; the typed one is stored canonical", async () => {
     const id = await inReview("vehicle", se.vehicleId, "vehicle_registration");
-    expect((await review(id, { decision: "approved", expiresAt: "2028-01-01T00:00:00Z" })).json()).toMatchObject({ reason: "plate_confirm_required" });
-    const stale = await review(id, { decision: "approved", expiresAt: "2028-01-01T00:00:00Z", confirm: { plate: "XYZ 999" } });
-    expect(stale.statusCode).toBe(409);
-    expect(stale.json()).toMatchObject({ reason: "plate_changed" });
-    const ok = await review(id, { decision: "approved", expiresAt: "2028-01-01T00:00:00Z", confirm: { plate: "tst001" } });
+    expect((await review(id, { decision: "approved", expiresAt: "2028-01-01T00:00:00Z" })).json()).toMatchObject({ code: "invalid_request", reason: "plate_required" });
+    expect((await review(id, { decision: "approved", expiresAt: "2028-01-01T00:00:00Z", confirm: { plate: "TST 001" } })).json()).toMatchObject({ reason: "plate_required" });
+    expect((await review(id, { decision: "approved", expiresAt: "2028-01-01T00:00:00Z", plate: "  " })).json()).toMatchObject({ reason: "plate_required" });
+    const wrong = await review(id, { decision: "approved", expiresAt: "2028-01-01T00:00:00Z", plate: "XYZ 999" });
+    expect(wrong.statusCode).toBe(409);
+    expect(wrong.json()).toMatchObject({ code: "conflict", reason: "plate_mismatch" });
+    expect(wrong.body).not.toContain("XYZ");
+    expect(wrong.body).not.toContain("TST");
+    expect((await database.db.selectFrom("vehicles").select("plate").where("vehicle_id", "=", se.vehicleId).executeTakeFirstOrThrow()).plate).toBe("TST 001");
+    expect((await database.db.selectFrom("documents").select("status").where("document_id", "=", id).executeTakeFirstOrThrow()).status).toBe("in_review");
+    const ok = await review(id, { decision: "approved", expiresAt: "2028-01-01T00:00:00Z", plate: "tst-001" });
     expect(ok.statusCode, ok.body).toBe(200);
-    expect((await database.db.selectFrom("document_confirmations").select("value_confirmed").where("document_id", "=", id).executeTakeFirstOrThrow()).value_confirmed).toBe("TST 001");
+    expect((await database.db.selectFrom("document_confirmations").select(["field", "value_confirmed"]).where("document_id", "=", id).executeTakeFirstOrThrow())).toEqual({ field: "plate", value_confirmed: "TST001" });
+    expect((await database.db.selectFrom("vehicles").select("plate").where("vehicle_id", "=", se.vehicleId).executeTakeFirstOrThrow()).plate).toBe("TST 001");
+    expect(await audits()).not.toContain("TST001\"");
   });
   it("another type needs nothing (insurance)", async () => {
     const id = await inReview("vehicle", se.vehicleId, "insurance");
@@ -189,14 +239,19 @@ describe("read side: checks per document, the to-do list, the owner's fleet", ()
   it("GET /admin/document-numbers?driverId= lists the company documents with their state", async () => {
     const res = await call(app, "GET", `/admin/document-numbers?driverId=${fr.ownerId}`, sup);
     expect(res.statusCode, res.body).toBe(200);
-    const byType = Object.fromEntries(res.json().items.map((i: { documentType: string }) => [i.documentType, i]));
-    expect(byType.vtc_register_certificate).toMatchObject({ field: "licenceNumber", state: "confirmed", value: "EVTC075220001", fleetId: fr.fleetId });
-    expect(byType.company_registration).toMatchObject({ field: "orgNumber", state: "confirmed", value: "987 654 321", confirmedAt: clock.now.toISOString() });
+    const byField = Object.fromEntries(res.json().items.map((i: { field: string }) => [i.field, i]));
+    expect(byField.licenceNumber).toMatchObject({ documentType: "vtc_register_certificate", state: "confirmed", value: "EVTC075220001", fleetId: fr.fleetId });
+    expect(byField.orgNumber).toMatchObject({ documentType: "company_registration", state: "confirmed", value: "987 654 321", confirmedAt: clock.now.toISOString() });
+    // P1d-2: the Kbis also carries the address and (FR) the VAT answer, recorded by its approval; no value is served for them.
+    expect(byField.address).toEqual(expect.objectContaining({ documentType: "company_registration", state: "recorded" }));
+    expect(byField.vat).toEqual(expect.objectContaining({ documentType: "company_registration", state: "recorded" }));
+    expect(byField.vat.value).toBeUndefined();
+    expect(byField.address.value).toBeUndefined();
   });
   it("an org number edited after the tick is not confirmed again; the document stays approved", async () => {
     await database.db.updateTable("fleets").set({ org_number: "987 654 000" }).where("fleet_id", "=", fr.fleetId).execute();
     const items = (await call(app, "GET", `/admin/document-numbers?driverId=${fr.ownerId}`, sup)).json().items;
-    expect(items.find((i: { documentType: string }) => i.documentType === "company_registration")).toMatchObject({ state: "not_confirmed", documentStatus: "approved" });
+    expect(items.find((i: { field: string }) => i.field === "orgNumber")).toMatchObject({ documentType: "company_registration", state: "not_confirmed", documentStatus: "approved" });
     const todo = (await call(app, "GET", "/admin/document-numbers/todo", sup)).json();
     expect(todo.items).toContainEqual(expect.objectContaining({ kind: "org_number_not_confirmed", fleetId: fr.fleetId, documentType: "company_registration" }));
     expect(JSON.stringify(todo)).not.toContain("987 654");
@@ -214,7 +269,7 @@ describe("read side: checks per document, the to-do list, the owner's fleet", ()
     expect(todo.total).toBe(todo.items.length);
     // ... and read approved_before (neutral) in the checks.
     const checks = (await call(app, "GET", `/admin/document-numbers?driverId=${se.ownerId}`, sup)).json().items;
-    expect(checks.find((i: { documentType: string }) => i.documentType === "company_registration")).toMatchObject({ state: "approved_before", documentStatus: "approved", value: DEFAULT_TEST_ACCOUNTS.fleet.orgNumber });
+    expect(checks.find((i: { field: string }) => i.field === "orgNumber")).toMatchObject({ documentType: "company_registration", state: "approved_before", documentStatus: "approved", value: DEFAULT_TEST_ACCOUNTS.fleet.orgNumber });
     expect(checks.find((i: { documentType: string }) => i.documentType === "taxi_traffic_permit")).toMatchObject({ state: "missing", documentStatus: "approved" });
     const otherCar = (await database.db.selectFrom("drivers").select("vehicle_id").where("phone", "=", DEFAULT_TEST_ACCOUNTS.drivers[1]!.phone).executeTakeFirstOrThrow()).vehicle_id!;
     expect((await call(app, "GET", `/admin/document-numbers?vehicleId=${otherCar}`, sup)).json().items).toEqual([expect.objectContaining({ state: "approved_before", documentStatus: "approved" })]);
@@ -265,7 +320,7 @@ describe("PATCH /admin/fleets/{fleetId}/licence-number (edit with a reason)", ()
 });
 
 describe("supervisor rulings 2026-12-16", () => {
-  it("a renewal needs the tick too (org number and plate)", async () => {
+  it("a renewal needs the tick and the typed plate too", async () => {
     const renew = async (documentId: string) => {
       const file = await database.db.selectFrom("document_files").selectAll().where("document_id", "=", documentId).executeTakeFirstOrThrow();
       const renewalId = newId("doc", clock.now.getTime());
@@ -275,32 +330,32 @@ describe("supervisor rulings 2026-12-16", () => {
     const kbis = (await database.db.selectFrom("documents").select("document_id").where("owner_id", "=", fr.ownerId).where("type", "=", "company_registration").executeTakeFirstOrThrow()).document_id;
     const r1 = await renew(kbis);
     expect((await review(r1, { decision: "approved", issuedAt: "2026-12-01T00:00:00Z" })).json()).toMatchObject({ reason: "org_number_confirm_required" });
-    expect((await review(r1, { decision: "approved", issuedAt: "2026-12-01T00:00:00Z", confirm: { orgNumber: "987 654 321" } })).json()).toMatchObject({ reason: "org_number_changed" });
-    expect((await review(r1, { decision: "approved", issuedAt: "2026-12-01T00:00:00Z", confirm: { orgNumber: "987654000" } })).statusCode).toBe(200);
-    expect((await call(app, "GET", `/admin/document-numbers?driverId=${fr.ownerId}`, sup)).json().items.find((i: { documentType: string }) => i.documentType === "company_registration")).toMatchObject({ state: "confirmed" });
+    expect((await review(r1, { decision: "approved", issuedAt: "2026-12-01T00:00:00Z", confirm: { orgNumber: "987 654 321" }, ...FR_KBIS })).json()).toMatchObject({ reason: "org_number_changed" });
+    expect((await review(r1, { decision: "approved", issuedAt: "2026-12-01T00:00:00Z", confirm: { orgNumber: "987654000" }, ...FR_KBIS })).statusCode).toBe(200);
+    expect((await call(app, "GET", `/admin/document-numbers?driverId=${fr.ownerId}`, sup)).json().items.find((i: { field: string }) => i.field === "orgNumber")).toMatchObject({ documentType: "company_registration", state: "confirmed" });
     const reg = (await database.db.selectFrom("documents").select("document_id").where("owner_id", "=", se.vehicleId).where("type", "=", "vehicle_registration").executeTakeFirstOrThrow()).document_id;
     const r2 = await renew(reg);
-    expect((await review(r2, { decision: "approved", expiresAt: "2029-01-01T00:00:00Z" })).json()).toMatchObject({ reason: "plate_confirm_required" });
-    expect((await review(r2, { decision: "approved", expiresAt: "2029-01-01T00:00:00Z", confirm: { plate: "TST 0010" } })).statusCode).toBe(200);
+    expect((await review(r2, { decision: "approved", expiresAt: "2029-01-01T00:00:00Z" })).json()).toMatchObject({ reason: "plate_required" });
+    expect((await review(r2, { decision: "approved", expiresAt: "2029-01-01T00:00:00Z", plate: "TST 0010" })).statusCode).toBe(200);
     expect((await call(app, "GET", "/admin/document-numbers/todo?kind=plate_not_confirmed", sup)).json().total).toBe(0);
   });
   it("an empty stored org number or plate is a clean 409 (org_number_missing / plate_missing), never a 500", async () => {
     // Both columns are NOT NULL (migrations 0011 fleets.org_number, 0007 vehicles.plate); an empty text is the only gap.
     const kbis = await inReview("driver", se.ownerId, "company_registration");
     await database.db.updateTable("fleets").set({ org_number: " " }).where("fleet_id", "=", se.fleetId).execute();
-    const a = await review(kbis, { decision: "approved", confirm: { orgNumber: "559999-0001" } });
+    const a = await review(kbis, { decision: "approved", confirm: { orgNumber: "559999-0001" }, ...SE_KBIS });
     expect(a.statusCode).toBe(409);
     expect(a.json()).toMatchObject({ reason: "org_number_missing" });
     await database.db.updateTable("fleets").set({ org_number: DEFAULT_TEST_ACCOUNTS.fleet.orgNumber }).where("fleet_id", "=", se.fleetId).execute();
-    expect((await review(kbis, { decision: "approved", confirm: { orgNumber: DEFAULT_TEST_ACCOUNTS.fleet.orgNumber } })).statusCode).toBe(200);
+    expect((await review(kbis, { decision: "approved", confirm: { orgNumber: DEFAULT_TEST_ACCOUNTS.fleet.orgNumber }, ...SE_KBIS })).statusCode).toBe(200);
     const car = (await database.db.selectFrom("drivers").select("vehicle_id").where("phone", "=", DEFAULT_TEST_ACCOUNTS.drivers[2]!.phone).executeTakeFirstOrThrow()).vehicle_id!;
     const reg = await inReview("vehicle", car, "vehicle_registration");
     await database.db.updateTable("vehicles").set({ plate: "" }).where("vehicle_id", "=", car).execute();
-    const b = await review(reg, { decision: "approved", expiresAt: "2028-01-01T00:00:00Z", confirm: { plate: "TST 003" } });
+    const b = await review(reg, { decision: "approved", expiresAt: "2028-01-01T00:00:00Z", plate: "TST 003" });
     expect(b.statusCode).toBe(409);
     expect(b.json()).toMatchObject({ reason: "plate_missing" });
     await database.db.updateTable("vehicles").set({ plate: "TST 003" }).where("vehicle_id", "=", car).execute();
-    expect((await review(reg, { decision: "approved", expiresAt: "2028-01-01T00:00:00Z", confirm: { plate: "TST 003" } })).statusCode).toBe(200);
+    expect((await review(reg, { decision: "approved", expiresAt: "2028-01-01T00:00:00Z", plate: "TST 003" })).statusCode).toBe(200);
   });
   it("the licence number edit cannot clear the number: empty / blank is 400 invalid_licence_number", async () => {
     const fleet = await fleetOf(se.fleetId);
@@ -331,11 +386,94 @@ describe("supervisor rulings 2026-12-16", () => {
   });
 });
 
+/** A French VAT number for a SIREN: FR + key + SIREN, key = (12 + 3 × (SIREN mod 97)) mod 97. */
+const frVat = (siren: string) => `FR${String((12 + 3 * (Number(siren) % 97)) % 97).padStart(2, "0")}${siren}`;
+const history = (fleetId: string) => database.db.selectFrom("seller_details_history").select(["reason"]).where("subject_id", "=", fleetId).execute();
+
+describe("P1d-2: VAT and address typed beside the document (stored only through sellerDetails)", () => {
+  it("FR Kbis: org tick + address + VAT in ONE approval: one Fleet.version bump, one seller-details history row, the tick; the same values again change nothing", async () => {
+    // A real SIREN shape (Luhn) so the VAT number can be checked against it.
+    await database.db.updateTable("fleets").set({ org_number: "732 829 320", address: "Ancienne adresse 1, 75002 Paris", vat_registered: null, vat_number: null, vat_registered_from: null }).where("fleet_id", "=", fr.fleetId).execute();
+    const before = await fleetOf(fr.fleetId);
+    const rowsBefore = (await history(fr.fleetId)).length;
+    const id = await inReview("driver", fr.ownerId, "company_registration");
+    const body = { decision: "approved", issuedAt: "2026-12-01T00:00:00Z", confirm: { orgNumber: before.org_number }, address: "2 avenue de Lyon, 69001 Lyon", vat: { registered: true, number: frVat(before.org_number.replace(/\D/g, "")) } };
+    const res = await review(id, body);
+    expect(res.statusCode, res.body).toBe(200);
+    const after = await fleetOf(fr.fleetId);
+    expect(after.version).toBe(before.version + 1);
+    expect([after.address, after.vat_registered, after.vat_number]).toEqual(["2 avenue de Lyon, 69001 Lyon", true, frVat(before.org_number.replace(/\D/g, ""))]);
+    const rows = await history(fr.fleetId);
+    expect(rows).toHaveLength(rowsBefore + 1);
+    expect(rows.map((r) => r.reason)).toContain(`Document review: company_registration ${id}`);
+    expect(await database.db.selectFrom("document_confirmations").select("field").where("document_id", "=", id).execute()).toEqual([{ field: "org_number" }]);
+    // The same values again (a renewal or a second upload): no bump, no history row.
+    await inReview("driver", fr.ownerId, "company_registration");
+    expect((await review(id, body)).statusCode).toBe(200);
+    expect((await fleetOf(fr.fleetId)).version).toBe(after.version);
+    expect(await history(fr.fleetId)).toHaveLength(rowsBefore + 1);
+    const items = (await call(app, "GET", `/admin/document-numbers?driverId=${fr.ownerId}`, sup)).json().items as Array<{ field: string; state: string }>;
+    expect(items.filter((i) => i.field === "vat" || i.field === "address").map((i) => i.state)).toEqual(["recorded", "recorded"]);
+  });
+  it("FR Kbis: a refusal of the seller-details writer passes unchanged and NOTHING is written (no tick, no fleet change, document still in review)", async () => {
+    const before = await fleetOf(fr.fleetId);
+    const id = await inReview("driver", fr.ownerId, "company_registration");
+    const tickBefore = await database.db.selectFrom("document_confirmations").select("confirmed_at").where("document_id", "=", id).executeTakeFirst();
+    const base = { decision: "approved", issuedAt: "2026-12-01T00:00:00Z", confirm: { orgNumber: before.org_number }, address: "3 rue Neuve, 69001 Lyon" };
+    const mismatch = await review(id, { ...base, vat: { registered: true, number: frVat("552100554") } });
+    expect(mismatch.statusCode).toBe(400);
+    expect(mismatch.json()).toMatchObject({ code: "invalid_request", reason: "vat_org_mismatch" });
+    expect((await review(id, { ...base, vat: { registered: true } })).json()).toMatchObject({ code: "invalid_request", reason: "vat_number_required" });
+    expect((await review(id, { ...base, vat: { registered: false, number: frVat("732829320") } })).json()).toMatchObject({ code: "invalid_request", reason: "vat_number_without_registration" });
+    expect((await review(id, { ...base, vat: { registered: true, number: "FR00" } })).json()).toMatchObject({ code: "invalid_request", reason: "invalid_vat_number" });
+    expect((await review(id, { ...base, address: " ", vat: { registered: false } })).json()).toMatchObject({ code: "invalid_request", reason: "address_required" });
+    expect((await review(id, { decision: "approved", issuedAt: "2026-12-01T00:00:00Z", confirm: { orgNumber: before.org_number }, address: "x 1" })).json()).toMatchObject({ code: "invalid_request", reason: "vat_required" });
+    const after = await fleetOf(fr.fleetId);
+    expect([after.version, after.address, after.vat_number]).toEqual([before.version, before.address, before.vat_number]);
+    expect((await database.db.selectFrom("document_confirmations").select("confirmed_at").where("document_id", "=", id).executeTakeFirst())).toEqual(tickBefore);
+    expect((await database.db.selectFrom("documents").select("status").where("document_id", "=", id).executeTakeFirstOrThrow()).status).toBe("in_review");
+    expect((await review(id, { ...base, vat: { registered: false } })).statusCode).toBe(200);
+  });
+  it("SE: the Kbis takes the address (no VAT: 400 field_not_for_type); the F-skattsedel (tax_settings) takes the VAT answer only", async () => {
+    await database.db.updateTable("fleets").set({ org_number: "556036-0793" }).where("fleet_id", "=", se.fleetId).execute();
+    const kbis = await inReview("driver", se.ownerId, "company_registration");
+    const org = (await fleetOf(se.fleetId)).org_number;
+    expect((await review(kbis, { decision: "approved", confirm: { orgNumber: org } })).json()).toMatchObject({ code: "invalid_request", reason: "address_required" });
+    expect((await review(kbis, { decision: "approved", confirm: { orgNumber: org }, ...SE_KBIS, vat: { registered: false } })).json()).toMatchObject({ code: "invalid_request", reason: "field_not_for_type" });
+    expect((await review(kbis, { decision: "approved", confirm: { orgNumber: org }, ...SE_KBIS })).statusCode).toBe(200);
+    const fskatt = await inReview("driver", se.ownerId, "tax_settings");
+    expect((await review(fskatt, { decision: "approved" })).json()).toMatchObject({ code: "invalid_request", reason: "vat_required" });
+    expect((await review(fskatt, { decision: "approved", vat: { registered: true }, address: "x" })).json()).toMatchObject({ code: "invalid_request", reason: "field_not_for_type" });
+    expect((await review(fskatt, { decision: "approved", vat: { registered: true } })).json()).toMatchObject({ code: "invalid_request", reason: "vat_number_required" });
+    const before = await fleetOf(se.fleetId);
+    const ok = await review(fskatt, { decision: "approved", vat: { registered: true, number: "SE556036079301" } });
+    expect(ok.statusCode, ok.body).toBe(200);
+    const after = await fleetOf(se.fleetId);
+    expect([after.vat_registered, after.vat_number, after.version]).toEqual([true, "SE556036079301", before.version + 1]);
+    const items = (await call(app, "GET", `/admin/document-numbers?driverId=${se.ownerId}`, sup)).json().items as Array<{ field: string; state: string; documentType: string }>;
+    expect(items.find((i) => i.field === "vat")).toMatchObject({ documentType: "tax_settings", state: "recorded" });
+    expect(items.find((i) => i.field === "address")).toMatchObject({ documentType: "company_registration", state: "recorded" });
+    // A plate or a licence number sent on another type is not for it either.
+    const ins = await inReview("vehicle", se.vehicleId, "insurance");
+    expect((await review(ins, { decision: "approved", expiresAt: "2028-01-01T00:00:00Z", plate: "TST 001" })).json()).toMatchObject({ reason: "field_not_for_type" });
+  });
+  it("the F-skattsedel of an account without a company is 409 no_company (the fleet is found by its owner account)", async () => {
+    const member = (await database.db.selectFrom("drivers").select("driver_id").where("phone", "=", DEFAULT_TEST_ACCOUNTS.drivers[1]!.phone).executeTakeFirstOrThrow()).driver_id;
+    const ownerDoc = await database.db.selectFrom("documents").innerJoin("document_files", "document_files.document_id", "documents.document_id").selectAll("document_files").where("documents.owner_id", "=", se.ownerId).where("documents.type", "=", "tax_settings").executeTakeFirstOrThrow();
+    const id = newId("doc", clock.now.getTime());
+    await database.db.insertInto("documents").values({ document_id: id, driver_id: member, owner_kind: "driver", owner_id: member, type: "tax_settings", status: "in_review", file_name: "f.png", created_at: clock.now, updated_at: clock.now } as never).execute();
+    await database.db.insertInto("document_files").values({ ...ownerDoc, document_id: id } as never).execute();
+    const res = await review(id, { decision: "approved", vat: { registered: false } });
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json()).toMatchObject({ code: "invalid_transition", reason: "no_company" });
+  });
+});
+
 describe("account erase of the fleet owner (rule of sellerDetails.erase)", () => {
   it("a one-person fleet loses its licence number and its history numbers; its documents and their ticks are deleted; a fleet with members keeps them", async () => {
     // His car's registration ticked too (value = the plate).
     const carReg = await inReview("vehicle", fr.vehicleId, "vehicle_registration");
-    expect((await review(carReg, { decision: "approved", expiresAt: "2028-01-01T00:00:00Z", confirm: { plate: "AB-123-CD" } })).statusCode).toBe(200);
+    expect((await review(carReg, { decision: "approved", expiresAt: "2028-01-01T00:00:00Z", plate: "AB-123-CD" })).statusCode).toBe(200);
     const docs = await database.db.selectFrom("documents").select(["document_id", "owner_kind"]).where("driver_id", "=", fr.ownerId).execute();
     const docIds = docs.map((d) => d.document_id);
     expect(docs).toContainEqual({ document_id: carReg, owner_kind: "vehicle" });

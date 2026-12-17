@@ -9,17 +9,22 @@ _DRC = S["DocumentReviewCommand"]
 _DRC["properties"]["licenceNumber"] = s(_V226N + "required to approve " + " / ".join(_DN["types"]["licenceNumber"]) + ". " + _DN["licenceNumber"], maxLength=100)
 _DRC["properties"]["confirm"] = obj(OrderedDict([
     ("orgNumber", s("The org number the admin saw and ticked (company_registration).", maxLength=40)),
-    ("plate", s("The plate the admin saw and ticked (vehicle_registration).", maxLength=20)),
 ]), (), _V226N + _DN["confirm"], addl=False)
-_DRC["description"] += " " + _V226N + _DN["renewal"] + " " + _DN["oldAdmin"]
-PATHS["/admin/documents/{documentId}/review"]["post"]["description"] += " " + _V226N + _DN["licenceNumber"] + " " + _DN["confirm"] + " " + _DN["privacy"]
+_DRC["properties"]["plate"] = s(_V226N + "typed by the admin (vehicle_registration). " + _DN["plate"], maxLength=20)
+_DRC["properties"]["vat"] = obj(OrderedDict([
+    ("registered", b("The admin's yes / no from the document.")),
+    ("number", s("The VAT number when registered (never prefilled).", maxLength=40)),
+]), ["registered"], _V226N + _DN["vat"], addl=False)
+_DRC["properties"]["address"] = s(_V226N + "company_registration. " + _DN["address"], maxLength=200)
+_DRC["description"] += " " + _V226N + _DN["renewal"] + " " + _DN["versionGate"] + " " + _DN["oldAdmin"]
+PATHS["/admin/documents/{documentId}/review"]["post"]["description"] += " " + _V226N + _DN["licenceNumber"] + " " + _DN["confirm"] + " " + _DN["plate"] + " " + _DN["vat"] + " " + _DN["address"] + " " + _DN["versionGate"] + " " + _DN["privacy"]
 S["Fleet"]["properties"]["licenceNumber"] = s(_V226N + "owner and admin views only; absent while no number. " + _DN["read"].split(" GET /admin/document-numbers")[0], maxLength=30)
 S["DocumentNumberCheck"] = obj(OrderedDict([
     ("documentId", ref("Id")),
     ("documentType", ref("DocumentType")),
     ("documentStatus", ref("DocumentStatus")),
-    ("field", s(enum=["licenceNumber", "orgNumber", "plate"])),
-    ("state", s(enum=["confirmed", "not_confirmed", "approved_before", "missing"])),
+    ("field", s(enum=["licenceNumber", "orgNumber", "plate", "vat", "address"])),
+    ("state", s(enum=["confirmed", "not_confirmed", "approved_before", "missing", "recorded"])),
     ("value", s("The current value (absent while missing).")),
     ("confirmedAt", {"allOf": [ref("Timestamp")], "description": "Only when confirmed."}),
     ("fleetId", ref("Id")),

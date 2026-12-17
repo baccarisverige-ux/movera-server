@@ -9521,18 +9521,43 @@ paths:
         It is stored on the company of the document''s account (the fleet whose owner is that driver): Fleet.licenceNumber;
         an account with no company is 409 invalid_transition reason no_company. A different number than the stored one writes
         one history row (source document_review, with the documentId) and raises Fleet.version; the same number writes nothing.
-        Rejecting needs nothing. The "matches the document" tick. Approving a company_registration needs DocumentReviewCommand.confirm.orgNumber,
-        approving a vehicle_registration needs confirm.plate: the value the admin saw next to the document (the company''s
-        Fleet.orgNumber / the car''s Vehicle.plate) when he ticked. Missing or blank: 400 invalid_request reason org_number_confirm_required
-        / plate_confirm_required. A stored value that is empty (both columns are NOT NULL, but may hold an empty text): 409
-        invalid_transition reason org_number_missing / plate_missing (nothing to tick against; the value is added first).
-        The car of a vehicle document not found: 404 vehicle_not_found. Compared without spaces, hyphens or dots, upper case,
-        with the CURRENT stored value: different = 409 conflict reason org_number_changed / plate_changed (the admin reloads
-        and checks again). The server keeps the exact current value it confirmed, who and when (one row per document and field).
-        Rejecting needs nothing; other types need nothing. A legal number (licence number, org number; a Swedish sole trader''s
-        org number is his personal number, plate) is never in an error text or a log line. The audit (fleet.licence_number
-        with source / documentId / reason, document.confirm with type / field) keeps the last 4 characters only. Org numbers
-        keep today''s visibility (admins see them; not widened, not narrowed).'
+        Rejecting needs nothing. The "matches the document" tick, for the org number only. Approving a company_registration
+        needs DocumentReviewCommand.confirm.orgNumber: the value the admin saw next to the document (the company''s Fleet.orgNumber)
+        when he ticked. Missing or blank: 400 invalid_request reason org_number_confirm_required. A stored value that is empty
+        (the column is NOT NULL, but may hold an empty text): 409 invalid_transition reason org_number_missing (nothing to
+        tick against; the value is added first). Compared without spaces, hyphens or dots, upper case, with the CURRENT stored
+        value: different = 409 conflict reason org_number_changed (the admin reloads and checks again). The server keeps the
+        exact current value it confirmed, who and when (one row per document and field). Rejecting needs nothing; other types
+        need nothing. Approving a vehicle_registration needs DocumentReviewCommand.plate: the plate TYPED by the admin from
+        the document (the admin panel does not show the stored plate before he types). Missing or blank: 400 invalid_request
+        reason plate_required. Compared without spaces, hyphens or dots, upper case, with the car''s CURRENT Vehicle.plate:
+        different = 409 conflict reason plate_mismatch (the plate is NEVER overwritten; the admin fixes the car or rejects
+        the document). Empty stored plate: 409 invalid_transition reason plate_missing. The car not found: 404 vehicle_not_found.
+        The canonical typed value is kept as the plate confirmation (one row per document; who, when) and later reads not_confirmed
+        when the car''s plate changes. Approving the VAT document (contract.json#documentNumbers.fields: SE tax_settings =
+        the F-skattsedel, FR company_registration = the Kbis) needs DocumentReviewCommand.vat { registered: boolean, number?
+        }: the admin''s yes / no from the document, and the VAT number when registered (never prefilled; registered true without
+        a typed number is 400 invalid_request reason vat_number_required even when a number is stored). Missing: 400 invalid_request
+        reason vat_required. Stored ONLY through the seller-details writer (contract.json#sellerDetails; Fleet.vatRegistered
+        / vatNumber, with its history and audit), in the review''s transaction; its refusals pass unchanged (400 invalid_request:
+        invalid_vat_number, vat_org_mismatch, vat_number_required, vat_number_without_registration). Values equal to the stored
+        ones change nothing (no version bump). Approving a company_registration also needs DocumentReviewCommand.address:
+        the company address as on the document (the admin panel prefills the stored address, editable). Missing or blank:
+        400 invalid_request reason address_required; the seller-details refusal fleet_address_required passes unchanged. Stored
+        ONLY through the seller-details writer, together with the VAT answer when both are sent (one write, one Fleet.version
+        bump; none when nothing changes). A field sent for a type (or country) that does not take it: 400 invalid_request
+        reason field_not_for_type. Order in one transaction: every sent field is checked first (nothing is written when one
+        fails), then the org number tick, then the seller details, then the document. Release-safe gate (Fable P1 rule, deploy
+        window): the admin panel sends X-Contract-Version (its contract version) on every call from 0.18.226. The review endpoints
+        require the typed fields of contract.json#documentNumbers.fields ONLY when the request carries X-Contract-Version
+        >= since (strict). Not strict (header absent, malformed or lower): nothing is required, the document is approved as
+        before, the audit document.review gets numbers "approved without numbers (older panel)"; a field that IS sent is still
+        checked exactly as in strict mode (a wrong plate is still 409 plate_mismatch). The gate covers the licence number,
+        the org number tick, the typed plate, the VAT answer and the address alike. It is a deploy-window convenience, not
+        a security boundary: approval still needs documents.approve and is audited. A legal number (licence number, org number;
+        a Swedish sole trader''s org number is his personal number, plate) is never in an error text or a log line. The audit
+        (fleet.licence_number with source / documentId / reason, document.confirm with type / field) keeps the last 4 characters
+        only. Org numbers keep today''s visibility (admins see them; not widened, not narrowed).'
       tags:
       - Admin · People
       x-actor:
@@ -28096,16 +28121,18 @@ paths:
       summary: The number checks of an account's company documents or of a car
       description: 'v0.18.226 (contract.json#documentNumbers): Fleet.licenceNumber (optional): served to the fleet owner (GET
         /driver/fleet) and to admins (GET /admin/fleets, /admin/fleets/{fleetId}); never to a member. GET /admin/document-numbers?driverId=
-        (the company documents of that account: licence document(s) and company_registration) or ?vehicleId= (its vehicle_registration),
-        exactly one of the two, else 400 reason invalid_query; drivers.read; zone: driverId = the rule of the document endpoints
-        that take a driverId (one of his zones, as POST /admin/drivers/{driverId}/documents/{type}/check), vehicleId = the
-        rule of the car endpoints (the car''s fleet''s zone, else its driver''s first zone), else 403 zone_out_of_scope. Each
-        DocumentNumberCheck: documentId, documentType, documentStatus, field licenceNumber | orgNumber | plate, state confirmed
-        | not_confirmed | approved_before | missing (licenceNumber: confirmed when the company has a number, else missing;
-        orgNumber / plate: confirmed when the stored tick equals the current value, not_confirmed when a tick exists for another
-        value (changed since), approved_before when the document is approved (or expired) and was never ticked (approved before
-        0.18.226; the admin panel shows it neutral, not red), missing when not approved and never ticked), value (the current
-        value; absent while missing), confirmedAt (only when confirmed), fleetId, vehicleId.'
+        (the company documents of that account: licence document(s), company_registration and tax_settings) or ?vehicleId=
+        (its vehicle_registration), exactly one of the two, else 400 reason invalid_query; drivers.read; zone: driverId =
+        the rule of the document endpoints that take a driverId (one of his zones, as POST /admin/drivers/{driverId}/documents/{type}/check),
+        vehicleId = the rule of the car endpoints (the car''s fleet''s zone, else its driver''s first zone), else 403 zone_out_of_scope.
+        Each DocumentNumberCheck: documentId, documentType, documentStatus, field licenceNumber | orgNumber | plate | vat
+        | address, state confirmed | not_confirmed | approved_before | missing | recorded (vat / address: recorded when the
+        company has the answer / an address (the same rules as Fleet.vatUnknown / addressMissing), else missing; no value;
+        they are not in todo (the seller-details tags list them); licenceNumber: confirmed when the company has a number,
+        else missing; orgNumber / plate: confirmed when the stored tick equals the current value, not_confirmed when a tick
+        exists for another value (changed since), approved_before when the document is approved (or expired) and was never
+        ticked (approved before 0.18.226; the admin panel shows it neutral, not red), missing when not approved and never
+        ticked), value (the current value; absent while missing), confirmedAt (only when confirmed), fleetId, vehicleId.'
       tags:
       - Admin · People
       x-actor:
@@ -42253,10 +42280,19 @@ components:
         upload; the admin''s date wins. v0.18.3 (R9): the review may send issuedAt instead of expiresAt for a type with settings.validMonths:
         expiresAt = issuedAt + validMonths months (an issuedAt in the future is 400 invalid_request, reason issued_in_future;
         an issuedAt whose computed date is already past is 400 expiry_in_past). v0.18.226 (contract.json#documentNumbers):
-        Approving a renewal (its documentId) of one of these four types needs the same: the admin panel prefills the licence
-        number with Fleet.licenceNumber (editable) and shows the tick again against the current value. The server enforces
-        it, so an admin build older than 0.18.226 cannot approve those four types (it shows the 400 error line); every other
-        approval and every rejection works as before.'
+        Approving a renewal (its documentId) of one of these types needs the same fields: the admin panel prefills the licence
+        number with Fleet.licenceNumber and the address with the stored company address (both editable), shows the org number
+        tick again against the current value; the plate, the VAT answer and the VAT number are never prefilled. Release-safe
+        gate (Fable P1 rule, deploy window): the admin panel sends X-Contract-Version (its contract version) on every call
+        from 0.18.226. The review endpoints require the typed fields of contract.json#documentNumbers.fields ONLY when the
+        request carries X-Contract-Version >= since (strict). Not strict (header absent, malformed or lower): nothing is required,
+        the document is approved as before, the audit document.review gets numbers "approved without numbers (older panel)";
+        a field that IS sent is still checked exactly as in strict mode (a wrong plate is still 409 plate_mismatch). The gate
+        covers the licence number, the org number tick, the typed plate, the VAT answer and the address alike. It is a deploy-window
+        convenience, not a security boundary: approval still needs documents.approve and is audited. See versionGate: an admin
+        panel older than 0.18.226 (no X-Contract-Version, or a lower one) approves every type as before (nothing required);
+        the document is approved without numbers and shows them as still to do (licence number missing, org number / plate
+        approved_before, VAT / address on the seller-details tags). Every rejection works as before.'
       required:
       - decision
       properties:
@@ -42291,26 +42327,63 @@ components:
             the same number writes nothing. Rejecting needs nothing.'
         confirm:
           type: object
-          description: 'v0.18.226 (contract.json#documentNumbers): The "matches the document" tick. Approving a company_registration
-            needs DocumentReviewCommand.confirm.orgNumber, approving a vehicle_registration needs confirm.plate: the value
-            the admin saw next to the document (the company''s Fleet.orgNumber / the car''s Vehicle.plate) when he ticked.
-            Missing or blank: 400 invalid_request reason org_number_confirm_required / plate_confirm_required. A stored value
-            that is empty (both columns are NOT NULL, but may hold an empty text): 409 invalid_transition reason org_number_missing
-            / plate_missing (nothing to tick against; the value is added first). The car of a vehicle document not found:
-            404 vehicle_not_found. Compared without spaces, hyphens or dots, upper case, with the CURRENT stored value: different
-            = 409 conflict reason org_number_changed / plate_changed (the admin reloads and checks again). The server keeps
-            the exact current value it confirmed, who and when (one row per document and field). Rejecting needs nothing;
-            other types need nothing.'
+          description: 'v0.18.226 (contract.json#documentNumbers): The "matches the document" tick, for the org number only.
+            Approving a company_registration needs DocumentReviewCommand.confirm.orgNumber: the value the admin saw next to
+            the document (the company''s Fleet.orgNumber) when he ticked. Missing or blank: 400 invalid_request reason org_number_confirm_required.
+            A stored value that is empty (the column is NOT NULL, but may hold an empty text): 409 invalid_transition reason
+            org_number_missing (nothing to tick against; the value is added first). Compared without spaces, hyphens or dots,
+            upper case, with the CURRENT stored value: different = 409 conflict reason org_number_changed (the admin reloads
+            and checks again). The server keeps the exact current value it confirmed, who and when (one row per document and
+            field). Rejecting needs nothing; other types need nothing.'
           properties:
             orgNumber:
               type: string
               maxLength: 40
               description: The org number the admin saw and ticked (company_registration).
-            plate:
-              type: string
-              maxLength: 20
-              description: The plate the admin saw and ticked (vehicle_registration).
           additionalProperties: false
+        plate:
+          type: string
+          maxLength: 20
+          description: 'v0.18.226 (contract.json#documentNumbers): typed by the admin (vehicle_registration). Approving a
+            vehicle_registration needs DocumentReviewCommand.plate: the plate TYPED by the admin from the document (the admin
+            panel does not show the stored plate before he types). Missing or blank: 400 invalid_request reason plate_required.
+            Compared without spaces, hyphens or dots, upper case, with the car''s CURRENT Vehicle.plate: different = 409 conflict
+            reason plate_mismatch (the plate is NEVER overwritten; the admin fixes the car or rejects the document). Empty
+            stored plate: 409 invalid_transition reason plate_missing. The car not found: 404 vehicle_not_found. The canonical
+            typed value is kept as the plate confirmation (one row per document; who, when) and later reads not_confirmed
+            when the car''s plate changes.'
+        vat:
+          type: object
+          description: 'v0.18.226 (contract.json#documentNumbers): Approving the VAT document (contract.json#documentNumbers.fields:
+            SE tax_settings = the F-skattsedel, FR company_registration = the Kbis) needs DocumentReviewCommand.vat { registered:
+            boolean, number? }: the admin''s yes / no from the document, and the VAT number when registered (never prefilled;
+            registered true without a typed number is 400 invalid_request reason vat_number_required even when a number is
+            stored). Missing: 400 invalid_request reason vat_required. Stored ONLY through the seller-details writer (contract.json#sellerDetails;
+            Fleet.vatRegistered / vatNumber, with its history and audit), in the review''s transaction; its refusals pass
+            unchanged (400 invalid_request: invalid_vat_number, vat_org_mismatch, vat_number_required, vat_number_without_registration).
+            Values equal to the stored ones change nothing (no version bump).'
+          required:
+          - registered
+          properties:
+            registered:
+              type: boolean
+              description: The admin's yes / no from the document.
+            number:
+              type: string
+              maxLength: 40
+              description: The VAT number when registered (never prefilled).
+          additionalProperties: false
+        address:
+          type: string
+          maxLength: 200
+          description: 'v0.18.226 (contract.json#documentNumbers): company_registration. Approving a company_registration
+            also needs DocumentReviewCommand.address: the company address as on the document (the admin panel prefills the
+            stored address, editable). Missing or blank: 400 invalid_request reason address_required; the seller-details refusal
+            fleet_address_required passes unchanged. Stored ONLY through the seller-details writer, together with the VAT
+            answer when both are sent (one write, one Fleet.version bump; none when nothing changes). A field sent for a type
+            (or country) that does not take it: 400 invalid_request reason field_not_for_type. Order in one transaction: every
+            sent field is checked first (nothing is written when one fails), then the org number tick, then the seller details,
+            then the document.'
     FleetCompany:
       type: object
       description: 'v0.5.3: the company of a fleet account.'
@@ -59134,21 +59207,23 @@ components:
       type: object
       description: 'v0.18.226 (contract.json#documentNumbers): Fleet.licenceNumber (optional): served to the fleet owner (GET
         /driver/fleet) and to admins (GET /admin/fleets, /admin/fleets/{fleetId}); never to a member. GET /admin/document-numbers?driverId=
-        (the company documents of that account: licence document(s) and company_registration) or ?vehicleId= (its vehicle_registration),
-        exactly one of the two, else 400 reason invalid_query; drivers.read; zone: driverId = the rule of the document endpoints
-        that take a driverId (one of his zones, as POST /admin/drivers/{driverId}/documents/{type}/check), vehicleId = the
-        rule of the car endpoints (the car''s fleet''s zone, else its driver''s first zone), else 403 zone_out_of_scope. Each
-        DocumentNumberCheck: documentId, documentType, documentStatus, field licenceNumber | orgNumber | plate, state confirmed
-        | not_confirmed | approved_before | missing (licenceNumber: confirmed when the company has a number, else missing;
-        orgNumber / plate: confirmed when the stored tick equals the current value, not_confirmed when a tick exists for another
-        value (changed since), approved_before when the document is approved (or expired) and was never ticked (approved before
-        0.18.226; the admin panel shows it neutral, not red), missing when not approved and never ticked), value (the current
-        value; absent while missing), confirmedAt (only when confirmed), fleetId, vehicleId. A confirmation is bound to the
-        exact value: when the org number or the plate changes later (any path: the company''s details, an admin car edit),
-        that document reads not_confirmed (a STALE tick) for the admin (checks and todo) until an admin ticks it again by
-        approving its next upload or renewal; the document STAYS approved and nothing is sent to the driver. A document approved
-        before this version and never ticked reads approved_before (neutral, not listed in todo); an approved licence document
-        of a company without a number reads missing and is listed.'
+        (the company documents of that account: licence document(s), company_registration and tax_settings) or ?vehicleId=
+        (its vehicle_registration), exactly one of the two, else 400 reason invalid_query; drivers.read; zone: driverId =
+        the rule of the document endpoints that take a driverId (one of his zones, as POST /admin/drivers/{driverId}/documents/{type}/check),
+        vehicleId = the rule of the car endpoints (the car''s fleet''s zone, else its driver''s first zone), else 403 zone_out_of_scope.
+        Each DocumentNumberCheck: documentId, documentType, documentStatus, field licenceNumber | orgNumber | plate | vat
+        | address, state confirmed | not_confirmed | approved_before | missing | recorded (vat / address: recorded when the
+        company has the answer / an address (the same rules as Fleet.vatUnknown / addressMissing), else missing; no value;
+        they are not in todo (the seller-details tags list them); licenceNumber: confirmed when the company has a number,
+        else missing; orgNumber / plate: confirmed when the stored tick equals the current value, not_confirmed when a tick
+        exists for another value (changed since), approved_before when the document is approved (or expired) and was never
+        ticked (approved before 0.18.226; the admin panel shows it neutral, not red), missing when not approved and never
+        ticked), value (the current value; absent while missing), confirmedAt (only when confirmed), fleetId, vehicleId. A
+        confirmation is bound to the exact value: when the org number or the plate changes later (any path: the company''s
+        details, an admin car edit), that document reads not_confirmed (a STALE tick) for the admin (checks and todo) until
+        an admin confirms it again (the org number tick, the typed plate) by approving its next upload or renewal; the document
+        STAYS approved and nothing is sent to the driver. A document approved before this version and never ticked reads approved_before
+        (neutral, not listed in todo); an approved licence document of a company without a number reads missing and is listed.'
       required:
       - documentId
       - documentType
@@ -59168,6 +59243,8 @@ components:
           - licenceNumber
           - orgNumber
           - plate
+          - vat
+          - address
         state:
           type: string
           enum:
@@ -59175,6 +59252,7 @@ components:
           - not_confirmed
           - approved_before
           - missing
+          - recorded
         value:
           type: string
           description: The current value (absent while missing).

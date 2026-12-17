@@ -3,22 +3,27 @@ import type { Executor, Trx } from "../db/db.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { audit } from "../admin/audit.js";
 import { driverInScope } from "./service.js";
+import type { Principal } from "../auth/guard.js";
+import { contract } from "../contract/contract.js";
+import { addressMissing, dayIn, recordSellerDetailsFromDocument, validateSellerDetailsFromDocument, vatUnknown } from "../drivers/sellerDetails.js";
 
 /**
  * Contract v0.18.226 (contract.json#documentNumbers, P1d, owner 2026-12-16): the numbers the invoice needs are confirmed
  * by the admin when he approves the document that proves them.
  * - Licence number (SE taxi_traffic_permit = taxitrafiktillstånd, FR vtc_register_certificate = REVTC): the admin types
  *   it; approve is refused without it; it is stored on the company's fleet (normalised) with a history row.
- * - Org number (company_registration) and plate (vehicle_registration): the admin ticks "matches the document" for the
- *   value the company typed; the exact value he saw is kept, so a later change shows "not confirmed" again (the
- *   document stays approved).
+ * - Org number (company_registration): the admin ticks "matches the document" for the value the company typed; the
+ *   exact value he saw is kept, so a later change shows "not confirmed" again (the document stays approved).
+ * - P1d-2 (owner 2026-12-17): the plate (vehicle_registration) is TYPED and must be the car's plate (never written);
+ *   the VAT answer (SE tax_settings, FR company_registration) and the address (company_registration) are typed and
+ *   stored only through P1b's seller-details writer. contract.json#documentNumbers.fields says which type takes what;
+ *   versionGate: required only from an admin panel that declares 0.18.226 or later.
  * A legal number is never in an error text or a log; the audit keeps the last 4 characters only.
  */
 
 export const LICENCE_TYPES: readonly string[] = ["taxi_traffic_permit", "vtc_register_certificate"];
-const CONFIRM_TYPES: Record<string, "org_number" | "plate"> = { company_registration: "org_number", vehicle_registration: "plate" };
 /** The document types this file looks at. */
-export const NUMBER_TYPES: readonly string[] = [...LICENCE_TYPES, ...Object.keys(CONFIRM_TYPES)];
+export const NUMBER_TYPES: readonly string[] = [...LICENCE_TYPES, "company_registration", "vehicle_registration", "tax_settings"];
 
 const LICENCE_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} -]{0,29}$/u;
 
@@ -36,11 +41,56 @@ export const canonical = (value: string): string => value.replace(/[\s.-]+/g, ""
 export const last4 = (value: string): string => `…${value.slice(-4)}`;
 
 type DocLike = { document_id: string; owner_kind: "driver" | "vehicle"; owner_id: string; type: string };
-export type NumbersBody = { licenceNumber?: string | undefined; confirm?: { orgNumber?: string | undefined; plate?: string | undefined } | undefined };
+export type NumbersBody = {
+  licenceNumber?: string | undefined;
+  confirm?: { orgNumber?: string | undefined } | undefined;
+  /** P1d-2: typed by the admin (vehicle_registration). */
+  plate?: string | undefined;
+  /** P1d-2: the VAT answer of the document (SE tax_settings, FR company_registration). */
+  vat?: { registered: boolean; number?: string | undefined } | undefined;
+  /** P1d-2: the company address (company_registration). */
+  address?: string | undefined;
+};
 type Who = { subjectId: string };
 
+/** v0.18.226 versionGate: the typed fields are required only from an admin panel that declares this version or later. */
+export const NUMBERS_SINCE = "0.18.226";
+/** The words of the document.review audit when an older panel approved without them. */
+export const OLDER_PANEL = "approved without numbers (older panel)";
+
+/** A typed field of contract.json#documentNumbers.fields. */
+export type NumberField = "licenceNumber" | "orgNumber" | "plate" | "vat" | "address";
+const FIELD_MAP = (contract as unknown as { documentNumbers: { fields: Record<string, Record<string, NumberField[]> | string> } }).documentNumbers.fields;
+
+/** The typed fields an Approve of `type` needs for the company's country ('*' = any country); [] = none. One map, the contract's. */
+export function fieldsOf(type: string, country: string | null | undefined): NumberField[] {
+  const by = FIELD_MAP[type];
+  if (by === undefined || typeof by === "string") return [];
+  return by[country ?? ""] ?? by["*"] ?? [];
+}
+
+const REQUIRED: Record<NumberField, [string, string]> = {
+  licenceNumber: ["Type the licence number shown on the document to approve it.", "licence_number_required"],
+  orgNumber: ["Tick that the org number matches the document to approve it.", "org_number_confirm_required"],
+  plate: ["Type the plate shown on the document to approve it.", "plate_required"],
+  vat: ["Say whether the company is VAT registered, as on the document, to approve it.", "vat_required"],
+  address: ["Type the company address shown on the document to approve it.", "address_required"],
+};
+
+/** Which typed fields the body carries (undefined = not sent). */
+function sentFields(body: NumbersBody): NumberField[] {
+  const out: NumberField[] = [];
+  if (body.licenceNumber !== undefined) out.push("licenceNumber");
+  if (body.confirm?.orgNumber !== undefined) out.push("orgNumber");
+  if (body.plate !== undefined) out.push("plate");
+  if (body.vat !== undefined) out.push("vat");
+  if (body.address !== undefined) out.push("address");
+  return out;
+}
+const blank = (value: string | undefined): boolean => value === undefined || value.trim() === "";
+
 async function companyOf(ex: Executor, ownerId: string, lock: boolean) {
-  let q = ex.selectFrom("fleets").select(["fleet_id", "org_number", "licence_number", "zone_id", "version"]).where("owner_driver_id", "=", ownerId);
+  let q = ex.selectFrom("fleets").selectAll().where("owner_driver_id", "=", ownerId);
   if (lock) q = q.forUpdate();
   return q.executeTakeFirst();
 }
@@ -58,45 +108,89 @@ async function writeLicence(trx: Trx, who: Who, fleet: { fleet_id: string; licen
   return fleet.version + 1;
 }
 
+/** A confirmation row (org number ticked = the stored value; plate = the typed value, canonical) with a masked audit. */
+async function writeConfirmation(trx: Trx, who: Who, doc: DocLike, field: "org_number" | "plate", value: string, now: Date): Promise<void> {
+  const row = { document_id: doc.document_id, field, value_confirmed: value, confirmed_by: who.subjectId, confirmed_at: now };
+  await trx.insertInto("document_confirmations").values(row).onConflict((c) => c.columns(["document_id", "field"]).doUpdateSet({ value_confirmed: value, confirmed_by: who.subjectId, confirmed_at: now })).execute();
+  await audit(trx, { adminId: who.subjectId, action: "document.confirm", targetType: "document", targetId: doc.document_id, detail: { type: doc.type, field, last4: last4(value) }, at: now });
+}
+
 /**
  * Called by the review endpoints (documents/service.ts) when a document is APPROVED (a renewal too), before the
- * document is written, in the same transaction. Refuses what is missing or stale; stores the number or the tick.
+ * document is written, in the same transaction. The fields of contract.json#documentNumbers.fields are REQUIRED only when
+ * `strict` (the admin panel declared X-Contract-Version >= NUMBERS_SINCE); a field that is sent is checked either way.
+ * Order: every sent field is checked first (nothing is written when one fails), then the licence number, the org number
+ * tick, the plate, then ONE seller-details write (VAT answer / address, P1b's writer). Returns olderPanel = true when a
+ * non-strict approval left out a field the type takes (the document.review audit says so).
  */
-export async function applyDocumentNumbers(trx: Trx, who: Who, doc: DocLike, body: NumbersBody, now: Date): Promise<void> {
-  if (LICENCE_TYPES.includes(doc.type)) {
-    if (body.licenceNumber === undefined || body.licenceNumber.trim() === "") throw badRequest("Type the licence number shown on the document to approve it.", "licence_number_required");
-    const value = normaliseLicenceNumber(body.licenceNumber);
-    const fleet = doc.owner_kind === "driver" ? await companyOf(trx, doc.owner_id, true) : undefined;
-    if (fleet === undefined) throw noCompany();
-    await writeLicence(trx, who, fleet, value, "document_review", { documentId: doc.document_id }, now);
-    return;
+export async function applyDocumentNumbers(trx: Trx, who: Principal, doc: DocLike, body: NumbersBody, now: Date, gate: { strict: boolean }): Promise<{ olderPanel: boolean }> {
+  const fleet = doc.owner_kind === "driver" ? await companyOf(trx, doc.owner_id, true) : undefined;
+  const country = doc.owner_kind === "driver"
+    ? fleet?.country ?? (await trx.selectFrom("drivers").select("country").where("driver_id", "=", doc.owner_id).executeTakeFirst())?.country ?? null
+    : null;
+  const wanted = fieldsOf(doc.type, country);
+  const sent = sentFields(body);
+  if (sent.some((f) => !wanted.includes(f))) throw badRequest("A typed number was sent for a document that does not take it.", "field_not_for_type");
+  const missing = wanted.filter((f) => !sent.includes(f));
+  if (gate.strict && missing.length > 0) throw badRequest(REQUIRED[missing[0]!][0], REQUIRED[missing[0]!][1]);
+
+  // 1. Every sent field, checked before any write.
+  const licence = body.licenceNumber !== undefined ? (blank(body.licenceNumber) ? fail("licenceNumber") : normaliseLicenceNumber(body.licenceNumber)) : undefined;
+  if (body.confirm?.orgNumber !== undefined && blank(body.confirm.orgNumber)) fail("orgNumber");
+  if (body.plate !== undefined && blank(body.plate)) fail("plate");
+  if (body.address !== undefined && blank(body.address)) fail("address");
+  // The VAT number is typed from the document whenever the answer is yes (a stored one is never reused silently).
+  if (body.vat?.registered === true && blank(body.vat.number)) throw badRequest(sellerRefusalText("vat_number_required"), "vat_number_required");
+  const needsFleet = licence !== undefined || body.confirm?.orgNumber !== undefined || body.vat !== undefined || body.address !== undefined;
+  if (needsFleet && fleet === undefined) throw noCompany();
+  const seller = { ...(body.address !== undefined ? { address: body.address.trim() } : {}), ...(body.vat !== undefined ? { vatRegistered: body.vat.registered, ...(body.vat.number !== undefined ? { vatNumber: body.vat.number } : {}) } : {}) };
+  const writesSeller = body.vat !== undefined || body.address !== undefined;
+  if (writesSeller) {
+    const zone = await trx.selectFrom("zones").select("time_zone").where("zone_id", "=", fleet!.zone_id).executeTakeFirst();
+    const check = validateSellerDetailsFromDocument(fleet!, seller, dayIn(now, zone?.time_zone ?? "UTC"));
+    if (!check.ok) throw new ApiError(check.code as never, sellerRefusalText(check.reason), { reason: check.reason });
   }
-  const field = CONFIRM_TYPES[doc.type];
-  if (field === undefined) return;
-  const sent = field === "org_number" ? body.confirm?.orgNumber : body.confirm?.plate;
-  if (sent === undefined || sent.trim() === "") {
-    throw badRequest(field === "org_number" ? "Tick that the org number matches the document to approve it." : "Tick that the plate matches the document to approve it.", field === "org_number" ? "org_number_confirm_required" : "plate_confirm_required");
-  }
-  let current: string | null | undefined;
-  if (field === "org_number") {
-    const fleet = doc.owner_kind === "driver" ? await companyOf(trx, doc.owner_id, false) : undefined;
-    if (fleet === undefined) throw noCompany();
-    current = fleet.org_number;
-  } else {
+  if (body.confirm?.orgNumber !== undefined) compareStored("org_number", body.confirm.orgNumber, fleet!.org_number);
+  let plateValue: string | undefined;
+  if (body.plate !== undefined) {
     const car = doc.owner_kind === "vehicle" ? await trx.selectFrom("vehicles").select("plate").where("vehicle_id", "=", doc.owner_id).executeTakeFirst() : undefined;
     if (car === undefined) throw new ApiError("not_found", "The car of this document was not found.", { reason: "vehicle_not_found" });
-    current = car.plate;
+    compareStored("plate", body.plate, car.plate);
+    plateValue = canonical(body.plate);
   }
-  // fleets.org_number and vehicles.plate are NOT NULL, but may hold an empty or blank text: nothing to tick against.
+
+  // 2. The writes, in one transaction (the caller's).
+  if (licence !== undefined) await writeLicence(trx, who, fleet!, licence, "document_review", { documentId: doc.document_id }, now);
+  if (body.confirm?.orgNumber !== undefined) await writeConfirmation(trx, who, doc, "org_number", fleet!.org_number, now);
+  if (plateValue !== undefined) await writeConfirmation(trx, who, doc, "plate", plateValue, now);
+  if (writesSeller) await recordSellerDetailsFromDocument(trx, fleet!.fleet_id, seller, who, doc.document_id, now);
+  return { olderPanel: !gate.strict && missing.length > 0 };
+}
+
+function fail(field: NumberField): never {
+  throw badRequest(REQUIRED[field][0], REQUIRED[field][1]);
+}
+
+/** The seller-details refusals keep their reason; the text is ours (no number in it). */
+function sellerRefusalText(reason: string): string {
+  switch (reason) {
+    case "vat_org_mismatch": return "The VAT number does not belong to this company's org number.";
+    case "invalid_vat_number": return "The VAT number is not valid.";
+    case "vat_number_required": return "Type the VAT number of a VAT registered company.";
+    case "vat_number_without_registration": return "A company that is not VAT registered has no VAT number.";
+    case "fleet_address_required": return REQUIRED.address[0];
+    default: return "The company details cannot be recorded like this.";
+  }
+}
+
+/** The org number tick must be the CURRENT value; the typed plate must be the car's plate (never written). */
+function compareStored(field: "org_number" | "plate", sent: string, current: string | null | undefined): void {
+  // fleets.org_number and vehicles.plate are NOT NULL, but may hold an empty or blank text: nothing to compare with.
   if (current === null || current === undefined || canonical(current) === "") {
     throw new ApiError("invalid_transition", field === "org_number" ? "The company has no org number stored. Have it added first." : "The car has no plate stored. Have it added first.", { reason: field === "org_number" ? "org_number_missing" : "plate_missing" });
   }
-  if (canonical(sent) !== canonical(current)) {
-    throw new ApiError("conflict", field === "org_number" ? "The org number changed since the page was loaded. Reload and check it again." : "The plate changed since the page was loaded. Reload and check it again.", { reason: field === "org_number" ? "org_number_changed" : "plate_changed" });
-  }
-  const row = { document_id: doc.document_id, field, value_confirmed: current, confirmed_by: who.subjectId, confirmed_at: now };
-  await trx.insertInto("document_confirmations").values(row).onConflict((c) => c.columns(["document_id", "field"]).doUpdateSet({ value_confirmed: current, confirmed_by: who.subjectId, confirmed_at: now })).execute();
-  await audit(trx, { adminId: who.subjectId, action: "document.confirm", targetType: "document", targetId: doc.document_id, detail: { type: doc.type, field, last4: last4(current) }, at: now });
+  if (canonical(sent) === canonical(current)) return;
+  throw new ApiError("conflict", field === "org_number" ? "The org number changed since the page was loaded. Reload and check it again." : "The plate typed is not the car's plate. Check the document and the car.", { reason: field === "org_number" ? "org_number_changed" : "plate_mismatch" });
 }
 
 /* ------------------------------------------------------------------ admin edit */
@@ -119,8 +213,8 @@ type Check = {
   documentId: string;
   documentType: string;
   documentStatus: string;
-  field: "licenceNumber" | "orgNumber" | "plate";
-  state: "confirmed" | "not_confirmed" | "approved_before" | "missing";
+  field: NumberField;
+  state: "confirmed" | "not_confirmed" | "approved_before" | "missing" | "recorded";
   value?: string;
   confirmedAt?: string;
   fleetId?: string;
@@ -139,12 +233,20 @@ export async function documentNumberChecks(ex: Executor, who: { zones: string[] 
     // The rule of the document endpoints that take a driverId (driverInScope: one of his zones).
     await driverInScope(ex, who, input.driverId);
     const fleet = await companyOf(ex, input.driverId, false);
-    const docs = await ex.selectFrom("documents").select(["document_id", "type", "status"]).where("owner_kind", "=", "driver").where("owner_id", "=", input.driverId).where("type", "in", [...LICENCE_TYPES, "company_registration"]).orderBy("type").execute();
+    const country = fleet?.country ?? (await ex.selectFrom("drivers").select("country").where("driver_id", "=", input.driverId).executeTakeFirst())?.country ?? null;
+    const docs = await ex.selectFrom("documents").select(["document_id", "type", "status"]).where("owner_kind", "=", "driver").where("owner_id", "=", input.driverId).where("type", "in", [...LICENCE_TYPES, "company_registration", "tax_settings"]).orderBy("type").execute();
     const confirmations = await confirmationsOf(ex, docs.map((d) => d.document_id));
     for (const d of docs) {
       const base = { documentId: d.document_id, documentType: d.type, documentStatus: d.status, ...(fleet ? { fleetId: fleet.fleet_id } : {}) };
-      if (LICENCE_TYPES.includes(d.type)) items.push({ ...base, field: "licenceNumber", state: fleet?.licence_number ? "confirmed" : "missing", ...(fleet?.licence_number ? { value: fleet.licence_number } : {}) });
-      else if (fleet) items.push({ ...base, field: "orgNumber", ...confirmState(confirmations.get(d.document_id), fleet.org_number, d.status) });
+      // One item per typed field of contract.json#documentNumbers.fields, in the map's order.
+      for (const field of fieldsOf(d.type, country)) {
+        if (field === "licenceNumber") items.push({ ...base, field, state: fleet?.licence_number ? "confirmed" : "missing", ...(fleet?.licence_number ? { value: fleet.licence_number } : {}) });
+        else if (fleet === undefined) continue;
+        else if (field === "orgNumber") items.push({ ...base, field, ...confirmState(confirmations.get(d.document_id), fleet.org_number, d.status) });
+        // P1d-2: the same rules as P1b's approval lock (Fleet.vatUnknown / addressMissing); no value served.
+        else if (field === "vat") items.push({ ...base, field, state: vatUnknown(fleet) ? "missing" : "recorded" });
+        else if (field === "address") items.push({ ...base, field, state: addressMissing(fleet) ? "missing" : "recorded" });
+      }
     }
   } else {
     const car = await ex.selectFrom("vehicles").leftJoin("fleets", "fleets.fleet_id", "vehicles.fleet_id").leftJoin("drivers", "drivers.driver_id", "vehicles.driver_id")
