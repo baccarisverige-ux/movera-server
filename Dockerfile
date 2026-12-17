@@ -19,6 +19,8 @@ COPY migrations ./migrations
 # v0.18.172 (contract.json#preferredAreas.seed): the area rows the boot seed upserts (src/areas/seed.ts).
 COPY data/areas ./data/areas
 COPY data/car-catalogue ./data/car-catalogue
+# v0.18.226 (contract.json#sellerDetails.invoice.pdf): the invoice PDF font (Inter, SIL OFL 1.1; data/fonts/inter/OFL.txt).
+COPY data/fonts ./data/fonts
 # Map cars on roads: the road files of the service zones and their manifest (file names + sha256).
 COPY data/roads ./data/roads
 # The nearby cars are put on these roads (src/riders/nearbyRoads). Unset ROADS_DIR on the host to turn the roads off.

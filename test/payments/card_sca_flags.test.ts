@@ -63,6 +63,9 @@ beforeEach(async () => {
   await db().updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now }).where("ended_at", "is", null).execute();
   await db().updateTable("trips").set({ card_state: "released" }).where("card_state", "=", "held").execute();
   await db().deleteFrom("card_job_failures").execute();
+  // v0.18.226 cardTestingLimits: the declines of one test never block the rider in the next one.
+  await db().deleteFrom("card_attempt_failures").execute();
+  await db().deleteFrom("card_attempt_blocks").execute();
 });
 
 describe("H3 / M2: a hold renewal is off-session; a booking hold is not", () => {
@@ -160,18 +163,18 @@ describe("M3: a switch's 3-D Secure hold is bound to its trip", () => {
     const sw = async (id: string, body: object) => rider.send("PATCH", `/trips/${id}`, { expectedVersion: (await rider.get(`/trips/${id}`)).body["version"], ...body });
     const other = await cardTrip();
     fake.state.holdStatus = "requires_action";
-    const otherPi = piOf((await sw(other, { paymentMethod: "google_pay", paymentMethodId: `pm_gp_${other}` })).body)!;
+    const otherPi = piOf((await sw(other, { paymentMethod: "google_pay", walletAgreement: { version: 1, accepted: true }, paymentMethodId: `pm_gp_${other}` })).body)!;
     fake.confirm3ds(otherPi);
     fake.state.holdStatus = "requires_capture";
     await endAll();
     const tripId = await cardTrip();
     fake.state.holdStatus = "requires_action";
-    const ownPi = piOf((await sw(tripId, { paymentMethod: "google_pay", paymentMethodId: `pm_gp_${tripId}` })).body)!;
+    const ownPi = piOf((await sw(tripId, { paymentMethod: "google_pay", walletAgreement: { version: 1, accepted: true }, paymentMethodId: `pm_gp_${tripId}` })).body)!;
     fake.confirm3ds(ownPi);
     fake.state.holdStatus = "requires_capture";
-    const wrong = await sw(tripId, { paymentMethod: "google_pay", paymentMethodId: otherPi });
+    const wrong = await sw(tripId, { paymentMethod: "google_pay", walletAgreement: { version: 1, accepted: true }, paymentMethodId: otherPi });
     expect([wrong.status, wrong.body["reason"]]).toEqual([402, "payment_declined"]);
-    const ok = await sw(tripId, { paymentMethod: "google_pay", paymentMethodId: ownPi });
+    const ok = await sw(tripId, { paymentMethod: "google_pay", walletAgreement: { version: 1, accepted: true }, paymentMethodId: ownPi });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(await tripRow(tripId)).toMatchObject({ payment_method: "google_pay", payment_intent_id: ownPi });
   });
@@ -299,7 +302,7 @@ describe("Fable 3b should-fix: a declined re-confirm or switch can be tried agai
     const tripId = await cardTrip();
     fake.reset();
     const v = (await rider.get(`/trips/${tripId}`)).body["version"];
-    const body = { expectedVersion: v, paymentMethod: "google_pay", paymentMethodId: `pm_gp_retry_${tripId}` };
+    const body = { expectedVersion: v, paymentMethod: "google_pay", walletAgreement: { version: 1, accepted: true }, paymentMethodId: `pm_gp_retry_${tripId}` };
     fake.state.declineHold = true;
     const refused = await rider.send("PATCH", `/trips/${tripId}`, body);
     expect([refused.status, refused.body["reason"]]).toEqual([402, "payment_declined"]);

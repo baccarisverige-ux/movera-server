@@ -724,6 +724,12 @@
     {
       "from": "pending",
       "to": "skipped"
+    },
+    {
+      "from": "skipped",
+      "to": "submitted",
+      "rater": "rider",
+      "note": "v0.18.226 P1b 2D (owner 2026-12-16, rider trip details 'Rate your ride'): the rider's skipped rating may be submitted once later; a second skip stays 409 already_rated; submitted is final; the driver's skip stays final."
     }
   ],
   "ratingAllowed": {
@@ -6356,8 +6362,8 @@
       "driven",
       "planned"
     ],
-    "driven": "The driven path is made from the trip's own GPS trace (the fixes of POST /driver/location kept in the trip trace, §12) from boarding to the end: fixes with accuracy ≤ 50 m, a step only once the car moved 25 m, no step faster than 150 km/h, then evenly thinned to at most maxPoints. At least 2 such points are needed.",
-    "planned": "No usable trace (the trace was deleted after liveDrivers.traceKeepDays, or never sent): the server's road route (§10, OSRM or the straight-line estimate) from the pickup through the stops to the drop-off.",
+    "driven": "The driven path is made from the trip's own GPS trace (the fixes of POST /driver/location kept in the trip trace, §12) from boarding to the end: fixes with accuracy ≤ 50 m, a step only once the car moved 25 m, no step faster than 150 km/h, then evenly thinned to at most maxPoints. At least 2 such points are needed. For the trip's driver (v0.18.226, contract.json#driverTripDetails.places): the pins rounded to 3 decimals and the line without its first and last ~150 m; no line under 300 m.",
+    "planned": "No usable trace (the trace was deleted after liveDrivers.traceKeepDays, or never sent): the server's road route (§10, OSRM or the straight-line estimate) from the pickup through the stops to the drop-off. (for the trip's driver: masked as in driven).",
     "maxPoints": 300,
     "retention": "No new storage: the driven path is read from the trip trace and follows its rule (deleted traceKeepDays = 30 days after the fix); afterwards the answer is the planned route. keptUntil is when the trace goes.",
     "apps": "The driver's past-ride screen (and the rider's, when it reads the server) shows the line and pins; a failed call shows the pickup and drop-off pins only."
@@ -8024,7 +8030,10 @@
           "fr": "Payé avec le solde",
           "en": "Paid with balance"
         }
-      }
+      },
+      "fields226": "v0.18.226 P1b (owner 2026-12-16, the simple receipt like Uber; all optional, old apps unaffected): Receipt.startedAt (boarded, else started), Receipt.endedAt, Receipt.durationSeconds (endedAt - startedAt), Receipt.categoryLabel, Receipt.vehicle { plate, make, model } (the accept snapshot), Receipt.driver { firstName, rating? } where rating is the PUBLIC rule riders already see (the average to one decimal, only with at least 5 ratings; else absent), Receipt.payment { brand, last4 } for a card ride with a saved card (Apple Pay / Google Pay: absent, nothing is stored). No company name or number is on the receipt; the seller is on the invoice (contract.json#sellerDetails.invoice). Receipt.pickedUp (rider view): true when the pickup happened (the rule of contract.json#sellerDetails.invoice.seller) — the rider app shows the lost-items row only then. Receipt.invoiceAvailable (rider view): true when this trip can have an invoice (pickup happened, price above 0, the seller is a fleet, a seller snapshot exists) — the app shows the download only then; incomplete invoice settings do not change it (the download then answers 409 with its reason).",
+      "rating226": "v0.18.226 P1b 2D (owner 2026-12-16, the rider's trip details page: 'Rate your ride' / 'Your rating'): the RIDER's skipped rating may still be submitted ONCE later (POST /trips/{tripId}/rating with stars; rating status skipped -> submitted); a second skip stays 409 already_rated; a submitted rating is final (409 already_rated). The driver's side is unchanged: the DRIVER's skip stays final (his skip is final). Old rider apps are unaffected: they never send a rating for a skipped ride. The lifecycle row is contract.json#ratingTransitions (skipped -> submitted, rater rider). Receipt.myRating { stars } (rider view only): the rider's own stars on this trip, shown to him even when the rating is hidden; absent before he rates. TripProjection.pickedUp (rider view only, ended trips only): true when the pickup happened (boarded, else started), false for a ride cancelled before pickup (it has no receipt; the app hides the lost-items row); absent while the trip is live. The cancelled ride's facts are the existing TripProjection.status and cancellation { actor, reasonCode, at, fee, feeStatus, reversal, refundedAt, refundedToWallet } with their existing texts.",
+      "driverPlaces226": "Step 2E (orchestrator ruling after the owner's \"hide exact addresses in the driver's trip history\", 2026-12-16): for an ENDED trip (driverTripHistory.statuses) GET /driver/trips and GET /driver/trips/{tripId}/receipt send every place (pickup, dropoff, stops[], routeChange.pickup/dropoff/stops[]) as { address: the street WITHOUT its house number and the town (postcode, region and country dropped), lat, lng rounded to 3 decimals } and nothing else of the place — same rule as driverTripDetails.places.mask. GET /trips/{tripId} (also for the driver), the waybill, and the rider's and the admin's receipts keep the exact places; old driver apps only show the shorter text."
     },
     "driverMoney": {
       "rule": "Owner G8 Q3 'One number (Recommended)': everywhere the server sends the driver's money for a trip it also sends driverTotal = driverEarnings + pickupPay + driverBonus + tip + Movera's changes (adjustments, incl. a refund taken from the driver), with earningsBreakdown [{ code: trip | pickup_pay | bonus | tip | adjustment, amount }] (only lines that are not 0, trip always). Apps show driverTotal as 'Your share' (texts.yourShare) on the offer-free screens: cash sheet (CompletePreview.driverTotal), finished screen, trip history, admin; the breakdown under it. driverEarnings keeps its old meaning (the fare part only) for older apps.",
@@ -8126,7 +8135,59 @@
         },
         "apps": "Rule 0: contract (this) → server (src/admin/trips.ts createRefund: notice to the driver next to the rider's) → admin (no change: the trip page already shows the refund with 'Taken from driver' and the driver's lower total; no setting, owner gave none) → driver app (the bell shows the server's title / body; kind driver_refund_taken is a money notice; a tap opens that trip (Ride history, else the Ride history list); built-in sv/fr/en fallback texts) → rider app (not affected: keeps kind refund)."
       },
-      "existingBefore0_18_99": "For the admin trip page (Give money back): POST /admin/trips/{tripId}/refund { expectedVersion, amount: Money, reason, fromDriver? } (payments.refund) → 201 Refund (or 202 PendingApproval over the role limit). At most what the rider paid (cash + wallet) less earlier refunds (400 refund_too_large); only a paid ended trip (409 not_paid). fromDriver true ('take from driver', owner decision 31): the driver loses his share of the refunded money (an earnings adjustment − share), now also in driverTotal / driverAdjustments. The rider chooses where the money goes (POST /rider/refunds/{refundId}/destination); the admin marks a Swish / bank refund paid (POST /admin/refunds/{refundId}/paid, finance.edit). Lists: GET /admin/refunds/payouts."
+      "existingBefore0_18_99": "For the admin trip page (Give money back): POST /admin/trips/{tripId}/refund { expectedVersion, amount: Money, reason, fromDriver? } (payments.refund) → 201 Refund (or 202 PendingApproval over the role limit). At most what the rider paid (cash + wallet) less earlier refunds (400 refund_too_large); only a paid ended trip (409 not_paid). fromDriver true ('take from driver', owner decision 31): the driver loses his share of the refunded money (an earnings adjustment − share), now also in driverTotal / driverAdjustments. The rider chooses where the money goes (POST /rider/refunds/{refundId}/destination); the admin marks a Swish / bank refund paid (POST /admin/refunds/{refundId}/paid, finance.edit). Lists: GET /admin/refunds/payouts.",
+      "reasons": {
+        "note": "v0.18.226 (payment builder P1 step 5; owner Q8 2026-12-16, Rules decisions/session-2026-12-15-answers.md:75: \"depends on reason: driver's fault -> reversed from driver's next payouts; Movera fault/goodwill -> Movera pays; admin picks reason; driver sees it\").",
+        "codes": [
+          "driver_fault",
+          "movera_fault",
+          "goodwill"
+        ],
+        "rule": "POST /admin/trips/{tripId}/refund takes reasonCode (driver_fault | movera_fault | goodwill) next to the free-text reason. driver_fault: the driver's share of the refunded money is taken (the earnings adjustment - share of finish.refund.existing, the same cap and the same driverNotice); movera_fault and goodwill: Movera pays, the driver is never touched. The reason never changes where the rider's money goes (card part back to the card, the rest to the rider's choice), for card, pay-in-car and wallet alike. fromDriver is derived from reasonCode; both sent and not matching (fromDriver true with movera_fault / goodwill, or false with driver_fault) = 400 reason_conflict. The new admin panel always sends reasonCode; the command palette never picks one for the admin (it opens the trip's refund control).",
+        "late": "One handling whether or not the driver was already paid: the take-back is an earnings adjustment dated now, so it lowers the driver's NEXT payout (a payout may go below 0 and is carried, olderOwes); an already-made payout, paid or not, is never reopened and no Stripe transfer is reversed.",
+        "noShareLeft": "driver_fault when the driver has no share left on the trip (driverTotal 0, e.g. taken by a lost dispute): the refund still runs, the take-back is 0 (never below the driver's total on the trip), and the audit says driverShareMinor 0.",
+        "oldPanel": "A body without reasonCode (an older admin panel) is accepted, never 400: fromDriver true is stored as driver_fault (audit reasonSource derived_from_fromDriver); fromDriver false or absent is stored without a reason code (audit reasonSource not_given).",
+        "approval": "The reason pick is part of the second-approval request (adminApproval) and the approver cannot change it; the approvals queue shows it; the driver's share is taken only when the refund really runs.",
+        "disputes": "A card dispute on the trip's payment (Stripe status): while a FORMAL dispute is open (needs_response or under_review, not closed) the refund is refused, 409 trip_disputed; an open INQUIRY (warning_needs_response, warning_under_review) does not block (refunding the rider is how an inquiry is settled) and the refund's audit detail carries inquiryOpen true; a LOST dispute's amount is taken off what can still be refunded (the rider already has that money back); WON and warning_closed change nothing. The driver's trip share is taken back at most once for money going back to the rider: a lost dispute takes no more than the trip share left after driver_fault refunds and earlier lost disputes of the ride (an inquiry refunded, then escalated and lost for the same money, never takes it twice; pickup pay, bonus and tip are never reached).",
+        "view": "Refund gains reasonCode (absent on older refunds) and driverShare (Money, the share taken from the driver, 0 when none).",
+        "errorTexts": {
+          "trip_disputed": {
+            "en": "The bank is handling a dispute for this ride. Refund after it is decided.",
+            "sv": "Banken hanterar en tvist för den här resan. Återbetala när den är avgjord.",
+            "fr": "La banque traite un litige pour cette course. Remboursez une fois qu'il est tranché."
+          },
+          "reason_conflict": {
+            "en": "The reason and \"take from the driver\" do not match.",
+            "sv": "Orsaken och \"ta från föraren\" stämmer inte överens.",
+            "fr": "Le motif et « retenir sur le chauffeur » ne correspondent pas."
+          }
+        },
+        "adminTexts": {
+          "driver_fault": {
+            "en": "Driver's fault: taken from the driver's next payouts; the driver sees it",
+            "sv": "Förarens fel: dras från förarens nästa utbetalningar; föraren ser det",
+            "fr": "Faute du chauffeur : retenu sur ses prochains versements ; le chauffeur le voit"
+          },
+          "movera_fault": {
+            "en": "Movera's fault: Movera pays",
+            "sv": "Moveras fel: Movera betalar",
+            "fr": "Faute de Movera : Movera paie"
+          },
+          "goodwill": {
+            "en": "Goodwill: Movera pays",
+            "sv": "Goodwill: Movera betalar",
+            "fr": "Geste commercial : Movera paie"
+          }
+        },
+        "server": "Migration 0184_refund_reason (additive): refunds.reason_code text NULL CHECK in the three codes, refunds.driver_share_minor bigint NOT NULL DEFAULT 0.",
+        "driverView": "Fable R3 (owner \"driver sees it\"): the driver and admin trip views carry driverRefundTaken (Money, only when > 0): the part of driverAdjustments (\"Changed by Movera\") that rider refunds with reason driver_fault took back (trips.driver_refund_taken_minor, the sum of Refund.driverShare on the trip). It only explains part of the existing amount: driverTotal, driverAdjustments and earningsBreakdown are the same with or without it. Never in the rider view or the rider stream. Old driver apps ignore it. The driver_refund_taken notice texts (finish.refund.driverNotice) stay word for word.",
+        "driverTexts": {
+          "en": "Rider refund (your part)",
+          "sv": "Återbetalning till resenären (din del)",
+          "fr": "Remboursement au passager (votre part)"
+        },
+        "driverWeek": "Fable A' (owner \"driver sees it\"): in the driver's payout week (Payout.adjustments, GET /driver/payouts and /driver/payouts/week) and the admin payout detail, each driver_fault take-back is its own item: type correction (an existing type, so old and new driver apps show it), adjustmentId rft_<refundId>, label driverTexts in the driver's language (pickNoticeLanguage: his own, else his country's, else en; English for the admin), tripId + tripDate, amount = − Refund.driverShare. Its earnings entry (refunds.driver_entry_id) is then counted in Other instead of Rides: Rides goes up and Other goes down by the same amount; the payout amount, its stored lines, the trip count and the week total never change. Refunds made before 0.18.226 (no driver_entry_id) stay inside Rides as before; a refund with share 0 has no item."
+      }
     },
     "admin": {
       "settings": "Settings › Payment methods: per country (standard) or zone, ticks cash ('Pay in car'), card, Apple Pay → RiderAppConfig.paymentMethods and DriverAppConfig.paymentMethods (publish both); show 'Coming soon' next to card / Apple Pay while GET /rider/config paymentOptions says coming_soon. No Google Pay column. Tips & limits: tip amounts per country / zone (country_rules.tips), defaults SE 10 / 20 / 30 kr, FR 1 / 2 / 5 €. Cancellation: 'Ended early by the driver: new price only when more than X km or Y min shorter' → DriverAppConfig.cancelFees.earlyEnd.",
@@ -9140,7 +9201,61 @@
   },
   "payoutHold": {
     "note": "v0.18.29 A2 (owner build-spec Q4 2026-11-02: 'can pause any one payment from his profile'): POST /admin/drivers/{driverId}/payout-hold { held, reason } (finance.edit, Idempotency-Key, audit payout.hold / payout.release) pauses or releases that driver's payouts from the driver's profile. While held no scheduled payout is made for him; his earnings stay unpaid. On release the next run pays every ended period he missed. Driver.payoutHold { reason, at, by } on the admin view (absent = not held). The driver app is not told the reason.",
-    "reasonMax": 300
+    "reasonMax": 300,
+    "bankChange": {
+      "since": "0.18.226",
+      "note": "Fable fix plan step 12, owner Q4 2026-12-16 ('pause payouts 72 h after a bank change; driver SMS + e-mail; admin sees it and can release early; admin setting'). When the bank account a driver's Stripe Connect account pays out to CHANGES, every payout to him pauses for `hours` (default 72) from that change. A bank hold is separate from the admin's manual hold (payoutHold.note): both can run; the timer only ends the bank hold; releasing one never touches the other.",
+      "detect": "Stripe Connect events account.external_account.created / .updated / .deleted (Connect webhook, each event id once). A REAL change = the default external account for a currency (default_for_currency true) now has a Stripe fingerprint different from the one stored for that currency (fallback when Stripe gives no fingerprint: last4 + bank name). The same fingerprint again (re-added, status or holder name changed) is not a change; .deleted of a non-default account is not a change. Every real change starts a full pause from that event.",
+      "firstBank": "No stored bank for the currency: an account still pending (onboarding not done) = baseline only, no pause; an ACTIVE account = a change (pause). The baseline is also stored, with no pause, when account.updated turns the account active (from the event's account object external_accounts).",
+      "payable": "A driver is paid only when payoutHold is not set AND no bank hold runs (bankHold.until in the future). This holds for every money path: the weekly payout run, the Stripe Connect transfer of a pending payout (also one made before a hold started) and the release of held driver shares — checked under the driver's row lock. Fable step 2: since 0.18.226 this also applies to the admin's manual hold for transfers and releases (as payoutHold.note already promised: 'While held no scheduled payout is made for him').",
+      "stripePayouts": "Fable step 2b: our pause stops Movera's transfers, but money already in the driver's Stripe balance is paid out by Stripe on the Connect account's own payout schedule (daily by default), so it could still reach the NEW bank. So a real bank change (a bank hold starts) also sets that account's Stripe payout schedule to MANUAL, and when no bank hold runs any more (its end, or Release early) the schedule it had BEFORE is set back (read from Stripe and stored on the server BEFORE manual is sent; the first stored read wins, so a retry after manual already reached Stripe never replaces it; never assumed). How: an outbox row written in the bank event's transaction, sent right after commit (no database transaction open while Stripe answers) and else by the card job; a send Stripe cannot answer is tried again with back-off, a refusal is tried again with a new idempotency key (one transfer_refused alert), and after 3 failed tries one payout_schedule admin alert; nothing is dropped. A second change during a pause makes the pause longer and keeps the ORIGINAL schedule (one restore, to the schedule before the first change). If the schedule before was already manual, or is not one the server can set back exactly (no interval, no delay_days, a weekly without its weekday, a monthly without its day, any other shape), it is left manual and one admin alert asks to check the account in Stripe; nothing is defaulted or guessed. Not covered: money Stripe had already paid out (or started paying out) before the event, and the seconds between the bank change at Stripe and our webhook (Stripe may start a payout in between). The setting 0 (no pause) and the admin's manual hold (payoutHold) never touch Stripe's schedule. Stripe sends account.updated for our own schedule change; it changes nothing (payouts_enabled and the stored bank are unchanged, the baseline is read only when an account turns active). The driver's account erase and an account turned pending change nothing here: a pause still ends and its restore is still sent (a refusal is retried and alerted as above). Admin view: Driver.stripePayouts { state pausing | manual | restoring } (admin view only; absent = Stripe pays out on the account's usual schedule): pausing = the manual setting is not sent yet, manual = Stripe's payouts are held, restoring = the pause ended and the schedule is not set back yet.",
+      "markPaidByHand": "POST /admin/payouts/{payoutId}/paid while a bank hold runs for that driver needs confirmBankHold: true, else 409 conflict reason bank_hold_active with details [\"until:<ISO time>\", \"newLast4:<4 digits>\", \"oldLast4:<4 digits>\" (absent when unknown)] (nothing changes; the admin shows the warning with both last 4 and asks to confirm); the audit line keeps bankHoldActive true and the hold's until.",
+      "notices": "The driver is told at once: in the app (bell + push), by SMS to his phone and by e-mail to his VERIFIED e-mail (none = SMS and app only; the admin row says so). Texts in his language (sv / fr / en): the bank account was changed, payouts are paused until <date time in his zone's time zone>, if this was not him contact support now; the new bank's last 4 only, never the old bank's digits in the SMS. A notice that failed to send is tried again by the card job, at most 3 tries in all, then left failed and shown on the admin row. The app notice is of kind bank_changed (fixtures/notice_groups.json: group money, important).",
+      "noticeTexts": {
+        "title": {
+          "en": "Bank account changed",
+          "sv": "Bankkontot har ändrats",
+          "fr": "Compte bancaire modifié"
+        },
+        "body": {
+          "en": "Your bank account for payouts was changed to one ending {last4}. Payouts are paused until {until}. If this was not you, contact Movera support now.",
+          "sv": "Ditt bankkonto för utbetalningar har ändrats till ett som slutar på {last4}. Utbetalningar är pausade till {until}. Om det inte var du, kontakta Moveras support nu.",
+          "fr": "Votre compte bancaire pour les versements a été remplacé par un compte se terminant par {last4}. Les versements sont suspendus jusqu'au {until}. Si ce n'était pas vous, contactez le support Movera maintenant."
+        }
+      },
+      "driverApp": "GET /driver/payout-account → DriverPayoutAccount.bankHold { until, newLast4 } while a bank hold runs (absent otherwise; an older app ignores it). The driver app shows on My bank and in the wallet: driverAppTexts.paused with the date and time in his time zone.",
+      "driverAppTexts": {
+        "paused": {
+          "en": "Payouts paused until {until} because your bank account was changed.",
+          "sv": "Utbetalningar pausade till {until} eftersom ditt bankkonto ändrades.",
+          "fr": "Versements suspendus jusqu'au {until} car votre compte bancaire a été modifié."
+        }
+      },
+      "admin": "Admin driver page: Driver.bankHold { since, until, newLast4, oldLast4?, bankName?, notices[] { channel sms | email | app, status sent | failed | pending | none } } (admin view only, absent = none running), shown apart from payoutHold, with Release early: POST /admin/drivers/{driverId}/bank-hold/release { reason } (finance.edit, Idempotency-Key, reason 3..300 else 400 reason_required, 409 conflict reason bank_hold_not_found when none runs; audited payout.bank_hold_release). The release pays him at the next run.",
+      "setting": "GET /admin/payments/bank-change-hold (finance.read) → { hours, updatedAt, updatedBy? }; PUT (settings.publish) { hours, reason } (hours integer 0..168, 0 = off: no pause and no notice; reason 3..300; audited payout.bank_hold_setting with before / after). A change applies to the next bank change; a pause already running keeps its end.",
+      "defaults": {
+        "hours": 72,
+        "hoursMin": 0,
+        "hoursMax": 168
+      },
+      "storage": "Server: per Connect account and external account the Stripe fingerprint (never shown, never logged), last4, bank name, currency and default flag; one row per bank hold (since, until, Stripe event, old / new last 4, release); the notices with their send state. The driver's account erase removes the fingerprints and bank rows and blanks the notices' addresses and texts.",
+      "errors": {
+        "bank_hold_not_found": "409 conflict: Release early when no bank hold runs",
+        "bank_hold_active": "409 conflict: Mark as paid by hand while a bank hold runs, without confirmBankHold true"
+      },
+      "errorTexts": {
+        "bank_hold_not_found": {
+          "en": "No bank change pause is running for this driver.",
+          "sv": "Ingen paus efter bankbyte pågår för den här föraren.",
+          "fr": "Aucune suspension après changement de banque n'est en cours pour ce chauffeur."
+        },
+        "bank_hold_active": {
+          "en": "This driver changed bank account recently and payouts are paused. Confirm to mark it paid anyway.",
+          "sv": "Föraren bytte nyligen bankkonto och utbetalningar är pausade. Bekräfta för att markera som betald ändå.",
+          "fr": "Ce chauffeur a récemment changé de compte bancaire et les versements sont suspendus. Confirmez pour le marquer payé quand même."
+        }
+      }
+    }
   },
   "walletCredit": {
     "note": "v0.18.29 A2 (owner G12 Q5 'Real credit + limit', Q-D 'Max 250 euro and equivalent', build-spec Q2 'One button on rider page', Q1 'One admin always'): the one way an admin gives a rider money is Add money to wallet on the rider's page. POST /admin/riders/{riderId}/wallet-credit { expectedVersion, amount, reason } (finance.edit, Idempotency-Key, audit rider.wallet_credit; v0.18.82: expectedVersion is required, the Rider.version the admin last saw; stale → 409 version_mismatch with the fresh admin Rider view, nothing added — contract.json#moneyBase.versionGuard). The amount is in the rider's currency: the country of the rider's latest trip (else of his last seen zone); a rider with no known country is refused 409 rider_country_unknown, an amount in another currency 400 wallet_currency_mismatch. One credit is at most CountryRules.walletCreditMax of the rider's COUNTRY (fix job 0, owner A2-1 2026-11-05 'Per country, in Pricing'): the value on the country's Standard in Pricing › Tips & limits; a zone's own value is ignored; missing or in another currency = the default below. The limit is in that country's currency and is checked only against a credit in that currency (wallet per currency, contract.json#walletPerCurrency of fix job 6): the credit goes into the rider's balance of that currency and is never converted. Above it 400 wallet_credit_too_large, details 'max <amountMinor> <currency>' (no second admin). The wallet gets a WalletEntry kind adjustment; the rider gets a bell + push kind wallet_credit (texts below) and sees it in the wallet history as 'Credit from Movera'. The balance never goes below 0 (credits are positive). v0.18.84 (debtModel.riderWallet): a balance may be below 0 because of unpaid fees; a credit is added to it as before and so lowers a debt first.",
@@ -11899,6 +12014,165 @@
       "then": "The answer lists only the Android phone (signedOut 1); the audit has rider.sessions_sign_out { reason \"Lost phone\" }. The iPhone's next call is 401 signed_out_by_movera; it signs out and Sign in shows \"You were signed out – please sign in again\" / \"You were signed out by Movera\". The Android phone keeps working. Driver Omar on a trip: Sign out all is 409 sign_out_on_trip until the trip ends; afterwards it signs him out and sets him offline."
     },
     "admin": "Admin: a Sessions card on the rider and the driver detail page (admin.rider.signOut, admin.driver.signOut) with Sign out per phone and Sign out all, a confirm step with the required reason; the buttons only with the permission above. Texts in en / sv / fr (admin area c54)."
+  },
+  "adminTwoFactor": {
+    "since": "0.18.226",
+    "note": "Fix plan 13a, owner Q6 2026-12-16 (Rules decisions/session-2026-12-15-answers.md): admin two-step sign-in with an authenticator app (TOTP, RFC 6238). It takes the place of the 'secondFactor' reserved in auth.admin (that SECOND_FACTOR_REQUIRED + challengeId shape is NOT used): the code travels in the same sign-in call, and the server keeps no sign-in challenge. Admins only; riders and drivers are not affected.",
+    "code": "TOTP RFC 6238: HMAC-SHA1, 6 digits, 30-second steps, one step of clock drift either way. Secret 20 random bytes, shown once as base32 and as an otpauth:// link (issuer 'Movera Admin', label 'Movera Admin:<e-mail>') for the QR code. Any authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, ...).",
+    "switch": "GET /admin/security/two-factor → { required, updatedAt?, updatedBy? } (any signed-in admin). PUT /admin/security/two-factor { required, totpCode | recoveryCode, reason? } (super admin only, else 403 forbidden reason missing_permission). It ships OFF. Turning it ON needs the super admin to be enrolled himself (else 403 reason totp_not_enrolled) and a fresh code of his own (403 reason invalid_totp_code); turning it OFF needs a fresh code — or one of his recovery codes, which need no server key — AND a reason 3..300 (400 reason_required). Without ADMIN_TOTP_KEY on the server, turning it ON answers 503 unavailable reason totp_unavailable. Turning it ON ends, in the same step, every session of every admin who has not set it up (they sign in again and get the forced set-up); the caller's session stays. Both are audited (admin.totp_required_on / admin.totp_required_off, before / after / reason). While OFF, an admin who has set it up still needs his code at sign-in; while ON, every admin needs it, and one who has not set it up is sent to the forced enrol.",
+    "signIn": "POST /admin/auth/sign-in { email, password, totpCode? | recoveryCode? } (not both). After a right password: an enrolled admin with no code → 401 unauthenticated reason totp_required (not counted as a failure; the panel shows the code field and sends the call again with totpCode); a wrong or already used code → 401 reason invalid_totp_code; a wrong or used recovery code → 401 reason invalid_recovery_code; an admin with no two-step sign-in while the switch is ON → 401 reason totp_enrol_required with the enrol token in details (enrolToken). The right code → AdminSession as before (+ recoveryCodesLeft after a recovery code). Refresh never asks for a code again. An older admin panel that sends no code gets these 401 answers and shows its usual sign-in error.",
+    "replay": "A code is accepted only for a 30-second step AFTER the last step used by that admin (stored, under the admin's row lock), so the same code never works twice — at sign-in, the switch, a reset and (from 0.18.226 step 4) the single-admin self-approval, which all use the same server check.",
+    "freshCode": "Every admin action that asks for a fresh code (the switch, a reset, and the single-admin self-approval of adminApproval) goes through ONE server check that shares the sign-in lock: with 5 failures on the admin's e-mail in 15 minutes it answers 429 rate_limited reason sign_in_locked before any code is tried; a wrong code or recovery code answers 403 forbidden reason invalid_totp_code and counts as a failure (kept even though the action is rolled back). So a stolen session cannot try codes without limit, and a lock there also locks his sign-in.",
+    "lockout": "Wrong codes and wrong recovery codes count as wrong passwords (auth.admin.lockout: 5 per e-mail per 15 minutes, 20 per address): when locked, even the right password and the right code answer 429 rate_limited reason sign_in_locked, so a locked account cannot be probed with codes. Wrong codes at the enrol confirm count the same way.",
+    "enrolToken": "The forced enrol has no session yet: the 401 totp_enrol_required carries details ['enrolToken:<token>'], a 10-minute token that only POST /admin/auth/totp/enrol and /admin/auth/totp/enrol/confirm accept (as Authorization: Bearer); every other route answers 401 to it. It dies at the confirm (the admin is then enrolled; a second use answers 409 totp_already_enrolled) and after 10 minutes (401 reason totp_enrol_expired: sign in again). The server never writes it to its log, the audit or an error report.",
+    "enrol": "POST /admin/auth/totp/enrol (enrol token, or a normal admin session for an admin who sets it up himself; with a session the body is { password } — missing → 400 reason password_required, wrong → 401 reason invalid_credentials, counted for the lock, so a stolen session cannot bind another authenticator) → { secret, otpauthUrl, expiresAt } (10 minutes; a new call replaces it); 409 reason totp_already_enrolled when set up; 503 unavailable reason totp_unavailable when the server has no ADMIN_TOTP_KEY (nothing is stored). POST /admin/auth/totp/enrol/confirm { code } → with the enrol token: AdminSession + recoveryCodes[10]; with a session: { enrolledAt, recoveryCodes[10] }, and the admin's OTHER sessions end (they were opened with a password only). A wrong code → 400 invalid_request reason invalid_totp_code; an ended enrol → 409 reason totp_enrol_expired. GET /admin/auth/totp → { enrolled, enrolledAt?, recoveryCodesLeft, required }.",
+    "recovery": "10 recovery codes (format xxxxx-xxxxx, letters and digits, case and the dash do not matter), shown ONCE at the confirm; the panel asks the admin to save them. Each works once instead of a code and counts as a sign-in; the answer says how many are left (recoveryCodesLeft); a new enrol replaces them all. They are drawn without bias (crypto random integers).",
+    "newAdmin": "POST /admin/auth/setup-password for an admin who HAS set up two-step sign-in (any switch state): the password is saved and the link used, but no session opens: 401 reason totp_required (sign in with the new password and the code). For a new admin while the switch is ON: the password is saved and the link used, but no session opens: 401 reason totp_enrol_required with the enrol token, then the enrol as above.",
+    "reset": "POST /admin/agents/{adminId}/totp/reset { totpCode, reason } (super admin only; his own fresh code; reason 3..300) → 204; the other admin sets it up again at his next sign-in (forced while ON). 409 reason totp_not_enrolled; 400 reason totp_reset_self for one's own account (use a recovery code, or the server command). Audited admin.totp_reset with the reason; the other admin's sessions end. An unknown admin → 404 reason admin_not_found (checked before the zone rule). Server command for a single owner who lost both his phone and his codes: npm run admin -- totp-reset --email <e-mail> (server shell; audited; ends that admin's sessions).",
+    "notices": "Every enrol, reset, recovery-code use and switch change is an audit line (admin.totp_enrolled / _reset / _recovery_used / _required_on / _required_off) and an e-mail to the admin concerned through the server's existing e-mail sender (Resend), when one is configured; it never holds a code, secret or recovery code, and a failed e-mail never fails the action.",
+    "storage": "Server: admin_totp (the secret sealed with AES-256-GCM under the server key ADMIN_TOTP_KEY, its key_id, enrolled at, last step), admin_totp_pending (an enrol of 10 minutes, sealed), admin_totp_recovery_codes (argon2 hashes, used at), admin_security_settings (the switch). The secret, codes and recovery codes are never in a log, the audit or an error. ADMIN_TOTP_KEY: 32 random bytes, base64; set on the TEST and PROD servers before this server version is deployed, never in a repository. The server STARTS without it (one warning in its log): then two-step sign-in cannot be set up (503 unavailable reason totp_unavailable) or turned ON (503 totp_unavailable); turning it OFF stays possible (with a recovery code). A value that is not 32 bytes base64 stops the start (a typo never passes silently). If the key is missing or changed after admins set it up, their app codes answer 503 totp_unavailable and the server logs one line totp_secret_unreadable (never the secret); recovery codes still work (they need no key), and the server command npm run admin -- totp-reset --email <e-mail> removes it for that admin. key_id = 'k-' + the first 12 hex of the key's SHA-256: a second key is added later by giving the server both (new first): new enrols use the new key, existing secrets open with the key their key_id names (no rotation code in 0.18.226).",
+    "testRobot": "Staging only: ADMIN_TEST_TOTP_SECRET (base32) makes the server set the authenticator secret of ADMIN_TEST_EMAIL at start (kept when unchanged), so automated checks can compute its codes; the server refuses to start with it in production.",
+    "adminScreens": "Admin panel: the sign-in asks for the 6-digit code after the password (or a recovery code); the forced enrol shows the QR code, the secret to type, a code field and then the 10 recovery codes once; Team › Two-step sign-in shows the admin's own state (set up / not, recovery codes left) with Set up, and — super admin only — the switch 'Two-step sign-in required for every admin' (code; reason when turning it off); Team: a super admin's 'Reset two-step sign-in' for another admin (his code + reason).",
+    "errors": [
+      "totp_required",
+      "invalid_totp_code",
+      "invalid_recovery_code",
+      "totp_enrol_required",
+      "totp_enrol_expired",
+      "totp_already_enrolled",
+      "totp_unavailable",
+      "totp_not_enrolled",
+      "totp_reset_self",
+      "password_required"
+    ],
+    "errorTexts": {
+      "totp_required": {
+        "en": "Enter the 6-digit code from your authenticator app.",
+        "sv": "Ange den 6-siffriga koden från din autentiseringsapp.",
+        "fr": "Saisissez le code à 6 chiffres de votre application d'authentification."
+      },
+      "invalid_totp_code": {
+        "en": "That code is not right. Wait for a new code and try again.",
+        "sv": "Koden stämmer inte. Vänta på en ny kod och försök igen.",
+        "fr": "Ce code n'est pas correct. Attendez un nouveau code et réessayez."
+      },
+      "invalid_recovery_code": {
+        "en": "That recovery code is not right or was already used.",
+        "sv": "Återställningskoden stämmer inte eller har redan använts.",
+        "fr": "Ce code de secours n'est pas correct ou a déjà été utilisé."
+      },
+      "totp_enrol_required": {
+        "en": "Set up two-step sign-in to continue.",
+        "sv": "Konfigurera tvåstegsinloggning för att fortsätta.",
+        "fr": "Configurez la connexion en deux étapes pour continuer."
+      },
+      "totp_enrol_expired": {
+        "en": "The set-up took too long. Sign in again.",
+        "sv": "Konfigurationen tog för lång tid. Logga in igen.",
+        "fr": "La configuration a pris trop de temps. Reconnectez-vous."
+      },
+      "totp_already_enrolled": {
+        "en": "Two-step sign-in is already set up for this account.",
+        "sv": "Tvåstegsinloggning är redan konfigurerad för det här kontot.",
+        "fr": "La connexion en deux étapes est déjà configurée pour ce compte."
+      },
+      "totp_unavailable": {
+        "en": "Two-step sign-in is not available on this server yet.",
+        "sv": "Tvåstegsinloggning är inte tillgänglig på den här servern än.",
+        "fr": "La connexion en deux étapes n'est pas encore disponible sur ce serveur."
+      },
+      "totp_not_enrolled": {
+        "en": "Set up two-step sign-in for your own account first.",
+        "sv": "Konfigurera tvåstegsinloggning för ditt eget konto först.",
+        "fr": "Configurez d'abord la connexion en deux étapes pour votre propre compte."
+      },
+      "totp_reset_self": {
+        "en": "Use a recovery code for your own account.",
+        "sv": "Använd en återställningskod för ditt eget konto.",
+        "fr": "Utilisez un code de secours pour votre propre compte."
+      },
+      "password_required": {
+        "en": "Enter your password to set up two-step sign-in.",
+        "sv": "Ange ditt lösenord för att konfigurera tvåstegsinloggning.",
+        "fr": "Saisissez votre mot de passe pour configurer la connexion en deux étapes."
+      }
+    },
+    "sessions": "Access tokens live auth.admin.accessExpiresSeconds (900 s); a refresh moves the session's end 12 hours on each time, so a session has no fixed end while it is used. That is why sessions opened with a password only end when the switch goes ON (for every admin who has not set it up), when an admin sets it up through a session (his other sessions), and at a reset (that admin's sessions); a refresh of an ended session answers 401."
+  },
+  "adminApproval": {
+    "since": "0.18.226",
+    "note": "Fix plan 13b, owner Q5 2026-12-16 ('second admin approval above 2,000 kr (refunds, manual payouts); admin setting; while single admin, self-approve with 2FA code') and P1 4a ('Super admin can switch on off and max … defaults when ON: 2,000 kr SEK, 180 EUR'; START ON). It uses the existing approvals queue (GET /admin/approvals, POST /admin/approvals/{approvalId}/approve | reject). Part A (0.18.226): the three admin REFUND actions; payouts and the other money actions wait for the owner (part B).",
+    "scope": "Counted actions (0.18.226): POST /admin/trips/{tripId}/refund (action trip.refund), POST /admin/refunds/{refundId}/paid (refund.paid: a Swish / bank refund paid by hand), POST /admin/riders/{riderId}/fees/{tripId}/stripe-refund (rider.fee_stripe_refund). Every other admin action runs at once as before. Part B (owner 2026-12-17, see partB): also rider wallet credit, a payout made by hand, the weekly payout run, payout adjustments, a trip's driver pay change (trip.adjust and driver-pay), a driver bonus on a trip and a no-show reversal that gives the fee back.",
+    "compare": "The amount compared is the money that leaves Movera in that currency, and for a trip refund the TOTAL on that trip: refunds already made + requests still waiting for a second admin + this one, so splitting never beats the maximum (100 + 100 over 150 → the second waits). A refund paid by hand compares the trip's refunds total; a fee refund compares the fee payment's amount + its waiting requests.",
+    "setting": "GET /admin/payments/second-approval (finance.read) → { on, maxMinor { CUR: minor }, defaults { on, maxMinor }, updatedAt?, updatedBy? }. PUT { on, maxMinor, reason, totpCode | recoveryCode } super admin only (403 missing_permission); every change needs a reason 3..300 (400 reason_required) and the caller's fresh second factor through adminTwoFactor.freshCode (not enrolled → 403 totp_not_enrolled; wrong → 403 invalid_totp_code, counted; locked → 429 sign_in_locked); audited approval.settings_update with before / after / reason. No row = the defaults: ON, 2 000 kr (SEK 200000) and 180 EUR (EUR 18000). A maximum is any whole number > 0 in minor units (editable, no upper cap). Default TND maximum (owner Q-A 2026-12-17): 600 TND (TND 600000: TND has 3 decimals, contract currencies.TND.exponent).",
+    "settingInfo": {
+      "what": "A second admin must approve admin refunds and the other money actions (wallet credit, payouts by hand, the weekly payout run, payout adjustments, driver pay changes, driver bonuses, no-show reversals) over the maximum.",
+      "default": "ON; 2 000 kr, 180 EUR, 600 TND (a currency without a maximum always needs the second approver while ON).",
+      "range": "Any maximum above 0 per currency.",
+      "who": "Super admins, with their own two-step code and a reason.",
+      "effect": "Over the maximum the refund waits for another admin (or the only admin's own code); within it, it runs at once.",
+      "audit": "Every change is in the audit with before, after and reason."
+    },
+    "failClosed": "A currency with NO maximum set (TND today) is held at every amount while the switch is ON: the second admin (or the single admin's fresh code) decides. The super admin adds a maximum for it in the setting.",
+    "held": "Over the maximum (switch ON) the action does NOT move money: it answers 202 { status: pending_approval, approvalId, action, targetId, requestedAt } and waits in the approvals queue (24 hours, then expired: nothing happens). Approval.amount { amountMinor, currency } is shown in the list.",
+    "approve": "Another active admin with approval.decide (or a super admin) whose zones cover the request approves or rejects it (with a note); never the requester (403 own_request). The action runs IN the approver's transaction after its target is checked again; approving twice answers 409 approval_approved (once). A card refund part or a fee refund never calls Stripe there: it is written to the outbox and sent after the commit (key = the approval), so it is refunded exactly once even if the server stops in between.",
+    "selfApproval": "When no other admin could approve (no other ACTIVE admin with that right covering the zone; the staging test admin ADMIN_TEST_EMAIL never counts), the requester sends secondFactor { totpCode | recoveryCode } in the same call: right → the action runs at once, audited <action>.self_approved_2fa; no code → 403 forbidden reason second_factor_required; not set up → 403 reason totp_not_enrolled ('Set up two-step sign-in to approve amounts over the limit.'); wrong → 403 invalid_totp_code (counted for the sign-in lock). While another admin could approve, a code is not enough: the request waits.",
+    "requester": "The requester sees his own requests in the approvals list, also rejected (with the approver's note) and expired ones, with the amount.",
+    "audit": "admin_audit is append-only in the database (migration 0183): UPDATE, DELETE and TRUNCATE are refused for everyone; only the database owner can remove that rule. Lines: <action>.requested, <action>.approved | .rejected, <action>.self_approved_2fa, approval.settings_update.",
+    "deploy": "The second approver starts ON: until the owner has set up two-step sign-in (needs ADMIN_TOTP_KEY on the server), refunds over 2 000 kr / 180 EUR, and every TND refund, are refused for a single admin.",
+    "errors": [
+      "second_factor_required",
+      "own_request"
+    ],
+    "errorTexts": {
+      "second_factor_required": {
+        "en": "This amount is over the limit. Enter your two-step sign-in code to approve it yourself.",
+        "sv": "Beloppet är över gränsen. Ange din tvåstegskod för att godkänna det själv.",
+        "fr": "Ce montant dépasse la limite. Saisissez votre code de connexion en deux étapes pour l'approuver vous-même."
+      },
+      "own_request": {
+        "en": "A second admin must approve your own request.",
+        "sv": "En annan administratör måste godkänna din egen begäran.",
+        "fr": "Un autre administrateur doit approuver votre propre demande."
+      },
+      "pending": {
+        "en": "Over the limit: waiting for a second admin.",
+        "sv": "Över gränsen: väntar på en andra administratör.",
+        "fr": "Au-dessus de la limite : en attente d'un second administrateur."
+      },
+      "admin_update_required": {
+        "en": "This amount needs a second admin. Reload the admin panel to send it for approval.",
+        "sv": "Beloppet kräver en andra administratör. Ladda om adminpanelen för att skicka det för godkännande.",
+        "fr": "Ce montant nécessite un second administrateur. Rechargez le panneau d'administration pour l'envoyer en approbation."
+      },
+      "payout_changed": {
+        "en": "The payout changed since it was asked. Ask again.",
+        "sv": "Utbetalningen har ändrats sedan den begärdes. Begär igen.",
+        "fr": "Le versement a changé depuis la demande. Redemandez-le."
+      },
+      "run_changed": {
+        "en": "The run changed since it was asked. Ask again.",
+        "sv": "Utbetalningskörningen har ändrats sedan den begärdes. Begär igen.",
+        "fr": "Le lot de versements a changé depuis la demande. Redemandez-le."
+      }
+    },
+    "partB": {
+      "note": "Owner answers 2026-12-17 (via the orchestrator): Q-A Tunisia maximum 600 TND; Q-B1 for payouts the second approval sits on the two DECISIONS (approving the weekly payout run: ONE approval when the run total is over the maximum; creating a payout by hand over the maximum), mark as paid needs none; Q-B2 YES, all: rider wallet credit, payout adjustments, changing a trip's driver pay, driver bonus on a trip, a no-show reversal (taking back a share), card debt write-off (there is no write-off route: a debt is only lowered by a trip refund, which counts with its whole amount).",
+      "actions": {
+        "walletCredit": "POST /admin/riders/{riderId}/wallet-credit (approval action money.wallet_credit): the credited amount; the credits to one rider in the last 24 hours add up (done + waiting + this); zone = the rider's place (last trip, else home zone).",
+        "payoutByHand": "POST /admin/payouts (money.payout_create): the payout(s) it would create, each currency against its own maximum, one approval; the payouts of one driver in the last 24 hours add up; zone = the driver's zone. The amounts asked are kept and computed again at approval: different = the approval is rejected with payout_changed, never a different amount.",
+        "payoutRun": "POST /admin/payouts/runs/approve (money.payout_run): the run's total per currency, one approval for the run when any currency is over its maximum; the queue row shows the count and the total per currency; no window (one run is one decision); no zone (several zones): only admins of every zone can approve. A run that changed before approval is rejected with run_changed.",
+        "payoutAdjustment": "POST /admin/drivers/{driverId}/payout-adjustments (money.payout_adjustment): the absolute amount (adding or taking money); the adjustments to one driver in the last 24 hours add up; zone = the driver's zone.",
+        "driverPay": "POST /admin/trips/{tripId}/driver-pay (money.driver_pay) and the driver pay of POST /admin/trips/{tripId}/adjust (trip.adjust): the absolute change (both ways); all pay changes of one trip add up; zone = the trip's zone.",
+        "driverBonus": "POST /admin/trips/{tripId}/driver-bonus (money.driver_bonus): the bonus; all bonuses of one trip add up; zone = the trip's zone.",
+        "reverseNoShow": "POST /admin/trips/{tripId}/reverse-no-show (money.reverse_no_show): the no-show fee given back (owed or paid), whether or not the driver's share is taken back; zone = the trip's zone."
+      },
+      "aware": "Held (202) only for a panel that sends approvalAware: true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum without it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything runs as before. (The flag is retired later, when the admin panel's contract-version header exists; nothing to do now.)",
+      "approve": "The approval is the request; the approver's transaction runs it once, checking the target again (a second admin's later approval reads the target's current version; a run at once or a self-approval keeps the version the admin saw, so a second click is still refused).",
+      "notCounted": "Not counted: mark a payout as paid, the driver's \"paid Movera\" (money in), a rider fee marked paid (money in), creating a bonus campaign, a fee waiver of trip.adjust.",
+      "releaseNote": "Deploy list: between the server deploy and the admin merge, amounts over the limit on these actions (and refunds) are refused with \"reload the panel\"; nothing is shown as done.",
+      "queueRun": "GET /admin/approvals: a weekly payout run's row carries run { count, total [Money] } (the count of payouts and the total per currency, never added); amount stays the currency most over its maximum."
+    }
   },
   "driverOneStreamFallback": {
     "note": "v0.18.150 (L20 stream backup; owner 2026-11-21 08:10 'Switch to old two (Rec.)': 'when first down we can use second as backup', Rules plan/NUMBERS.md): when the one live connection (GET /driver/stream, driverOneStream, v0.18.122) fails several tries in a row, the driver app opens the two old streams (GET /driver/offers/stream + GET /driver/config/stream) so offers keep coming, and asks the one stream again after some minutes or at app restart. The admin switch realtime.oneStream stays the main choice. Not money, not safety. X-Api-Version stays 0.5; additive, one optional object; no new endpoint, status or reason; no migration.",
@@ -15262,7 +15536,11 @@
       "payment_method_locked": "400 invalid_request: a ride paid by card / apple_pay / google_pay cannot switch to cash (methodLocked); the message never offers paying in the car",
       "payment_switch_limit": "409 conflict: the ride's payment method was already switched to a card method 3 times (switchLimit)",
       "business_profile_card_only": "400 invalid_request: a business ride (rideProfile business) is paid by card, Apple Pay or Google Pay only, never cash or the wallet (businessProfile); not sent from v0.18.227 (BUSINESS-ALL-METHODS: a business ride may be paid with every zone method except Klarna), kept for older servers and apps",
-      "payout_country_not_supported": "409 conflict: Stripe payouts are not offered to drivers in this country (Tunisia: cash only)"
+      "payout_country_not_supported": "409 conflict: Stripe payouts are not offered to drivers in this country (Tunisia: cash only)",
+      "card_attempts_blocked": "429 rate_limited: card methods are blocked for this rider after too many refused card attempts (cardTestingLimits); Retry-After header = seconds until the block ends; nothing is held or saved",
+      "payment_method_not_available": "400 invalid_request: (walletBinding, 0.18.226) the apple_pay / google_pay payment method is not a wallet of that type or belongs to another customer; also the zone's general reason when a method is not offered",
+      "card_block_not_found": "409 conflict: admin Unblock of a rider who is not blocked (cardTestingLimits.adminRider)",
+      "card_limits_invalid": "400 invalid_request: PUT /admin/payments/card-limits with perDay below perHour (cardTestingLimits.adminSetting)"
     },
     "errorTexts": {
       "payment_declined": {
@@ -15354,6 +15632,26 @@
         "en": "A business ride is paid by card, Apple Pay or Google Pay.",
         "sv": "En jobbresa betalas med kort, Apple Pay eller Google Pay.",
         "fr": "Une course professionnelle se paie par carte, Apple Pay ou Google Pay."
+      },
+      "card_attempts_blocked": {
+        "en": "Too many card attempts. Choose another way to pay, or try a card again later.",
+        "sv": "För många kortförsök. Välj ett annat sätt att betala, eller försök med ett kort igen senare.",
+        "fr": "Trop de tentatives de carte. Choisissez un autre moyen de paiement, ou réessayez une carte plus tard."
+      },
+      "payment_method_not_available": {
+        "en": "This payment method cannot be used. Choose another one.",
+        "sv": "Det här betalsättet går inte att använda. Välj ett annat.",
+        "fr": "Ce moyen de paiement ne peut pas être utilisé. Choisissez-en un autre."
+      },
+      "card_block_not_found": {
+        "en": "This rider is not blocked from card payments.",
+        "sv": "Den här resenären är inte spärrad från kortbetalningar.",
+        "fr": "Ce passager n'est pas bloqué pour les paiements par carte."
+      },
+      "card_limits_invalid": {
+        "en": "Refused attempts per day must be at least the number per hour.",
+        "sv": "Nekade försök per dygn måste vara minst lika många som per timme.",
+        "fr": "Les tentatives refusées par jour doivent être au moins égales à celles par heure."
       }
     },
     "errorTextsRule": "Fable 2 payment review (2026-12-14): errorTexts give every payment error reason in en / sv / fr; the apps show the text of the reason in the rider's / driver's language (never the server's English message). The server's own message is the en text.",
@@ -15363,7 +15661,153 @@
     "noCarOffer": "Fable 2 payment review (2026-12-14): Owner rule: card, Apple Pay and Google Pay can never switch to pay in car, so no card-ride text (a decline, a 3-D Secure check, a refused switch, an extra hold of a route change) offers paying in the car; the rider is asked to choose another card.",
     "driverPayoutCountries": "Fable 2 payment review (2026-12-14): Stripe Connect payouts are for drivers of card-payment countries only: a driver of a cash-only country (Tunisia) cannot start Stripe onboarding (POST /driver/payout-account/onboarding-link → 409 conflict reason payout_country_not_supported).",
     "adminViews": "Fable 2 payment review (2026-12-14, Rule 0): the admin sees what the server does with card money. GET /admin/payments/card (finance.read) → CardMoneyOverview: card debts (open, next_payment, paid, waived), disputes (with the driver's share taken), held driver shares (dispute / unsettled; kept part and outcome), Connect transfers (with what was reversed), drivers' Connect accounts (pending / active) and the open card alerts, newest 200 each, within the admin's zones. POST /admin/payments/card-alerts/{alertKey}/close (finance.edit, body { note? }) closes a card alert (who and when kept, audited; another zone's alert 403 zone_out_of_scope); a closed alert is no longer served as a payment_failed alert. The admin trip read (GET /admin/trips/{tripId}) and the admin receipt (GET /admin/trips/{tripId}/receipt) carry cardPayment (CardPaymentState) on a ride that was ever held on a card: state, hold, captured, availableOn, refundQueued / refundSent / refundRefused, the card debt and the number of open disputes.",
-    "moneyEvents": "Fable 2 payment review (2026-12-14): besides account.updated, the Connect endpoint acts on payout.failed (a driver's bank refused his payout: a payment_failed alert naming the driver); the platform endpoint acts on charge.refunded of a ride charge (more refunded at Stripe than Movera sent = a refund made outside Movera: an alert on the trip). A Connect transfer the card job has claimed (in flight) is never marked paid by hand (409 paid_by_card_transfer), even if the driver's account turned pending since. A Stripe answer HTTP 400 (invalid request, e.g. a capture of a hold that is gone) is a refusal, not an outage: a refused capture is charged off-session at once."
+    "moneyEvents": "Fable 2 payment review (2026-12-14): besides account.updated, the Connect endpoint acts on payout.failed (a driver's bank refused his payout: a payment_failed alert naming the driver); the platform endpoint acts on charge.refunded of a ride charge (more refunded at Stripe than Movera sent = a refund made outside Movera: an alert on the trip). A Connect transfer the card job has claimed (in flight) is never marked paid by hand (409 paid_by_card_transfer), even if the driver's account turned pending since. A Stripe answer HTTP 400 (invalid request, e.g. a capture of a hold that is gone) is a refusal, not an outage: a refused capture is charged off-session at once.",
+    "cardTestingLimits": {
+      "since": "0.18.226",
+      "note": "Fable security H2 / fix plan step 4, owner Q1 2026-12-16 ('3 failed card adds per hour, 10 per day per rider, then a 24 h block; admin setting; Pay in car still works'). Card testing (trying stolen card numbers) is stopped per RIDER: every refused card attempt of the rider is counted in the server's database (one count for every server copy, never per copy); when the rider has perHour refused attempts inside the last hour, or perDay inside the last 24 hours, every card method (card, apple_pay, google_pay) is blocked for her for blockHours. Pay in car and the wallet keep working.",
+      "defaults": {
+        "perHour": 3,
+        "perDay": 10,
+        "blockHours": 24
+      },
+      "bounds": {
+        "perHour": [
+          1,
+          20
+        ],
+        "perDay": [
+          1,
+          100
+        ],
+        "blockHours": [
+          1,
+          168
+        ]
+      },
+      "counts": "What counts as one refused attempt (for the rider, whatever method or card): a Stripe setup_intent.setup_failed event of a SetupIntent whose metadata names the rider (once per Stripe event id, a repeated event counts once); POST /rider/cards naming a payment method that is not on her Stripe customer (400 card_not_found); a card hold refused by the bank (402 payment_declined) at POST /trips, at a payment switch (PATCH /trips/{tripId}), at a route change extra hold and at a same-card re-confirm; an adopted 3-D Secure hold (pi_) that does not match (402 payment_declined); and a refusal by the server's own wallet check (400 payment_method_not_available, walletBinding).",
+      "notCounted": "Not counted: a bank check asked (3-D Secure, 402 payment_action_required); Stripe not answering (an outage, a timeout, HTTP 5xx: 503 payments_unavailable); a renewal of a hold made by the server while the rider is not in the app (holdRenewal); 400 card_not_found at booking for a saved card that is no longer saved (no Stripe call is made); anything of pay in car or the wallet.",
+      "blocked": "While blocked, these answer HTTP 429 rate_limited reason card_attempts_blocked with the Retry-After header = the seconds until the block ends, BEFORE any Stripe call and with nothing held or saved: POST /rider/cards/setup-intent, POST /rider/cards, POST /trips with paymentMethod card / apple_pay / google_pay, PATCH /trips/{tripId} (payment switch) to card / apple_pay / google_pay.",
+      "notBlocked": "Not blocked: a same-card re-confirm of the ride's own hold (holdReconfirm, the ride is already paid by that card), a route change extra hold of a ride already held on a card, the hold renewal and the end-of-ride capture; booking or switching with cash or the wallet.",
+      "cashStillWorks": "A blocked rider books with pay in car (paymentMethod cash) and the wallet exactly as before; the block never touches a ride already booked.",
+      "success": "A successful attempt does not clear the count (a tester mixing one good card with stolen ones is still stopped). The count of a rider starts again after an admin unblock: only refused attempts AFTER the unblock count.",
+      "storage": "Server: one row per refused attempt (rider, time, source, the Stripe event id when there is one, unique per rider and event id) and one row per block (rider, from, until, cleared by, clear reason); kept 90 days. No card number, pm_ id of another customer or Stripe message is stored, only the source (setup_failed, card_save, hold, switch, route_change, reconfirm, adopt, wallet_check).",
+      "adminSetting": "Admin › Payments › Card attempt limits: GET /admin/payments/card-limits (finance.read) → AdminCardTestingLimits { perHour, perDay, blockHours, updatedAt, updatedBy? }; PUT /admin/payments/card-limits (settings.publish) { perHour, perDay, blockHours, reason } → the same (each number an integer inside bounds, else 400 invalid_request; perDay below perHour = 400 invalid_request reason card_limits_invalid; reason 3..300 characters, else 400 reason_required; audited card_limits.update with before and after). A change applies to the next attempt; a block already running keeps its end.",
+      "adminRider": "Admin rider page: GET /admin/riders/{riderId}/card-block (finance.read) → AdminRiderCardBlock { blocked, until?, blockedAt?, failuresLastHour, failuresLastDay, lastSources[] } (sources only, newest first, at most 10); POST /admin/riders/{riderId}/card-block/clear (finance.edit) { reason } → AdminRiderCardBlock: ends the running block at once (Unblock), audited rider.card_unblock with the reason; no block running = 409 conflict reason card_block_not_found; reason 3..300 characters else 400 reason_required. Unknown rider = 404 rider_not_found.",
+      "oldLimit": "The older per-server-copy limit of setup-intents (card_setup_rate_limited: 5 per rider and 20 per IP per hour, savedCards) is kept as it was; the database block is checked on top of it, first.",
+      "inFlight": "Fable step 1 M1: an attempt is reserved BEFORE its Stripe call, per rider under one database lock for every server copy: attempts still waiting for Stripe count as refused, so parallel attempts never get past the limit (at most perHour reach Stripe; the others answer 429 card_attempts_blocked with Retry-After 120). Stripe's answer settles the reservation: a refusal becomes a counted attempt (and the block when a limit is reached, never two blocks); success, a 3-D Secure request or Stripe not answering removes it. A reservation older than 2 minutes (a server that stopped) no longer counts. Counting never uses the booking's own transaction, so a booking that rolls back keeps its counted refusal. A refused adoption of a hold already on the rider's OWN trip (the same booking sent twice) is answered 402 payment_declined but not counted."
+    },
+    "walletBinding": {
+      "since": "0.18.226",
+      "rule": "Fable security H2 (0.18.226): a ride paid by apple_pay or google_pay sends the one-time pm_ of the wallet sheet; before any hold the server reads that payment method from Stripe: its card.wallet.type must be the ride's method (apple_pay / google_pay) and it must not belong to another rider's Stripe customer, else HTTP 400 invalid_request reason payment_method_not_available and nothing is held. A ride paid by card keeps the rule of savedCards (the pm_ must be in the rider's own rider_cards, else 400 card_not_found). An adopted hold (paymentMethodId = a pi_ after 3-D Secure, at booking, switch or same-card re-confirm) must carry a payment method that fits the ride's method by the same rule (card: in her rider_cards; apple_pay / google_pay: the wallet type), else 402 payment_declined. A route change's adopted extra hold must be on the ride's own payment method. The same rule holds at booking, at a switch, at a same-card re-confirm and for a route change's extra hold."
+    },
+    "savedCardBrandLink": {
+      "since": "0.18.226",
+      "rule": "SavedCard.brand may be \"link\": a saved payment method of type link (Stripe Link) has no card object, so the server reports brand \"link\" (last4 \"0000\", no expiry from Stripe) instead of the former fallback \"card\". Every other brand is unchanged; an Apple Pay / Google Pay card keeps its card brand (walletBinding reads its wallet type separately)."
+    },
+    "walletAgreement": {
+      "since": "0.18.226",
+      "note": "Payment builder P1 step 6 (Fable fix plan 6, owner Q2 2026-12-16, Rules decisions/session-2026-12-15-answers.md:69: \"Apple/Google Pay sheet shows a later-charge agreement line; use Apple merchant token; allows re-hold for booked rides, debt retry, extras\"). Version 1 wording pending owner OK: nobody has accepted v1 while card payments are OFF in every zone, so a wording change before card-on is a text edit, not a version bump.",
+      "version": 1,
+      "texts": {
+        "en": "By paying with {wallet} you allow Movera to charge it later for this ride: a new hold if a booked ride waits longer than the hold lasts, extra costs of the ride, and any amount you still owe after a ride, also when you are not in the app.",
+        "sv": "Genom att betala med {wallet} tillåter du Movera att debitera den senare för den här resan: en ny reservation om en bokad resa väntar längre än reservationen gäller, extra kostnader för resan och belopp du fortfarande är skyldig efter en resa, även när du inte har appen öppen.",
+        "fr": "En payant avec {wallet}, vous autorisez Movera à le débiter plus tard pour cette course : une nouvelle autorisation si une course programmée attend plus longtemps que l'autorisation, les frais supplémentaires de la course et tout montant restant dû après une course, même lorsque vous n'êtes pas dans l'application."
+      },
+      "walletNames": {
+        "apple_pay": "Apple Pay",
+        "google_pay": "Google Pay"
+      },
+      "sheet": {
+        "note": "Owner 2026-12-17: a small sheet with the text (texts) and one button, shown the first time the rider pays a ride with Apple Pay / Google Pay and again only when the version changes. Title, button and texts: wording pending owner OK.",
+        "title": {
+          "en": "Payment agreement",
+          "sv": "Betalningsavtal",
+          "fr": "Accord de paiement"
+        },
+        "button": {
+          "en": "Agree and continue",
+          "sv": "Godkänn och fortsätt",
+          "fr": "Accepter et continuer"
+        }
+      },
+      "served": "GET /rider/wallet-agreement?method=apple_pay|google_pay&zoneId=<the ride's zone> (rider) → { version, text, accepted }: the text in the rider's language (her language, else the zone country's, else en; {wallet} filled in), the same pattern as the card consentText. Answered only when that wallet can be used in the zone now; else the usual 400 (payment_method_not_available / payment_method_off). accepted = this rider has an agreement row for THIS wallet type and the CURRENT version (the server remembers it, so a new phone does not ask again). The app reads GET /rider/wallet-agreement when the wallet payment step opens; accepted true = no sheet; it never keeps the answer across app starts. A stale version is refused 409 wallet_agreement_outdated; the app then reads again and asks again.",
+      "rule": "Every request that places a wallet hold from the app (POST /trips and PATCH /trips/{tripId} switching TO apple_pay / google_pay) carries walletAgreement { version, accepted: true }. It is sent only when the rider has agreed to this version: the app shows the agreement sheet the first time she pays a ride with that wallet and again after every version change (GET /rider/wallet-agreement accepted false), not on every booking (owner 2026-12-17). Missing or accepted not true = 400 invalid_request reason wallet_agreement_required, nothing held; a version that is not the current one = 409 conflict reason wallet_agreement_outdated (the app shows the new text and asks again), nothing held. The server stores it in the booking's (or switch's) transaction, one row per rider + wallet type + version: first accepted_at kept, last_accepted_at moved at every later wallet ride. A new version is asked at the rider's next wallet ride only. No app-version exception: a wallet ride (apple_pay / google_pay) without an accepted current agreement is refused for every app version, so an older app can never book or switch to a wallet ride, even after a zone switches card on.",
+      "offSession": "Charges without a new wallet sheet (hold renewal of a booked ride, the extra hold of a route change, debt retry, extras) need an accepted agreement of ANY version for that rider and wallet type; without one nothing is charged: the renewal is not made (the existing \"the rider must confirm in the app\" path), the extra hold is not placed, a debt stays for the rider's next in-app ride.",
+      "erasure": "When the rider is erased the agreement rows are kept as proof (rider id, wallet type, version, accepted_at, last_accepted_at, first trip, the text hash) with the language removed; no name or card detail is in them. This happens in the same step as the saved cards' erase (rider_cards), so with exactly the same timing: only after the Stripe customer was deleted, never while the rider still has an open / next_payment / disputed card debt or a held ride.",
+      "errorTexts": {
+        "wallet_agreement_required": {
+          "en": "Accept the payment agreement to pay with Apple Pay or Google Pay.",
+          "sv": "Godkänn betalningsavtalet för att betala med Apple Pay eller Google Pay.",
+          "fr": "Acceptez l'accord de paiement pour payer avec Apple Pay ou Google Pay."
+        },
+        "wallet_agreement_outdated": {
+          "en": "The payment agreement has changed. Read it and accept it again.",
+          "sv": "Betalningsavtalet har ändrats. Läs det och godkänn det igen.",
+          "fr": "L'accord de paiement a changé. Lisez-le et acceptez-le à nouveau."
+        }
+      },
+      "appleMerchantToken": "Facts (docs.stripe.com/apple-pay/merchant-tokens, read 2026-12-17): the Apple Pay request asks for a merchant token (MPAN) with one of recurringPaymentRequest (paymentDescription, managementURL, regularBilling), deferredPaymentRequest (deferredBilling with deferredPaymentDate) or automaticReloadPaymentRequest; Stripe stores the token on the PaymentMethod and later off-session charges use that PaymentMethod as before. If Apple returns a device token (DPAN) instead, nothing changes on the server. Which request type covers unscheduled merchant-initiated charges (debt retry, extras) is not stated on that page: a question for Stripe (card-on list). The managementURL page is the owner's. Recommendation (P2b decides in its D-4 with its Fable): deferredPaymentRequest for a BOOKED ride (charge at a later date, up to the hold); unscheduled debt retry / extras: ask Stripe which request covers them. Open point for D-4: a ride-now (not booked) Apple Pay ride, which request, if any.",
+      "server": "Table wallet_agreements (rider_id, wallet_type, text_version, text_hash, language, accepted_at, last_accepted_at, first_trip_id; primary key rider_id + wallet_type + text_version); migration number given by the orchestrator."
+    },
+    "webhooks": {
+      "since": "0.18.226",
+      "note": "Fable fix plan step 7 (security M1 / M9, built on main 2026-12-15, completed in 0.18.226 by builder P1): how Stripe reaches the server, which events each endpoint needs, and how a webhook secret is rotated without losing an event. Server only; no screen except the admin's Stripe status card (stripeFees.status).",
+      "endpoints": {
+        "platform": "POST /webhooks/stripe (no sign-in): the platform account's events, signed with STRIPE_WEBHOOK_SECRET. An event that carries account (a connected account's event) is answered 200 and ignored: never acted on, never stored as seen.",
+        "connect": "POST /webhooks/stripe-connect (no sign-in): the drivers' connected accounts' events, signed with STRIPE_CONNECT_WEBHOOK_SECRET. Without a usable secret it answers 503 payments_unavailable, a startup warning names the variable (never its value) and the card health alert connect_webhook_secret_missing is raised while a zone has card payments on."
+      },
+      "writeLimit": "Both webhook routes are not counted by the general write limit (rateLimit): Stripe sends many events from few addresses, and a 429 makes Stripe retry and finally disable the endpoint. The Stripe signature check (HMAC-SHA256, t at most 300 s from now) and the per-event-id once rule (stripe_events) stay.",
+      "secrets": "Each setting holds one secret, or at most two (new, old) comma-separated while Stripe rolls it; spaces around an item are ignored; any one of them verifies. EVERY item must be whsec_ followed by at least one character. An empty item, a third item or any other value = the setting is not usable: for STRIPE_WEBHOOK_SECRET card payments are off with reason bad_webhook_secret (the admin's Stripe status card says the allowed form in plain words); for STRIPE_CONNECT_WEBHOOK_SECRET the Connect endpoint answers 503 and it counts as missing (startup warning 'is not valid', health alert).",
+      "rotation": "Owner / operations steps, never done by the server or a builder: (1) in the Stripe dashboard roll the endpoint's signing secret with an overlap (Stripe keeps signing with the old one for that time); (2) on the host set the variable to 'new,old' and redeploy; (3) after the overlap ends set it to 'new' only and redeploy. The same for the Connect endpoint and STRIPE_CONNECT_WEBHOOK_SECRET. A secret is never written in a repository, a document, a ticket or a log.",
+      "events": {
+        "platform": [
+          "payment_intent.succeeded",
+          "payment_intent.payment_failed",
+          "payment_intent.processing",
+          "payment_intent.canceled",
+          "charge.refunded",
+          "charge.refund.updated",
+          "refund.failed",
+          "charge.dispute.created",
+          "charge.dispute.updated",
+          "charge.dispute.closed",
+          "setup_intent.setup_failed",
+          "transfer.reversed"
+        ],
+        "connect": [
+          "account.updated",
+          "account.external_account.created",
+          "account.external_account.updated",
+          "account.external_account.deleted",
+          "payout.failed"
+        ]
+      },
+      "eventsChecked": "The events the server acts on, to enable on each endpoint in the Stripe dashboard (owner step). Checked 2026-12-17 against Stripe's API event list (docs.stripe.com/api/events/types): every name exists; refund.failed, setup_intent.setup_failed and transfer.reversed were read from a shortened copy of that page, so those three are to be checked by the owner in the dashboard when enabling them. Other event types reaching an endpoint are answered 200 and change nothing.",
+      "ignored": "The server also has a case for transfer.failed, which is not in Stripe's current event list: it never arrives and is kept as a harmless dead case (no event to enable).",
+      "owner": "Owner steps (named only; a builder never does them): enable the events above on both endpoints; create the Connect endpoint if it does not exist; set STRIPE_CONNECT_WEBHOOK_SECRET on the production host; follow rotation when a secret is rolled. No new environment variable: both names already exist."
+    },
+    "cardNeedsTwoFactor": {
+      "since": "0.18.226",
+      "note": "P1 step 8 (a) (Fable rulings A1-A6): card payments are never ON for a zone while two-step sign-in is optional for admins (adminTwoFactor: the switch 'Require two-step sign-in for every admin').",
+      "publish": "POST /admin/config/rider_app_config|driver_app_config/publish and POST /admin/config/{doc}/restore: a document whose result has cardPayments.on true while the switch is OFF = 400 invalid_request reason card_needs_two_factor; nothing is published. Any such publish or restore counts, not only OFF to ON. A draft save is never refused. The automatic rewrites of the app documents after a pricing, dispatch or country-rules publish keep the zone's own cardPayments and are never refused. A cash-only country still answers card_payments_cash_only first.",
+      "switchOff": "PUT /admin/security/two-factor { required: false } while any live rider_app_config or driver_app_config (zones and standards) has cardPayments.on true = 409 conflict reason two_factor_needed_for_card; nothing changes. The caller's fresh code is checked first, as before (a wrong code is counted).",
+      "race": "One lock: the publish reads the switch row FOR SHARE before its check; the switch writes its row first and then reads the live documents. Whichever starts second waits for the first and then sees its result.",
+      "stripe": "The guard does not look at the Stripe keys or webhooks (per server copy; a zone with card ON and Stripe off already answers 503 and raises the card health alert); they are on the card-on list.",
+      "admin": "While the switch is OFF the card switch of the zone's app document shows a note with a link to the security setting (read from GET /admin/security/two-factor); the two reasons are shown in the admin's language.",
+      "errorTexts": {
+        "card_needs_two_factor": {
+          "en": "Card payments need two-step sign-in for every admin. Turn on \"Require two-step sign-in for every admin\" first, then publish again.",
+          "sv": "Kortbetalning kräver tvåstegsinloggning för alla administratörer. Slå på \"Kräv tvåstegsinloggning för alla administratörer\" först och publicera sedan igen.",
+          "fr": "Le paiement par carte exige la connexion en deux étapes pour tous les administrateurs. Activez d'abord « Exiger la connexion en deux étapes pour tous les administrateurs », puis publiez à nouveau."
+        },
+        "two_factor_needed_for_card": {
+          "en": "Card payments are on in at least one zone. Turn them off first, or keep two-step sign-in required.",
+          "sv": "Kortbetalning är på i minst en zon. Stäng av den först, eller behåll kravet på tvåstegsinloggning.",
+          "fr": "Le paiement par carte est activé dans au moins une zone. Désactivez-le d'abord, ou gardez la connexion en deux étapes obligatoire."
+        }
+      }
+    },
+    "cardOnList": "v0.18.226 P1 step 8 (c): the checkable list of everything to do before card payments are switched ON in any zone (keys, both webhook endpoints and their events, rotation, admin two-step sign-in, money settings, Apple / Google Pay, builds, real-Stripe test runs, open owner decisions) is movera-server docs/CARD-ON-LIST.md: each row says who, where and how to check it is done. No secrets, key values or e-mail addresses in it."
   },
   "driverPayoutDetails": {
     "since": "0.18.225",
@@ -15417,5 +15861,739 @@
     "riderApp": "Search: a result inside an enabled airport (or of type airport) shows a plane icon and an 'Airport' tag; tapping it as pickup or destination (and Set pickup / Set location with the pin at an airport) opens the airport screen: map + draggable sheet (keeps the top 15% map), title '<name> (<code>)', Terminal | Airline switch (Terminal default, selected #3D72EE white text), a 3D wheel with a tick sound and a light haptic per row, an airline A-Z list with Popular and initials circles, a pop-up for airlines with several terminals; the Set location pin (black) snaps only to the points.",
     "seed": "fixtures/airport_pickup.json: ARN (Terminals 2 & 3, Terminal 4, Terminal 5), BMA (one point), CDG (1, 2A-2G, 3), ORY (1-4). Every coordinate and airline is UNCONFIRMED (confirmed false); all seeded airports start disabled; the admin edits and enables them.",
     "migration": "Additive: one new table airport_pickups (one row per airport, the document as JSON, version, enabled). A never-saved airport reads as the seed (version 0, disabled) on the admin side; PUT with expectedVersion 0 creates it. The trip keeps airportPointId / airportLabel inside its pickup / drop-off place (no new trip column)."
+  },
+  "documentNumbers": {
+    "since": "0.18.226",
+    "apps": [
+      "server",
+      "admin",
+      "driver",
+      "rider"
+    ],
+    "note": "v0.18.226 (P1d, owner 2026-12-16; Rule 0; X-Api-Version stays `0.5`; additive, optional; server migrations 0210 (fleets.licence_number, licence_number_updated_at / _by, table fleet_licence_number_history) and 0211 (table document_confirmations); openapi part 2347): the numbers an invoice prints are confirmed by the admin when he approves the document that proves them. No AI reading of documents (later). Nothing is taken offline and no notice is sent by this version: an approved document stays approved; what is still to do shows only to admins (todo). P1d-2 (owner 2026-12-17, same version): the plate is TYPED (not ticked), the VAT answer and the company address are typed beside the document (stored through sellerDetails), and every typed field is required only from an admin panel that declares this version (versionGate).",
+    "types": {
+      "licenceNumber": [
+        "taxi_traffic_permit",
+        "vtc_register_certificate"
+      ],
+      "orgNumber": [
+        "company_registration"
+      ],
+      "plate": [
+        "vehicle_registration"
+      ],
+      "vat": [
+        "tax_settings",
+        "company_registration"
+      ],
+      "address": [
+        "company_registration"
+      ]
+    },
+    "licenceNumber": "The company's licence number (SE taxitrafiktillstånd of Transportstyrelsen, FR REVTC registration number). Approving (POST /admin/documents/{documentId}/review, decision approved) a document of type taxi_traffic_permit or vtc_register_certificate needs DocumentReviewCommand.licenceNumber, typed by the admin from the document: missing or blank 400 invalid_request reason licence_number_required. It is normalised (trim, one space between words, upper case) and must then be 1-30 letters, digits, spaces or hyphens starting with a letter or digit (no per-country format), else 400 reason invalid_licence_number. It is stored on the company of the document's account (the fleet whose owner is that driver): Fleet.licenceNumber; an account with no company is 409 invalid_transition reason no_company. A different number than the stored one writes one history row (source document_review, with the documentId) and raises Fleet.version; the same number writes nothing. Rejecting needs nothing.",
+    "confirm": "The \"matches the document\" tick, for the org number only. Approving a company_registration needs DocumentReviewCommand.confirm.orgNumber: the value the admin saw next to the document (the company's Fleet.orgNumber) when he ticked. Missing or blank: 400 invalid_request reason org_number_confirm_required. A stored value that is empty (the column is NOT NULL, but may hold an empty text): 409 invalid_transition reason org_number_missing (nothing to tick against; the value is added first). Compared without spaces, hyphens or dots, upper case, with the CURRENT stored value: different = 409 conflict reason org_number_changed (the admin reloads and checks again). The server keeps the exact current value it confirmed, who and when (one row per document and field). Rejecting needs nothing; other types need nothing.",
+    "renewal": "Approving a renewal (its documentId) of one of these types needs the same fields: the admin panel prefills the licence number with Fleet.licenceNumber and the address with the stored company address (both editable), shows the org number tick again against the current value; the plate, the VAT answer and the VAT number are never prefilled.",
+    "notConfirmedAgain": "A confirmation is bound to the exact value: when the org number or the plate changes later (any path: the company's details, an admin car edit), that document reads not_confirmed (a STALE tick) for the admin (checks and todo) until an admin confirms it again (the org number tick, the typed plate) by approving its next upload or renewal; the document STAYS approved and nothing is sent to the driver. A document approved before this version and never ticked reads approved_before (neutral, not listed in todo); an approved licence document of a company without a number reads missing and is listed.",
+    "oldAdmin": "See versionGate: an admin panel older than 0.18.226 (no X-Contract-Version, or a lower one) approves every type as before (nothing required); the document is approved without numbers and shows them as still to do (licence number missing, org number / plate approved_before, VAT / address on the seller-details tags). Every rejection works as before.",
+    "privacy": "A legal number (licence number, org number; a Swedish sole trader's org number is his personal number, plate) is never in an error text or a log line. The audit (fleet.licence_number with source / documentId / reason, document.confirm with type / field) keeps the last 4 characters only. Org numbers keep today's visibility (admins see them; not widened, not narrowed).",
+    "read": "Fleet.licenceNumber (optional): served to the fleet owner (GET /driver/fleet) and to admins (GET /admin/fleets, /admin/fleets/{fleetId}); never to a member. GET /admin/document-numbers?driverId= (the company documents of that account: licence document(s), company_registration and tax_settings) or ?vehicleId= (its vehicle_registration), exactly one of the two, else 400 reason invalid_query; drivers.read; zone: driverId = the rule of the document endpoints that take a driverId (one of his zones, as POST /admin/drivers/{driverId}/documents/{type}/check), vehicleId = the rule of the car endpoints (the car's fleet's zone, else its driver's first zone), else 403 zone_out_of_scope. Each DocumentNumberCheck: documentId, documentType, documentStatus, field licenceNumber | orgNumber | plate | vat | address, state confirmed | not_confirmed | approved_before | missing | recorded (vat / address: recorded when the company has the answer / an address (the same rules as Fleet.vatUnknown / addressMissing), else missing; no value; they are not in todo (the seller-details tags list them); licenceNumber: confirmed when the company has a number, else missing; orgNumber / plate: confirmed when the stored tick equals the current value, not_confirmed when a tick exists for another value (changed since), approved_before when the document is approved (or expired) and was never ticked (approved before 0.18.226; the admin panel shows it neutral, not red), missing when not approved and never ticked), value (the current value; absent while missing), confirmedAt (only when confirmed), fleetId, vehicleId.",
+    "todo": "GET /admin/document-numbers/todo?kind=&country= (drivers.read): APPROVED documents whose number is still to do, kind licence_number_missing (a licence document of a company with no licence number: every company approved before this version) | org_number_not_confirmed | plate_not_confirmed (ONLY a document that has a tick whose value differs from the current value: a stale tick; a document never ticked is not listed). So on the day of release the list holds licence_number_missing only (the one list the owner accepted). Zone and country are filtered in SQL (the company's zone and country; a car without a company: its driver's first zone and country; an outside item is left out, never an error); kind outside the three is 400 invalid_query. Each DocumentNumberTodo: kind, documentId, documentType, driverId (the account the document is on), fleetId, fleetName, vehicleId, country; NO number. At most 500 items (each kind read with a LIMIT, in kind order, then by company name); total counts them all (one count per kind). The admin panel shows it as a list \"Numbers to check\" with a filter per kind.",
+    "adminEdit": "PATCH /admin/fleets/{fleetId}/licence-number { expectedVersion, licenceNumber, reason 3-300 } (drivers.activate, the permission of the other fleet edits; Idempotency-Key): a corrected licence number. Normalised and checked as above (400 invalid_licence_number); the fleet's zone else 403 zone_out_of_scope; an old expectedVersion 409 version_mismatch. Answers FleetLicenceNumber { fleetId, licenceNumber, version, updatedAt }; a different number writes one history row (source admin_edit, with the reason) and raises Fleet.version. Clearing the number is not possible (Rule 21).",
+    "history": "fleet_licence_number_history keeps every number a company had (number, source document_review | admin_edit, documentId, reason, who, when). Read only by the server for now (no endpoint in this version).",
+    "erase": "Account erasure of a fleet OWNER (the rule of sellerDetails.erase): a company with no other member (no other driver, not erased, in it) loses its licence number with when / by whom (licence_number_updated_at / _by), and its history rows lose the number and the reason (rows kept, erased true); a company with other members lives on and keeps its number. The erase deletes every document row of the account (his own papers, the company papers and the car papers he uploaded), so their confirmations (value_confirmed: an org number can be a personal number; a plate) go with them (ON DELETE CASCADE), one-person company or not.",
+    "driverApp": "No change required: the owner may show Fleet.licenceNumber on his company page later (optional field).",
+    "riderApp": "No change: the number reaches rider invoices through the seller details (sellerDetails, P1b), which copy Fleet.licenceNumber once it exists.",
+    "versionGate": "Release-safe gate (Fable P1 rule, deploy window): the admin panel sends X-Contract-Version (its contract version) on every call from 0.18.226. The review endpoints require the typed fields of contract.json#documentNumbers.fields ONLY when the request carries X-Contract-Version >= since (strict). Not strict (header absent, malformed or lower): nothing is required, the document is approved as before, the audit document.review gets numbers \"approved without numbers (older panel)\"; a field that IS sent is still checked exactly as in strict mode (a wrong plate is still 409 plate_mismatch). The gate covers the licence number, the org number tick, the typed plate, the VAT answer and the address alike. It is a deploy-window convenience, not a security boundary: approval still needs documents.approve and is audited.",
+    "fields": {
+      "note": "The typed fields an Approve needs, per document type and the company's country (Fleet.country; '*' = any country). One map, read by the server and the admin panel from their contract copy; not an admin setting (a legal number cannot be switched off). A type is asked only when the country's onboarding lists it (SE fleet: tax_settings; FR: none). licenceNumber = DocumentReviewCommand.licenceNumber, orgNumber = confirm.orgNumber (tick), plate = plate (typed), vat = vat { registered, number? }, address = address.",
+      "taxi_traffic_permit": {
+        "*": [
+          "licenceNumber"
+        ]
+      },
+      "vtc_register_certificate": {
+        "*": [
+          "licenceNumber"
+        ]
+      },
+      "company_registration": {
+        "SE": [
+          "orgNumber",
+          "address"
+        ],
+        "FR": [
+          "orgNumber",
+          "address",
+          "vat"
+        ],
+        "*": [
+          "orgNumber",
+          "address"
+        ]
+      },
+      "tax_settings": {
+        "SE": [
+          "vat"
+        ]
+      },
+      "vehicle_registration": {
+        "*": [
+          "plate"
+        ]
+      }
+    },
+    "plate": "Approving a vehicle_registration needs DocumentReviewCommand.plate: the plate TYPED by the admin from the document (the admin panel does not show the stored plate before he types). Missing or blank: 400 invalid_request reason plate_required. Compared without spaces, hyphens or dots, upper case, with the car's CURRENT Vehicle.plate: different = 409 conflict reason plate_mismatch (the plate is NEVER overwritten; the admin fixes the car or rejects the document). Empty stored plate: 409 invalid_transition reason plate_missing. The car not found: 404 vehicle_not_found. The canonical typed value is kept as the plate confirmation (one row per document; who, when) and later reads not_confirmed when the car's plate changes.",
+    "vat": "Approving the VAT document (contract.json#documentNumbers.fields: SE tax_settings = the F-skattsedel, FR company_registration = the Kbis) needs DocumentReviewCommand.vat { registered: boolean, number? }: the admin's yes / no from the document, and the VAT number when registered (never prefilled; registered true without a typed number is 400 invalid_request reason vat_number_required even when a number is stored). Missing: 400 invalid_request reason vat_required. Stored ONLY through the seller-details writer (contract.json#sellerDetails; Fleet.vatRegistered / vatNumber, with its history and audit), in the review's transaction; its refusals pass unchanged (400 invalid_request: invalid_vat_number, vat_org_mismatch, vat_number_required, vat_number_without_registration). Values equal to the stored ones change nothing (no version bump).",
+    "address": "Approving a company_registration also needs DocumentReviewCommand.address: the company address as on the document (the admin panel prefills the stored address, editable). Missing or blank: 400 invalid_request reason address_required; the seller-details refusal fleet_address_required passes unchanged. Stored ONLY through the seller-details writer, together with the VAT answer when both are sent (one write, one Fleet.version bump; none when nothing changes). A field sent for a type (or country) that does not take it: 400 invalid_request reason field_not_for_type. Order in one transaction: every sent field is checked first (nothing is written when one fails), then the org number tick, then the seller details, then the document.",
+    "decisionC": "CLOSED (owner 2026-12-16, replaces \"back to not approved\"): licence documents approved before this version STAY approved (their expiry stays watched); nothing is moved back, no data step, nobody goes offline, nothing is sent. They appear in todo as licence_number_missing and the admin panel shows a red line \"Licence number missing\" on the permit row; the admin types each number with the licence number edit."
+  },
+  "sellerDetails": {
+    "since": "0.18.226",
+    "note": "Fix-plan step 10 (owner Q3 2026-12-16 and the owner answers of 2026-12-16 in Rules decisions/session-2026-12-15-answers.md): THE SELLER OF A RIDE IS THE DRIVER'S FLEET (COMPANY). Every driver who drives is in a fleet (a member, or the owner: a driver with his own car and company owns a one-car fleet; driverOnboarding.reminders no_fleet), so the seller details are the fleet's: Fleet.name, Fleet.orgNumber, Fleet.address, Fleet.vatNumber (if any). This version adds the fleet's VAT number and VAT answer, makes the address and the VAT answer required for a NEW fleet approval; all of them are recorded by the admin from the company's documents (step 2G, owner 2026-12-17: \"Already company send document prove vat and adress\"); name and org number stay in Movera's review flow. What the rider's receipt and the invoice print comes later (finish.receipt is unchanged here). Additive, optional; X-Api-Version stays `0.5`; server migration 0185 (fleets.vat_number, fleets.vat_registered, seller_details_history); openapi part 2345.",
+    "who": "A fleet member and the fleet owner sell through the fleet; the member and the owner read it (GET /driver/fleet) and never change it (step 2G: Movera records it from the company's documents). An old account without account type and without a fleet has no seller details (owner question open; nothing is built for it here).",
+    "fields": "Fleet.vatNumber? (canonical, contract.json#sellerDetails.normalise; absent = none), Fleet.vatRegistered? (true = VAT registered, with a vatNumber; false = the admin recorded \"not VAT registered\" from the documents; absent = not answered yet: never read as false), Fleet.vatRegisteredFrom? (YYYY-MM-DD, the day the current VAT answer is valid from; contract.json#sellerDetails.vatFrom), Fleet.address (one line, as before; required for approval, contract.json#sellerDetails.approval). The VAT number stays optional (\"if he has one\").",
+    "normalise": "A VAT number is normalised before it is checked and only the canonical form is stored and returned: spaces, dots and dashes removed, upper case; an empty value = no VAT number. The org-number rules below give the canonical org number the VAT check compares with (digits only); a stored Fleet.orgNumber is never re-checked or rewritten (fleets before v0.18.226 had a length check only) and the sign-up check of FleetCompany.orgNumber is unchanged in this version. An address is trimmed, inner spaces collapsed to one.",
+    "validation": {
+      "SE": "Org number: 10 digits (a 12-digit form starting 16, 19 or 20 drops those 2) whose last digit is the Luhn check digit of the 10; canonical NNNNNN-NNNN. VAT number: SE + the 10 digits of a valid org number + 01 (SE556036079301), else 400 invalid_vat_number; its 10 digits must be the fleet's org number's, else 400 vat_org_mismatch.",
+      "FR": "Org number: SIREN (9 digits, Luhn) or SIRET (14 digits: its first 9 a valid SIREN and the 14 Luhn-valid; La Poste's SIRET 356000000xxxxx instead has a digit sum that is a multiple of 5); canonical = the digits. VAT number: FR + a 2-character key + the SIREN; a numeric key must be (12 + 3 x (SIREN mod 97)) mod 97 (FR44732829320), a key with a letter (0-9 and A-Z without I and O, the newer French form) is accepted as written WITHOUT a key check; else invalid_vat_number; its SIREN must be the first 9 digits of the fleet's org number, else vat_org_mismatch.",
+      "other": "Any other country (TN): org number 1..32 characters as typed; VAT number 2..32 letters and digits. No check digit."
+    },
+    "country": "The rules of Fleet.country decide the check.",
+    "examples": {
+      "orgNumber": [
+        {
+          "country": "SE",
+          "input": "556036-0793",
+          "canonical": "556036-0793"
+        },
+        {
+          "country": "SE",
+          "input": " 556036 0793 ",
+          "canonical": "556036-0793"
+        },
+        {
+          "country": "SE",
+          "input": "165560360793",
+          "canonical": "556036-0793"
+        },
+        {
+          "country": "SE",
+          "input": "811218-9876",
+          "canonical": "811218-9876"
+        },
+        {
+          "country": "SE",
+          "input": "556036-0794",
+          "canonical": null
+        },
+        {
+          "country": "SE",
+          "input": "55603607",
+          "canonical": null
+        },
+        {
+          "country": "FR",
+          "input": "732 829 320",
+          "canonical": "732829320"
+        },
+        {
+          "country": "FR",
+          "input": "732 829 320 00074",
+          "canonical": "73282932000074"
+        },
+        {
+          "country": "FR",
+          "input": "35600000049837",
+          "canonical": "35600000049837"
+        },
+        {
+          "country": "FR",
+          "input": "732829321",
+          "canonical": null
+        },
+        {
+          "country": "FR",
+          "input": "73282932000075",
+          "canonical": null
+        },
+        {
+          "country": "TN",
+          "input": " 1234567/A ",
+          "canonical": "1234567/A"
+        },
+        {
+          "country": "TN",
+          "input": "   ",
+          "canonical": null
+        }
+      ],
+      "vatNumber": [
+        {
+          "country": "SE",
+          "input": "se 5560 3607 9301",
+          "orgNumber": "556036-0793",
+          "result": "ok",
+          "canonical": "SE556036079301"
+        },
+        {
+          "country": "SE",
+          "input": "SE556036079302",
+          "orgNumber": "556036-0793",
+          "result": "invalid_vat_number"
+        },
+        {
+          "country": "SE",
+          "input": "SE556677889901",
+          "orgNumber": "556036-0793",
+          "result": "vat_org_mismatch"
+        },
+        {
+          "country": "SE",
+          "input": "FR44732829320",
+          "orgNumber": "556036-0793",
+          "result": "invalid_vat_number"
+        },
+        {
+          "country": "FR",
+          "input": "fr 44 732 829 320",
+          "orgNumber": "73282932000074",
+          "result": "ok",
+          "canonical": "FR44732829320"
+        },
+        {
+          "country": "FR",
+          "input": "FR45732829320",
+          "orgNumber": "732829320",
+          "result": "invalid_vat_number"
+        },
+        {
+          "country": "FR",
+          "input": "FRA1732829320",
+          "orgNumber": "732829320",
+          "result": "ok",
+          "canonical": "FRA1732829320"
+        },
+        {
+          "country": "FR",
+          "input": "FR40303265045",
+          "orgNumber": "732829320",
+          "result": "vat_org_mismatch"
+        },
+        {
+          "country": "TN",
+          "input": "1234567a",
+          "orgNumber": "1234567/A",
+          "result": "ok",
+          "canonical": "1234567A"
+        }
+      ]
+    },
+    "vatAnswer": "vatRegistered true needs a vatNumber (in the same write or already stored), else 400 vat_number_required; vatRegistered false removes a stored vatNumber, and vatRegistered false sent WITH a non-empty vatNumber -> 400 vat_number_without_registration; a vatNumber sent without vatRegistered sets vatRegistered true; vatNumber null or \"\" with vatRegistered absent removes the number and leaves the answer unanswered (absent).",
+    "adminWrite": "PUT /admin/fleets/{fleetId}/seller-details { expectedVersion, address?, vatRegistered?, vatNumber?, reason (3..500) } (drivers.activate, the fleet's zone, Idempotency-Key) -> Fleet (admin view). Not the fleet's: a normalised address (empty after trimming -> 400 fleet_address_required, also when the fleet's address is already set the admin may change it), the VAT checks (normalise, validation, vatAnswer), a stale expectedVersion -> 409 version_mismatch with the Fleet in projection; 400 reason_required. It is the ONLY write of these details (step 2G); each saved change writes a history row (sellerDetails.history). Audited (sellerDetails.audit).",
+    "approval": "A NEW fleet approval needs the company's address AND its VAT answer (Fleet.vatRegistered true with a vatNumber, or false), recorded by the ADMIN from the company's documents with PUT /admin/fleets/{fleetId}/seller-details (owner 2026-12-16: \"seller details are required for approval, like the documents\"; owner 2026-12-17: \"Already company send document prove vat and adress\" - the owner of the company is not asked again): POST /admin/fleets/{fleetId}/review with decision approved on a fleet that is not approved yet -> 409 invalid_transition, reason fleet_address_missing while the address is empty, else reason fleet_vat_missing while the VAT question is not answered (both after the fleet_has_no_car check; a VAT answer yes always has a number, the write refuses yes without one: vat_number_required). Fleet.addressMissing / Fleet.vatUnknown (true, admin and owner views; absent otherwise) show them at any status; Fleet.approvalBlockedReason keeps its one value fleet_has_no_car (v0.18.159), so an admin app reads these two blocks from addressMissing / vatUnknown on a fleet that is not approved and disables Approve with the words texts.reasons.fleet_address_missing / fleet_vat_missing (the server refusal stays the lock). A fleet ALREADY approved without an address or a VAT answer is never blocked or put on hold by this: the admin lists (adminList) show it.",
+    "adminList": "GET /admin/fleets?addressMissing=true: only fleets whose address is empty (any status; combine with status=approved for the already-approved ones). GET /admin/fleets?vatUnknown=true (step 2F): only fleets whose VAT question is not answered (Fleet.vatRegistered absent; any status).",
+    "history": "Every saved change of a fleet's address, VAT answer or VAT number keeps one seller_details_history row { at, by admin, adminId, reason?, before { address, vatRegistered, vatRegisteredFrom, vatNumber }, after { ... }, erased? } } with the FULL old and new values (who changed what and when must be provable). GET /admin/fleets/{fleetId}/seller-details/history (drivers.viewSensitive, the fleet's zone) -> SellerDetailsHistory { items, newest first, at most 200 }. A write that changes nothing writes no row and keeps the version.",
+    "audit": "Admin writes are audited as fleet.seller_details, detail { reason, fields (the names that changed), vatNumberEnd? } where the VAT number is only its last 4 characters; the audit never holds a full VAT or org number or an address.",
+    "privacy": "An org or VAT number is a legal identifier (for a Swedish sole trader the org number is his personnummer): it is never written to the server log, Sentry, a push or SMS text, an error message or an audit detail in full.",
+    "erase": "A fleet's details are a company's and are not erased with the owner's account (today the fleet row, its status, name, org number and address stay as they are, and its members stay in it). ONE rule since v0.18.226: when the owner's account is erased and the fleet has no other member (no other driver, not erased, in it), its VAT number, VAT answer and VAT from-date are emptied and the address and VAT number in its seller_details_history rows are blanked (rows kept, erased true); a fleet with other members lives on untouched. What an old invoice printed is a per-trip snapshot that stays for the bookkeeping years (owner 2026-12-16; later step).",
+    "reasons": [
+      "invalid_vat_number",
+      "vat_org_mismatch",
+      "vat_number_required",
+      "vat_number_without_registration",
+      "invalid_vat_from_date",
+      "fleet_address_required",
+      "fleet_address_missing",
+      "fleet_vat_missing",
+      "reason_required",
+      "version_mismatch"
+    ],
+    "apps": {
+      "driver": "My fleet > Company details: the owner and the members see the fleet's name, org number, address, VAT answer, VAT number and its from-date READ-ONLY (read-only for everyone since step 2G) with texts.fromFleet and texts.askMovera (\"contact Movera to change\"); no field, no Save, no reminder. Start my own company and sign-up keep their company fields as before (no VAT number). No invoice in the driver app (owner 2026-12-16).",
+      "admin": "Fleet page: address (edit, reason), VAT registered + VAT number (edit, reason), History (drivers.viewSensitive); the review sheet shows fleet_address_missing like fleet_has_no_car; the fleets list filter \"Address missing\". Step 2F/2G: Fleet owners list view \"VAT answer missing\" (vatUnknown=true) next to \"Address missing\". Approve on a company that is not approved is disabled with the words of fleet_address_missing / fleet_vat_missing while either is missing (the server refusal is the lock); where the admin types the VAT answer beside the company's document is P1d's document review (one writer: the seller-details write).",
+      "server": "Stores, normalises, checks, audits and keeps the history; the approval check; the list filters. Step 2F/2G: Fleet.vatUnknown, the vatUnknown list filter and the fleet_vat_missing approval check.",
+      "rider": "Nothing in this version."
+    },
+    "texts": {
+      "title": {
+        "sv": "Företagsuppgifter",
+        "fr": "Informations de l'entreprise",
+        "en": "Company details"
+      },
+      "whyNeeded": {
+        "sv": "Ditt företag är säljaren av resorna. Uppgifterna används på kundens faktura.",
+        "fr": "Votre entreprise est le vendeur des courses. Ces informations figurent sur la facture du client.",
+        "en": "Your company is the seller of the rides. These details are used on the rider's invoice."
+      },
+      "address": {
+        "sv": "Företagets adress",
+        "fr": "Adresse de l'entreprise",
+        "en": "Company address"
+      },
+      "vatRegistered": {
+        "sv": "Är företaget momsregistrerat?",
+        "fr": "L'entreprise est-elle assujettie à la TVA ?",
+        "en": "Is the company registered for VAT?"
+      },
+      "yes": {
+        "sv": "Ja",
+        "fr": "Oui",
+        "en": "Yes"
+      },
+      "no": {
+        "sv": "Nej",
+        "fr": "Non",
+        "en": "No"
+      },
+      "vatNumber": {
+        "sv": "Momsregistreringsnummer",
+        "fr": "Numéro de TVA intracommunautaire",
+        "en": "VAT number"
+      },
+      "fromFleet": {
+        "sv": "Dina resor säljs av ditt åkeri. Uppgifterna kommer från åkeriet.",
+        "fr": "Vos courses sont vendues par votre flotte. Ces informations viennent de la flotte.",
+        "en": "Your rides are sold by your fleet. These details come from your fleet."
+      },
+      "askMovera": {
+        "sv": "Kontakta Movera för att ändra företagsuppgifterna.",
+        "fr": "Contactez Movera pour modifier les informations de l'entreprise.",
+        "en": "Contact Movera to change the company details."
+      },
+      "reasons": {
+        "invalid_vat_number": {
+          "sv": "Momsnumret stämmer inte. Kontrollera det.",
+          "fr": "Ce numéro de TVA n'est pas valide. Vérifiez-le.",
+          "en": "This VAT number is not valid. Check it."
+        },
+        "vat_org_mismatch": {
+          "sv": "Momsnumret hör inte till organisationsnumret.",
+          "fr": "Ce numéro de TVA ne correspond pas au numéro SIREN.",
+          "en": "This VAT number does not belong to the registration number."
+        },
+        "vat_number_required": {
+          "sv": "Skriv momsregistreringsnumret.",
+          "fr": "Indiquez le numéro de TVA.",
+          "en": "Enter the VAT number."
+        },
+        "fleet_address_required": {
+          "sv": "Skriv företagets adress.",
+          "fr": "Indiquez l'adresse de l'entreprise.",
+          "en": "Enter the company address."
+        },
+        "fleet_address_missing": {
+          "sv": "Företagets adress saknas.",
+          "fr": "L'adresse de l'entreprise manque.",
+          "en": "The company address is missing."
+        },
+        "fleet_vat_missing": {
+          "sv": "Momssvaret saknas. Företaget kan inte godkännas.",
+          "fr": "La réponse TVA manque. L'entreprise ne peut pas être approuvée.",
+          "en": "The VAT answer is missing. The company cannot be approved."
+        },
+        "reason_required": {
+          "sv": "Skriv varför.",
+          "fr": "Indiquez pourquoi.",
+          "en": "Say why."
+        },
+        "version_mismatch": {
+          "sv": "Uppgifterna har ändrats. Försök igen.",
+          "fr": "Les informations ont changé. Réessayez.",
+          "en": "The details changed. Try again."
+        },
+        "vat_number_without_registration": {
+          "sv": "Ta bort momsnumret eller svara Ja på momsfrågan.",
+          "fr": "Supprimez le numéro de TVA ou répondez Oui à la question TVA.",
+          "en": "Remove the VAT number or answer Yes to the VAT question."
+        },
+        "invalid_vat_from_date": {
+          "sv": "Datumet kan inte vara efter i dag.",
+          "fr": "La date ne peut pas être après aujourd'hui.",
+          "en": "The date cannot be after today."
+        }
+      },
+      "vatRegisteredFrom": {
+        "sv": "Momsregistrerad från",
+        "fr": "Assujetti à la TVA depuis",
+        "en": "VAT registered from"
+      },
+      "invoice": {
+        "title": {
+          "sv": "Faktura",
+          "fr": "Facture",
+          "en": "Invoice"
+        },
+        "download": {
+          "sv": "Ladda ner faktura",
+          "fr": "Télécharger la facture",
+          "en": "Download invoice"
+        },
+        "creditNote": {
+          "sv": "Kreditfaktura",
+          "fr": "Avoir",
+          "en": "Credit note"
+        },
+        "no_invoice_for_trip": {
+          "sv": "Den här resan har ingen faktura.",
+          "fr": "Cette course n'a pas de facture.",
+          "en": "This trip has no invoice."
+        },
+        "invoice_vat_rules_missing": {
+          "sv": "Fakturan kan inte göras ännu. Försök igen senare.",
+          "fr": "La facture n'est pas encore disponible. Réessayez plus tard.",
+          "en": "The invoice is not available yet. Try again later."
+        },
+        "invoice_seller_vat_unknown": {
+          "sv": "Fakturan kan inte göras ännu. Försök igen senare.",
+          "fr": "La facture n'est pas encore disponible. Réessayez plus tard.",
+          "en": "The invoice is not available yet. Try again later."
+        },
+        "invoice_seller_details_missing": {
+          "sv": "Fakturan kan inte göras ännu. Försök igen senare.",
+          "fr": "La facture n'est pas encore disponible. Réessayez plus tard.",
+          "en": "The invoice is not available yet. Try again later."
+        },
+        "pdf": {
+          "invoiceDate": {
+            "sv": "Fakturadatum",
+            "fr": "Date de facture",
+            "en": "Invoice date"
+          },
+          "rideDate": {
+            "sv": "Resedatum",
+            "fr": "Date de la course",
+            "en": "Ride date"
+          },
+          "recipient": {
+            "sv": "Mottagare",
+            "fr": "Destinataire",
+            "en": "Recipient"
+          },
+          "seller": {
+            "sv": "Säljare (utförare av resan)",
+            "fr": "Vendeur (exploitant de la course)",
+            "en": "Seller (operator of the ride)"
+          },
+          "orgNumber": {
+            "sv": "Organisationsnr",
+            "fr": "N° d’entreprise (SIREN)",
+            "en": "Company number"
+          },
+          "vatNumber": {
+            "sv": "Momsregistreringsnr",
+            "fr": "N° de TVA intracommunautaire",
+            "en": "VAT number"
+          },
+          "licenceNumber": {
+            "sv": "Trafiktillstånd",
+            "fr": "N° d’inscription au registre VTC (REVTC)",
+            "en": "Licence number"
+          },
+          "plate": {
+            "sv": "Bilens registreringsnummer",
+            "fr": "Immatriculation du véhicule",
+            "en": "Vehicle registration"
+          },
+          "start": {
+            "sv": "Start",
+            "fr": "Départ",
+            "en": "Start"
+          },
+          "end": {
+            "sv": "Slut",
+            "fr": "Arrivée",
+            "en": "End"
+          },
+          "distance": {
+            "sv": "Total sträcka",
+            "fr": "Distance totale",
+            "en": "Total distance"
+          },
+          "minutes": {
+            "sv": "{n} minuter",
+            "fr": "{n} minutes",
+            "en": "{n} minutes"
+          },
+          "item": {
+            "sv": "Titel",
+            "fr": "Désignation",
+            "en": "Item"
+          },
+          "amountExVat": {
+            "sv": "Belopp exkl. moms",
+            "fr": "Montant HT",
+            "en": "Amount excl. VAT"
+          },
+          "vatPct": {
+            "sv": "Moms %",
+            "fr": "TVA %",
+            "en": "VAT %"
+          },
+          "lineTotal": {
+            "sv": "Totalt",
+            "fr": "Montant TTC",
+            "en": "Total"
+          },
+          "totalExVat": {
+            "sv": "Totalt exkl. moms",
+            "fr": "Total HT",
+            "en": "Total excl. VAT"
+          },
+          "vatAt": {
+            "sv": "Moms {pct} %",
+            "fr": "TVA {pct} %",
+            "en": "VAT {pct} %"
+          },
+          "vat": {
+            "sv": "Moms",
+            "fr": "TVA",
+            "en": "VAT"
+          },
+          "totalIncVat": {
+            "sv": "Totalt inkl. moms",
+            "fr": "Total TTC",
+            "en": "Total incl. VAT"
+          },
+          "totalDue": {
+            "sv": "Att betala",
+            "fr": "Total à payer",
+            "en": "Total due"
+          },
+          "promotion": {
+            "sv": "Movera-kampanj (betalas av Movera)",
+            "fr": "Promotion Movera (payée par Movera)",
+            "en": "Movera promotion (paid by Movera)"
+          },
+          "paidWith": {
+            "sv": "Betalt med {method}",
+            "fr": "Payé avec {method}",
+            "en": "Paid with {method}"
+          },
+          "creditFor": {
+            "sv": "Avser faktura {number} ({date})",
+            "fr": "Se rapporte à la facture {number} du {date}",
+            "en": "Relates to invoice {number} ({date})"
+          },
+          "page": {
+            "sv": "Sida {n} av {m}",
+            "fr": "Page {n} sur {m}",
+            "en": "Page {n} of {m}"
+          },
+          "groups": {
+            "ride": {
+              "sv": "Resa",
+              "fr": "Course",
+              "en": "Ride"
+            },
+            "waiting": {
+              "sv": "Väntetid",
+              "fr": "Temps d’attente",
+              "en": "Waiting time"
+            },
+            "airport": {
+              "sv": "Flygplatsavgift",
+              "fr": "Frais d’aéroport",
+              "en": "Airport fee"
+            },
+            "reservation_fee": {
+              "sv": "Bokningsavgift",
+              "fr": "Frais de réservation",
+              "en": "Booking fee"
+            },
+            "pickup_fee": {
+              "sv": "Upphämtningsavgift",
+              "fr": "Frais d’approche",
+              "en": "Pickup fee"
+            },
+            "extras": {
+              "sv": "Tillägg",
+              "fr": "Suppléments",
+              "en": "Extras"
+            },
+            "app_fee": {
+              "sv": "Serviceavgift",
+              "fr": "Frais de service",
+              "en": "Service fee"
+            },
+            "outstanding_fee": {
+              "sv": "Tidigare obetald avgift",
+              "fr": "Frais impayés antérieurs",
+              "en": "Earlier unpaid fee"
+            },
+            "tip": {
+              "sv": "Dricks",
+              "fr": "Pourboire",
+              "en": "Tip"
+            },
+            "cancel": {
+              "sv": "Avbokningsavgift",
+              "fr": "Frais d’annulation",
+              "en": "Cancellation fee"
+            },
+            "no_show": {
+              "sv": "Avgift för utebliven resa",
+              "fr": "Frais de non-présentation",
+              "en": "No-show fee"
+            }
+          }
+        }
+      }
+    },
+    "vatFrom": "A seller's VAT status counts from a date (a seller passes the small-business limit on a given day, SE and FR): Fleet.vatRegisteredFrom is the day the current vatRegistered answer is valid from. When the answer changes (unanswered -> yes / no, yes -> no, no -> yes) it is set to the day of the change in the time zone of the fleet's zone; when the answer goes back to unanswered it is removed. An ADMIN may send vatRegisteredFrom (YYYY-MM-DD, not after today in the fleet's zone, else 400 invalid_vat_from_date) with the reason, alone or with a new answer; it is audited and kept in the history. The history rows (before / after carry vatRegisteredFrom) are the VAT status periods; the invoice (later step) uses the status valid on the ride's end date.",
+    "invoice": {
+      "note": "v0.18.226 P1b step 2B (owner 2026-12-16: a simple RECEIPT like Uber for every ride, and an INVOICE (\"Faktura\" / \"Facture\") like Bolt on request, the SELLER = the fleet company, no Movera company block; Fable rulings 2026-12-16 after the SE/FR VAT research, Rules audits/receipts/FABLE-INVOICE-VAT-SE-FR-2026-12-16.md). The invoice is DATA in this version (JSON); the PDF comes after the owner approves the pictures. Server migration 0186.",
+      "snapshot": "At every paid end (complete, early end, the driver's cancel with the rider on board) and every fee end (cancel / no-show fee) the server writes ONE seller snapshot per trip, in the same transaction: seller (the driver's fleet at that moment: name, org number, address, and its VAT answer, from-date and VAT number at that moment; licenceNumber: present when the company has a licence number recorded, absent otherwise), car (plate, make, model from the accept snapshot), category label, route (pickup, dropoff, startedAt, endedAt), distanceMeters, durationSeconds, recipient (rider first name, guestName), the fare lines, the fee kind (cancel / no_show) and the driver's fee share, currency, country, the ride's end DAY in the zone's time zone. It is never rewritten (a later plate, address or VAT change, or an erased account, changes nothing in it) and is kept for the invoice retention years of the country (setting). No number is given at the end. Trips that ended before this release have no snapshot and never get an invoice. The snapshot never breaks the end of a ride: it is written in a savepoint of the ending transaction, and if it fails (e.g. a zone without a country or time zone: no default country is ever assumed) it is left out, logged at error level with the trip id, and the ride ends as without it (that trip then has no invoice: no_invoice_for_trip).",
+      "seller": "Owner 2026-12-16 (replaces the earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set, else trips.started_at set: the rider was in the car — so a ride ended early or cancelled by the driver with the rider on board counts) AND whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive price paid 100 % by a Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when a cancel or no-show fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is then the driver's fleet; a driver in no fleet at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition, reason no_invoice_for_trip. The seller snapshot is still written for every paid or fee end (record), with pickedUp. Also none when no line is left after the country's line rules (every line 'not on invoice'): 409 no_invoice_for_trip, no number used (Fable 2C n1).",
+      "number": "The invoice is made on the FIRST request (rider or admin) and then fixed forever: its number is the next of the SELLER's own running series <prefix>-<NNNNNN> (prefix = the fleet's code when it has one (fleets.code, unique, MV-XXXXX), else F + a number from a database sequence (unique), fixed at the first number of that fleet), allocated in the transaction that creates the invoice: unique and without gaps (two first requests at the same time -> one invoice, one number). Invoice date = its creation day; the ride day is printed separately. The receipt's receiptNumber (finish.receipt) is unchanged and separate.",
+      "vat": "Computed ONCE when the invoice is made and stored on it. Seller VAT status = the one valid on the ride's end day from the history periods replayed in write order (an entry replaces every earlier-written entry dated on or after its from-date, so an admin's later back-dated correction counts; contract.json#sellerDetails.vatFrom); when that gives nothing, or 'registered' without a number (after the owner's erasure), the seller's answer stored in the snapshot at the ride's end; still unknown -> 409 invoice_seller_vat_unknown. A seller address that is empty in the snapshot -> 409 invoice_seller_details_missing (Error.details [address]); an empty address is never printed. Line rules = the country's invoice settings at creation time (contract.json#sellerDetails.invoice.settings). Each line's amount INCLUDES VAT; per line: vat = the amount x r / (100 + r) rounded half away from zero to the minor unit, ex = amount - vat, so ex + vat = the amount exactly, per line and in the totals. A seller not registered for VAT: every line has VAT 0 and the invoice carries the country's exempt sentence (setting). Any line type of the ride whose rule is unset, a country_rate line while the country rate is unset, or (not registered) an unset exempt sentence -> 409 invoice_vat_rules_missing with Error.details = the missing names (line types, vatRatePct, exemptText).",
+      "lineTypes": [
+        "base",
+        "distance",
+        "time",
+        "fixed_route",
+        "surge",
+        "minimum_adjust",
+        "maximum_adjust",
+        "stops",
+        "extras",
+        "airport",
+        "reservation_fee",
+        "waiting",
+        "stop_waiting",
+        "rider_raise",
+        "app_fee",
+        "pickup_fee",
+        "rounding",
+        "outstanding_fee",
+        "tip",
+        "cancel",
+        "no_show"
+      ],
+      "lineTypesNote": "The invoice line types = the fare line codes that are part of Trip.fare / Receipt.total (not discount, which Movera pays outside the total; not pickup_pay or driver_bonus, which are the driver's), the tip (trips.tip, when there is one at creation) and the fee split by cancellation.feeKind into cancel and no_show. Which of them are the fleet's sale and their VAT is the accountant's answer, entered as settings; every rule starts unset.",
+      "promotion": "A promotion paid by Movera (fare line discount, paidBy movera) is not a line: the invoice keeps total (all lines), paidByPromotion and charged = total - paidByPromotion, with the payment method (and card brand / last 4 when known). Which total the document prints is a setting slot for the accountant (not decided).",
+      "creditNotes": "A refund done AFTER the invoice was made -> a credit note with its own number from the same seller series, naming the invoice number and date and the reduction ex VAT, VAT and total (the same rates as the invoice, pro rata over its VAT lines, the same rounding). The invoice is never rewritten. A refund done BEFORE the invoice was made -> no credit note; the invoice shows refundedBefore. The credit notes of an invoice never add up to more than the invoice (a refund may also cover the tip or lines not on the invoice; what is above is not a credit to it). In this version credit notes are made when the invoice is next read (rider or admin) and are listed with it; one server function makes them so the refund can call it later.",
+      "routes": "GET /trips/{tripId}/invoice (rider, own trip) and GET /admin/trips/{tripId}/invoice (trips.read, the trip's zone). No invoice in the driver app (owner 2026-12-16): there is no driver or fleet-owner invoice route -> RideInvoiceView { invoice RideInvoice, creditNotes [CreditNote] }. The first read makes the invoice (audit invoice.create, adminId when an admin made it); every admin read is audited (invoice.download). Errors 409 invalid_transition with reason no_invoice_for_trip, invoice_vat_rules_missing (Error.details = what is missing), invoice_seller_vat_unknown. The data has no texts; the PDF: sellerDetails.invoice.pdf.",
+      "settings": "Per country, an admin setting, every value UNSET at the start (no number written in code): vatRatePct (the country rate, e.g. what the admin enters: SE 6, FR 10), lineRules { <lineType>: { rule country_rate | other_rate (with pct) | no_vat | not_on_invoice } }, exemptText { sv, fr, en } (the legal sentence of a seller not registered for VAT), onBehalfOn (true / false, default false for every country) with onBehalfText { sv, fr, en } (the line \"issued by Movera in the name and on behalf of the seller\"; owner 2026-12-16 \"Do like Bolt\": OFF by default, it can be switched on per country if the lawyer or accountant requires it; on needs a text, else 400 invalid_request), invoiceRetentionYears (the fleet invoice snapshots) and platformRetentionYears (Movera's own platform sales record). GET /admin/invoice-settings/{country} (settings.read) -> InvoiceSettings; PUT /admin/invoice-settings/{country} { expectedVersion, the values, reason 3..500 } (settings.publish, Idempotency-Key) -> InvoiceSettings, audited invoice.settings with the reason and the changed names. Countries: SE, FR (others 404 country_unknown).",
+      "export": "Each invoice line keeps lineType, ratePct, exMinor, vatMinor with the seller id and the ride's end day, so the per-seller, per-day, per-rate sums of French e-reporting (from September 2027) are a plain sum later; no export in this version.",
+      "reasons": [
+        "no_invoice_for_trip",
+        "invoice_vat_rules_missing",
+        "invoice_seller_vat_unknown",
+        "invoice_seller_details_missing",
+        "country_unknown",
+        "reason_required",
+        "version_mismatch"
+      ],
+      "pdf": {
+        "note": "v0.18.226 P1b 2C (Fable 2C answers 2026-12-16; layout = the owner-approved pictures invoice-se-sv-no-footer, invoice-fr-fr, invoice-fr-fr-exempt): the invoice as a PDF, made from the stored invoice data (RideInvoice) at each request and never stored. A4, the Inter font (SIL OFL 1.1, the licence file ships with the server), no network or file read while rendering. Texts: sellerDetails.texts.invoice + texts.invoice.pdf (sv/fr/en); the exempt sentence and the on-behalf sentence come from the country's invoice settings as stored on the invoice. Language: ?lang=sv|fr|en, else the rider's app language (rider route), else the country's default language (configDefaults.countries.<cc>.defaultLanguage, the one notice-language rule), else en. Dates: sv YYYY-MM-DD, fr DD/MM/YYYY, en YYYY-MM-DD; times in the trip zone's time zone; money in the invoice currency with the language's number format.",
+        "groups": {
+          "ride": [
+            "base",
+            "distance",
+            "time",
+            "fixed_route",
+            "surge",
+            "minimum_adjust",
+            "maximum_adjust",
+            "stops",
+            "rider_raise",
+            "rounding"
+          ],
+          "waiting": [
+            "waiting",
+            "stop_waiting"
+          ],
+          "airport": [
+            "airport"
+          ],
+          "reservation_fee": [
+            "reservation_fee"
+          ],
+          "pickup_fee": [
+            "pickup_fee"
+          ],
+          "extras": [
+            "extras"
+          ],
+          "app_fee": [
+            "app_fee"
+          ],
+          "outstanding_fee": [
+            "outstanding_fee"
+          ],
+          "tip": [
+            "tip"
+          ],
+          "cancel": [
+            "cancel"
+          ],
+          "no_show": [
+            "no_show"
+          ]
+        },
+        "groupsNote": "Presentation only: the stored invoice data keeps every line type. Invoice lines of the same group AND the same VAT % are printed as one row (amounts added); a group's title is texts.invoice.pdf.groups.<group>. A line type in no group (a future type) is printed under the extras title, never dropped.",
+        "layout": "Top: the Movera word mark left; the document title and number right, under it the invoice date and the ride date. Then the recipient (left: rider first name, the guest name when booked for a guest) and the seller (right: name, address, org number, VAT number when registered, licence number only when the invoice has one, the car's plate). Then the route (start and end with time, total distance and minutes). Then the table (item, amount excl. VAT, VAT %, total; a VAT-exempt seller prints a dash for the VAT %). Then the totals (excl. VAT, one VAT row per rate, total incl. VAT; for an exempt seller: excl. VAT, VAT dash, total due). Under the totals: the Movera promotion row when paidByPromotion > 0, and one 'paid with' row per payment part the invoice knows (today the snapshot knows the method and, for a saved card, brand and last 4; it cannot tell a wallet part of a card ride apart, so there is one row with the method) with the charged amount. Then the exempt sentence (exempt seller) and the on-behalf sentence (only when the country's switch was on when the invoice was made). A long name or address wraps; more lines than fit go to a next page with the table head repeated; every page has 'page n of m' when there are 2 or more.",
+        "paidWith": "card with brand + last 4: texts.invoice.pdf.paidWith with {method} = '<BRAND> •••• <last4>'; card without them: {method} = finish.paymentMethods.texts.card; apple_pay / google_pay: {method} = finish.paymentMethods.texts.apple_pay / google_pay; cash: finish.receipt.texts.paidInCar; wallet: finish.receipt.texts.paidWallet.",
+        "routes": "GET /trips/{tripId}/invoice.pdf (rider, own trip) and GET /admin/trips/{tripId}/invoice.pdf (trips.read, the trip's zone; audited invoice.download with format pdf), siblings of the JSON routes, which are unchanged. The first read of either makes the invoice like the JSON route (one invoice, one number). Errors are JSON error bodies with the same 409 reasons as the JSON route (no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown, invoice_seller_details_missing). The credit note PDF is admin only for now: GET /admin/trips/{tripId}/credit-notes/{creditNoteId}.pdf (trips.read, audited creditnote.download; a credit note id that is not one of this trip's: 404 credit_note_not_found); the rider cannot get a credit note himself yet (the admin sends it) — open item. ?lang other than sv, fr or en: 400.",
+        "headers": "200 answers: Content-Type application/pdf; Content-Disposition attachment; filename=\"<number>.pdf\" (the invoice or credit note NUMBER only; no rider or company name); Cache-Control private, no-store."
+      },
+      "status": "Fable admin plan C (2026-12-16): GET /admin/trips/{tripId}/invoice/status (trips.read, the trip's zone) -> InvoiceStatus { exists, number?, issuedAt?, creditNotes (count of credit notes made so far), invoiceable, reason?, details? }. Read-only: it creates no invoice, uses no number, makes no credit note and is not audited. When the invoice is not made yet, invoiceable and reason come from the SAME checks as the create path (the reasons of the JSON route: no_invoice_for_trip, invoice_vat_rules_missing with details, invoice_seller_vat_unknown, invoice_seller_details_missing). The admin panel shows 'Create invoice' with a confirm (it uses the seller's next number; no number is shown in advance) only when exists is false and invoiceable is true."
+    },
+    "vatUnknown": "Fleet.vatUnknown (step 2F, kept in 2G): true while the VAT question is not answered (Fleet.vatRegistered absent), admin and owner views; absent otherwise. It blocks a NEW approval (approval) and fills the admin list vatUnknown=true for companies approved before. No message to the fleet owner."
+  },
+  "driverTripDetails": {
+    "since": "0.18.226",
+    "note": "v0.18.226 P1c (DRIVER-TRIP-DETAILS, owner 2026-12-16, approved mockups Rules mockups/receipts-2026-12-16/driver-trip-details-sv-v5-closed.png and -open.png; Rule 0; X-Api-Version stays 0.5; additive, optional; no migration; no admin setting; openapi part 2346; shares version 0.18.226 with P1 (payment fixes) and P1b (seller details); each pair edits only its own section): one read for the driver app's Trip details page (Trip history -> tap a trip), which replaces today's history detail, and for the waybill of THAT one past trip. Rider app and admin panel unchanged.",
+    "apps": {
+      "server": "GET /driver/trips/{tripId}/details (new file src/trips/ride/tripDetails.ts).",
+      "driver": "The Trip details page and its 'Hämta fraktsedel' link (the existing waybill sheet filled from waybill + summary); a server without the route (404) keeps today's page data and hides the new rows and the link.",
+      "admin": "Unchanged.",
+      "rider": "Unchanged."
+    },
+    "endpoint": "GET /driver/trips/{tripId}/details (driver bearer token): the caller's own ENDED trip only (a trip not ended yet: 409 invalid_transition, reason trip_not_ended). Another driver (a fleet owner or another member of his fleet included) or an unknown trip: 404 not_found, reason trip_not_found (the same rule as GET /trips/{tripId} for a driver). A rider token: 403; no token: 401; a bad id: 400. A read: not counted by the write limit (contract.json#rateLimit), like the other driver reads.",
+    "fields": "DriverTripDetails: tripId, status, kind, booked (kind scheduled), categoryId, createdAt, acceptedAt?, pickedUp (boarded_at, else started_at, is set: the pickup happened = a ride; owner ruling 2026-12-16 'pickup happened'), pickedUpAt?, endedAt?, durationSeconds? (endedAt - pickedUpAt), distanceMeters?, end? ({ endedEarly, endedBy?, reasonCode? } = TripProjection.finish, on a trip ended with a fare: the status chip shows 'ended early' from it, owner Q4), cancellation? (from his TripProjection.cancellation only actor, reasonCode, at, fee, feeStatus, feeKind, driverShare: never the free-text note nor the reversal details), callOpenUntil? (inAppCalls.callOpenUntil: completed trips while the zone's calls are on; the call button shows only until then, owner Q2), rideCheck? (TripProjection.rideCheck, the server's ride check of the trip; only when pickedUp), pickup, dropoff, stops (places), riderFirstName?, guestName? (guestBooking: only where he saw the account holder), paymentMethod, cardNoCollect (true for card / apple_pay / google_pay: nothing was to be collected in the car), summary, waybill? (only when pickedUp: no pickup = no ride = no waybill, owner 2026-12-16 cancelled picture).",
+    "summary": "summary (the 'Sammanställning' rows; every number is the server's own, the apps never work money out): currency; earnings (owner Q6: YOUR EARNINGS, the tip EXCLUDED = earned - tip; the header number and the 'Dina intäkter' row); earned (his earnings entries of the trip, tip included, the same sum as GET /driver/trips earned and GET /driver/earnings net; NOT shown on the page: the page shows earnings as 'Dina intäkter' and tip as its own row, so the tip is never shown twice); tip? (his tip entries; its own row, counted once); passengerPaid? (paid ends, see passengerPaid); moveraCommission? (see moveraCommission); cancelFee? (a cancel / no-show fee charged to the rider, not a paid ride); driverTotal? (TripProjection.driverTotal); lines (TripProjection.fareLines of the driver view, each with its group); fare?, base?, extras? (sums of the base / extras groups: the indented 'Grundpris' and 'Tillägg' rows under passenger paid, owner-approved v5; on a promotion or refunded ride they may exceed passenger paid); discount? (negative); moveraKeepsNow? (paid ends); moveraCredit? (Movera's credit paid on a pay-in-car trip); refunded?; pickupPay?, driverBonus?, waiting? (waiting + stop_waiting lines), debtCollected? (the rider's earlier fee collected on this trip, to Movera), driverAdjustments? ({ amount = TripProjection.driverAdjustments, reasons = the reasons, as the admin wrote them, of the refunds taken from him (he was already told them: finish.refund.driverNotice), oldest first }): data only, no page rows (owner 2026-12-16); cashCollected? (cash of his trip and tip entries, as GET /driver/trips); owedToMovera? (TripProjection.finish.owedToMovera: above 0 he owes Movera, below 0 Movera owes him).",
+    "lineGroups": {
+      "base": [
+        "base",
+        "distance",
+        "time",
+        "surge",
+        "minimum_adjust",
+        "maximum_adjust",
+        "fixed_route",
+        "rounding",
+        "rider_raise"
+      ],
+      "extras": [
+        "stops",
+        "waiting",
+        "stop_waiting",
+        "pickup_fee",
+        "extras",
+        "airport",
+        "reservation_fee",
+        "app_fee",
+        "cancel_fee"
+      ],
+      "discount": [
+        "discount"
+      ],
+      "earlierFee": [
+        "outstanding_fee"
+      ],
+      "driverOnly": [
+        "pickup_pay",
+        "driver_bonus"
+      ],
+      "unknown": "A code a newer contract adds and this list does not name is in extras (never dropped, never in base)."
+    },
+    "passengerPaid": "Only on a paid end (moneyBase isPaidEnd: completed, the rider's early end, the driver's end on board, admin complete). passengerPaid = what the passenger paid for THIS ride, tip excluded = fare (the rider's fare lines, promotion lines included) - Movera's credit paid - refunded - debtCollected (= the server's riderPaid - tip - debtCollected).",
+    "moveraCommission": "Owner 2026-12-16 (replaces the net fee of Q6): the 'Moveras avgift' row is Movera's REAL commission on the ride, always >= 0 (the app prints the minus). Paid end: fare - debtCollected - driverEarnings of the stored trip (= trips.commission_minor + pickupPay + driverBonus: Movera's own money to the driver is never taken off it), clamped at 0. A cancel / no-show fee: the stored fee part (trips.commission_minor = fee - his share), clamped at 0. Refunds, pay changes and Movera's credit do not change it (as the ledger). Also TripProjection.moveraCommission (optional Money, the same rule and number: driver and admin views, paid ends only, never on the rider view or stream; owner 2026-12-16 'one Movera fee everywhere'): the driver app's home and per-trip waybill 'Movera-provision' row and the Ride completed 'Moveras provision' row show it, falling back to moveraKeepsNow on an older server. moveraKeepsNow keeps its meaning and value. Admin (owner 2026-12-17, option A): the admin live trip page (the Money card and 'Who gets what') shows TripProjection.moveraCommission on a paid ride as its own row 'Moveras avgift' (en \"Movera's fee\", fr 'Frais Movera'; printed with a minus, 0 without a sign) next to the net row, which keeps TripProjection.moveraKeepsNow under the label 'Movera behåller nu' (en 'Movera keeps now', fr 'Movera garde maintenant'); an older server, a cancel / no-show fee end or a trip under way (no moveraCommission) keeps the single moveraKeepsNow row 'Moveras provision' as before. For the admin live trip page this REPLACES the one-number rule of moneyBase.commissionRow.admin; the admin still never adds or subtracts, and every other admin place keeps that rule.",
+    "addsUp": "The three rows need NOT add up (owner 2026-12-16: bonus, pickup pay, promotion credit, refunds and pay changes are not shown as rows): passenger paid, Movera fee (moveraCommission) and your earnings are each the server's own number. Always true: earnings + tip = driverTotal = earned; base + extras + discount + debtCollected = fare; passengerPaid + moveraCredit + refunded + debtCollected = fare.",
+    "places": "Owner Q1 (2026-12-16): the driver's trip history hides exact addresses. the route answers ENDED trips only (a trip not ended yet: 409 invalid_transition, reason trip_not_ended, like GET /trips/{tripId}/path); its pickup, dropoff and stops go out as { address: the street WITHOUT its house number or flat number (lgh / apt …; a day before a month or a year after a month stays: 'Avenue du 8 Mai 1945') + the town (country, region and postal code dropped; e.g. 'Storgatan 12, 151 72 Södertälje, Sverige' -> 'Storgatan, Södertälje'; the app writes 'Nära' before it), lat / lng rounded to 3 decimals (about 100 m) }; only address, lat and lng. ONE server function (driverPlace) shapes them. The waybill part keeps the full places. GET /trips/{tripId}/path for a DRIVER (v0.18.226, path.ts maskPathForDriver): pins rounded to 3 decimals; the line without its first and last ~150 m (measured along the line); no line under 300 m (points []; an older build asking for legacy geometry gets the rounded pins). The rider's /path answer is unchanged. GET /driver/trips, GET /trips/{tripId} and GET /driver/trips/{tripId}/receipt still carry the exact places in v0.18.226 (open decision).",
+    "waybill": "waybill (only when pickedUp; the past ride's waybill, the SAME sheet as today filled from the server, owner Q7; the home-sheet waybill of the last trip is unchanged): issuedAt? (accepted), pickup, dropoff, stops (the FULL address text: owner Q1 'the waybill keeps the full addresses'; no lat / lng, the sheet draws no map), driverFirstName?, vehicle? ({ make, model, color, plate } as set at accept), seats? (the car's seats), matchedVia? (the kind of the offer he claimed: radar | exclusive | assigned | reservation | next_trip), receiptNumber? (finish.receiptNumber). Rider first name, payment and money come from the fields above. A field the server does not have is absent; the app shows its own text for a missing value and never invents one.",
+    "fleet": "fleetPayoutWhole: a fleet member's trip has his own numbers exactly as an own driver's (his earnings entries); the payout goes to the fleet owner. Only he reads it.",
+    "compat": "Old app + new server: the route is never called; GET /driver/trips is unchanged. New app + old server: 404 -> the page keeps today's data (history row + receipt tip) and hides the new rows and the waybill link."
   }
 }

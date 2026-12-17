@@ -38,6 +38,11 @@ export function cardFake() {
     transferOutages: 0,
     /** The next N transfers are refused with HTTP 400 (Fable security H1); like Stripe, that key keeps the refusal. */
     transferRefusals: 0,
+    /** v0.18.226 payoutHold.bankChange.stripePayouts: the next N payout schedule calls fail with an outage / are refused (400). */
+    scheduleOutages: 0,
+    scheduleRefusals: 0,
+    /** The next N payout schedule calls reach "Stripe" (applied) but their answer is lost. */
+    scheduleLostAnswers: 0,
     /** The next N customer deletes fail with an outage (Fable step 11 follow-up). */
     deleteOutages: 0,
     /** Captures answer HTTP 400 (the hold is gone). */
@@ -45,13 +50,22 @@ export function cardFake() {
     /** Called inside every hold / capture / charge (to look at the database while Stripe answers). */
     probe: null as null | ((op: string) => Promise<void>),
   };
+  /** Each Connect account's payout schedule as "Stripe" holds it (unknown = Stripe's default, daily). */
+  const schedules = new Map<string, { interval: string; delayDays?: number | "minimum"; weeklyAnchor?: string; monthlyAnchor?: number } | null>();
   const card: StripeCardApi = {
     async createCustomer(i) { calls.push({ op: "customer", ...i }); return { id: `cus_${i.riderId}` }; },
     async createSetupIntent(i) { calls.push({ op: "setup", ...i }); return { id: `seti_${++state.n}`, clientSecret: `seti_${state.n}_secret` }; },
     async createEphemeralKey() { return { secret: "ek_test_fake" }; },
     async createCustomerSession() { return { clientSecret: "cuss_test_fake" }; },
     async availableBalance() { return 1_000_000_000; },
-    async paymentMethod(id) { return { id, customerId: `cus_${id.split("__")[1] ?? ""}`, brand: "visa", last4: "4242" }; },
+    // v0.18.226 walletBinding: "pm_card__<rider>" is a saved card of that rider; an id with "plain" is a plain card;
+    // otherwise an id naming google ("gp" / "google") is a Google Pay pm, one naming apple ("ap" / "apple") an Apple Pay pm.
+    // A wallet pm is on no customer unless it names one ("pm_apple__<rider>").
+    async paymentMethod(id) {
+      const walletType = id.startsWith("pm_card") || id.includes("plain") ? undefined : /gp|google/.test(id) ? "google_pay" : /ap|apple/.test(id) ? "apple_pay" : undefined;
+      const customerId = id.includes("__") ? `cus_${id.split("__")[1]}` : walletType ? null : `cus_${id.split("__")[1] ?? ""}`;
+      return { id, customerId, brand: "visa", last4: "4242", ...(walletType ? { walletType } : {}) };
+    },
     async detachPaymentMethod(id) { calls.push({ op: "detach", id }); },
     async deleteCustomer(id) {
       calls.push({ op: "customer_delete", id });
@@ -98,10 +112,30 @@ export function cardFake() {
     async openHolds() { calls.push({ op: "open_holds" }); return holds.filter((h) => h.status === "requires_capture" || h.status === "requires_action").map((h) => ({ ...h })); },
     async createAccount(i) { calls.push({ op: "account", ...i }); return { id: `acct_${i.driverId}` }; },
     async accountLink(i) { calls.push({ op: "link", ...i }); return { url: "https://connect.stripe.test/setup/x", expiresAt: new Date("2026-12-14T12:05:00Z") }; },
-    async account() {
-      calls.push({ op: "account_read" });
+    async setPayoutSchedule(i) {
+      calls.push({ op: "payout_schedule", ...i });
+      if (state.probe) await state.probe("payout_schedule");
+      if (state.scheduleOutages > 0) {
+        state.scheduleOutages--;
+        throw new Error("stripe outage");
+      }
+      if (state.scheduleRefusals > 0) {
+        state.scheduleRefusals--;
+        throw new StripeRefused("account_invalid");
+      }
+      schedules.set(i.accountId, i.schedule);
+      // Fable 2b fix F1: the POST reached Stripe but its answer is lost (time-out / crash after the call).
+      if (state.scheduleLostAnswers > 0) {
+        state.scheduleLostAnswers--;
+        throw new Error("stripe answer lost");
+      }
+    },
+    async account(id: string) {
+      calls.push({ op: "account_read", id });
       if (state.probe) await state.probe("account");
-      return { payoutsEnabled: state.payoutsEnabled };
+      // Stripe's default for a new Express account in our tests: daily, 2 days (null = a schedule we cannot set back).
+      const payoutSchedule = schedules.has(id) ? schedules.get(id)! : { interval: "daily", delayDays: 2 };
+      return { payoutsEnabled: state.payoutsEnabled, payoutSchedule };
     },
     async transfer(i) {
       calls.push({ op: "transfer", ...i });
@@ -144,7 +178,7 @@ export function cardFake() {
     calls.length = 0;
     refunds.length = 0;
     paid.clear();
-    Object.assign(state, { declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
+    Object.assign(state, { scheduleOutages: 0, scheduleRefusals: 0, scheduleLostAnswers: 0, declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
     refusedTransferKeys.clear();
   };
   const totalPaid = () => [...paid.values()].reduce((a, b) => a + b, 0);
@@ -154,5 +188,5 @@ export function cardFake() {
   };
   /** The rider finished the bank's check in Stripe's sheet: the hold is now held. */
   const confirm3ds = (id: string) => { const h = holds.find((x) => x.id === id); if (h) h.status = "requires_capture"; };
-  return { api, card, calls, holds, refunds, confirm3ds, paid, state, reset, totalPaid, signed, ops: (op: string) => calls.filter((c) => c.op === op) };
+  return { api, card, schedules, calls, holds, refunds, confirm3ds, paid, state, reset, totalPaid, signed, ops: (op: string) => calls.filter((c) => c.op === op) };
 }

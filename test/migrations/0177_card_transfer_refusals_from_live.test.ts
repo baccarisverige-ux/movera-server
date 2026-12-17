@@ -28,7 +28,8 @@ describe("0177_card_transfer_refusals on a database at 0176", () => {
     const q = (text: string, values: unknown[] = []) => database.pool.query(text, values);
     await q(`INSERT INTO card_ops (op_key, kind, ref_id, status, payload, created_at) VALUES ('card_payout:pyt_old', 'transfer', 'pyt_old', 'pending', '{"amount":100}', now())`);
     const before = (await q(`SELECT * FROM card_ops`)).rows;
-    expect(await migrate(database.pool)).toEqual(["0177_card_transfer_refusals.sql"]);
+    // Merge-proof (Fable rehearsal): later branches add 0185+; only this file's range is asserted.
+    expect((await migrate(database.pool)).filter((f) => f < "0185")).toEqual(["0177_card_transfer_refusals.sql", "0178_card_testing_limits.sql", "0179_bank_change_hold.sql", "0180_phone_change_tries.sql", "0181_admin_totp.sql", "0182_second_approval.sql", "0183_admin_audit_append_only.sql", "0184_refund_reason.sql"]);
     expect((await q(`SELECT * FROM card_ops`)).rows).toEqual(before.map((r) => ({ ...r, refusals: null })));
     expect(await migrate(database.pool)).toEqual([]);
     for (const statement of splitSql(readFileSync(join(MIGRATIONS_DIR, "0177_card_transfer_refusals.sql"), "utf8"))) await q(statement);

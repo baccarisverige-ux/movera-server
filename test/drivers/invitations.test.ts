@@ -1,4 +1,4 @@
-import { signup } from "../support/seed.js";
+import { recordVatAnswer, signup } from "../support/seed.js";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_PHONES } from "../../src/auth/testPhones.js";
@@ -59,6 +59,7 @@ beforeAll(async () => {
   fleetId = fleet.fleetId;
   // v0.18.159 (fleetNeedsCar): a fleet is approved only with at least one car.
   expect((await call(app, "POST", "/driver/vehicles", owner, { make: "Volvo", model: "V60", color: "Black", seats: 4, year: 2022, plate: "FNC 200", fuel: "hybrid" })).statusCode).toBe(201);
+  await recordVatAnswer(database.db, fleetId);
   const review = await call(app, "POST", `/admin/fleets/${fleetId}/review`, admin.headers, { expectedVersion: fleet.version, decision: "approved" });
   fleetCode = review.json().code;
 });
@@ -253,6 +254,7 @@ describe("J13: a closed invitation's 409 projection is the caller's own view", (
   it("the owner gets his view (no name of the driver who declined); the driver no number; a masked admin a masked number", async () => {
     // The fleet was blocked above; approve it again so the owner may invite.
     const fleet = (await call(app, "GET", `/admin/fleets/${fleetId}`, admin.headers)).json().fleet;
+    await recordVatAnswer(database.db, fleetId);
     await call(app, "POST", `/admin/fleets/${fleetId}/review`, admin.headers, { expectedVersion: fleet.version, decision: "approved" });
     const sent = await call(app, "POST", "/driver/fleet/invite", owner, { phone: TEST_PHONES[2] });
     expect(sent.json()).toMatchObject({ status: "pending" });

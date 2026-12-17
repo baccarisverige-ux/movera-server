@@ -85,6 +85,9 @@ export interface ApprovalsTable {
   decided_by: string | null;
   decided_at: Timestamp | null;
   decision_note: string | null;
+  /** v0.18.226 adminApproval (migration 0182): the money asked for, for the list. */
+  amount_minor: ColumnType<string | null, number | null | undefined, number | null>;
+  currency: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface AdminAuditTable {

@@ -12,6 +12,7 @@ import { alertOnce } from "./cardEvents.js";
 import { CARD_JOB_LOCK, noteFailure, noteSuccess, notBackedOff, recordOp, stripeOnce, withRunLock } from "./cardOps.js";
 import type { StripeCardApi } from "./stripe.js";
 import "./cardSchema.js";
+import { baselineFromAccount, driverBankHoldView, driverPayable, noBankHoldSql, runningBankHold } from "./bankChange.js";
 
 /**
  * v0.18.223 (contract.json#cardPayments.payout + driverApp): the driver's bank for card rides is a Stripe Connect Express
@@ -64,6 +65,8 @@ export async function driverPayoutAccount(trx: Executor, driverId: string, now: 
   const next = status === "active" ? await nextPayoutOf(trx, driverId, now) : null;
   return {
     status,
+    // v0.18.226 (payoutHold.bankChange.driverApp): DriverPayoutAccount.bankHold while a bank change pause runs.
+    ...(await driverBankHoldView(trx, driverId, now)),
     heldBalance: { amountMinor: status === "active" ? 0 : pending + unpaid, currency },
     nextPayoutAt: next ? next.nextPayoutAt : status === "active" ? new Date(now.getTime() + WEEK_MS).toISOString() : null,
   };
@@ -99,7 +102,9 @@ export async function accountUpdated(trx: Trx, object: Record<string, unknown>, 
   // Fable security 5: Stripe asking for more (disabled_reason) or payouts off sets the account back to pending.
   const requirements = (object["requirements"] ?? {}) as Record<string, unknown>;
   const on = object["payouts_enabled"] === true && !requirements["disabled_reason"];
-  await trx.updateTable("driver_payout_accounts").set({ status: on ? "active" : "pending", updated_at: now }).where("account_id", "=", id).where("status", "=", on ? "pending" : "active").execute();
+  const changed = await trx.updateTable("driver_payout_accounts").set({ status: on ? "active" : "pending", updated_at: now }).where("account_id", "=", id).where("status", "=", on ? "pending" : "active").executeTakeFirst();
+  // v0.18.226 (payoutHold.bankChange.firstBank): turning active, its default bank is the baseline (no pause).
+  if (on && Number(changed.numUpdatedRows) > 0) await baselineFromAccount(trx, object, now);
 }
 
 type TransferItem = { tripId: string; amountMinor: number; held: boolean; reason?: "dispute" | "unsettled" };
@@ -137,9 +142,12 @@ async function itemsOf(ex: Executor, payoutId: string, cap: number, now: Date): 
  */
 async function claimTransfer(db: Db, driverId: string, payoutId: string, skipCurrencies: ReadonlySet<string>, now: Date): Promise<TransferPlan | null> {
   return db.transaction().execute(async (trx) => {
-    const driver = await trx.selectFrom("drivers").select(["driver_id", "zone_ids"]).where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
+    const driver = await trx.selectFrom("drivers").select(["driver_id", "zone_ids", "payout_hold_at"]).where("driver_id", "=", driverId).forUpdate().executeTakeFirst();
     const account = await trx.selectFrom("driver_payout_accounts").selectAll().where("driver_id", "=", driverId).executeTakeFirst();
     if (!driver || account?.status !== "active") return null;
+    // v0.18.226 (contract.json#payoutHold.bankChange.payable; Fable step 2): a driver with a manual hold or a running bank
+    // change pause is not transferred, also a payout made pending before the hold (under his row lock).
+    if (driver.payout_hold_at !== null || (await runningBankHold(trx, driverId, now))) return null;
     // Fable 2026-12-14 (3): the payout row locked and read again (an admin "Mark as paid" in between wins, never both).
     const payout = await trx.selectFrom("payouts").select(["payout_id", "zone_id", "currency", "amount_minor", "period_start", "status"]).where("payout_id", "=", payoutId).forUpdate().executeTakeFirst();
     if (!payout || payout.status !== "pending" || Number(payout.amount_minor) <= 0 || skipCurrencies.has(payout.currency)) return null;
@@ -232,6 +240,9 @@ export async function releaseHeldShares(db: Db, card: StripeCardApi, now: Date, 
     .where(({ not, exists, selectFrom }) => not(exists(selectFrom("card_disputes as d").select("d.dispute_id").whereRef("d.trip_id", "=", "i.trip_id").where("d.closed_at", "is", null))))
     .where(sql<boolean>`not exists (select 1 from trips t where t.trip_id = i.trip_id and t.card_available_on > ${now})`)
     .where(notBackedOff(sql<string>`'release:' || i.payout_id || ':' || i.trip_id`, now))
+    // v0.18.226 (payoutHold.bankChange.payable): never released to a driver with a manual hold or a bank change pause.
+    .where(sql<boolean>`NOT EXISTS (SELECT 1 FROM drivers hd WHERE hd.driver_id = i.driver_id AND hd.payout_hold_at IS NOT NULL)`)
+    .where(noBankHoldSql(sql.ref("i.driver_id"), now))
     .limit(limit)
     .execute();
   let released = 0;
@@ -239,6 +250,8 @@ export async function releaseHeldShares(db: Db, card: StripeCardApi, now: Date, 
     const key = `card_hold_release:${item.payout_id}:${item.trip_id}`;
     const ref = `release:${item.payout_id}:${item.trip_id}`;
     try {
+      // v0.18.226 (payoutHold.bankChange.payable): checked again under his row lock right before the transfer.
+      if (!(await db.transaction().execute((trx) => driverPayable(trx, item.driver_id, now)))) continue;
       // Owner 2026-12-14: after a lost dispute only the part Movera kept (forfeited_minor) stays; the rest is sent.
       const amount = Number(item.amount_minor) - Number(item.forfeited_minor);
       let transferId: string | null = null;

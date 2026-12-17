@@ -8,6 +8,7 @@ import { LIST_HELD } from "../reservations/view.js";
 import { appendTripEvent } from "../db/tripLog.js";
 import { checkPaymentMethod } from "./finish.js";
 import { cancelHoldQuietly, cardHoldAtBooking, placeCardHold, shownHoldPercentOf, type PlacedHold } from "../payments/rideCard.js";
+import { isCardRefusal } from "../payments/cardLimits.js";
 import { holdAmountOf, isCardMethod } from "../payments/cardZone.js";
 import { commissionOf } from "../rules/commission.js";
 import { TERMS_REASON, termsAccepted } from "../content/routes.js";
@@ -44,6 +45,7 @@ import { assertAdminTripScope, type MessageWho } from "./messages.js";
 import { refuseOldApp, type AppClient } from "../config/appUpdate.js";
 import { checkPriceChange } from "../quotes/priceChangeAsk.js";
 import { normaliseGuestName } from "./guestName.js";
+import { guardSellerSnapshot } from "../finance/invoices.js";
 
 /** Trip requests, reads and the rider's cancel (contract §3, §7). */
 
@@ -60,6 +62,7 @@ type CreateTrip = {
   scheduledAt?: string;
   paymentMethod: string;
   paymentMethodId?: string;
+  /** v0.18.226 P1 step 6 (cardPayments.walletAgreement): sent with apple_pay / google_pay. */ walletAgreement?: { version: number; accepted: boolean };
   notes?: string;
   /** v0.18.33 (owner Q6): the per-ride wallet switch; missing = on. */
   walletFirst?: boolean;
@@ -135,12 +138,14 @@ export async function prepareBookingHold(db: Db, riderId: string, request: unkno
   }
   try {
     await checkPaymentMethod(db, quote.zone_id, body.paymentMethod, supported);
-    return await placeCardHold(db, { tripId: null, quoteId: quote.quote_id, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - wallet, idempotencyKey: `ride_hold:quote:${quote.quote_id}:${randomBytes(8).toString("hex")}` }, now);
+    return await placeCardHold(db, { tripId: null, quoteId: quote.quote_id, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, walletAgreement: body.walletAgreement, currency: quote.currency, amountMinor: Number(quote.total_minor) - wallet, idempotencyKey: `ride_hold:quote:${quote.quote_id}:${randomBytes(8).toString("hex")}` }, now, db);
   } catch (error) {
     // Only Stripe's answers (402 declined / bank check) come from here; any other problem (method off, card not saved,
     // card payments not available) is left to the booking transaction, which answers it in its usual order.
     const reason = error instanceof ApiError ? error.options.reason : undefined;
     if (reason === "payment_declined" || reason === "payment_action_required") throw error;
+    // v0.18.226 (cardTestingLimits / walletBinding): a block and the server's own wallet refusal are answered at once.
+    if (reason === "card_attempts_blocked" || isCardRefusal(error)) throw error;
     // Fable re-review (SHOULD): no answer from Stripe (an outage, a timeout) fails the booking at once with
     // payments_unavailable; it is never tried again inside the booking transaction.
     if (reason === "payments_unavailable" || !(error instanceof ApiError)) throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });
@@ -159,7 +164,7 @@ export async function dropUnusedBookingHold(db: Db, placed: PlacedHold | null | 
   if (!taken) await cancelHoldQuietly(placed.intentId);
 }
 
-export async function createTrip(trx: Trx, riderId: string, request: unknown, options: { paymentMethods: readonly string[]; now: Date; app?: AppClient | null; placedHold?: PlacedHold | null }): Promise<TripRow> {
+export async function createTrip(trx: Trx, riderId: string, request: unknown, options: { paymentMethods: readonly string[]; now: Date; app?: AppClient | null; placedHold?: PlacedHold | null; /** v0.18.226 cardTestingLimits: the pool, for the card attempt count (never this transaction). */ pool: Db }): Promise<TripRow> {
   // v0.18.10 (contract.json#finish.paymentMethods.booking): a method that does not exist (wallet, unknown) gets its clear
   // reason, not a schema error. (google_pay is a method again since v0.18.223, cardPayments.googlePay.)
   const asked = (request as { paymentMethod?: unknown } | null)?.paymentMethod;
@@ -319,7 +324,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   }
   // v0.18.223 (contract.json#cardPayments.hold): a card / Apple Pay ride (now or booked) is HELD now, never captured at
   // booking; a refused card is 402 payment_declined and this whole booking rolls back (nothing is booked).
-  const heldIntent = await cardHoldAtBooking(trx, { tripId, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: quote.currency, amountMinor: Number(quote.total_minor) - walletApplied }, now, options.placedHold);
+  const heldIntent = await cardHoldAtBooking(trx, { tripId, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, walletAgreement: body.walletAgreement, currency: quote.currency, amountMinor: Number(quote.total_minor) - walletApplied }, now, options.placedHold, options.pool);
   // Fable 2026-12-14 (2): any error after the hold rolls the booking back; the hold is cancelled at once (and the orphan
   // sweep cancels one whose transaction failed later, at commit).
   try {
@@ -497,6 +502,8 @@ export async function riderCancel(
   const money = charged ? await riderFeeColumns(trx, trip, charged) : FREE_END_COLUMNS;
   // S5 J6 (owner 2026-11-13): an end without a paid ride follows only the cancel-fee rules; the admin's change is dropped.
   const cancelled = await applyCommand(trx, trip, { command: "cancel", actor: "rider", now, set: { ...money, cancellation: JSON.stringify(cancellation), ended_by_command: "cancel", ended_at: now, search_step: null, driver_adjustments_minor: 0 } });
+  // v0.18.226 (contract.json#sellerDetails.invoice.snapshot): the seller snapshot, in the ending transaction.
+  await guardSellerSnapshot(trx, cancelled, now);
   await stopSearch(trx, cancelled, now);
   await afterRiderCancel(trx, trip, cancelled, charged, now);
   // A card fee is marked paid by card in afterRiderCancel (chargeRiderFee): the answer shows the row as it is now.

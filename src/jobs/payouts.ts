@@ -76,7 +76,7 @@ export const payoutCloseHandler: TimerHandler = async (trx, timer) => {
 export const payoutDriverHandler: TimerHandler = async (trx, timer) => {
   const now = timer.firedAt;
   // J8b: his row lock first (a "Driver paid Movera" click holds it too), so the entries are read after the click.
-  if (!(await lockPayoutDriver(trx, timer.refId))) return;
+  if (!(await lockPayoutDriver(trx, timer.refId, now))) return;
   // Read again here: since the step was booked he may have been paid by hand, put on hold or have nothing left.
   for (const row of await payoutDrivers(trx, { driverId: timer.refId })) await closeDriverPeriods(trx, row, now);
 };

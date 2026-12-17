@@ -7,6 +7,7 @@ import { tripTerms } from "./ride.js";
 import { chargedSecondsAt } from "./ride/waitingClock.js";
 import { contract } from "../contract/contract.js";
 import { debtOf } from "../rules/commission.js";
+import { moveraCommissionOf } from "./ride/moveraCommission.js";
 import { cancelPreviewOf } from "./cancelPreview.js";
 import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { statusTarget } from "./etaNow.js";
@@ -86,12 +87,14 @@ export function hideDriverMoney(projection: Record<string, unknown>): Record<str
   without("finish", ["driverTotal", "earningsBreakdown", "owedToMovera"]);
   without("tip", ["driverShare"]);
   // v0.18.87: what Movera keeps now (moneyBase.commissionRow) is driver and admin only.
-  for (const key of ["driverTotal", "earningsBreakdown", "driverAdjustments", "debtCollected", "moneySplit", "moveraKeepsNow"]) delete out[key];
+  for (const key of ["driverTotal", "earningsBreakdown", "driverAdjustments", "driverRefundTaken", "debtCollected", "moneySplit", "moveraKeepsNow"]) delete out[key];
   // v0.18.89 §90 (priceDisplay.tripCashToCollect): the rider's view is unchanged — the cash part only once the wallet paid part.
   // v0.18.209 (moveraCredit.weeklyCap.apply): kept with a Movera credit, so the rider sees what he pays in the car.
   if (out["walletApplied"] === undefined && out["moveraCredit"] === undefined) delete out["cashToCollect"];
   // v0.18.92 (moneyBase.lostDriverPaid.tripField): another driver's money, admin only.
   delete out["lostDriverPaid"];
+  // v0.18.226 P1c (driverTripDetails.moveraCommission): Movera's commission is driver and admin only.
+  delete out["moveraCommission"];
   // Owner bug 2026-11-01 (TripProjection.driverBonusByKind "Admin view only"): the stored event is the admin projection.
   delete out["driverBonusByKind"];
   delete out["adminFlag"];
@@ -405,6 +408,9 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
     ...headingField(row, overrides.now ?? new Date()),
     ...(row.waiting ? { waiting: waitingNow(row, row.waiting as WaitingRow, overrides.now ?? new Date()) } : {}),
     ...(row.cancellation ? { cancellation: row.cancellation } : {}),
+    // v0.18.226 P1b 2D (contract.json#finish.receipt.fields226.pickedUp): an ended trip tells the rider whether he was
+    // picked up (a ride cancelled before pickup: false; it has no receipt). Live trips have no key.
+    ...(viewer === "rider" && TERMINAL.has(row.status as TripStatus) ? { pickedUp: (row.boarded_at ?? row.started_at) != null } : {}),
     // v0.18.186 (contract.json#upgradeWhileSearching.projection): the rider switched category while searching.
     ...(row.upgraded_from_category_id && row.upgraded_at ? { upgrade: { fromCategoryId: row.upgraded_from_category_id, toCategoryId: row.category_id, at: new Date(row.upgraded_at).toISOString() } } : {}),
     // v0.18.9 (contract.json#onTrip): the server's ride check (every viewer) and the latest route change.
@@ -439,6 +445,7 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
     projection["earningsBreakdown"] = earningsLinesOf(row).map((l) => ({ code: l.code, amount: { amountMinor: l.amountMinor, currency } }));
     const adjustments = cappedChangeOf(row);
     if (adjustments !== 0) projection["driverAdjustments"] = { amountMinor: adjustments, currency };
+    if (Number(row.driver_refund_taken_minor ?? 0) > 0) projection["driverRefundTaken"] = { amountMinor: Number(row.driver_refund_taken_minor), currency }; // v0.18.226 P1 step 5 R3: part of driverAdjustments
   }
   const debt = debtOf(lines);
   if (viewer !== "rider" && debt > 0) projection["debtCollected"] = { amountMinor: debt, currency };
@@ -485,6 +492,9 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
     // keep"): what Movera keeps NOW on a paid trip (= moneySplit.movera, later pay changes and bonuses included), on the
     // driver and admin views, for the "Movera commission" rows. Absent before a paid end (the apps hide the row).
     if (isPaidEnd(row)) projection["moveraKeepsNow"] = { ...movera };
+    // v0.18.226 P1c (contract.json#driverTripDetails.moveraCommission, owner 2026-12-16 "one Movera fee everywhere"):
+    // Movera's real commission on a paid ride, never net, never negative (driver and admin views, as moveraKeepsNow).
+    if (isPaidEnd(row)) projection["moveraCommission"] = { amountMinor: moveraCommissionOf(row), currency };
     if (viewer === "admin") {
       // v0.18.92 (contract.json#moneyBase.lostDriverPaid.tripField): the lost-driver payment on every trip, paid or not.
       if (lost > 0) projection["lostDriverPaid"] = { amountMinor: lost, currency };
