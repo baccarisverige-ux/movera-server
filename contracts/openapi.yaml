@@ -958,11 +958,14 @@ paths:
         or drop-off with airportPointId must name a point of an enabled airport and lie within 30 m (haversine) of it, else
         400 invalid_request reason airport_point_invalid. A place without airportPointId is unchanged (today exactly). v0.18.229
         (contract.json#appPaymentMethods): POST /trips, PATCH /trips/{tripId} (switch) and the upgrade with klarna, revolut_pay
-        or link where it is not served (switch off, not supported, not ready, currency not supported, older app) are 400 invalid_request
-        reason payment_method_not_available, the same as any unknown method: no Stripe call and no trip row. A switch TO one
-        of them during a ride is refused the same way. A business ride (rideProfile business) with klarna is 400 invalid_request
-        reason payment_method_not_for_business (Klarna is for consumers only; owner 2026-12-15 ''Klarna hidden in Business'').
-        business_profile_card_only is never reused: it meant the opposite rule and is not sent since v0.18.227.'
+        or link where it is not served (switch off, not supported, not ready, currency not supported, zone card off, no Stripe,
+        not in the admin list) are 400 invalid_request reason payment_method_not_available, the same as any unknown method:
+        no Stripe call and no trip row. A switch TO one of them during a ride is refused the same way. The X-Contract-Version
+        header is not checked at booking: a booking with a method that is served in the zone is accepted whatever the header
+        says (an older app cannot send an id it does not know, and the viewer rule protects every read; Fable K2a ruling).
+        A business ride (rideProfile business) with klarna is 400 invalid_request reason payment_method_not_for_business (Klarna
+        is for consumers only; owner 2026-12-15 ''Klarna hidden in Business''). business_profile_card_only is never reused:
+        it meant the opposite rule and is not sent since v0.18.227.'
   /trips/{tripId}:
     get:
       operationId: getTrip
@@ -28278,9 +28281,11 @@ components:
         ''Google Pay'' as it names ''Apple Pay''. Shown as text only, no logo. v0.18.229 (contract.json#appPaymentMethods):
         A method of this list is in RiderAppConfig.paymentOptions (and the served zone paymentMethods list) only when ALL
         hold: the country switch is on; it is supported there for the zone''s currency; it is ready there; the zone''s cardPayments.on
-        is true; the server has Stripe; the country is not cash-only; the admin''s zone paymentMethods list includes it; and
-        the rider app''s X-Contract-Version header is at least 0.18.229 (missing or older = the methods are left out of both
-        lists). Otherwise it is left out entirely: never listed as coming_soon.'
+        is true; the server has Stripe (a card method is supported by the server: Stripe card flows are present and not every
+        card method is paused by PAYMENT_METHODS_PAUSED, so pausing card, apple_pay and google_pay also hides these methods);
+        the country is not cash-only; the admin''s zone paymentMethods list includes it; and the rider app''s X-Contract-Version
+        header is at least 0.18.229 (missing or older = the methods are left out of both lists; the header decides only what
+        is LISTED, see booking). Otherwise it is left out entirely: never listed as coming_soon.'
     ZonePaymentMethod:
       type: string
       enum:
@@ -34603,8 +34608,10 @@ components:
             the real ride flow (hold, capture less, cancel of an unused hold, partial refund, Connect as the server pays drivers,
             and off-session where a ride rule needs it); the value is set by a server release, never by an admin. All values
             are false in v0.18.229. While false the admin switch is locked (''Not ready: the payment test for this method
-            has not been done''). GET /admin/config/country_rules?country=XX serves the read-only appPaymentMethodsStatus
-            { klarna|revolut_pay|link: { supported, ready } } so the admin can show the true lock reason.'
+            has not been done''). ready may be set only by a release that contains the hold step (redirect / app switch, capture,
+            renewal, the switch lock of these methods and the rider and driver receipt views), with Fable''s GO (K2a ruling).
+            GET /admin/config/country_rules?country=XX serves the read-only appPaymentMethodsStatus { klarna|revolut_pay|link:
+            { supported, ready } } so the admin can show the true lock reason.'
           properties:
             klarna:
               type: object
