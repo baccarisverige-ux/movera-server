@@ -49,7 +49,42 @@ export function thin<T>(points: readonly T[], max: number = RULES.maxPoints): T[
   return out;
 }
 
+/**
+ * v0.18.226 P1c step 1b (contract.json#driverTripDetails.places, owner 2026-12-16 Q1 "the driver's trip history hides
+ * exact addresses"): the DRIVER's answer (the trip has ended: tripPath refuses one that has not). The pins are rounded to
+ * 3 decimals (about 100 m), and the line loses its first and last CUT_KM along the line (its ends ARE the exact pickup
+ * and drop-off); a line under 2 × CUT_KM is not sent (points []). The rider's answer is never changed.
+ */
+const CUT_KM = 0.15;
+const round3 = (p: LatLng): LatLng => ({ lat: Math.round(p.lat * 1000) / 1000, lng: Math.round(p.lng * 1000) / 1000 });
+const between = (a: LatLng, b: LatLng, t: number): LatLng => ({ lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t });
+
+/** The line without its first `km` (measured along it), starting at the exact point `km` in. */
+function cutStart(points: readonly LatLng[], km: number): LatLng[] {
+  let walked = 0;
+  for (let i = 1; i < points.length; i++) {
+    const step = haversineKm(points[i - 1]!, points[i]!);
+    if (walked + step >= km) {
+      const t = step > 0 ? (km - walked) / step : 0;
+      return [between(points[i - 1]!, points[i]!, t), ...points.slice(i)];
+    }
+    walked += step;
+  }
+  return [];
+}
+
+export function maskPathForDriver<T extends { pickup: LatLng; dropoff: LatLng; stops: LatLng[]; points: LatLng[] }>(path: T): T {
+  const length = path.points.slice(1).reduce((km, p, i) => km + haversineKm(path.points[i]!, p), 0);
+  const points = length < 2 * CUT_KM ? [] : cutStart([...cutStart(path.points, CUT_KM)].reverse(), CUT_KM).reverse();
+  return { ...path, pickup: round3(path.pickup), dropoff: round3(path.dropoff), stops: path.stops.map(round3), points: points.length >= 2 ? points : [] };
+}
+
 export async function tripPath(ex: Executor, router: Router, tripId: string, who: { actor: "rider" | "driver"; subjectId: string }) {
+  const path = await tripPathOf(ex, router, tripId, who);
+  return who.actor === "driver" ? maskPathForDriver(path) : path;
+}
+
+async function tripPathOf(ex: Executor, router: Router, tripId: string, who: { actor: "rider" | "driver"; subjectId: string }) {
   const trip = await readOwnTrip(ex, tripId, who);
   if (!TERMINAL.has(trip.status as TripStatus)) throw new ApiError("invalid_transition", "The trip has not ended yet.", { reason: "trip_not_ended" });
   const pickup = point(trip.pickup);

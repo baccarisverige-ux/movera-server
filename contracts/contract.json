@@ -6362,8 +6362,8 @@
       "driven",
       "planned"
     ],
-    "driven": "The driven path is made from the trip's own GPS trace (the fixes of POST /driver/location kept in the trip trace, §12) from boarding to the end: fixes with accuracy ≤ 50 m, a step only once the car moved 25 m, no step faster than 150 km/h, then evenly thinned to at most maxPoints. At least 2 such points are needed.",
-    "planned": "No usable trace (the trace was deleted after liveDrivers.traceKeepDays, or never sent): the server's road route (§10, OSRM or the straight-line estimate) from the pickup through the stops to the drop-off.",
+    "driven": "The driven path is made from the trip's own GPS trace (the fixes of POST /driver/location kept in the trip trace, §12) from boarding to the end: fixes with accuracy ≤ 50 m, a step only once the car moved 25 m, no step faster than 150 km/h, then evenly thinned to at most maxPoints. At least 2 such points are needed. For the trip's driver (v0.18.226, contract.json#driverTripDetails.places): the pins rounded to 3 decimals and the line without its first and last ~150 m; no line under 300 m.",
+    "planned": "No usable trace (the trace was deleted after liveDrivers.traceKeepDays, or never sent): the server's road route (§10, OSRM or the straight-line estimate) from the pickup through the stops to the drop-off. (for the trip's driver: masked as in driven).",
     "maxPoints": 300,
     "retention": "No new storage: the driven path is read from the trip trace and follows its rule (deleted traceKeepDays = 30 days after the fix); afterwards the answer is the planned route. keptUntil is when the trace goes.",
     "apps": "The driver's past-ride screen (and the rider's, when it reads the server) shows the line and pins; a failed call shows the pickup and drop-off pins only."
@@ -16533,5 +16533,60 @@
       "status": "Fable admin plan C (2026-12-16): GET /admin/trips/{tripId}/invoice/status (trips.read, the trip's zone) -> InvoiceStatus { exists, number?, issuedAt?, creditNotes (count of credit notes made so far), invoiceable, reason?, details? }. Read-only: it creates no invoice, uses no number, makes no credit note and is not audited. When the invoice is not made yet, invoiceable and reason come from the SAME checks as the create path (the reasons of the JSON route: no_invoice_for_trip, invoice_vat_rules_missing with details, invoice_seller_vat_unknown, invoice_seller_details_missing). The admin panel shows 'Create invoice' with a confirm (it uses the seller's next number; no number is shown in advance) only when exists is false and invoiceable is true."
     },
     "vatUnknown": "Fleet.vatUnknown (step 2F, kept in 2G): true while the VAT question is not answered (Fleet.vatRegistered absent), admin and owner views; absent otherwise. It blocks a NEW approval (approval) and fills the admin list vatUnknown=true for companies approved before. No message to the fleet owner."
+  },
+  "driverTripDetails": {
+    "since": "0.18.226",
+    "note": "v0.18.226 P1c (DRIVER-TRIP-DETAILS, owner 2026-12-16, approved mockups Rules mockups/receipts-2026-12-16/driver-trip-details-sv-v5-closed.png and -open.png; Rule 0; X-Api-Version stays 0.5; additive, optional; no migration; no admin setting; openapi part 2346; shares version 0.18.226 with P1 (payment fixes) and P1b (seller details); each pair edits only its own section): one read for the driver app's Trip details page (Trip history -> tap a trip), which replaces today's history detail, and for the waybill of THAT one past trip. Rider app and admin panel unchanged.",
+    "apps": {
+      "server": "GET /driver/trips/{tripId}/details (new file src/trips/ride/tripDetails.ts).",
+      "driver": "The Trip details page and its 'Hämta fraktsedel' link (the existing waybill sheet filled from waybill + summary); a server without the route (404) keeps today's page data and hides the new rows and the link.",
+      "admin": "Unchanged.",
+      "rider": "Unchanged."
+    },
+    "endpoint": "GET /driver/trips/{tripId}/details (driver bearer token): the caller's own ENDED trip only (a trip not ended yet: 409 invalid_transition, reason trip_not_ended). Another driver (a fleet owner or another member of his fleet included) or an unknown trip: 404 not_found, reason trip_not_found (the same rule as GET /trips/{tripId} for a driver). A rider token: 403; no token: 401; a bad id: 400. A read: not counted by the write limit (contract.json#rateLimit), like the other driver reads.",
+    "fields": "DriverTripDetails: tripId, status, kind, booked (kind scheduled), categoryId, createdAt, acceptedAt?, pickedUp (boarded_at, else started_at, is set: the pickup happened = a ride; owner ruling 2026-12-16 'pickup happened'), pickedUpAt?, endedAt?, durationSeconds? (endedAt - pickedUpAt), distanceMeters?, end? ({ endedEarly, endedBy?, reasonCode? } = TripProjection.finish, on a trip ended with a fare: the status chip shows 'ended early' from it, owner Q4), cancellation? (from his TripProjection.cancellation only actor, reasonCode, at, fee, feeStatus, feeKind, driverShare: never the free-text note nor the reversal details), callOpenUntil? (inAppCalls.callOpenUntil: completed trips while the zone's calls are on; the call button shows only until then, owner Q2), rideCheck? (TripProjection.rideCheck, the server's ride check of the trip; only when pickedUp), pickup, dropoff, stops (places), riderFirstName?, guestName? (guestBooking: only where he saw the account holder), paymentMethod, cardNoCollect (true for card / apple_pay / google_pay: nothing was to be collected in the car), summary, waybill? (only when pickedUp: no pickup = no ride = no waybill, owner 2026-12-16 cancelled picture).",
+    "summary": "summary (the 'Sammanställning' rows; every number is the server's own, the apps never work money out): currency; earnings (owner Q6: YOUR EARNINGS, the tip EXCLUDED = earned - tip; the header number and the 'Dina intäkter' row); earned (his earnings entries of the trip, tip included, the same sum as GET /driver/trips earned and GET /driver/earnings net; NOT shown on the page: the page shows earnings as 'Dina intäkter' and tip as its own row, so the tip is never shown twice); tip? (his tip entries; its own row, counted once); passengerPaid? (paid ends, see passengerPaid); moveraCommission? (see moveraCommission); cancelFee? (a cancel / no-show fee charged to the rider, not a paid ride); driverTotal? (TripProjection.driverTotal); lines (TripProjection.fareLines of the driver view, each with its group); fare?, base?, extras? (sums of the base / extras groups: the indented 'Grundpris' and 'Tillägg' rows under passenger paid, owner-approved v5; on a promotion or refunded ride they may exceed passenger paid); discount? (negative); moveraKeepsNow? (paid ends); moveraCredit? (Movera's credit paid on a pay-in-car trip); refunded?; pickupPay?, driverBonus?, waiting? (waiting + stop_waiting lines), debtCollected? (the rider's earlier fee collected on this trip, to Movera), driverAdjustments? ({ amount = TripProjection.driverAdjustments, reasons = the reasons, as the admin wrote them, of the refunds taken from him (he was already told them: finish.refund.driverNotice), oldest first }): data only, no page rows (owner 2026-12-16); cashCollected? (cash of his trip and tip entries, as GET /driver/trips); owedToMovera? (TripProjection.finish.owedToMovera: above 0 he owes Movera, below 0 Movera owes him).",
+    "lineGroups": {
+      "base": [
+        "base",
+        "distance",
+        "time",
+        "surge",
+        "minimum_adjust",
+        "maximum_adjust",
+        "fixed_route",
+        "rounding",
+        "rider_raise"
+      ],
+      "extras": [
+        "stops",
+        "waiting",
+        "stop_waiting",
+        "pickup_fee",
+        "extras",
+        "airport",
+        "reservation_fee",
+        "app_fee",
+        "cancel_fee"
+      ],
+      "discount": [
+        "discount"
+      ],
+      "earlierFee": [
+        "outstanding_fee"
+      ],
+      "driverOnly": [
+        "pickup_pay",
+        "driver_bonus"
+      ],
+      "unknown": "A code a newer contract adds and this list does not name is in extras (never dropped, never in base)."
+    },
+    "passengerPaid": "Only on a paid end (moneyBase isPaidEnd: completed, the rider's early end, the driver's end on board, admin complete). passengerPaid = what the passenger paid for THIS ride, tip excluded = fare (the rider's fare lines, promotion lines included) - Movera's credit paid - refunded - debtCollected (= the server's riderPaid - tip - debtCollected).",
+    "moveraCommission": "Owner 2026-12-16 (replaces the net fee of Q6): the 'Moveras avgift' row is Movera's REAL commission on the ride, always >= 0 (the app prints the minus). Paid end: fare - debtCollected - driverEarnings of the stored trip (= trips.commission_minor + pickupPay + driverBonus: Movera's own money to the driver is never taken off it), clamped at 0. A cancel / no-show fee: the stored fee part (trips.commission_minor = fee - his share), clamped at 0. Refunds, pay changes and Movera's credit do not change it (as the ledger). Also TripProjection.moveraCommission (optional Money, the same rule and number: driver and admin views, paid ends only, never on the rider view or stream; owner 2026-12-16 'one Movera fee everywhere'): the driver app's home and per-trip waybill 'Movera-provision' row and the Ride completed 'Moveras provision' row show it, falling back to moveraKeepsNow on an older server. moveraKeepsNow keeps its meaning and value. Admin (owner 2026-12-17, option A): the admin live trip page (the Money card and 'Who gets what') shows TripProjection.moveraCommission on a paid ride as its own row 'Moveras avgift' (en \"Movera's fee\", fr 'Frais Movera'; printed with a minus, 0 without a sign) next to the net row, which keeps TripProjection.moveraKeepsNow under the label 'Movera behåller nu' (en 'Movera keeps now', fr 'Movera garde maintenant'); an older server, a cancel / no-show fee end or a trip under way (no moveraCommission) keeps the single moveraKeepsNow row 'Moveras provision' as before. For the admin live trip page this REPLACES the one-number rule of moneyBase.commissionRow.admin; the admin still never adds or subtracts, and every other admin place keeps that rule.",
+    "addsUp": "The three rows need NOT add up (owner 2026-12-16: bonus, pickup pay, promotion credit, refunds and pay changes are not shown as rows): passenger paid, Movera fee (moveraCommission) and your earnings are each the server's own number. Always true: earnings + tip = driverTotal = earned; base + extras + discount + debtCollected = fare; passengerPaid + moveraCredit + refunded + debtCollected = fare.",
+    "places": "Owner Q1 (2026-12-16): the driver's trip history hides exact addresses. the route answers ENDED trips only (a trip not ended yet: 409 invalid_transition, reason trip_not_ended, like GET /trips/{tripId}/path); its pickup, dropoff and stops go out as { address: the street WITHOUT its house number or flat number (lgh / apt …; a day before a month or a year after a month stays: 'Avenue du 8 Mai 1945') + the town (country, region and postal code dropped; e.g. 'Storgatan 12, 151 72 Södertälje, Sverige' -> 'Storgatan, Södertälje'; the app writes 'Nära' before it), lat / lng rounded to 3 decimals (about 100 m) }; only address, lat and lng. ONE server function (driverPlace) shapes them. The waybill part keeps the full places. GET /trips/{tripId}/path for a DRIVER (v0.18.226, path.ts maskPathForDriver): pins rounded to 3 decimals; the line without its first and last ~150 m (measured along the line); no line under 300 m (points []; an older build asking for legacy geometry gets the rounded pins). The rider's /path answer is unchanged. GET /driver/trips, GET /trips/{tripId} and GET /driver/trips/{tripId}/receipt still carry the exact places in v0.18.226 (open decision).",
+    "waybill": "waybill (only when pickedUp; the past ride's waybill, the SAME sheet as today filled from the server, owner Q7; the home-sheet waybill of the last trip is unchanged): issuedAt? (accepted), pickup, dropoff, stops (the FULL address text: owner Q1 'the waybill keeps the full addresses'; no lat / lng, the sheet draws no map), driverFirstName?, vehicle? ({ make, model, color, plate } as set at accept), seats? (the car's seats), matchedVia? (the kind of the offer he claimed: radar | exclusive | assigned | reservation | next_trip), receiptNumber? (finish.receiptNumber). Rider first name, payment and money come from the fields above. A field the server does not have is absent; the app shows its own text for a missing value and never invents one.",
+    "fleet": "fleetPayoutWhole: a fleet member's trip has his own numbers exactly as an own driver's (his earnings entries); the payout goes to the fleet owner. Only he reads it.",
+    "compat": "Old app + new server: the route is never called; GET /driver/trips is unchanged. New app + old server: 404 -> the page keeps today's data (history row + receipt tip) and hides the new rows and the waybill link."
   }
 }

@@ -7,6 +7,7 @@ import { tripTerms } from "./ride.js";
 import { chargedSecondsAt } from "./ride/waitingClock.js";
 import { contract } from "../contract/contract.js";
 import { debtOf } from "../rules/commission.js";
+import { moveraCommissionOf } from "./ride/moveraCommission.js";
 import { cancelPreviewOf } from "./cancelPreview.js";
 import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { statusTarget } from "./etaNow.js";
@@ -92,6 +93,8 @@ export function hideDriverMoney(projection: Record<string, unknown>): Record<str
   if (out["walletApplied"] === undefined && out["moveraCredit"] === undefined) delete out["cashToCollect"];
   // v0.18.92 (moneyBase.lostDriverPaid.tripField): another driver's money, admin only.
   delete out["lostDriverPaid"];
+  // v0.18.226 P1c (driverTripDetails.moveraCommission): Movera's commission is driver and admin only.
+  delete out["moveraCommission"];
   // Owner bug 2026-11-01 (TripProjection.driverBonusByKind "Admin view only"): the stored event is the admin projection.
   delete out["driverBonusByKind"];
   delete out["adminFlag"];
@@ -489,6 +492,9 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
     // keep"): what Movera keeps NOW on a paid trip (= moneySplit.movera, later pay changes and bonuses included), on the
     // driver and admin views, for the "Movera commission" rows. Absent before a paid end (the apps hide the row).
     if (isPaidEnd(row)) projection["moveraKeepsNow"] = { ...movera };
+    // v0.18.226 P1c (contract.json#driverTripDetails.moveraCommission, owner 2026-12-16 "one Movera fee everywhere"):
+    // Movera's real commission on a paid ride, never net, never negative (driver and admin views, as moveraKeepsNow).
+    if (isPaidEnd(row)) projection["moveraCommission"] = { amountMinor: moveraCommissionOf(row), currency };
     if (viewer === "admin") {
       // v0.18.92 (contract.json#moneyBase.lostDriverPaid.tripField): the lost-driver payment on every trip, paid or not.
       if (lost > 0) projection["lostDriverPaid"] = { amountMinor: lost, currency };
