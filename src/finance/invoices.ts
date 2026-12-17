@@ -94,12 +94,12 @@ export async function writeSellerSnapshot(trx: Executor, trip: TripRow, now: Dat
   if (lines.length === 0) return; // a free end: no money, no snapshot
   const feeTrip = lines.some((l) => l.lineType === "cancel" || l.lineType === "no_show");
   const share = Number(cancellation?.driverShare?.amountMinor ?? 0);
-  type FleetSeller = { fleet_id: string; name: string; org_number: string; address: string; vat_registered: boolean | null; vat_registered_from: Date | null; vat_number: string | null };
+  type FleetSeller = { fleet_id: string; name: string; org_number: string; address: string; vat_registered: boolean | null; vat_registered_from: Date | null; vat_number: string | null; licence_number: string | null };
   let seller: { type: "fleet" | "movera" | "none"; fleet?: FleetSeller } = { type: "none" };
   if (feeTrip && (trip.driver_id === null || share <= 0)) seller = { type: "movera" };
   else if (trip.driver_id !== null) {
     const fleet = await trx.selectFrom("drivers").innerJoin("fleets", "fleets.fleet_id", "drivers.fleet_id")
-      .select(["fleets.fleet_id", "fleets.name", "fleets.org_number", "fleets.address", "fleets.vat_registered", "fleets.vat_registered_from", "fleets.vat_number"]).where("drivers.driver_id", "=", trip.driver_id).executeTakeFirst();
+      .select(["fleets.fleet_id", "fleets.name", "fleets.org_number", "fleets.address", "fleets.vat_registered", "fleets.vat_registered_from", "fleets.vat_number", "fleets.licence_number"]).where("drivers.driver_id", "=", trip.driver_id).executeTakeFirst();
     if (fleet) seller = { type: "fleet", fleet };
   }
   const zone = await trx.selectFrom("zones").select(["country", "time_zone"]).where("zone_id", "=", trip.zone_id).executeTakeFirst();
@@ -119,7 +119,8 @@ export async function writeSellerSnapshot(trx: Executor, trip: TripRow, now: Dat
     seller_type: seller.type,
     seller_id: seller.fleet?.fleet_id ?? null,
     // Fable 2B M2: the VAT answer, from-date and number as they are at the end (erase-proof fallback for the invoice).
-    seller: seller.fleet ? JSON.stringify({ fleetId: seller.fleet.fleet_id, name: seller.fleet.name, orgNumber: seller.fleet.org_number, address: seller.fleet.address, vatRegistered: seller.fleet.vat_registered, vatRegisteredFrom: isoDay(seller.fleet.vat_registered_from), vatNumber: seller.fleet.vat_number }) : null,
+    // Release 1 fix 2: and the company's licence number (P1d, fleets.licence_number) when it has one.
+    seller: seller.fleet ? JSON.stringify({ fleetId: seller.fleet.fleet_id, name: seller.fleet.name, orgNumber: seller.fleet.org_number, address: seller.fleet.address, vatRegistered: seller.fleet.vat_registered, vatRegisteredFrom: isoDay(seller.fleet.vat_registered_from), vatNumber: seller.fleet.vat_number, ...(seller.fleet.licence_number ? { licenceNumber: seller.fleet.licence_number } : {}) }) : null,
     vehicle: v?.plate ? JSON.stringify({ plate: v.plate, ...(v.make ? { make: v.make } : {}), ...(v.model ? { model: v.model } : {}) }) : null,
     category_label: category?.label ?? null,
     route: JSON.stringify({ ...((trip.pickup as Place)?.address ? { pickup: (trip.pickup as Place)!.address } : {}), ...((trip.dropoff as Place)?.address ? { dropoff: (trip.dropoff as Place)!.address } : {}), ...(started ? { startedAt: started.toISOString() } : {}), endedAt: trip.ended_at.toISOString() }),
@@ -192,7 +193,7 @@ export async function saveInvoiceSettings(trx: Trx, adminId: string, country: st
 
 type Snapshot = {
   trip_id: string; seller_type: string; seller_id: string | null;
-  seller: { fleetId: string; name: string; orgNumber: string; address: string; vatRegistered?: boolean | null; vatRegisteredFrom?: string | null; vatNumber?: string | null } | null;
+  seller: { fleetId: string; name: string; orgNumber: string; address: string; vatRegistered?: boolean | null; vatRegisteredFrom?: string | null; vatNumber?: string | null; licenceNumber?: string } | null;
   vehicle: Record<string, string> | null; category_label: string | null; route: Record<string, string>; distance_meters: number | null; duration_seconds: number | null;
   recipient: Record<string, string>; lines: Array<{ lineType: string; amountMinor: number }>; payment: { method: string; brand?: string; last4?: string; paidByPromotionMinor: number };
   currency: string; country: string; ride_day: Date; picked_up: boolean;
@@ -302,7 +303,7 @@ async function createInvoice(trx: Trx, snap: Snapshot, trip: TripRow, by: Invoic
   const invoiceId = newId("riv", now.getTime());
   const data = {
     invoiceId, number, issuedAt: now.toISOString(), tripId: snap.trip_id, rideDay: day,
-    seller: { fleetId: snap.seller!.fleetId, name: snap.seller!.name, orgNumber: snap.seller!.orgNumber, address: snap.seller!.address, vatRegistered: status.vatRegistered, ...(status.vatNumber ? { vatNumber: status.vatNumber } : {}) },
+    seller: { fleetId: snap.seller!.fleetId, name: snap.seller!.name, orgNumber: snap.seller!.orgNumber, address: snap.seller!.address, vatRegistered: status.vatRegistered, ...(status.vatNumber ? { vatNumber: status.vatNumber } : {}), ...(snap.seller!.licenceNumber ? { licenceNumber: snap.seller!.licenceNumber } : {}) },
     ...(snap.vehicle ? { vehicle: snap.vehicle } : {}), ...(snap.category_label ? { categoryLabel: snap.category_label } : {}),
     route: snap.route, ...(snap.distance_meters !== null ? { distanceMeters: snap.distance_meters } : {}), ...(snap.duration_seconds !== null ? { durationSeconds: snap.duration_seconds } : {}),
     recipient: snap.recipient, currency: snap.currency, country: snap.country, lines, totals,
