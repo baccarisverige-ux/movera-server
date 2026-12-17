@@ -63,6 +63,8 @@ export async function fleetView(ex: Executor, row: FleetRow, viewer: "owner" | "
     ...(privileged && owner.email ? { ownerEmail: owner.email } : {}),
     status: row.status,
     ...(privileged && row.code && row.status === "approved" ? { code: row.code } : {}),
+    // v0.18.226 (contract.json#documentNumbers.read): the licence number, to the owner and admins only.
+    ...(privileged && row.licence_number ? { licenceNumber: row.licence_number } : {}),
     driverCount: Number(counts.n),
     vehicleCount: Number(cars.n),
     ...(blocked ? { approvalBlockedReason: "fleet_has_no_car" as const } : {}),
@@ -117,6 +119,7 @@ export async function adminFleetViews(ex: Executor, rows: FleetRow[]): Promise<A
       ...(owner.email ? { ownerEmail: owner.email } : {}),
       status: row.status,
       ...(row.code && row.status === "approved" ? { code: row.code } : {}),
+      ...(row.licence_number ? { licenceNumber: row.licence_number } : {}),
       driverCount: driversOf.get(row.fleet_id) ?? 0,
       vehicleCount: carsOf.get(row.fleet_id) ?? 0,
       ...(blocksApproval(row.status, carsOf.get(row.fleet_id) ?? 0, settingsOf.get(row.country ?? "")!) ? { approvalBlockedReason: "fleet_has_no_car" as const } : {}),

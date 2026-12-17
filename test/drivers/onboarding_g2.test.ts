@@ -242,7 +242,9 @@ describe("items 1 and 3: expiry typed by the admin, warnings at 30 / 7 / 1 days,
 
   it("France: the VTC card needs the date too; the Kbis does not expire (owner item 14)", async () => {
     const kbis = await upload("frOwner", { type: "company_registration" });
-    expect((await review(kbis, { decision: "approved" })).json()).toMatchObject({ status: "approved" });
+    // v0.18.226 (documentNumbers.confirm): the Kbis is approved with the "matches the document" tick of the org number.
+    const org = (await database.db.selectFrom("fleets").select("org_number").where("owner_driver_id", "=", ID.frOwner!).executeTakeFirstOrThrow()).org_number;
+    expect((await review(kbis, { decision: "approved", confirm: { orgNumber: org } })).json()).toMatchObject({ status: "approved" });
     const rc = await upload("frOwner", { type: "rc_pro_insurance" });
     expect((await review(rc, { decision: "approved" })).json()).toMatchObject({ reason: "expiry_required" });
     const card = await upload("frConvert", { type: "vtc_card" });
