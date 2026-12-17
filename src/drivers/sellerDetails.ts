@@ -167,6 +167,9 @@ export async function sellerHistory(ex: Executor, fleetId: string) {
 /** A fleet whose address is empty (sellerDetails.approval / reminder / adminList). */
 export const addressMissing = (fleet: Pick<FleetRow, "address">): boolean => (fleet.address ?? "").trim() === "";
 
+/** Step 2F (sellerDetails.vatReminder): the VAT question is not answered (vat_registered unset; never read as false). */
+export const vatUnknown = (fleet: Pick<FleetRow, "vat_registered">): boolean => fleet.vat_registered === null || fleet.vat_registered === undefined;
+
 /**
  * Account erasure of a fleet OWNER (sellerDetails.erase): a fleet with no other member (no other driver, not erased, in
  * it) loses its VAT number, answer and from-date, and the address / VAT number in its history rows are blanked (rows

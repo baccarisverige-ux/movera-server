@@ -5179,7 +5179,8 @@ paths:
         where an older server gave an empty page. The zone of a fleet is Fleet.zoneId (the zone of its city, set when the
         fleet is made; never null on a fleet). country also keeps only fleets whose Fleet.country is that country. v0.18.226
         (contract.json#sellerDetails): GET /admin/fleets?addressMissing=true: only fleets whose address is empty (any status;
-        combine with status=approved for the already-approved ones).'
+        combine with status=approved for the already-approved ones). GET /admin/fleets?vatUnknown=true (step 2F): only fleets
+        whose VAT question is not answered (Fleet.vatRegistered absent; any status).'
       tags:
       - Admin · Lists
       x-actor:
@@ -5192,7 +5193,16 @@ paths:
         schema:
           type: boolean
         description: 'v0.18.226 (contract.json#sellerDetails): GET /admin/fleets?addressMissing=true: only fleets whose address
-          is empty (any status; combine with status=approved for the already-approved ones).'
+          is empty (any status; combine with status=approved for the already-approved ones). GET /admin/fleets?vatUnknown=true
+          (step 2F): only fleets whose VAT question is not answered (Fleet.vatRegistered absent; any status).'
+      - name: vatUnknown
+        in: query
+        required: false
+        schema:
+          type: boolean
+        description: 'v0.18.226 (contract.json#sellerDetails): GET /admin/fleets?addressMissing=true: only fleets whose address
+          is empty (any status; combine with status=approved for the already-approved ones). GET /admin/fleets?vatUnknown=true
+          (step 2F): only fleets whose VAT question is not answered (Fleet.vatRegistered absent; any status).'
       - $ref: '#/components/parameters/Cursor'
       - $ref: '#/components/parameters/Limit'
       - name: status
@@ -31422,6 +31432,18 @@ components:
             an empty address is never blocked or put on hold by this: it gets the due_soon reminder and the admin list filter
             only. VAT number and VAT answer are not needed for approval (an unanswered VAT question only holds back the invoice,
             later).'
+        vatUnknown:
+          type: boolean
+          description: 'v0.18.226 (contract.json#sellerDetails): true while the VAT question is not answered (Fleet.vatRegistered
+            absent; admin and owner views); absent otherwise. Step 2F (Fable, 2026-12-17; an unanswered VAT question holds
+            back the invoice: 409 invoice_seller_vat_unknown): driverOnboarding.reminders kind fleet_vat_unknown, to the fleet
+            OWNER only, while the fleet HAS an address and Fleet.vatRegistered is absent (not answered): due_soon (orange),
+            never blocks going online and never changes approval; fix fleet_seller_details (My fleet > Company details, the
+            button reads sellerDetails.texts.title). It is never together with fleet_address_missing: while the address is
+            empty only fleet_address_missing is sent (address first). Sent only to driver apps whose X-Contract-Version is
+            0.18.226 or higher. Members never get it. Fleet.vatUnknown (true, admin and owner views; absent otherwise) shows
+            an unanswered VAT question at any status, the same way as addressMissing; the driver''s My fleet shows texts.vatUnknown
+            as an amber line for the owner.'
     FleetDriver:
       type: object
       required:
@@ -43633,12 +43655,27 @@ components:
         to the fleet OWNER only, while Fleet.address is empty: blocks_online (red) while the fleet is not approved (it then
         counts, like fleet_no_car, as a line that waits on the driver, so account_not_active is not sent with it), due_soon
         (orange) once approved; fix fleet_seller_details (My fleet > Company details). Sent only to driver apps whose X-Contract-Version
-        is 0.18.226 or higher (an older app never gets a kind it does not know). Members never get it.. v0.18.226 (contract.json#sellerDetails):
+        is 0.18.226 or higher (an older app never gets a kind it does not know). Members never get it.. fleet_vat_unknown:
+        v0.18.226 (contract.json#sellerDetails): Step 2F (Fable, 2026-12-17; an unanswered VAT question holds back the invoice:
+        409 invoice_seller_vat_unknown): driverOnboarding.reminders kind fleet_vat_unknown, to the fleet OWNER only, while
+        the fleet HAS an address and Fleet.vatRegistered is absent (not answered): due_soon (orange), never blocks going online
+        and never changes approval; fix fleet_seller_details (My fleet > Company details, the button reads sellerDetails.texts.title).
+        It is never together with fleet_address_missing: while the address is empty only fleet_address_missing is sent (address
+        first). Sent only to driver apps whose X-Contract-Version is 0.18.226 or higher. Members never get it. Fleet.vatUnknown
+        (true, admin and owner views; absent otherwise) shows an unanswered VAT question at any status, the same way as addressMissing;
+        the driver''s My fleet shows texts.vatUnknown as an amber line for the owner.. v0.18.226 (contract.json#sellerDetails):
         driverOnboarding.reminders kind fleet_address_missing, to the fleet OWNER only, while Fleet.address is empty: blocks_online
         (red) while the fleet is not approved (it then counts, like fleet_no_car, as a line that waits on the driver, so account_not_active
         is not sent with it), due_soon (orange) once approved; fix fleet_seller_details (My fleet > Company details). Sent
         only to driver apps whose X-Contract-Version is 0.18.226 or higher (an older app never gets a kind it does not know).
-        Members never get it.'
+        Members never get it. Step 2F (Fable, 2026-12-17; an unanswered VAT question holds back the invoice: 409 invoice_seller_vat_unknown):
+        driverOnboarding.reminders kind fleet_vat_unknown, to the fleet OWNER only, while the fleet HAS an address and Fleet.vatRegistered
+        is absent (not answered): due_soon (orange), never blocks going online and never changes approval; fix fleet_seller_details
+        (My fleet > Company details, the button reads sellerDetails.texts.title). It is never together with fleet_address_missing:
+        while the address is empty only fleet_address_missing is sent (address first). Sent only to driver apps whose X-Contract-Version
+        is 0.18.226 or higher. Members never get it. Fleet.vatUnknown (true, admin and owner views; absent otherwise) shows
+        an unanswered VAT question at any status, the same way as addressMissing; the driver''s My fleet shows texts.vatUnknown
+        as an amber line for the owner.'
       required:
       - kind
       - level
@@ -43664,6 +43701,7 @@ components:
           - owes_movera_over_limit
           - fleet_no_car
           - fleet_address_missing
+          - fleet_vat_unknown
         level:
           type: string
           enum:

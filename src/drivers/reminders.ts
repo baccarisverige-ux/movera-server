@@ -9,7 +9,7 @@ import { expiredBlockers, isTestDriver, pickableCars, vehicleDocumentBlockers } 
 import { markSetOffline } from "./offlineReason.js";
 import { scheduleTimer } from "../jobs/timers.js";
 import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
-import { addressMissing } from "./sellerDetails.js";
+import { addressMissing, vatUnknown } from "./sellerDetails.js";
 
 /**
  * Contract v0.18.0 §27 (owner decisions of 2026-10-29, driver group 2, items 1, 2, 3, 8, 9 and the note check):
@@ -125,7 +125,7 @@ export async function listReminders(ex: Executor, driver: DriverLike, now: Date,
     items.push(...documentLines(requiredOf(settings, "driver"), own, "driver", settings, now));
     if (driver.account_type === "fleet") items.push(...documentLines(requiredOf(settings, "fleet"), own, "fleet", settings, now));
     // The cars: an owner sees every car of his fleet; a member the one he picked.
-    const fleet = driver.fleet_id ? await ex.selectFrom("fleets").select(["fleet_id", "status", "owner_driver_id", "country", "address"]).where("fleet_id", "=", driver.fleet_id).executeTakeFirst() : undefined;
+    const fleet = driver.fleet_id ? await ex.selectFrom("fleets").select(["fleet_id", "status", "owner_driver_id", "country", "address", "vat_registered"]).where("fleet_id", "=", driver.fleet_id).executeTakeFirst() : undefined;
     const owner = fleet?.owner_driver_id === driver.driver_id;
     // v0.18.0 (owner decision 19): car documents are the owner's; a member gets no car-document lines.
     const carIds = owner && fleet ? (await ex.selectFrom("vehicles").select("vehicle_id").where("fleet_id", "=", fleet.fleet_id).execute()).map((r) => r.vehicle_id) : !fleet && driver.vehicle_id ? [driver.vehicle_id] : [];
@@ -152,6 +152,10 @@ export async function listReminders(ex: Executor, driver: DriverLike, now: Date,
     // fleet); only apps that know the line.
     if (owner && fleet !== undefined && addressMissing(fleet) && contractAtLeast(options.contractVersion, FLEET_ADDRESS_SINCE)) {
       items.push({ kind: "fleet_address_missing", level: fleet.status === "approved" ? "due_soon" : "blocks_online", fix: { target: "fleet_seller_details" } });
+    } else if (owner && fleet !== undefined && vatUnknown(fleet) && contractAtLeast(options.contractVersion, FLEET_ADDRESS_SINCE)) {
+      // Step 2F (contract.json#sellerDetails.vatReminder): an address but no VAT answer (the invoice waits on it): orange,
+      // never blocks, never with fleet_address_missing (address first); same app gate as the address line.
+      items.push({ kind: "fleet_vat_unknown", level: "due_soon", fix: { target: "fleet_seller_details" } });
     }
     if (fleet && fleet.status !== "approved") items.push({ kind: "fleet_not_approved", level: "blocks_online" });
     // v0.18.3 (R4): a driver account in no fleet is told to join one (or start his own company).

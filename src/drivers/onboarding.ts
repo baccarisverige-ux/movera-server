@@ -20,7 +20,7 @@ import { cancelFleetInvitations, fleetInvitationViews, requestJoin, type InviteD
 import { notify } from "../notifications/service.js";
 import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 import { onboardingSettings, onboardingSettingsOf, signUpFieldsOf, type OnboardingSettings } from "./onboardingSettings.js";
-import { addressMissing, checkedVat, dayIn, isoDay } from "./sellerDetails.js";
+import { addressMissing, checkedVat, dayIn, isoDay, vatUnknown } from "./sellerDetails.js";
 
 export { loadFleet, ownedFleet } from "./fleets.js";
 
@@ -68,6 +68,8 @@ export async function fleetView(ex: Executor, row: FleetRow, viewer: "owner" | "
     ...(blocked ? { approvalBlockedReason: "fleet_has_no_car" as const } : {}),
     // v0.18.226 (sellerDetails.approval): an empty company address, shown to the admin and the owner.
     ...(privileged && addressMissing(row) ? { addressMissing: true } : {}),
+    // Step 2F (sellerDetails.vatReminder): the VAT question not answered, to the admin and the owner.
+    ...(privileged && vatUnknown(row) ? { vatUnknown: true } : {}),
     createdAt: row.created_at.toISOString(),
     version: row.version,
   };
@@ -125,6 +127,7 @@ export async function adminFleetViews(ex: Executor, rows: FleetRow[]): Promise<A
       vehicleCount: carsOf.get(row.fleet_id) ?? 0,
       ...(blocksApproval(row.status, carsOf.get(row.fleet_id) ?? 0, settingsOf.get(row.country ?? "")!) ? { approvalBlockedReason: "fleet_has_no_car" as const } : {}),
       ...(addressMissing(row) ? { addressMissing: true } : {}),
+      ...(vatUnknown(row) ? { vatUnknown: true } : {}),
       createdAt: row.created_at.toISOString(),
       version: row.version,
     };
@@ -626,7 +629,7 @@ export async function adminRemoveFleetDriver(trx: Trx, who: Admin, fleetId: stri
 }
 
 /** GET /admin/fleets (cursor page) within the admin's zones. */
-export async function listFleets(ex: Executor, who: Admin, input: { cursor?: string | undefined; limit: number; status?: string[] | undefined; country?: string | undefined; q?: string | undefined; total?: boolean | undefined; addressMissing?: boolean | undefined }) {
+export async function listFleets(ex: Executor, who: Admin, input: { cursor?: string | undefined; limit: number; status?: string[] | undefined; country?: string | undefined; q?: string | undefined; total?: boolean | undefined; addressMissing?: boolean | undefined; vatUnknown?: boolean | undefined }) {
   let q = ex.selectFrom("fleets").selectAll();
   // v0.18.161 (adminListFilters.carZones): zoneId / zoneIds / country arrive as the narrowed admin's zones (narrowToZones).
   if (!who.zones.includes("*")) q = q.where("zone_id", "in", who.zones.length ? who.zones : ["-"]);
@@ -634,6 +637,7 @@ export async function listFleets(ex: Executor, who: Admin, input: { cursor?: str
   if (input.country) q = q.where("country", "=", input.country);
   // v0.18.226 (contract.json#sellerDetails.adminList): only fleets with no address.
   if (input.addressMissing) q = q.where(sql<boolean>`btrim(coalesce(address, '')) = ''`);
+  if (input.vatUnknown) q = q.where("vat_registered", "is", null);
   if (input.q) {
     const text = `%${input.q.trim().replace(/[%_\\]/g, "")}%`;
     q = q.where((eb) => eb.or([eb("name", "ilike", text), eb("org_number", "like", text), eb("code", "=", normalizeFleetCode(input.q!)), eb("fleet_id", "=", input.q!.trim())]));

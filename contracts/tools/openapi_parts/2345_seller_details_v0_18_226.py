@@ -12,6 +12,7 @@ _FP["vatNumber"] = s(_V226 + "the fleet's VAT number, canonical; absent = none. 
 _FP["vatRegistered"] = b(_V226 + "true = VAT registered (with vatNumber), false = said not VAT registered, absent = not answered (never read as false). " + _SD["vatAnswer"])
 _FP["vatRegisteredFrom"] = s(_V226 + _SD["vatFrom"], format="date")
 _FP["addressMissing"] = b(_V226 + "true while Fleet.address is empty (admin and owner views); absent otherwise. " + _SD["approval"])
+_FP["vatUnknown"] = b(_V226 + "true while the VAT question is not answered (Fleet.vatRegistered absent; admin and owner views); absent otherwise. " + _SD["vatReminder"])
 S["FleetCompany"]["properties"]["vatNumber"] = s(_V226 + "optional. " + _SD["startCompany"], maxLength=40)
 _VATIN = {"oneOf": [s(maxLength=40), {"type": "null"}], "description": "null or \"\" removes it (" + _SD["vatAnswer"] + ")"}
 S["FleetSellerCommand"] = obj(OrderedDict([
@@ -49,9 +50,10 @@ op("get", "/admin/fleets/{fleetId}/seller-details/history", "adminFleetSellerDet
    params=[pref("FleetId")], ok=(200, "SellerDetailsHistory"), read_only=True, permission="drivers.viewSensitive", desc=_V226 + _SD["history"])
 _FL = PATHS["/admin/fleets"]["get"]
 _FL["parameters"].insert(0, q("addressMissing", b(), _V226 + _SD["adminList"]))
+_FL["parameters"].insert(1, q("vatUnknown", b(), _V226 + _SD["adminList"]))
 _FL["description"] = (_FL.get("description", "") + " " + _V226 + _SD["adminList"]).strip()
 PATHS["/admin/fleets/{fleetId}/review"]["post"]["description"] += " " + _V226 + _SD["approval"]
-S["DriverReminder"]["description"] = (S["DriverReminder"].get("description", "") + " " + _V226 + _SD["reminder"]).strip()
+S["DriverReminder"]["description"] = (S["DriverReminder"].get("description", "") + " " + _V226 + _SD["reminder"] + " " + _SD["vatReminder"]).strip()
 
 # v0.18.226 P1b step 2B: the receipt additions (finish.receipt.fields226) and the ride invoice as data
 # (contract.json#sellerDetails.invoice), its settings and credit notes.
