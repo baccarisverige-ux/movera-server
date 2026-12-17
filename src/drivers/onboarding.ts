@@ -20,7 +20,7 @@ import { cancelFleetInvitations, fleetInvitationViews, requestJoin, type InviteD
 import { notify } from "../notifications/service.js";
 import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 import { onboardingSettings, onboardingSettingsOf, signUpFieldsOf, type OnboardingSettings } from "./onboardingSettings.js";
-import { addressMissing, checkedVat, dayIn, isoDay, vatUnknown } from "./sellerDetails.js";
+import { addressMissing, isoDay, vatUnknown } from "./sellerDetails.js";
 
 export { loadFleet, ownedFleet } from "./fleets.js";
 
@@ -79,12 +79,6 @@ export async function fleetView(ex: Executor, row: FleetRow, viewer: "owner" | "
  * v0.18.159 (contract.json#fleetNeedsCar.adminView / refusal): a fleet that is not approved yet, has zero cars and whose
  * country's PUBLISHED fleetNeedsCarForApproval is on (missing = on) cannot be approved.
  */
-/** v0.18.226 (sellerDetails.vatFrom): today in the time zone of a zone, YYYY-MM-DD. */
-async function zoneDay(ex: Executor, zoneId: string, now: Date): Promise<string> {
-  const zone = await ex.selectFrom("zones").select("time_zone").where("zone_id", "=", zoneId).executeTakeFirst();
-  return dayIn(now, zone?.time_zone ?? "UTC");
-}
-
 export function blocksApproval(status: string, vehicleCount: number, settings: OnboardingSettings): boolean {
   return status !== "approved" && vehicleCount === 0 && settings.fleetNeedsCarForApproval !== false;
 }
@@ -177,7 +171,7 @@ type OnboardingBody = {
   address?: { street: string; postalCode: string; city: string };
   accountType: "driver" | "fleet";
   termsAccepted: boolean;
-  company?: { name: string; orgNumber: string; address: string; vatNumber?: string };
+  company?: { name: string; orgNumber: string; address: string };
   fleetJoin?: { code: string; ownerName: string; ownerEmail: string };
 };
 
@@ -253,9 +247,7 @@ export async function submitOnboarding(trx: Trx, deps: InviteDeps, driverId: str
   if (d.accountType === "fleet") {
     const company = d.company!;
     const existing = await trx.selectFrom("fleets").select(["fleet_id", "version"]).where("owner_driver_id", "=", driverId).executeTakeFirst();
-    // v0.18.226 (sellerDetails.startCompany): an optional VAT number, checked against the org number as typed.
-    const vat = company.vatNumber === undefined ? undefined : checkedVat(company.vatNumber, d.country, company.orgNumber.trim());
-    const values = { name: company.name.trim(), org_number: company.orgNumber.trim(), address: company.address.trim(), country: d.country, city_id: d.cityId, zone_id: city.zoneId, ...(vat === undefined ? {} : { vat_number: vat, vat_registered: vat === null ? null : true, vat_registered_from: vat === null ? null : await zoneDay(trx, city.zoneId, now) }), updated_at: now };
+    const values = { name: company.name.trim(), org_number: company.orgNumber.trim(), address: company.address.trim(), country: d.country, city_id: d.cityId, zone_id: city.zoneId, updated_at: now };
     if (existing) await trx.updateTable("fleets").set({ ...values, version: existing.version + 1 }).where("fleet_id", "=", existing.fleet_id).execute();
     else {
       const fleetId = newId("flt", now.getTime());
@@ -439,7 +431,7 @@ export async function unlinkFromFleet(trx: Trx, row: DriverRow, now: Date, reaso
 export async function startOwnCompany(trx: Trx, driverId: string, body: unknown, now: Date) {
   const problem = schemaProblem("StartCompanyRequest", body);
   if (problem !== null) throw badRequest(`The company is not valid: ${problem}.`, "invalid_body");
-  const { expectedVersion, company } = body as { expectedVersion: number; company: { name: string; orgNumber: string; address: string; vatNumber?: string } };
+  const { expectedVersion, company } = body as { expectedVersion: number; company: { name: string; orgNumber: string; address: string } };
   let row = await loadDriver(trx, driverId, true);
   if (row.version !== expectedVersion) throw new ApiError("version_mismatch", "Your account changed since you last saw it.", { projection: await driverView(trx, row, "driver", now) });
   if (row.account_type !== "driver" || row.country === null || row.city_id === null) {
@@ -454,9 +446,8 @@ export async function startOwnCompany(trx: Trx, driverId: string, body: unknown,
   }
   const city = cityOf(row.country!, row.city_id!);
   const fleetId = newId("flt", now.getTime());
-  // v0.18.226 (sellerDetails.startCompany): an optional VAT number.
-  const vat = checkedVat(company.vatNumber, row.country!, company.orgNumber.trim());
-  await trx.insertInto("fleets").values({ fleet_id: fleetId, owner_driver_id: driverId, name: company.name.trim(), org_number: company.orgNumber.trim(), address: company.address.trim(), vat_number: vat, vat_registered: vat === null ? null : true, vat_registered_from: vat === null ? null : await zoneDay(trx, city?.zoneId ?? row.zone_ids[0]!, now), country: row.country!, city_id: row.city_id!, zone_id: city?.zoneId ?? row.zone_ids[0]!, created_at: now, updated_at: now }).execute();
+  // v0.18.226 step 2G (sellerDetails.approval): no VAT number here; the admin records the VAT answer from the documents.
+  await trx.insertInto("fleets").values({ fleet_id: fleetId, owner_driver_id: driverId, name: company.name.trim(), org_number: company.orgNumber.trim(), address: company.address.trim(), country: row.country!, city_id: row.city_id!, zone_id: city?.zoneId ?? row.zone_ids[0]!, created_at: now, updated_at: now }).execute();
   const online = ["online", "going_online"].includes(row.online_status);
   await trx
     .updateTable("drivers")
@@ -584,6 +575,11 @@ export async function reviewFleet(trx: Trx, who: Admin, fleetId: string, body: {
   // company address; a fleet already approved is never blocked by it.
   if (body.decision === "approved" && fleet.status !== "approved" && addressMissing(fleet)) {
     throw new ApiError("invalid_transition", "The company address is missing.", { reason: "fleet_address_missing", projection: maskFleetView(await fleetView(trx, fleet, "admin"), who) });
+  }
+  // v0.18.226 step 2G (sellerDetails.approval, owner 2026-12-17 "Already company send document prove vat and adress"): a NEW
+  // approval also needs the VAT answer, recorded by the admin from the company's documents; an approved fleet is never blocked.
+  if (body.decision === "approved" && fleet.status !== "approved" && vatUnknown(fleet)) {
+    throw new ApiError("invalid_transition", "The VAT answer is missing.", { reason: "fleet_vat_missing", projection: maskFleetView(await fleetView(trx, fleet, "admin"), who) });
   }
   const code = body.decision === "approved" && fleet.code === null ? await freshCode(trx) : fleet.code;
   await trx

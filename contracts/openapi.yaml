@@ -9644,15 +9644,19 @@ paths:
         are approved. v0.18.159 (fleetNeedsCar): POST /admin/fleets/{fleetId}/review { decision: approved } on a fleet with
         zero cars (no vehicle with this fleetId, whatever its status) while its country''s fleetNeedsCarForApproval is on
         → 409 invalid_transition, reason fleet_has_no_car; nothing changes. rejected / blocked are never refused for this.
-        Off: approval ignores the cars (as before). v0.18.226 (contract.json#sellerDetails): A NEW fleet approval needs a
-        non-empty Fleet.address (owner 2026-12-16: "seller details are required for approval, like the documents"): POST /admin/fleets/{fleetId}/review
-        with decision approved on a fleet that is not approved yet and whose address is empty -> 409 invalid_transition, reason
-        fleet_address_missing (after the fleet_has_no_car check). Fleet.addressMissing (true, admin and owner views; absent
-        otherwise) shows an empty address at any status; Fleet.approvalBlockedReason keeps its one value fleet_has_no_car
-        (v0.18.159), so an admin app reads the address block from addressMissing on a fleet that is not approved. A fleet
-        ALREADY approved with an empty address is never blocked or put on hold by this: it gets the due_soon reminder and
-        the admin list filter only. VAT number and VAT answer are not needed for approval (an unanswered VAT question only
-        holds back the invoice, later).'
+        Off: approval ignores the cars (as before). v0.18.226 (contract.json#sellerDetails): A NEW fleet approval needs the
+        company''s address AND its VAT answer (Fleet.vatRegistered true with a vatNumber, or false), recorded by the ADMIN
+        from the company''s documents with PUT /admin/fleets/{fleetId}/seller-details (owner 2026-12-16: "seller details are
+        required for approval, like the documents"; owner 2026-12-17: "Already company send document prove vat and adress"
+        - the owner of the company is not asked again): POST /admin/fleets/{fleetId}/review with decision approved on a fleet
+        that is not approved yet -> 409 invalid_transition, reason fleet_address_missing while the address is empty, else
+        reason fleet_vat_missing while the VAT question is not answered (both after the fleet_has_no_car check; a VAT answer
+        yes always has a number, the write refuses yes without one: vat_number_required). Fleet.addressMissing / Fleet.vatUnknown
+        (true, admin and owner views; absent otherwise) show them at any status; Fleet.approvalBlockedReason keeps its one
+        value fleet_has_no_car (v0.18.159), so an admin app reads these two blocks from addressMissing / vatUnknown on a fleet
+        that is not approved and disables Approve with the words texts.reasons.fleet_address_missing / fleet_vat_missing (the
+        server refusal stays the lock). A fleet ALREADY approved without an address or a VAT answer is never blocked or put
+        on hold by this: the admin lists (adminList) show it.'
       tags:
       - Admin · People
       x-actor:
@@ -27461,78 +27465,22 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
-  /driver/fleet/seller-details:
-    put:
-      operationId: putDriverFleetSellerDetails
-      summary: The fleet owner fills the address and sets the VAT answer / number
-      description: 'v0.18.226 (contract.json#sellerDetails): PUT /driver/fleet/seller-details { expectedVersion (Fleet.version),
-        address?, vatRegistered?, vatNumber? } (driver, the fleet''s OWNER only, Idempotency-Key; at least one of the three)
-        -> Fleet (owner view). Not the owner -> 403 not_fleet_owner. The owner may FILL an empty address only: a fleet that
-        already has an address -> 409 invalid_transition, reason fleet_address_set (he asks Movera; an admin changes it).
-        An address that is empty after trimming -> 400 fleet_address_required. Name and org number are never changed here.
-        A stale expectedVersion -> 409 version_mismatch with the Fleet in projection. Each saved change writes a history row
-        (sellerDetails.history). vatRegistered true needs a vatNumber (in the same write or already stored), else 400 vat_number_required;
-        vatRegistered false removes a stored vatNumber, and vatRegistered false sent WITH a non-empty vatNumber -> 400 vat_number_without_registration;
-        a vatNumber sent without vatRegistered sets vatRegistered true; vatNumber null or "" with vatRegistered absent removes
-        the number and leaves the answer unanswered (absent). Errors: invalid_vat_number, vat_org_mismatch, vat_number_required,
-        vat_number_without_registration, invalid_vat_from_date, fleet_address_required, fleet_address_set, fleet_address_missing,
-        not_fleet_owner, reason_required, version_mismatch (texts: contract.json#sellerDetails.texts.reasons). An org or VAT
-        number is a legal identifier (for a Swedish sole trader the org number is his personnummer): it is never written to
-        the server log, Sentry, a push or SMS text, an error message or an audit detail in full.'
-      tags:
-      - Driver · Fleet
-      x-actor:
-      - driver
-      parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
-      - $ref: '#/components/parameters/RequestId'
-      - $ref: '#/components/parameters/ApiVersion'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/FleetSellerCommand'
-      responses:
-        '200':
-          description: OK
-          headers:
-            X-Request-Id:
-              description: Echo of the request id (server-generated if absent).
-              schema:
-                type: string
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Fleet'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthenticated'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '429':
-          $ref: '#/components/responses/RateLimited'
-        '503':
-          $ref: '#/components/responses/Unavailable'
   /admin/fleets/{fleetId}/seller-details:
     put:
       operationId: adminPutFleetSellerDetails
       summary: Set a fleet's address, VAT answer and VAT number (reason, audit)
       description: 'v0.18.226 (contract.json#sellerDetails): PUT /admin/fleets/{fleetId}/seller-details { expectedVersion,
         address?, vatRegistered?, vatNumber?, reason (3..500) } (drivers.activate, the fleet''s zone, Idempotency-Key) ->
-        Fleet (admin view). Same checks as ownerWrite, but an admin may change a non-empty address; 400 reason_required. Audited
-        (sellerDetails.audit). Admin writes are audited as fleet.seller_details, detail { reason, fields (the names that changed),
-        vatNumberEnd? } where the VAT number is only its last 4 characters; the audit never holds a full VAT or org number
-        or an address. Errors: invalid_vat_number, vat_org_mismatch, vat_number_required, vat_number_without_registration,
-        invalid_vat_from_date, fleet_address_required, fleet_address_set, fleet_address_missing, not_fleet_owner, reason_required,
-        version_mismatch (texts: contract.json#sellerDetails.texts.reasons). An org or VAT number is a legal identifier (for
-        a Swedish sole trader the org number is his personnummer): it is never written to the server log, Sentry, a push or
-        SMS text, an error message or an audit detail in full.'
+        Fleet (admin view). Not the fleet''s: a normalised address (empty after trimming -> 400 fleet_address_required, also
+        when the fleet''s address is already set the admin may change it), the VAT checks (normalise, validation, vatAnswer),
+        a stale expectedVersion -> 409 version_mismatch with the Fleet in projection; 400 reason_required. It is the ONLY
+        write of these details (step 2G); each saved change writes a history row (sellerDetails.history). Audited (sellerDetails.audit).
+        Admin writes are audited as fleet.seller_details, detail { reason, fields (the names that changed), vatNumberEnd?
+        } where the VAT number is only its last 4 characters; the audit never holds a full VAT or org number or an address.
+        Errors: invalid_vat_number, vat_org_mismatch, vat_number_required, vat_number_without_registration, invalid_vat_from_date,
+        fleet_address_required, fleet_address_missing, fleet_vat_missing, reason_required, version_mismatch (texts: contract.json#sellerDetails.texts.reasons).
+        An org or VAT number is a legal identifier (for a Swedish sole trader the org number is his personnummer): it is never
+        written to the server log, Sentry, a push or SMS text, an error message or an audit detail in full.'
       tags:
       - Admin · People
       x-actor:
@@ -27580,11 +27528,10 @@ paths:
       operationId: adminFleetSellerDetailsHistory
       summary: Every change of a fleet's address and VAT details
       description: 'v0.18.226 (contract.json#sellerDetails): Every saved change of a fleet''s address, VAT answer or VAT number
-        keeps one seller_details_history row { at, by driver | admin, adminId?, reason?, before { address, vatRegistered,
-        vatRegisteredFrom, vatNumber }, after { ... }, erased? } } with the FULL old and new values (who changed what and
-        when must be provable). GET /admin/fleets/{fleetId}/seller-details/history (drivers.viewSensitive, the fleet''s zone)
-        -> SellerDetailsHistory { items, newest first, at most 200 }. A write that changes nothing writes no row and keeps
-        the version.'
+        keeps one seller_details_history row { at, by admin, adminId, reason?, before { address, vatRegistered, vatRegisteredFrom,
+        vatNumber }, after { ... }, erased? } } with the FULL old and new values (who changed what and when must be provable).
+        GET /admin/fleets/{fleetId}/seller-details/history (drivers.viewSensitive, the fleet''s zone) -> SellerDetailsHistory
+        { items, newest first, at most 200 }. A write that changes nothing writes no row and keeps the version.'
       tags:
       - Admin · People
       x-actor:
@@ -31397,8 +31344,8 @@ components:
           maxLength: 40
           description: 'v0.18.226 (contract.json#sellerDetails): the fleet''s VAT number, canonical; absent = none. Fleet.vatNumber?
             (canonical, contract.json#sellerDetails.normalise; absent = none), Fleet.vatRegistered? (true = VAT registered,
-            with a vatNumber; false = the owner or an admin said "not VAT registered"; absent = not answered yet: never read
-            as false), Fleet.vatRegisteredFrom? (YYYY-MM-DD, the day the current VAT answer is valid from; contract.json#sellerDetails.vatFrom),
+            with a vatNumber; false = the admin recorded "not VAT registered" from the documents; absent = not answered yet:
+            never read as false), Fleet.vatRegisteredFrom? (YYYY-MM-DD, the day the current VAT answer is valid from; contract.json#sellerDetails.vatFrom),
             Fleet.address (one line, as before; required for approval, contract.json#sellerDetails.approval). The VAT number
             stays optional ("if he has one").'
         vatRegistered:
@@ -31416,34 +31363,31 @@ components:
             the small-business limit on a given day, SE and FR): Fleet.vatRegisteredFrom is the day the current vatRegistered
             answer is valid from. When the answer changes (unanswered -> yes / no, yes -> no, no -> yes) it is set to the
             day of the change in the time zone of the fleet''s zone; when the answer goes back to unanswered it is removed.
-            The OWNER never sends it (owner writes have no such field; he cannot back-date). An ADMIN may send vatRegisteredFrom
-            (YYYY-MM-DD, not after today in the fleet''s zone, else 400 invalid_vat_from_date) with the reason, alone or with
-            a new answer; it is audited and kept in the history. The history rows (before / after carry vatRegisteredFrom)
-            are the VAT status periods; the invoice (later step) uses the status valid on the ride''s end date.'
+            An ADMIN may send vatRegisteredFrom (YYYY-MM-DD, not after today in the fleet''s zone, else 400 invalid_vat_from_date)
+            with the reason, alone or with a new answer; it is audited and kept in the history. The history rows (before /
+            after carry vatRegisteredFrom) are the VAT status periods; the invoice (later step) uses the status valid on the
+            ride''s end date.'
         addressMissing:
           type: boolean
           description: 'v0.18.226 (contract.json#sellerDetails): true while Fleet.address is empty (admin and owner views);
-            absent otherwise. A NEW fleet approval needs a non-empty Fleet.address (owner 2026-12-16: "seller details are
-            required for approval, like the documents"): POST /admin/fleets/{fleetId}/review with decision approved on a fleet
-            that is not approved yet and whose address is empty -> 409 invalid_transition, reason fleet_address_missing (after
-            the fleet_has_no_car check). Fleet.addressMissing (true, admin and owner views; absent otherwise) shows an empty
-            address at any status; Fleet.approvalBlockedReason keeps its one value fleet_has_no_car (v0.18.159), so an admin
-            app reads the address block from addressMissing on a fleet that is not approved. A fleet ALREADY approved with
-            an empty address is never blocked or put on hold by this: it gets the due_soon reminder and the admin list filter
-            only. VAT number and VAT answer are not needed for approval (an unanswered VAT question only holds back the invoice,
-            later).'
+            absent otherwise. A NEW fleet approval needs the company''s address AND its VAT answer (Fleet.vatRegistered true
+            with a vatNumber, or false), recorded by the ADMIN from the company''s documents with PUT /admin/fleets/{fleetId}/seller-details
+            (owner 2026-12-16: "seller details are required for approval, like the documents"; owner 2026-12-17: "Already
+            company send document prove vat and adress" - the owner of the company is not asked again): POST /admin/fleets/{fleetId}/review
+            with decision approved on a fleet that is not approved yet -> 409 invalid_transition, reason fleet_address_missing
+            while the address is empty, else reason fleet_vat_missing while the VAT question is not answered (both after the
+            fleet_has_no_car check; a VAT answer yes always has a number, the write refuses yes without one: vat_number_required).
+            Fleet.addressMissing / Fleet.vatUnknown (true, admin and owner views; absent otherwise) show them at any status;
+            Fleet.approvalBlockedReason keeps its one value fleet_has_no_car (v0.18.159), so an admin app reads these two
+            blocks from addressMissing / vatUnknown on a fleet that is not approved and disables Approve with the words texts.reasons.fleet_address_missing
+            / fleet_vat_missing (the server refusal stays the lock). A fleet ALREADY approved without an address or a VAT
+            answer is never blocked or put on hold by this: the admin lists (adminList) show it.'
         vatUnknown:
           type: boolean
-          description: 'v0.18.226 (contract.json#sellerDetails): true while the VAT question is not answered (Fleet.vatRegistered
-            absent; admin and owner views); absent otherwise. Step 2F (Fable, 2026-12-17; an unanswered VAT question holds
-            back the invoice: 409 invoice_seller_vat_unknown): driverOnboarding.reminders kind fleet_vat_unknown, to the fleet
-            OWNER only, while the fleet HAS an address and Fleet.vatRegistered is absent (not answered): due_soon (orange),
-            never blocks going online and never changes approval; fix fleet_seller_details (My fleet > Company details, the
-            button reads sellerDetails.texts.title). It is never together with fleet_address_missing: while the address is
-            empty only fleet_address_missing is sent (address first). Sent only to driver apps whose X-Contract-Version is
-            0.18.226 or higher. Members never get it. Fleet.vatUnknown (true, admin and owner views; absent otherwise) shows
-            an unanswered VAT question at any status, the same way as addressMissing; the driver''s My fleet shows texts.vatUnknown
-            as an amber line for the owner.'
+          description: 'v0.18.226 (contract.json#sellerDetails): Fleet.vatUnknown (step 2F, kept in 2G): true while the VAT
+            question is not answered (Fleet.vatRegistered absent), admin and owner views; absent otherwise. It blocks a NEW
+            approval (approval) and fills the admin list vatUnknown=true for companies approved before. No message to the
+            fleet owner.'
     FleetDriver:
       type: object
       required:
@@ -42145,13 +42089,6 @@ components:
           type: string
           minLength: 1
           maxLength: 200
-        vatNumber:
-          type: string
-          maxLength: 40
-          description: 'v0.18.226 (contract.json#sellerDetails): optional. FleetCompany.vatNumber? (optional, additive): POST
-            /driver/onboarding (accountType fleet) and POST /driver/fleet/start-company may send it; it is normalised and
-            checked against FleetCompany.orgNumber as ownerWrite (400 invalid_vat_number / vat_org_mismatch) and sets vatRegistered
-            true. FleetCompany.address keeps its old rules; an empty one is caught at approval.'
     FleetJoinRequest:
       type: object
       description: 'v0.5.3: all three must match one approved fleet; any mismatch is 400 invalid_request with reason fleet_join_mismatch
@@ -43586,7 +43523,6 @@ components:
           - accept_invitation
           - decline_invitation
           - verify_email
-          - fleet_seller_details
         documentType:
           $ref: '#/components/schemas/DocumentType'
         scope:
@@ -43650,32 +43586,7 @@ components:
         fleet_vehicles (My fleet › Add car). Never sent to a member. Sent only to apps that send X-Contract-Version 0.18.159
         or later (contract.json#fleetNeedsCar.since); an older app keeps the lines it had. While it is sent, account_not_active
         is not sent (the owner still has to act; "Everything is sent" would be false). The line goes once the fleet has a
-        car (then the car''s own document / photo lines, and fleet_no_approved_car once the fleet is approved, as before)..
-        fleet_address_missing: v0.18.226 (contract.json#sellerDetails): driverOnboarding.reminders kind fleet_address_missing,
-        to the fleet OWNER only, while Fleet.address is empty: blocks_online (red) while the fleet is not approved (it then
-        counts, like fleet_no_car, as a line that waits on the driver, so account_not_active is not sent with it), due_soon
-        (orange) once approved; fix fleet_seller_details (My fleet > Company details). Sent only to driver apps whose X-Contract-Version
-        is 0.18.226 or higher (an older app never gets a kind it does not know). Members never get it.. fleet_vat_unknown:
-        v0.18.226 (contract.json#sellerDetails): Step 2F (Fable, 2026-12-17; an unanswered VAT question holds back the invoice:
-        409 invoice_seller_vat_unknown): driverOnboarding.reminders kind fleet_vat_unknown, to the fleet OWNER only, while
-        the fleet HAS an address and Fleet.vatRegistered is absent (not answered): due_soon (orange), never blocks going online
-        and never changes approval; fix fleet_seller_details (My fleet > Company details, the button reads sellerDetails.texts.title).
-        It is never together with fleet_address_missing: while the address is empty only fleet_address_missing is sent (address
-        first). Sent only to driver apps whose X-Contract-Version is 0.18.226 or higher. Members never get it. Fleet.vatUnknown
-        (true, admin and owner views; absent otherwise) shows an unanswered VAT question at any status, the same way as addressMissing;
-        the driver''s My fleet shows texts.vatUnknown as an amber line for the owner.. v0.18.226 (contract.json#sellerDetails):
-        driverOnboarding.reminders kind fleet_address_missing, to the fleet OWNER only, while Fleet.address is empty: blocks_online
-        (red) while the fleet is not approved (it then counts, like fleet_no_car, as a line that waits on the driver, so account_not_active
-        is not sent with it), due_soon (orange) once approved; fix fleet_seller_details (My fleet > Company details). Sent
-        only to driver apps whose X-Contract-Version is 0.18.226 or higher (an older app never gets a kind it does not know).
-        Members never get it. Step 2F (Fable, 2026-12-17; an unanswered VAT question holds back the invoice: 409 invoice_seller_vat_unknown):
-        driverOnboarding.reminders kind fleet_vat_unknown, to the fleet OWNER only, while the fleet HAS an address and Fleet.vatRegistered
-        is absent (not answered): due_soon (orange), never blocks going online and never changes approval; fix fleet_seller_details
-        (My fleet > Company details, the button reads sellerDetails.texts.title). It is never together with fleet_address_missing:
-        while the address is empty only fleet_address_missing is sent (address first). Sent only to driver apps whose X-Contract-Version
-        is 0.18.226 or higher. Members never get it. Fleet.vatUnknown (true, admin and owner views; absent otherwise) shows
-        an unanswered VAT question at any status, the same way as addressMissing; the driver''s My fleet shows texts.vatUnknown
-        as an amber line for the owner.'
+        car (then the car''s own document / photo lines, and fleet_no_approved_car once the fleet is approved, as before)..'
       required:
       - kind
       - level
@@ -43700,8 +43611,6 @@ components:
           - email_not_verified
           - owes_movera_over_limit
           - fleet_no_car
-          - fleet_address_missing
-          - fleet_vat_unknown
         level:
           type: string
           enum:
@@ -58158,45 +58067,14 @@ components:
           items:
             $ref: '#/components/schemas/PayoutAdjustment'
       additionalProperties: false
-    FleetSellerCommand:
-      type: object
-      description: 'v0.18.226 (contract.json#sellerDetails): PUT /driver/fleet/seller-details { expectedVersion (Fleet.version),
-        address?, vatRegistered?, vatNumber? } (driver, the fleet''s OWNER only, Idempotency-Key; at least one of the three)
-        -> Fleet (owner view). Not the owner -> 403 not_fleet_owner. The owner may FILL an empty address only: a fleet that
-        already has an address -> 409 invalid_transition, reason fleet_address_set (he asks Movera; an admin changes it).
-        An address that is empty after trimming -> 400 fleet_address_required. Name and org number are never changed here.
-        A stale expectedVersion -> 409 version_mismatch with the Fleet in projection. Each saved change writes a history row
-        (sellerDetails.history).'
-      required:
-      - expectedVersion
-      properties:
-        expectedVersion:
-          type: integer
-          minimum: 1
-          description: Fleet.version he last saw; stale -> 409 version_mismatch.
-        address:
-          type: string
-          maxLength: 200
-          description: Only while the fleet's address is empty (else 409 fleet_address_set); empty after trimming -> 400 fleet_address_required.
-        vatRegistered:
-          type: boolean
-        vatNumber:
-          oneOf:
-          - type: string
-            maxLength: 40
-          - type: 'null'
-          description: null or "" removes it (vatRegistered true needs a vatNumber (in the same write or already stored),
-            else 400 vat_number_required; vatRegistered false removes a stored vatNumber, and vatRegistered false sent WITH
-            a non-empty vatNumber -> 400 vat_number_without_registration; a vatNumber sent without vatRegistered sets vatRegistered
-            true; vatNumber null or "" with vatRegistered absent removes the number and leaves the answer unanswered (absent).)
-      additionalProperties: false
-      minProperties: 2
     AdminFleetSellerCommand:
       type: object
       description: 'v0.18.226 (contract.json#sellerDetails): PUT /admin/fleets/{fleetId}/seller-details { expectedVersion,
         address?, vatRegistered?, vatNumber?, reason (3..500) } (drivers.activate, the fleet''s zone, Idempotency-Key) ->
-        Fleet (admin view). Same checks as ownerWrite, but an admin may change a non-empty address; 400 reason_required. Audited
-        (sellerDetails.audit).'
+        Fleet (admin view). Not the fleet''s: a normalised address (empty after trimming -> 400 fleet_address_required, also
+        when the fleet''s address is already set the admin may change it), the VAT checks (normalise, validation, vatAnswer),
+        a stale expectedVersion -> 409 version_mismatch with the Fleet in projection; 400 reason_required. It is the ONLY
+        write of these details (step 2G); each saved change writes a history row (sellerDetails.history). Audited (sellerDetails.audit).'
       required:
       - expectedVersion
       - reason
@@ -58226,11 +58104,10 @@ components:
             from a date (a seller passes the small-business limit on a given day, SE and FR): Fleet.vatRegisteredFrom is the
             day the current vatRegistered answer is valid from. When the answer changes (unanswered -> yes / no, yes -> no,
             no -> yes) it is set to the day of the change in the time zone of the fleet''s zone; when the answer goes back
-            to unanswered it is removed. The OWNER never sends it (owner writes have no such field; he cannot back-date).
-            An ADMIN may send vatRegisteredFrom (YYYY-MM-DD, not after today in the fleet''s zone, else 400 invalid_vat_from_date)
-            with the reason, alone or with a new answer; it is audited and kept in the history. The history rows (before /
-            after carry vatRegisteredFrom) are the VAT status periods; the invoice (later step) uses the status valid on the
-            ride''s end date.'
+            to unanswered it is removed. An ADMIN may send vatRegisteredFrom (YYYY-MM-DD, not after today in the fleet''s
+            zone, else 400 invalid_vat_from_date) with the reason, alone or with a new answer; it is audited and kept in the
+            history. The history rows (before / after carry vatRegisteredFrom) are the VAT status periods; the invoice (later
+            step) uses the status valid on the ride''s end date.'
         reason:
           type: string
           maxLength: 500
@@ -58240,11 +58117,10 @@ components:
     SellerDetailsChange:
       type: object
       description: 'v0.18.226 (contract.json#sellerDetails): Every saved change of a fleet''s address, VAT answer or VAT number
-        keeps one seller_details_history row { at, by driver | admin, adminId?, reason?, before { address, vatRegistered,
-        vatRegisteredFrom, vatNumber }, after { ... }, erased? } } with the FULL old and new values (who changed what and
-        when must be provable). GET /admin/fleets/{fleetId}/seller-details/history (drivers.viewSensitive, the fleet''s zone)
-        -> SellerDetailsHistory { items, newest first, at most 200 }. A write that changes nothing writes no row and keeps
-        the version.'
+        keeps one seller_details_history row { at, by admin, adminId, reason?, before { address, vatRegistered, vatRegisteredFrom,
+        vatNumber }, after { ... }, erased? } } with the FULL old and new values (who changed what and when must be provable).
+        GET /admin/fleets/{fleetId}/seller-details/history (drivers.viewSensitive, the fleet''s zone) -> SellerDetailsHistory
+        { items, newest first, at most 200 }. A write that changes nothing writes no row and keeps the version.'
       required:
       - at
       - by
@@ -58256,7 +58132,6 @@ components:
         by:
           type: string
           enum:
-          - driver
           - admin
         adminId:
           $ref: '#/components/schemas/Id'

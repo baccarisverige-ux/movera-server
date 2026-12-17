@@ -6,7 +6,7 @@ import { contract } from "../../src/contract/contract.js";
 import { normaliseOrgNumber, normaliseVatNumber } from "../../src/drivers/sellerDetails.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
-import { signup } from "../support/seed.js";
+import { recordVatAnswer, signup } from "../support/seed.js";
 import { call, signIn, testWorld } from "../support/world.js";
 
 /**
@@ -33,10 +33,11 @@ type Example = { country: string; input: string; canonical?: string | null; orgN
 const SD = (contract as unknown as { sellerDetails: { examples: { orgNumber: Example[]; vatNumber: Example[] } } }).sellerDetails;
 
 const fleetOf = async (who: string, headers = sup.headers) => (await call(app, "GET", `/admin/fleets/${FLEET[who]}`, headers)).json().fleet;
-const ownerPut = async (who: string, body: Record<string, unknown>, as = who) =>
-  call(app, "PUT", "/driver/fleet/seller-details", H[as]!, { expectedVersion: (await fleetOf(who)).version, ...body });
 const adminPut = async (who: string, body: Record<string, unknown>, headers = sup.headers) =>
   call(app, "PUT", `/admin/fleets/${FLEET[who]}/seller-details`, headers, { expectedVersion: (await fleetOf(who)).version, ...body });
+/** Step 2G: what the admin records from the company's documents (the only write). */
+const RECORD = "From the company's documents";
+const record = async (who: string, body: Record<string, unknown>) => adminPut(who, { ...body, reason: RECORD });
 const kinds = async (who: string, version?: string) =>
   (await call(app, "GET", "/driver/reminders", { ...H[who]!, ...(version ? { "x-contract-version": version } : {}) })).json() as { items: Array<{ kind: string; level: string; fix?: { target: string } }>; blocksOnline: number };
 const emptyAddress = (who: string) => db().updateTable("fleets").set({ address: "" }).where("fleet_id", "=", FLEET[who]!).execute();
@@ -69,7 +70,10 @@ beforeAll(async () => {
   await db().updateTable("drivers").set({ fleet_id: FLEET["se"]! }).where("driver_id", "=", ID["member"]!).execute();
   // "approved": a fleet approved before v0.18.226 whose address is empty (the column defaults to '').
   expect((await addCar("approved", "SD 900")).statusCode).toBe(201);
+  // Approved before the VAT answer existed: answered for the approval, then unanswered again like an old company.
+  await recordVatAnswer(db(), FLEET["approved"]!);
   expect((await call(app, "POST", `/admin/fleets/${FLEET["approved"]}/review`, sup.headers, { expectedVersion: (await fleetOf("approved")).version, decision: "approved", note: "ok" })).statusCode).toBe(200);
+  await db().updateTable("fleets").set({ vat_registered: null }).where("fleet_id", "=", FLEET["approved"]!).execute();
   await emptyAddress("approved");
 });
 afterAll(async () => {
@@ -91,32 +95,89 @@ describe("v0.18.226 seller details: the per-country rules", () => {
   });
 });
 
-describe("v0.18.226 seller details: the fleet owner", () => {
-  it("sets the VAT answer and number, canonical, with the version and a history row; a member reads only", async () => {
+describe("v0.18.226 seller details: the fleet owner reads only (step 2G)", () => {
+  it("owner and member read the details; there is no owner write", async () => {
+    const owner = (await call(app, "GET", "/driver/fleet", H["se"]!)).json().fleet;
+    expect(owner).toMatchObject({ name: "se Trafik", orgNumber: "556036-0793", address: "Gatan 1, 111 22 Stockholm", vatUnknown: true });
+    const member = (await call(app, "GET", "/driver/fleet", H["member"]!)).json().fleet;
+    expect(member).toMatchObject({ name: "se Trafik", orgNumber: "556036-0793", address: "Gatan 1, 111 22 Stockholm" });
+    for (const as of ["se", "member"]) {
+      const put = await call(app, "PUT", "/driver/fleet/seller-details", H[as]!, { expectedVersion: (await fleetOf("se")).version, vatRegistered: false });
+      expect(put.statusCode, as).toBe(404);
+    }
+    expect((await fleetOf("se")).vatUnknown).toBe(true);
+  });
+
+  it("sign-up and Start my own company no longer take a VAT number: the answer stays for the admin", async () => {
+    const h = (await signIn(app, TEST_PHONES[4]!, "driver")).headers;
+    const signed = await call(app, "POST", "/driver/onboarding", h, signup({
+      firstName: "Vat", lastName: "Test", dateOfBirth: "1988-04-01", email: "vat@example.se", country: "SE", cityId: "stockholm_lan", language: "sv", accountType: "fleet", termsAccepted: true,
+      company: { name: "Vat AB", orgNumber: "556677-8899", address: "Gatan 2", vatNumber: "SE556677889901" },
+    }));
+    expect(signed.statusCode, signed.body).toBe(200);
+    const fleet = (await call(app, "GET", "/driver/fleet", h)).json().fleet;
+    expect(fleet.vatNumber).toBeUndefined();
+    expect(fleet.vatUnknown).toBe(true);
+    // A start-company fleet whose address is empty is not approved either (the same admin approve action).
+    const d = (await signIn(app, TEST_PHONES[5]!, "driver")).headers;
+    const own = await call(app, "POST", "/driver/onboarding", d, signup({ firstName: "Own", lastName: "Car", dateOfBirth: "1988-04-01", email: "own@example.se", country: "SE", cityId: "stockholm_lan", language: "sv", accountType: "driver", termsAccepted: true }));
+    expect(own.statusCode, own.body).toBe(200);
+    const ok = await call(app, "POST", "/driver/fleet/start-company", d, { expectedVersion: own.json().version, company: { name: "Own Car AB", orgNumber: "556036-0793", address: "Vägen 3", vatNumber: "SE556036079301" } });
+    expect(ok.statusCode, ok.body).toBe(200);
+    const started = (await call(app, "GET", "/driver/fleet", d)).json().fleet;
+    expect(started.vatNumber).toBeUndefined();
+    expect(started.vatUnknown).toBe(true);
+    await db().updateTable("fleets").set({ address: "" }).where("fleet_id", "=", started.fleetId).execute();
+    expect((await call(app, "POST", "/driver/vehicles", d, { make: "Volvo", model: "V60", color: "Black", seats: 4, year: 2022, plate: "SD 902", fuel: "hybrid" })).statusCode).toBe(201);
+    const version = (await call(app, "GET", `/admin/fleets/${started.fleetId}`, sup.headers)).json().fleet.version;
+    const refused = await call(app, "POST", `/admin/fleets/${started.fleetId}/review`, sup.headers, { expectedVersion: version, decision: "approved", note: "ok" });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().reason).toBe("fleet_address_missing");
+  });
+
+  it("no company-details reminder to the owner (address or VAT), whatever the app version", async () => {
+    await emptyAddress("fr");
+    for (const who of ["fr", "approved", "member"]) {
+      for (const v of [undefined, OLD, NEW]) {
+        const kindsNow = (await kinds(who, v)).items.map((i) => i.kind);
+        expect(kindsNow, `${who} ${v}`).not.toContain("fleet_address_missing");
+        expect(kindsNow, `${who} ${v}`).not.toContain("fleet_vat_unknown");
+      }
+    }
+    await db().updateTable("fleets").set({ address: "1 rue de Rivoli, 75001 Paris" }).where("fleet_id", "=", FLEET["fr"]!).execute();
+  });
+});
+
+describe("v0.18.226 seller details: the admin records them from the documents", () => {
+  it("sets the VAT answer and number, canonical, with the version, a history row and the audit (last 4 only)", async () => {
     const before = await fleetOf("se");
     expect(before.vatNumber).toBeUndefined();
     expect(before.vatRegistered).toBeUndefined();
-    const set = await ownerPut("se", { vatNumber: "se 5560 3607 9301" });
+    const set = await record("se", { vatNumber: "se 5560 3607 9301" });
     expect(set.statusCode, set.body).toBe(200);
     expect(set.json()).toMatchObject({ fleetId: FLEET["se"], vatNumber: "SE556036079301", vatRegistered: true, vatRegisteredFrom: "2026-12-16", version: before.version + 1 });
+    expect(set.json().vatUnknown).toBeUndefined();
     const member = (await call(app, "GET", "/driver/fleet", H["member"]!)).json().fleet;
-    expect(member).toMatchObject({ name: "se Trafik", orgNumber: "556036-0793", address: "Gatan 1, 111 22 Stockholm", vatNumber: "SE556036079301", vatRegistered: true });
-    const stale = await call(app, "PUT", "/driver/fleet/seller-details", H["se"]!, { expectedVersion: before.version, vatRegistered: false });
+    expect(member).toMatchObject({ vatNumber: "SE556036079301", vatRegistered: true });
+    const stale = await call(app, "PUT", `/admin/fleets/${FLEET["se"]}/seller-details`, sup.headers, { expectedVersion: before.version, vatRegistered: false, reason: RECORD });
     expect(stale.statusCode).toBe(409);
     expect(stale.json()).toMatchObject({ code: "version_mismatch", projection: { vatNumber: "SE556036079301" } });
     // The same again changes nothing: no new version, no new history row.
-    expect((await ownerPut("se", { vatNumber: "SE556036079301" })).json().version).toBe(before.version + 1);
-    const no = await ownerPut("se", { vatRegistered: false });
+    expect((await record("se", { vatNumber: "SE556036079301" })).json().version).toBe(before.version + 1);
+    const no = await record("se", { vatRegistered: false });
     expect(no.json()).toMatchObject({ vatRegistered: false, version: before.version + 2 });
     expect(no.json().vatNumber).toBeUndefined();
     const rows = await db().selectFrom("seller_details_history").selectAll().where("subject_id", "=", FLEET["se"]!).orderBy("at").orderBy("change_id").execute();
-    expect(rows.map((r) => [r.changed_by, r.before, r.after])).toEqual([
-      ["driver", { address: "Gatan 1, 111 22 Stockholm", vatRegistered: null, vatRegisteredFrom: null, vatNumber: null }, { address: "Gatan 1, 111 22 Stockholm", vatRegistered: true, vatRegisteredFrom: "2026-12-16", vatNumber: "SE556036079301" }],
-      ["driver", { address: "Gatan 1, 111 22 Stockholm", vatRegistered: true, vatRegisteredFrom: "2026-12-16", vatNumber: "SE556036079301" }, { address: "Gatan 1, 111 22 Stockholm", vatRegistered: false, vatRegisteredFrom: "2026-12-16", vatNumber: null }],
+    expect(rows.map((r) => [r.changed_by, r.admin_id, r.reason, r.before, r.after])).toEqual([
+      ["admin", sup.adminId, RECORD, { address: "Gatan 1, 111 22 Stockholm", vatRegistered: null, vatRegisteredFrom: null, vatNumber: null }, { address: "Gatan 1, 111 22 Stockholm", vatRegistered: true, vatRegisteredFrom: "2026-12-16", vatNumber: "SE556036079301" }],
+      ["admin", sup.adminId, RECORD, { address: "Gatan 1, 111 22 Stockholm", vatRegistered: true, vatRegisteredFrom: "2026-12-16", vatNumber: "SE556036079301" }, { address: "Gatan 1, 111 22 Stockholm", vatRegistered: false, vatRegisteredFrom: "2026-12-16", vatNumber: null }],
     ]);
+    const audit = await db().selectFrom("admin_audit").selectAll().where("action", "=", "fleet.seller_details").where("target_id", "=", FLEET["se"]!).orderBy("at").execute();
+    expect(audit[0]!.detail).toEqual({ reason: RECORD, fields: ["vatRegistered", "vatRegisteredFrom", "vatNumber"], vatNumberEnd: "9301" });
+    for (const secret of ["556036", "Gatan 1"]) expect(JSON.stringify(audit.map((a) => a.detail))).not.toContain(secret);
   });
 
-  it("refuses with the contract reasons, never echoing the number", async () => {
+  it("refuses with the contract reasons, never echoing the number; reason and permissions", async () => {
     const cases: Array<[Record<string, unknown>, number, string]> = [
       [{ vatNumber: "SE556036079302" }, 400, "invalid_vat_number"],
       [{ vatNumber: "SE556677889901" }, 400, "vat_org_mismatch"],
@@ -124,98 +185,42 @@ describe("v0.18.226 seller details: the fleet owner", () => {
       [{ vatRegistered: true, vatNumber: "" }, 400, "vat_number_required"],
       [{ vatRegistered: false, vatNumber: "SE556036079301" }, 400, "vat_number_without_registration"],
       [{ address: "   " }, 400, "fleet_address_required"],
-      [{ address: "Another street 2" }, 409, "fleet_address_set"],
     ];
     for (const [body, status, reason] of cases) {
-      const res = await ownerPut("se", body);
+      const res = await record("se", body);
       expect(res.statusCode, reason).toBe(status);
       expect(res.json().reason).toBe(reason);
       expect(res.body).not.toContain("556036");
       expect(res.body).not.toContain("556677");
     }
-    expect((await ownerPut("se", {})).json().reason).toBe("invalid_body");
-    expect((await ownerPut("se", { orgNumber: "556036-0793" })).json().reason).toBe("invalid_body");
-    expect((await ownerPut("se", { name: "New name" })).json().reason).toBe("invalid_body");
-    // The owner cannot back-date: the field is not his.
-    expect((await ownerPut("se", { vatRegistered: true, vatNumber: "SE556036079301", vatRegisteredFrom: "2026-01-01" })).json().reason).toBe("invalid_body");
-  });
-
-  it("a member is not the owner, for the VAT and for the address", async () => {
-    for (const body of [{ vatRegistered: false }, { address: "Member street 1" }]) {
-      const member = await ownerPut("se", body, "member");
-      expect(member.statusCode).toBe(403);
-      expect(member.json().reason).toBe("not_fleet_owner");
-    }
+    expect((await record("se", {})).json().reason).toBe("invalid_body");
+    expect((await record("se", { orgNumber: "556036-0793" })).json().reason).toBe("invalid_body");
+    expect((await record("se", { name: "New name" })).json().reason).toBe("invalid_body");
+    expect((await adminPut("se", { vatNumber: "SE556036079301" })).statusCode).toBe(400);
+    expect((await adminPut("se", { vatNumber: "SE556036079301", reason: "  " })).json().reason).toBe("reason_required");
+    expect((await adminPut("se", { vatNumber: "SE556036079301", reason: RECORD }, viewer.headers)).statusCode).toBe(403);
+    expect((await call(app, "GET", `/admin/fleets/${FLEET["se"]}/seller-details/history`, viewer.headers)).statusCode).toBe(403);
+    const history = await call(app, "GET", `/admin/fleets/${FLEET["se"]}/seller-details/history`, compliance.headers);
+    expect(history.statusCode, history.body).toBe(200);
+    expect(history.json().items.every((i: { by: string; adminId: string }) => i.by === "admin" && i.adminId === sup.adminId)).toBe(true);
   });
 
   it("a French fleet: the French VAT key against the SIREN of its SIRET", async () => {
-    expect((await ownerPut("fr", { vatNumber: "FR45732829320" })).json().reason).toBe("invalid_vat_number");
-    expect((await ownerPut("fr", { vatNumber: "FR40303265045" })).json().reason).toBe("vat_org_mismatch");
-    const ok = await ownerPut("fr", { vatNumber: "fr 44 732 829 320" });
+    expect((await record("fr", { vatNumber: "FR45732829320" })).json().reason).toBe("invalid_vat_number");
+    expect((await record("fr", { vatNumber: "FR40303265045" })).json().reason).toBe("vat_org_mismatch");
+    const ok = await record("fr", { vatNumber: "fr 44 732 829 320" });
     expect(ok.statusCode, ok.body).toBe(200);
     expect(ok.json().vatNumber).toBe("FR44732829320");
   });
 
-  it("fills an empty address (the only address change he may make)", async () => {
+  it("fills or changes the address (normalised)", async () => {
     await emptyAddress("fr");
     expect((await fleetOf("fr")).addressMissing).toBe(true);
-    const filled = await ownerPut("fr", { address: "  1 rue de  Rivoli, 75001 Paris " });
+    const filled = await record("fr", { address: "  1 rue de  Rivoli, 75001 Paris " });
     expect(filled.statusCode, filled.body).toBe(200);
     expect(filled.json().address).toBe("1 rue de Rivoli, 75001 Paris");
     expect(filled.json().addressMissing).toBeUndefined();
-    expect((await ownerPut("fr", { address: "2 rue de Rivoli" })).json().reason).toBe("fleet_address_set");
-  });
-
-  it("sign-up and Start my own company may carry a VAT number; a bad one is refused", async () => {
-    const h = (await signIn(app, TEST_PHONES[4]!, "driver")).headers;
-    const body = (vatNumber: string) => signup({
-      firstName: "Vat", lastName: "Test", dateOfBirth: "1988-04-01", email: "vat@example.se", country: "SE", cityId: "stockholm_lan", language: "sv", accountType: "fleet", termsAccepted: true,
-      company: { name: "Vat AB", orgNumber: "556677-8899", address: "Gatan 2", vatNumber },
-    });
-    const bad = await call(app, "POST", "/driver/onboarding", h, body("SE556036079301"));
-    expect(bad.statusCode).toBe(400);
-    expect(bad.json().reason).toBe("vat_org_mismatch");
-    expect((await call(app, "POST", "/driver/onboarding", h, body("SE 5566 7788 9901"))).statusCode).toBe(200);
-    expect((await call(app, "GET", "/driver/fleet", h)).json().fleet).toMatchObject({ vatNumber: "SE556677889901", vatRegistered: true });
-
-    const d = (await signIn(app, TEST_PHONES[5]!, "driver")).headers;
-    const signed = await call(app, "POST", "/driver/onboarding", d, signup({ firstName: "Own", lastName: "Car", dateOfBirth: "1988-04-01", email: "own@example.se", country: "SE", cityId: "stockholm_lan", language: "sv", accountType: "driver", termsAccepted: true }));
-    expect(signed.statusCode, signed.body).toBe(200);
-    const start = (vatNumber: string, version: number) => call(app, "POST", "/driver/fleet/start-company", d, { expectedVersion: version, company: { name: "Own Car AB", orgNumber: "556036-0793", address: "Vägen 3", vatNumber } });
-    expect((await start("SE556677889901", signed.json().version)).json().reason).toBe("vat_org_mismatch");
-    const ok = await start("SE556036079301", signed.json().version);
-    expect(ok.statusCode, ok.body).toBe(200);
-    expect((await call(app, "GET", "/driver/fleet", d)).json().fleet).toMatchObject({ vatNumber: "SE556036079301", vatRegistered: true });
-    // A start-company fleet whose address is empty is not approved either (the same admin approve action).
-    const startId = (await call(app, "GET", "/driver/fleet", d)).json().fleet.fleetId as string;
-    await db().updateTable("fleets").set({ address: "" }).where("fleet_id", "=", startId).execute();
-    expect((await call(app, "POST", "/driver/vehicles", d, { make: "Volvo", model: "V60", color: "Black", seats: 4, year: 2022, plate: "SD 902", fuel: "hybrid" })).statusCode).toBe(201);
-    const version = (await call(app, "GET", `/admin/fleets/${startId}`, sup.headers)).json().fleet.version;
-    const refused = await call(app, "POST", `/admin/fleets/${startId}/review`, sup.headers, { expectedVersion: version, decision: "approved", note: "ok" });
-    expect(refused.statusCode).toBe(409);
-    expect(refused.json().reason).toBe("fleet_address_missing");
-  });
-});
-
-describe("v0.18.226 seller details: the admin", () => {
-  it("changes the address and VAT with a reason; audits only the last 4; history only with drivers.viewSensitive", async () => {
-    expect((await adminPut("se", { vatNumber: "SE556036079301" })).statusCode).toBe(400);
-    const noReason = await adminPut("se", { vatNumber: "SE556036079301", reason: "  " });
-    expect(noReason.json().reason).toBe("reason_required");
-    expect((await adminPut("se", { vatNumber: "SE556036079301", reason: "Phone call" }, viewer.headers)).statusCode).toBe(403);
-    const ok = await adminPut("se", { address: "Kungsgatan 5, 111 43 Stockholm", vatNumber: "SE556036079301", reason: "Owner called, moved office" });
-    expect(ok.statusCode, ok.body).toBe(200);
-    expect(ok.json()).toMatchObject({ address: "Kungsgatan 5, 111 43 Stockholm", vatNumber: "SE556036079301", vatRegistered: true });
-    const audit = await db().selectFrom("admin_audit").selectAll().where("action", "=", "fleet.seller_details").where("target_id", "=", FLEET["se"]!).execute();
-    expect(audit).toHaveLength(1);
-    expect(audit[0]!.detail).toEqual({ reason: "Owner called, moved office", fields: ["address", "vatRegistered", "vatNumber"], vatNumberEnd: "9301" });
-    for (const secret of ["556036", "Kungsgatan", "Gatan 1"]) expect(JSON.stringify(audit[0]!.detail)).not.toContain(secret);
-    expect((await call(app, "GET", `/admin/fleets/${FLEET["se"]}/seller-details/history`, viewer.headers)).statusCode).toBe(403);
-    const history = await call(app, "GET", `/admin/fleets/${FLEET["se"]}/seller-details/history`, compliance.headers);
-    expect(history.statusCode, history.body).toBe(200);
-    const items = history.json().items;
-    expect(items.map((i: { by: string }) => i.by)).toEqual(["admin", "driver", "driver"]);
-    expect(items[0]).toMatchObject({ by: "admin", adminId: sup.adminId, reason: "Owner called, moved office", before: { address: "Gatan 1, 111 22 Stockholm", vatNumber: null }, after: { address: "Kungsgatan 5, 111 43 Stockholm", vatNumber: "SE556036079301" } });
+    expect((await record("fr", { address: "2 rue de Rivoli, 75001 Paris" })).json().address).toBe("2 rue de Rivoli, 75001 Paris");
   });
 
   it("a NEW approval needs the address; an approved fleet is never blocked; the list filter finds both", async () => {
@@ -231,11 +236,11 @@ describe("v0.18.226 seller details: the admin", () => {
     const approvedOnly = (await call(app, "GET", "/admin/fleets?addressMissing=true&status=approved", sup.headers)).json().items.map((f: { fleetId: string }) => f.fleetId);
     expect(approvedOnly).toEqual([FLEET["approved"]]);
     expect((await fleetOf("approved")).status).toBe("approved");
-    // Never un-approved by it: blocking and approving again an already approved fleet are not refused for the address.
+    // Never un-approved by it: approving again an already approved fleet is not refused for the address.
     expect((await call(app, "POST", `/admin/fleets/${FLEET["approved"]}/review`, sup.headers, { expectedVersion: (await fleetOf("approved")).version, decision: "approved", note: "again" })).statusCode).toBe(200);
     expect((await fleetOf("approved")).status).toBe("approved");
-    // Filled by the owner, the approval goes through.
-    expect((await ownerPut("se", { address: "Kungsgatan 5, 111 43 Stockholm" })).statusCode).toBe(200);
+    // Recorded by the admin (address; the VAT answer "no" is already recorded), the approval goes through.
+    expect((await record("se", { address: "Kungsgatan 5, 111 43 Stockholm" })).statusCode).toBe(200);
     const ok = await call(app, "POST", `/admin/fleets/${FLEET["se"]}/review`, sup.headers, { expectedVersion: (await fleetOf("se")).version, decision: "approved", note: "ok" });
     expect(ok.statusCode, ok.body).toBe(200);
   });
@@ -243,17 +248,16 @@ describe("v0.18.226 seller details: the admin", () => {
 
 describe("v0.18.226 seller details: the VAT from-date", () => {
   it("is the day of each change of the answer; the admin may back-date with a reason, never into the future", async () => {
-    const day1 = (await ownerPut("fr", { vatRegistered: false })).json();
+    const day1 = (await record("fr", { vatRegistered: false })).json();
     expect(day1).toMatchObject({ vatRegistered: false, vatRegisteredFrom: "2026-12-16" });
-    const saved = { now: clock.now, sup, fr: H["fr"]! };
+    const saved = { now: clock.now, sup };
     clock.now = new Date("2026-12-20T23:30:00Z"); // 2026-12-21 in Paris
-    // Four days later: fresh sessions (tokens are short-lived).
+    // Four days later: a fresh session (tokens are short-lived).
     sup = await adminSession(app, database.db, "super", { now: clock.now });
-    H["fr"] = (await signIn(app, TEST_PHONES[1]!, "driver")).headers;
     try {
       // No change of the answer: the date stays.
-      expect((await ownerPut("fr", { vatRegistered: false })).json().vatRegisteredFrom).toBe("2026-12-16");
-      const yes = (await ownerPut("fr", { vatRegistered: true, vatNumber: "FR44732829320" })).json();
+      expect((await record("fr", { vatRegistered: false })).json().vatRegisteredFrom).toBe("2026-12-16");
+      const yes = (await record("fr", { vatRegistered: true, vatNumber: "FR44732829320" })).json();
       expect(yes).toMatchObject({ vatRegistered: true, vatRegisteredFrom: "2026-12-21" });
       const future = await adminPut("fr", { vatRegisteredFrom: "2026-12-22", reason: "Back-date check" });
       expect(future.statusCode).toBe(400);
@@ -261,54 +265,35 @@ describe("v0.18.226 seller details: the VAT from-date", () => {
       const back = await adminPut("fr", { vatRegisteredFrom: "2026-11-01", reason: "Registered since 1 November (certificate)" });
       expect(back.statusCode, back.body).toBe(200);
       expect(back.json()).toMatchObject({ vatRegistered: true, vatRegisteredFrom: "2026-11-01" });
-      const audit = await db().selectFrom("admin_audit").selectAll().where("action", "=", "fleet.seller_details").where("target_id", "=", FLEET["fr"]!).orderBy("at", "desc").executeTakeFirstOrThrow();
+      const audits = await db().selectFrom("admin_audit").selectAll().where("action", "=", "fleet.seller_details").where("target_id", "=", FLEET["fr"]!).execute();
+      const audit = audits.find((a) => (a.detail as { reason?: string }).reason === "Registered since 1 November (certificate)")!;
       expect(audit.detail).toEqual({ reason: "Registered since 1 November (certificate)", fields: ["vatRegisteredFrom"], vatRegisteredFrom: "2026-11-01" });
       // Yes -> no keeps the date of the change, not the back-dated one.
-      expect((await ownerPut("fr", { vatRegistered: false })).json()).toMatchObject({ vatRegistered: false, vatRegisteredFrom: "2026-12-21" });
+      expect((await record("fr", { vatRegistered: false })).json()).toMatchObject({ vatRegistered: false, vatRegisteredFrom: "2026-12-21" });
       // Back to unanswered (number removed without an answer from "yes"): the date goes.
-      await ownerPut("fr", { vatRegistered: true, vatNumber: "FR44732829320" });
-      const none = (await ownerPut("fr", { vatNumber: null })).json();
+      await record("fr", { vatRegistered: true, vatNumber: "FR44732829320" });
+      const none = (await record("fr", { vatNumber: null })).json();
       expect(none.vatRegistered).toBeUndefined();
       expect(none.vatRegisteredFrom).toBeUndefined();
+      expect(none.vatUnknown).toBe(true);
     } finally {
       clock.now = saved.now;
       sup = saved.sup;
-      H["fr"] = saved.fr;
     }
   });
 });
 
-describe("v0.18.226 seller details: a legacy org number at sign-up", () => {
-  it("a 12-digit or spaced SE org number gives a clear VAT answer, never a 500", async () => {
-    const h = (await signIn(app, TEST_PHONES[4]!, "driver")).headers;
-    const body = (orgNumber: string, vatNumber: string) => signup({
-      firstName: "Vat", lastName: "Test", dateOfBirth: "1988-04-01", email: "vat@example.se", country: "SE", cityId: "stockholm_lan", language: "sv", accountType: "fleet", termsAccepted: true,
-      company: { name: "Vat AB", orgNumber, address: "Gatan 2", vatNumber },
-    });
-    const spaced = await call(app, "POST", "/driver/onboarding", h, body("5566 7788 99", "SE556036079301"));
-    expect(spaced.statusCode).toBe(400);
-    expect(spaced.json().reason).toBe("vat_org_mismatch");
-    const twelve = await call(app, "POST", "/driver/onboarding", h, body("165566778899", "SE556036079301"));
-    expect(twelve.statusCode).toBe(400);
-    expect(twelve.json().reason).toBe("vat_org_mismatch");
-    const ok = await call(app, "POST", "/driver/onboarding", h, body("165566778899", "SE556677889901"));
-    expect(ok.statusCode, ok.body).toBe(200);
-  });
-});
-
-describe("v0.18.226 seller details: the reminder", () => {
-  it("red for the owner of a fleet not yet approved, orange once approved, never for old apps or members", async () => {
-    await emptyAddress("fr");
-    const red = await kinds("fr", NEW);
-    expect(red.items.find((i) => i.kind === "fleet_address_missing")).toEqual({ kind: "fleet_address_missing", level: "blocks_online", fix: { target: "fleet_seller_details" } });
-    // It waits on him: no account_not_active line with it.
-    expect(red.items.map((i) => i.kind)).not.toContain("account_not_active");
-    for (const v of [undefined, OLD]) expect((await kinds("fr", v)).items.map((i) => i.kind)).not.toContain("fleet_address_missing");
-    const orange = await kinds("approved", NEW);
-    expect(orange.items.find((i) => i.kind === "fleet_address_missing")).toEqual({ kind: "fleet_address_missing", level: "due_soon", fix: { target: "fleet_seller_details" } });
-    expect(orange.blocksOnline).toBe((await kinds("approved", OLD)).blocksOnline);
-    await emptyAddress("se");
-    expect((await kinds("member", NEW)).items.map((i) => i.kind)).not.toContain("fleet_address_missing");
+describe("v0.18.226 seller details: a legacy org number", () => {
+  it("a 12-digit SE org number stored before gives a clear VAT answer, never a 500", async () => {
+    const saved = (await db().selectFrom("fleets").select("org_number").where("fleet_id", "=", FLEET["approved"]!).executeTakeFirstOrThrow()).org_number;
+    await db().updateTable("fleets").set({ org_number: "165566778899" }).where("fleet_id", "=", FLEET["approved"]!).execute();
+    try {
+      expect((await record("approved", { vatNumber: "SE556036079301" })).json().reason).toBe("vat_org_mismatch");
+      const ok = await record("approved", { vatNumber: "SE556677889901" });
+      expect(ok.statusCode, ok.body).toBe(200);
+    } finally {
+      await db().updateTable("fleets").set({ org_number: saved }).where("fleet_id", "=", FLEET["approved"]!).execute();
+    }
   });
 });
 

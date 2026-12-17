@@ -9,7 +9,6 @@ import { expiredBlockers, isTestDriver, pickableCars, vehicleDocumentBlockers } 
 import { markSetOffline } from "./offlineReason.js";
 import { scheduleTimer } from "../jobs/timers.js";
 import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
-import { addressMissing, vatUnknown } from "./sellerDetails.js";
 
 /**
  * Contract v0.18.0 §27 (owner decisions of 2026-10-29, driver group 2, items 1, 2, 3, 8, 9 and the note check):
@@ -45,8 +44,6 @@ type DriverLike = { driver_id: string; country: string | null; account_type: str
 export const EMAIL_LINE_SINCE = "0.18.76";
 /** v0.18.159 (contract.json#fleetNeedsCar.since): the first contract the driver app knows the line fleet_no_car in. */
 export const FLEET_NO_CAR_SINCE = "0.18.159";
-/** v0.18.226 (contract.json#sellerDetails.reminder): the first contract the driver app knows the line fleet_address_missing in. */
-export const FLEET_ADDRESS_SINCE = "0.18.226";
 
 /** True when an X-Contract-Version header is at least `min` (missing or malformed: false = an older app). */
 export function contractAtLeast(header: unknown, min: string): boolean {
@@ -125,7 +122,7 @@ export async function listReminders(ex: Executor, driver: DriverLike, now: Date,
     items.push(...documentLines(requiredOf(settings, "driver"), own, "driver", settings, now));
     if (driver.account_type === "fleet") items.push(...documentLines(requiredOf(settings, "fleet"), own, "fleet", settings, now));
     // The cars: an owner sees every car of his fleet; a member the one he picked.
-    const fleet = driver.fleet_id ? await ex.selectFrom("fleets").select(["fleet_id", "status", "owner_driver_id", "country", "address", "vat_registered"]).where("fleet_id", "=", driver.fleet_id).executeTakeFirst() : undefined;
+    const fleet = driver.fleet_id ? await ex.selectFrom("fleets").select(["fleet_id", "status", "owner_driver_id", "country"]).where("fleet_id", "=", driver.fleet_id).executeTakeFirst() : undefined;
     const owner = fleet?.owner_driver_id === driver.driver_id;
     // v0.18.0 (owner decision 19): car documents are the owner's; a member gets no car-document lines.
     const carIds = owner && fleet ? (await ex.selectFrom("vehicles").select("vehicle_id").where("fleet_id", "=", fleet.fleet_id).execute()).map((r) => r.vehicle_id) : !fleet && driver.vehicle_id ? [driver.vehicle_id] : [];
@@ -147,16 +144,6 @@ export async function listReminders(ex: Executor, driver: DriverLike, now: Date,
     // fleet is not approved (an approved fleet keeps fleet_no_approved_car); only apps that know the line.
     const noCar = owner && fleet !== undefined && fleet.status !== "approved" && carIds.length === 0 && contractAtLeast(options.contractVersion, FLEET_NO_CAR_SINCE);
     if (noCar) items.push({ kind: "fleet_no_car", level: "blocks_online", fix: { target: "fleet_vehicles" } });
-    // v0.18.226 (contract.json#sellerDetails.reminder, owner 2026-12-16 "required for approval"): the owner of a fleet with no
-    // address: red before approval (it waits on him, like fleet_no_car), orange once approved (never blocks an approved
-    // fleet); only apps that know the line.
-    if (owner && fleet !== undefined && addressMissing(fleet) && contractAtLeast(options.contractVersion, FLEET_ADDRESS_SINCE)) {
-      items.push({ kind: "fleet_address_missing", level: fleet.status === "approved" ? "due_soon" : "blocks_online", fix: { target: "fleet_seller_details" } });
-    } else if (owner && fleet !== undefined && vatUnknown(fleet) && contractAtLeast(options.contractVersion, FLEET_ADDRESS_SINCE)) {
-      // Step 2F (contract.json#sellerDetails.vatReminder): an address but no VAT answer (the invoice waits on it): orange,
-      // never blocks, never with fleet_address_missing (address first); same app gate as the address line.
-      items.push({ kind: "fleet_vat_unknown", level: "due_soon", fix: { target: "fleet_seller_details" } });
-    }
     if (fleet && fleet.status !== "approved") items.push({ kind: "fleet_not_approved", level: "blocks_online" });
     // v0.18.3 (R4): a driver account in no fleet is told to join one (or start his own company).
     if (driver.account_type === "driver" && driver.fleet_id === null) items.push({ kind: "no_fleet", level: "blocks_online", fix: { target: "join_fleet" }, actions: [{ target: "join_fleet" }, { target: "start_company" }] });
@@ -190,7 +177,7 @@ export async function listReminders(ex: Executor, driver: DriverLike, now: Date,
   // v0.18.3 (R10): "not active yet" only once every document is done (none needed, rejected, expired, in review or waiting);
   // v0.18.76 (supervisor round 3): nor when a red email_not_verified line was actually sent.
   // v0.18.159 (fleetNeedsCar): nor while the fleet owner still has to add his first car.
-  const waitsOnDriver = items.some((i) => DOCUMENT_TODO.includes(i.kind) || i.kind === "fleet_no_car" || (i.kind === "fleet_address_missing" && i.level === "blocks_online") || (i.kind === "email_not_verified" && i.level === "blocks_online"));
+  const waitsOnDriver = items.some((i) => DOCUMENT_TODO.includes(i.kind) || i.kind === "fleet_no_car" || (i.kind === "email_not_verified" && i.level === "blocks_online"));
   if (driver.account_status !== "active" && !waitsOnDriver) items.push({ kind: "account_not_active", level: "blocks_online" });
   items.sort((a, b) => RANK[a.level] - RANK[b.level] || (a.expiresAt ?? "~").localeCompare(b.expiresAt ?? "~") || (a.documentType ?? "").localeCompare(b.documentType ?? ""));
   return { items, blocksOnline: items.filter((i) => i.level === "blocks_online").length };

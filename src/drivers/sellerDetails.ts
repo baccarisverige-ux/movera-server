@@ -26,7 +26,6 @@ const TEXT = {
   vatAnswer: "Answer the VAT question first.",
   vatWithout: "Remove the VAT number or answer Yes to the VAT question.",
   addressRequired: "Enter the company address.",
-  addressSet: "The address is already saved. Contact Movera to change it.",
   reason: "Say why.",
 } as const;
 
@@ -95,16 +94,15 @@ const end4 = (v: string) => v.slice(-4);
 type Body = { expectedVersion: number; address?: string; vatRegistered?: boolean; vatNumber?: string | null; vatRegisteredFrom?: string; reason?: string };
 
 /**
- * The next company details of a fleet from a write (sellerDetails.ownerWrite / adminWrite / vatAnswer), or the 400 / 409
+ * The next company details of a fleet from the admin's write (sellerDetails.adminWrite / vatAnswer), or the 400 / 409
  * of the first rule it breaks.
  */
-export function nextSellerDetails(fleet: FleetRow, body: Body, by: "driver" | "admin", today: string): Snapshot {
+export function nextSellerDetails(fleet: FleetRow, body: Body, today: string): Snapshot {
   const now = snapshotOf(fleet);
   const next: Snapshot = { ...now };
   if (body.address !== undefined) {
     const address = body.address.trim().replace(/\s+/g, " ");
     if (!address) throw badRequest(TEXT.addressRequired, "fleet_address_required");
-    if (by === "driver" && now.address.trim() !== "" && address !== now.address) throw new ApiError("invalid_transition", TEXT.addressSet, { reason: "fleet_address_set" });
     next.address = address;
   }
   if (body.vatNumber !== undefined) next.vatNumber = checkedVat(body.vatNumber, fleet.country, fleet.org_number);
@@ -117,7 +115,6 @@ export function nextSellerDetails(fleet: FleetRow, body: Body, by: "driver" | "a
   // sellerDetails.vatFrom: the day of each change of the answer; gone with the answer; an admin may set another day.
   if (next.vatRegistered !== now.vatRegistered) next.vatRegisteredFrom = next.vatRegistered === null ? null : today;
   if (body.vatRegisteredFrom !== undefined) {
-    if (by !== "admin") throw badRequest("The owner cannot set the date.", "invalid_body");
     if (body.vatRegisteredFrom > today) throw badRequest(TEXT.fromDate, "invalid_vat_from_date");
     if (next.vatRegistered === null) throw badRequest(TEXT.vatAnswer, "invalid_vat_from_date");
     next.vatRegisteredFrom = body.vatRegisteredFrom;
@@ -125,34 +122,33 @@ export function nextSellerDetails(fleet: FleetRow, body: Body, by: "driver" | "a
   return next;
 }
 
-/** PUT /driver/fleet/seller-details (the owner) and PUT /admin/fleets/{fleetId}/seller-details (reason, audit). */
-export async function saveFleetSellerDetails(trx: Trx, fleetId: string, raw: unknown, actor: { by: "driver"; driverId: string } | { by: "admin"; admin: Principal }, now: Date) {
-  const problem = schemaProblem(actor.by === "admin" ? "AdminFleetSellerCommand" : "FleetSellerCommand", raw);
+/**
+ * PUT /admin/fleets/{fleetId}/seller-details (reason, audit): the ONLY write of a company's address and VAT details (step 2G,
+ * owner 2026-12-17: the admin records them from the company's documents). Runs in the caller's transaction.
+ */
+export async function saveFleetSellerDetails(trx: Trx, fleetId: string, raw: unknown, admin: Principal, now: Date) {
+  const problem = schemaProblem("AdminFleetSellerCommand", raw);
   if (problem !== null) throw badRequest(`The company details are not valid: ${problem}.`, "invalid_body");
   const body = raw as Body;
-  const reason = actor.by === "admin" ? (body.reason ?? "").trim() : null;
-  if (reason !== null && reason.length < 3) throw badRequest(TEXT.reason, "reason_required");
+  const reason = (body.reason ?? "").trim();
+  if (reason.length < 3) throw badRequest(TEXT.reason, "reason_required");
   const fleet = await loadFleet(trx, fleetId, true);
-  if (actor.by === "driver" && fleet.owner_driver_id !== actor.driverId) throw new ApiError("forbidden", "Only the fleet owner can change it.", { reason: "not_fleet_owner" });
-  const viewer = actor.by === "admin" ? "admin" : "owner";
-  const view = async (f: FleetRow) => (actor.by === "admin" ? maskFleetView(await fleetView(trx, f, "admin"), actor.admin) : fleetView(trx, f, viewer));
+  const view = async (f: FleetRow) => maskFleetView(await fleetView(trx, f, "admin"), admin);
   if (fleet.version !== body.expectedVersion) throw new ApiError("version_mismatch", "The fleet changed since you last saw it.", { projection: await view(fleet) });
   const before = snapshotOf(fleet);
   const zone = await trx.selectFrom("zones").select("time_zone").where("zone_id", "=", fleet.zone_id).executeTakeFirst();
-  const after = nextSellerDetails(fleet, body, actor.by, dayIn(now, zone?.time_zone ?? "UTC"));
+  const after = nextSellerDetails(fleet, body, dayIn(now, zone?.time_zone ?? "UTC"));
   const fields = (["address", "vatRegistered", "vatRegisteredFrom", "vatNumber"] as const).filter((k) => before[k] !== after[k]);
   if (fields.length === 0) return view(fleet);
   await trx.updateTable("fleets").set({ address: after.address, vat_registered: after.vatRegistered, vat_registered_from: after.vatRegisteredFrom, vat_number: after.vatNumber, version: fleet.version + 1, updated_at: now }).where("fleet_id", "=", fleetId).execute();
   await trx.insertInto("seller_details_history").values({
-    change_id: newId("sdh"), subject_type: "fleet", subject_id: fleetId, changed_by: actor.by,
-    admin_id: actor.by === "admin" ? actor.admin.subjectId : null, reason, before: JSON.stringify(before), after: JSON.stringify(after), at: now,
+    change_id: newId("sdh"), subject_type: "fleet", subject_id: fleetId, changed_by: "admin",
+    admin_id: admin.subjectId, reason, before: JSON.stringify(before), after: JSON.stringify(after), at: now,
   }).execute();
-  if (actor.by === "admin") {
-    await audit(trx, {
-      adminId: actor.admin.subjectId, action: "fleet.seller_details", targetType: "fleet", targetId: fleetId, zoneId: fleet.zone_id, at: now,
-      detail: { reason, fields, ...(fields.includes("vatNumber") && after.vatNumber ? { vatNumberEnd: end4(after.vatNumber) } : {}), ...(body.vatRegisteredFrom !== undefined ? { vatRegisteredFrom: after.vatRegisteredFrom } : {}) },
-    });
-  }
+  await audit(trx, {
+    adminId: admin.subjectId, action: "fleet.seller_details", targetType: "fleet", targetId: fleetId, zoneId: fleet.zone_id, at: now,
+    detail: { reason, fields, ...(fields.includes("vatNumber") && after.vatNumber ? { vatNumberEnd: end4(after.vatNumber) } : {}), ...(body.vatRegisteredFrom !== undefined ? { vatRegisteredFrom: after.vatRegisteredFrom } : {}) },
+  });
   return view(await loadFleet(trx, fleetId));
 }
 
