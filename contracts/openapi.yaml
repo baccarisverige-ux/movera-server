@@ -958,14 +958,14 @@ paths:
         or drop-off with airportPointId must name a point of an enabled airport and lie within 30 m (haversine) of it, else
         400 invalid_request reason airport_point_invalid. A place without airportPointId is unchanged (today exactly). v0.18.229
         (contract.json#appPaymentMethods): POST /trips, PATCH /trips/{tripId} (switch) and the upgrade with klarna, revolut_pay
-        or link where it is not served (switch off, not supported, not ready, currency not supported, zone card off, no Stripe,
-        not in the admin list) are 400 invalid_request reason payment_method_not_available, the same as any unknown method:
-        no Stripe call and no trip row. A switch TO one of them during a ride is refused the same way. The X-Contract-Version
-        header is not checked at booking: a booking with a method that is served in the zone is accepted whatever the header
-        says (an older app cannot send an id it does not know, and the viewer rule protects every read; Fable K2a ruling).
-        A business ride (rideProfile business) with klarna is 400 invalid_request reason payment_method_not_for_business (Klarna
-        is for consumers only; owner 2026-12-15 ''Klarna hidden in Business''). business_profile_card_only is never reused:
-        it meant the opposite rule and is not sent since v0.18.227.'
+        or link where it is not served (switch off, not supported, not ready, currency not supported, zone card off, no Stripe;
+        the zone''s own paymentMethods list is not looked at for these three) are 400 invalid_request reason payment_method_not_available,
+        the same as any unknown method: no Stripe call and no trip row. A switch TO one of them during a ride is refused the
+        same way. The X-Contract-Version header is not checked at booking: a booking with a method that is served in the zone
+        is accepted whatever the header says (an older app cannot send an id it does not know, and the viewer rule protects
+        every read; Fable K2a ruling). A business ride (rideProfile business) with klarna is 400 invalid_request reason payment_method_not_for_business
+        (Klarna is for consumers only; owner 2026-12-15 ''Klarna hidden in Business''). business_profile_card_only is never
+        reused: it meant the opposite rule and is not sent since v0.18.227.'
   /trips/{tripId}:
     get:
       operationId: getTrip
@@ -27661,6 +27661,166 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /rider/payment-defaults:
+    get:
+      operationId: getRiderPaymentDefaults
+      summary: The rider's default payment method per profile
+      description: 'v0.18.227 (contract.json#riderPaymentDefaults): v0.18.227 (P2b payment screens D-1 foundations, Fable
+        P2 ruling 2026-12-16, Rules plan/PAYMENT-3-BUILDERS-2026-12-16.md row P2b): the rider''s default payment method PER
+        RIDE PROFILE (personal | business; cardPayments.businessProfile), so a business ride can default to another method
+        than a personal one. Server migration 0196 (rider_payment_defaults, one row per rider and profile). Additive; X-Api-Version
+        stays 0.5. The old single default POST /payment-methods/default is unchanged and does not write these rows. Rider
+        app and admin only; the driver app is not affected. GET /rider/payment-defaults (rider): 200 { personal: { method,
+        paymentMethodId, updatedAt } | null, business: { method, paymentMethodId, updatedAt } | null }; null until the rider
+        (or the app''s fallback) sets one. paymentMethodId is the saved card (GET /rider/cards) for method card, else null.
+        An older server answers 404: the app keeps today''s single default with no error. The default is the rider''s, for
+        every zone. The apps check it before using it. When it cannot be used here now, the app falls back to Apple Pay (iOS)
+        or Google Pay (Android) when the zone offers it, else Pay in car, for this screen. The fallback is written back with
+        PUT ONLY when the stored default is a card that a saved-card list that was really read says is removed or expired.
+        The app NEVER writes back for a method that is off or coming soon in the current zone (it may be on in another zone
+        or country), when the zone''s config could not be read (offer unknown), when the saved cards could not be read, for
+        Apple Pay read on an Android phone or Google Pay read on an iPhone (that falls back for this phone only; the other
+        phone keeps it), or for today''s single default (no profile default yet). A failed write-back is no error. An older
+        server (404) or a server that cannot be reached: today''s single default, never an error; Pay in car always stays
+        selectable.'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderPaymentDefaults'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: putRiderPaymentDefault
+      summary: Set one profile's default payment method
+      description: 'v0.18.227 (contract.json#riderPaymentDefaults): PUT /rider/payment-defaults?zoneId= (rider; zoneId optional
+        as GET /rider/config, else the server''s default zone) { profile: personal | business, method, paymentMethodId? }:
+        200 the same answer as the read. paymentMethodId is required for method card and refused for every other method (400
+        invalid_request). The method must be one the zone offers the rider now, checked exactly as a booking (finish.paymentMethods.booking):
+        400 payment_method_off, payment_method_coming_soon or payment_method_not_available (also for wallet: the wallet is
+        the wallet-first switch, never a default); Pay in car (cash) is always there. A card must be an ACTIVE saved card
+        of THIS rider (not removed, not expired: valid through the end of its expiry month, UTC); anything else is 400 invalid_request
+        reason card_not_found, the same answer for another rider''s card and a card that never existed (never a leak). One
+        profile''s write never changes the other. The default is the rider''s, for every zone. The apps check it before using
+        it. When it cannot be used here now, the app falls back to Apple Pay (iOS) or Google Pay (Android) when the zone offers
+        it, else Pay in car, for this screen. The fallback is written back with PUT ONLY when the stored default is a card
+        that a saved-card list that was really read says is removed or expired. The app NEVER writes back for a method that
+        is off or coming soon in the current zone (it may be on in another zone or country), when the zone''s config could
+        not be read (offer unknown), when the saved cards could not be read, for Apple Pay read on an Android phone or Google
+        Pay read on an iPhone (that falls back for this phone only; the other phone keeps it), or for today''s single default
+        (no profile default yet). A failed write-back is no error. An older server (404) or a server that cannot be reached:
+        today''s single default, never an error; Pay in car always stays selectable.'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      parameters:
+      - name: zoneId
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Id'
+        description: The zone whose offer is checked (as GET /rider/config); else the server's default zone.
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentDefaultCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderPaymentDefaults'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/riders/{riderId}/payment-defaults:
+    get:
+      operationId: adminRiderPaymentDefaults
+      summary: A rider's default payment methods (read only)
+      description: 'v0.18.227 (contract.json#riderPaymentDefaults): GET /admin/riders/{riderId}/payment-defaults (riders.read;
+        zone scope): 200 { riderId, personal: method | null, business: method | null } (methods only, no card id). Refusals:
+        404 not_found reason rider_not_found; 403 forbidden reason zone_out_of_scope. The admin rider page shows one read-only
+        row under Work e-mail: ''Default payment: Personal <method> · Business <method>'' (texts.admin, method names as the
+        admin''s payment-method labels); the row is hidden when the route is missing (older server), forbidden or fails.'
+      tags:
+      - Admin · Riders
+      x-actor:
+      - admin
+      x-permission: riders.read
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RiderId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRiderPaymentDefaults'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -28283,9 +28443,13 @@ components:
         hold: the country switch is on; it is supported there for the zone''s currency; it is ready there; the zone''s cardPayments.on
         is true; the server has Stripe (a card method is supported by the server: Stripe card flows are present and not every
         card method is paused by PAYMENT_METHODS_PAUSED, so pausing card, apple_pay and google_pay also hides these methods);
-        the country is not cash-only; the admin''s zone paymentMethods list includes it; and the rider app''s X-Contract-Version
-        header is at least 0.18.229 (missing or older = the methods are left out of both lists; the header decides only what
-        is LISTED, see booking). Otherwise it is left out entirely: never listed as coming_soon.'
+        the country is not cash-only; and the rider app''s X-Contract-Version header is at least 0.18.229 (missing or older
+        = the methods are left out of both lists; the header decides only what is LISTED, see booking). The zone''s own paymentMethods
+        list is NOT a condition for these three (the country switch is the one switch per method, owner order; the zone''s
+        card switch is the per-zone off): when served, the method is added to the served paymentMethods list and to paymentOptions
+        (status available) after the zone''s own methods, in this order (klarna, revolut_pay, link), whether or not the stored
+        zone list names it. Otherwise it is left out of both entirely, also when a stored zone list names it: never listed
+        as coming_soon. Card, Apple Pay, Google Pay and cash keep their own rule unchanged (Fable K2c ruling).'
     ZonePaymentMethod:
       type: string
       enum:
@@ -57830,4 +57994,96 @@ components:
           enum:
           - true
           description: Present (true) when email is masked.
+      additionalProperties: false
+    PaymentDefault:
+      type: object
+      description: 'v0.18.227 (contract.json#riderPaymentDefaults): one profile''s default.'
+      required:
+      - method
+      - paymentMethodId
+      - updatedAt
+      properties:
+        method:
+          type: string
+          description: A contract payment method (cash, card, apple_pay, google_pay).
+        paymentMethodId:
+          oneOf:
+          - type: string
+            description: The saved card (GET /rider/cards) for method card.
+          - type: 'null'
+        updatedAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    RiderPaymentDefaults:
+      type: object
+      description: 'v0.18.227 (contract.json#riderPaymentDefaults): GET /rider/payment-defaults (rider): 200 { personal: {
+        method, paymentMethodId, updatedAt } | null, business: { method, paymentMethodId, updatedAt } | null }; null until
+        the rider (or the app''s fallback) sets one. paymentMethodId is the saved card (GET /rider/cards) for method card,
+        else null. An older server answers 404: the app keeps today''s single default with no error.'
+      required:
+      - personal
+      - business
+      properties:
+        personal:
+          oneOf:
+          - $ref: '#/components/schemas/PaymentDefault'
+          - type: 'null'
+        business:
+          oneOf:
+          - $ref: '#/components/schemas/PaymentDefault'
+          - type: 'null'
+      additionalProperties: false
+    PaymentDefaultCommand:
+      type: object
+      description: 'v0.18.227 (contract.json#riderPaymentDefaults): PUT /rider/payment-defaults?zoneId= (rider; zoneId optional
+        as GET /rider/config, else the server''s default zone) { profile: personal | business, method, paymentMethodId? }:
+        200 the same answer as the read. paymentMethodId is required for method card and refused for every other method (400
+        invalid_request). The method must be one the zone offers the rider now, checked exactly as a booking (finish.paymentMethods.booking):
+        400 payment_method_off, payment_method_coming_soon or payment_method_not_available (also for wallet: the wallet is
+        the wallet-first switch, never a default); Pay in car (cash) is always there. A card must be an ACTIVE saved card
+        of THIS rider (not removed, not expired: valid through the end of its expiry month, UTC); anything else is 400 invalid_request
+        reason card_not_found, the same answer for another rider''s card and a card that never existed (never a leak). One
+        profile''s write never changes the other.'
+      required:
+      - profile
+      - method
+      properties:
+        profile:
+          type: string
+          enum:
+          - personal
+          - business
+        method:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: A method the zone offers the rider now.
+        paymentMethodId:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: Required for method card (an active saved card of this rider); refused for every other method.
+      additionalProperties: false
+    AdminRiderPaymentDefaults:
+      type: object
+      description: 'v0.18.227 (contract.json#riderPaymentDefaults): GET /admin/riders/{riderId}/payment-defaults (riders.read;
+        zone scope): 200 { riderId, personal: method | null, business: method | null } (methods only, no card id). Refusals:
+        404 not_found reason rider_not_found; 403 forbidden reason zone_out_of_scope. The admin rider page shows one read-only
+        row under Work e-mail: ''Default payment: Personal <method> · Business <method>'' (texts.admin, method names as the
+        admin''s payment-method labels); the row is hidden when the route is missing (older server), forbidden or fails.'
+      required:
+      - riderId
+      - personal
+      - business
+      properties:
+        riderId:
+          $ref: '#/components/schemas/Id'
+        personal:
+          oneOf:
+          - type: string
+          - type: 'null'
+        business:
+          oneOf:
+          - type: string
+          - type: 'null'
       additionalProperties: false

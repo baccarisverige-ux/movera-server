@@ -15,7 +15,7 @@ import { debtPaidEnd, driverTotalOf, endInfoOf, tripProjection } from "./project
 import { credit } from "./ride.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
 import { CARD_METHODS, cardSettingsOf, isCardMethod } from "../payments/cardZone.js";
-import { appMethodServed, appSwitchesOf, isAppMethod } from "../payments/appMethods.js";
+import { APP_METHODS, appMethodServed, appSwitchesOf, isAppMethod } from "../payments/appMethods.js";
 
 /**
  * v0.18.10 (driver group 8 "Finish & cash", contract.json#finish, CONTRACT.md §36): which payment methods a zone offers
@@ -65,31 +65,36 @@ export function adminMethodsOf(doc: unknown): string[] {
 export function paymentOptionsOf(doc: unknown, supported: readonly string[], country?: string | null, servedApp: readonly string[] = []) {
   // v0.18.223 (cardPayments.served): card / Apple Pay are listed only while the zone's switch is on (never greyed).
   const cardOn = cardSettingsOf(doc, country).on;
-  // v0.18.229 (appPaymentMethods.served): Klarna, Revolut Pay and Link only when served (servedAppMethods), never coming_soon.
-  return adminMethodsOf(doc)
-    .filter((m) => (!isCardMethod(m) || cardOn) && (!isAppMethod(m) || servedApp.includes(m)))
-    .map((method) => ({ method, status: isAppMethod(method) || supported.includes(method) ? ("available" as const) : ("coming_soon" as const) }));
+  // v0.18.229 (appPaymentMethods.served, K2c): the zone's own methods as before (an app method a stored list names is left
+  // out), then the served app methods after them, in contract order, available (never coming_soon).
+  const own = adminMethodsOf(doc)
+    .filter((m) => !isAppMethod(m) && (!isCardMethod(m) || cardOn))
+    .map((method) => ({ method, status: supported.includes(method) ? ("available" as const) : ("coming_soon" as const) }));
+  return [...own, ...APP_METHODS.filter((m) => servedApp.includes(m)).map((method) => ({ method, status: "available" as const }))];
 }
 
 /** GET /rider/config, GET /driver/config: the served document with paymentOptions (card methods only while the zone switch is on). */
 export function withPaymentOptions(document: Record<string, unknown>, supported: readonly string[], country?: string | null, servedApp: readonly string[] = []): Record<string, unknown> {
-  // v0.18.229 (appPaymentMethods.served): an app method that is not served is left out of both lists.
-  const methods = adminMethodsOf(document).filter((m) => !isAppMethod(m) || servedApp.includes(m));
+  // v0.18.229 (appPaymentMethods.served, K2c): the zone's own methods, then the served app methods in contract order (the
+  // zone list is not a condition for them); an app method that is not served is in neither list.
+  const methods = [...adminMethodsOf(document).filter((m) => !isAppMethod(m)), ...APP_METHODS.filter((m) => servedApp.includes(m))];
   return { ...document, paymentMethods: methods, paymentOptions: paymentOptionsOf(document, supported, country, servedApp), cardPayments: cardSettingsOf(document, country) };
 }
 
 /**
- * v0.18.229 (contract.json#appPaymentMethods.served): the app methods a zone serves now, from its rider document, its
- * country standard's switches and the server (Stripe card flows = a card method in `supported`). An older rider app
- * (newApp false: X-Contract-Version missing or below 0.18.229, checked by the caller) is served none, and nothing is read.
+ * v0.18.229 (contract.json#appPaymentMethods.served): the app methods a zone serves now (contract order), from its rider
+ * document's card switch, its country standard's switches and the server (Stripe card flows = a card method in
+ * `supported`). K2c: the zone's own paymentMethods list is not a condition. An older rider app (newApp false:
+ * X-Contract-Version missing or below 0.18.229, checked by the caller) is served none, and nothing is read.
  */
 export async function servedAppMethods(ex: Executor, zone: { country: string; currency: string }, riderDoc: unknown, supported: readonly string[], newApp = true): Promise<string[]> {
   if (!newApp) return [];
-  const adminList = adminMethodsOf(riderDoc);
-  if (!adminList.some(isAppMethod)) return [];
+  const cardOn = cardSettingsOf(riderDoc, zone.country).on;
+  // Nothing to read when the zone's card switch is off or the server has no Stripe: none can be served.
+  if (!cardOn || !supported.some(isCardMethod)) return [];
   const rules = await liveDocument(ex, "country_rules", standardKey(zone.country));
-  const input = { switches: appSwitchesOf(rules?.document), country: zone.country, currency: zone.currency, cardOn: cardSettingsOf(riderDoc, zone.country).on, stripe: supported.some(isCardMethod), adminList };
-  return adminList.filter((m) => appMethodServed(m, input));
+  const input = { switches: appSwitchesOf(rules?.document), country: zone.country, currency: zone.currency, cardOn, stripe: true };
+  return APP_METHODS.filter((m) => appMethodServed(m, input));
 }
 
 /**
@@ -102,7 +107,7 @@ export async function paymentMethodProblem(ex: Executor, zoneId: string, method:
   if (method === "klarna" && options.business === true) return "payment_method_not_for_business";
   const doc = await liveDocument(ex, "rider_app_config", zoneId);
   // v0.18.229 (appPaymentMethods.booking): an app method that is not served (switch off, not supported, not ready, zone
-  // card off, no Stripe, not in the admin list) is payment_method_not_available, the same as any unknown method.
+  // card off, no Stripe; K2c: the zone's own list is not looked at) is payment_method_not_available, like any unknown method.
   if (isAppMethod(method)) {
     const zone = await ex.selectFrom("zones").select(["country", "currency"]).where("zone_id", "=", zoneId).executeTakeFirst();
     const served = zone ? await servedAppMethods(ex, zone, doc?.document, supported) : [];

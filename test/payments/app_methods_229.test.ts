@@ -194,14 +194,36 @@ describe("v0.18.229 the test-only ready path: served rule, version gate, viewer 
     expect(methodsOf((await riderConfig(NEW_APP)).body)).toEqual({ list: ["cash", "card", "apple_pay", "google_pay", "klarna", "link"], options: ["cash:available", "card:available", "apple_pay:available", "google_pay:available", "klarna:available", "link:available"] });
     expect(methodsOf((await riderConfig(OLD_APP)).body).list).toEqual(["cash", "card", "apple_pay", "google_pay"]);
     expect(methodsOf((await riderConfig()).body).list).toEqual(["cash", "card", "apple_pay", "google_pay"]);
-    // Every other condition, one at a time: zone card off, admin list without it, switch off.
+    // Every other condition, one at a time: zone card off, switch off. (K2c: the zone list is not a condition.)
     await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, cardPayments: { on: false, holdPercent: 20 } }));
     expect(methodsOf((await riderConfig(NEW_APP)).body).list).toEqual(["cash", "card", "apple_pay", "google_pay"]);
     await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card", "link"], cardPayments: { on: true, holdPercent: 20 } }));
-    expect(methodsOf((await riderConfig(NEW_APP)).body).list).toEqual(["cash", "card", "link"]);
+    expect(methodsOf((await riderConfig(NEW_APP)).body).list).toEqual(["cash", "card", "klarna", "link"]);
     await switches(false);
     setAppMethodReadyForTests(ALL_READY);
     expect(methodsOf((await riderConfig(NEW_APP)).body).list).toEqual(["cash", "card"]);
+  });
+
+  it("K2c: the zone's own list is not a condition: a zone listing none of them gets the served ones after its methods, and can book them", async () => {
+    await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["card", "cash"], cardPayments: { on: true, holdPercent: 20 } }));
+    await switches(true);
+    setAppMethodReadyForTests(ALL_READY);
+    expect(methodsOf((await riderConfig(NEW_APP)).body)).toEqual({ list: ["card", "cash", "klarna", "link"], options: ["card:available", "cash:available", "klarna:available", "link:available"] });
+    // An older app still gets the zone's own list only.
+    expect(methodsOf((await riderConfig(OLD_APP)).body).list).toEqual(["card", "cash"]);
+    const booked = await book("link");
+    expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+    expect(fake.calls).toEqual([]);
+    await switches(false);
+  });
+
+  it("K2c: a zone list that names them while the switch is off: not served, not listed, not bookable", async () => {
+    await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "klarna", "card", "link"], cardPayments: { on: true, holdPercent: 20 } }));
+    await switches(false);
+    setAppMethodReadyForTests(ALL_READY);
+    expect(methodsOf((await riderConfig(NEW_APP)).body)).toEqual({ list: ["cash", "card"], options: ["cash:available", "card:available"] });
+    expect((await book("klarna")).body["reason"]).toBe("payment_method_not_available");
+    expect(fake.calls).toEqual([]);
   });
 
   it("a Klarna ride: the rider and the driver read \"card\" + appPaymentMethod (read, offer, commands, stream, replay); the admin reads klarna", async () => {

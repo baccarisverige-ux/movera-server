@@ -1,6 +1,6 @@
 # Runs inside tools/gen_openapi.py in name order with its globals (rule 25 split). v0.18.229 (P2 step K, owner order
 # 2026-12-16): Klarna, Revolut Pay and Link as payment methods behind a country switch (default OFF) and the server's
-# readiness (all false), contract.json#appPaymentMethods. Additive. 2350 / 2360 are v0.18.227.
+# readiness (all false), contract.json#appPaymentMethods. Additive. 2350 / 2360 / 2370 are v0.18.227.
 _APM = C["appPaymentMethods"]
 _V229 = "v0.18.229 (contract.json#appPaymentMethods): "
 _APPS = _APM["methods"]

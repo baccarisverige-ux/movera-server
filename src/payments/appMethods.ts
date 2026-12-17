@@ -90,12 +90,16 @@ export function checkAppPaymentMethods(country: string | null | undefined, docum
   }
 }
 
-/** What decides if an app method is served in a zone (contract.json#appPaymentMethods.served). */
-export type AppServeInput = { switches: Record<string, boolean>; country: string | null | undefined; currency: string | null | undefined; cardOn: boolean; stripe: boolean; adminList: readonly string[] };
+/**
+ * What decides if an app method is served in a zone (contract.json#appPaymentMethods.served). K2c (Fable ruling): the
+ * zone's own paymentMethods list is NOT a condition; the country switch is the one switch per method and the zone's card
+ * switch is the per-zone off.
+ */
+export type AppServeInput = { switches: Record<string, boolean>; country: string | null | undefined; currency: string | null | undefined; cardOn: boolean; stripe: boolean };
 
-/** True when ALL hold: switch on, supported for the zone's currency, ready, zone card switch on (never cash-only), Stripe, admin list. */
+/** True when ALL hold: switch on, supported for the zone's currency, ready, zone card switch on (never cash-only), Stripe. */
 export function appMethodServed(method: string, input: AppServeInput): boolean {
-  return isAppMethod(method) && input.switches[method] === true && appMethodSupported(method, input.country, input.currency ?? null) && appMethodReady(method, input.country) && input.cardOn && input.stripe && input.adminList.includes(method);
+  return isAppMethod(method) && input.switches[method] === true && appMethodSupported(method, input.country, input.currency ?? null) && appMethodReady(method, input.country) && input.cardOn && input.stripe;
 }
 
 /**
