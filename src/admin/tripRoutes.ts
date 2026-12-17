@@ -21,7 +21,7 @@ import { withDriverPosition } from "../trips/service.js";
 import { activeSendOf } from "../dispatch/radarSends.js";
 import { listAudit, listDrivers, listPayments, listRiders, listTrips, setDriverStatus, setRiderStatus, moderateRider } from "./lists.js";
 import { audit } from "./audit.js";
-import { adminAdjust, adminAssign, adminCancel, adminComplete, adminDriverBonus, adminNoShow, adminReverseNoShow, adminPinUnlock, adminRadarGroup, adminReassign, adminStopRadarZone, adminRefund, adminTrip, markRefundPaid, nearbyDrivers, tripOffers } from "./trips.js";
+import { adminAdjust, adminAssign, adminCancel, adminComplete, adminDriverBonus, adminNoShow, adminReverseNoShow, adminPinUnlock, adminRadarGroup, adminReassign, adminStopRadarZone, adminRefund, REFUND_REASON_CODES, adminTrip, markRefundPaid, nearbyDrivers, tripOffers } from "./trips.js";
 import { feeRefundGate, SecondFactorBody } from "./secondApproval.js";
 import { withSecondFactorFailures } from "./secondFactor.js";
 
@@ -47,7 +47,7 @@ const NoShowBody = z.object({ ...Version, note: Note, waiveFee: z.boolean().opti
 const CompleteBody = z.object({ ...Version, note: Note, driverPay: Money.optional(), fare: Money.optional() });
 const AdjustBody = z.object({ ...Version, driverPay: Money.optional(), fare: Money.optional(), waitingSeconds: z.number().int().min(0).optional(), waiveCancelFee: z.boolean().optional(), reason: Note });
 // v0.18.226 adminApproval: secondFactor = the single admin's own fresh code for an amount over the limit.
-const RefundBody = z.object({ ...Version, amount: Money, paymentId: z.string().optional(), reason: Note, fromDriver: z.boolean().optional(), secondFactor: SecondFactorBody });
+const RefundBody = z.object({ ...Version, amount: Money, paymentId: z.string().optional(), reason: Note, fromDriver: z.boolean().optional(), reasonCode: z.enum(REFUND_REASON_CODES).optional(), secondFactor: SecondFactorBody }); // reasonCode: v0.18.226 step 5
 const BonusBody = z.object({ ...Version, amount: Money, priority: z.boolean().optional(), note: z.string().max(1000).optional(), applyTo: ApplyTo.optional() });
 const DriverStatusBody = z.object({ ...Version, accountStatus: z.enum(["pending", "active", "on_hold", "suspended"]), note: Note });
 const RiderStatusBody = z.object({ ...Version, status: z.enum(["active", "suspended"]), note: Note });

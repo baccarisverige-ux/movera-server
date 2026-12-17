@@ -549,9 +549,14 @@ export async function adminAdjust(trx: Trx, who: Principal, tripId: string, body
 
 /* ---------------------------------------------------------------- refunds (owner decisions 30, 31) */
 
-type RefundPayload = { tripId: string; expectedVersion: number; amount: Money; reason: string; fromDriver?: boolean };
+// v0.18.226 P1 step 5 (contract.json#finish.refund.reasons, owner Q8): who carries the money is the admin's pick.
+export const REFUND_REASON_CODES = ["driver_fault", "movera_fault", "goodwill"] as const;
+export type RefundReasonCode = (typeof REFUND_REASON_CODES)[number];
+type RefundPayload = { tripId: string; expectedVersion: number; amount: Money; reason: string; fromDriver?: boolean; reasonCode?: RefundReasonCode; reasonSource?: "picked" | "derived_from_fromDriver" | "not_given" };
+/** Only driver_fault takes the driver's share; an older payload without reasonCode keeps its fromDriver (step 5, R1). */
+const takesFromDriver = (p: RefundPayload): boolean => (p.reasonCode ? p.reasonCode === "driver_fault" : p.fromDriver === true);
 
-export function refundView(r: { refund_id: string; trip_id: string; currency: string; amount_minor: string; reason: string; status: string; approval_id: string | null; created_at: Date; destination: string | null; payout_status: string | null; from_driver: boolean; paid_at: Date | null }) {
+export function refundView(r: { refund_id: string; trip_id: string; currency: string; amount_minor: string; reason: string; status: string; approval_id: string | null; created_at: Date; destination: string | null; payout_status: string | null; from_driver: boolean; paid_at: Date | null; reason_code?: string | null; driver_share_minor?: string | number }) {
   return {
     refundId: r.refund_id,
     paymentId: `pay_${r.trip_id}`,
@@ -566,6 +571,9 @@ export function refundView(r: { refund_id: string; trip_id: string; currency: st
     payoutStatus: r.payout_status,
     ...(r.paid_at ? { paidAt: r.paid_at.toISOString() } : {}),
     fromDriver: r.from_driver,
+    // v0.18.226 finish.refund.reasons: absent on older refunds; the share taken from the driver (0 when none).
+    ...(r.reason_code ? { reasonCode: r.reason_code } : {}),
+    driverShare: { amountMinor: Number(r.driver_share_minor ?? 0), currency: r.currency },
   };
 }
 
@@ -585,9 +593,14 @@ async function refundRoom(ex: Executor, trip: TripRow, amount: Money) {
     throw new ApiError("invalid_transition", "Only a paid trip can be refunded.", { reason: "not_paid", projection: tripProjection(trip, "admin") });
   }
   if (amount.amountMinor <= 0) throw badRequest("The refund must be more than 0.", "invalid_amount");
+  // v0.18.226 P1 step 5 (contract.json#finish.refund.reasons.disputes): an open card dispute = refused; a lost one's money
+  // is already back with the rider (and the driver's share already taken), so it is off the room; a won one changes nothing.
+  const disputes = await ex.selectFrom("card_disputes").select(["status", "closed_at", "amount_minor"]).where("trip_id", "=", trip.trip_id).execute();
+  if (disputes.some((d) => d.closed_at === null)) throw new ApiError("conflict", "The bank is handling a dispute for this ride. Refund after it is decided.", { reason: "trip_disputed", projection: tripProjection(trip, "admin") });
+  const lost = disputes.filter((d) => d.status === "lost").reduce((sum, d) => sum + Number(d.amount_minor), 0);
   const done = await ex.selectFrom("refunds").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), sql<string>`0`).as("n")).where("trip_id", "=", trip.trip_id).where("status", "=", "done").executeTakeFirstOrThrow();
   const paid = paidByRider(trip);
-  const left = paid - Number(done.n);
+  const left = paid - Number(done.n) - lost;
   if (amount.amountMinor > left) throw badRequest(`At most ${moneyText({ amountMinor: Math.max(0, left), currency: trip.currency as CurrencyCode })} is left to refund.`, "refund_too_large");
   return { paid, left };
 }
@@ -607,12 +620,12 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
   if (cardPart > 0) rows.push({ id: newId("rfd", now.getTime()), amount: cardPart, destination: "card" });
   if (p.amount.amountMinor - cardPart > 0) rows.push({ id: newId("rfd", now.getTime()), amount: p.amount.amountMinor - cardPart, destination: null });
   for (const r of rows) {
-    await trx.insertInto("refunds").values({ refund_id: r.id, trip_id: trip.trip_id, rider_id: trip.rider_id, currency: trip.currency, amount_minor: r.amount, reason: p.reason, status: "done", approval_id: null, from_driver: p.fromDriver === true, destination: r.destination, payout_to: null, payout_status: null, created_by: createdBy, created_at: now }).execute();
+    await trx.insertInto("refunds").values({ refund_id: r.id, trip_id: trip.trip_id, rider_id: trip.rider_id, currency: trip.currency, amount_minor: r.amount, reason: p.reason, status: "done", approval_id: null, from_driver: takesFromDriver(p), reason_code: p.reasonCode ?? null, destination: r.destination, payout_to: null, payout_status: null, created_by: createdBy, created_at: now }).execute();
   }
   // The admin's answer (and the driver notice) name the card row when there is one.
   const refundId = rows[0]!.id;
   // "Take from driver": the driver loses their share of the refunded money (owner decision 31).
-  if (p.fromDriver && trip.driver_id && paid > 0) {
+  if (takesFromDriver(p) && trip.driver_id && paid > 0) {
     // Deep fix 2026-11-02 (g7-g9 M1): the rider's old debt collected on this trip is not part of the ride the driver earned on.
     // J8 (debtModel.readAtPayment): the debt is collected on every paid end with the rider on board: complete, the
     // rider's early end and the driver's cancel on board (never in a booked price), so it is left out on all three.
@@ -622,6 +635,7 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
     const share = Math.min(driverTotalOf(trip), fare > 0 ? Math.round((Math.min(p.amount.amountMinor, fare) * Number(trip.driver_earnings_minor ?? 0)) / fare) : 0);
     if (share > 0) {
       await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "adjustment", currency: trip.currency, amount: -share }, now);
+      await trx.updateTable("refunds").set({ driver_share_minor: share }).where("refund_id", "=", refundId).execute(); // v0.18.226 step 5
       // v0.18.10 (contract.json#finish.driverMoney): the driver's one number on the trip moves with it.
       await trx.updateTable("trips").set({ driver_adjustments_minor: sql`driver_adjustments_minor - ${share}` }).where("trip_id", "=", trip.trip_id).execute();
       // v0.18.91 job A7 (contract.json#finish.refund.driverNotice): the driver is told how much and why (bell + push).
@@ -679,8 +693,9 @@ async function tripRefundTotal(trx: Trx, tripId: string, currency: string, now: 
   return Number(done.n) + Number(waiting.n) + extraMinor;
 }
 
-export async function adminRefund(trx: Trx, who: Principal, tripId: string, body: Omit<RefundPayload, "tripId"> & { secondFactor?: SecondFactorProof | undefined }, now: Date): Promise<{ status: number; body: unknown }> {
-  const { secondFactor, ...rest } = body;
+export async function adminRefund(trx: Trx, who: Principal, tripId: string, body: Omit<RefundPayload, "tripId" | "reasonSource"> & { secondFactor?: SecondFactorProof | undefined }, now: Date): Promise<{ status: number; body: unknown }> {
+  const { secondFactor, ...given } = body;
+  const rest = refundReasonOf(given);
   const trip = await adminTrip(trx, who, tripId);
   // Checked now too, so a request that cannot work is refused at once instead of waiting for a second admin.
   expectVersion(trip, rest.expectedVersion, "admin");
@@ -688,6 +703,19 @@ export async function adminRefund(trx: Trx, who: Principal, tripId: string, body
   const money = { amountMinor: rest.amount.amountMinor, currency: rest.amount.currency, totalMinor: await tripRefundTotal(trx, tripId, rest.amount.currency, now, rest.amount.amountMinor), secondFactor };
   const ran = await runOrRequest<Record<string, unknown>>(trx, who, { action: REFUND_ACTION, targetType: "refund", targetId: tripId, zoneId: trip.zone_id, payload: { ...rest, tripId }, approvePermission: "approval.decide", money }, now);
   return ran.ran ? { status: 201, body: ran.result } : { status: 202, body: ran.pending };
+}
+
+/**
+ * v0.18.226 P1 step 5 (contract.json#finish.refund.reasons): fromDriver follows reasonCode (not matching = 400
+ * reason_conflict). An older panel without reasonCode still works (R1): fromDriver true IS driver_fault; otherwise no code.
+ * The pick and where it came from go into the payload, so the approver cannot change it and the audit shows it.
+ */
+function refundReasonOf<T extends { reasonCode?: RefundReasonCode | undefined; fromDriver?: boolean | undefined }>(body: T): T & Pick<RefundPayload, "reasonSource"> {
+  if (body.reasonCode) {
+    if (body.fromDriver !== undefined && body.fromDriver !== (body.reasonCode === "driver_fault")) throw badRequest("The reason and \"take from the driver\" do not match.", "reason_conflict");
+    return { ...body, fromDriver: body.reasonCode === "driver_fault", reasonSource: "picked" };
+  }
+  return body.fromDriver === true ? { ...body, reasonCode: "driver_fault", reasonSource: "derived_from_fromDriver" } : { ...body, reasonSource: "not_given" };
 }
 
 /** v0.18.226 adminApproval: a refund paid by hand (Swish / bank) above the maximum waits for a second admin too. */

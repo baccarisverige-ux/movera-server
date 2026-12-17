@@ -168,3 +168,14 @@ op("get", "/admin/payments/second-approval", "adminGetSecondApproval", "Second a
    ok=(200, "AdminApprovalSetting"), read_only=True, permission="finance.read", desc=_VAP + _AP["setting"])
 op("put", "/admin/payments/second-approval", "adminPutSecondApproval", "Change the second approver for refunds (super admin)", ["admin"], "Admin · Money",
    body="AdminApprovalSettingCommand", ok=(200, "AdminApprovalSetting"), mutation=True, desc=_VAP + _AP["setting"] + " " + _AP["failClosed"])
+
+# v0.18.226 part (payment builder P1, step 5: owner Q8): refund by reason (contract.json#finish.refund.reasons).
+_RR = C["finish"]["refund"]["reasons"]
+_VRR = "v0.18.226 (contract.json#finish.refund.reasons): "
+S["RefundReasonCode"] = s(_VRR + _RR["rule"], enum=list(_RR["codes"]))
+S["AdminRefundCommand"].setdefault("properties", {})["reasonCode"] = {"allOf": [ref("RefundReasonCode")], "description": _VRR + "who carries the money; the new admin panel always sends it. " + _RR["oldPanel"]}
+S["AdminRefundCommand"]["properties"].setdefault("fromDriver", b(_VRR + "older panels; derived from reasonCode when both are sent (not matching = 400 reason_conflict)."))
+S["Refund"].setdefault("properties", {})["reasonCode"] = {"allOf": [ref("RefundReasonCode")], "description": _VRR + "absent on older refunds."}
+S["Refund"]["properties"]["driverShare"] = {"allOf": [ref("Money")], "description": _VRR + "the share taken from the driver (0 when none). " + _RR["noShareLeft"]}
+_o = PATHS["/admin/trips/{tripId}/refund"]["post"]
+_o["description"] = (_o.get("description", "") + " " + _VRR + _RR["rule"] + " " + _RR["late"] + " " + _RR["disputes"] + " " + _RR["approval"]).strip()

@@ -6518,7 +6518,21 @@ paths:
         call: right → the action runs at once, audited <action>.self_approved_2fa; no code → 403 forbidden reason second_factor_required;
         not set up → 403 reason totp_not_enrolled (''Set up two-step sign-in to approve amounts over the limit.''); wrong
         → 403 invalid_totp_code (counted for the sign-in lock). While another admin could approve, a code is not enough: the
-        request waits.'
+        request waits. v0.18.226 (contract.json#finish.refund.reasons): POST /admin/trips/{tripId}/refund takes reasonCode
+        (driver_fault | movera_fault | goodwill) next to the free-text reason. driver_fault: the driver''s share of the refunded
+        money is taken (the earnings adjustment - share of finish.refund.existing, the same cap and the same driverNotice);
+        movera_fault and goodwill: Movera pays, the driver is never touched. The reason never changes where the rider''s money
+        goes (card part back to the card, the rest to the rider''s choice), for card, pay-in-car and wallet alike. fromDriver
+        is derived from reasonCode; both sent and not matching (fromDriver true with movera_fault / goodwill, or false with
+        driver_fault) = 400 reason_conflict. The new admin panel always sends reasonCode; the command palette never picks
+        one for the admin (it opens the trip''s refund control). One handling whether or not the driver was already paid:
+        the take-back is an earnings adjustment dated now, so it lowers the driver''s NEXT payout (a payout may go below 0
+        and is carried, olderOwes); an already-made payout, paid or not, is never reopened and no Stripe transfer is reversed.
+        A card dispute on the trip''s payment: while one is OPEN (not closed) the refund is refused, 409 trip_disputed; a
+        LOST dispute''s amount is taken off what can still be refunded (the rider already has that money back), so the same
+        money is never paid twice and the driver''s share never taken twice; a WON (or warning-closed) dispute changes nothing.
+        The reason pick is part of the second-approval request (adminApproval) and the approver cannot change it; the approvals
+        queue shows it; the driver''s share is taken only when the refund really runs.'
       tags:
       - Admin · Trips
       x-actor:
@@ -31939,6 +31953,16 @@ components:
             card has no choices; POST /rider/refunds/{refundId}/destination on it is 409 conflict reason destination_chosen
             and nothing is credited. Pay-in-car and wallet refunds are unchanged. The admin answer is the card row when there
             is one.'
+        reasonCode:
+          allOf:
+          - $ref: '#/components/schemas/RefundReasonCode'
+          description: 'v0.18.226 (contract.json#finish.refund.reasons): absent on older refunds.'
+        driverShare:
+          allOf:
+          - $ref: '#/components/schemas/Money'
+          description: 'v0.18.226 (contract.json#finish.refund.reasons): the share taken from the driver (0 when none). driver_fault
+            when the driver has no share left on the trip (driverTotal 0, e.g. taken by a lost dispute): the refund still
+            runs, the take-back is 0 (never below the driver''s total on the trip), and the audit says driverShareMinor 0.'
     WalletEntry:
       type: object
       required:
@@ -42183,6 +42207,17 @@ components:
           - $ref: '#/components/schemas/AdminSecondFactor'
           description: 'v0.18.226 (contract.json#adminApproval): only for a single admin''s own approval of an amount over
             the maximum.'
+        reasonCode:
+          allOf:
+          - $ref: '#/components/schemas/RefundReasonCode'
+          description: 'v0.18.226 (contract.json#finish.refund.reasons): who carries the money; the new admin panel always
+            sends it. A body without reasonCode (an older admin panel) is accepted, never 400: fromDriver true is stored as
+            driver_fault (audit reasonSource derived_from_fromDriver); fromDriver false or absent is stored without a reason
+            code (audit reasonSource not_given).'
+        fromDriver:
+          type: boolean
+          description: 'v0.18.226 (contract.json#finish.refund.reasons): older panels; derived from reasonCode when both are
+            sent (not matching = 400 reason_conflict).'
     AdminAdjustCommand:
       type: object
       description: Driver pay (v0.18.82 driverPay; the rider's price never changes) / waiting / cancel-fee correction; runs
@@ -58868,3 +58903,17 @@ components:
           maxLength: 20
           writeOnly: true
       additionalProperties: false
+    RefundReasonCode:
+      type: string
+      enum:
+      - driver_fault
+      - movera_fault
+      - goodwill
+      description: 'v0.18.226 (contract.json#finish.refund.reasons): POST /admin/trips/{tripId}/refund takes reasonCode (driver_fault
+        | movera_fault | goodwill) next to the free-text reason. driver_fault: the driver''s share of the refunded money is
+        taken (the earnings adjustment - share of finish.refund.existing, the same cap and the same driverNotice); movera_fault
+        and goodwill: Movera pays, the driver is never touched. The reason never changes where the rider''s money goes (card
+        part back to the card, the rest to the rider''s choice), for card, pay-in-car and wallet alike. fromDriver is derived
+        from reasonCode; both sent and not matching (fromDriver true with movera_fault / goodwill, or false with driver_fault)
+        = 400 reason_conflict. The new admin panel always sends reasonCode; the command palette never picks one for the admin
+        (it opens the trip''s refund control).'

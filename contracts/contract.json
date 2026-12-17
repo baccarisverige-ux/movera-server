@@ -8126,7 +8126,52 @@
         },
         "apps": "Rule 0: contract (this) → server (src/admin/trips.ts createRefund: notice to the driver next to the rider's) → admin (no change: the trip page already shows the refund with 'Taken from driver' and the driver's lower total; no setting, owner gave none) → driver app (the bell shows the server's title / body; kind driver_refund_taken is a money notice; a tap opens that trip (Ride history, else the Ride history list); built-in sv/fr/en fallback texts) → rider app (not affected: keeps kind refund)."
       },
-      "existingBefore0_18_99": "For the admin trip page (Give money back): POST /admin/trips/{tripId}/refund { expectedVersion, amount: Money, reason, fromDriver? } (payments.refund) → 201 Refund (or 202 PendingApproval over the role limit). At most what the rider paid (cash + wallet) less earlier refunds (400 refund_too_large); only a paid ended trip (409 not_paid). fromDriver true ('take from driver', owner decision 31): the driver loses his share of the refunded money (an earnings adjustment − share), now also in driverTotal / driverAdjustments. The rider chooses where the money goes (POST /rider/refunds/{refundId}/destination); the admin marks a Swish / bank refund paid (POST /admin/refunds/{refundId}/paid, finance.edit). Lists: GET /admin/refunds/payouts."
+      "existingBefore0_18_99": "For the admin trip page (Give money back): POST /admin/trips/{tripId}/refund { expectedVersion, amount: Money, reason, fromDriver? } (payments.refund) → 201 Refund (or 202 PendingApproval over the role limit). At most what the rider paid (cash + wallet) less earlier refunds (400 refund_too_large); only a paid ended trip (409 not_paid). fromDriver true ('take from driver', owner decision 31): the driver loses his share of the refunded money (an earnings adjustment − share), now also in driverTotal / driverAdjustments. The rider chooses where the money goes (POST /rider/refunds/{refundId}/destination); the admin marks a Swish / bank refund paid (POST /admin/refunds/{refundId}/paid, finance.edit). Lists: GET /admin/refunds/payouts.",
+      "reasons": {
+        "note": "v0.18.226 (payment builder P1 step 5; owner Q8 2026-12-16, Rules decisions/session-2026-12-15-answers.md:75: \"depends on reason: driver's fault -> reversed from driver's next payouts; Movera fault/goodwill -> Movera pays; admin picks reason; driver sees it\").",
+        "codes": [
+          "driver_fault",
+          "movera_fault",
+          "goodwill"
+        ],
+        "rule": "POST /admin/trips/{tripId}/refund takes reasonCode (driver_fault | movera_fault | goodwill) next to the free-text reason. driver_fault: the driver's share of the refunded money is taken (the earnings adjustment - share of finish.refund.existing, the same cap and the same driverNotice); movera_fault and goodwill: Movera pays, the driver is never touched. The reason never changes where the rider's money goes (card part back to the card, the rest to the rider's choice), for card, pay-in-car and wallet alike. fromDriver is derived from reasonCode; both sent and not matching (fromDriver true with movera_fault / goodwill, or false with driver_fault) = 400 reason_conflict. The new admin panel always sends reasonCode; the command palette never picks one for the admin (it opens the trip's refund control).",
+        "late": "One handling whether or not the driver was already paid: the take-back is an earnings adjustment dated now, so it lowers the driver's NEXT payout (a payout may go below 0 and is carried, olderOwes); an already-made payout, paid or not, is never reopened and no Stripe transfer is reversed.",
+        "noShareLeft": "driver_fault when the driver has no share left on the trip (driverTotal 0, e.g. taken by a lost dispute): the refund still runs, the take-back is 0 (never below the driver's total on the trip), and the audit says driverShareMinor 0.",
+        "oldPanel": "A body without reasonCode (an older admin panel) is accepted, never 400: fromDriver true is stored as driver_fault (audit reasonSource derived_from_fromDriver); fromDriver false or absent is stored without a reason code (audit reasonSource not_given).",
+        "approval": "The reason pick is part of the second-approval request (adminApproval) and the approver cannot change it; the approvals queue shows it; the driver's share is taken only when the refund really runs.",
+        "disputes": "A card dispute on the trip's payment: while one is OPEN (not closed) the refund is refused, 409 trip_disputed; a LOST dispute's amount is taken off what can still be refunded (the rider already has that money back), so the same money is never paid twice and the driver's share never taken twice; a WON (or warning-closed) dispute changes nothing.",
+        "view": "Refund gains reasonCode (absent on older refunds) and driverShare (Money, the share taken from the driver, 0 when none).",
+        "errorTexts": {
+          "trip_disputed": {
+            "en": "The bank is handling a dispute for this ride. Refund after it is decided.",
+            "sv": "Banken hanterar en tvist för den här resan. Återbetala när den är avgjord.",
+            "fr": "La banque traite un litige pour cette course. Remboursez une fois qu'il est tranché."
+          },
+          "reason_conflict": {
+            "en": "The reason and \"take from the driver\" do not match.",
+            "sv": "Orsaken och \"ta från föraren\" stämmer inte överens.",
+            "fr": "Le motif et « retenir sur le chauffeur » ne correspondent pas."
+          }
+        },
+        "adminTexts": {
+          "driver_fault": {
+            "en": "Driver's fault: taken from the driver's next payouts; the driver sees it",
+            "sv": "Förarens fel: dras från förarens nästa utbetalningar; föraren ser det",
+            "fr": "Faute du chauffeur : retenu sur ses prochains versements ; le chauffeur le voit"
+          },
+          "movera_fault": {
+            "en": "Movera's fault: Movera pays",
+            "sv": "Moveras fel: Movera betalar",
+            "fr": "Faute de Movera : Movera paie"
+          },
+          "goodwill": {
+            "en": "Goodwill: Movera pays",
+            "sv": "Goodwill: Movera betalar",
+            "fr": "Geste commercial : Movera paie"
+          }
+        },
+        "server": "Migration 0184_refund_reason (additive): refunds.reason_code text NULL CHECK in the three codes, refunds.driver_share_minor bigint NOT NULL DEFAULT 0."
+      }
     },
     "admin": {
       "settings": "Settings › Payment methods: per country (standard) or zone, ticks cash ('Pay in car'), card, Apple Pay → RiderAppConfig.paymentMethods and DriverAppConfig.paymentMethods (publish both); show 'Coming soon' next to card / Apple Pay while GET /rider/config paymentOptions says coming_soon. No Google Pay column. Tips & limits: tip amounts per country / zone (country_rules.tips), defaults SE 10 / 20 / 30 kr, FR 1 / 2 / 5 €. Cancellation: 'Ended early by the driver: new price only when more than X km or Y min shorter' → DriverAppConfig.cancelFees.earlyEnd.",

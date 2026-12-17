@@ -118,6 +118,7 @@ export type ApprovalView = {
   decisionNote?: string;
   /** v0.18.226 adminApproval: the money asked for. */
   amount?: { amountMinor: number; currency: string };
+  reasonCode?: string;
 };
 
 function view(row: Selectable<ApprovalsTable>, now: Date): ApprovalView {
@@ -135,8 +136,14 @@ function view(row: Selectable<ApprovalsTable>, now: Date): ApprovalView {
     ...(row.decided_at ? { decidedAt: row.decided_at.toISOString() } : {}),
     ...(row.decision_note ? { decisionNote: row.decision_note } : {}),
     ...(row.amount_minor !== null && row.amount_minor !== undefined && row.currency ? { amount: { amountMinor: Number(row.amount_minor), currency: row.currency } } : {}),
+    // v0.18.226 P1 step 5 (finish.refund.reasons.approval): the refund's reason pick, shown in the queue (never changed there).
+    ...(reasonCodeOf(row.payload) ? { reasonCode: reasonCodeOf(row.payload)! } : {}),
   };
 }
+const reasonCodeOf = (payload: unknown): string | null => {
+  const code = (payload as { reasonCode?: unknown } | null)?.reasonCode;
+  return code === "driver_fault" || code === "movera_fault" || code === "goodwill" ? code : null;
+};
 
 export async function decideApproval(trx: Trx, who: Principal, approvalId: string, decision: "approve" | "reject", note: string | undefined, now: Date): Promise<ApprovalView> {
   {

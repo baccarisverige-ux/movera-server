@@ -1,0 +1,176 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+// The app first (approvals.ts, imported first, meets an older import cycle through guard.ts).
+import { bookAndAccept, drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Rider } from "../e2e/harness.js";
+import { setApprovalRobotEmail } from "../../src/admin/secondApproval.js";
+
+/**
+ * P1 step 5 (owner Q8 2026-12-16; contract v0.18.226 finish.refund.reasons): the admin picks why a trip refund is made.
+ * driver_fault takes the driver's share from the NEXT payout (paid or not, nothing reopened); movera_fault / goodwill:
+ * Movera pays. An older panel (fromDriver, no reasonCode) still works. Card disputes: open = 409 trip_disputed; a lost
+ * dispute's money is off the room; a won one changes nothing. The second approver (step 4) is OFF unless a test sets it.
+ */
+let sim: Sim;
+let osrm: Awaited<ReturnType<typeof fakeOsrm>>;
+let owner: Admin;
+let finance: Admin;
+let rider: Rider;
+let driver: Driver;
+const db = () => sim.database.db;
+
+async function setting(on: boolean, maxMinor: Record<string, number>) {
+  await db().deleteFrom("admin_approval_settings").execute();
+  await db().insertInto("admin_approval_settings").values({ id: 1, on_switch: on, max_minor: JSON.stringify(maxMinor), updated_at: sim.clock.now }).execute();
+}
+async function completedTrip() {
+  const { tripId } = await bookAndAccept(sim, rider, driver);
+  await drive(driver, tripId, "in_trip");
+  await sim.advance(60);
+  await driver.moveTo(PLACES.medborgar);
+  expect((await driver.command(tripId, "complete", {})).body.status).toBe("completed");
+  return tripId;
+}
+const refund = async (by: Admin, tripId: string, amountMinor: number, extra: Record<string, unknown> = {}) =>
+  by.tripCommand(tripId, "refund", { expectedVersion: (await by.trip(tripId)).version, amount: { amountMinor, currency: "SEK" }, reason: "detour", ...extra });
+const takeBacks = async (tripId: string) =>
+  (await db().selectFrom("earnings_entries").select(["amount_minor", "payout_id"]).where("trip_id", "=", tripId).where("kind", "=", "adjustment").execute()).map((e) => ({ amount: Number(e.amount_minor), payoutId: e.payout_id }));
+const refundRows = async (tripId: string) =>
+  (await db().selectFrom("refunds").select(["reason_code", "from_driver", "driver_share_minor"]).where("trip_id", "=", tripId).execute()).map((r) => ({ code: r.reason_code, fromDriver: r.from_driver, share: Number(r.driver_share_minor) }));
+const auditOf = async (tripId: string) => (await db().selectFrom("admin_audit").select(["action", "detail"]).where("target_id", "=", tripId).where("action", "like", "trip.refund%").execute()).map((a) => ({ action: a.action, detail: a.detail as Record<string, unknown> }));
+async function dispute(tripId: string, status: string, amountMinor: number, closed: boolean) {
+  await db().insertInto("card_disputes").values({ dispute_id: `dp_${status}_${tripId}_${amountMinor}`, trip_id: tripId, payment_intent_id: `pi_${tripId}`, currency: "SEK", amount_minor: amountMinor, reason: "fraudulent", status, evidence: JSON.stringify({}), created_at: sim.clock.now, closed_at: closed ? sim.clock.now : null }).execute();
+}
+
+beforeAll(async () => {
+  osrm = await fakeOsrm({ distance: 8000, duration: 1080 });
+  sim = await Sim.start({ osrmUrl: osrm.url });
+  owner = await sim.owner();
+  finance = await sim.admin("finance");
+  rider = await sim.rider(0);
+  driver = await sim.driver(0, PLACES.nearSergels);
+});
+afterAll(async () => {
+  setApprovalRobotEmail(undefined);
+  await sim.stop();
+  await osrm.close();
+});
+beforeEach(async () => {
+  await setting(false, { SEK: 200000 });
+});
+
+describe("the reason decides who carries the money", () => {
+  it("driver_fault: the share is taken (adjustment − share, row, view, notice); movera_fault / goodwill: never", async () => {
+    const tripId = await completedTrip();
+    const made = await refund(owner, tripId, 5000, { reasonCode: "driver_fault" });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    expect(made.body["reasonCode"]).toBe("driver_fault");
+    const share = (made.body["driverShare"] as { amountMinor: number }).amountMinor;
+    expect(share).toBeGreaterThan(0);
+    expect(await takeBacks(tripId)).toEqual([{ amount: -share, payoutId: null }]);
+    expect(await refundRows(tripId)).toEqual([{ code: "driver_fault", fromDriver: true, share }]);
+    expect(await db().selectFrom("notifications").select("kind").where("kind", "=", "driver_refund_taken").where("trip_id", "=", tripId).execute()).toHaveLength(1);
+    for (const code of ["movera_fault", "goodwill"]) {
+      const other = await completedTrip();
+      const r = await refund(owner, other, 5000, { reasonCode: code });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect([r.body["reasonCode"], r.body["driverShare"]]).toEqual([code, { amountMinor: 0, currency: "SEK" }]);
+      expect(await takeBacks(other)).toEqual([]);
+      expect(await refundRows(other)).toEqual([{ code, fromDriver: false, share: 0 }]);
+    }
+  });
+
+  it("reasonCode and fromDriver that do not match = 400 reason_conflict, nothing written", async () => {
+    const tripId = await completedTrip();
+    for (const [reasonCode, fromDriver] of [["goodwill", true], ["movera_fault", true], ["driver_fault", false]] as const) {
+      const r = await refund(owner, tripId, 5000, { reasonCode, fromDriver });
+      expect([r.status, r.body["reason"]]).toEqual([400, "reason_conflict"]);
+    }
+    expect(await refundRows(tripId)).toEqual([]);
+    expect((await refund(owner, tripId, 1000, { reasonCode: "driver_fault", fromDriver: true })).status).toBe(201);
+  });
+
+  it("an older panel: fromDriver true = driver_fault (derived_from_fromDriver); no fromDriver = no code (not_given); never 400", async () => {
+    const a = await completedTrip();
+    expect((await refund(owner, a, 5000, { fromDriver: true })).status).toBe(201);
+    expect((await refundRows(a))[0]).toMatchObject({ code: "driver_fault", fromDriver: true });
+    expect((await auditOf(a)).find((x) => x.action === "trip.refund")!.detail).toMatchObject({ reasonCode: "driver_fault", reasonSource: "derived_from_fromDriver" });
+    const b = await completedTrip();
+    const r = await refund(owner, b, 5000);
+    expect(r.status).toBe(201);
+    expect(r.body["reasonCode"]).toBeUndefined();
+    expect(await refundRows(b)).toEqual([{ code: null, fromDriver: false, share: 0 }]);
+    expect((await auditOf(b)).find((x) => x.action === "trip.refund")!.detail).toMatchObject({ reasonSource: "not_given" });
+  });
+
+  it("late: the trip is already in a PAID payout → the take-back is dated now, in no payout; the paid payout is not reopened", async () => {
+    const tripId = await completedTrip();
+    await sim.advance(120);
+    const from = new Date(sim.clock.now.getTime() - 24 * 3600 * 1000).toISOString();
+    const made = await owner.post("/admin/payouts", { driverId: driver.id, from, to: sim.clock.now.toISOString() });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const payoutId = String(made.body["payoutId"]);
+    const before = await db().selectFrom("payouts").select(["amount_minor", "status"]).where("payout_id", "=", payoutId).executeTakeFirstOrThrow();
+    expect((await owner.post(`/admin/payouts/${payoutId}/paid`, {})).status).toBe(200);
+    await sim.advance(60);
+    expect((await refund(owner, tripId, 5000, { reasonCode: "driver_fault" })).status).toBe(201);
+    const [back] = await takeBacks(tripId);
+    expect(back!.amount).toBeLessThan(0);
+    expect(back!.payoutId).toBeNull();
+    expect(await db().selectFrom("payouts").select(["amount_minor", "status"]).where("payout_id", "=", payoutId).executeTakeFirstOrThrow()).toEqual({ amount_minor: before.amount_minor, status: "paid" });
+  });
+
+  it("R4: driver_fault with no share left on the trip → the refund runs, the take-back is 0 (never below)", async () => {
+    const tripId = await completedTrip();
+    const t = await db().selectFrom("trips").select(["driver_earnings_minor", "pickup_pay_minor", "driver_bonus_minor"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    const all = Number(t.driver_earnings_minor ?? 0) + Number(t.pickup_pay_minor ?? 0) + Number(t.driver_bonus_minor ?? 0);
+    await db().updateTable("trips").set({ driver_adjustments_minor: -all }).where("trip_id", "=", tripId).execute();
+    const r = await refund(owner, tripId, 5000, { reasonCode: "driver_fault" });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body["driverShare"]).toEqual({ amountMinor: 0, currency: "SEK" });
+    expect(await takeBacks(tripId)).toEqual([]);
+    expect((await auditOf(tripId)).find((x) => x.action === "trip.refund")!.detail).toMatchObject({ reasonCode: "driver_fault" });
+  });
+});
+
+describe("step 4 still applies: the pick is in the request and the approver cannot change it", () => {
+  it("over the maximum → 202 with the reason; approved → the share is taken only then", async () => {
+    await setting(true, { SEK: 100 });
+    const tripId = await completedTrip();
+    const asked = await refund(owner, tripId, 5000, { reasonCode: "driver_fault" });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+    expect(await takeBacks(tripId)).toEqual([]);
+    const approval = await db().selectFrom("approvals").select("payload").where("approval_id", "=", String(asked.body["approvalId"])).executeTakeFirstOrThrow();
+    expect(approval.payload).toMatchObject({ reasonCode: "driver_fault", reasonSource: "picked" });
+    // The approver's body takes only a note: a reasonCode sent with it is dropped, the requester's pick stands.
+    const ok = await finance.post(`/admin/approvals/${String(asked.body["approvalId"])}/approve`, { note: "fine", reasonCode: "goodwill" });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(await refundRows(tripId)).toMatchObject([{ code: "driver_fault", fromDriver: true }]);
+    expect((await takeBacks(tripId))[0]!.amount).toBeLessThan(0);
+  });
+});
+
+describe("card disputes on the trip's payment", () => {
+  it("open → 409 trip_disputed; lost (partial) → the room is smaller; lost (full) → nothing left; won → full room", async () => {
+    const open = await completedTrip();
+    await dispute(open, "needs_response", 5000, false);
+    const refused = await refund(owner, open, 1000, { reasonCode: "goodwill" });
+    expect([refused.status, refused.body["reason"], refused.body["message"]]).toEqual([409, "trip_disputed", "The bank is handling a dispute for this ride. Refund after it is decided."]);
+    expect(await refundRows(open)).toEqual([]);
+
+    const partial = await completedTrip();
+    const fare = Number((await db().selectFrom("trips").select("fare_minor").where("trip_id", "=", partial).executeTakeFirstOrThrow()).fare_minor);
+    await dispute(partial, "lost", 5000, true);
+    expect((await refund(owner, partial, fare - 5000 + 1, { reasonCode: "goodwill" })).body["reason"]).toBe("refund_too_large");
+    expect((await refund(owner, partial, fare - 5000, { reasonCode: "goodwill" })).status).toBe(201);
+
+    const full = await completedTrip();
+    const fullFare = Number((await db().selectFrom("trips").select("fare_minor").where("trip_id", "=", full).executeTakeFirstOrThrow()).fare_minor);
+    await dispute(full, "lost", fullFare, true);
+    expect((await refund(owner, full, 1, { reasonCode: "driver_fault" })).body["reason"]).toBe("refund_too_large");
+    expect(await takeBacks(full)).toEqual([]);
+
+    const won = await completedTrip();
+    const wonFare = Number((await db().selectFrom("trips").select("fare_minor").where("trip_id", "=", won).executeTakeFirstOrThrow()).fare_minor);
+    await dispute(won, "won", wonFare, true);
+    expect((await refund(owner, won, wonFare, { reasonCode: "goodwill" })).status).toBe(201);
+  });
+});
