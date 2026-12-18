@@ -191,9 +191,10 @@ export async function cardAttempt<T>(db: Db, riderId: string, source: CardAttemp
 }
 
 /** contract walletBinding: an apple_pay / google_pay pm_ must be that wallet type and not another customer's (Stripe read). */
-export async function checkWalletPaymentMethod(card: StripeCardApi, input: { method: string; paymentMethodId: string; customerId: string }, ctx: AttemptCtx): Promise<void> {
+/** P1 step 8(b): returns the card behind the wallet (brand + last 4) from the same Stripe read, for the trip. */
+export async function checkWalletPaymentMethod(card: StripeCardApi, input: { method: string; paymentMethodId: string; customerId: string }, ctx: AttemptCtx): Promise<{ brand: string; last4: string }> {
   const pm = await card.paymentMethod(input.paymentMethodId);
-  if (pm.walletType === input.method && (pm.customerId === null || pm.customerId === input.customerId)) return;
+  if (pm.walletType === input.method && (pm.customerId === null || pm.customerId === input.customerId)) return { brand: pm.brand, last4: pm.last4 };
   ctx.source = "wallet_check";
   throw walletRefused();
 }
