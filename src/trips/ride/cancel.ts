@@ -23,6 +23,7 @@ import { creditTrip, earlyEndPrice, keptChange, type FrozenMoney } from "./finis
 import { noticeLanguage, tripZoneId } from "../../notifications/noticeLanguage.js";
 import { creditEndSet } from "../../finance/moveraCredit.js";
 import { receiptNumberSet } from "../../finance/taximeter.js";
+import { guardSellerSnapshot } from "../../finance/invoices.js";
 
 /* ---------------------------------------------------------------- no-show */
 
@@ -67,6 +68,8 @@ export async function markNoShow(trx: Trx, trip: TripRow, actor: "driver" | "adm
   } else if (fee) {
     await chargeRiderFee(trx, ended, "no_show", fee, now);
   }
+  // v0.18.226 (contract.json#sellerDetails.invoice.snapshot): the seller snapshot, in the ending transaction.
+  await guardSellerSnapshot(trx, ended, now);
   await stopSearch(trx, ended, now);
   await releaseDriver(trx, trip.driver_id, now);
   // A card fee is marked paid by card (chargeRiderFee): the answer shows the row as it is now.
@@ -176,6 +179,8 @@ export async function driverCancel(trx: Trx, driverId: string, tripId: string, b
       set: { ...money, ...keptChange(trip, money), cancellation: JSON.stringify(cancellation), end_info: JSON.stringify(info), ended_by_command: "cancel", ended_at: now, payment_status: "captured", cash_collected_minor: cashPart(trip, money.fare_minor - wallet - moveraCredit), wallet_applied_minor: wallet, ...creditSet, ...(await receiptNumberSet(trx, trip, now)) },
     });
     await creditTrip(trx, ended, now);
+    // v0.18.226 (contract.json#sellerDetails.invoice.snapshot): the seller snapshot, in the ending transaction.
+    await guardSellerSnapshot(trx, ended, now);
     // S5 J6 (contract.json#moneyBase.adminFare): the admin's change to the driver's pay is paid with the trip.
     await credit(trx, { driverId, tripId: ended.trip_id, kind: "adjustment", currency: ended.currency, amount: Number(ended.driver_adjustments_minor ?? 0) }, now);
     await settleDebt(trx, ended, debt, money.fare_minor, now);

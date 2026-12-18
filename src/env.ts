@@ -2,7 +2,7 @@ import { z } from "zod";
 import { parseExtraTestPhones } from "./auth/testPhones.js";
 import { smsStartupWarnings } from "./sms/elks.js";
 import { infobipStartupWarnings } from "./sms/providers.js";
-import { stripeKeyStatus } from "./payments/stripeKeys.js";
+import { stripeKeyStatus, webhookSecretsOk } from "./payments/stripeKeys.js";
 import { GOOGLE_PER_MINUTE_DEFAULT, GOOGLE_TIMEOUT_MS_DEFAULT } from "./maps/googleRoutes.js";
 import { OSRM_BREAKER_COOLDOWN_SECONDS_DEFAULT, OSRM_BREAKER_FAILURES_DEFAULT, OSRM_TIMEOUT_MS_DEFAULT } from "./maps/osrmSettings.js";
 import { READ_RETRY_DEFAULTS } from "./realtime/retry.js";
@@ -227,6 +227,24 @@ const schema = z.object({
   ADMIN_TEST_NAME: z.string().min(1).max(120).optional(),
   ADMIN_TEST_PASSWORD_RESET: z.string().min(1).max(200).optional(),
   /**
+   * v0.18.226 (contract.json#adminTwoFactor, fix plan 13a): the key that seals admins' two-step sign-in secrets
+   * (AES-256-GCM): 32 random bytes, base64. Set on the TEST and PROD servers before the deploy, never in the repository.
+   * Fable F5: the server starts without it (one warning): then 2FA cannot be set up or required (503
+   * totp_unavailable); a value that is not 32 bytes base64 is still a start error. Never logged.
+   */
+  ADMIN_TOTP_KEY: z
+    .string()
+    .refine((v) => Buffer.from(v, "base64").length === 32, "32 bytes, base64")
+    .optional(),
+  /**
+   * v0.18.226 (adminTwoFactor.testRobot): the authenticator secret (base32) of ADMIN_TEST_EMAIL, so automated checks on
+   * staging can compute its codes; set at start. Staging and development only (refused in production).
+   */
+  ADMIN_TEST_TOTP_SECRET: z
+    .string()
+    .regex(/^[A-Z2-7]{16,64}$/, "base32 (A-Z, 2-7), 16 to 64 characters")
+    .optional(),
+  /**
    * Push (contract v0.18.3 R7): the Firebase service account JSON (project movera-200b2). Sends every bell notice as an
    * FCM push and serves GET /push/config. Unset or unusable: push is off, nothing else changes. Never logged.
    */
@@ -349,6 +367,7 @@ const schema = z.object({
       ["SEED_TEST_ON_START", env.SEED_TEST_ON_START],
       ["ADMIN_BOOTSTRAP_EMAIL", env.ADMIN_BOOTSTRAP_EMAIL !== undefined],
       ["ADMIN_TEST_EMAIL", env.ADMIN_TEST_EMAIL !== undefined],
+      ["ADMIN_TEST_TOTP_SECRET", env.ADMIN_TEST_TOTP_SECRET !== undefined],
       ["MOVERA_EXTRA_TEST_PHONES", env.MOVERA_EXTRA_TEST_PHONES.length > 0],
       ["LOAD_COUNTERS", env.LOAD_COUNTERS],
     ] as const;
@@ -418,5 +437,7 @@ export function startupWarnings(env: Env): string[] {
   if (stripe.mode === "off" && stripe.reason !== "no_keys") out.push(`Stripe keys are not usable (${stripe.reason}): card payments are off.`);
   // Fable security M9: card flows can run but the Connect endpoint has no secret: driver account and payout events are lost.
   if (stripe.mode !== "off" && !env.STRIPE_CONNECT_WEBHOOK_SECRET) out.push("STRIPE_CONNECT_WEBHOOK_SECRET is not set: Stripe Connect events (driver accounts, payouts) are not received while card payments are on.");
+  // Fable step 7 G1: set but not usable (a bad item, an empty item or more than two): named, never its value.
+  else if (stripe.mode !== "off" && !webhookSecretsOk(env.STRIPE_CONNECT_WEBHOOK_SECRET)) out.push("STRIPE_CONNECT_WEBHOOK_SECRET is not valid (one or two whsec_ secrets, comma-separated): Stripe Connect events (driver accounts, payouts) are not received while card payments are on.");
   return out;
 }

@@ -42,7 +42,7 @@ describe("the built app carries the production load-shedding hooks", () => {
 
   beforeAll(async () => {
     database = await freshDatabase();
-    const env = readEnv({ MOVERA_ENV: "production", DATABASE_URL: database.url, JWT_SECRET: SECRET, DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64"), MIGRATE_ON_START: "false", TRUST_PROXY_HOPS: "1" });
+    const env = readEnv({ MOVERA_ENV: "production", DATABASE_URL: database.url, JWT_SECRET: SECRET, ADMIN_TOTP_KEY: Buffer.alloc(32, 7).toString("base64"), DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64"), MIGRATE_ON_START: "false", TRUST_PROXY_HOPS: "1" });
     app = await buildApp({ env, logger: false, db: database.db, shed: { maxPoolWaiting: 200, maxLoopDelayMs: 0, poolWaiting: () => waiting } });
     // As every other test app: buildApp without a shed option (limits off, gone-client hooks on).
     plain = await buildApp({ env, logger: false, db: database.db });

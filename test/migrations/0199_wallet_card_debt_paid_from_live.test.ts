@@ -32,7 +32,8 @@ describe("0199_wallet_card_debt_paid on a database at 0198", () => {
     await entry("wlt_old_fee", "fee");
     await expect(entry("wlt_new_early", "card_debt_paid")).rejects.toThrow();
     const before = (await q(`SELECT * FROM wallet_entries`)).rows;
-    expect(await migrate(database.pool)).toEqual(["0199_wallet_card_debt_paid.sql"]);
+    // Merge-proof (P1's filter, Fable rehearsal 3 Stage C): main also adds 0210+; only this file's own migration is asserted.
+    expect((await migrate(database.pool)).filter((f) => f.startsWith("0199_"))).toEqual(["0199_wallet_card_debt_paid.sql"]);
     expect((await q(`SELECT * FROM wallet_entries`)).rows).toEqual(before);
     for (const kind of ["topup", "charge", "refund", "payout", "adjustment", "fee", "debt_paid", "card_debt_paid"]) await entry(`wlt_${kind}`, kind);
     await expect(entry("wlt_nonsense", "nonsense")).rejects.toThrow();

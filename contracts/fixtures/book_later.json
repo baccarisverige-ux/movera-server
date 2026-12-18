@@ -1,8 +1,8 @@
 {
-  "note": "v0.18.17 contract.json#bookLater.plan: when each step of a booked ride happens. settings override configDefaults.reservations. Times are UTC. riderCancel (v0.18.49 §71, owner Q10): free while minutesBefore >= freeMin (the category's reservation cancel fee rule), else the fee; freeChangeBeforeMin is listed only to show that it no longer decides.",
+  "note": "v0.18.17 contract.json#bookLater.plan: when each step of a booked ride happens. settings override configDefaults.reservations. Times are UTC. riderCancel (v0.18.49 §71, owner Q10): free while minutesBefore >= freeMin (the category's reservation cancel fee rule), else the fee; freeChangeBeforeMin is listed only to show that it no longer decides. v0.18.227 BOOK-MAX-6-DAYS: the default window is 6 days (six_days_ok / six_days_plus_one_minute); ninety_days_ok now names a zone that stores 90 (live zones keep their stored value).",
   "defaults": {
     "minAheadMin": 15,
-    "maxAheadDays": 90,
+    "maxAheadDays": 6,
     "soonBeforeMin": 30,
     "exclusiveBeforeMin": 20,
     "radarBeforeMin": 15,
@@ -81,10 +81,37 @@
       }
     },
     {
+      "id": "six_days_ok",
+      "bookedAt": "2026-11-05T07:00:00Z",
+      "scheduledAt": "2026-11-11T07:00:00Z",
+      "settings": {
+        "homePopup": false
+      },
+      "expect": {
+        "mode": "list",
+        "dispatchAt": "2026-11-11T06:30:00Z",
+        "popupAt": null,
+        "openAllAt": null,
+        "noDriverAt": "2026-11-11T06:50:00Z",
+        "riderReminderAt": "2026-11-11T06:00:00Z",
+        "freeChangeUntil": "2026-11-11T06:00:00Z"
+      }
+    },
+    {
+      "id": "six_days_plus_one_minute",
+      "bookedAt": "2026-11-05T07:00:00Z",
+      "scheduledAt": "2026-11-11T07:01:00Z",
+      "settings": {},
+      "expect": {
+        "error": "booking_too_far"
+      }
+    },
+    {
       "id": "ninety_days_ok",
       "bookedAt": "2026-11-05T07:00:00Z",
       "scheduledAt": "2027-02-03T07:00:00Z",
       "settings": {
+        "maxAheadDays": 90,
         "homePopup": false
       },
       "expect": {

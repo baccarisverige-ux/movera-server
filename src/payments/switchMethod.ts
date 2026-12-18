@@ -24,7 +24,7 @@ import "./cardSchema.js";
  * pile of holds on the rider's cards.
  */
 export const MAX_SWITCHES = 3;
-type SwitchBody = { expectedVersion: number; paymentMethod: string; paymentMethodId?: string | undefined };
+type SwitchBody = { expectedVersion: number; paymentMethod: string; paymentMethodId?: string | undefined; walletAgreement?: { version: number; accepted: boolean } | undefined };
 
 const switchKey = (trip: TripRow, body: SwitchBody) => `ride_switch:${trip.trip_id}:${trip.version}:${body.paymentMethod}:${body.paymentMethodId ?? ""}`;
 
@@ -66,7 +66,7 @@ export async function prepareSwitchHold(db: Db, riderId: string, tripId: string,
   const tries = await db.selectFrom("card_ops").select("op_key").where("kind", "=", "switch_hold").where("ref_id", "=", trip.trip_id).where("status", "=", "declined").where((eb) => eb.or([eb("op_key", "=", base), eb(sql<string>`starts_with(op_key, ${`${base}:`})`, "=", sql<string>`true`)])).execute();
   const key = tries.length > 0 ? `${base}:${tries.length}` : base;
   try {
-    return await placeCardHold(db, { tripId: trip.trip_id, riderId, zoneId: trip.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, currency: trip.currency, amountMinor: Number(trip.fare_minor ?? 0) - Number(trip.wallet_applied_minor ?? 0), idempotencyKey: key, bindToTrip: true }, now);
+    return await placeCardHold(db, { tripId: trip.trip_id, riderId, zoneId: trip.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, walletAgreement: body.walletAgreement, currency: trip.currency, amountMinor: Number(trip.fare_minor ?? 0) - Number(trip.wallet_applied_minor ?? 0), idempotencyKey: key, bindToTrip: true, attempt: reconfirm ? "reconfirm" : "switch" }, now, db);
   } catch (e) {
     if (e instanceof ApiError && e.options.reason === "payment_declined" && !(body.paymentMethodId ?? "").startsWith("pi_")) {
       await db.insertInto("card_ops").values({ op_key: key, kind: "switch_hold", ref_id: trip.trip_id, status: "declined", stripe_id: null, result: null, payload: null, created_at: now, done_at: now }).onConflict((oc) => oc.column("op_key").doNothing()).execute();
@@ -91,7 +91,7 @@ export async function switchPaymentMethod(trx: Trx, riderId: string, tripId: str
   if (sameMethod(trip, body) && !reconfirm) return trip;
   if (trip.ended_at !== null) throw new ApiError("invalid_transition", "This ride has ended.", { reason: "trip_ended" });
   if (wanted === "cash") {
-    if (isCardMethod(trip.payment_method) || trip.ride_profile === "business") throw badRequest("A ride paid by card, Apple Pay or Google Pay is always paid that way.", "payment_method_locked");
+    if (isCardMethod(trip.payment_method)) throw badRequest("A ride paid by card, Apple Pay or Google Pay is always paid that way.", "payment_method_locked");
     await checkPaymentMethod(trx, trip.zone_id, "cash", supported);
     return touchTrip(trx, trip, { payment_method: "cash", payment_method_id: null }, now);
   }

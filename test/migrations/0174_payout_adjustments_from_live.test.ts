@@ -45,7 +45,8 @@ describe("0174_payout_adjustments on a database at 0172", () => {
     const itemsBefore = (await q(`SELECT * FROM card_transfer_items ORDER BY trip_id`)).rows;
 
     // 0173_airport_pickups (v0.18.224, contracts main) and 0175_card_review_fixes (v0.18.223 Fable 2 card fixes) follow in the same start.
-    expect(await migrate(database.pool)).toEqual(["0173_airport_pickups.sql", "0174_payout_adjustments.sql", "0175_card_review_fixes.sql", "0176_refund_destination_card.sql", "0177_card_transfer_refusals.sql", "0198_card_debt_wallet.sql", "0199_wallet_card_debt_paid.sql"]);
+    // Merge-proof (Fable rehearsal): later branches add 0185+; only this file's range is asserted.
+    expect((await migrate(database.pool)).filter((f) => f < "0185")).toEqual(["0173_airport_pickups.sql", "0174_payout_adjustments.sql", "0175_card_review_fixes.sql", "0176_refund_destination_card.sql", "0177_card_transfer_refusals.sql", "0178_card_testing_limits.sql", "0179_bank_change_hold.sql", "0180_phone_change_tries.sql", "0181_admin_totp.sql", "0182_second_approval.sql", "0183_admin_audit_append_only.sql", "0184_refund_reason.sql"]);
     const rows = (await q(`SELECT dispute_id, entry_id, held_payout_id FROM card_dispute_adjustments ORDER BY dispute_id`)).rows;
     expect(rows).toEqual([
       { dispute_id: "dp_held", entry_id: null, held_payout_id: "pyt_old" },

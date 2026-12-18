@@ -72,7 +72,7 @@ describe("1 BLOCKER: the cancel of an OLD or EXTRA hold never marks the trip's g
     const tripId = booked.body["tripId"] as string;
     const oldPi = (await tripRow(tripId)).payment_intent_id!;
     const v = (await rider.get(`/trips/${tripId}`)).body["version"];
-    const sw = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, paymentMethod: "google_pay", paymentMethodId: `pm_gp_${tripId}` });
+    const sw = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, paymentMethod: "google_pay", walletAgreement: { version: 1, accepted: true }, paymentMethodId: `pm_gp_${tripId}` });
     expect(sw.status, JSON.stringify(sw.body)).toBe(200);
     const good = await tripRow(tripId);
     expect(good.payment_intent_id).not.toBe(oldPi);

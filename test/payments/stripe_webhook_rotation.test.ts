@@ -87,3 +87,30 @@ describe("M9: the Connect secret missing is named", () => {
     expect(alert?.title).toMatch(/Connect webhook secret/);
   });
 });
+
+describe("Fable step 7 G1: every webhook secret in the list is checked; at most two (new, old)", () => {
+  const keys = { MOVERA_ENV: "staging" as const, STRIPE_SECRET_KEY: "sk_test_x", STRIPE_PUBLISHABLE_KEY: "pk_test_x" };
+  it("platform secret: a bad item, an empty item or a third item = off bad_webhook_secret; one or two good ones = on", async () => {
+    const { stripeKeyStatus } = await import("../../src/payments/stripeKeys.js");
+    for (const hook of ["whsec_a,junk", "whsec_a,", ",whsec_a", "whsec_a,,whsec_b", "whsec_a,whsec_b,whsec_c", "whsec_"]) {
+      expect(stripeKeyStatus({ ...keys, STRIPE_WEBHOOK_SECRET: hook }), hook).toEqual({ mode: "off", reason: "bad_webhook_secret" });
+    }
+    for (const hook of ["whsec_a", "whsec_new,whsec_old", " whsec_new , whsec_old "]) expect(stripeKeyStatus({ ...keys, STRIPE_WEBHOOK_SECRET: hook }), hook).toEqual({ mode: "test" });
+  });
+
+  it("Connect secret: a bad list answers 503 payments_unavailable (never verified with the bad item) and is named at startup", async () => {
+    const { default: Fastify } = await import("fastify");
+    const { stripeWebhookRoutes } = await import("../../src/payments/stripeWebhook.js");
+    for (const bad of ["whsec_c,junk", "whsec_c,whsec_d,whsec_e"]) {
+      const app = Fastify();
+      await stripeWebhookRoutes(app, { db: sim.database.db, stripe: { ...fake.api, webhookSecret: NEW }, uses: {}, connectSecret: bad, clock: () => sim.clock.now });
+      const raw = JSON.stringify({ livemode: false, ...ping() });
+      const res = await app.inject({ method: "POST", url: "/api/v1/webhooks/stripe-connect", headers: { "content-type": "application/json", "stripe-signature": stripeSignatureHeader(raw, "whsec_c", sim.clock.now) }, payload: raw });
+      expect(res.statusCode, bad).toBe(503); // payments_unavailable (the bare test app has no Movera error body)
+      await app.close();
+    }
+    const env = { MOVERA_ENV: "staging", DATABASE_URL: "postgres://u:p@h/d", JWT_SECRET: "j".repeat(40), STRIPE_SECRET_KEY: "sk_test_x", STRIPE_PUBLISHABLE_KEY: "pk_test_x", STRIPE_WEBHOOK_SECRET: "whsec_x" };
+    expect(startupWarnings(readEnv({ ...env, STRIPE_CONNECT_WEBHOOK_SECRET: "whsec_c,junk" })).join(" ")).toMatch(/STRIPE_CONNECT_WEBHOOK_SECRET is not valid/);
+    expect(startupWarnings(readEnv({ ...env, STRIPE_CONNECT_WEBHOOK_SECRET: "whsec_c,whsec_d" })).join(" ")).not.toMatch(/STRIPE_CONNECT_WEBHOOK_SECRET/);
+  });
+});

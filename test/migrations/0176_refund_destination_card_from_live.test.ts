@@ -42,8 +42,12 @@ describe("0176_refund_destination_card on a database at 0175", () => {
     await expect(add("rfd_card_before", "card")).rejects.toThrow(); // at 0175 card is refused
     const before = (await q(`SELECT * FROM refunds ORDER BY refund_id`)).rows;
 
-    expect(await migrate(database.pool)).toEqual(["0176_refund_destination_card.sql", "0177_card_transfer_refusals.sql", "0198_card_debt_wallet.sql", "0199_wallet_card_debt_paid.sql"]);
-    expect((await q(`SELECT * FROM refunds ORDER BY refund_id`)).rows).toEqual(before);
+    // Merge-proof (Fable rehearsal): later branches add 0185+; only this file's range is asserted.
+    expect((await migrate(database.pool)).filter((f) => f < "0185")).toEqual(["0176_refund_destination_card.sql", "0177_card_transfer_refusals.sql", "0178_card_testing_limits.sql", "0179_bank_change_hold.sql", "0180_phone_change_tries.sql", "0181_admin_totp.sql", "0182_second_approval.sql", "0183_admin_audit_append_only.sql", "0184_refund_reason.sql"]);
+    // 0184 (P1 step 5) adds reason_code (NULL), driver_share_minor (0) and driver_entry_id (NULL) to every row; the rest is as it was.
+    const after = (await q(`SELECT * FROM refunds ORDER BY refund_id`)).rows as Array<Record<string, unknown>>;
+    expect(after.map(({ reason_code: _r, driver_share_minor: _s, driver_entry_id: _e, ...rest }) => rest)).toEqual(before);
+    expect(after.map((r) => [r["reason_code"], r["driver_share_minor"], r["driver_entry_id"]])).toEqual(before.map(() => [null, "0", null]));
     await add("rfd_card", "card");
     await expect(add("rfd_other", "cash")).rejects.toThrow();
 

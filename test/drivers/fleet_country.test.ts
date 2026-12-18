@@ -5,7 +5,7 @@ import { requestJoin } from "../../src/drivers/invitations.js";
 import { fleetEarnings, submitOnboarding } from "../../src/drivers/onboarding.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
-import { insertDriver, signup } from "../support/seed.js";
+import { insertDriver, recordVatAnswer, signup } from "../support/seed.js";
 import { call, signIn, testWorld } from "../support/world.js";
 
 /**
@@ -65,6 +65,7 @@ beforeAll(async () => {
   seFleetId = fleet.fleetId;
   // v0.18.159 (fleetNeedsCar): a fleet is approved only with at least one car.
   expect((await call(app, "POST", "/driver/vehicles", owner, { make: "Volvo", model: "V60", color: "Black", seats: 4, year: 2022, plate: "FNC 100", fuel: "hybrid" })).statusCode).toBe(201);
+  await recordVatAnswer(database.db, seFleetId);
   seCode = (await call(app, "POST", `/admin/fleets/${seFleetId}/review`, admin.headers, { expectedVersion: fleet.version, decision: "approved" })).json().code;
 });
 afterAll(async () => {
@@ -198,6 +199,7 @@ describe("BQ-FLEETCUR MF1: an owner moving his fleet to France and a Swedish dri
     const ownerId = (await call(app, "POST", "/driver/onboarding", ownerHeaders, signup(details()))).json().driverId as string;
     await call(app, "POST", "/driver/vehicles", ownerHeaders, { make: "Volvo", model: "V60", color: "Black", seats: 4, year: 2022, plate: `FNC ${first}`, fuel: "hybrid" }); // v0.18.159 (fleetNeedsCar): a fleet is approved only with at least one car.
     const f = (await call(app, "GET", "/driver/fleet", ownerHeaders)).json().fleet;
+    await recordVatAnswer(database.db, f.fleetId);
     const code = (await call(app, "POST", `/admin/fleets/${f.fleetId}/review`, admin.headers, { expectedVersion: f.version, decision: "approved" })).json().code as string;
     const member = await insertDriver(database.db);
     await database.db.updateTable("drivers").set({ account_type: "driver", country: "SE", zone_ids: ["Z001"] }).where("driver_id", "=", member).execute();
