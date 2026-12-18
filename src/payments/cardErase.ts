@@ -41,6 +41,8 @@ export async function eraseStripeCustomers(db: Db, now: Date, limit = 50): Promi
         // Fable follow-up: her card rows keep no card details (the rows stay as records, removed; last4 "0000" because
         // the column must hold four digits, CHECK in 0172).
         await trx.updateTable("rider_cards").set({ brand: "", last4: "0000", exp_month: null, exp_year: null, consent_text: null, removed_at: sql`coalesce(removed_at, ${now})` }).where("rider_id", "=", row.ref_id).execute();
+        // P1 step 8(b) B6: her trips lose the card brand + last 4 with her card data (trips themselves are kept).
+        await trx.updateTable("trips").set({ payment_card_brand: null, payment_card_last4: null }).where("rider_id", "=", row.ref_id).where("payment_card_brand", "is not", null).execute();
         await eraseWalletAgreements(trx, row.ref_id); // v0.18.226 P1 step 6 (cardPayments.walletAgreement.erasure)
       });
       await noteSuccess(db, row.op_key);
