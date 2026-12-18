@@ -27,7 +27,7 @@ describe("0212 on a database at everything below it", () => {
     cpSync(MIGRATIONS_DIR, live, { recursive: true, filter: (src) => !/\/(021[2-9]|02[2-9]\d|0[3-9]\d\d)_[^/]*\.sql$/.test(src) });
     expect((await migrate(database.pool, live)).every((f) => f < "0212")).toBe(true);
     const q = (text: string, values: unknown[] = []) => database!.pool.query(text, values);
-    expect((await migrate(database.pool)).filter((f) => f.startsWith("021") && f >= "0212")).toEqual(["0212_wallet_agreements.sql"]);
+    expect((await migrate(database.pool)).filter((f) => f.startsWith("0212_"))).toEqual(["0212_wallet_agreements.sql"]);
     const rider = { rider_id: await insertRider(database.db) };
     {
       const row = [rider.rider_id, "apple_pay", 1, "a".repeat(64), "sv"];

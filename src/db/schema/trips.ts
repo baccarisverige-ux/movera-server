@@ -49,6 +49,9 @@ export interface TripsTable {
   hold_amount_minor: ColumnType<string | null, number | string | null | undefined, number | string | null>;
   hold_expires_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   card_state: ColumnType<"held" | "captured" | "released" | "debt" | null, "held" | "captured" | "released" | "debt" | null | undefined, "held" | "captured" | "released" | "debt" | null>;
+  /** P1 step 8(b) (migration 0213): the card behind the ride's hold (brand lower case as Stripe gives it, last 4); null before. */
+  payment_card_brand: ColumnType<string | null, string | null | undefined, string | null>;
+  payment_card_last4: ColumnType<string | null, string | null | undefined, string | null>;
   card_captured_minor: ColumnType<string | null, number | string | null | undefined, number | string | null>;
   card_available_on: ColumnType<Date | null, Date | null | undefined, Date | null>;
   /** Fable 2 M4 (migration 0175): personal | business; null = personal. A business ride is never paid in cash. */
