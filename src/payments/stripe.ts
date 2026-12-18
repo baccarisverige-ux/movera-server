@@ -20,7 +20,8 @@ export class StripeRefused extends Error {
 }
 /** v0.18.223 (contract.json#cardPayments): Stripe refused the card (HTTP 402 card_error). Never an outage. */
 export class CardDeclined extends Error {
-  constructor(readonly declineCode: string) {
+  // v0.18.228 (contract.json#debtWallet.hardStop): + Stripe's advice_code of the decline (do_not_try_again, confirm_card_data, try_again_later).
+  constructor(readonly declineCode: string, readonly adviceCode?: string) {
     super(`card declined: ${declineCode}`);
     this.name = "CardDeclined";
   }
@@ -151,7 +152,8 @@ export interface StripeCardApi {
   hold(input: { amountMinor: number; currency: string; customerId: string; paymentMethodId: string; metadata: Record<string, string>; idempotencyKey: string; offSession?: boolean }): Promise<CardIntent>;
   capture(input: { paymentIntentId: string; amountMinor: number; idempotencyKey: string }): Promise<CardIntent>;
   /** An off-session charge on a saved card (the difference above the hold, a debt retry). */
-  charge(input: { amountMinor: number; currency: string; customerId: string; paymentMethodId: string; metadata: Record<string, string>; idempotencyKey: string }): Promise<CardIntent>;
+  /** v0.18.228 (contract.json#debtWallet.payNow): offSession false = the rider is in the app (Pay now): no off_session, 3-D Secure may answer requires_action. Default off-session. */
+  charge(input: { amountMinor: number; currency: string; customerId: string; paymentMethodId: string; metadata: Record<string, string>; idempotencyKey: string; offSession?: boolean }): Promise<CardIntent>;
   cancel(paymentIntentId: string): Promise<void>;
   retrieveIntent(id: string): Promise<StoredIntent>;
   /** Held (requires_capture / requires_action) PaymentIntents made in the window, for the orphan sweep. */
@@ -235,7 +237,7 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
       const error = (body["error"] ?? {}) as Record<string, unknown>;
       const code = String(error["code"] ?? "");
       if (code === "charge_already_refunded") throw new AlreadyRefunded();
-      if (res.status === 402 || error["type"] === "card_error") throw new CardDeclined(String(error["decline_code"] ?? code ?? "card_declined"));
+      if (res.status === 402 || error["type"] === "card_error") throw new CardDeclined(String(error["decline_code"] ?? code ?? "card_declined"), typeof error["advice_code"] === "string" ? error["advice_code"] : undefined);
       if (res.status === 400 && error["type"] === "invalid_request_error") throw new StripeRefused(code || "invalid_request");
       throw new ApiError("unavailable", "The card payment service did not answer.", { reason: "payments_unavailable" });
     }
@@ -319,8 +321,10 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     async capture({ paymentIntentId, amountMinor, idempotencyKey }) {
       return intent(await post(`payment_intents/${encodeURIComponent(paymentIntentId)}/capture`, { amount_to_capture: String(amountMinor), "expand[]": "latest_charge.balance_transaction" }, idempotencyKey));
     },
-    async charge({ amountMinor, currency, customerId, paymentMethodId, metadata, idempotencyKey }) {
-      const form = meta({ amount: String(amountMinor), currency: currency.toLowerCase(), customer: customerId, payment_method: paymentMethodId, off_session: "true", confirm: "true", statement_descriptor_suffix: STATEMENT_SUFFIX, "expand[]": "latest_charge.balance_transaction" }, metadata);
+    async charge({ amountMinor, currency, customerId, paymentMethodId, metadata, idempotencyKey, offSession }) {
+      // v0.18.228 (debtWallet.payNow): an on-session charge (the rider is in the app) may ask for 3-D Secure (requires_action).
+      const session: Record<string, string> = offSession === false ? { "automatic_payment_methods[enabled]": "true", "automatic_payment_methods[allow_redirects]": "never" } : { off_session: "true" };
+      const form = meta({ amount: String(amountMinor), currency: currency.toLowerCase(), customer: customerId, payment_method: paymentMethodId, ...session, confirm: "true", statement_descriptor_suffix: STATEMENT_SUFFIX, "expand[]": "latest_charge.balance_transaction" }, metadata);
       return intent(await post("payment_intents", form, idempotencyKey));
     },
     async cancel(paymentIntentId) {

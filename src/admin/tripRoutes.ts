@@ -25,6 +25,7 @@ import { audit } from "./audit.js";
 import { adminAdjust, adminAssign, adminCancel, adminComplete, adminDriverBonus, adminNoShow, adminPinUnlock, adminRadarGroup, adminReassign, adminStopRadarZone, adminRefund, REFUND_REASON_CODES, adminTrip, markRefundPaid, nearbyDrivers, tripOffers } from "./trips.js";
 import { feeRefundGate, SecondFactorBody } from "./secondApproval.js";
 import { withSecondFactorFailures } from "./secondFactor.js";
+import { entriesForApp, withCardDebtView } from "../payments/cardDebtWallet.js";
 
 /** contract §3.1, §7: the admin's trip tools, lists, account status, audit; the rider's wallet and refunds. */
 
@@ -318,11 +319,11 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     const who = await authenticate(request, guard, ["rider"]);
     // v0.18.28 (owner Q4): ?currency= picks the balance; without it, the currency of the rider's zone.
     const { currency } = parseBody(z.object({ currency: z.string().regex(/^[A-Z]{3}$/).optional() }), request.query);
-    return getWallet(deps.db, who.subjectId, deps.currency, currency);
+    return withCardDebtView(deps.db, who.subjectId, await getWallet(deps.db, who.subjectId, deps.currency, currency), request.headers["x-contract-version"]); // v0.18.228 debtWallet.shownBalance
   });
   app.get(`${API_PREFIX}/wallet/entries`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
-    return walletEntries(deps.db, who.subjectId, clean(parseBody(z.object({ ...Page, ...When }), request.query)));
+    return entriesForApp(await walletEntries(deps.db, who.subjectId, clean(parseBody(z.object({ ...Page, ...When }), request.query))), request.headers["x-contract-version"]); // v0.18.228 debtWallet.olderApps
   });
   app.get(`${API_PREFIX}/rider/refunds`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
