@@ -124,6 +124,9 @@ describe("C1 a card refund is paid once: back to the card, never also to the wal
   });
 
   it("card ride with an open card debt 50, refund 30: a card row, the debt is lowered to 20, wallet call 409, wallet unchanged, no Stripe refund", async () => {
+    // v0.18.228 (debtWallet.creditPaysDebt, W3): Movera credit left by earlier tests would pay the new debt at once;
+    // this test is about a refund on an OPEN debt, so the rider starts with an empty wallet.
+    await sim.database.db.deleteFrom("rider_wallets").where("rider_id", "=", rider.id).execute();
     const tripId = await heldCardTrip(200, 150);
     fake.state.declineCharge = true;
     await sweep();
@@ -148,8 +151,11 @@ describe("C1 a card refund is paid once: back to the card, never also to the wal
     const [row] = await refundsOf(tripId);
     expect(row).toMatchObject({ destination: null, choices: ["wallet", "swish", "bank"], amount: sek(80) });
     const before = await walletOf(rider.id);
+    // v0.18.228 (debtWallet.creditPaysDebt, W3): money put in the wallet first pays the rider's open card debts (here the
+    // 20 left by the test above), oldest first; only the rest stays as credit.
+    const open = (await sim.database.db.selectFrom("rider_card_debts").select("amount_minor").where("rider_id", "=", rider.id).where("status", "in", ["open", "next_payment"]).execute()).reduce((s, d) => s + Number(d.amount_minor), 0);
     expect((await rider.post(`/rider/refunds/${String(row!["refundId"])}/destination`, { method: "wallet" })).status).toBe(200);
-    expect(await walletOf(rider.id)).toBe(before + 80);
+    expect(await walletOf(rider.id)).toBe(before + 80 - Math.min(80, open));
     expect(fake.refunds).toEqual([]);
   });
 });

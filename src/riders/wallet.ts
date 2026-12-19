@@ -6,6 +6,7 @@ import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { parseBody } from "../http/validate.js";
 import "./walletSchema.js";
+import { creditPaysCardDebt } from "../payments/cardDebtWallet.js";
 
 /**
  * The rider's wallet (contract §1 "wallet": one balance per currency, used first; v0.18.28 owner Q4) and where a refund goes (owner decision 30):
@@ -95,6 +96,7 @@ export async function creditWallet(trx: Trx, riderId: string, amount: { amountMi
   await trx.insertInto("wallet_entries").values({ entry_id: entryId, rider_id: riderId, kind, currency: amount.currency, amount_minor: amount.amountMinor, trip_id: tripId, at: now }).execute();
   // S5 J8 (must-fix 5): money in the wallet lowers the debt; the oldest fee rows it covers say paid (by credit).
   await settleFeesToWallet(trx, riderId, amount.currency, null, now);
+  await creditPaysCardDebt(trx, riderId, amount.currency, now); // v0.18.228 debtWallet.creditPaysDebt (W3)
   return entryId;
 }
 

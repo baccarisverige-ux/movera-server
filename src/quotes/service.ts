@@ -24,6 +24,7 @@ import { haversineKm } from "../maps/routing.js";
 import { checkMinTrip, minTripMetersOf } from "./minTrip.js";
 import { quoteDiscounter, type QuoteDiscountView } from "../promotions/wire.js";
 import { discountViewOf, quotePickupLockMeters, lockConditions, lockResult, lockRootOf, riderPays, rowRiderPays, type LockCheck, type LockRoot, type PriceLock } from "./pickupLock.js";
+import { quoteCardDebt } from "../payments/cardDebtWallet.js";
 
 /**
  * POST /quotes (contract §3.5, §7): a price per category for one route, from the pickup zone's published pricing
@@ -72,6 +73,7 @@ export type QuoteView = {
   routePolyline?: string;
   /** S5 J8 (contract v0.18.84 debtModel.quoteInfo): the rider's debt in the quote's currency, information only. */
   walletDebt?: { amountMinor: number; currency: string };
+  cardDebt?: { amountMinor: number; currency: string };
   /** v0.18.213 (contract.json#promotions.quote): Movera's discount on this price; `total` stays the full price. Absent = none. */
   appliedDiscount?: QuoteDiscountView;
   /** v0.18.222 (contract.json#pickupLock): present only on a category where the lock conditions a-d held. */
@@ -176,6 +178,7 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
   // under the price, information only, in THIS zone's currency (v0.18.7 Q3: never another currency's debt).
   const debtHere = await riderDebt(trx, riderId, pricing.document.currency);
   const walletDebt = debtHere > 0 && contractAtLeast(options.contractVersion, DEBT_MODEL_SINCE) ? { walletDebt: { amountMinor: debtHere, currency: pricing.document.currency } } : {};
+  const cardDebt = await quoteCardDebt(trx, riderId, pricing.document.currency, options.contractVersion); // v0.18.228 debtWallet.nextRide
 
   // v0.7.1 (§3.5, §16): the rider's fixed route; the airport fees from the airport zones (the server decides).
   const extras: PriceExtras = { ...riderExtras(body as unknown as Record<string, unknown>), ...(await airportExtras(trx, body.pickup, body.dropoff)) };
@@ -270,6 +273,7 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
       ...(leg.source === "google" && leg.polyline ? { routePolyline: leg.polyline } : {}),
       ...(fare.surgeMultiplier > 1 ? { surge: { multiplier: fare.surgeMultiplier, ...(surge.until ? { until: surge.until } : {}) } } : {}),
       ...walletDebt,
+      ...cardDebt,
       ...(appliedDiscount ? { appliedDiscount } : {}),
       // Only when on: with the radius 0 the answer is exactly today's (test/e2e/43_pickup_lock_meters0).
       ...(lockMeters > 0 ? { pickupLockMeters: lockMeters } : {}),

@@ -6,6 +6,7 @@ export * from "./schema/riders.js";
 export * from "./schema/drivers.js";
 export * from "./schema/fleets.js";
 export * from "./schema/documents.js";
+export * from "./schema/documentNumbers.js";
 export * from "./schema/telemetry.js";
 export * from "./schema/trips.js";
 export * from "./schema/auth.js";

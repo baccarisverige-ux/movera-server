@@ -95,7 +95,7 @@ export async function queueTripRefund(trx: Trx, trip: { trip_id: string; payment
   if (!trip.payment_intent_id || !trip.card_state || trip.card_state === "held" || trip.card_state === "released") return { debtCut: 0, queued: 0 };
   let left = refundMinor;
   let debtCut = 0;
-  const debt = await trx.selectFrom("rider_card_debts").select(["debt_id", "amount_minor"]).where("trip_id", "=", trip.trip_id).where("status", "in", ["open", "next_payment"]).forUpdate().executeTakeFirst();
+  const debt = await trx.selectFrom("rider_card_debts").select(["debt_id", "amount_minor"]).where("trip_id", "=", trip.trip_id).where("status", "in", ["open", "next_payment", "disputed"]).forUpdate().executeTakeFirst();
   if (debt) {
     debtCut = Math.min(left, Number(debt.amount_minor));
     left -= debtCut;

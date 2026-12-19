@@ -109,6 +109,7 @@ describe("admin drivers list (S06 F9)", () => {
     // The page, then locations, active trips, fleets, documents, renewals, two invitation counts, settings, reminders;
     // L78-S: + the first page's total (begin, SET LOCAL statement_timeout and max_parallel_workers_per_gather, count, commit), the same for any page size.
     expect(large.queries).toBe(small.queries);
-    expect(large.queries).toBe(15);
+    // v0.18.226 (payoutHold.bankChange.admin): + the page's running bank holds (one read; notices only when one runs).
+    expect(large.queries).toBe(17);
   });
 });

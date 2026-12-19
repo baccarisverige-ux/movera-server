@@ -40,7 +40,7 @@ describe("Q117 follow-up (SF-1, SF-2): sign-in and refresh keys", () => {
         MOVERA_ENV: "production",
         DATABASE_URL: "postgres://u:p@h/db?sslmode=require",
         JWT_SECRET: SECRET,
-        DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64"),
+        ADMIN_TOTP_KEY: Buffer.alloc(32, 7).toString("base64"), DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64"),
         MIGRATE_ON_START: "false",
         TRUST_PROXY_HOPS: "1",
         RATE_LIMIT_WRITES_PER_ADDRESS_PER_MINUTE: String(BUDGET),

@@ -9,6 +9,7 @@ import { API_PREFIX } from "../http/prefix.js";
 import { runIdempotent } from "../http/idempotency.js";
 import { parseBody } from "../http/validate.js";
 import { adminDocumentFile, assertReason, checkDocument, driverInScope, reviewDocument } from "../documents/service.js";
+import { documentNumbersRoutes } from "../documents/documentNumbersRoutes.js";
 import { EXTRA_CATEGORIES, onboardingSettings } from "../drivers/onboardingSettings.js";
 import { markSetOffline } from "../drivers/offlineReason.js";
 import type { DocumentKey } from "../documents/files.js";
@@ -36,12 +37,16 @@ const many = z.union([z.string(), z.array(z.string())]).optional().transform((v)
 const Page = { cursor: z.string().max(512).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) };
 // v0.18.161 (contract.json#adminListFilters.carZones): both lists take zoneId / zoneIds / country like the other admin
 // lists (zoneFilter.ts): strict (an unknown key is 400 unknown_filter), a named zone outside the admin's is 403.
-const FleetsQuery = { ...Page, ...TotalQuery, status: many, q: z.string().max(100).optional(), ...ZoneFilterQuery };
+const FleetsQuery = { ...Page, ...TotalQuery, status: many, q: z.string().max(100).optional(), addressMissing: z.enum(["true", "false"]).transform((v) => v === "true").optional(), vatUnknown: z.enum(["true", "false"]).transform((v) => v === "true").optional(), ...ZoneFilterQuery };
 const VehiclesQuery = { ...Page, ...TotalQuery, status: many, driverId: ID.optional(), fleetId: ID.optional(), categoryId: z.string().regex(/^[a-z][a-z0-9_]{1,39}$/).optional(), q: z.string().max(100).optional(), ...ZoneFilterQuery };
 const FleetReviewBody = z.object({ ...Version, decision: z.enum(["approved", "rejected", "blocked"]), note: z.string().max(1000).optional() });
 const VersionBody = z.object(Version);
 const VehicleReviewBody = z.object({ ...Version, decision: z.enum(["approved", "rejected", "blocked"]), note: z.string().max(1000).optional(), categoryIds: z.array(z.string().regex(/^[a-z][a-z0-9_]{1,39}$/)).max(20).optional() });
-const DocumentReviewBody = z.object({ decision: z.enum(["approved", "rejected"]), expiresAt: z.string().datetime().optional(), issuedAt: z.string().datetime().optional(), note: z.string().max(1000).optional() });
+const DocumentReviewBody = z.object({ decision: z.enum(["approved", "rejected"]), expiresAt: z.string().datetime().optional(), issuedAt: z.string().datetime().optional(), note: z.string().max(1000).optional(),
+  // v0.18.226 (contract.json#documentNumbers): the licence number typed and the "matches the document" tick.
+  licenceNumber: z.string().max(100).optional(), confirm: z.object({ orgNumber: z.string().max(40).optional() }).optional(),
+  // P1d-2 (contract.json#documentNumbers.plate / vat / address): the typed plate, the VAT answer, the company address.
+  plate: z.string().max(20).optional(), vat: z.object({ registered: z.boolean(), number: z.string().max(40).optional() }).optional(), address: z.string().max(200).optional() });
 
 const keyOf = (request: FastifyRequest) => {
   const value = request.headers["idempotency-key"];
@@ -125,8 +130,10 @@ export async function adminPeopleRoutes(app: FastifyInstance, deps: PeopleDeps):
     const who = await authenticateAdmin(request, guard, "documents.approve");
     const documentId = param(request, "documentId");
     const body = parseBody(DocumentReviewBody, request.body);
-    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await reviewDocument(trx, who, documentId, body, now()) }))).body;
+    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await reviewDocument(trx, who, documentId, body, now(), { contractVersion: request.headers["x-contract-version"] }) }))).body;
   });
+  // v0.18.226 (contract.json#documentNumbers): number checks, to-do list, licence number edit.
+  await documentNumbersRoutes(app, deps);
   // v0.18.0 (contract.json#driverOnboarding.adminActions): the group 2 admin items on live; zone before body.
   const action = (fn: (trx: import("../db/db.js").Trx, who: Principal, id: string, body: unknown, at: Date) => Promise<unknown>, permission: string, idName: "vehicleId" | "driverId") => async (request: FastifyRequest) => {
     const who = await authenticateAdmin(request, guard, permission);

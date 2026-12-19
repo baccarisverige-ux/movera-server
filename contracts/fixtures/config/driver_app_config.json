@@ -350,7 +350,7 @@
       "reassignTo": "exclusive"
     },
     "minAheadMin": 15,
-    "maxAheadDays": 90,
+    "maxAheadDays": 6,
     "soonBeforeMin": 30,
     "listTo": "all",
     "listMinRating": 4.5,

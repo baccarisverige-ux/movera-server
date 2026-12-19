@@ -132,8 +132,8 @@ describe("book later live fixes", () => {
     expect(await kinds(rider.id, trip.tripId)).toContain("reservation_reminder");
   });
 
-  it("LOW 15: the rider config sends the 90-day horizon", async () => {
-    expect((await rider.get("/rider/config?zoneId=Z001")).body.booking).toMatchObject({ bookingHorizonDays: 90, maxAheadDays: 90 });
+  it("LOW 15: the rider config sends the zone's horizon (v0.18.227 default 6 days)", async () => {
+    expect((await rider.get("/rider/config?zoneId=Z001")).body.booking).toMatchObject({ bookingHorizonDays: 6, maxAheadDays: 6 });
   });
 
   it("owner A: booked rides switched off in the zone are refused (reservations_off)", async () => {
