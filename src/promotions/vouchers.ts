@@ -5,6 +5,7 @@ import { newId } from "../ids.js";
 import { auditPromotion, promoId } from "./audit.js";
 import { requireMay } from "./roles.js";
 import { windowOf } from "./time.js";
+import { creditPaysCardDebt } from "../payments/cardDebtWallet.js";
 
 /**
  * v0.18.213 draft (contract.json#promotions.vouchers; owner change 2026-12-09 via the supervisor): a voucher is redeemed
@@ -111,5 +112,6 @@ export async function redeemVoucher(trx: Trx, riderId: string, rawCode: string, 
     VALUES (${promoId("vrd")}, ${v.voucher_id}, ${riderId}, ${entryId}, ${v.currency}, ${amount}, ${now})`.execute(trx);
   await sql`UPDATE vouchers SET uses = uses + 1, paid_minor = paid_minor + ${amount}, updated_at = ${now} WHERE voucher_id = ${v.voucher_id}`.execute(trx);
   await auditPromotion(trx, null, "voucher.redeem", "voucher", v.voucher_id, { riderId, entryId, amountMinor: amount, currency: v.currency });
+  await creditPaysCardDebt(trx, riderId, v.currency, now); // v0.18.228 debtWallet.creditPaysDebt (W3)
   return answer(amount, now, false);
 }

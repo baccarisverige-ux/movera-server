@@ -30,6 +30,13 @@ export function cardFake() {
     holdDeclineCode: "insufficient_funds",
     holdStatus: "requires_capture",
     declineCharge: false,
+    /** v0.18.228 (debtWallet.payNow): an on-session charge needs the rider's 3-D Secure check. */
+    chargeRequiresAction: false,
+    /** v0.18.228: the next N cancels fail with an outage. */
+    cancelOutages: 0,
+    /** v0.18.228: the decline code / advice code of a declined charge. */
+    chargeDeclineCode: "card_declined",
+    chargeAdviceCode: null as string | null,
     /** The next N charges fail with an outage before Stripe makes them. */
     chargeOutages: 0,
     /** What Stripe says of a driver's Connect account. */
@@ -38,6 +45,11 @@ export function cardFake() {
     transferOutages: 0,
     /** The next N transfers are refused with HTTP 400 (Fable security H1); like Stripe, that key keeps the refusal. */
     transferRefusals: 0,
+    /** v0.18.226 payoutHold.bankChange.stripePayouts: the next N payout schedule calls fail with an outage / are refused (400). */
+    scheduleOutages: 0,
+    scheduleRefusals: 0,
+    /** The next N payout schedule calls reach "Stripe" (applied) but their answer is lost. */
+    scheduleLostAnswers: 0,
     /** The next N customer deletes fail with an outage (Fable step 11 follow-up). */
     deleteOutages: 0,
     /** Captures answer HTTP 400 (the hold is gone). */
@@ -45,13 +57,24 @@ export function cardFake() {
     /** Called inside every hold / capture / charge (to look at the database while Stripe answers). */
     probe: null as null | ((op: string) => Promise<void>),
   };
+  /** Each Connect account's payout schedule as "Stripe" holds it (unknown = Stripe's default, daily). */
+  const schedules = new Map<string, { interval: string; delayDays?: number | "minimum"; weeklyAnchor?: string; monthlyAnchor?: number } | null>();
   const card: StripeCardApi = {
     async createCustomer(i) { calls.push({ op: "customer", ...i }); return { id: `cus_${i.riderId}` }; },
     async createSetupIntent(i) { calls.push({ op: "setup", ...i }); return { id: `seti_${++state.n}`, clientSecret: `seti_${state.n}_secret` }; },
     async createEphemeralKey() { return { secret: "ek_test_fake" }; },
     async createCustomerSession() { return { clientSecret: "cuss_test_fake" }; },
     async availableBalance() { return 1_000_000_000; },
-    async paymentMethod(id) { return { id, customerId: `cus_${id.split("__")[1] ?? ""}`, brand: "visa", last4: "4242" }; },
+    // v0.18.226 walletBinding: "pm_card__<rider>" is a saved card of that rider; an id with "plain" is a plain card;
+    // otherwise an id naming google ("gp" / "google") is a Google Pay pm, one naming apple ("ap" / "apple") an Apple Pay pm.
+    // A wallet pm is on no customer unless it names one ("pm_apple__<rider>").
+    // v0.18.228: pm_unattached… = a fresh Apple / Google Pay method from the pay sheet (no customer yet); pm_missing… does not exist.
+    async paymentMethod(id) {
+      if (id.startsWith("pm_missing")) throw new Error("No such PaymentMethod");
+      const walletType = id.startsWith("pm_card") || id.includes("plain") ? undefined : /gp|google/.test(id) ? "google_pay" : /ap|apple/.test(id) ? "apple_pay" : undefined;
+      const customerId = id.startsWith("pm_unattached") ? null : id.includes("__") ? `cus_${id.split("__")[1]}` : walletType ? null : `cus_${id.split("__")[1] ?? ""}`;
+      return { id, customerId, brand: "visa", last4: "4242", ...(walletType ? { walletType } : {}) };
+    },
     async detachPaymentMethod(id) { calls.push({ op: "detach", id }); },
     async deleteCustomer(id) {
       calls.push({ op: "customer_delete", id });
@@ -86,22 +109,63 @@ export function cardFake() {
         state.chargeOutages--;
         throw new Error("stripe outage");
       }
-      if (state.declineCharge) throw new CardDeclined("card_declined");
+      // v0.18.228 (debtWallet.hardStop): the decline code and Stripe advice code of a declined charge.
+      if (state.declineCharge) throw new (CardDeclined as unknown as new (code: string, advice?: string) => Error)(state.chargeDeclineCode, state.chargeAdviceCode ?? undefined);
+      // v0.18.228 (debtWallet.payNow): an on-session charge the bank wants to confirm (3-D Secure); a key used before
+      // replays its first answer, like Stripe.
+      const replay = answers.get(i.idempotencyKey);
+      if (replay) return { ...replay, status: holds.find((h) => h.id === replay.id)?.status ?? replay.status };
+      if ((i as { offSession?: boolean }).offSession === false && state.chargeRequiresAction) {
+        const pi = { id: `pi_${++state.n}`, status: "requires_action", amountMinor: i.amountMinor, clientSecret: `pi_${state.n}_secret` } as CardIntent;
+        holds.push({ id: pi.id, status: "requires_action", amountMinor: i.amountMinor, currency: i.currency, paymentMethodId: i.paymentMethodId, metadata: i.metadata, clientSecret: `${pi.id}_secret` });
+        answers.set(i.idempotencyKey, { ...pi });
+        made.push({ key: i.idempotencyKey, id: pi.id, status: "requires_action" });
+        return pi;
+      }
       const id = `pi_${++state.n}`;
       if (!paid.has(i.idempotencyKey)) paid.set(i.idempotencyKey, i.amountMinor);
       made.push({ key: i.idempotencyKey, id, status: "succeeded" });
       return { id, status: "succeeded", amountMinor: i.amountMinor };
     },
-    async cancel(id) { calls.push({ op: "cancel", id }); const h = holds.find((x) => x.id === id); if (h) h.status = "canceled"; },
+    async cancel(id) {
+      calls.push({ op: "cancel", id });
+      // v0.18.228 (Fable step-5 FIX 2): the next N cancels fail with an outage (the intent stays as it is).
+      if (state.cancelOutages > 0) {
+        state.cancelOutages--;
+        throw new Error("stripe outage");
+      }
+      const h = holds.find((x) => x.id === id);
+      if (h) h.status = "canceled";
+    },
     async retrieveIntent(id) { const h = holds.find((x) => x.id === id); if (!h) throw new Error("no such intent"); return { ...h }; },
     // Like the server's openHolds: held AND waiting for the rider's bank check (Fable 3b: an unfinished check is an orphan too).
     async openHolds() { calls.push({ op: "open_holds" }); return holds.filter((h) => h.status === "requires_capture" || h.status === "requires_action").map((h) => ({ ...h })); },
     async createAccount(i) { calls.push({ op: "account", ...i }); return { id: `acct_${i.driverId}` }; },
     async accountLink(i) { calls.push({ op: "link", ...i }); return { url: "https://connect.stripe.test/setup/x", expiresAt: new Date("2026-12-14T12:05:00Z") }; },
-    async account() {
-      calls.push({ op: "account_read" });
+    async setPayoutSchedule(i) {
+      calls.push({ op: "payout_schedule", ...i });
+      if (state.probe) await state.probe("payout_schedule");
+      if (state.scheduleOutages > 0) {
+        state.scheduleOutages--;
+        throw new Error("stripe outage");
+      }
+      if (state.scheduleRefusals > 0) {
+        state.scheduleRefusals--;
+        throw new StripeRefused("account_invalid");
+      }
+      schedules.set(i.accountId, i.schedule);
+      // Fable 2b fix F1: the POST reached Stripe but its answer is lost (time-out / crash after the call).
+      if (state.scheduleLostAnswers > 0) {
+        state.scheduleLostAnswers--;
+        throw new Error("stripe answer lost");
+      }
+    },
+    async account(id: string) {
+      calls.push({ op: "account_read", id });
       if (state.probe) await state.probe("account");
-      return { payoutsEnabled: state.payoutsEnabled };
+      // Stripe's default for a new Express account in our tests: daily, 2 days (null = a schedule we cannot set back).
+      const payoutSchedule = schedules.has(id) ? schedules.get(id)! : { interval: "daily", delayDays: 2 };
+      return { payoutsEnabled: state.payoutsEnabled, payoutSchedule };
     },
     async transfer(i) {
       calls.push({ op: "transfer", ...i });
@@ -144,7 +208,7 @@ export function cardFake() {
     calls.length = 0;
     refunds.length = 0;
     paid.clear();
-    Object.assign(state, { declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
+    Object.assign(state, { scheduleOutages: 0, scheduleRefusals: 0, scheduleLostAnswers: 0, declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeRequiresAction: false, cancelOutages: 0, chargeDeclineCode: "card_declined", chargeAdviceCode: null, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
     refusedTransferKeys.clear();
   };
   const totalPaid = () => [...paid.values()].reduce((a, b) => a + b, 0);
@@ -154,5 +218,7 @@ export function cardFake() {
   };
   /** The rider finished the bank's check in Stripe's sheet: the hold is now held. */
   const confirm3ds = (id: string) => { const h = holds.find((x) => x.id === id); if (h) h.status = "requires_capture"; };
-  return { api, card, calls, holds, refunds, confirm3ds, paid, state, reset, totalPaid, signed, ops: (op: string) => calls.filter((c) => c.op === op) };
+  /** v0.18.228: the rider finished the bank's check of an on-session charge (Pay now): it succeeded, the money is paid. */
+  const finishCharge3ds = (id: string) => { const h = holds.find((x) => x.id === id); if (h) { h.status = "succeeded"; paid.set(`3ds:${id}`, h.amountMinor); } };
+  return { api, card, schedules, calls, holds, refunds, confirm3ds, finishCharge3ds, paid, state, reset, totalPaid, signed, ops: (op: string) => calls.filter((c) => c.op === op) };
 }

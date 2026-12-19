@@ -6,7 +6,7 @@ import { loadDriver } from "../../src/drivers/service.js";
 import type { OnboardingSettings } from "../../src/drivers/onboardingSettings.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
-import { approveDriverDocuments, approveFleetDocuments, approveVehicleDocuments, signup } from "../support/seed.js";
+import { approveDriverDocuments, approveFleetDocuments, approveVehicleDocuments, recordVatAnswer, signup } from "../support/seed.js";
 import { call, signIn, testWorld } from "../support/world.js";
 
 /**
@@ -70,6 +70,7 @@ async function activate(who: Who) {
 }
 async function approveFleet(who: Who) {
   const fleet = (await call(app, "GET", `/admin/fleets/${FLEET[who]}`, sup.headers)).json().fleet;
+  await recordVatAnswer(database.db, FLEET[who]!);
   const res = await call(app, "POST", `/admin/fleets/${FLEET[who]}/review`, sup.headers, { expectedVersion: fleet.version, decision: "approved" });
   expect(res.statusCode).toBe(200);
   return res.json().code as string;
@@ -241,7 +242,9 @@ describe("items 1 and 3: expiry typed by the admin, warnings at 30 / 7 / 1 days,
 
   it("France: the VTC card needs the date too; the Kbis does not expire (owner item 14)", async () => {
     const kbis = await upload("frOwner", { type: "company_registration" });
-    expect((await review(kbis, { decision: "approved" })).json()).toMatchObject({ status: "approved" });
+    // v0.18.226 (documentNumbers.confirm): the Kbis is approved with the "matches the document" tick of the org number.
+    const org = (await database.db.selectFrom("fleets").select("org_number").where("owner_driver_id", "=", ID.frOwner!).executeTakeFirstOrThrow()).org_number;
+    expect((await review(kbis, { decision: "approved", confirm: { orgNumber: org } })).json()).toMatchObject({ status: "approved" });
     const rc = await upload("frOwner", { type: "rc_pro_insurance" });
     expect((await review(rc, { decision: "approved" })).json()).toMatchObject({ reason: "expiry_required" });
     const card = await upload("frConvert", { type: "vtc_card" });

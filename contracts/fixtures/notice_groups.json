@@ -126,6 +126,11 @@
       "important": false
     },
     {
+      "kind": "bank_changed",
+      "group": "money",
+      "important": true
+    },
+    {
       "kind": "fleet_*",
       "group": "account",
       "important": false

@@ -65,6 +65,8 @@ export interface OtpSessionsTable {
   verified: Generated<boolean>;
   /** Checker MED 3: an admin lifted the wrong-code lock (the row no longer counts). */
   unlocked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** P1 step 2d (migration 0180): '<actor>:<subject id>' of an account phone change code; null = a sign-in code. */
+  change_subject: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 /** v0.18.14: a pending e-mail change (code sent to the new address). */

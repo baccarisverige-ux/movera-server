@@ -24,6 +24,10 @@ import { ApiError, badRequest, notFound } from "./http/errors.js";
 import { API_PREFIX } from "./http/prefix.js";
 import { authRoutes } from "./auth/routes.js";
 import { adminAuthRoutes } from "./admin/routes.js";
+import { setTotpKeys, setTotpMailer, totpKeyFrom } from "./admin/totp.js";
+import { adminTotpRoutes } from "./admin/totpRoutes.js";
+import { secondApprovalRoutes, setApprovalRobotEmail, setApprovalStripe } from "./admin/secondApproval.js";
+import { walletAgreementRoutes } from "./payments/walletAgreement.js";
 import { configRoutes } from "./config/routes.js";
 import { EstimateRouter, type Router } from "./maps/routing.js";
 import { quoteRoutes } from "./quotes/routes.js";
@@ -46,6 +50,7 @@ import { setServerStripeStatus, stripeFromEnv, stripeKeyStatus, type StripeApi }
 import { stripeWebhookRoutes } from "./payments/stripeWebhook.js";
 import { setCardStripe } from "./payments/rideCard.js";
 import { setConnectSecretSet } from "./payments/cardHealth.js";
+import { webhookSecretsOk } from "./payments/stripeKeys.js";
 import { cardRoutes } from "./payments/cardRoutes.js";
 import { riderFeeUse } from "./riders/feeStripe.js";
 import { driverInvoiceUse } from "./drivers/payMoveraStripe.js";
@@ -70,6 +75,7 @@ import { emailSenderFrom, type EmailSender } from "./email/resend.js";
 import { riderPaymentScreenRoutes } from "./riders/businessReceiptEmailRoutes.js";
 import { sosContactsProviderFrom, type CodeSmsSender } from "./sms/elks.js";
 import { smsSenderFrom } from "./sms/providers.js";
+import { bankNoticeSmsProvider, setBankNoticeSenders } from "./payments/bankChange.js";
 import { SMS_SIGN_IN } from "./auth/smsSignIn.js";
 import multipart from "@fastify/multipart";
 import { dispatchRoutes } from "./dispatch/routes.js";
@@ -88,6 +94,7 @@ import { pushServicesFrom, type PushServices } from "./push/config.js";
 import { pushRoutes } from "./push/routes.js";
 import { configureReadRetry } from "./realtime/retry.js";
 import { CachedPlaces, GooglePlaces, NoPlaces, type Places } from "./maps/places.js";
+import { invoiceRoutes } from "./finance/invoiceRoutes.js";
 
 export { API_PREFIX };
 
@@ -360,6 +367,8 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     // v0.18.151 (contract.json#sosContactsSms.send): the SOS contacts SMS use the sign-in sender only with the server
     // switch on (default off); a test's injected `sms` stays as it is.
     const sosSms = sms ?? sosContactsProviderFrom(env.SOS_CONTACTS_SMS_SEND, codeSms);
+    // v0.18.226 (contract.json#payoutHold.bankChange.notices): a driver's bank change SMS (sign-in sender) and e-mail.
+    setBankNoticeSenders({ sms: sms ?? bankNoticeSmsProvider(codeSms), email: emailSender });
     await authRoutes(app, { db, jwtSecret, testSignInEnabled: env.MOVERA_ENV !== "production", fastTestSignIn: env.MOVERA_ENV === "staging", providers: signInProviders, ...(emailSender ? { email: emailSender } : {}), ...(codeSms ? { signInSms: codeSms } : {}), warn: (data, message) => app.log.warn(data, message), logCodes: env.MOVERA_ENV === "development", ...(clock ? { clock } : {}) });
     await notificationRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     // v0.18.193 (contract.json#diagnosticTrace): the apps' bug-log traces, the trace switch and the admin Bug traces.
@@ -370,6 +379,15 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     // SMS: none until the owner picks a provider; messages are kept in sms_outbox as skipped.
     const invites = { sms: { provider: sms, warn: (data: Record<string, unknown>, message: string) => app.log.warn(data, message) }, appLink: env.DRIVER_APP_LINK };
     await adminAuthRoutes(app, { db, jwtSecret, panelUrl: env.ADMIN_PANEL_URL, ...(clock ? { clock } : {}) });
+    // v0.18.226 (contract.json#adminTwoFactor): the sealing key (none = enrol answers 503) and the admin notice e-mails.
+    const totpKey = totpKeyFrom(env.ADMIN_TOTP_KEY);
+    setTotpKeys(totpKey ? [totpKey] : []);
+    if (!totpKey) app.log.warn("ADMIN_TOTP_KEY is not set: admin two-step sign-in cannot be set up or required until it is");
+    setTotpMailer(emailSender);
+    await adminTotpRoutes(app, { db, jwtSecret, panelUrl: env.ADMIN_PANEL_URL, ...(clock ? { clock } : {}) });
+    // v0.18.226 (contract.json#adminApproval): the second approver setting; the robot never counts as another admin.
+    setApprovalRobotEmail(env.ADMIN_TEST_EMAIL);
+    await secondApprovalRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     await pricingRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     await contentRoutes(app, { db, jwtSecret, defaultZoneId: env.DEFAULT_ZONE_ID, ...(clock ? { clock } : {}) });
     // v0.18.5 (G1-B2): terms and privacy per country.
@@ -393,7 +411,7 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     // and then only in a zone whose cardPayments.on is true (finish.ts paymentOptionsOf / paymentMethodProblem).
     setCardStripe(payments);
     // Fable security M9: the card job's health check names a missing Connect webhook secret.
-    setConnectSecretSet(Boolean(env.STRIPE_CONNECT_WEBHOOK_SECRET));
+    setConnectSecretSet(webhookSecretsOk(env.STRIPE_CONNECT_WEBHOOK_SECRET)); // Fable step 7 G1: a bad list counts as missing
     const paymentMethods = supportedPaymentMethods(env.PAYMENT_METHODS_PAUSED, undefined, Boolean(payments?.card));
     await configRoutes(app, { db, jwtSecret, defaultZoneId: env.DEFAULT_ZONE_ID, smsConnected: sosSms !== undefined, paymentMethods, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
     // Payment screens D-5 / D-1 (P2b): the work e-mail for Business receipts and the per-profile payment defaults (new
@@ -455,6 +473,8 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     await stripeWebhookRoutes(app, { db, stripe: payments, uses: { rider_fee: riderFeeUse, driver_invoice: driverInvoiceUse }, connectSecret: env.STRIPE_CONNECT_WEBHOOK_SECRET, ...(clock ? { clock } : {}) });
     // v0.18.223: saved cards, card debts, the driver's payout account (Stripe Connect Express).
     await cardRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
+    await walletAgreementRoutes(app, { db, jwtSecret, paymentMethods, ...(clock ? { clock } : {}) }); // v0.18.226 P1 step 6 (cardPayments.walletAgreement)
+    setApprovalStripe(payments);
     await adminTripRoutes(app, { db, jwtSecret, currency: "SEK", stripe: payments, ...(clock ? { clock } : {}) });
     // v0.18.38 §62: in-app call steps (answer, end, signal) and the admin call log.
     await callRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
@@ -481,6 +501,7 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     await shareRoutes(app, { db, jwtSecret, ...(env.SHARE_LINK_BASE ? { linkBase: env.SHARE_LINK_BASE } : {}), perAddressPerMinute: shareOf(SHARE_LIMITS.perAddressPerMinute, env.WEB_COPIES), perTokenPerMinute: shareOf(SHARE_LIMITS.perTokenPerMinute, env.WEB_COPIES), ...(clock ? { clock } : {}) });
     await realDataRoutes(app, { db, jwtSecret, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
     await financeRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) }); // v0.18.153 P29 driver income year (DAC7)
+    await invoiceRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) }); // v0.18.226 P1b ride invoices (contract.json#sellerDetails.invoice)
     await adminEventRoutes(app, { db, jwtSecret, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
     // v0.18.171 (contract.json#googleRoadLines): the driver's road line may ask Google (trafficRoads); POST /routes stays on `roads`.
     await mapsRoutes(app, { db, jwtSecret, places: search, router: roads, ...(trafficRoads ? { traffic: trafficRoads } : {}), ...(clock ? { clock } : {}) });

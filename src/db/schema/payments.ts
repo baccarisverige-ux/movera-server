@@ -61,7 +61,7 @@ export interface PayoutsTable {
 export interface WalletEntriesTable {
   entry_id: string;
   rider_id: string;
-  kind: "topup" | "charge" | "refund" | "payout" | "adjustment" | "fee" | "debt_paid";
+  kind: "topup" | "charge" | "refund" | "payout" | "adjustment" | "fee" | "debt_paid" | "card_debt_paid";
   currency: string;
   amount_minor: ColumnType<string, number | string, number | string>;
   trip_id: string | null;
@@ -79,6 +79,10 @@ export interface RefundsTable {
   approval_id: string | null;
   from_driver: Generated<boolean>;
   destination: "wallet" | "swish" | "bank" | "card" | null;
+  /** v0.18.226 finish.refund.reasons (migration 0184): null on older refunds. */
+  reason_code: "driver_fault" | "movera_fault" | "goodwill" | null;
+  driver_share_minor: ColumnType<string, number | string | undefined, number | string>;
+  driver_entry_id: string | null;
   payout_to: ColumnType<unknown, string | null | undefined, string | null>;
   payout_status: "pending" | "paid" | null;
   paid_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;

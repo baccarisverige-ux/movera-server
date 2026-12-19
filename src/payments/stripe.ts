@@ -20,7 +20,8 @@ export class StripeRefused extends Error {
 }
 /** v0.18.223 (contract.json#cardPayments): Stripe refused the card (HTTP 402 card_error). Never an outage. */
 export class CardDeclined extends Error {
-  constructor(readonly declineCode: string) {
+  // v0.18.228 (contract.json#debtWallet.hardStop): + Stripe's advice_code of the decline (do_not_try_again, confirm_card_data, try_again_later).
+  constructor(readonly declineCode: string, readonly adviceCode?: string) {
     super(`card declined: ${declineCode}`);
     this.name = "CardDeclined";
   }
@@ -105,6 +106,26 @@ export const STATEMENT_SUFFIX = "RIDE";
 
 /** A PaymentIntent's state as the card flows read it (requires_capture = held; succeeded = charged). */
 export type CardIntent = { id: string; status: string; amountMinor: number; clientSecret?: string; /** The card network's last moment to capture (Charge.payment_method_details.card.capture_before). */ captureBefore?: Date; /** Deep audit H2 (settled funds): when the charge's money is available in Movera's Stripe balance (balance_transaction.available_on). */ availableOn?: Date };
+/** A Connect account's payout schedule (Stripe settings.payouts.schedule). */
+export type PayoutSchedule = { interval: string; delayDays?: number | "minimum"; weeklyAnchor?: string; monthlyAnchor?: number };
+/**
+ * Fable 2b fix F2: Stripe's settings.payouts.schedule (API 2024-06-20: interval, delay_days, weekly_anchor,
+ * monthly_anchor) as a schedule we can set back exactly, or null = unknown. Nothing is defaulted: a missing or other
+ * interval, a missing delay_days, a weekly without its weekday or a monthly without its day is unknown.
+ */
+const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+export function parsePayoutSchedule(raw: unknown): PayoutSchedule | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const interval = r["interval"];
+  if (interval === "manual") return { interval: "manual" };
+  if (interval !== "daily" && interval !== "weekly" && interval !== "monthly") return null;
+  const delay = r["delay_days"];
+  if (typeof delay !== "number" || !Number.isInteger(delay) || delay < 0) return null;
+  if (interval === "weekly") return typeof r["weekly_anchor"] === "string" && WEEKDAYS.includes(r["weekly_anchor"]) ? { interval, delayDays: delay, weeklyAnchor: r["weekly_anchor"] } : null;
+  if (interval === "monthly") return typeof r["monthly_anchor"] === "number" && Number.isInteger(r["monthly_anchor"]) && r["monthly_anchor"] >= 1 && r["monthly_anchor"] <= 31 ? { interval, delayDays: delay, monthlyAnchor: r["monthly_anchor"] } : null;
+  return { interval, delayDays: delay };
+}
 export type StoredIntent = CardIntent & { currency: string; paymentMethodId: string | null; metadata: Record<string, string> };
 /**
  * contract.json#cardPayments (Stripe TEST mode until the owner connects the real account). Holds are manual-capture
@@ -119,7 +140,7 @@ export interface StripeCardApi {
   createCustomerSession(input: { customerId: string }): Promise<{ clientSecret: string }>;
   /** The platform's available balance in a currency (minor units), for the check before the weekly transfers. */
   availableBalance(currency: string): Promise<number>;
-  paymentMethod(id: string): Promise<{ id: string; customerId: string | null; brand: string; last4: string; expMonth?: number; expYear?: number }>;
+  paymentMethod(id: string): Promise<{ id: string; customerId: string | null; brand: string; last4: string; expMonth?: number; expYear?: number; /** v0.18.226 walletBinding: card.wallet.type (apple_pay / google_pay); absent for a plain card. */ walletType?: string; /** v0.18.226 savedCardBrandLink: the payment method type (card, link, ...). */ type?: string }>;
   detachPaymentMethod(id: string): Promise<void>;
   /** Fable research M6 (GDPR erase): deletes the rider's Stripe customer (and her saved cards at Stripe). Gone = done. */
   deleteCustomer?(customerId: string): Promise<void>;
@@ -131,14 +152,21 @@ export interface StripeCardApi {
   hold(input: { amountMinor: number; currency: string; customerId: string; paymentMethodId: string; metadata: Record<string, string>; idempotencyKey: string; offSession?: boolean }): Promise<CardIntent>;
   capture(input: { paymentIntentId: string; amountMinor: number; idempotencyKey: string }): Promise<CardIntent>;
   /** An off-session charge on a saved card (the difference above the hold, a debt retry). */
-  charge(input: { amountMinor: number; currency: string; customerId: string; paymentMethodId: string; metadata: Record<string, string>; idempotencyKey: string }): Promise<CardIntent>;
+  /** v0.18.228 (contract.json#debtWallet.payNow): offSession false = the rider is in the app (Pay now): no off_session, 3-D Secure may answer requires_action. Default off-session. */
+  charge(input: { amountMinor: number; currency: string; customerId: string; paymentMethodId: string; metadata: Record<string, string>; idempotencyKey: string; offSession?: boolean }): Promise<CardIntent>;
   cancel(paymentIntentId: string): Promise<void>;
   retrieveIntent(id: string): Promise<StoredIntent>;
   /** Held (requires_capture / requires_action) PaymentIntents made in the window, for the orphan sweep. */
   openHolds(window: { createdAfter: Date; createdBefore: Date }): Promise<StoredIntent[]>;
   createAccount(input: { driverId: string; country: string; idempotencyKey: string }): Promise<{ id: string }>;
   accountLink(input: { accountId: string; refreshUrl: string; returnUrl: string }): Promise<{ url: string; expiresAt: Date }>;
-  account(id: string): Promise<{ payoutsEnabled: boolean }>;
+  /** payoutSchedule (v0.18.226 stripePayouts): the account's settings.payouts.schedule, or null when it is not one we can set back (parsePayoutSchedule). */
+  account(id: string): Promise<{ payoutsEnabled: boolean; payoutSchedule: PayoutSchedule | null }>;
+  /**
+   * v0.18.226 (contract.json#payoutHold.bankChange.stripePayouts): sets a Connect account's payout schedule (one POST).
+   * Used to hold Stripe's own payouts during a bank change pause and to set the stored original back.
+   */
+  setPayoutSchedule(input: { accountId: string; schedule: PayoutSchedule; idempotencyKey: string }): Promise<void>;
   transfer(input: { amountMinor: number; currency: string; destination: string; metadata: Record<string, string>; idempotencyKey: string; transferGroup?: string }): Promise<{ id: string }>;
   /**
    * Fable deep audit C1: a PaymentIntent made with metadata op = this card_ops key (search), or null. Stripe's search
@@ -209,7 +237,7 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
       const error = (body["error"] ?? {}) as Record<string, unknown>;
       const code = String(error["code"] ?? "");
       if (code === "charge_already_refunded") throw new AlreadyRefunded();
-      if (res.status === 402 || error["type"] === "card_error") throw new CardDeclined(String(error["decline_code"] ?? code ?? "card_declined"));
+      if (res.status === 402 || error["type"] === "card_error") throw new CardDeclined(String(error["decline_code"] ?? code ?? "card_declined"), typeof error["advice_code"] === "string" ? error["advice_code"] : undefined);
       if (res.status === 400 && error["type"] === "invalid_request_error") throw new StripeRefused(code || "invalid_request");
       throw new ApiError("unavailable", "The card payment service did not answer.", { reason: "payments_unavailable" });
     }
@@ -269,7 +297,11 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     async paymentMethod(id) {
       const pm = await get(`payment_methods/${encodeURIComponent(id)}`);
       const c = (pm["card"] ?? {}) as Record<string, unknown>;
-      return { id: String(pm["id"]), customerId: pm["customer"] ? String(pm["customer"]) : null, brand: String(c["brand"] ?? "card"), last4: String(c["last4"] ?? "0000"), ...(typeof c["exp_month"] === "number" ? { expMonth: c["exp_month"] } : {}), ...(typeof c["exp_year"] === "number" ? { expYear: c["exp_year"] } : {}) };
+      const type = typeof pm["type"] === "string" ? pm["type"] : undefined;
+      const wallet = (c["wallet"] as Record<string, unknown> | null | undefined)?.["type"];
+      // v0.18.226 savedCardBrandLink: a Link payment method has no card object; its brand is "link" (was "card").
+      const brand = typeof c["brand"] === "string" ? c["brand"] : type === "link" ? "link" : "card";
+      return { id: String(pm["id"]), customerId: pm["customer"] ? String(pm["customer"]) : null, brand, last4: String(c["last4"] ?? "0000"), ...(typeof c["exp_month"] === "number" ? { expMonth: c["exp_month"] } : {}), ...(typeof c["exp_year"] === "number" ? { expYear: c["exp_year"] } : {}), ...(type ? { type } : {}), ...(typeof wallet === "string" ? { walletType: wallet } : {}) };
     },
     async detachPaymentMethod(id) {
       await post(`payment_methods/${encodeURIComponent(id)}/detach`, {});
@@ -289,8 +321,10 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     async capture({ paymentIntentId, amountMinor, idempotencyKey }) {
       return intent(await post(`payment_intents/${encodeURIComponent(paymentIntentId)}/capture`, { amount_to_capture: String(amountMinor), "expand[]": "latest_charge.balance_transaction" }, idempotencyKey));
     },
-    async charge({ amountMinor, currency, customerId, paymentMethodId, metadata, idempotencyKey }) {
-      const form = meta({ amount: String(amountMinor), currency: currency.toLowerCase(), customer: customerId, payment_method: paymentMethodId, off_session: "true", confirm: "true", statement_descriptor_suffix: STATEMENT_SUFFIX, "expand[]": "latest_charge.balance_transaction" }, metadata);
+    async charge({ amountMinor, currency, customerId, paymentMethodId, metadata, idempotencyKey, offSession }) {
+      // v0.18.228 (debtWallet.payNow): an on-session charge (the rider is in the app) may ask for 3-D Secure (requires_action).
+      const session: Record<string, string> = offSession === false ? { "automatic_payment_methods[enabled]": "true", "automatic_payment_methods[allow_redirects]": "never" } : { off_session: "true" };
+      const form = meta({ amount: String(amountMinor), currency: currency.toLowerCase(), customer: customerId, payment_method: paymentMethodId, ...session, confirm: "true", statement_descriptor_suffix: STATEMENT_SUFFIX, "expand[]": "latest_charge.balance_transaction" }, metadata);
       return intent(await post("payment_intents", form, idempotencyKey));
     },
     async cancel(paymentIntentId) {
@@ -338,7 +372,17 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
       return { url: String(link["url"]), expiresAt: new Date(Number(link["expires_at"]) * 1000) };
     },
     async account(id) {
-      return { payoutsEnabled: (await get(`accounts/${encodeURIComponent(id)}`))["payouts_enabled"] === true };
+      const body = await get(`accounts/${encodeURIComponent(id)}`);
+      const schedule = (((body["settings"] ?? {}) as Record<string, Record<string, unknown>>)["payouts"] ?? {})["schedule"];
+      return { payoutsEnabled: body["payouts_enabled"] === true, payoutSchedule: parsePayoutSchedule(schedule) };
+    },
+    async setPayoutSchedule({ accountId, schedule, idempotencyKey }) {
+      const path = `accounts/${encodeURIComponent(accountId)}`;
+      const form: Record<string, string> = { "settings[payouts][schedule][interval]": schedule.interval };
+      if (schedule.interval !== "manual") form["settings[payouts][schedule][delay_days]"] = schedule.delayDays === undefined ? "minimum" : String(schedule.delayDays);
+      if (schedule.interval === "weekly" && schedule.weeklyAnchor) form["settings[payouts][schedule][weekly_anchor]"] = schedule.weeklyAnchor;
+      if (schedule.interval === "monthly" && schedule.monthlyAnchor !== undefined) form["settings[payouts][schedule][monthly_anchor]"] = String(schedule.monthlyAnchor);
+      await post(path, form, idempotencyKey);
     },
     async transfer({ amountMinor, currency, destination, metadata, idempotencyKey, transferGroup }) {
       return { id: String((await post("transfers", meta({ amount: String(amountMinor), currency: currency.toLowerCase(), destination, ...(transferGroup ? { transfer_group: transferGroup } : {}) }, metadata), idempotencyKey))["id"]) };

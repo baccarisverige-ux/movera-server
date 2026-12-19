@@ -2,6 +2,7 @@ import { sql } from "kysely";
 import type { Executor } from "../../db/db.js";
 import { badRequest } from "../../http/errors.js";
 import { tripProjection } from "../projection.js";
+import { maskTripPlaces } from "./driverPlaceMask.js";
 
 /**
  * GET /driver/trips (contract v0.18.124 C10, contract.json#driverTripHistory; owner G11 Q10 "Load from server
@@ -11,7 +12,7 @@ import { tripProjection } from "../projection.js";
  * Rule 33: one bounded read per page, nothing kept in the server copy.
  */
 export const DRIVER_HISTORY_STATUSES = ["completed", "cancelled_by_rider", "cancelled_by_driver", "cancelled_by_admin", "cancelled_by_system", "no_show"] as const;
-const NET_KINDS = ["trip", "pickup_pay", "fee_share", "tip", "adjustment", "bonus"] as const;
+export const NET_KINDS = ["trip", "pickup_pay", "fee_share", "tip", "adjustment", "bonus"] as const;
 
 export async function driverTrips(
   ex: Executor,
@@ -48,7 +49,8 @@ export async function driverTrips(
     const currency = sum?.currency ?? row.currency;
     const cash = Number(sum?.cash ?? 0);
     return {
-      ...tripProjection(row, "driver"),
+      // Step 2E (owner: no exact addresses in the driver's trip history): the ended trip's places masked.
+      ...maskTripPlaces(tripProjection(row, "driver")),
       earned: { amountMinor: Number(sum?.earned ?? 0), currency },
       ...(cash > 0 ? { cashCollected: { amountMinor: cash, currency } } : {}),
       ...(row.ended_at ? { endedAt: new Date(row.ended_at).toISOString() } : {}),

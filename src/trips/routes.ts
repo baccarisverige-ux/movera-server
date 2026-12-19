@@ -43,7 +43,7 @@ import { activeTrip, createTrip, dropUnusedBookingHold, prepareBookingHold, getT
 
 const NearbyQuery = z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) });
 
-const SwitchMethodBody = z.object({ expectedVersion: z.number().int().min(1), paymentMethod: z.string().max(40), paymentMethodId: z.string().max(200).optional() });
+const SwitchMethodBody = z.object({ expectedVersion: z.number().int().min(1), paymentMethod: z.string().max(40), paymentMethodId: z.string().max(200).optional(), walletAgreement: z.object({ version: z.number().int().min(1), accepted: z.boolean() }).optional() });
 // Fable security M3: paymentIntentId = the extra hold whose bank check the app finished (402 payment_action_required).
 const RouteChangeBody = z.object({ expectedVersion: z.number().int().min(1), routeQuoteId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), paymentIntentId: z.string().regex(/^pi_[A-Za-z0-9_]{1,120}$/).optional() });
 const RouteChangeAnswer = z.object({ expectedVersion: z.number().int().min(1), changeId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
@@ -94,7 +94,7 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     const placedHold = await prepareBookingHold(deps.db, who.subjectId, request.body ?? {}, deps.paymentMethods, now());
     try {
       const result = await runIdempotent(deps.db, idem(request, who), async (trx) => {
-        const trip = await createTrip(trx, who.subjectId, request.body ?? {}, { paymentMethods: deps.paymentMethods, now: now(), app: appClientOf(request), ...(placedHold !== undefined ? { placedHold } : {}) });
+        const trip = await createTrip(trx, who.subjectId, request.body ?? {}, { paymentMethods: deps.paymentMethods, now: now(), app: appClientOf(request), pool: deps.db, ...(placedHold !== undefined ? { placedHold } : {}) });
         return { status: 201, body: tripProjection(trip, "rider") };
       });
       return reply.status(result.status).send(result.body);
@@ -147,7 +147,7 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     if (raw["payExtraInCar"] !== undefined || typeof raw["paymentMethod"] === "string") {
       const row = await readOwnTrip(deps.db, id, { actor: "rider", subjectId: who.subjectId });
       const wanted = raw["payExtraInCar"] !== undefined ? "cash" : String(raw["paymentMethod"]);
-      if ((isCardMethod(row.payment_method) || row.ride_profile === "business") && wanted === "cash") {
+      if (isCardMethod(row.payment_method) && wanted === "cash") {
         throw badRequest("A ride paid by card, Apple Pay or Google Pay is always paid that way.", "payment_method_locked");
       }
     }

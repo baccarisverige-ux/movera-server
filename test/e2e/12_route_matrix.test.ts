@@ -117,6 +117,8 @@ function bodyFor(route: string): Json | undefined {
     "POST /admin/riders/:riderId/wallet-credit": { ...v, amount: { amountMinor: 100, currency: "SEK" }, reason: "Matrix check" },
     "POST /admin/payouts/runs/approve": { country: "SE", periodEnd: "2026-11-02T07:00:00.000Z", reason: "Matrix check", expectedCount: 1, expectedTotal: [SEK(100)] },
     "POST /admin/riders/:riderId/fees/:tripId/mark-paid": { reason: "Matrix check" },
+    // v0.18.226 (contract.json#documentNumbers.adminEdit).
+    "PATCH /admin/fleets/:fleetId/licence-number": { ...v, licenceNumber: "TT 1" },
     "POST /admin/documents/:documentId/review": { decision: "rejected" },
     "POST /admin/fleets/:fleetId/review": { ...v, decision: "blocked" },
     "POST /admin/vehicles/:vehicleId/review": { ...v, decision: "blocked" },

@@ -11,7 +11,10 @@ import { adminRefresh, adminSignIn, checkSetupLink, createSetupLink, loadAdminMe
 
 /** contract v0.5.1 §9: /admin/auth/* and /admin/agents/{adminId}/setup-link. */
 
-const SignInBody = z.object({ email: z.string().min(3).max(254), password: z.string().min(1).max(256) });
+// v0.18.226 (adminTwoFactor.signIn): the code of the authenticator app, or one recovery code (not both).
+const SignInBody = z
+  .object({ email: z.string().min(3).max(254), password: z.string().min(1).max(256), totpCode: z.string().regex(/^[0-9]{6}$/).optional(), recoveryCode: z.string().min(10).max(20).optional() })
+  .refine((b) => b.totpCode === undefined || b.recoveryCode === undefined, "totpCode or recoveryCode, not both");
 const SetupBody = z.object({ setupToken: z.string().min(16).max(256), password: z.string().min(1).max(256) });
 const SetupCheckBody = z.object({ setupToken: z.string().min(16).max(256) });
 const RefreshBody = z.object({ refreshToken: z.string().min(1).max(512) });

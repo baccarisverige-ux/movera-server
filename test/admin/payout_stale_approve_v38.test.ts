@@ -13,6 +13,7 @@ import { insertDriver } from "../support/seed.js";
 
 let database: TestDatabase;
 let n = 0;
+let auditBase = 0;
 beforeAll(async () => {
   database = await freshDatabase();
 });
@@ -20,7 +21,8 @@ afterAll(async () => database.drop());
 beforeEach(async () => {
   await database.db.deleteFrom("earnings_entries").execute();
   await database.db.deleteFrom("payouts").execute();
-  await database.db.deleteFrom("admin_audit").where("action", "=", "payout.run_approve").execute();
+  // admin_audit is append-only (migration 0183): count from here instead of deleting.
+  auditBase = await approvalsTotal();
   await database.db.deleteFrom("config_live").where("doc", "=", "country_rules").execute();
 });
 
@@ -38,7 +40,8 @@ const entry = (driverId: string, when: string, currency: string, amount: number)
 const run = (now: string) => database.db.transaction().execute((trx) => closePeriods(trx, new Date(now)));
 const approve = (body: Parameters<typeof approvePayoutRun>[2]) => database.db.transaction().execute((trx) => approvePayoutRun(trx, finance, body, at));
 const statuses = async () => (await database.db.selectFrom("payouts").select("status").orderBy("payout_id").execute()).map((r) => r.status);
-const approvals = async () => (await database.db.selectFrom("admin_audit").select("action").where("action", "=", "payout.run_approve").execute()).length;
+const approvalsTotal = async () => (await database.db.selectFrom("admin_audit").select("action").where("action", "=", "payout.run_approve").execute()).length;
+const approvals = async () => (await approvalsTotal()) - auditBase;
 const periodEndOf = async () => (await database.db.selectFrom("payouts").select("period_end").executeTakeFirstOrThrow()).period_end.toISOString();
 
 describe("BQ-V38: approving a payout run carries the total the admin saw", () => {
