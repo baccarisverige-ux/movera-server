@@ -218,3 +218,26 @@ describe("erase (debtWallet.erasure)", () => {
     expect(fake.ops("customer_delete").filter((c) => c["id"] === customer)).toHaveLength(1);
   });
 });
+
+describe("v0.18.230 written_off (contract.json#debtWallet.erasedRider)", () => {
+  it("a written_off debt: dispute on and off both 409 card_debt_not_open, nothing changed, no audit", async () => {
+    const a = await debt(700, { status: "next_payment" });
+    await db().updateTable("rider_card_debts").set({ status: "written_off" as never, written_off_at: sim.clock.now, written_off_by: "system:erased_rider" } as never).where("debt_id", "=", a.id).execute();
+    for (const disputed of [true, false]) {
+      const res = await dispute(a.tripId, { disputed, reason: "rider objects to it" });
+      expect(res.status).toBe(409);
+      expect(res.body["reason"]).toBe("card_debt_not_open");
+    }
+    expect(await debtOf(a.id)).toMatchObject({ status: "written_off", disputed_reason: null });
+    expect(await db().selectFrom("admin_audit").select("action").where("action", "=", "card_debt.dispute").where("target_id", "=", a.tripId).execute()).toEqual([]);
+  });
+  it("Card money rows carry writtenOffAt / writtenOffBy: set on a written_off row, null on every other status; not counted in the shown balance", async () => {
+    const off = await debt(700, { status: "next_payment" });
+    const offAt = new Date(sim.clock.now.getTime() - 60_000);
+    await db().updateTable("rider_card_debts").set({ status: "written_off" as never, written_off_at: offAt, written_off_by: "system:erased_rider" } as never).where("debt_id", "=", off.id).execute();
+    const open = await debt(300);
+    const rows = (await overview())["debts"] as Json[];
+    expect(rows.find((d) => d["tripId"] === off.tripId)).toMatchObject({ status: "written_off", writtenOffAt: offAt.toISOString(), writtenOffBy: "system:erased_rider", nextRetryAt: null });
+    expect(rows.find((d) => d["tripId"] === open.tripId)).toMatchObject({ status: "open", writtenOffAt: null, writtenOffBy: null, shownBalance: sek(-300) });
+  });
+});

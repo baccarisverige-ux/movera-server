@@ -29,7 +29,7 @@ export async function cardMoneyOverview(ex: Executor, who: Principal) {
   const debts = await ex
     .selectFrom("rider_card_debts as d")
     .innerJoin("trips as t", "t.trip_id", "d.trip_id")
-    .select(["d.trip_id", "d.rider_id", "d.currency", "d.amount_minor", "d.status", "d.retries", "d.next_retry_at", "d.created_at", "d.paid_at"])
+    .select(["d.trip_id", "d.rider_id", "d.currency", "d.amount_minor", "d.status", "d.retries", "d.next_retry_at", "d.created_at", "d.paid_at", "d.written_off_at", "d.written_off_by"])
     .where(inZones(who, "t.zone_id"))
     .orderBy("d.created_at", "desc")
     .limit(LIMIT)
@@ -77,7 +77,7 @@ export async function cardMoneyOverview(ex: Executor, who: Principal) {
     .limit(LIMIT)
     .execute();
   return {
-    debts: debts.map((d) => ({ tripId: d.trip_id, riderId: d.rider_id, amount: money(d.amount_minor, d.currency), status: d.status, retries: d.retries, nextRetryAt: at(d.status === "open" ? d.next_retry_at : null), createdAt: d.created_at.toISOString(), paidAt: at(d.paid_at) })),
+    debts: debts.map((d) => ({ tripId: d.trip_id, riderId: d.rider_id, amount: money(d.amount_minor, d.currency), status: d.status, retries: d.retries, nextRetryAt: at(d.status === "open" ? d.next_retry_at : null), createdAt: d.created_at.toISOString(), paidAt: at(d.paid_at), ...writtenOffView(d) })),
     disputes: disputes.map((d) => ({ disputeId: d.dispute_id, tripId: d.trip_id, amount: money(d.amount_minor, d.currency), reason: d.reason, status: d.status, createdAt: d.created_at.toISOString(), closedAt: at(d.closed_at), driverShareTaken: money(d.clawed_back_minor, d.currency) })),
     heldShares: held.map((h) => ({ payoutId: h.payout_id, tripId: h.trip_id, driverId: h.driver_id, amount: money(h.amount_minor, h.currency), kept: money(h.forfeited_minor, h.currency), reason: h.hold_reason, outcome: h.outcome, releasedAt: at(h.released_at), createdAt: h.created_at.toISOString() })),
     transfers: transfers.map((t) => ({ payoutId: t.payout_id, driverId: t.driver_id, transferId: t.transfer_id, amount: money(t.amount_minor, t.currency), reversed: money(t.reversed_minor, t.currency), createdAt: t.created_at.toISOString() })),
@@ -85,6 +85,10 @@ export async function cardMoneyOverview(ex: Executor, who: Principal) {
     alerts: alerts.map(alertView),
   };
 }
+
+/** v0.18.230 (debtWallet.erasedRider.adminView): writtenOffAt / writtenOffBy on a written_off row; null for every other status. */
+const writtenOffView = (d: { status: string; written_off_at: Date | null; written_off_by: string | null }) =>
+  d.status === "written_off" ? { writtenOffAt: at(d.written_off_at), writtenOffBy: d.written_off_by } : { writtenOffAt: null, writtenOffBy: null };
 
 const alertView = (a: { alert_key: string; zone_id: string | null; trip_id: string | null; driver_id: string | null; title: string; detail: string | null; created_at: Date; solved_at?: Date | null }) => ({
   alertKey: a.alert_key,

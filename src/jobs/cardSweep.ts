@@ -1,5 +1,6 @@
 import { cardHealth } from "../payments/cardHealth.js";
 import { eraseStripeCustomers } from "../payments/cardErase.js";
+import { writeOffErasedDebts } from "../payments/cardDebtWriteOff.js";
 import type { Db, Executor } from "../db/db.js";
 import { CARD_JOB_LOCK, withRunLock } from "../payments/cardOps.js";
 import { releaseHeldShares, transferRunLocked } from "../payments/connect.js";
@@ -72,6 +73,9 @@ async function cardJobParts(db: Db, now: Date): Promise<void> {
     ["approvedFeeRefunds", () => sendApprovedFeeRefunds(db, now)],
     // Fable security M9: card payments on without the Connect webhook secret = one card alert.
     ["health", () => cardHealth(db, now)],
+    // v0.18.230 (contract.json#debtWallet.erasedRider): an erased rider's card debt is written off once its tries are over
+    // (or day 14), AFTER Movera credit paid what it could ("sweep" above heals that) and BEFORE the card-data erase.
+    ["erasedWriteOff", () => writeOffErasedDebts(db, now)],
     // Fable research M6: erased riders' Stripe customers are deleted (not while a card debt or held ride is open).
     ["erase", () => eraseStripeCustomers(db, now)],
   ];
