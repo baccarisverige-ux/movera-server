@@ -23,6 +23,12 @@ const EXTRA: Record<string, Op> = {
   // docs/contract-notes/map-cars-roads.md §5 (the contracts repo has its own queue).
   "GET /admin/maps/cars-on-roads": { actors: ["admin"], permission: "settings.read" },
   "PUT /admin/maps/cars-on-roads": { actors: ["admin"], permission: "settings.publish" },
+  // Payment screens D-5 (P2b, migration 0195): the rider's work e-mail for Business receipts. Its contract keys come with
+  // the shared contract 0.18.227 (builder P2 holds the contracts repo until its step B); remove these four then.
+  "GET /rider/business-receipt-email": { actors: ["rider"] },
+  "POST /rider/business-receipt-email/start": { actors: ["rider"] },
+  "POST /rider/business-receipt-email/verify": { actors: ["rider"] },
+  "GET /admin/riders/:riderId/business-receipt-email": { actors: ["admin"], permission: "riders.read" },
 };
 const contractOps = () => contractOpsOf(EXTRA);
 
