@@ -234,6 +234,9 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
     await run("rider_places", sql`DELETE FROM rider_places WHERE rider_id = ${a.id}`);
     await run("rider_places_imported", sql`DELETE FROM rider_places_imported WHERE rider_id = ${a.id}`);
     await run("rider_phone_data", sql`DELETE FROM rider_phone_data WHERE rider_id = ${a.id}`);
+    // Payment screens D-5 (migration 0195): the Business work e-mail for receipts and its codes.
+    await run("rider_business_receipt_emails", sql`DELETE FROM rider_business_receipt_emails WHERE rider_id = ${a.id}`);
+    await run("rider_business_receipt_email_challenges", sql`DELETE FROM rider_business_receipt_email_challenges WHERE rider_id = ${a.id}`);
     await run("rider_favourite_drivers", sql`DELETE FROM rider_favourite_drivers WHERE rider_id = ${a.id}`);
     // Fable research M6 (contract.json#cardPayments.erasure): her Stripe customer is deleted by the card job (no Stripe
     // call in this transaction): one queued card_ops row per customer.
