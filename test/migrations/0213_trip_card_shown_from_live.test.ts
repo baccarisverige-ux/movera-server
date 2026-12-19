@@ -26,7 +26,7 @@ describe("0213 on a database at everything below it", () => {
     cpSync(MIGRATIONS_DIR, live, { recursive: true, filter: (src) => !/\/(021[3-9]|02[2-9]\d|0[3-9]\d\d)_[^/]*\.sql$/.test(src) });
     expect((await migrate(database.pool, live)).every((f) => f < "0213")).toBe(true);
     const q = (text: string, values: unknown[] = []) => database!.pool.query(text, values);
-    expect((await migrate(database.pool)).filter((f) => f.startsWith("021") && f >= "0213")).toEqual(["0213_trip_card_shown.sql"]);
+    expect((await migrate(database.pool)).filter((f) => f.startsWith("0213_"))).toEqual(["0213_trip_card_shown.sql"]);
     const cols = await q(`SELECT column_name, is_nullable, data_type FROM information_schema.columns WHERE table_name = 'trips' AND column_name LIKE 'payment_card_%' ORDER BY column_name`);
     expect(cols.rows).toEqual([
       { column_name: "payment_card_brand", is_nullable: "YES", data_type: "text" },
