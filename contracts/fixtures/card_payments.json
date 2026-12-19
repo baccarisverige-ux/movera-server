@@ -277,5 +277,58 @@
     1,
     24,
     72
-  ]
+  ],
+  "receiptPayment230": {
+    "note": "v0.18.230 (contract.json#finish.receipt.fields230): which rides carry Receipt.payment and the line the app builds from Receipt.paymentMethod. brand is Stripe's value (as in savedCards); the line names it the way the app's card rows already do.",
+    "cases": [
+      {
+        "paymentMethod": "card",
+        "storedCard": {
+          "brand": "visa",
+          "last4": "4242"
+        },
+        "payment": {
+          "brand": "visa",
+          "last4": "4242"
+        },
+        "line": "Visa •••• 4242"
+      },
+      {
+        "paymentMethod": "apple_pay",
+        "storedCard": {
+          "brand": "visa",
+          "last4": "4242"
+        },
+        "payment": {
+          "brand": "visa",
+          "last4": "4242"
+        },
+        "line": "Apple Pay · Visa •••• 4242"
+      },
+      {
+        "paymentMethod": "google_pay",
+        "storedCard": {
+          "brand": "mastercard",
+          "last4": "5555"
+        },
+        "payment": {
+          "brand": "mastercard",
+          "last4": "5555"
+        },
+        "line": "Google Pay · Mastercard •••• 5555"
+      },
+      {
+        "paymentMethod": "apple_pay",
+        "storedCard": null,
+        "payment": null,
+        "line": "Apple Pay"
+      },
+      {
+        "paymentMethod": "google_pay",
+        "storedCard": null,
+        "payment": null,
+        "line": "Google Pay"
+      }
+    ]
+  }
 }

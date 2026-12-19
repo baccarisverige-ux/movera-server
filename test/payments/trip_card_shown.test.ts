@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { setCardStripe, tripCardShown } from "../../src/payments/rideCard.js";
+import { receiptOf } from "../../src/trips/finish.js";
 import { WALLET_AGREEMENT } from "../../src/payments/walletAgreement.js";
 import { PLACES, Sim, type Admin, type Driver, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
@@ -105,6 +106,30 @@ describe("B5: never to the driver", () => {
     for (const text of [view, events]) {
       expect(text).not.toMatch(/payment_card|paymentCard|"4444"|mastercard/i);
     }
+  });
+});
+
+describe("0.18.230 B4: the receipt shows the card behind Apple Pay / Google Pay", () => {
+  const ended = async (tripId: string) => ({ ...(await row(tripId)), ended_at: sim.clock.now, payment_status: "captured" });
+  it("Apple Pay with the card stored at hold time: rider and admin receipt carry payment { brand, last4 }", async () => {
+    const tripId = String((await book("apple_pay", "pm_apple_pay_mc_r1")).body["tripId"]);
+    for (const viewer of ["rider", "admin"] as const) expect((await receiptOf(db(), await ended(tripId), viewer))["payment"]).toEqual({ brand: "mastercard", last4: "4444" });
+  });
+  it("Google Pay without a stored card: no payment", async () => {
+    const tripId = String((await book("google_pay", "pm_gp_mc_r2")).body["tripId"]);
+    await db().updateTable("trips").set({ payment_card_brand: null, payment_card_last4: null }).where("trip_id", "=", tripId).execute();
+    expect(await receiptOf(db(), await ended(tripId), "rider")).not.toHaveProperty("payment");
+  });
+  it("never to the driver: his receipt of a wallet ride has no payment", async () => {
+    const tripId = String((await book("google_pay", "pm_gp_mc_r3")).body["tripId"]);
+    expect(JSON.stringify(await receiptOf(db(), await ended(tripId), "driver"))).not.toMatch(/"payment"|mastercard|"4444"/);
+  });
+  it("a card ride is unchanged: payment { brand, last4 }", async () => {
+    const pm = `pm_card__${rider.id}`;
+    const saved = await db().selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", pm).where("removed_at", "is", null).executeTakeFirst();
+    if (!saved) expect((await rider.post("/rider/cards", { paymentMethodId: pm, consent: true })).status).toBe(201);
+    const tripId = String((await book("card", pm)).body["tripId"]);
+    expect((await receiptOf(db(), await ended(tripId), "rider"))["payment"]).toEqual({ brand: "visa", last4: "4242" });
   });
 });
 

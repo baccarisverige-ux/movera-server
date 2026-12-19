@@ -1,11 +1,11 @@
-# Movera API v0.18.229 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.230 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.229
+  version: 0.18.230
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.229 in this folder; this file must agree with them.
+    v0.18.230 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.229
+  version: 0.18.230
   source: contract.json
 paths:
   /auth/otp/request:
@@ -49583,7 +49583,14 @@ components:
         view): true when the pickup happened (the rule of contract.json#sellerDetails.invoice.seller) — the rider app shows
         the lost-items row only then. Receipt.invoiceAvailable (rider view): true when this trip can have an invoice (pickup
         happened, price above 0, the seller is a fleet, a seller snapshot exists) — the app shows the download only then;
-        incomplete invoice settings do not change it (the download then answers 409 with its reason).'
+        incomplete invoice settings do not change it (the download then answers 409 with its reason). v0.18.230 (contract.json#finish.receipt.fields230):
+        v0.18.230 B4 (owner 2026-12-19 "build all", Fable GO; additive, no new field; fields226 above stays as written): Receipt.payment
+        { brand, last4 } is ALSO sent for an apple_pay or google_pay ride when the card behind the wallet was stored at hold
+        time (the brand and last4 of the payment method Stripe returned for the hold); when nothing was stored it stays absent,
+        as in fields226. The app builds the line from the existing Receipt.paymentMethod: apple_pay -> "Apple Pay", google_pay
+        -> "Google Pay", then " · " and the brand (named as the app''s card rows already name it) with "•••• " and last4 when
+        Receipt.payment is present (e.g. "Apple Pay · Visa •••• 4242"); without Receipt.payment only "Apple Pay" / "Google
+        Pay". A card ride is unchanged.'
       required:
       - tripId
       - issuedAt
@@ -49737,7 +49744,9 @@ components:
             the download only then.'
         payment:
           type: object
-          description: 'v0.18.226 (contract.json#finish.receipt.fields226): a card ride with a saved card only.'
+          description: 'v0.18.226 (contract.json#finish.receipt.fields226): a card ride with a saved card only. v0.18.230
+            (contract.json#finish.receipt.fields230): also for apple_pay / google_pay when the card was stored at hold time;
+            the app builds the prefix from paymentMethod.'
           required:
           - brand
           - last4
