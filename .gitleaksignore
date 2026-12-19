@@ -41,3 +41,6 @@ c8dc18ba914bd9d6cc99cbdb64aea72a6a9958e1:test/riders/nearby_roads_rules.test.ts:
 9aa3b4347e33947e88cdc017b61b7207abb8e4e4:contracts/fixtures/map_cars.json:generic-api-key:23
 9aa3b4347e33947e88cdc017b61b7207abb8e4e4:contracts/fixtures/map_cars.json:generic-api-key:24
 9aa3b4347e33947e88cdc017b61b7207abb8e4e4:contracts/fixtures/map_cars.json:generic-api-key:25
+# Road snap test (2026-12-19): made-up test constant in test/riders/road_snap_db.test.ts:21 of commit 7f9090df only,
+# on branch claude/map-cars-snap-s / PR #383, not on main. Only this exact fingerprint is ignored.
+7f9090df0f6ae8c930e3168fc787cd0e30b5115e:test/riders/road_snap_db.test.ts:generic-api-key:21
