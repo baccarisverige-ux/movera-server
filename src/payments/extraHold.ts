@@ -7,6 +7,8 @@ import { holdAmountOf } from "./cardZone.js";
 import { cancelHoldQuietly, cancelLogged, cardFlows, customerOf, declined, HOLD_LIFETIME_MS, holdPercentOf } from "./rideCard.js";
 import { CardDeclined, type CardIntent, type StoredIntent } from "./stripe.js";
 import "./cardSchema.js";
+import { recordCardFailure } from "./cardLimits.js";
+import { tripWalletOffSessionAllowed } from "./walletAgreement.js";
 
 /**
  * Owner rule 2026-12-14 (contract.json#cardPayments.routeChangeHold): on a card ride whose card is held, a stop or new
@@ -51,13 +53,18 @@ export async function prepareExtraHold(db: Db, riderId: string, tripId: string, 
   if (!trip.payment_method_id) throw declined();
   const customerId = await customerOf(db, card, trip.rider_id, now);
   if (paymentIntentId) return adoptExtraHold(db, card, trip, routeQuoteId, amount, paymentIntentId, now);
+  if (!(await tripWalletOffSessionAllowed(db, trip.trip_id))) throw declined(); // v0.18.226 P1 step 6 (walletAgreement.offSession)
   const key = `ride_hold_extra:${trip.trip_id}:${routeQuoteId}`;
   await claimOp(db, { key, kind: "hold_extra", ref: trip.trip_id, payload: { amountMinor: amount } }, now);
   let intent: CardIntent;
   try {
     intent = await card.hold({ amountMinor: amount, currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_fare_extra", tripId: trip.trip_id, riderId: trip.rider_id, routeQuoteId, op: key }, idempotencyKey: key });
   } catch (e) {
-    if (e instanceof CardDeclined) throw declined();
+    if (e instanceof CardDeclined) {
+      // v0.18.226 (contract.json#cardPayments.cardTestingLimits): a refused extra hold is one refused card attempt.
+      await recordCardFailure(db, trip.rider_id, "route_change", now);
+      throw declined();
+    }
     throw e;
   }
   if (intent.status === "requires_action") {
@@ -66,6 +73,7 @@ export async function prepareExtraHold(db: Db, riderId: string, tripId: string, 
   }
   if (intent.status !== "requires_capture") {
     await cancelLogged(card, intent.id);
+    await recordCardFailure(db, trip.rider_id, "route_change", now);
     throw declined();
   }
   await recordOp(db, key, { id: intent.id, ok: true }, now);
@@ -74,16 +82,23 @@ export async function prepareExtraHold(db: Db, riderId: string, tripId: string, 
 
 /** The repeat after a finished bank check: the named hold must be exactly this change's (Fable security M3). */
 async function adoptExtraHold(db: Db, card: NonNullable<ReturnType<typeof cardFlows>>, trip: TripRow, routeQuoteId: string, amount: number, paymentIntentId: string, now: Date): Promise<PreparedExtra> {
+  // v0.18.226: every refused adoption is one refused card attempt (cardTestingLimits, source adopt).
+  const refuse = async () => {
+    await recordCardFailure(db, trip.rider_id, "adopt", now);
+    return declined();
+  };
   let held: StoredIntent;
   try {
     held = await card.retrieveIntent(paymentIntentId);
   } catch {
-    throw declined();
+    throw await refuse();
   }
   const m = held.metadata;
-  if (m["purpose"] !== "ride_fare_extra" || m["tripId"] !== trip.trip_id || m["riderId"] !== trip.rider_id || m["routeQuoteId"] !== routeQuoteId) throw declined();
-  if (held.status !== "requires_capture" || held.amountMinor < amount || held.currency !== trip.currency) throw declined();
-  if (await db.selectFrom("trip_card_holds").select("payment_intent_id").where("payment_intent_id", "=", held.id).executeTakeFirst()) throw declined();
+  if (m["purpose"] !== "ride_fare_extra" || m["tripId"] !== trip.trip_id || m["riderId"] !== trip.rider_id || m["routeQuoteId"] !== routeQuoteId) throw await refuse();
+  if (held.status !== "requires_capture" || held.amountMinor < amount || held.currency !== trip.currency) throw await refuse();
+  // v0.18.226 walletBinding: the extra hold is on the ride's own payment method.
+  if (held.paymentMethodId !== trip.payment_method_id) throw await refuse();
+  if (await db.selectFrom("trip_card_holds").select("payment_intent_id").where("payment_intent_id", "=", held.id).executeTakeFirst()) throw await refuse();
   const key = `ride_hold_extra:${trip.trip_id}:${routeQuoteId}`;
   await recordOp(db, key, { id: held.id, ok: true }, now);
   return { intentId: held.id, amountMinor: held.amountMinor, holdEnd: held.captureBefore ?? new Date(now.getTime() + HOLD_LIFETIME_MS) };

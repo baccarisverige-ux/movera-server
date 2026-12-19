@@ -11,6 +11,10 @@ import { cardFlows, cardServer, customerOf, riderCardDebts } from "./rideCard.js
 import { contract } from "../contract/contract.js";
 import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
 import "./cardSchema.js";
+import { cardAttempt, cardLimitRoutes, markRefusal } from "./cardLimits.js";
+import { bankChangeRoutes } from "./bankChange.js";
+import { ownCardDebt, payCardDebtNow, riderCardDebtsFor } from "./cardDebtPay.js";
+import { readIdempotencyKey } from "../http/idempotency.js";
 
 /** Fable security M13: reads of the rider cards / intents (each may call Stripe) per rider per minute. */
 export const CARD_READS_PER_MINUTE = 30;
@@ -33,6 +37,10 @@ export const OFF_SESSION_CONSENT = CP.consentText;
 export const consentTextOf = (lang: Lang): string => CP.consentTexts[lang] ?? CP.consentText;
 
 export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret: string; clock?: () => Date }) {
+  // v0.18.226: the admin's card attempt limits and the rider's card block (contract cardTestingLimits).
+  await cardLimitRoutes(app, deps);
+  // v0.18.226: the bank change pause setting and Release early (contract payoutHold.bankChange).
+  await bankChangeRoutes(app, deps);
   const guard = { db: deps.db, jwtSecret: deps.jwtSecret, ...(deps.clock ? { clock: deps.clock } : {}) };
   const now = () => deps.clock?.() ?? new Date();
   const needCard = () => {
@@ -74,14 +82,20 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
   app.post(`${API_PREFIX}/rider/cards/setup-intent`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
     const { card, server } = needCard();
-    await guardCardWrite(who.subjectId, request.ip);
-    // Fable 2 M10: no transaction open while Stripe answers.
-    const customerId = await customerOf(deps.db, card, who.subjectId, now());
-    const count = await deps.db.selectFrom("rider_cards").select((eb) => eb.fn.countAll<string>().as("n")).where("rider_id", "=", who.subjectId).executeTakeFirstOrThrow();
-    // Radar signals on the setup (Fable security 4): who and from which address.
-    const si = await card.createSetupIntent({ customerId, idempotencyKey: `setup:${who.subjectId}:${count.n}:${now().getTime()}`, metadata: { riderId: who.subjectId, ip: request.ip } });
-    // Fable security 7: PaymentSheet reads the customer through a CustomerSession (not a legacy ephemeral key).
-    const session = await card.createCustomerSession({ customerId });
+    // v0.18.226 (contract.json#cardPayments.cardTestingLimits; Fable step 1 M1): the database block and the in-flight
+    // reservation first (429 card_attempts_blocked, nothing reaches Stripe), then the older per-copy limit. A setup's
+    // refusal reaches the server later (setup_intent.setup_failed webhook), so the reservation is released at once.
+    const { customerId, si, session } = await cardAttempt(deps.db, who.subjectId, "setup_failed", now(), true, async () => {
+      await guardCardWrite(who.subjectId, request.ip);
+      // Fable 2 M10: no transaction open while Stripe answers.
+      const customerId = await customerOf(deps.db, card, who.subjectId, now());
+      const count = await deps.db.selectFrom("rider_cards").select((eb) => eb.fn.countAll<string>().as("n")).where("rider_id", "=", who.subjectId).executeTakeFirstOrThrow();
+      // Radar signals on the setup (Fable security 4): who and from which address.
+      const si = await card.createSetupIntent({ customerId, idempotencyKey: `setup:${who.subjectId}:${count.n}:${now().getTime()}`, metadata: { riderId: who.subjectId, ip: request.ip } });
+      // Fable security 7: PaymentSheet reads the customer through a CustomerSession (not a legacy ephemeral key).
+      const session = await card.createCustomerSession({ customerId });
+      return { customerId, si, session };
+    });
     const lang = await noticeLanguage(deps.db, { actor: "rider", id: who.subjectId });
     return { setupIntentId: si.id, clientSecret: si.clientSecret, customerId, customerSessionClientSecret: session.clientSecret, publishableKey: server.publishableKey, consentText: consentTextOf(lang) };
   });
@@ -91,11 +105,15 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
     // consent: the rider accepted the consent text (Fable security 9); stored with the card, in her language (M7).
     const { paymentMethodId } = parseBody(z.object({ paymentMethodId: z.string().regex(/^pm_[A-Za-z0-9_]{1,120}$/), consent: z.literal(true) }), request.body);
     const { card } = needCard();
-    await guardCardWrite(who.subjectId, request.ip);
-    // Fable 2 M10: Stripe is asked first, with no transaction open; then one short write.
-    const customerId = await customerOf(deps.db, card, who.subjectId, now());
-    const pm = await card.paymentMethod(paymentMethodId);
-    if (pm.customerId !== customerId) throw badRequest("This card was not added from this account.", "card_not_found");
+    // v0.18.226 (cardTestingLimits; Fable step 1 M1): reserved before the Stripe read; another customer's pm counts (card_save).
+    const pm = await cardAttempt(deps.db, who.subjectId, "card_save", now(), true, async () => {
+      await guardCardWrite(who.subjectId, request.ip);
+      // Fable 2 M10: Stripe is asked first, with no transaction open; then one short write.
+      const customerId = await customerOf(deps.db, card, who.subjectId, now());
+      const pm = await card.paymentMethod(paymentMethodId);
+      if (pm.customerId !== customerId) throw markRefusal(badRequest("This card was not added from this account.", "card_not_found"));
+      return pm;
+    });
     const last4 = /^[0-9]{4}$/.test(pm.last4) ? pm.last4 : "0000";
     const consent = consentTextOf(await noticeLanguage(deps.db, { actor: "rider", id: who.subjectId }));
     const exp = { exp_month: pm.expMonth ?? null, exp_year: pm.expYear ?? null };
@@ -146,15 +164,28 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
     readLimit(who.subjectId);
     const { paymentIntentId } = request.params as { paymentIntentId: string };
     if (!/^pi_[A-Za-z0-9_]{1,120}$/.test(paymentIntentId)) throw new ApiError("not_found", "No such payment.", { reason: "payment_not_found" });
-    const { card } = needCard();
+    const { card, server } = needCard();
     const pi = await card.retrieveIntent(paymentIntentId);
     // Fable security M3: also her own route-change hold (ride_fare_extra), whose check the app finishes the same way.
-    if (pi.metadata["riderId"] !== who.subjectId || !["ride_fare", "ride_fare_extra"].includes(pi.metadata["purpose"] ?? "") || pi.status !== "requires_action" || !pi.clientSecret) throw new ApiError("not_found", "No such payment.", { reason: "payment_not_found" });
-    return { paymentIntentId: pi.id, clientSecret: pi.clientSecret, status: pi.status };
+    // v0.18.228 (debtWallet.payNow): also her own Pay now charge (ride_debt) waiting for the bank check.
+    if (pi.metadata["riderId"] !== who.subjectId || !["ride_fare", "ride_fare_extra", "ride_debt"].includes(pi.metadata["purpose"] ?? "") || pi.status !== "requires_action" || !pi.clientSecret) throw new ApiError("not_found", "No such payment.", { reason: "payment_not_found" });
+    // v0.18.228 (Fable step-8 G1): the PUBLIC key for the app's bank check; a key that is not pk_test_ / pk_live_ is never sent.
+    return { paymentIntentId: pi.id, clientSecret: pi.clientSecret, status: pi.status, ...(/^pk_(test|live)_/.test(server.publishableKey) ? { publishableKey: server.publishableKey } : {}) };
   });
   app.get(`${API_PREFIX}/rider/card-debts`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
-    return { debts: await riderCardDebts(deps.db, who.subjectId) };
+    return riderCardDebtsFor(deps.db, who.subjectId, request.headers["x-contract-version"], () => riderCardDebts(deps.db, who.subjectId)); // v0.18.228 debtWallet.cardDebts
+  });
+  // v0.18.228 (contract.json#debtWallet.payNow): Pay now, the full amount, on-session (3-D Secure as a hold).
+  app.post(`${API_PREFIX}/rider/card-debts/:tripId/pay`, async (request) => {
+    const who = await authenticate(request, guard, ["rider"]);
+    const requestKey = readIdempotencyKey(request.headers["idempotency-key"] as string | undefined);
+    const { tripId } = request.params as { tripId: string };
+    // Another rider's trip (or one without a debt) is 404 before anything else is checked: nothing leaks.
+    await ownCardDebt(deps.db, who.subjectId, tripId);
+    const body = parseBody(z.object({ paymentMethodId: z.string().regex(/^pm_[A-Za-z0-9_]{1,250}$/), paymentIntentId: z.string().regex(/^pi_[A-Za-z0-9_]{1,250}$/).optional() }), request.body);
+    const { card } = needCard();
+    return payCardDebtNow(deps.db, card, who.subjectId, tripId, body, requestKey, (riderId) => customerOf(deps.db, card, riderId, now()), now());
   });
 
   app.get(`${API_PREFIX}/driver/payout-account`, async (request) => {

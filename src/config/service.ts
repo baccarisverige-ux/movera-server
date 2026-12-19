@@ -38,7 +38,10 @@ import { checkRiderFeeStripeSetting } from "./riderFeeStripeSetting.js";
 import { perMinWithAppFee } from "../rules/fare.js";
 import { pricingStepsProblem } from "../rules/commissionSteps.js";
 import { randomBytes } from "node:crypto";
-import { cardPublishProblem } from "../payments/cardZone.js";
+import { cardOnIn, cardPublishProblem } from "../payments/cardZone.js";
+import { cardDebtRetryProblem } from "../admin/cardDebtAdmin.js";
+import { totpRequiredLocked } from "../admin/totp.js"; // v0.18.226 P1 step 8
+const CARD_NEEDS_TWO_FACTOR = (contract as unknown as { cardPayments: { cardNeedsTwoFactor: { errorTexts: Record<string, { en: string }> } } }).cardPayments.cardNeedsTwoFactor.errorTexts["card_needs_two_factor"]!.en;
 import { defaultSettings, prepareSettings, settingsProblems, type OnboardingSettings } from "../drivers/onboardingSettings.js";
 import { DEFAULT_RAISE_MAX_FACTOR, raiseMaxFactor, validFactor, withRaiseLimit } from "./raiseLimit.js";
 
@@ -229,6 +232,9 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
     const stale = staleFixProblem(document);
     if (stale !== null) throw badRequest(`The country_rules document is not valid: ${stale}.`, "invalid_document");
   }
+  // v0.18.228 (contract.json#debtWallet.settings): RiderAppConfig.cardDebtRetry, checked before the schema so the reason is its own.
+  const debtRetry = cardDebtRetryProblem(doc, document);
+  if (debtRetry !== null) throw badRequest(`The ${doc} document is not valid: ${debtRetry}.`, "invalid_card_debt_retry");
   const problem = schemaProblem(SCHEMA[doc], document);
   if (problem !== null) throw badRequest(`The ${doc} document is not valid: ${problem}.`, "invalid_document");
   const own = document as { zoneId?: string; currency?: string; country?: string; timeZone?: string };
@@ -392,6 +398,8 @@ export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: st
   const document: Doc = { ...(current.document as Doc), version, publishedAt };
   delete document["usesStandard"];
   checkDocument(input.doc, zone, document);
+  // v0.18.226 P1 step 8 (contract.json#cardPayments.cardNeedsTwoFactor, Fable A1-A4): card ON publishes (and restores) only while two-step sign-in is required for every admin.
+  if ((input.doc === "rider_app_config" || input.doc === "driver_app_config") && cardOnIn(document) && !(await totpRequiredLocked(trx))) throw badRequest(CARD_NEEDS_TWO_FACTOR, "card_needs_two_factor");
   const json = JSON.stringify(document);
   // Fable round 1 (v0.18.199, P1): the Face ID keepAfterSignOut switch as it was live before this publish.
   const keptBefore = input.doc === "country_rules" && zone.kind === "standard" ? biometricSettingOf((await trx.selectFrom("config_live").select("document").where("doc", "=", "country_rules").where("zone_id", "=", input.zoneId).executeTakeFirst())?.document).keepAfterSignOut : false;

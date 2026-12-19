@@ -1,3 +1,4 @@
+import { enrolWithSecret, setTotpKeys, totpKeyFrom } from "./admin/totp.js";
 import { createHash } from "node:crypto";
 import { createAdmin, createSetupLink } from "./admin/auth.js";
 import { seedSampleConfig } from "./config/seedConfig.js";
@@ -28,7 +29,7 @@ async function testDriversMissSomething(db: Db | Parameters<typeof seedTestAccou
 export async function prepareTestWeek(
   db: Db,
   env: Pick<Env, "MOVERA_ENV" | "SEED_TEST_ON_START" | "ADMIN_BOOTSTRAP_EMAIL" | "ADMIN_BOOTSTRAP_NAME" | "ADMIN_PANEL_URL"> &
-    Partial<Pick<Env, "ADMIN_PASSWORD_RESET" | "ADMIN_TEST_EMAIL" | "ADMIN_TEST_NAME" | "ADMIN_TEST_PASSWORD_RESET" | "DOCUMENT_FILES_KEY" | "JWT_SECRET">>,
+    Partial<Pick<Env, "ADMIN_PASSWORD_RESET" | "ADMIN_TEST_EMAIL" | "ADMIN_TEST_NAME" | "ADMIN_TEST_PASSWORD_RESET" | "ADMIN_TEST_TOTP_SECRET" | "ADMIN_TOTP_KEY" | "DOCUMENT_FILES_KEY" | "JWT_SECRET">>,
   log: Log,
   { accounts = DEFAULT_TEST_ACCOUNTS, now = new Date() }: { accounts?: TestAccounts; now?: Date } = {},
 ): Promise<void> {
@@ -57,6 +58,17 @@ export async function prepareTestWeek(
   if (env.ADMIN_TEST_EMAIL !== undefined) {
     // A second Super admin for automated checks on staging (owner decision 2026-10-29), made the same way.
     await prepareSuperAdmin(db, env, log, now, { email: env.ADMIN_TEST_EMAIL, name: env.ADMIN_TEST_NAME, reset: env.ADMIN_TEST_PASSWORD_RESET, which: "test" });
+    // v0.18.226 (adminTwoFactor.testRobot): its authenticator secret, so automated checks can compute its codes.
+    if (env.ADMIN_TEST_TOTP_SECRET !== undefined) {
+      const key = totpKeyFrom(env.ADMIN_TOTP_KEY);
+      const robot = await db.selectFrom("admins").select("admin_id").where("email", "=", env.ADMIN_TEST_EMAIL.trim().toLowerCase()).executeTakeFirst();
+      if (!key) log.info({ admin: "test" }, "ADMIN_TEST_TOTP_SECRET is set but ADMIN_TOTP_KEY is not: the test admin's two-step sign-in is not set up");
+      else if (robot) {
+        setTotpKeys([key]);
+        await enrolWithSecret(db, robot.admin_id, env.ADMIN_TEST_TOTP_SECRET, now);
+        log.info({ admin: "test" }, "test admin two-step sign-in set from ADMIN_TEST_TOTP_SECRET");
+      }
+    }
   }
 }
 

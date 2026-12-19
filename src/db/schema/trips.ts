@@ -51,7 +51,7 @@ export interface TripsTable {
   card_state: ColumnType<"held" | "captured" | "released" | "debt" | null, "held" | "captured" | "released" | "debt" | null | undefined, "held" | "captured" | "released" | "debt" | null>;
   card_captured_minor: ColumnType<string | null, number | string | null | undefined, number | string | null>;
   card_available_on: ColumnType<Date | null, Date | null | undefined, Date | null>;
-  /** Fable 2 M4 (migration 0175): personal | business; null = personal. A business ride is never paid in cash. */
+  /** Fable 2 M4 (migration 0175): personal | business; null = personal. v0.18.227 BUSINESS-ALL-METHODS: paid like a personal ride. */
   ride_profile: ColumnType<"personal" | "business" | null, "personal" | "business" | null | undefined, "personal" | "business" | null>;
   rating_status: Generated<string>;
   waiting: Json | null;
@@ -74,6 +74,8 @@ export interface TripsTable {
   tip: ColumnType<unknown, string | null | undefined, string | null>;
   end_info: ColumnType<unknown, string | null | undefined, string | null>;
   driver_adjustments_minor: ColumnType<string, number | string | undefined, number | string>;
+  /** v0.18.226 P1 step 5 R3 (migration 0184): the total taken back from the driver for refunds on this trip. */
+  driver_refund_taken_minor: ColumnType<string, number | string | undefined, number | string>;
   refunded_minor: ColumnType<string, number | string | undefined, number | string>;
   config_versions: JsonDefault;
   distance_meters: ColumnType<number | null, number | null | undefined, number | null>;

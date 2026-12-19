@@ -25,13 +25,21 @@ const DRIVER_BELL_KINDS = [
   "reservation_no_driver_found", "heading_not_to_rider", "trip_taken_back", "next_trip_cancelled", "driver_pay_changed",
   "driver_refund_taken", "driver_trip_update", "route_change", "set_offline", "finish_sign_up", "driver_pay_movera", "support_reply",
   "signed_in_elsewhere", "phone_changed", "email_changed", "review_warning", "ride_check", "movera_message",
+  // v0.18.226 (contract.json#payoutHold.bankChange): the bank change notice.
+  "bank_changed",
 ];
+/**
+ * Kinds added to the table after migration 0156's backfill: no row of them is older than notify() setting the group, so
+ * the (applied, never edited) backfill does not list them. v0.18.226: bank_changed (payoutHold.bankChange).
+ */
+const AFTER_BACKFILL = ["bank_changed"];
 /** Push only (bell false): never in the list or the counts, so they need no group. */
 // v0.18.220 (contract.json#silentWhileOnline.push): + still_online, the one push to a driver who went silent while online.
 const PUSH_ONLY = ["new_offer", "call_ringing", "biometric_invite", "still_online"];
 /** Rider-only kinds (rider notices never get a group). */
 // Fable security H3 (contract.json#cardPayments.holdRenewal): card_confirm_needed, the rider is asked to confirm a renewed hold.
-const RIDER_ONLY = ["refund", "receipt", "wallet_credit", "card_confirm_needed"];
+// v0.18.228 (contract.json#debtWallet.notices): card_debt_paid_by_credit, Movera credit paid a card debt.
+const RIDER_ONLY = ["refund", "receipt", "wallet_credit", "card_confirm_needed", "card_debt_paid_by_credit", "card_debt_paid", "card_debt_try_failed", "card_debt_try_stopped", "card_debt_try_needs_you"];
 
 let database: TestDatabase;
 let app: Awaited<ReturnType<typeof testWorld>>;
@@ -225,11 +233,11 @@ describe("backfill (migration 0156)", () => {
   it("the SQL mapping is the contract table, entry for entry", () => {
     const rows = [...backfillSql().matchAll(/\('([a-z_*]+)', '([a-z]+)', (true|false)\)/g)].map((m) => ({ kind: m[1], group: m[2], important: m[3] === "true" }));
     // Fable 2026-12-05: old support_reply rows stay important false; only new ones (notify) are important.
-    expect(rows).toEqual(TABLE.kinds.map((k) => (k.kind === "support_reply" ? { ...k, important: false } : k)));
+    expect(rows).toEqual(TABLE.kinds.filter((k) => !AFTER_BACKFILL.includes(k.kind)).map((k) => (k.kind === "support_reply" ? { ...k, important: false } : k)));
   });
   it("old rows get the table's group and important; ungrouped 0; running it again changes nothing", async () => {
     await resetRows();
-    for (const k of DRIVER_BELL_KINDS) await send(k);
+    for (const k of DRIVER_BELL_KINDS.filter((x) => !AFTER_BACKFILL.includes(x))) await send(k);
     await send("support_reply", { audience: "rider" });
     await database.db.updateTable("notifications").set({ notice_group: null, important: false }).execute();
     await run();

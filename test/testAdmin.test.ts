@@ -66,7 +66,7 @@ describe("test admin at start", () => {
   });
 
   it("is refused in production", () => {
-    const base = { MOVERA_ENV: "production", DATABASE_URL: "postgres://x@y/z?sslmode=require", JWT_SECRET: "p".repeat(40), DOCUMENT_FILES_KEY: Buffer.alloc(32).toString("base64") };
+    const base = { MOVERA_ENV: "production", DATABASE_URL: "postgres://x@y/z?sslmode=require", JWT_SECRET: "p".repeat(40), ADMIN_TOTP_KEY: Buffer.alloc(32, 7).toString("base64"), DOCUMENT_FILES_KEY: Buffer.alloc(32).toString("base64") };
     expect(() => readEnv({ ...base, ADMIN_TEST_EMAIL: "checks@example.com" })).toThrow(/ADMIN_TEST_EMAIL/);
   });
 });

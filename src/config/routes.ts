@@ -24,6 +24,7 @@ import { parseBody } from "../http/validate.js";
 import { draftForPreview, previewRoutes } from "./preview.js";
 import { scopeKey } from "./scope.js";
 import { decideApproval, listApprovals } from "../admin/approvals.js";
+import { sendApprovedFeeRefunds } from "../admin/secondApproval.js";
 import { withShareTrip } from "./shareTrip.js";
 import { withPinFeature, zonePinOn } from "./pinFeature.js";
 import { withCrashReports } from "./crashReports.js";
@@ -281,6 +282,8 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
         { actor: "admin", subjectId: who.subjectId, key: keyOf(request.headers["idempotency-key"]), method: "POST", route: request.url.split("?")[0]!, body },
         async (trx) => ({ status: 200, body: await decideApproval(trx, who, approvalId, decision, body.note, now()) }),
       );
+      // v0.18.226 adminApproval: an approved fee refund goes to Stripe right after this commit (else the card job sends it).
+      if (decision === "approve") await sendApprovedFeeRefunds(deps.db, now()).catch(() => 0);
       return outcome.body;
     });
   }

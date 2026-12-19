@@ -6,6 +6,9 @@ import { audit } from "../admin/audit.js";
 import { onboardingSettings, ownerKindOf, typeInfo } from "../drivers/onboardingSettings.js";
 import { noticeDocumentReview } from "../drivers/reviewNotices.js";
 import { openFile, sealFile, type DocumentKey } from "./files.js";
+import { applyDocumentNumbers, NUMBERS_SINCE, OLDER_PANEL, type NumbersBody } from "./documentNumbers.js";
+import { contractAtLeast } from "../drivers/reminders.js";
+import type { Principal } from "../auth/guard.js";
 
 /**
  * Driver and car documents (contract v0.5.3 §14). One row per owner and type; a new upload replaces it (back
@@ -318,7 +321,7 @@ export function addMonths(date: Date, months: number): Date {
   return out;
 }
 
-type ReviewBody = { decision: "approved" | "rejected"; expiresAt?: string | undefined; issuedAt?: string | undefined; note?: string | undefined };
+type ReviewBody = { decision: "approved" | "rejected"; expiresAt?: string | undefined; issuedAt?: string | undefined; note?: string | undefined } & NumbersBody;
 
 /** Doc dates: is the issue day (its UTC calendar day, as the admin sends it) after today in the country's own zone? */
 export function issuedDayInFuture(issued: Date, now: Date, country: string | null): boolean {
@@ -357,9 +360,11 @@ async function approvalExpiry(trx: Trx, row: DocumentRow, body: ReviewBody, fall
  * rejection needs a note (G2-D5.7); a renewal's id reviews the renewal (G2-D1): approving it puts its file and end date
  * on the document (same documentId), rejecting it leaves the approved document as it was.
  */
-export async function reviewDocument(trx: Trx, who: { subjectId: string; zones: string[] }, documentId: string, body: ReviewBody, now: Date) {
+export async function reviewDocument(trx: Trx, who: Principal, documentId: string, body: ReviewBody, now: Date, panel: { contractVersion?: unknown } = {}) {
+  // v0.18.226 versionGate (contract.json#documentNumbers.versionGate): the typed fields are required only from a panel of 0.18.226+.
+  const gate = { strict: contractAtLeast(panel.contractVersion, NUMBERS_SINCE) };
   const renewal = (await trx.selectFrom("document_renewals").selectAll().where("renewal_id", "=", documentId).forUpdate().executeTakeFirst()) as (RenewalRow & { key_id: string; iv: Buffer; tag: Buffer; ciphertext: Buffer }) | undefined;
-  if (renewal) return reviewRenewal(trx, who, renewal, body, now);
+  if (renewal) return reviewRenewal(trx, who, renewal, body, now, gate);
   const row = await loadForAdmin(trx, who, documentId, true);
   assertReason(body.decision, body.note);
   // v0.18.164 (owner 2026-11-25 "Yes, fix all 3", upload safety): a file document with no file is never approved.
@@ -368,6 +373,8 @@ export async function reviewDocument(trx: Trx, who: { subjectId: string; zones: 
     if (file === undefined) throw badRequest("This document has no file yet; it cannot be approved.", "no_file");
   }
   const expiresAt = await approvalExpiry(trx, row, body, row.expires_at, now);
+  // v0.18.226 (contract.json#documentNumbers): the licence number / the tick, else refused.
+  const numbers = body.decision === "approved" ? await applyDocumentNumbers(trx, who, row, body, now, gate) : { olderPanel: false };
   await trx
     .updateTable("documents")
     .set({ status: body.decision, expires_at: expiresAt, reviewed_at: now, reviewed_by: who.subjectId, review_note: body.note ?? null, version: row.version + 1, updated_at: now })
@@ -375,12 +382,12 @@ export async function reviewDocument(trx: Trx, who: { subjectId: string; zones: 
     .execute();
   // v0.18.3 (R6): the bell notice, with the reason.
   await noticeDocumentReview(trx, row, body.decision, body.note ?? null, now);
-  await audit(trx, { adminId: who.subjectId, action: "document.review", targetType: "document", targetId: documentId, zoneId: await zoneOfDocument(trx, row), detail: { driverId: row.driver_id, type: row.type, from: row.status, to: body.decision, note: body.note ?? null }, at: now });
+  await audit(trx, { adminId: who.subjectId, action: "document.review", targetType: "document", targetId: documentId, zoneId: await zoneOfDocument(trx, row), detail: { driverId: row.driver_id, type: row.type, from: row.status, to: body.decision, note: body.note ?? null, ...(numbers.olderPanel ? { numbers: OLDER_PANEL } : {}) }, at: now });
   const fresh = await trx.selectFrom("documents").selectAll().where("document_id", "=", documentId).executeTakeFirstOrThrow();
   return documentView(fresh as DocumentRow, "admin");
 }
 
-async function reviewRenewal(trx: Trx, who: { subjectId: string; zones: string[] }, renewal: RenewalRow & { key_id: string; iv: Buffer; tag: Buffer; ciphertext: Buffer }, body: ReviewBody, now: Date) {
+async function reviewRenewal(trx: Trx, who: Principal, renewal: RenewalRow & { key_id: string; iv: Buffer; tag: Buffer; ciphertext: Buffer }, body: ReviewBody, now: Date, gate: { strict: boolean }) {
   const row = await loadForAdmin(trx, who, renewal.document_id, true);
   assertReason(body.decision, body.note);
   const zoneId = await zoneOfDocument(trx, row);
@@ -393,6 +400,8 @@ async function reviewRenewal(trx: Trx, who: { subjectId: string; zones: string[]
     return renewalView(fresh, row, "admin");
   }
   const expiresAt = await approvalExpiry(trx, row, body, renewal.expires_at, now);
+  // v0.18.226 (contract.json#documentNumbers): a renewal needs the licence number / the tick too.
+  const numbers = await applyDocumentNumbers(trx, who, row, body, now, gate);
   const sealed = { key_id: renewal.key_id, iv: renewal.iv, tag: renewal.tag, ciphertext: renewal.ciphertext };
   await trx
     .updateTable("documents")
@@ -402,7 +411,7 @@ async function reviewRenewal(trx: Trx, who: { subjectId: string; zones: string[]
   await trx.insertInto("document_files").values({ document_id: row.document_id, ...sealed }).onConflict((c) => c.column("document_id").doUpdateSet(sealed)).execute();
   await trx.deleteFrom("document_renewals").where("renewal_id", "=", renewal.renewal_id).execute();
   await noticeDocumentReview(trx, row, "approved", body.note ?? null, now);
-  await audit(trx, { adminId: who.subjectId, action: "document.review", targetType: "document", targetId: row.document_id, zoneId, detail, at: now });
+  await audit(trx, { adminId: who.subjectId, action: "document.review", targetType: "document", targetId: row.document_id, zoneId, detail: { ...detail, ...(numbers.olderPanel ? { numbers: OLDER_PANEL } : {}) }, at: now });
   const fresh = await trx.selectFrom("documents").selectAll().where("document_id", "=", row.document_id).executeTakeFirstOrThrow();
   return documentView(fresh as DocumentRow, "admin");
 }

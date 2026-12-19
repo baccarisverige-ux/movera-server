@@ -41,6 +41,8 @@ export type PayoutDetailsRow = { payout_id: string; driver_id: string; currency:
 export const DISPUTE_LABEL: Record<Lang, string> = { sv: "Kortbetalning bestriden", en: "Card payment disputed", fr: "Paiement par carte contesté" };
 /** Largest amount an admin adjustment may carry either way (contract driverPayoutDetails.adminAdjust). */
 export const ADJUSTMENT_MAX_MINOR = 100_000_000;
+/** v0.18.226 P1 step 5 (contract.json#finish.refund.reasons.driverWeek): a rider refund taken back from the driver. */
+export const REFUND_TAKEN_LABEL: Record<Lang, string> = { sv: "Återbetalning till resenären (din del)", en: "Rider refund (your part)", fr: "Remboursement au passager (votre part)" };
 const REASON_MIN = 3;
 const REASON_MAX = 300;
 const CURRENCIES = Object.keys((contract as unknown as { currencies: Record<string, unknown> }).currencies);
@@ -70,7 +72,7 @@ const lineOf = (lines: unknown, code: string): number =>
 type Item = PayoutAdjustmentView & { payoutId: string; entryId?: string };
 
 /** The "Other" items of each payout, oldest first (one read per source for the whole page). */
-async function itemsOf(ex: Executor, rows: readonly PayoutDetailsRow[]): Promise<Map<string, Item[]>> {
+async function itemsOf(ex: Executor, rows: readonly PayoutDetailsRow[], viewer: "admin" | "driver"): Promise<Map<string, Item[]>> {
   const ids = rows.map((r) => r.payout_id);
   const currency = new Map(rows.map((r) => [r.payout_id, r.currency]));
   const out = new Map<string, Item[]>(ids.map((id) => [id, []]));
@@ -93,13 +95,22 @@ async function itemsOf(ex: Executor, rows: readonly PayoutDetailsRow[]): Promise
     .where("d.held_payout_id", "in", ids)
     .where("d.held_kept_minor", ">", "0")
     .execute();
-  const tripIds = [...new Set([...admin.map((a) => a.trip_id), ...line.map((d) => d.trip_id), ...held.map((d) => d.trip_id)].filter((t): t is string => t !== null))];
+  // v0.18.226 P1 step 5 (finish.refund.reasons.driverWeek, Fable A'): a driver_fault refund's take-back is its own
+  // "correction" line (not hidden in Rides); only refunds made from 0.18.226 on carry driver_entry_id, older ones stay in Rides.
+  const taken = await ex
+    .selectFrom("refunds as r")
+    .innerJoin("earnings_entries as e", "e.entry_id", "r.driver_entry_id")
+    .select(["r.refund_id", "r.trip_id", "r.driver_share_minor", "r.created_at", "r.driver_entry_id", "e.payout_id"])
+    .where("e.payout_id", "in", ids)
+    .where("r.driver_share_minor", ">", "0")
+    .execute();
+  const tripIds = [...new Set([...admin.map((a) => a.trip_id), ...line.map((d) => d.trip_id), ...held.map((d) => d.trip_id), ...taken.map((t) => t.trip_id)].filter((t): t is string => t !== null))];
   const tripDates = new Map<string, Date>();
   if (tripIds.length) {
     for (const t of await ex.selectFrom("trips").select(["trip_id", "ended_at", "created_at"]).where("trip_id", "in", tripIds).execute()) tripDates.set(t.trip_id, t.ended_at ?? t.created_at);
   }
   const langOf = new Map<string, Lang>();
-  const disputed = [...new Set(rows.filter((r) => line.some((d) => d.payout_id === r.payout_id) || held.some((d) => d.held_payout_id === r.payout_id)).map((r) => r.driver_id))];
+  const disputed = [...new Set(rows.filter((r) => line.some((d) => d.payout_id === r.payout_id) || held.some((d) => d.held_payout_id === r.payout_id) || taken.some((t) => t.payout_id === r.payout_id)).map((r) => r.driver_id))];
   if (disputed.length) {
     for (const d of await ex.selectFrom("drivers").select(["driver_id", "language", "country"]).where("driver_id", "in", disputed).execute()) langOf.set(d.driver_id, pickNoticeLanguage(d.language, d.country));
   }
@@ -114,6 +125,9 @@ async function itemsOf(ex: Executor, rows: readonly PayoutDetailsRow[]): Promise
   for (const a of admin) push(a.payout_id, { adjustmentId: a.adjustment_id, type: a.type, label: a.reason, ...trip(a.trip_id), amountMinor: Number(a.amount_minor), createdAt: iso(a.created_at), entryId: a.entry_id });
   for (const d of line) push(d.payout_id, { adjustmentId: `dsp_${d.dispute_id}`, type: "dispute", label: disputeLabel(d.payout_id), ...trip(d.trip_id), amountMinor: -Number(d.payout_line_minor), createdAt: iso(d.created_at), entryId: d.entry_id! });
   for (const d of held) push(d.held_payout_id, { adjustmentId: `dsp_${d.dispute_id}_held`, type: "dispute", label: disputeLabel(d.held_payout_id), ...trip(d.trip_id), amountMinor: -Number(d.held_kept_minor), createdAt: iso(d.created_at) });
+  // The admin reads English; the driver his language (pickNoticeLanguage: own, else his country's, else en), as disputes.
+  const takenLabel = (payoutId: string | null) => REFUND_TAKEN_LABEL[viewer === "admin" ? "en" : (payoutId && langOf.get(driverOf.get(payoutId)!)) || "en"];
+  for (const t of taken) push(t.payout_id, { adjustmentId: `rft_${t.refund_id}`, type: "correction", label: takenLabel(t.payout_id), ...trip(t.trip_id), amountMinor: -Number(t.driver_share_minor), createdAt: iso(t.created_at), entryId: t.driver_entry_id! });
   for (const list of out.values()) list.sort((x, y) => x.createdAt.localeCompare(y.createdAt) || x.adjustmentId.localeCompare(y.adjustmentId));
   return out;
 }
@@ -202,7 +216,7 @@ export async function payoutDetails(ex: Executor, rows: readonly PayoutDetailsRo
   if (rows.length === 0) return out;
   const ids = rows.map((r) => r.payout_id);
   const entries = await ex.selectFrom("earnings_entries").select(["payout_id", "entry_id", "kind", "amount_minor", "cash_minor"]).where("payout_id", "in", ids).execute();
-  const items = await itemsOf(ex, rows);
+  const items = await itemsOf(ex, rows, viewer);
   const asItem = new Set([...items.values()].flat().map((i) => i.entryId).filter((id): id is string => Boolean(id)));
   const sums = new Map(ids.map((id) => [id, { rides: 0, tips: 0, cash: 0, paidToMovera: 0 }]));
   for (const e of entries) {

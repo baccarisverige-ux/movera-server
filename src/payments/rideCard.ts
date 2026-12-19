@@ -10,9 +10,14 @@ import { noteFailure, noteSuccess, notBackedOff, plannedOp, stripeOnce, type OpA
 import { queueCardRefund, queueRefundOn, sendQueuedRefunds } from "./cardRefund.js";
 import { alertOnce } from "./cardEvents.js";
 import "./cardSchema.js";
+import { adoptedMethodFits, cardAttempt, checkWalletPaymentMethod } from "./cardLimits.js";
 import { contract } from "../contract/contract.js";
 import { notify } from "../notifications/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
+import { checkWalletAgreement, isWalletMethod, recordWalletAgreement, tripWalletOffSessionAllowed, type WalletAgreementInput, type WalletType } from "./walletAgreement.js";
+import { healCreditPaysCardDebt, payCardDebtWithCredit } from "./cardDebtWallet.js";
+import { dailyCardDebtTries } from "./cardDebtRetry.js";
+import { cleanupPayNowIntents, nextRideTakesDebts } from "./cardDebtPay.js";
 
 type Lang = "en" | "sv" | "fr";
 
@@ -56,7 +61,7 @@ const holdEndOf = (intent: CardIntent, now: Date): Date => intent.captureBefore 
 export async function cancelLogged(card: StripeCardApi, intentId: string): Promise<void> {
   await card.cancel(intentId).catch(() => console.warn(JSON.stringify({ msg: "stripe: hold cancel failed; the orphan sweep tries again", paymentIntentId: intentId })));
 }
-/** contract.json#cardPayments.debt: retries after 1 h, 24 h and 72 h (from the debt), then the next payment. */
+/** contract.json#cardPayments.debtBefore0228: retries after 1 h, 24 h and 72 h. Replaced in v0.18.228 by the daily try (cardDebtRetry.ts); kept, unused (Rule 21). */
 export const DEBT_RETRY_HOURS: readonly number[] = [1, 24, 72];
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -90,15 +95,15 @@ export async function shownHoldPercentOf(ex: Executor, zoneId: string): Promise<
 }
 
 /** A hold placed at Stripe and not yet recorded on the trip (Fable 2 M10: placed with no transaction open where it can). */
-export type PlacedHold = { intentId: string; paymentMethodId: string; holdMinor: number; holdEnd: Date };
-type HoldInput = { tripId: string | null; riderId: string; zoneId: string; method: string; paymentMethodId: string | null; currency: string; amountMinor: number; idempotencyKey?: string; quoteId?: string; /** Fable security M3: a switch adopts only a 3-D Secure hold that names this trip. */ bindToTrip?: boolean };
+export type PlacedHold = { intentId: string; paymentMethodId: string; holdMinor: number; holdEnd: Date; /** v0.18.226 P1 step 6: a wallet hold whose agreement was checked; recorded with the hold. */ walletAgreement?: { riderId: string; wallet: WalletType; /** Fable W1: the zone the route resolved the text for. */ zoneId: string; /** Fable W2: the booking clock. */ at: Date } };
+type HoldInput = { tripId: string | null; riderId: string; zoneId: string; method: string; paymentMethodId: string | null; currency: string; amountMinor: number; idempotencyKey?: string; quoteId?: string; /** Fable security M3: a switch adopts only a 3-D Secure hold that names this trip. */ bindToTrip?: boolean; /** v0.18.226 cardTestingLimits: which attempt this is (counting source; a re-confirm is never blocked). */ attempt?: "hold" | "switch" | "reconfirm"; /** v0.18.226 P1 step 6: the rider's wallet agreement (apple_pay / google_pay). */ walletAgreement?: WalletAgreementInput };
 
 /**
  * The Stripe step of a ride hold (contract.json#cardPayments.hold): checks, then a manual-capture PaymentIntent of
  * price + zone %. A refused card throws 402 payment_declined, 3-D Secure 402 payment_action_required. Returns null when
  * the card pays nothing (the wallet pays it all) or the method is not a card method.
  */
-export async function placeCardHold(ex: Executor, trip: HoldInput, now: Date): Promise<PlacedHold | null> {
+export async function placeCardHold(ex: Executor, trip: HoldInput, now: Date, pool: Db): Promise<PlacedHold | null> {
   if (!isCardMethod(trip.method)) return null;
   const card = cardFlows();
   if (!card) throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });
@@ -106,46 +111,64 @@ export async function placeCardHold(ex: Executor, trip: HoldInput, now: Date): P
   if (!trip.paymentMethodId) throw badRequest("Choose a card first.", "payment_method_required");
   const holdMinor = holdAmountOf(Math.max(0, trip.amountMinor), await holdPercentOf(ex, trip.zoneId));
   if (holdMinor <= 0) return null; // the wallet pays it all: nothing to hold
-  let intent: CardIntent;
-  let paymentMethodId = trip.paymentMethodId;
-  if (trip.paymentMethodId.startsWith("pi_")) {
-    // Fable 2026-12-14 (1, 3-D Secure): the second POST /trips after the rider finished the bank's check in Stripe's
-    // sheet names the hold the first one made (402 payment_action_required). It must be this rider's, held, and cover
-    // the hold of THIS price; it is adopted, never placed twice.
-    const held = await card.retrieveIntent(trip.paymentMethodId);
-    if (held.metadata["riderId"] !== trip.riderId || held.metadata["purpose"] !== "ride_fare" || held.status !== "requires_capture" || held.amountMinor < holdMinor || held.currency !== trip.currency || !held.paymentMethodId) throw declined();
-    // Fable security M3: a switch's hold (it names its trip) is adopted only for that trip.
-    if (trip.bindToTrip && (!trip.tripId || held.metadata["tripId"] !== trip.tripId)) throw declined();
-    const taken = await ex.selectFrom("trips").select("trip_id").where("payment_intent_id", "=", held.id).executeTakeFirst();
-    if (taken) throw declined();
-    intent = held;
-    paymentMethodId = held.paymentMethodId;
-  } else {
-    if (trip.method === "card") {
-      const saved = await ex.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", trip.paymentMethodId).where("rider_id", "=", trip.riderId).where("removed_at", "is", null).executeTakeFirst();
-      if (!saved) throw badRequest("This card is not one of your saved cards.", "card_not_found");
+  // v0.18.226 (contract.json#cardPayments.cardTestingLimits; Fable step 1 M1 / M2): the attempt is reserved on the POOL
+  // before any Stripe call (a blocked rider or one at the limit gets 429; a same-card re-confirm is never blocked, only
+  // counted); a refusal is counted there too, never in `ex` (a booking transaction that rolls back would lose it).
+  const attempt = trip.attempt ?? "hold";
+  const pmId = trip.paymentMethodId;
+  return cardAttempt(pool, trip.riderId, attempt, now, attempt !== "reconfirm", async (ctx) => {
+    let intent: CardIntent;
+    let paymentMethodId = pmId;
+    if (pmId.startsWith("pi_")) {
+      // Fable 2026-12-14 (1, 3-D Secure): the second POST /trips after the rider finished the bank's check in Stripe's
+      // sheet names the hold the first one made (402 payment_action_required). It must be this rider's, held, and cover
+      // the hold of THIS price; it is adopted, never placed twice. v0.18.226: a refused adoption counts (source adopt).
+      ctx.source = "adopt";
+      const held = await card.retrieveIntent(pmId);
+      if (held.metadata["riderId"] !== trip.riderId || held.metadata["purpose"] !== "ride_fare" || held.status !== "requires_capture" || held.amountMinor < holdMinor || held.currency !== trip.currency || !held.paymentMethodId) throw declined();
+      // Fable security M3: a switch's hold (it names its trip) is adopted only for that trip.
+      if (trip.bindToTrip && (!trip.tripId || held.metadata["tripId"] !== trip.tripId)) throw declined();
+      // v0.18.226 walletBinding: the adopted hold's payment method fits the ride's method (card: her rider_cards; wallet: its type).
+      if (!(await adoptedMethodFits(ex, card, { riderId: trip.riderId, method: trip.method, paymentMethodId: held.paymentMethodId }))) throw declined();
+      const taken = await ex.selectFrom("trips").select(["trip_id", "rider_id"]).where("payment_intent_id", "=", held.id).executeTakeFirst();
+      if (taken) {
+        // Fable step 1 S2: her own booking sent twice (the hold already on HER trip) is answered, never counted.
+        if (taken.rider_id === trip.riderId) ctx.noCount = true;
+        throw declined();
+      }
+      intent = held;
+      paymentMethodId = held.paymentMethodId;
+    } else {
+      if (trip.method === "card") {
+        const saved = await ex.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", pmId).where("rider_id", "=", trip.riderId).where("removed_at", "is", null).executeTakeFirst();
+        if (!saved) throw badRequest("This card is not one of your saved cards.", "card_not_found");
+      }
+      const customerId = await customerOf(ex, card, trip.riderId, now);
+      // v0.18.226 walletBinding: an apple_pay / google_pay pm_ is that wallet type and not another customer's.
+      // v0.18.226 P1 step 6 (cardPayments.walletAgreement): and the rider accepted the current agreement (nothing held without).
+      if (trip.method !== "card") checkWalletAgreement(trip.method, trip.walletAgreement);
+      if (trip.method !== "card") await checkWalletPaymentMethod(card, { method: trip.method, paymentMethodId: pmId, customerId }, ctx);
+      try {
+        intent = await card.hold({ amountMinor: holdMinor, currency: trip.currency, customerId, paymentMethodId: pmId, metadata: { purpose: "ride_fare", ...(trip.tripId ? { tripId: trip.tripId } : {}), ...(trip.quoteId ? { quoteId: trip.quoteId } : {}), riderId: trip.riderId }, idempotencyKey: trip.idempotencyKey ?? `ride_hold:${trip.tripId ?? `quote:${trip.quoteId}`}` });
+      } catch (e) {
+        // Fable round 3 (E): Stripe refusing the hold request itself (HTTP 400, e.g. a payment method it cannot use) is a
+        // refusal for the rider (402 payment_declined, choose another card), never 503 payments_unavailable.
+        if (e instanceof CardDeclined || e instanceof StripeRefused) throw declined();
+        throw e;
+      }
+      if (intent.status === "requires_action" && intent.clientSecret) {
+        // Fable 2026-12-14 (1): on-session SCA is not a decline. Nothing is booked; the app finishes the check with this
+        // client secret (GET /rider/cards/intents/{id}: never in the error, so never in a log or Sentry) and books again with paymentMethodId = the PaymentIntent id. A check never finished is cancelled
+        // by the orphan sweep (cancelOrphanHolds).
+        throw new ApiError("conflict", "Your bank asks you to confirm this payment.", { reason: "payment_action_required", httpStatus: 402, details: [`paymentIntentId:${intent.id}`] });
+      }
+      if (intent.status !== "requires_capture") {
+        await cancelLogged(card, intent.id);
+        throw declined();
+      }
     }
-    const customerId = await customerOf(ex, card, trip.riderId, now);
-    try {
-      intent = await card.hold({ amountMinor: holdMinor, currency: trip.currency, customerId, paymentMethodId: trip.paymentMethodId, metadata: { purpose: "ride_fare", ...(trip.tripId ? { tripId: trip.tripId } : {}), ...(trip.quoteId ? { quoteId: trip.quoteId } : {}), riderId: trip.riderId }, idempotencyKey: trip.idempotencyKey ?? `ride_hold:${trip.tripId ?? `quote:${trip.quoteId}`}` });
-    } catch (e) {
-      // Fable round 3 (E): Stripe refusing the hold request itself (HTTP 400, e.g. a payment method it cannot use) is a
-      // refusal for the rider (402 payment_declined, choose another card), never 503 payments_unavailable.
-      if (e instanceof CardDeclined || e instanceof StripeRefused) throw declined();
-      throw e;
-    }
-    if (intent.status === "requires_action" && intent.clientSecret) {
-      // Fable 2026-12-14 (1): on-session SCA is not a decline. Nothing is booked; the app finishes the check with this
-      // client secret (GET /rider/cards/intents/{id}: never in the error, so never in a log or Sentry) and books again with paymentMethodId = the PaymentIntent id. A check never finished is cancelled
-      // by the orphan sweep (cancelOrphanHolds).
-      throw new ApiError("conflict", "Your bank asks you to confirm this payment.", { reason: "payment_action_required", httpStatus: 402, details: [`paymentIntentId:${intent.id}`] });
-    }
-    if (intent.status !== "requires_capture") {
-      await cancelLogged(card, intent.id);
-      throw declined();
-    }
-  }
-  return { intentId: intent.id, paymentMethodId, holdMinor, holdEnd: holdEndOf(intent, now) };
+    return { intentId: intent.id, paymentMethodId, holdMinor, holdEnd: holdEndOf(intent, now), ...(isWalletMethod(trip.method) && trip.walletAgreement?.accepted === true ? { walletAgreement: { riderId: trip.riderId, wallet: trip.method, zoneId: trip.zoneId, at: now } } : {}) };
+  });
 }
 
 /** Records a placed hold on its trip (in the caller's transaction; the trip row is locked or just inserted there). */
@@ -165,6 +188,13 @@ export async function recordCardHold(trx: Trx, tripId: string, placed: PlacedHol
     if ((error as { constraint?: string }).constraint === "trips_payment_intent_once") throw declined();
     throw error;
   }
+  // v0.18.226 P1 step 6 (cardPayments.walletAgreement): the agreement is stored in the booking's / switch's transaction
+  // (a rollback leaves no row); never for a card.
+  if (placed.walletAgreement) {
+    // Fable W1/W2: ONE language resolution with the route (hers, else the zone's country, else en) and the caller's clock.
+    const lang = await noticeLanguage(trx, { actor: "rider", id: placed.walletAgreement.riderId }, placed.walletAgreement.zoneId);
+    await recordWalletAgreement(trx, { riderId: placed.walletAgreement.riderId, wallet: placed.walletAgreement.wallet, lang, tripId }, placed.walletAgreement.at);
+  }
 }
 
 /**
@@ -172,7 +202,8 @@ export async function recordCardHold(trx: Trx, tripId: string, placed: PlacedHol
  * amountMinor = what the card pays (the fare less the wallet part). A refused card throws 402 payment_declined, so the
  * booking rolls back and nothing is booked.
  */
-export async function cardHoldAtBooking(trx: Trx, trip: HoldInput & { tripId: string }, now: Date, prepared?: PlacedHold | null): Promise<string | null> {
+/** pool: the server pool, for the card attempt count (Fable step 1 M2: a refusal here rolls the booking back, never the count). */
+export async function cardHoldAtBooking(trx: Trx, trip: HoldInput & { tripId: string }, now: Date, prepared: PlacedHold | null | undefined, pool: Db): Promise<string | null> {
   // Fable final review (SHOULD, M10): POST /trips places the hold BEFORE its transaction (prepared, prepareBookingHold);
   // here it is only recorded when it covers this booking's hold. Without one (another caller), or when the wallet part
   // moved in between so it no longer covers it, the hold is placed here as before.
@@ -184,7 +215,7 @@ export async function cardHoldAtBooking(trx: Trx, trip: HoldInput & { tripId: st
       return prepared.intentId;
     }
   }
-  const placed = await placeCardHold(trx, trip, now);
+  const placed = await placeCardHold(trx, trip, now, pool);
   if (!placed) return null;
   await recordCardHold(trx, trip.tripId, placed);
   return placed.intentId;
@@ -246,10 +277,14 @@ const PAID_END = new Set(["captured", "partially_refunded", "refunded"]);
 export const cardDueOf = (trip: Pick<HeldTrip, "status" | "payment_status" | "fare_minor" | "wallet_applied_minor">): number =>
   trip.status === "completed" || PAID_END.has(trip.payment_status ?? "") ? Math.max(0, Number(trip.fare_minor ?? 0) - Number(trip.wallet_applied_minor ?? 0)) : 0;
 
+/**
+ * contract.json#debtWallet.endOfRide (v0.18.228, W1): the card debt of a ride, tries 0 and no retry time. The one
+ * end-of-ride charge is not a try (no rider_card_debt_tries row); the daily job (debtWallet.dailyRetry) owns the timing.
+ */
 async function openDebt(trx: Trx, trip: HeldTrip, amountMinor: number, now: Date): Promise<void> {
   await trx
     .insertInto("rider_card_debts")
-    .values({ debt_id: newId("cdb", now.getTime()), rider_id: trip.rider_id, trip_id: trip.trip_id, currency: trip.currency, amount_minor: amountMinor, payment_method_id: trip.payment_method_id, retries: 0, next_retry_at: new Date(now.getTime() + DEBT_RETRY_HOURS[0]! * HOUR_MS), status: "open", created_at: now, paid_at: null })
+    .values({ debt_id: newId("cdb", now.getTime()), rider_id: trip.rider_id, trip_id: trip.trip_id, currency: trip.currency, amount_minor: amountMinor, payment_method_id: trip.payment_method_id, retries: 0, next_retry_at: null, status: "open", created_at: now, paid_at: null })
     .onConflict((oc) => oc.column("trip_id").doNothing())
     .execute();
 }
@@ -390,7 +425,7 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
     } else if (op.status === "declined") refused = true;
   }
   const rest = due - captured;
-  if (rest > 0 && !refused && trip.payment_method_id) {
+  if (rest > 0 && !refused && trip.payment_method_id && (await tripWalletOffSessionAllowed(db, trip.trip_id))) {
     const extra = await chargeOnceOp(db, card, `ride_extra:${trip.trip_id}:${rest}`, trip.trip_id, { amountMinor: rest, currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_extra", tripId: trip.trip_id } }, now);
     if (extra.status === "done") {
       captured += rest;
@@ -398,8 +433,11 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
     }
   }
   const state = await record(captured);
+  // v0.18.228 (debtWallet.creditPaysDebt, W3): Movera credit pays the new debt, in its own short transaction (never under the trip lock).
+  if (state === "debt") await payCardDebtWithCredit(db, trip.rider_id, trip.currency, now);
   // contract.json#cardPayments.debt: an old card debt past its retries is taken with this next card payment.
-  if (state === "captured" && captured > 0) await chargeNextPaymentDebts(db, card, trip, customerId, now);
+  // v0.18.228 (debtWallet.nextRide, W2): the next in-app ride takes the debts as their own charges (cardDebtPay.ts).
+  if (state === "captured" && captured > 0) await nextRideTakesDebts(db, card, trip, now);
   return state;
 }
 
@@ -411,7 +449,8 @@ export const DEBT_CLAIM_MS = 10 * 60 * 1000;
  * claim back. A claim left by a run that died is taken over after its time, and the charge keeps the FIRST claimer's
  * key (card_debt:<debt>:next:<first trip>), so the outbox sends that one charge, never a second one beside it.
  */
-async function chargeNextPaymentDebts(db: Db, card: StripeCardApi, trip: HeldTrip, customerId: string, now: Date): Promise<void> {
+/** Replaced in v0.18.228 by nextRideTakesDebts (cardDebtPay.ts); kept, unused (Rule 21). */
+export async function chargeNextPaymentDebts(db: Db, card: StripeCardApi, trip: HeldTrip, customerId: string, now: Date): Promise<void> {
   if (!trip.payment_method_id) return;
   const claimFor = (keyTrip: string) => `claim:${trip.trip_id}:${now.getTime() + DEBT_CLAIM_MS}:${keyTrip}`;
   const open = await db.selectFrom("rider_card_debts").select(["debt_id", "paid_by"]).where("rider_id", "=", trip.rider_id).where("currency", "=", trip.currency).where("status", "=", "next_payment").execute();
@@ -452,7 +491,7 @@ async function debtCharged(db: Db, debtId: string, charged: number, intentId: st
   });
 }
 
-/** One debt retry. Retries 1, 2, 3 at 1 h, 24 h, 72 h; after the third: the next payment. Recorded only once per try. */
+/** One debt retry. Retries 1, 2, 3 at 1 h, 24 h, 72 h; after the third: the next payment. Recorded only once per try. Replaced in v0.18.228 by dailyTry (cardDebtRetry.ts); kept, unused (Rule 21). */
 export async function retryDebt(db: Db, card: StripeCardApi, debt: { debt_id: string; rider_id: string; currency: string; amount_minor: string; payment_method_id: string | null; retries: number; created_at: Date }, now: Date): Promise<"paid" | "open" | "next_payment" | "skipped"> {
   const customerId = await customerOf(db, card, debt.rider_id, now);
   const key = `card_debt:${debt.debt_id}:${debt.retries}`;
@@ -482,6 +521,12 @@ export const RENEW_TRIES = 3;
 export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now: Date): Promise<boolean> {
   if (!trip.payment_method_id || !trip.hold_expires_at) return false;
   const customerId = await customerOf(db, card, trip.rider_id, now);
+  // v0.18.226 P1 step 6 (cardPayments.walletAgreement.offSession): a wallet ride without an accepted agreement is not
+  // renewed off-session; the rider is asked in the app (the same path as a bank that wants the rider).
+  if (!(await tripWalletOffSessionAllowed(db, trip.trip_id))) {
+    await askRiderToConfirm(db, trip, now);
+    return false;
+  }
   const refusedOps = await renewalRefusals(db, trip.trip_id, trip.hold_expires_at);
   const refused = refusedOps.length;
   if (refused >= RENEW_TRIES) return false;
@@ -607,8 +652,10 @@ export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settle
     await db.updateTable("trip_card_holds").set({ status: "released" }).where("payment_intent_id", "=", x.payment_intent_id).where("status", "=", "to_release").execute();
     return true;
   });
-  const due = await db.selectFrom("rider_card_debts").select(["debt_id", "rider_id", "currency", "amount_minor", "payment_method_id", "retries", "created_at"]).where("status", "=", "open").where("next_retry_at", "<=", now).where(notBackedOff(sql<string>`rider_card_debts.debt_id`, now)).orderBy("next_retry_at").limit(limit).execute();
-  out.retried = await each(db, now, due, (d) => d.debt_id, async (debt) => (await retryDebt(db, card, debt, now)) !== "skipped");
+  // v0.18.228 (debtWallet.dailyRetry): the daily try replaces the 1 h / 24 h / 72 h due list (retryDebt kept, unused).
+  out.retried = await dailyCardDebtTries(db, card, now, limit, each);
+  await healCreditPaysCardDebt(db, now, limit); // v0.18.228 debtWallet.creditPaysDebt: heals a crash between the debt and the credit step
+  await cleanupPayNowIntents(db, card, now, limit).catch((e: Error) => console.warn(JSON.stringify({ msg: "card job: pay-now cleanup failed", error: e.message.slice(0, 200) }))); // v0.18.228 debtWallet.payNow
   // Fable 2 M1: card refunds queued by admin refunds (and over-charges) are sent here, no transaction open.
   try {
     out.refunded = await sendQueuedRefunds(db, cardServer(), now, limit);
