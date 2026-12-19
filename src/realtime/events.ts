@@ -2,6 +2,7 @@ import type { Selectable } from "kysely";
 import type { TripEventsTable } from "../db/schema.js";
 import { contract } from "../contract/contract.js";
 import { hideDriverMoney, hidePinFromDriver, type Viewer } from "../trips/projection.js";
+import { aliasAppMethod } from "../payments/appMethods.js";
 
 /** The realtime envelope (contract §4, RealtimeEvent) for one stored event, as one viewer may see it. */
 
@@ -27,7 +28,8 @@ export function redactProjection(projection: Record<string, unknown>, viewer: Vi
     void _a;
     // Each side sees its own ratingStatus; the stored (admin) projection carries the driver's separately.
     // v0.18.8: never the rider's PIN or the tries count on the driver's stream.
-    const shown = withSos(hidePinFromDriver(rest), "driver");
+    // v0.18.229 (appPaymentMethods.viewers): the stored (admin) projection has the real id; the driver reads "card" + appPaymentMethod.
+    const shown = withSos(hidePinFromDriver(aliasAppMethod(rest, "driver")), "driver");
     // v0.18.10: the finish block's ratingAllowed is the driver's own (the stored projection carries the rider's).
     const finish = shown["finish"] as Record<string, unknown> | undefined;
     if (finish && driverRatingStatus !== undefined) shown["finish"] = { ...finish, ratingAllowed: driverRatingStatus === "pending" };
@@ -37,7 +39,8 @@ export function redactProjection(projection: Record<string, unknown>, viewer: Vi
   // v0.18.7 (Q1): the rider never gets his own summary (it is the driver's view of him).
   for (const [k, v] of Object.entries(projection)) if (!RIDER_HIDDEN.has(k) && k !== "driverRatingStatus" && k !== "driverSilentAlert" && k !== "rider") out[k] = v;
   if (Array.isArray(out["fareLines"])) out["fareLines"] = (out["fareLines"] as Array<{ code: string }>).filter((l) => !DRIVER_ONLY_LINES.has(l.code));
-  return withSos(hideDriverMoney(out), "rider");
+  // v0.18.229 (appPaymentMethods.viewers): the rider reads "card" + appPaymentMethod, like the driver.
+  return withSos(hideDriverMoney(aliasAppMethod(out, "rider")), "rider");
 }
 
 /** v0.18.10 (owner G8 Q4): sosAvailable for the side's stream, from the trip status (the stored admin view has none). */

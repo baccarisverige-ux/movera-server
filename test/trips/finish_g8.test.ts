@@ -169,7 +169,8 @@ describe("payment methods: cash 'Pay in car', card, Apple Pay; no Google Pay (ow
   // v0.18.223 (cardPayments.googlePay, owner 2026-12-14): Google Pay is back after Apple Pay; listed only like card.
   it("the contract and the served documents carry google_pay again; options say what the server takes (SE and FR)", async () => {
     const contract = JSON.parse(readFileSync(`${CONTRACTS_DIR}/contract.json`, "utf8"));
-    expect(contract.zonePaymentMethods.values).toEqual(["cash", "card", "apple_pay", "google_pay"]);
+    // v0.18.229 (appPaymentMethods): klarna, revolut_pay and link are zone methods too (served only per appPaymentMethods.served).
+    expect(contract.zonePaymentMethods.values).toEqual(["cash", "card", "apple_pay", "google_pay", "klarna", "revolut_pay", "link"]);
     expect(contract.paymentMethods).toContain("google_pay");
     expect(contract.finish.paymentMethods.texts.cash).toEqual({ sv: "Betala i bilen", fr: "Payer à bord", en: "Pay in car" });
     // A document listing google_pay is served with it.
@@ -180,7 +181,7 @@ describe("payment methods: cash 'Pay in car', card, Apple Pay; no Google Pay (ow
     expect(se.paymentOptions).toEqual([{ method: "cash", status: "available" }]);
     const fr = (await call(app, "GET", "/driver/config?zoneId=FR-PC", driverA.headers)).json();
     expect(fr.paymentOptions.map((o: { method: string }) => o.method)).toEqual(["cash"]);
-    expect(adminMethodsOf(undefined)).toEqual(["cash", "card", "apple_pay", "google_pay"]);
+    expect(adminMethodsOf(undefined)).toEqual(["cash", "card", "apple_pay", "google_pay", "klarna", "revolut_pay", "link"]);
     expect(paymentOptionsOf({ paymentMethods: ["card"], cardPayments: { on: true } }, ["cash", "card"], "SE")).toEqual([{ method: "card", status: "available" }]);
   });
 

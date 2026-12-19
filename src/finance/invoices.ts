@@ -6,6 +6,7 @@ import type { TripRow } from "../db/tripLog.js";
 import { dayIn, isoDay } from "./days.js";
 import { ApiError } from "../http/errors.js";
 import { newId } from "../ids.js";
+import { tripCardShown } from "../payments/rideCard.js";
 import { scrubText } from "../telemetry/scrub.js";
 
 /**
@@ -110,9 +111,8 @@ export async function writeSellerSnapshot(trx: Executor, trip: TripRow, now: Dat
   const summary = (trip.driver_summary ?? null) as { vehicle?: { plate?: string; make?: string; model?: string } } | null;
   const started = trip.boarded_at ?? trip.started_at;
   const promotion = ((trip.fare_lines as FareLine[] | null) ?? []).filter((l) => l.code === "discount" && l.paidBy === "movera").reduce((s, l) => s - Number(l.amount.amountMinor), 0);
-  const card = trip.payment_method === "card" && trip.payment_method_id
-    ? (await sql<{ brand: string; last4: string }>`SELECT brand, last4 FROM rider_cards WHERE payment_method_id = ${trip.payment_method_id}`.execute(trx)).rows[0]
-    : undefined;
+  // P1 step 8(b) B2 (tripCardShown): the card stored at hold time (also behind Apple Pay / Google Pay), else the old fallback.
+  const card = await tripCardShown(trx, trip);
   const v = summary?.vehicle;
   await trx.insertInto("trip_seller_snapshots").values({
     trip_id: trip.trip_id,

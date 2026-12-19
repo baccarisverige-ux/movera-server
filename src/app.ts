@@ -72,6 +72,7 @@ import { sentryRoutes } from "./telemetry/sentry.js";
 import { notificationRoutes } from "./notifications/routes.js";
 import type { SmsProvider } from "./sms/sms.js";
 import { emailSenderFrom, type EmailSender } from "./email/resend.js";
+import { riderPaymentScreenRoutes } from "./riders/businessReceiptEmailRoutes.js";
 import { sosContactsProviderFrom, type CodeSmsSender } from "./sms/elks.js";
 import { smsSenderFrom } from "./sms/providers.js";
 import { bankNoticeSmsProvider, setBankNoticeSenders } from "./payments/bankChange.js";
@@ -413,6 +414,9 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     setConnectSecretSet(webhookSecretsOk(env.STRIPE_CONNECT_WEBHOOK_SECRET)); // Fable step 7 G1: a bad list counts as missing
     const paymentMethods = supportedPaymentMethods(env.PAYMENT_METHODS_PAUSED, undefined, Boolean(payments?.card));
     await configRoutes(app, { db, jwtSecret, defaultZoneId: env.DEFAULT_ZONE_ID, smsConnected: sosSms !== undefined, paymentMethods, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
+    // Payment screens D-5 / D-1 (P2b): the work e-mail for Business receipts and the per-profile payment defaults (new
+    // files under src/riders/; after paymentMethods, which the defaults check like a booking).
+    await riderPaymentScreenRoutes(app, { db, jwtSecret, defaultZoneId: env.DEFAULT_ZONE_ID, paymentMethods, ...(emailSender ? { email: emailSender } : {}), ...(clock ? { clock } : {}) });
     // v0.18.163 (owner 2026-11-25 "We cannot use data for open street map"): no OSRM any more, whatever OSRM_URL says
     // (the variable is left as it is; OsrmRouter stays in maps/routing.ts, unused, Rule 21). Roads = the straight-line
     // estimate; trip times come from Google live traffic (below) where the zone has it on.
