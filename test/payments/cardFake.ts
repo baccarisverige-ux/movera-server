@@ -73,7 +73,9 @@ export function cardFake() {
       if (id.startsWith("pm_missing")) throw new Error("No such PaymentMethod");
       const walletType = id.startsWith("pm_card") || id.includes("plain") ? undefined : /gp|google/.test(id) ? "google_pay" : /ap|apple/.test(id) ? "apple_pay" : undefined;
       const customerId = id.startsWith("pm_unattached") ? null : id.includes("__") ? `cus_${id.split("__")[1]}` : walletType ? null : `cus_${id.split("__")[1] ?? ""}`;
-      return { id, customerId, brand: "visa", last4: "4242", ...(walletType ? { walletType } : {}) };
+      // P1 step 8 (b): an id with "_mc_" is a Mastercard ending 4444 (wallet rides show a card other than the default).
+      const mc = id.includes("_mc_");
+      return { id, customerId, brand: mc ? "mastercard" : "visa", last4: mc ? "4444" : "4242", ...(walletType ? { walletType } : {}) };
     },
     async detachPaymentMethod(id) { calls.push({ op: "detach", id }); },
     async deleteCustomer(id) {

@@ -87,7 +87,10 @@ export function paidWithText(payment: InvoiceDoc["payment"], lang: PdfLang): str
   const mt = C.finish.paymentMethods.texts;
   if (payment.method === "cash") return rt["paidInCar"]![lang];
   if (payment.method === "wallet") return rt["paidWallet"]![lang];
-  const method = payment.method === "card" && payment.brand && payment.last4 ? `${payment.brand.toUpperCase()} •••• ${payment.last4}` : (mt[payment.method] ?? mt["card"]!)[lang];
+  const named = (mt[payment.method] ?? mt["card"]!)[lang];
+  const digits = payment.brand && payment.last4 ? `${payment.brand.toUpperCase()} •••• ${payment.last4}` : undefined;
+  // P1 step 8(b) B2: a card shows "VISA •••• 4242"; Apple Pay / Google Pay show "Apple Pay · VISA •••• 4242" (old rows: the name).
+  const method = digits ? (payment.method === "card" ? digits : `${named} · ${digits}`) : named;
   return fill(P["paidWith"]![lang], { method });
 }
 

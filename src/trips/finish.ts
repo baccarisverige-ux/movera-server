@@ -1,4 +1,3 @@
-import { sql } from "kysely";
 import { contract } from "../contract/contract.js";
 import { schemaProblem } from "../contract/schemas.js";
 import { liveDocument } from "../config/service.js";
@@ -16,6 +15,7 @@ import { debtPaidEnd, driverTotalOf, endInfoOf, tripProjection } from "./project
 import { credit } from "./ride.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
 import { CARD_METHODS, cardSettingsOf, isCardMethod } from "../payments/cardZone.js";
+import { tripCardShown } from "../payments/rideCard.js";
 import { invoiceFacts } from "../finance/invoices.js";
 import { maskTripPlaces } from "./ride/driverPlaceMask.js";
 import { DRIVER_HISTORY_STATUSES } from "./ride/history.js";
@@ -256,9 +256,10 @@ async function receiptFacts(ex: Executor, trip: TripRow) {
   const driver = trip.driver_id ? await ex.selectFrom("drivers").select(["first_name", "rating_sum", "rating_count"]).where("driver_id", "=", trip.driver_id).executeTakeFirst() : undefined;
   const count = Number(driver?.rating_count ?? 0);
   const firstName = summary?.firstName ?? driver?.first_name;
-  const card = trip.payment_method === "card" && trip.payment_method_id
-    ? (await sql<{ brand: string; last4: string }>`SELECT brand, last4 FROM rider_cards WHERE payment_method_id = ${trip.payment_method_id}`.execute(ex)).rows[0]
-    : undefined;
+  // P1 step 8(b) B2 (tripCardShown): the card stored at hold time, else the old fallback. The receipt keeps its contract
+  // (finish.receipt.fields226: payment { brand, last4 } for a card ride only); a wallet's prefix waits for the screen's owner (B4).
+  const shown = await tripCardShown(ex, trip);
+  const card = shown && !shown.wallet ? shown : undefined;
   const v = summary?.vehicle;
   return {
     ...(started ? { startedAt: started.toISOString() } : {}),
