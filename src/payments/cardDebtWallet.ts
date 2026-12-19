@@ -181,6 +181,8 @@ export async function healCreditPaysCardDebt(db: Db, now: Date, limit = 50): Pro
 
 /** debtWallet.notices: paidByCredit, in the rider's language, opening the Wallet. */
 async function noticePaidByCredit(trx: Trx, riderId: string, zoneId: string | null, amount: Money, rideAt: Date, tripId: string, now: Date): Promise<void> {
+  // v0.18.230 (debtWallet.erasedRider.tries): an erased rider gets no notice of any kind.
+  if ((await trx.selectFrom("riders").select("erased_at").where("rider_id", "=", riderId).executeTakeFirst())?.erased_at) return;
   const lang = await noticeLanguage(trx, { actor: "rider", id: riderId }, zoneId);
   const body = DW.texts["paidByCredit"]![lang].replace("{amount}", moneyText(amount)).replace("{date}", rideAt.toISOString().slice(0, 10));
   await notify(trx, { audience: "rider", subjectId: riderId, kind: "card_debt_paid_by_credit", title: DW.texts["paid"]![lang].split(".")[0]!, body, deepLink: "movera-rider://wallet", tripId, data: { tripId } }, now);

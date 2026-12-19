@@ -37,7 +37,7 @@ describe("0198_card_debt_wallet on a database at 0177", () => {
 
     // Merge-proof (P1's filter, Fable rehearsal 3 Stage C): main also adds 0178-0186 and 0210+; only this file's own migrations are asserted.
     expect((await migrate(database.pool)).filter((f) => f.startsWith("0198_") || f.startsWith("0199_"))).toEqual(["0198_card_debt_wallet.sql", "0199_wallet_card_debt_paid.sql"]);
-    expect((await q(`SELECT * FROM rider_card_debts`)).rows).toEqual(before.map((r) => ({ ...r, last_try_at: null, stop_reason: null, last_decline_code: null, disputed_reason: null, disputed_at: null, disputed_by: null })));
+    expect((await q(`SELECT * FROM rider_card_debts`)).rows).toEqual(before.map((r) => ({ ...r, last_try_at: null, stop_reason: null, last_decline_code: null, disputed_reason: null, disputed_at: null, disputed_by: null, written_off_at: null, written_off_by: null })));
     expect((await q(`SELECT count(*)::int AS n FROM rider_card_debt_tries`)).rows).toEqual([{ n: 0 }]);
     await q(`UPDATE rider_card_debts SET status = 'disputed' WHERE debt_id = 'cdb_live'`);
     await expect(q(`UPDATE rider_card_debts SET status = 'nonsense' WHERE debt_id = 'cdb_live'`)).rejects.toThrow();
