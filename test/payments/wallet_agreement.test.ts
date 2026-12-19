@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { cardSweep, recordCardHold, renewHold, setCardStripe } from "../../src/payments/rideCard.js";
-import { walletOffSessionAllowed, WALLET_AGREEMENT } from "../../src/payments/walletAgreement.js";
+import { setWalletAgreementRequired, walletOffSessionAllowed, WALLET_AGREEMENT } from "../../src/payments/walletAgreement.js";
 import { PLACES, Sim, type Admin, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
 
@@ -11,6 +11,8 @@ import { cardFake } from "./cardFake.js";
  * 400 wallet_agreement_required; an old version: 409 wallet_agreement_outdated. One row per rider + wallet + version,
  * written in the booking's transaction (last_accepted_at moves at every later ride); never for a card. Off-session
  * wallet charges need a row of any version. The erase keeps the rows without the language.
+ * v0.18.229: the contract turns the agreement off (required false, wallet_agreement_off.test.ts); this file checks the
+ * rule as written, which a later required true brings back, so it switches required on for its own run.
  */
 const fake = cardFake();
 let sim: Sim;
@@ -30,6 +32,7 @@ const rows = () => db().selectFrom("wallet_agreements").selectAll().where("rider
 const holds = () => fake.ops("hold").length;
 
 beforeAll(async () => {
+  setWalletAgreementRequired(true);
   sim = await Sim.start({ stripe: fake.api });
   rider = await sim.rider(0);
   await sim.driver(0, PLACES.nearSergels);
@@ -37,6 +40,7 @@ beforeAll(async () => {
   await onAll();
 });
 afterAll(async () => {
+  setWalletAgreementRequired(null);
   setCardStripe(null);
   await sim.stop();
 });
