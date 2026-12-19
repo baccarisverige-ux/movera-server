@@ -1,0 +1,1259 @@
+{
+  "note": "v0.18.228 (contract.json#debtWallet): money cases for the card debt shown as a negative Movera wallet balance, the daily retry and the next in-app ride. Amounts in minor units, one currency per case (never converted). Replayed by scripts/verify_v0_18_228.py.",
+  "settings": {
+    "enabled": true,
+    "triesPerDay": 1,
+    "maxTries": 8
+  },
+  "endOfRide": [
+    {
+      "id": "W1-final-below-hold",
+      "hold": 12000,
+      "final": 10000,
+      "extraTry": null,
+      "expect": {
+        "captured": 10000,
+        "released": 2000,
+        "extraTried": [],
+        "debt": 0,
+        "triesCounted": 0
+      }
+    },
+    {
+      "id": "W1-extra-paid",
+      "hold": 12000,
+      "final": 15000,
+      "extraTry": "paid",
+      "expect": {
+        "captured": 12000,
+        "released": 0,
+        "extraTried": [
+          3000
+        ],
+        "debt": 0,
+        "triesCounted": 0
+      }
+    },
+    {
+      "id": "W1-extra-refused-full-amount-only",
+      "hold": 12000,
+      "final": 15000,
+      "extraTry": "declined",
+      "expect": {
+        "captured": 12000,
+        "released": 0,
+        "extraTried": [
+          3000
+        ],
+        "debt": 3000,
+        "triesCounted": 0
+      }
+    },
+    {
+      "id": "W1-capture-refused-full-charge-refused",
+      "hold": 12000,
+      "final": 10000,
+      "extraTry": "declined",
+      "captureRefused": true,
+      "expect": {
+        "captured": 0,
+        "released": 0,
+        "extraTried": [
+          10000
+        ],
+        "debt": 10000,
+        "triesCounted": 0
+      }
+    },
+    {
+      "id": "W1-capture-refused-full-charge-paid",
+      "hold": 12000,
+      "final": 10000,
+      "extraTry": "paid",
+      "captureRefused": true,
+      "expect": {
+        "captured": 0,
+        "released": 0,
+        "extraTried": [
+          10000
+        ],
+        "debt": 0,
+        "triesCounted": 0
+      }
+    }
+  ],
+  "shownBalance": [
+    {
+      "id": "no-debt",
+      "real": 5000,
+      "debts": [],
+      "contractVersion": "0.18.228",
+      "expect": {
+        "balance": 5000,
+        "cardDebtTotal": null,
+        "listed": []
+      }
+    },
+    {
+      "id": "one-debt",
+      "real": 0,
+      "debts": [
+        {
+          "tripId": "trp_1",
+          "amount": 3000,
+          "status": "open"
+        }
+      ],
+      "contractVersion": "0.18.228",
+      "expect": {
+        "balance": -3000,
+        "cardDebtTotal": 3000,
+        "listed": [
+          "trp_1"
+        ]
+      }
+    },
+    {
+      "id": "debt-plus-old-fee",
+      "real": -2000,
+      "debts": [
+        {
+          "tripId": "trp_1",
+          "amount": 3000,
+          "status": "next_payment"
+        }
+      ],
+      "contractVersion": "0.18.228",
+      "expect": {
+        "balance": -5000,
+        "cardDebtTotal": 3000,
+        "listed": [
+          "trp_1"
+        ]
+      }
+    },
+    {
+      "id": "disputed-not-counted",
+      "real": 4000,
+      "debts": [
+        {
+          "tripId": "trp_2",
+          "amount": 1500,
+          "status": "disputed"
+        }
+      ],
+      "contractVersion": "0.18.228",
+      "expect": {
+        "balance": 4000,
+        "cardDebtTotal": null,
+        "listed": [
+          "trp_2"
+        ]
+      }
+    },
+    {
+      "id": "disputed-plus-open",
+      "real": 0,
+      "debts": [
+        {
+          "tripId": "trp_2",
+          "amount": 1500,
+          "status": "disputed"
+        },
+        {
+          "tripId": "trp_5",
+          "amount": 2000,
+          "status": "open"
+        }
+      ],
+      "contractVersion": "0.18.228",
+      "expect": {
+        "balance": -2000,
+        "cardDebtTotal": 2000,
+        "listed": [
+          "trp_2",
+          "trp_5"
+        ]
+      }
+    },
+    {
+      "id": "paid-and-waived-not-shown",
+      "real": 0,
+      "debts": [
+        {
+          "tripId": "trp_3",
+          "amount": 900,
+          "status": "paid"
+        },
+        {
+          "tripId": "trp_4",
+          "amount": 700,
+          "status": "waived"
+        }
+      ],
+      "contractVersion": "0.18.228",
+      "expect": {
+        "balance": 0,
+        "cardDebtTotal": null,
+        "listed": []
+      }
+    },
+    {
+      "id": "older-app-real-balance",
+      "real": 0,
+      "debts": [
+        {
+          "tripId": "trp_1",
+          "amount": 3000,
+          "status": "open"
+        }
+      ],
+      "contractVersion": "0.18.225",
+      "expect": {
+        "balance": 0,
+        "cardDebtTotal": null,
+        "listed": []
+      }
+    },
+    {
+      "id": "no-contract-version-real-balance",
+      "real": 0,
+      "debts": [
+        {
+          "tripId": "trp_1",
+          "amount": 3000,
+          "status": "open"
+        }
+      ],
+      "contractVersion": null,
+      "expect": {
+        "balance": 0,
+        "cardDebtTotal": null,
+        "listed": []
+      }
+    }
+  ],
+  "entriesKind": [
+    {
+      "id": "older-app-sees-charge",
+      "contractVersion": "0.18.225",
+      "kind": "card_debt_paid",
+      "expect": "charge"
+    },
+    {
+      "id": "no-contract-version-sees-charge",
+      "contractVersion": null,
+      "kind": "card_debt_paid",
+      "expect": "charge"
+    },
+    {
+      "id": "new-app-sees-card-debt-paid",
+      "contractVersion": "0.18.228",
+      "kind": "card_debt_paid",
+      "expect": "card_debt_paid"
+    },
+    {
+      "id": "other-kinds-unchanged",
+      "contractVersion": "0.18.225",
+      "kind": "fee",
+      "expect": "fee"
+    }
+  ],
+  "creditPays": [
+    {
+      "id": "W3-credit-pays-all",
+      "real": 5000,
+      "debts": [
+        {
+          "tripId": "trp_1",
+          "amount": 3000,
+          "status": "open",
+          "createdAt": "2026-12-10T08:00:00Z"
+        }
+      ],
+      "expect": {
+        "real": 2000,
+        "debts": [
+          {
+            "tripId": "trp_1",
+            "amount": 0,
+            "status": "paid",
+            "paidBy": "credit"
+          }
+        ],
+        "entries": [
+          {
+            "kind": "card_debt_paid",
+            "amount": -3000,
+            "tripId": "trp_1"
+          }
+        ]
+      }
+    },
+    {
+      "id": "W3-credit-pays-part-oldest-first",
+      "real": 2500,
+      "debts": [
+        {
+          "tripId": "trp_2",
+          "amount": 2000,
+          "status": "next_payment",
+          "createdAt": "2026-12-12T08:00:00Z"
+        },
+        {
+          "tripId": "trp_1",
+          "amount": 1500,
+          "status": "open",
+          "createdAt": "2026-12-10T08:00:00Z"
+        }
+      ],
+      "expect": {
+        "real": 0,
+        "debts": [
+          {
+            "tripId": "trp_1",
+            "amount": 0,
+            "status": "paid",
+            "paidBy": "credit"
+          },
+          {
+            "tripId": "trp_2",
+            "amount": 1000,
+            "status": "next_payment",
+            "paidBy": null
+          }
+        ],
+        "entries": [
+          {
+            "kind": "card_debt_paid",
+            "amount": -1500,
+            "tripId": "trp_1"
+          },
+          {
+            "kind": "card_debt_paid",
+            "amount": -1000,
+            "tripId": "trp_2"
+          }
+        ]
+      }
+    },
+    {
+      "id": "W3-disputed-not-touched",
+      "real": 5000,
+      "debts": [
+        {
+          "tripId": "trp_1",
+          "amount": 3000,
+          "status": "disputed",
+          "createdAt": "2026-12-10T08:00:00Z"
+        }
+      ],
+      "expect": {
+        "real": 5000,
+        "debts": [
+          {
+            "tripId": "trp_1",
+            "amount": 3000,
+            "status": "disputed",
+            "paidBy": null
+          }
+        ],
+        "entries": []
+      }
+    },
+    {
+      "id": "W3-no-credit-nothing-moves",
+      "real": -1000,
+      "debts": [
+        {
+          "tripId": "trp_1",
+          "amount": 3000,
+          "status": "open",
+          "createdAt": "2026-12-10T08:00:00Z"
+        }
+      ],
+      "expect": {
+        "real": -1000,
+        "debts": [
+          {
+            "tripId": "trp_1",
+            "amount": 3000,
+            "status": "open",
+            "paidBy": null
+          }
+        ],
+        "entries": []
+      }
+    }
+  ],
+  "mayTry": [
+    {
+      "id": "daily-due",
+      "kind": "daily",
+      "debt": {
+        "status": "open",
+        "tries": 0,
+        "stoppedPaymentMethodIds": []
+      },
+      "hoursSinceLastTry": 24,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": true
+    },
+    {
+      "id": "daily-not-due",
+      "kind": "daily",
+      "debt": {
+        "status": "open",
+        "tries": 1,
+        "stoppedPaymentMethodIds": []
+      },
+      "hoursSinceLastTry": 23,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": false
+    },
+    {
+      "id": "daily-two-per-day",
+      "kind": "daily",
+      "debt": {
+        "status": "open",
+        "tries": 1,
+        "stoppedPaymentMethodIds": []
+      },
+      "hoursSinceLastTry": 12,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 2,
+        "maxTries": 8
+      },
+      "expect": true
+    },
+    {
+      "id": "daily-eight-used",
+      "kind": "daily",
+      "debt": {
+        "status": "next_payment",
+        "tries": 8,
+        "stoppedPaymentMethodIds": []
+      },
+      "hoursSinceLastTry": 48,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": false
+    },
+    {
+      "id": "daily-switch-off",
+      "kind": "daily",
+      "debt": {
+        "status": "open",
+        "tries": 2,
+        "stoppedPaymentMethodIds": []
+      },
+      "hoursSinceLastTry": 48,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": false,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": false
+    },
+    {
+      "id": "daily-disputed",
+      "kind": "daily",
+      "debt": {
+        "status": "disputed",
+        "tries": 2,
+        "stoppedPaymentMethodIds": []
+      },
+      "hoursSinceLastTry": 48,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": false
+    },
+    {
+      "id": "daily-hard-stopped-card",
+      "kind": "daily",
+      "debt": {
+        "status": "next_payment",
+        "tries": 1,
+        "stoppedPaymentMethodIds": [
+          "pm_a"
+        ]
+      },
+      "hoursSinceLastTry": 48,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": false
+    },
+    {
+      "id": "W2-ninth-try-next-ride",
+      "kind": "next_ride",
+      "debt": {
+        "status": "next_payment",
+        "tries": 8,
+        "stoppedPaymentMethodIds": []
+      },
+      "hoursSinceLastTry": 1,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": true
+    },
+    {
+      "id": "W2-next-ride-hard-stopped-card-never",
+      "kind": "next_ride",
+      "debt": {
+        "status": "next_payment",
+        "tries": 1,
+        "stoppedPaymentMethodIds": [
+          "pm_a"
+        ]
+      },
+      "hoursSinceLastTry": 1,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": false
+    },
+    {
+      "id": "W2-next-ride-other-card",
+      "kind": "next_ride",
+      "debt": {
+        "status": "next_payment",
+        "tries": 1,
+        "stoppedPaymentMethodIds": [
+          "pm_a"
+        ]
+      },
+      "hoursSinceLastTry": 1,
+      "method": "apple_pay",
+      "paymentMethodId": "pm_b",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": true
+    },
+    {
+      "id": "next-ride-while-daily-open",
+      "kind": "next_ride",
+      "debt": {
+        "status": "open",
+        "tries": 3,
+        "stoppedPaymentMethodIds": []
+      },
+      "hoursSinceLastTry": 5,
+      "method": "google_pay",
+      "paymentMethodId": "pm_g",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": true
+    },
+    {
+      "id": "next-ride-switch-off-still",
+      "kind": "next_ride",
+      "debt": {
+        "status": "open",
+        "tries": 3,
+        "stoppedPaymentMethodIds": []
+      },
+      "hoursSinceLastTry": 5,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": false,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": true
+    },
+    {
+      "id": "Q15-pay-in-car-never",
+      "kind": "next_ride",
+      "debt": {
+        "status": "next_payment",
+        "tries": 8,
+        "stoppedPaymentMethodIds": []
+      },
+      "hoursSinceLastTry": 48,
+      "method": "cash",
+      "paymentMethodId": null,
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": false
+    },
+    {
+      "id": "next-ride-disputed",
+      "kind": "next_ride",
+      "debt": {
+        "status": "disputed",
+        "tries": 1,
+        "stoppedPaymentMethodIds": []
+      },
+      "hoursSinceLastTry": 48,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": false
+    },
+    {
+      "id": "pay-now-after-eight",
+      "kind": "pay_now",
+      "debt": {
+        "status": "next_payment",
+        "tries": 8,
+        "stoppedPaymentMethodIds": []
+      },
+      "hoursSinceLastTry": 0,
+      "method": "card",
+      "paymentMethodId": "pm_b",
+      "settings": {
+        "enabled": false,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": true
+    },
+    {
+      "id": "pay-now-hard-stopped-card",
+      "kind": "pay_now",
+      "debt": {
+        "status": "next_payment",
+        "tries": 2,
+        "stoppedPaymentMethodIds": [
+          "pm_a"
+        ]
+      },
+      "hoursSinceLastTry": 0,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": false
+    },
+    {
+      "id": "pay-now-disputed",
+      "kind": "pay_now",
+      "debt": {
+        "status": "disputed",
+        "tries": 2,
+        "stoppedPaymentMethodIds": []
+      },
+      "hoursSinceLastTry": 0,
+      "method": "card",
+      "paymentMethodId": "pm_b",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": false
+    },
+    {
+      "id": "auth-pay-now-same-card",
+      "kind": "pay_now",
+      "debt": {
+        "status": "next_payment",
+        "tries": 3,
+        "stoppedPaymentMethodIds": [],
+        "offSessionStoppedPaymentMethodIds": [
+          "pm_a"
+        ]
+      },
+      "hoursSinceLastTry": 0,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": true
+    },
+    {
+      "id": "auth-daily-same-card",
+      "kind": "daily",
+      "debt": {
+        "status": "open",
+        "tries": 3,
+        "stoppedPaymentMethodIds": [],
+        "offSessionStoppedPaymentMethodIds": [
+          "pm_a"
+        ]
+      },
+      "hoursSinceLastTry": 48,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": false
+    },
+    {
+      "id": "auth-next-ride-same-card",
+      "kind": "next_ride",
+      "debt": {
+        "status": "next_payment",
+        "tries": 3,
+        "stoppedPaymentMethodIds": [],
+        "offSessionStoppedPaymentMethodIds": [
+          "pm_a"
+        ]
+      },
+      "hoursSinceLastTry": 48,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": false
+    },
+    {
+      "id": "auth-next-ride-other-card",
+      "kind": "next_ride",
+      "debt": {
+        "status": "next_payment",
+        "tries": 3,
+        "stoppedPaymentMethodIds": [],
+        "offSessionStoppedPaymentMethodIds": [
+          "pm_a"
+        ]
+      },
+      "hoursSinceLastTry": 48,
+      "method": "apple_pay",
+      "paymentMethodId": "pm_b",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "expect": true
+    },
+    {
+      "id": "guard-14-next-ride",
+      "kind": "next_ride",
+      "debt": {
+        "status": "open",
+        "tries": 2,
+        "stoppedPaymentMethodIds": []
+      },
+      "hoursSinceLastTry": 48,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "cardOffSessionTries": {
+        "last30Days": 14,
+        "last24Hours": 1
+      },
+      "expect": false
+    },
+    {
+      "id": "guard-14-pay-now",
+      "kind": "pay_now",
+      "debt": {
+        "status": "open",
+        "tries": 2,
+        "stoppedPaymentMethodIds": []
+      },
+      "hoursSinceLastTry": 0,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "cardOffSessionTries": {
+        "last30Days": 14,
+        "last24Hours": 1
+      },
+      "expect": true
+    },
+    {
+      "id": "guard-13-next-ride",
+      "kind": "next_ride",
+      "debt": {
+        "status": "open",
+        "tries": 2,
+        "stoppedPaymentMethodIds": []
+      },
+      "hoursSinceLastTry": 48,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "cardOffSessionTries": {
+        "last30Days": 13,
+        "last24Hours": 1
+      },
+      "expect": true
+    },
+    {
+      "id": "guard-14-daily",
+      "kind": "daily",
+      "debt": {
+        "status": "open",
+        "tries": 2,
+        "stoppedPaymentMethodIds": []
+      },
+      "hoursSinceLastTry": 48,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "cardOffSessionTries": {
+        "last30Days": 14,
+        "last24Hours": 0
+      },
+      "expect": false
+    },
+    {
+      "id": "guard-9-in-24h",
+      "kind": "next_ride",
+      "debt": {
+        "status": "open",
+        "tries": 2,
+        "stoppedPaymentMethodIds": []
+      },
+      "hoursSinceLastTry": 48,
+      "method": "card",
+      "paymentMethodId": "pm_a",
+      "settings": {
+        "enabled": true,
+        "triesPerDay": 1,
+        "maxTries": 8
+      },
+      "cardOffSessionTries": {
+        "last30Days": 9,
+        "last24Hours": 9
+      },
+      "expect": false
+    }
+  ],
+  "afterTry": [
+    {
+      "id": "soft-decline-counts",
+      "kind": "daily",
+      "before": {
+        "status": "open",
+        "tries": 3
+      },
+      "paymentMethodId": "pm_a",
+      "result": "declined",
+      "declineCode": "insufficient_funds",
+      "adviceCode": null,
+      "maxTries": 8,
+      "expect": {
+        "status": "open",
+        "tries": 4,
+        "stopReason": null,
+        "stoppedPaymentMethodIds": [],
+        "offSessionStoppedPaymentMethodIds": []
+      }
+    },
+    {
+      "id": "eighth-try-ends-daily",
+      "kind": "daily",
+      "before": {
+        "status": "open",
+        "tries": 7
+      },
+      "paymentMethodId": "pm_a",
+      "result": "declined",
+      "declineCode": "generic_decline",
+      "adviceCode": null,
+      "maxTries": 8,
+      "expect": {
+        "status": "next_payment",
+        "tries": 8,
+        "stopReason": "max_tries",
+        "stoppedPaymentMethodIds": [],
+        "offSessionStoppedPaymentMethodIds": []
+      }
+    },
+    {
+      "id": "hard-stop-lost",
+      "kind": "daily",
+      "before": {
+        "status": "open",
+        "tries": 0
+      },
+      "paymentMethodId": "pm_a",
+      "result": "declined",
+      "declineCode": "lost_card",
+      "adviceCode": null,
+      "maxTries": 8,
+      "expect": {
+        "status": "next_payment",
+        "tries": 1,
+        "stopReason": "lost_card",
+        "stoppedPaymentMethodIds": [
+          "pm_a"
+        ],
+        "offSessionStoppedPaymentMethodIds": []
+      }
+    },
+    {
+      "id": "hard-stop-pin-try-exceeded",
+      "kind": "next_ride",
+      "before": {
+        "status": "open",
+        "tries": 4
+      },
+      "paymentMethodId": "pm_a",
+      "result": "declined",
+      "declineCode": "pin_try_exceeded",
+      "adviceCode": null,
+      "maxTries": 8,
+      "expect": {
+        "status": "next_payment",
+        "tries": 5,
+        "stopReason": "pin_try_exceeded",
+        "stoppedPaymentMethodIds": [
+          "pm_a"
+        ],
+        "offSessionStoppedPaymentMethodIds": []
+      }
+    },
+    {
+      "id": "hard-stop-do-not-try-again-decline",
+      "kind": "daily",
+      "before": {
+        "status": "open",
+        "tries": 2
+      },
+      "paymentMethodId": "pm_a",
+      "result": "declined",
+      "declineCode": "do_not_try_again",
+      "adviceCode": null,
+      "maxTries": 8,
+      "expect": {
+        "status": "next_payment",
+        "tries": 3,
+        "stopReason": "do_not_try_again",
+        "stoppedPaymentMethodIds": [
+          "pm_a"
+        ],
+        "offSessionStoppedPaymentMethodIds": []
+      }
+    },
+    {
+      "id": "hard-stop-authentication",
+      "kind": "daily",
+      "before": {
+        "status": "open",
+        "tries": 2
+      },
+      "paymentMethodId": "pm_a",
+      "result": "declined",
+      "declineCode": "authentication_required",
+      "adviceCode": null,
+      "maxTries": 8,
+      "expect": {
+        "status": "next_payment",
+        "tries": 3,
+        "stopReason": "authentication_required",
+        "stoppedPaymentMethodIds": [],
+        "offSessionStoppedPaymentMethodIds": [
+          "pm_a"
+        ]
+      }
+    },
+    {
+      "id": "hard-stop-authentication-not-handled",
+      "kind": "daily",
+      "before": {
+        "status": "open",
+        "tries": 1
+      },
+      "paymentMethodId": "pm_a",
+      "result": "declined",
+      "declineCode": "authentication_not_handled",
+      "adviceCode": null,
+      "maxTries": 8,
+      "expect": {
+        "status": "next_payment",
+        "tries": 2,
+        "stopReason": "authentication_not_handled",
+        "stoppedPaymentMethodIds": [],
+        "offSessionStoppedPaymentMethodIds": [
+          "pm_a"
+        ]
+      }
+    },
+    {
+      "id": "hard-stop-advice-code",
+      "kind": "daily",
+      "before": {
+        "status": "open",
+        "tries": 1
+      },
+      "paymentMethodId": "pm_a",
+      "result": "declined",
+      "declineCode": "generic_decline",
+      "adviceCode": "do_not_try_again",
+      "maxTries": 8,
+      "expect": {
+        "status": "next_payment",
+        "tries": 2,
+        "stopReason": "do_not_try_again",
+        "stoppedPaymentMethodIds": [
+          "pm_a"
+        ],
+        "offSessionStoppedPaymentMethodIds": []
+      }
+    },
+    {
+      "id": "next-ride-ninth-declined",
+      "kind": "next_ride",
+      "before": {
+        "status": "next_payment",
+        "tries": 8
+      },
+      "paymentMethodId": "pm_a",
+      "result": "declined",
+      "declineCode": "insufficient_funds",
+      "adviceCode": null,
+      "maxTries": 8,
+      "expect": {
+        "status": "next_payment",
+        "tries": 9,
+        "stopReason": "max_tries",
+        "stoppedPaymentMethodIds": [],
+        "offSessionStoppedPaymentMethodIds": []
+      }
+    },
+    {
+      "id": "paid",
+      "kind": "pay_now",
+      "before": {
+        "status": "next_payment",
+        "tries": 8
+      },
+      "paymentMethodId": "pm_b",
+      "result": "paid",
+      "declineCode": null,
+      "adviceCode": null,
+      "maxTries": 8,
+      "expect": {
+        "status": "paid",
+        "tries": 9,
+        "stopReason": null,
+        "stoppedPaymentMethodIds": [],
+        "offSessionStoppedPaymentMethodIds": []
+      }
+    }
+  ],
+  "payNowLimit": [
+    {
+      "id": "five-declines-sixth-refused",
+      "declinedHoursAgo": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "paidHoursAgo": [],
+      "abandonedHoursAgo": [],
+      "expect": "card_debt_too_many_tries"
+    },
+    {
+      "id": "four-declines-allowed",
+      "declinedHoursAgo": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "paidHoursAgo": [],
+      "abandonedHoursAgo": [],
+      "expect": "allowed"
+    },
+    {
+      "id": "old-decline-out-of-window",
+      "declinedHoursAgo": [
+        1,
+        2,
+        3,
+        4,
+        25
+      ],
+      "paidHoursAgo": [],
+      "abandonedHoursAgo": [],
+      "expect": "allowed"
+    },
+    {
+      "id": "paid-and-abandoned-do-not-count",
+      "declinedHoursAgo": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "paidHoursAgo": [
+        1
+      ],
+      "abandonedHoursAgo": [
+        1,
+        2
+      ],
+      "expect": "allowed"
+    }
+  ],
+  "noBlock": [
+    {
+      "id": "Q14-cash-booking-big-card-debt",
+      "cardDebt": 200000,
+      "realBalance": 0,
+      "maxRiderDebt": 90000,
+      "method": "cash",
+      "expect": "booked"
+    },
+    {
+      "id": "Q14-card-booking-big-card-debt",
+      "cardDebt": 200000,
+      "realBalance": 0,
+      "maxRiderDebt": 90000,
+      "method": "card",
+      "expect": "booked"
+    },
+    {
+      "id": "old-fee-debt-still-blocks-cash",
+      "cardDebt": 0,
+      "realBalance": -95000,
+      "maxRiderDebt": 90000,
+      "method": "cash",
+      "expect": "rider_debt_above_max"
+    }
+  ],
+  "noCash": [
+    {
+      "id": "Q15-pay-in-car-trip",
+      "cardDebt": 3000,
+      "realBalance": 0,
+      "fare": 15000,
+      "method": "cash",
+      "expect": {
+        "cashToCollect": 15000,
+        "outstandingFee": 0,
+        "cardDebtAfter": 3000,
+        "cardDebtCharged": 0
+      }
+    },
+    {
+      "id": "Q15-old-fee-still-collected",
+      "cardDebt": 3000,
+      "realBalance": -2000,
+      "fare": 15000,
+      "method": "cash",
+      "expect": {
+        "cashToCollect": 17000,
+        "outstandingFee": 2000,
+        "cardDebtAfter": 3000,
+        "cardDebtCharged": 0
+      }
+    },
+    {
+      "id": "next-card-ride-own-charge",
+      "cardDebt": 3000,
+      "realBalance": 0,
+      "fare": 15000,
+      "method": "card",
+      "expect": {
+        "cashToCollect": 0,
+        "outstandingFee": 0,
+        "cardDebtAfter": 0,
+        "cardDebtCharged": 3000
+      }
+    }
+  ],
+  "refund": [
+    {
+      "id": "refund-below-debt",
+      "debt": 3000,
+      "refund": 1000,
+      "expect": {
+        "debt": 2000,
+        "status": "open",
+        "backToCard": 0
+      }
+    },
+    {
+      "id": "refund-covers-debt",
+      "debt": 3000,
+      "refund": 5000,
+      "expect": {
+        "debt": 0,
+        "status": "waived",
+        "backToCard": 2000
+      }
+    }
+  ]
+}

@@ -67,10 +67,10 @@ const kinds = async (subjectId: string, tripId: string) =>
 const open = async (d: Driver) => ((await d.get("/driver/reservations?scope=open")).body["items"] as Json[]).map((i) => i["tripId"]);
 
 describe("book later (owner Q1–Q7)", () => {
-  it("Q1 window: under 15 min or over 90 days ahead is refused at quote", async () => {
+  it("Q1 window: under 15 min or over 6 days ahead is refused at quote (v0.18.227 default 6, was 90)", async () => {
     expect((await rider.quote({ categoryIds: ["economy"], kind: "scheduled", scheduledAt: minutes(10) })).body).toMatchObject({ reason: "booking_too_soon" });
-    expect((await rider.quote({ categoryIds: ["economy"], kind: "scheduled", scheduledAt: minutes(91 * 1440) })).body).toMatchObject({ reason: "booking_too_far" });
-    expect((await rider.quote({ categoryIds: ["economy"], kind: "scheduled", scheduledAt: minutes(89 * 1440) })).status).toBe(201);
+    expect((await rider.quote({ categoryIds: ["economy"], kind: "scheduled", scheduledAt: minutes(6 * 1440 + 1) })).body).toMatchObject({ reason: "booking_too_far" });
+    expect((await rider.quote({ categoryIds: ["economy"], kind: "scheduled", scheduledAt: minutes(6 * 1440 - 1) })).status).toBe(201);
     // The demo admin's Max Trip Distance (Reservations): a booked ride longer than maxTripKm (60 km) is refused.
     await sim.publish(owner, "driver_app_config", "Z001", (doc) => ({ ...doc, reservations: { ...(doc.reservations ?? {}), maxTripKm: 5 } }));
     expect((await rider.quote({ categoryIds: ["economy"], kind: "scheduled", scheduledAt: minutes(120) })).body).toMatchObject({ reason: "trip_too_long" });
@@ -79,7 +79,7 @@ describe("book later (owner Q1–Q7)", () => {
     // BL-Q5: no limit by default.
     expect((await rider.quote({ categoryIds: ["economy"], kind: "scheduled", scheduledAt: minutes(120) })).status).toBe(201);
     const config = (await rider.get("/rider/config?zoneId=Z001")).body;
-    expect(config.booking).toMatchObject({ minAheadMin: 15, maxAheadDays: 90, freeChangeBeforeMin: 60 });
+    expect(config.booking).toMatchObject({ minAheadMin: 15, maxAheadDays: 6, freeChangeBeforeMin: 60 });
   });
 
   it("Q2 under 30 min ahead: sent at once like a live ride (exclusive / radar offer)", async () => {

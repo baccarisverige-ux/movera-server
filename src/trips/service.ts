@@ -215,10 +215,10 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   // v0.18.10 (contract.json#finish.paymentMethods.booking): off in the zone's admin settings, coming soon (the server does
   // not take it yet) or not a method at all, each with its own reason; never a silent fail.
   await checkPaymentMethod(trx, quote.zone_id, body.paymentMethod, options.paymentMethods);
-  // Fable 2 M4 (contract.json#cardPayments.businessProfile, owner rule): a business ride is paid by card, Apple Pay or
-  // Google Pay only, never cash and never the wallet.
+  // v0.18.227 BUSINESS-ALL-METHODS (contract.json#cardPayments.businessProfile, owner 2026-12-15 option A): a business
+  // ride pays with every zone method, pay in car and the wallet included (checkPaymentMethod above applies as for a
+  // personal one). business_profile_card_only (Fable 2 M4, cardPayments.businessProfileBefore) is not sent any more.
   const business = (request as { rideProfile?: unknown }).rideProfile === "business";
-  if (business && !isCardMethod(body.paymentMethod)) throw badRequest("A business ride is paid by card, Apple Pay or Google Pay.", "business_profile_card_only");
   // v0.11.0 §20: a zone closed since the quote takes no new rides ("Movera isn't here yet").
   const zoneRow = await trx.selectFrom("zones").select("open").where("zone_id", "=", quote.zone_id).executeTakeFirst();
   if (zoneRow?.open !== true) throw new ApiError("forbidden", "Movera is not available here yet.", { reason: "service_not_available" });

@@ -119,7 +119,10 @@ describe("10 SHOULD server", () => {
     await endedCardTrip(200, 300);
     await sweep(later);
     const keys = [...new Set(fake.ops("charge").filter((c) => (c["metadata"] as Record<string, string>)["debtId"] === debtId).map((c) => c["idempotencyKey"]))];
-    expect(keys).toEqual([`card_debt:${debtId}:next:trp_first`]);
+    // v0.18.228 (debtWallet.dailyRetry / nextRide): the old dead claim had no charge behind it, so the next try uses the
+    // debt's one key for its next try (card_debt:<id>:<k>, k = 3 old retries); the charge killed by the outage is
+    // finished under that SAME key, never a second one.
+    expect(keys).toEqual([`card_debt:${debtId}:3`]);
     expect((await db.selectFrom("rider_card_debts").select("status").where("debt_id", "=", debtId).executeTakeFirstOrThrow()).status).toBe("paid");
   });
   it("a held share's release amount is stored with its key: a rerun sends the same amount", async () => {

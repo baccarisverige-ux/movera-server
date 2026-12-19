@@ -417,6 +417,14 @@ describe("J8 rider debt (debtModel.riderWallet / readAtPayment / changeover)", (
     expect(refused.res.json()).toMatchObject({ reason: "rider_debt_above_max", details: ["debt:10000 SEK", "max:10000 SEK"] });
   });
 
+  it("v0.18.227 BUSINESS-ALL-METHODS: a business pay-in-car booking at the max is 409 rider_debt_above_max, as a personal one", async () => {
+    await countryRules({ maxRiderDebt: SEK(10_000) });
+    await feeOwed(10_000);
+    const refused = await book({ rideProfile: "business" });
+    expect(refused.res.statusCode, JSON.stringify(refused.res.json())).toBe(409);
+    expect(refused.res.json()).toMatchObject({ reason: "rider_debt_above_max", details: ["debt:10000 SEK", "max:10000 SEK"] });
+  });
+
   it("no double pay at the changeover: a trip made before J8 with a copied 240 kr line pays the debt once, not on top", async () => {
     const { tripId, version } = await accepted();
     // Made before J8: the quote copied the 240 kr owed fee into the price; the fee was written by an old server copy.

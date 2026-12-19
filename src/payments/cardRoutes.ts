@@ -13,6 +13,8 @@ import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
 import "./cardSchema.js";
 import { cardAttempt, cardLimitRoutes, markRefusal } from "./cardLimits.js";
 import { bankChangeRoutes } from "./bankChange.js";
+import { ownCardDebt, payCardDebtNow, riderCardDebtsFor } from "./cardDebtPay.js";
+import { readIdempotencyKey } from "../http/idempotency.js";
 
 /** Fable security M13: reads of the rider cards / intents (each may call Stripe) per rider per minute. */
 export const CARD_READS_PER_MINUTE = 30;
@@ -162,15 +164,28 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
     readLimit(who.subjectId);
     const { paymentIntentId } = request.params as { paymentIntentId: string };
     if (!/^pi_[A-Za-z0-9_]{1,120}$/.test(paymentIntentId)) throw new ApiError("not_found", "No such payment.", { reason: "payment_not_found" });
-    const { card } = needCard();
+    const { card, server } = needCard();
     const pi = await card.retrieveIntent(paymentIntentId);
     // Fable security M3: also her own route-change hold (ride_fare_extra), whose check the app finishes the same way.
-    if (pi.metadata["riderId"] !== who.subjectId || !["ride_fare", "ride_fare_extra"].includes(pi.metadata["purpose"] ?? "") || pi.status !== "requires_action" || !pi.clientSecret) throw new ApiError("not_found", "No such payment.", { reason: "payment_not_found" });
-    return { paymentIntentId: pi.id, clientSecret: pi.clientSecret, status: pi.status };
+    // v0.18.228 (debtWallet.payNow): also her own Pay now charge (ride_debt) waiting for the bank check.
+    if (pi.metadata["riderId"] !== who.subjectId || !["ride_fare", "ride_fare_extra", "ride_debt"].includes(pi.metadata["purpose"] ?? "") || pi.status !== "requires_action" || !pi.clientSecret) throw new ApiError("not_found", "No such payment.", { reason: "payment_not_found" });
+    // v0.18.228 (Fable step-8 G1): the PUBLIC key for the app's bank check; a key that is not pk_test_ / pk_live_ is never sent.
+    return { paymentIntentId: pi.id, clientSecret: pi.clientSecret, status: pi.status, ...(/^pk_(test|live)_/.test(server.publishableKey) ? { publishableKey: server.publishableKey } : {}) };
   });
   app.get(`${API_PREFIX}/rider/card-debts`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
-    return { debts: await riderCardDebts(deps.db, who.subjectId) };
+    return riderCardDebtsFor(deps.db, who.subjectId, request.headers["x-contract-version"], () => riderCardDebts(deps.db, who.subjectId)); // v0.18.228 debtWallet.cardDebts
+  });
+  // v0.18.228 (contract.json#debtWallet.payNow): Pay now, the full amount, on-session (3-D Secure as a hold).
+  app.post(`${API_PREFIX}/rider/card-debts/:tripId/pay`, async (request) => {
+    const who = await authenticate(request, guard, ["rider"]);
+    const requestKey = readIdempotencyKey(request.headers["idempotency-key"] as string | undefined);
+    const { tripId } = request.params as { tripId: string };
+    // Another rider's trip (or one without a debt) is 404 before anything else is checked: nothing leaks.
+    await ownCardDebt(deps.db, who.subjectId, tripId);
+    const body = parseBody(z.object({ paymentMethodId: z.string().regex(/^pm_[A-Za-z0-9_]{1,250}$/), paymentIntentId: z.string().regex(/^pi_[A-Za-z0-9_]{1,250}$/).optional() }), request.body);
+    const { card } = needCard();
+    return payCardDebtNow(deps.db, card, who.subjectId, tripId, body, requestKey, (riderId) => customerOf(deps.db, card, riderId, now()), now());
   });
 
   app.get(`${API_PREFIX}/driver/payout-account`, async (request) => {
