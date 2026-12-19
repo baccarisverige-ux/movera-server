@@ -6,6 +6,7 @@ import { newId } from "../../ids.js";
 import { liveDocument } from "../../config/service.js";
 import { autoOfflineIfDue, COUNTING_KINDS, countsAsIgnored } from "../autoOffline.js";
 import { queueOfferPush } from "../offerPush.js";
+import { appPaymentMethodField, viewerPaymentMethod } from "../../payments/appMethods.js";
 
 /* ---------------------------------------------------------------- offers */
 
@@ -43,7 +44,9 @@ export function offerView(offer: NonNullable<OfferRow>, trip: TripRow): Record<s
     dropoff: trip.dropoff,
     stops: trip.stops ?? [],
     categoryId: trip.category_id,
-    paymentMethod: trip.payment_method,
+    // v0.18.229 (contract.json#appPaymentMethods.viewers): an app method reads "card" + appPaymentMethod on the offer.
+    paymentMethod: viewerPaymentMethod(trip.payment_method, "driver"),
+    ...appPaymentMethodField(trip.payment_method, "driver"),
     pickupEtaSeconds: offer.pickup_eta_seconds,
     pickupMeters: offer.pickup_meters,
     tripSeconds: trip.duration_seconds ?? 0,
