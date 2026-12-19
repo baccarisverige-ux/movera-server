@@ -6,6 +6,7 @@ import type { EmailSender } from "../email/resend.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
 import { adminWorkEmail, startWorkEmail, verifyWorkEmail, workEmailState, WORK_EMAIL } from "./businessReceiptEmail.js";
+import { paymentDefaultsRoutes } from "./paymentDefaultsRoutes.js";
 
 /**
  * Payment screens D-5 (pictures 9a–9g): the rider's work e-mail for Business receipts, under the rider prefix like the
@@ -42,7 +43,8 @@ export async function businessReceiptEmailRoutes(app: FastifyInstance, deps: Bus
   });
 }
 
-/** The payment-screen routes of builder P2b, registered with ONE line in app.ts. */
-export async function riderPaymentScreenRoutes(app: FastifyInstance, deps: BusinessReceiptEmailDeps): Promise<void> {
+/** The payment-screen routes of builder P2b, registered with ONE line in app.ts (D-5 work e-mail, D-1 defaults). */
+export async function riderPaymentScreenRoutes(app: FastifyInstance, deps: BusinessReceiptEmailDeps & { defaultZoneId: string; paymentMethods: readonly string[] }): Promise<void> {
   await businessReceiptEmailRoutes(app, deps);
+  await paymentDefaultsRoutes(app, deps);
 }

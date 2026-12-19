@@ -370,8 +370,6 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     // v0.18.226 (contract.json#payoutHold.bankChange.notices): a driver's bank change SMS (sign-in sender) and e-mail.
     setBankNoticeSenders({ sms: sms ?? bankNoticeSmsProvider(codeSms), email: emailSender });
     await authRoutes(app, { db, jwtSecret, testSignInEnabled: env.MOVERA_ENV !== "production", fastTestSignIn: env.MOVERA_ENV === "staging", providers: signInProviders, ...(emailSender ? { email: emailSender } : {}), ...(codeSms ? { signInSms: codeSms } : {}), warn: (data, message) => app.log.warn(data, message), logCodes: env.MOVERA_ENV === "development", ...(clock ? { clock } : {}) });
-    // Payment screens D-5 (P2b): the rider's work e-mail for Business receipts (new files under src/riders/).
-    await riderPaymentScreenRoutes(app, { db, jwtSecret, ...(emailSender ? { email: emailSender } : {}), ...(clock ? { clock } : {}) });
     await notificationRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     // v0.18.193 (contract.json#diagnosticTrace): the apps' bug-log traces, the trace switch and the admin Bug traces.
     await traceRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
@@ -416,6 +414,9 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     setConnectSecretSet(webhookSecretsOk(env.STRIPE_CONNECT_WEBHOOK_SECRET)); // Fable step 7 G1: a bad list counts as missing
     const paymentMethods = supportedPaymentMethods(env.PAYMENT_METHODS_PAUSED, undefined, Boolean(payments?.card));
     await configRoutes(app, { db, jwtSecret, defaultZoneId: env.DEFAULT_ZONE_ID, smsConnected: sosSms !== undefined, paymentMethods, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
+    // Payment screens D-5 / D-1 (P2b): the work e-mail for Business receipts and the per-profile payment defaults (new
+    // files under src/riders/; after paymentMethods, which the defaults check like a booking).
+    await riderPaymentScreenRoutes(app, { db, jwtSecret, defaultZoneId: env.DEFAULT_ZONE_ID, paymentMethods, ...(emailSender ? { email: emailSender } : {}), ...(clock ? { clock } : {}) });
     // v0.18.163 (owner 2026-11-25 "We cannot use data for open street map"): no OSRM any more, whatever OSRM_URL says
     // (the variable is left as it is; OsrmRouter stays in maps/routing.ts, unused, Rule 21). Roads = the straight-line
     // estimate; trip times come from Google live traffic (below) where the zone has it on.
