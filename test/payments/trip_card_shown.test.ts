@@ -67,8 +67,11 @@ describe("stored at hold time, shown for the receipt", () => {
     const tripId = String(res.body["tripId"]);
     expect(await shownCols(tripId)).toEqual({ payment_card_brand: "visa", payment_card_last4: "4242" });
     const v = () => rider.get(`/trips/${tripId}`).then((r) => r.body["version"]);
-    const refused = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: await v(), paymentMethod: "google_pay", paymentMethodId: `pm_gp_mc_${tripId}` }); // no agreement = no hold
-    expect(refused.status).toBe(400);
+    fake.state.declineHold = true;
+    const refused = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: await v(), paymentMethod: "google_pay", paymentMethodId: `pm_gp_mc_${tripId}`, walletAgreement: WA }); // the bank declines the new hold = no switch
+    expect(refused.status, JSON.stringify(refused.body)).toBe(402);
+    expect(JSON.stringify(refused.body)).toContain("payment_declined");
+    fake.state.declineHold = false;
     expect(await shownCols(tripId)).toEqual({ payment_card_brand: "visa", payment_card_last4: "4242" });
     const ok = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: await v(), paymentMethod: "google_pay", paymentMethodId: `pm_gp_mc_${tripId}`, walletAgreement: WA });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
