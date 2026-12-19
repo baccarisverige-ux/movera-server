@@ -23,6 +23,17 @@ const EXTRA: Record<string, Op> = {
   // docs/contract-notes/map-cars-roads.md §5 (the contracts repo has its own queue).
   "GET /admin/maps/cars-on-roads": { actors: ["admin"], permission: "settings.read" },
   "PUT /admin/maps/cars-on-roads": { actors: ["admin"], permission: "settings.publish" },
+  // Payment screens D-5 (P2b, migration 0195): the rider's work e-mail for Business receipts. Its contract keys come with
+  // the shared contract 0.18.227 (builder P2 holds the contracts repo until its step B); remove these four then.
+  "GET /rider/business-receipt-email": { actors: ["rider"] },
+  "POST /rider/business-receipt-email/start": { actors: ["rider"] },
+  "POST /rider/business-receipt-email/verify": { actors: ["rider"] },
+  "GET /admin/riders/:riderId/business-receipt-email": { actors: ["admin"], permission: "riders.read" },
+  // Payment screens D-1 (P2b, migration 0196): the per-profile payment defaults. Their contract keys come with the shared
+  // contract 0.18.227 (P2b's contracts branch, one commit per step); remove these three with the contract copy.
+  "GET /rider/payment-defaults": { actors: ["rider"] },
+  "PUT /rider/payment-defaults": { actors: ["rider"] },
+  "GET /admin/riders/:riderId/payment-defaults": { actors: ["admin"], permission: "riders.read" },
 };
 const contractOps = () => contractOpsOf(EXTRA);
 
@@ -106,6 +117,8 @@ function bodyFor(route: string): Json | undefined {
     "POST /admin/riders/:riderId/wallet-credit": { ...v, amount: { amountMinor: 100, currency: "SEK" }, reason: "Matrix check" },
     "POST /admin/payouts/runs/approve": { country: "SE", periodEnd: "2026-11-02T07:00:00.000Z", reason: "Matrix check", expectedCount: 1, expectedTotal: [SEK(100)] },
     "POST /admin/riders/:riderId/fees/:tripId/mark-paid": { reason: "Matrix check" },
+    // v0.18.226 (contract.json#documentNumbers.adminEdit).
+    "PATCH /admin/fleets/:fleetId/licence-number": { ...v, licenceNumber: "TT 1" },
     "POST /admin/documents/:documentId/review": { decision: "rejected" },
     "POST /admin/fleets/:fleetId/review": { ...v, decision: "blocked" },
     "POST /admin/vehicles/:vehicleId/review": { ...v, decision: "blocked" },

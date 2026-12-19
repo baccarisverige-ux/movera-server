@@ -8,6 +8,7 @@ import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
 import { cardRefundState } from "../payments/cardRefund.js";
 import { audit } from "./audit.js";
+import { cardDebtAdminRoutes, withCardDebtAdmin } from "./cardDebtAdmin.js";
 import "../payments/cardSchema.js";
 
 /**
@@ -135,7 +136,7 @@ export async function cardAdminRoutes(app: FastifyInstance, deps: { db: Db; jwtS
   const now = () => deps.clock?.() ?? new Date();
   app.get(`${API_PREFIX}/admin/payments/card`, async (request) => {
     const who = await authenticateAdmin(request, guard, "finance.read");
-    return cardMoneyOverview(deps.db, who);
+    return withCardDebtAdmin(deps.db, who, await cardMoneyOverview(deps.db, who)); // v0.18.228 debtWallet.admin
   });
   app.post(`${API_PREFIX}/admin/payments/card-alerts/:alertKey/close`, async (request) => {
     const who = await authenticateAdmin(request, guard, "finance.edit");
@@ -143,4 +144,5 @@ export async function cardAdminRoutes(app: FastifyInstance, deps: { db: Db; jwtS
     const body = parseBody(z.object({ note: z.string().trim().max(1000).optional() }), request.body ?? {});
     return closeCardAlert(deps.db, who, alertKey, body.note ?? null, now());
   });
+  await cardDebtAdminRoutes(app, deps); // v0.18.228 debtWallet.disputed: POST /admin/payments/card-debts/{tripId}/dispute
 }

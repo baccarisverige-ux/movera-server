@@ -139,15 +139,18 @@ async function drivenTrip() {
 describe("GET /trips/{tripId}/path (contract v0.17.0 §25)", () => {
   it("an ended trip: the driven path from the trip's trace, for its driver and its rider", async () => {
     const tripId = await drivenTrip();
-    const res = await call(app, "GET", `/trips/${tripId}/path`, drivers.A.headers);
+    // v0.18.226 P1c 1b (owner Q1): the RIDER gets the exact line; the driver the same line with rounded pins and both ends
+    // cut (test/trips/path_driver_mask_p1c.test.ts); another driver does not see the trip at all.
+    const res = await call(app, "GET", `/trips/${tripId}/path`, rider);
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body).toMatchObject({ tripId, source: "driven", pickup: { lat: NORRMALM.lat, lng: NORRMALM.lng }, dropoff: { lat: SODERMALM.lat, lng: SODERMALM.lng }, stops: [] });
     expect(body.points.length).toBeGreaterThanOrEqual(8);
     expect(body.points.at(-1)).toEqual({ lat: SODERMALM.lat, lng: SODERMALM.lng });
     expect(Date.parse(body.keptUntil)).toBeGreaterThan(clock.now.getTime() + 29 * 24 * 3600_000);
-    // The trip's rider sees the same line; another driver does not see the trip at all.
-    expect((await call(app, "GET", `/trips/${tripId}/path`, rider)).json().points).toEqual(body.points);
+    const mine = (await call(app, "GET", `/trips/${tripId}/path`, drivers.A.headers)).json();
+    expect(mine).toMatchObject({ tripId, source: "driven", keptUntil: body.keptUntil, pickup: { lat: Math.round(NORRMALM.lat * 1000) / 1000, lng: Math.round(NORRMALM.lng * 1000) / 1000 } });
+    expect(mine.points.at(-1)).not.toEqual({ lat: SODERMALM.lat, lng: SODERMALM.lng });
     expect((await call(app, "GET", `/trips/${tripId}/path`, drivers.B.headers)).statusCode).toBe(404);
   });
 

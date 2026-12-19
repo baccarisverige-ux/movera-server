@@ -24,9 +24,11 @@ import { parseBody } from "../http/validate.js";
 import { draftForPreview, previewRoutes } from "./preview.js";
 import { scopeKey } from "./scope.js";
 import { decideApproval, listApprovals } from "../admin/approvals.js";
+import { sendApprovedFeeRefunds } from "../admin/secondApproval.js";
 import { withShareTrip } from "./shareTrip.js";
 import { withPinFeature, zonePinOn } from "./pinFeature.js";
 import { withCrashReports } from "./crashReports.js";
+import { promotionsEnabled } from "../promotions/switch.js";
 import { withDriverProfile, zoneDriverProfile } from "../drivers/publicProfile.js";
 import { withOneStream } from "./oneStream.js";
 import { withLiveLocation } from "../trips/liveLocation.js";
@@ -158,6 +160,10 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     if (doc === "driver_app_config") document = { ...document, sosContactsSms: await sosSmsDriverConfig(deps.db, zone.country, deps.smsConnected === true) };
     // v0.18.158 (contract.json#crashCatcher.setting): both apps always get crashReports.on (missing = on).
     document = withCrashReports(document);
+    // v0.18.227 P2b D-V (contract.json#promotions.vouchers.riderConfig): the rider app's "Add voucher code" row, true
+    // exactly when the redeem route would take a valid code of this country (the same promotionsEnabled). It reads the
+    // country_rules document emergencyNumbersFor read above (the live-document cache shares it in production).
+    if (doc === "rider_app_config") document = { ...document, vouchersEnabled: await promotionsEnabled(deps.db, zone.country) };
     // v0.7.1 (contract.json#categoryCatalog): label, sub-line and seats from the admin catalog; archived car types left out.
     return withCatalog(deps.db, document);
   };
@@ -284,6 +290,8 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
         { actor: "admin", subjectId: who.subjectId, key: keyOf(request.headers["idempotency-key"]), method: "POST", route: request.url.split("?")[0]!, body },
         async (trx) => ({ status: 200, body: await decideApproval(trx, who, approvalId, decision, body.note, now()) }),
       );
+      // v0.18.226 adminApproval: an approved fee refund goes to Stripe right after this commit (else the card job sends it).
+      if (decision === "approve") await sendApprovedFeeRefunds(deps.db, now()).catch(() => 0);
       return outcome.body;
     });
   }

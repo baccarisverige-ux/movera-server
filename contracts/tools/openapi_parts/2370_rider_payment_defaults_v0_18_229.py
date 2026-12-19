@@ -1,10 +1,10 @@
-# Runs inside tools/gen_openapi.py in name order with its globals (rule 25 split). v0.18.227 (P2b payment screens D-1
+# Runs inside tools/gen_openapi.py in name order with its globals (rule 25 split). v0.18.229 (P2b payment screens D-1
 # foundations, Fable P2 ruling 2026-12-16): the rider's default payment method per ride profile, and the admin's read
-# (contract.json#riderPaymentDefaults). Additive: two rider operations on one path and one admin read. 2360 is P2b's D-5.
+# (contract.json#riderPaymentDefaults). Additive: two rider operations on one path and one admin read. 2362 is P2b's D-5.
 _RPD = C["riderPaymentDefaults"]
-_V227D = "v0.18.227 (contract.json#riderPaymentDefaults): "
+_V227D = "v0.18.229 (contract.json#riderPaymentDefaults): "
 for _p227d in ("/rider/payment-defaults", "/admin/riders/{riderId}/payment-defaults"):
-    assert _p227d not in PATHS, _p227d + " exists before v0.18.227"
+    assert _p227d not in PATHS, _p227d + " exists before v0.18.229"
 assert "PaymentDefault" not in S and "RiderPaymentDefaults" not in S
 S["PaymentDefault"] = obj(OrderedDict([
     ("method", s("A contract payment method (cash, card, apple_pay, google_pay).")),

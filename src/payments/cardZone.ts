@@ -1,4 +1,5 @@
 import { contract } from "../contract/contract.js";
+import type { Executor } from "../db/db.js";
 
 /**
  * v0.18.223 (contract.json#cardPayments.zoneSwitch / served; RULED-HIDE-PAYMENTS): card and Apple Pay are taken in a
@@ -29,6 +30,14 @@ export const holdAmountOf = (priceMinor: number, holdPercent: number): number =>
 
 /** The admin's publish: 400 card_payments_cash_only when cardPayments.on is true in a cash-only country. */
 export function cardPublishProblem(doc: unknown, country: string | null | undefined): string | null {
-  const on = (doc as { cardPayments?: { on?: unknown } } | null | undefined)?.cardPayments?.on === true;
-  return on && CASH_ONLY_COUNTRIES.includes(country ?? "") ? "card_payments_cash_only" : null;
+  return cardOnIn(doc) && CASH_ONLY_COUNTRIES.includes(country ?? "") ? "card_payments_cash_only" : null;
+}
+
+/** The raw switch of a rider / driver app document: cardPayments.on === true (missing = OFF). The ONE read of it. */
+export const cardOnIn = (doc: unknown): boolean => (doc as { cardPayments?: { on?: unknown } } | null | undefined)?.cardPayments?.on === true;
+
+/** v0.18.226 P1 step 8 (Fable A6, contract.json#cardPayments.cardNeedsTwoFactor): any live rider / driver app document (zones and standards) with card ON. */
+export async function anyCardOnLive(ex: Executor): Promise<boolean> {
+  const rows = await ex.selectFrom("config_live").select("document").where("doc", "in", ["rider_app_config", "driver_app_config"]).execute();
+  return rows.some((r) => cardOnIn(r.document));
 }

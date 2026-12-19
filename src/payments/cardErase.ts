@@ -1,3 +1,4 @@
+import { eraseWalletAgreements } from "./walletAgreement.js";
 import { sql } from "kysely";
 import type { Db } from "../db/db.js";
 import { noteFailure, noteSuccess, notBackedOff, stripeOnce } from "./cardOps.js";
@@ -20,7 +21,7 @@ export async function eraseStripeCustomers(db: Db, now: Date, limit = 50): Promi
     .where("kind", "=", "customer_delete")
     .where("status", "=", "pending")
     .where(notBackedOff(sql<string>`card_ops.op_key`, now))
-    .where(({ not, exists, selectFrom }) => not(exists(selectFrom("rider_card_debts").select("debt_id").whereRef("rider_card_debts.rider_id", "=", "card_ops.ref_id").where("status", "in", ["open", "next_payment"]))))
+    .where(({ not, exists, selectFrom }) => not(exists(selectFrom("rider_card_debts").select("debt_id").whereRef("rider_card_debts.rider_id", "=", "card_ops.ref_id").where("status", "in", ["open", "next_payment", "disputed"]))))
     .where(({ not, exists, selectFrom }) => not(exists(selectFrom("trips").select("trip_id").whereRef("trips.rider_id", "=", "card_ops.ref_id").where("card_state", "=", "held"))))
     .orderBy("created_at")
     .limit(limit)
@@ -40,6 +41,7 @@ export async function eraseStripeCustomers(db: Db, now: Date, limit = 50): Promi
         // Fable follow-up: her card rows keep no card details (the rows stay as records, removed; last4 "0000" because
         // the column must hold four digits, CHECK in 0172).
         await trx.updateTable("rider_cards").set({ brand: "", last4: "0000", exp_month: null, exp_year: null, consent_text: null, removed_at: sql`coalesce(removed_at, ${now})` }).where("rider_id", "=", row.ref_id).execute();
+        await eraseWalletAgreements(trx, row.ref_id); // v0.18.226 P1 step 6 (cardPayments.walletAgreement.erasure)
       });
       await noteSuccess(db, row.op_key);
       deleted++;

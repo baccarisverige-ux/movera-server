@@ -72,7 +72,7 @@ describe("1 BLOCKER: the cancel of an OLD or EXTRA hold never marks the trip's g
     const tripId = booked.body["tripId"] as string;
     const oldPi = (await tripRow(tripId)).payment_intent_id!;
     const v = (await rider.get(`/trips/${tripId}`)).body["version"];
-    const sw = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, paymentMethod: "google_pay", paymentMethodId: `pm_gp_${tripId}` });
+    const sw = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, paymentMethod: "google_pay", walletAgreement: { version: 1, accepted: true }, paymentMethodId: `pm_gp_${tripId}` });
     expect(sw.status, JSON.stringify(sw.body)).toBe(200);
     const good = await tripRow(tripId);
     expect(good.payment_intent_id).not.toBe(oldPi);
@@ -119,7 +119,10 @@ describe("10 SHOULD server", () => {
     await endedCardTrip(200, 300);
     await sweep(later);
     const keys = [...new Set(fake.ops("charge").filter((c) => (c["metadata"] as Record<string, string>)["debtId"] === debtId).map((c) => c["idempotencyKey"]))];
-    expect(keys).toEqual([`card_debt:${debtId}:next:trp_first`]);
+    // v0.18.228 (debtWallet.dailyRetry / nextRide): the old dead claim had no charge behind it, so the next try uses the
+    // debt's one key for its next try (card_debt:<id>:<k>, k = 3 old retries); the charge killed by the outage is
+    // finished under that SAME key, never a second one.
+    expect(keys).toEqual([`card_debt:${debtId}:3`]);
     expect((await db.selectFrom("rider_card_debts").select("status").where("debt_id", "=", debtId).executeTakeFirstOrThrow()).status).toBe("paid");
   });
   it("a held share's release amount is stored with its key: a rerun sends the same amount", async () => {

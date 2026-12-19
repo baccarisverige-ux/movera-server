@@ -34,7 +34,8 @@ async function atLive(): Promise<TestDatabase> {
   const live = mkdtempSync(join(tmpdir(), "movera-live-0177-app-methods-"));
   dirs.push(live);
   cpSync(MIGRATIONS_DIR, live, { recursive: true, filter: (src) => !/\/(018[8-9]|019\d|0[2-9]\d\d)_[^/]*\.sql$/.test(src) });
-  expect((await migrate(database.pool, live)).at(-1)).toBe("0177_card_transfer_refusals.sql");
+  // Merge with main (v0.18.229): main's 0178-0186 sit below 0188, so "live" ends at main's last file before 0188.
+  expect((await migrate(database.pool, live)).at(-1)).toBe("0186_ride_invoices.sql");
   await database.pool.query(`INSERT INTO riders (rider_id, phone) VALUES ('rdr_live_app', '+46730000288')`);
   await insertTrip(database.db, "rdr_live_app", { tripId: "trp_live_app", status: "completed" });
   return database;
@@ -64,7 +65,7 @@ describe("0188_app_payment_methods: no-transaction, safe to run twice", () => {
     const database = await atLive();
     await database.pool.query(statements[0]!);
     expect(await constraintOf(database)).toEqual([]);
-    expect(await migrate(database.pool)).toEqual([FILE]);
+    expect((await migrate(database.pool)).filter((f) => f < "0189")).toEqual([FILE]); // merge-proof: later stack files (0195+) join the same start
     expectEight(await constraintOf(database));
     expect(await migrate(database.pool)).toEqual([]);
   });
@@ -74,7 +75,7 @@ describe("0188_app_payment_methods: no-transaction, safe to run twice", () => {
     await database.pool.query(statements[0]!);
     await database.pool.query(statements[1]!);
     expect((await constraintOf(database))[0]?.valid).toBe(false);
-    expect(await migrate(database.pool)).toEqual([FILE]);
+    expect((await migrate(database.pool)).filter((f) => f < "0189")).toEqual([FILE]); // merge-proof: later stack files (0195+) join the same start
     expectEight(await constraintOf(database));
     // Every statement once more (a third start): still fine.
     for (const statement of statements) await database.pool.query(statement);
@@ -84,7 +85,7 @@ describe("0188_app_payment_methods: no-transaction, safe to run twice", () => {
   it("(c) after it: a trip may be klarna / revolut_pay / link; swish is refused; the live trip is unchanged", async () => {
     const database = await atLive();
     const before = (await database.pool.query(`SELECT payment_method FROM trips WHERE trip_id = 'trp_live_app'`)).rows;
-    expect(await migrate(database.pool)).toEqual([FILE]);
+    expect((await migrate(database.pool)).filter((f) => f < "0189")).toEqual([FILE]); // merge-proof: later stack files (0195+) join the same start
     expect((await database.pool.query(`SELECT payment_method FROM trips WHERE trip_id = 'trp_live_app'`)).rows).toEqual(before);
     for (const method of ["klarna", "revolut_pay", "link", "card"]) {
       await database.pool.query(`UPDATE trips SET payment_method = $1 WHERE trip_id = 'trp_live_app'`, [method]);

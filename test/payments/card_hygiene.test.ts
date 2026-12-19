@@ -49,7 +49,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("M7: production needs a database URL with TLS", () => {
-  const prod = (url: string) => () => readEnv({ MOVERA_ENV: "production", DATABASE_URL: url, JWT_SECRET: "j".repeat(40), DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64") });
+  const prod = (url: string) => () => readEnv({ MOVERA_ENV: "production", DATABASE_URL: url, JWT_SECRET: "j".repeat(40), ADMIN_TOTP_KEY: Buffer.alloc(32, 7).toString("base64"), DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64") });
   it("refuses a remote URL without sslmode=require / verify-ca / verify-full", () => {
     expect(prod("postgres://u:p@db.example.com:5432/movera")).toThrow(/DATABASE_URL/);
     expect(prod("postgres://u:p@db.example.com:5432/movera?sslmode=prefer")).toThrow(/DATABASE_URL/);

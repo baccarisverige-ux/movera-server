@@ -58,7 +58,7 @@ describe.each(["staging", "production"] as const)("real HTTP sign-in with SMS co
     database = await freshDatabase();
     await seedTestPhones(database.db);
     await setSmsSignIn(database.db, "SE", { enabled: true });
-    const env = readEnv({ MOVERA_ENV: mode, DATABASE_URL: database.url, JWT_SECRET: SECRET, DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64"), MIGRATE_ON_START: "false", TRUST_PROXY_HOPS: "1" });
+    const env = readEnv({ MOVERA_ENV: mode, DATABASE_URL: database.url, JWT_SECRET: SECRET, ADMIN_TOTP_KEY: Buffer.alloc(32, 7).toString("base64"), DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64"), MIGRATE_ON_START: "false", TRUST_PROXY_HOPS: "1" });
     // As main.ts: the live load-shedding limits, registered by buildApp itself.
     app = await buildApp({ env, logger: false, db: database.db, signInSms: sms, shed: { maxPoolWaiting: env.SHED_POOL_WAITING, maxLoopDelayMs: env.SHED_LOOP_DELAY_MS, poolWaiting: () => database.pool.waitingCount } });
     await app.listen({ host: "127.0.0.1", port: 0 });
@@ -175,7 +175,7 @@ describe.each([
     base = `http://127.0.0.1:${port}`;
     server = spawn(process.execPath, ["--import", "tsx", fileURLToPath(new URL("../../src/main.ts", import.meta.url))], {
       cwd: fileURLToPath(new URL("../..", import.meta.url)),
-      env: { PATH: process.env.PATH ?? "", MOVERA_ENV: "staging", HOST: "127.0.0.1", PORT: String(port), DATABASE_URL: database.url, JWT_SECRET: SECRET, DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64"), MIGRATE_ON_START: "false", LOG_LEVEL: "warn", ...keys },
+      env: { PATH: process.env.PATH ?? "", MOVERA_ENV: "staging", HOST: "127.0.0.1", PORT: String(port), DATABASE_URL: database.url, JWT_SECRET: SECRET, ADMIN_TOTP_KEY: Buffer.alloc(32, 7).toString("base64"), DOCUMENT_FILES_KEY: Buffer.alloc(32, 7).toString("base64"), MIGRATE_ON_START: "false", LOG_LEVEL: "warn", ...keys },
       stdio: ["ignore", "pipe", "pipe"],
     });
     const keep = (chunk: Buffer) => {

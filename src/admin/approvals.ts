@@ -7,6 +7,7 @@ import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { audit } from "./audit.js";
 import type { Selectable } from "kysely";
+import type { MoneyGate } from "./secondApproval.js";
 
 /**
  * The two-person rule (contract §3.1). A Super admin's big change runs at once and is audited (owner decision 14);
@@ -25,6 +26,8 @@ export type ApprovalRequest = {
   zoneId: string | null;
   payload: Record<string, unknown>;
   approvePermission: string;
+  /** v0.18.226 (contract.json#adminApproval): a money action — held above the maximum, see secondApproval.ts moneyGate. */
+  money?: MoneyGate;
 };
 
 export type PendingApproval = { status: "pending_approval"; approvalId: string; action: string; targetId: string; requestedAt: string };
@@ -47,15 +50,34 @@ function resultDetail(result: unknown): Record<string, unknown> {
 /** v0.7.2 (owner 2026-10-28, one admin is enough everywhere): every admin runs the change at once, written in the audit. */
 export const isApprovalExempt = (_who: Principal) => true;
 
+/**
+ * Fable step 7 (i): an audit line never stores who asked's zones / role / permissions. The approval payload keeps them
+ * (the handler re-checks them when a second admin approves later); the audit gets the payload without them.
+ */
+const auditable = (payload: Record<string, unknown>): Record<string, unknown> => {
+  const { _requester, ...rest } = payload;
+  void _requester;
+  return rest;
+};
+
 /** Runs the change now for an approval-exempt admin, otherwise files it for a second admin. */
 export async function runOrRequest<T>(trx: Trx, who: Principal, request: ApprovalRequest, now: Date): Promise<RunOutcome<T>> {
   const handler = handlers.get(request.action);
   if (handler === undefined) throw new Error(`No approval handler for ${request.action}`);
   {
-    if (isApprovalExempt(who)) {
+    // v0.18.226 adminApproval: a money action runs at once only within the maximum (or switch OFF), or self-approved
+    // with a fresh two-step code when no other admin could approve; else it waits for a second admin.
+    // Loaded here, not at import: secondApproval.ts imports this file (and the money modules) back.
+    const decision = request.money ? await (await import("./secondApproval.js")).moneyGate(trx, who, request.approvePermission, request.zoneId, request.money, now) : isApprovalExempt(who) ? "run" : "file";
+    if (decision === "self_approved") {
+      const result = (await handler(trx, request.payload, who.subjectId, who.subjectId, now)) as T;
+      await audit(trx, { adminId: who.subjectId, action: `${request.action}.self_approved_2fa`, targetType: request.targetType, targetId: request.targetId, zoneId: request.zoneId, detail: { ...auditable(request.payload), ...(request.money ? { amountMinor: request.money.amountMinor, totalMinor: request.money.totalMinor, currency: request.money.currency } : {}), ...resultDetail(result) }, at: now });
+      return { ran: true as const, result };
+    }
+    if (decision === "run") {
       const result = (await handler(trx, request.payload, null, who.subjectId, now)) as T;
       // v0.7.1 (contract.json#pricingHistory): one line per publish, with what the publish did (the app documents it rewrote).
-      await audit(trx, { adminId: who.subjectId, action: request.action, targetType: request.targetType, targetId: request.targetId, zoneId: request.zoneId, detail: { direct: true, ...request.payload, ...resultDetail(result) }, at: now });
+      await audit(trx, { adminId: who.subjectId, action: request.action, targetType: request.targetType, targetId: request.targetId, zoneId: request.zoneId, detail: { direct: true, ...auditable(request.payload), ...resultDetail(result) }, at: now });
       return { ran: true as const, result };
     }
     return { ran: false as const, pending: await fileApproval(trx, who, request, now) };
@@ -85,9 +107,10 @@ export async function fileApproval(trx: Trx, who: Principal, request: ApprovalRe
         decided_by: null,
         decided_at: null,
         decision_note: null,
+        ...(request.money ? { amount_minor: request.money.amountMinor, currency: request.money.currency } : {}),
       })
       .execute();
-    await audit(trx, { adminId: who.subjectId, action: `${request.action}.requested`, targetType: request.targetType, targetId: request.targetId, zoneId: request.zoneId, detail: { approvalId, ...request.payload }, at: now });
+    await audit(trx, { adminId: who.subjectId, action: `${request.action}.requested`, targetType: request.targetType, targetId: request.targetId, zoneId: request.zoneId, detail: { approvalId, ...auditable(request.payload) }, at: now });
     return { status: "pending_approval" as const, approvalId, action: request.action, targetId: request.targetId, requestedAt: now.toISOString() };
   }
 }
@@ -103,6 +126,11 @@ export type ApprovalView = {
   decidedBy?: string;
   decidedAt?: string;
   decisionNote?: string;
+  /** v0.18.226 adminApproval: the money asked for. */
+  amount?: { amountMinor: number; currency: string };
+  reasonCode?: string;
+  /** v0.18.226 Part B (Fable ruling 7): a weekly payout run shows its count and its total per currency (never added). */
+  run?: { count: number; total: { amountMinor: number; currency: string }[] };
 };
 
 function view(row: Selectable<ApprovalsTable>, now: Date): ApprovalView {
@@ -119,8 +147,22 @@ function view(row: Selectable<ApprovalsTable>, now: Date): ApprovalView {
     ...(row.decided_by ? { decidedBy: row.decided_by } : {}),
     ...(row.decided_at ? { decidedAt: row.decided_at.toISOString() } : {}),
     ...(row.decision_note ? { decisionNote: row.decision_note } : {}),
+    ...(row.amount_minor !== null && row.amount_minor !== undefined && row.currency ? { amount: { amountMinor: Number(row.amount_minor), currency: row.currency } } : {}),
+    // v0.18.226 P1 step 5 (finish.refund.reasons.approval): the refund's reason pick, shown in the queue (never changed there).
+    ...(reasonCodeOf(row.payload) ? { reasonCode: reasonCodeOf(row.payload)! } : {}),
+    ...(runOf(row.payload) ? { run: runOf(row.payload)! } : {}),
   };
 }
+const runOf = (payload: unknown): ApprovalView["run"] | null => {
+  const p = payload as { count?: unknown; total?: unknown } | null;
+  if (typeof p?.count !== "number" || !Array.isArray(p.total)) return null;
+  const total = p.total.filter((m): m is { amountMinor: number; currency: string } => typeof m?.amountMinor === "number" && typeof m?.currency === "string").map((m) => ({ amountMinor: m.amountMinor, currency: m.currency }));
+  return { count: p.count, total };
+};
+const reasonCodeOf = (payload: unknown): string | null => {
+  const code = (payload as { reasonCode?: unknown } | null)?.reasonCode;
+  return code === "driver_fault" || code === "movera_fault" || code === "goodwill" ? code : null;
+};
 
 export async function decideApproval(trx: Trx, who: Principal, approvalId: string, decision: "approve" | "reject", note: string | undefined, now: Date): Promise<ApprovalView> {
   {
@@ -140,7 +182,11 @@ export async function decideApproval(trx: Trx, who: Principal, approvalId: strin
       if (handler === undefined) throw new Error(`No approval handler for ${row.action}`);
       approvedResult = await handler(trx, row.payload as Record<string, unknown>, who.subjectId, row.requested_by, now);
     }
-    const status = decision === "approve" ? "approved" : "rejected";
+    // v0.18.226 Part B: a handler that finds the request no longer true (a payout run / payout that changed) rejects it
+    // with the reason as the note (nothing was written); both the approver and the requester see it.
+    const refused = (approvedResult as { rejectApproval?: { reason: string; message: string } } | undefined)?.rejectApproval;
+    if (refused) note = `${refused.reason}: ${refused.message}`;
+    const status = decision === "approve" && !refused ? "approved" : "rejected";
     await trx
       .updateTable("approvals")
       .set({ status, decided_by: who.subjectId, decided_at: now, decision_note: note ?? null })

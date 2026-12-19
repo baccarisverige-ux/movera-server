@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import { contract } from "../contract/contract.js";
 import { schemaProblem } from "../contract/schemas.js";
 import { liveDocument, standardKey } from "../config/service.js";
@@ -16,6 +17,9 @@ import { credit } from "./ride.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
 import { CARD_METHODS, cardSettingsOf, isCardMethod } from "../payments/cardZone.js";
 import { APP_METHODS, appMethodServed, appSwitchesOf, isAppMethod } from "../payments/appMethods.js";
+import { invoiceFacts } from "../finance/invoices.js";
+import { maskTripPlaces } from "./ride/driverPlaceMask.js";
+import { DRIVER_HISTORY_STATUSES } from "./ride/history.js";
 
 /**
  * v0.18.10 (driver group 8 "Finish & cash", contract.json#finish, CONTRACT.md §36): which payment methods a zone offers
@@ -239,9 +243,11 @@ export async function receiptOf(ex: Executor, trip: TripRow, viewer: ReceiptView
     country: zone?.country ?? "SE",
     currency: trip.currency,
     categoryId: trip.category_id,
-    pickup: trip.pickup,
-    dropoff: trip.dropoff,
-    stops: trip.stops ?? [],
+    // Step 2E (owner: no exact addresses in the driver's trip history): the driver's receipt of an ended trip shows
+    // its places masked (src/trips/ride/driverPlaceMask.ts); the rider and the admin see them exact.
+    ...(viewer === "driver" && ENDED.has(trip.status)
+      ? maskTripPlaces({ pickup: trip.pickup, dropoff: trip.dropoff, stops: trip.stops ?? [] })
+      : { pickup: trip.pickup, dropoff: trip.dropoff, stops: trip.stops ?? [] }),
     paymentMethod: trip.payment_method,
     fareLines: lines,
     total: m(fare),
@@ -260,6 +266,43 @@ export async function receiptOf(ex: Executor, trip: TripRow, viewer: ReceiptView
     ...(trip.guest_name ? { guestName: trip.guest_name } : {}),
     // v0.18.209 (contract.json#moveraCredit.receiptNumber): the running number of the country and year (absent before 0170).
     ...(trip.receipt_number ? { receiptNumber: trip.receipt_number } : {}),
+    // v0.18.226 P1b (contract.json#finish.receipt.fields226): the simple receipt's ride facts, all optional.
+    ...(await receiptFacts(ex, trip)),
+    // v0.18.226 (owner 2026-12-16): the lost-items row and the invoice download, rider view only.
+    ...(viewer === "rider" ? await invoiceFacts(ex, trip) : {}),
+    // v0.18.226 P1b 2D (contract.json#finish.receipt.fields226.myRating): the rider's own stars, rider view only
+    // (shown to him even when an admin or a word rule hid the rating).
+    ...(viewer === "rider" ? await myRatingOf(ex, trip.trip_id) : {}),
+  };
+}
+
+async function myRatingOf(ex: Executor, tripId: string): Promise<{ myRating?: { stars: number } }> {
+  const row = await ex.selectFrom("ratings").select("stars").where("trip_id", "=", tripId).where("rater", "=", "rider").executeTakeFirst();
+  return row ? { myRating: { stars: Number(row.stars) } } : {};
+}
+
+const ENDED: ReadonlySet<string> = new Set(DRIVER_HISTORY_STATUSES);
+const MIN_RATINGS_SHOWN = 5;
+/** finish.receipt.fields226: times, category name, car, driver first name + public rating, card brand / last 4. */
+async function receiptFacts(ex: Executor, trip: TripRow) {
+  const started = trip.boarded_at ?? trip.started_at;
+  const summary = (trip.driver_summary ?? null) as { firstName?: string; vehicle?: { plate?: string; make?: string; model?: string } } | null;
+  const category = await ex.selectFrom("categories").select("label").where("category_id", "=", trip.category_id).executeTakeFirst();
+  const driver = trip.driver_id ? await ex.selectFrom("drivers").select(["first_name", "rating_sum", "rating_count"]).where("driver_id", "=", trip.driver_id).executeTakeFirst() : undefined;
+  const count = Number(driver?.rating_count ?? 0);
+  const firstName = summary?.firstName ?? driver?.first_name;
+  const card = trip.payment_method === "card" && trip.payment_method_id
+    ? (await sql<{ brand: string; last4: string }>`SELECT brand, last4 FROM rider_cards WHERE payment_method_id = ${trip.payment_method_id}`.execute(ex)).rows[0]
+    : undefined;
+  const v = summary?.vehicle;
+  return {
+    ...(started ? { startedAt: started.toISOString() } : {}),
+    ...(trip.ended_at ? { endedAt: trip.ended_at.toISOString() } : {}),
+    ...(started && trip.ended_at ? { durationSeconds: Math.max(0, Math.round((trip.ended_at.getTime() - started.getTime()) / 1000)) } : {}),
+    ...(category?.label ? { categoryLabel: category.label } : {}),
+    ...(v?.plate ? { vehicle: { plate: v.plate, ...(v.make ? { make: v.make } : {}), ...(v.model ? { model: v.model } : {}) } } : {}),
+    ...(firstName ? { driver: { firstName, ...(count >= MIN_RATINGS_SHOWN ? { rating: Math.round((Number(driver!.rating_sum) / count) * 10) / 10 } : {}) } } : {}),
+    ...(card ? { payment: { brand: card.brand, last4: card.last4 } } : {}),
   };
 }
 

@@ -1,12 +1,12 @@
-# Runs inside tools/gen_openapi.py in name order with its globals (rule 25 split). v0.18.227 (P2b payment screens D-5,
+# Runs inside tools/gen_openapi.py in name order with its globals (rule 25 split). v0.18.229 (P2b payment screens D-5,
 # owner 2026-12-15 pictures 9a-9g; 9g change rule owner 2026-12-16 option a): a Business rider's work e-mail for the
 # receipts of business rides (contract.json#businessReceiptEmail). Additive: three rider routes and one admin read.
-# 2350 is P2's part of v0.18.227.
+# 2350 is P2's part of v0.18.227; 2360 is P3's part of v0.18.228; released with v0.18.229.
 _BRE = C["businessReceiptEmail"]
 _N227B = _BRE["numbers"]
-_V227B = "v0.18.227 (contract.json#businessReceiptEmail): "
+_V227B = "v0.18.229 (contract.json#businessReceiptEmail): "
 for _p227b in ("/rider/business-receipt-email", "/rider/business-receipt-email/start", "/rider/business-receipt-email/verify", "/admin/riders/{riderId}/business-receipt-email"):
-    assert _p227b not in PATHS, _p227b + " exists before v0.18.227"
+    assert _p227b not in PATHS, _p227b + " exists before v0.18.229"
 assert "WorkEmailState" not in S and "WorkEmailStart" not in S
 _EMAIL227B = s("Trimmed and lower-cased by the server; at most " + str(_N227B["maxLength"]) + " characters.", maxLength=_N227B["maxLength"])
 S["VerifiedWorkEmail"] = obj(OrderedDict([("email", _EMAIL227B), ("verifiedAt", ref("Timestamp"))]), ["email", "verifiedAt"],

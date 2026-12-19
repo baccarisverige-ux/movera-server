@@ -21,8 +21,11 @@ import { adminGetSettings, adminPutSettings, SUPPORT_COUNTRIES, topicsFor } from
 import { kpis } from "./kpis.js";
 import { cursorOf, readCursor, zonesOf } from "./lists.js";
 import { firstPageTotal, TotalQuery, totalAfterPage, withTotal } from "./listTotal.js";
-import { approvePayoutRun, createPayout, driverPayouts, driverPayoutWeek, holdDriverPayouts, listPayouts, markPayoutPaid } from "./payouts.js";
-import { ADJUSTMENT_TYPES, createPayoutAdjustment, pendingPayoutAdjustments, type AdjustmentType } from "./payoutDetails.js";
+import { driverPayouts, driverPayoutWeek, holdDriverPayouts, listPayouts, markPayoutPaid } from "./payouts.js";
+import { ADJUSTMENT_TYPES, pendingPayoutAdjustments, type AdjustmentType } from "./payoutDetails.js";
+import { payoutAdjustmentGated, payoutCreateGated, payoutRunGated } from "./moneyApprovals.js";
+import { SecondFactorBody } from "./secondApproval.js";
+import { withSecondFactorFailures } from "./secondFactor.js";
 import { driverView, loadDriver } from "../drivers/service.js";
 import { listRatings, moderateRating } from "./ratings.js";
 import { riskSignals } from "./risk.js";
@@ -53,8 +56,10 @@ const DriverPayoutsQuery = z.object({ ...Page, ...When });
 const DriverPayoutWeekQuery = z.object({ periodStart: z.string().datetime({ offset: true }), currency: z.enum(["SEK", "EUR", "TND"]).optional() });
 const PayoutAdjustmentBody = z.object({ type: z.enum(ADJUSTMENT_TYPES as [AdjustmentType, ...AdjustmentType[]]), amount: z.object({ amountMinor: z.number(), currency: z.string().max(8) }), reason: z.string().max(2000), tripId: ID.optional() });
 const CreatePayoutBody = z.object({ driverId: ID, from: z.string().datetime(), to: z.string().datetime(), note: z.string().max(1000).optional() });
+// v0.18.226 Part B (contract.json#adminApproval.partB): the new panel says it shows a held request (202) as waiting.
+const GATE = { approvalAware: z.boolean().optional(), secondFactor: SecondFactorBody };
 // Fable security H1: reason closes a transfer Stripe refused (required then; contract.json#cardPayments.transferRefused).
-const PaidBody = z.object({ note: z.string().max(1000).optional(), reason: z.string().trim().min(5).max(500).optional() }).default({});
+const PaidBody = z.object({ note: z.string().max(1000).optional(), reason: z.string().trim().min(5).max(500).optional(), confirmBankHold: z.boolean().optional() }).default({});
 const OwingQuery = { cursor: z.string().max(200).optional(), limit: z.coerce.number().int().min(1).max(200).default(50), ...ZoneFilterQuery };
 const MoneyBody = z.object({ amountMinor: z.number().int(), currency: z.string().regex(/^[A-Z]{3}$/) });
 const PaidMoveraBody = z.object({ expectedOwed: MoneyBody, amount: MoneyBody, reason: z.string().max(2000) });
@@ -170,15 +175,17 @@ export async function realDataRoutes(app: FastifyInstance, deps: RealDataDeps): 
   });
   app.post(`${API_PREFIX}/admin/payouts`, async (request, reply) => {
     const who = await authenticateAdmin(request, guard, "finance.edit");
-    const body = parseBody(CreatePayoutBody, request.body);
-    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 201, body: await createPayout(trx, who, clean(body), now()) }));
+    const { approvalAware, secondFactor, ...body } = parseBody(CreatePayoutBody.extend(GATE), request.body);
+    const result = await withSecondFactorFailures(deps.db, who.subjectId, request.ip, now(), () => runIdempotent(deps.db, idem(request, who), async (trx) => payoutCreateGated(trx, who, { ...clean(body), aware: approvalAware, secondFactor }, now())));
     return reply.status(result.status).send(result.body);
   });
   // v0.18.39 A2 (owner Q4): approve a manual country's payout run.
-  app.post(`${API_PREFIX}/admin/payouts/runs/approve`, async (request) => {
+  app.post(`${API_PREFIX}/admin/payouts/runs/approve`, async (request, reply) => {
     const who = await authenticateAdmin(request, guard, "finance.edit");
-    const body = parseBody(z.object({ country: z.string().regex(/^[A-Z]{2}$/), periodEnd: z.string().datetime(), reason: z.string().max(300).optional().default(""), expectedCount: z.number().int().min(1).optional(), expectedTotal: z.array(RunMoney).min(1).max(10).optional() }), request.body);
-    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await approvePayoutRun(trx, who, body, now()) }))).body;
+    const body = parseBody(z.object({ country: z.string().regex(/^[A-Z]{2}$/), periodEnd: z.string().datetime(), reason: z.string().max(300).optional().default(""), expectedCount: z.number().int().min(1).optional(), expectedTotal: z.array(RunMoney).min(1).max(10).optional(), ...GATE }), request.body);
+    const { approvalAware, secondFactor, ...run } = body;
+    const result = await withSecondFactorFailures(deps.db, who.subjectId, request.ip, now(), () => runIdempotent(deps.db, idem(request, who), async (trx) => payoutRunGated(trx, who, { ...run, aware: approvalAware, secondFactor }, now())));
+    return reply.status(result.status).send(result.body);
   });
   app.post(`${API_PREFIX}/admin/payouts/:payoutId/paid`, async (request) => {
     const who = await authenticateAdmin(request, guard, "finance.edit");
@@ -218,8 +225,8 @@ export async function realDataRoutes(app: FastifyInstance, deps: RealDataDeps): 
     const who = await authenticateAdmin(request, guard, "finance.edit");
     const driverId = param(request, "driverId");
     await driverInScope(deps.db, who, driverId);
-    const body = parseBody(PayoutAdjustmentBody, request.body);
-    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 201, body: await createPayoutAdjustment(trx, who, driverId, clean(body), now()) }));
+    const { approvalAware, secondFactor, ...body } = parseBody(PayoutAdjustmentBody.extend(GATE), request.body);
+    const result = await withSecondFactorFailures(deps.db, who.subjectId, request.ip, now(), () => runIdempotent(deps.db, idem(request, who), async (trx) => payoutAdjustmentGated(trx, who, driverId, { ...clean(body), aware: approvalAware, secondFactor } as never, now())));
     return reply.status(result.status).send(result.body);
   });
   // Fable re-review (driverPayoutDetails.adminAdjustPending): the adjustments not yet in a payout.

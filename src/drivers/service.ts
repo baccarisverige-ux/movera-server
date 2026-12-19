@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { adminBankHoldView, adminBankHoldViews } from "../payments/bankChange.js";
 import { resolveCarNames } from "../carCatalogue/service.js";
 import { refuseOldApp, type AppClient } from "../config/appUpdate.js";
 import { NOT_HELD } from "../reservations/view.js";
@@ -206,12 +207,14 @@ async function viewParts(ex: Executor, rows: DriverRow[], viewer: "driver" | "ad
 /** S06 F9: driverView of many drivers (the admin drivers list); the same output, a fixed number of queries. */
 export async function driverViews(ex: Executor, rows: DriverRow[], viewer: "driver" | "admin", now: Date = new Date()): Promise<Array<Record<string, unknown>>> {
   const parts = await viewParts(ex, rows, viewer, now);
+  // v0.18.226 (payoutHold.bankChange.admin): the running bank holds of the page in one read (S06 F9: fixed queries).
+  const bankHolds = viewer === "admin" ? await adminBankHoldViews(ex, rows.map((r) => r.driver_id), now) : undefined;
   const out = [];
-  for (const row of rows) out.push(await driverView(ex, row, viewer, now, parts.get(row.driver_id)));
+  for (const row of rows) out.push(await driverView(ex, row, viewer, now, parts.get(row.driver_id), bankHolds));
   return out;
 }
 
-export async function driverView(ex: Executor, row: DriverRow, viewer: "driver" | "admin", now: Date = new Date(), parts?: ViewParts): Promise<Record<string, unknown>> {
+export async function driverView(ex: Executor, row: DriverRow, viewer: "driver" | "admin", now: Date = new Date(), parts?: ViewParts, bankHolds?: Map<string, Record<string, unknown>>): Promise<Record<string, unknown>> {
   const { location, active, fleet, documents, pendingInvitations, settings, signUp } = parts ?? (await viewParts(ex, [row], viewer, now)).get(row.driver_id)!;
   const dob = row.date_of_birth;
   return {
@@ -219,6 +222,8 @@ export async function driverView(ex: Executor, row: DriverRow, viewer: "driver" 
     accountStatus: row.account_status,
     // v0.18.39 A2 (owner Q4, contract.json#payoutHold): admin view only.
     ...(viewer === "admin" && row.payout_hold_at ? { payoutHold: { reason: row.payout_hold_reason ?? "", at: row.payout_hold_at.toISOString(), ...(row.payout_hold_by ? { by: row.payout_hold_by } : {}) } } : {}),
+    // v0.18.226 (contract.json#payoutHold.bankChange.admin): the bank change pause, apart from the manual hold.
+    ...(viewer === "admin" ? (bankHolds ? bankHolds.get(row.driver_id) ?? {} : await adminBankHoldView(ex, row.driver_id, now)) : {}),
     onlineStatus: row.online_status,
     ...offlineAfterTripView(row),
     // v0.18.65 §86: next-trip offers stopped for his current trip.
