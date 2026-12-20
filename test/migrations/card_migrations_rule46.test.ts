@@ -19,5 +19,9 @@ describe("card migrations follow Rule 46", () => {
     const s175 = readFileSync("migrations/0175_card_review_fixes.sql", "utf8");
     expect(s175.split("\n")[0]).toBe("-- movera: no-transaction");
     expect(s175).toMatch(/ADD CONSTRAINT trips_ride_profile_check[^;]*NOT VALID;\s*ALTER TABLE trips VALIDATE CONSTRAINT trips_ride_profile_check;/);
+    // Fable fix (merge supervisor, 2026-12-17): 0188 widens the trips CHECK, so it is no-transaction too (NOT VALID, then VALIDATE).
+    const s188 = readFileSync("migrations/0188_app_payment_methods.sql", "utf8");
+    expect(s188.split("\n")[0]).toBe("-- movera: no-transaction");
+    expect(s188).toMatch(/ADD CONSTRAINT trips_payment_method_check[^;]*NOT VALID;\s*ALTER TABLE trips VALIDATE CONSTRAINT trips_payment_method_check;/);
   });
 });

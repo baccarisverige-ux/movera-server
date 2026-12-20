@@ -95,7 +95,18 @@ export async function shownHoldPercentOf(ex: Executor, zoneId: string): Promise<
 }
 
 /** A hold placed at Stripe and not yet recorded on the trip (Fable 2 M10: placed with no transaction open where it can). */
-export type PlacedHold = { intentId: string; paymentMethodId: string; holdMinor: number; holdEnd: Date; /** v0.18.226 P1 step 6: a wallet hold whose agreement was checked; recorded with the hold. */ walletAgreement?: { riderId: string; wallet: WalletType; /** Fable W1: the zone the route resolved the text for. */ zoneId: string; /** Fable W2: the booking clock. */ at: Date } };
+/**
+ * P1 step 8(b) (Fable B7): the card behind a hold as stored on the trip: the brand in lower case as Stripe gives it
+ * (max 32 characters), the last 4 digits only when they are 4 digits (never a wallet's dynamic_last4). Else none.
+ */
+export type ShownCard = { brand: string; last4: string };
+export function shownCardOf(raw: { brand?: string | null; last4?: string | null } | null | undefined): ShownCard | undefined {
+  const brand = String(raw?.brand ?? "").trim().toLowerCase().slice(0, 32);
+  const last4 = String(raw?.last4 ?? "");
+  return brand && /^[0-9]{4}$/.test(last4) ? { brand, last4 } : undefined;
+}
+
+export type PlacedHold = { intentId: string; paymentMethodId: string; holdMinor: number; holdEnd: Date; /** P1 step 8(b): the card behind the hold (read at hold time, no transaction open); stored on the trip with it. */ card?: ShownCard; /** v0.18.226 P1 step 6: a wallet hold whose agreement was checked; recorded with the hold. */ walletAgreement?: { riderId: string; wallet: WalletType; /** Fable W1: the zone the route resolved the text for. */ zoneId: string; /** Fable W2: the booking clock. */ at: Date } };
 type HoldInput = { tripId: string | null; riderId: string; zoneId: string; method: string; paymentMethodId: string | null; currency: string; amountMinor: number; idempotencyKey?: string; quoteId?: string; /** Fable security M3: a switch adopts only a 3-D Secure hold that names this trip. */ bindToTrip?: boolean; /** v0.18.226 cardTestingLimits: which attempt this is (counting source; a re-confirm is never blocked). */ attempt?: "hold" | "switch" | "reconfirm"; /** v0.18.226 P1 step 6: the rider's wallet agreement (apple_pay / google_pay). */ walletAgreement?: WalletAgreementInput };
 
 /**
@@ -119,6 +130,7 @@ export async function placeCardHold(ex: Executor, trip: HoldInput, now: Date, po
   return cardAttempt(pool, trip.riderId, attempt, now, attempt !== "reconfirm", async (ctx) => {
     let intent: CardIntent;
     let paymentMethodId = pmId;
+    let shown: ShownCard | undefined;
     if (pmId.startsWith("pi_")) {
       // Fable 2026-12-14 (1, 3-D Secure): the second POST /trips after the rider finished the bank's check in Stripe's
       // sheet names the hold the first one made (402 payment_action_required). It must be this rider's, held, and cover
@@ -138,16 +150,21 @@ export async function placeCardHold(ex: Executor, trip: HoldInput, now: Date, po
       }
       intent = held;
       paymentMethodId = held.paymentMethodId;
+      // P1 step 8(b): the adopted hold's card (a saved card: her row; a wallet: one Stripe read; a failed read shows none).
+      shown = trip.method === "card"
+        ? shownCardOf(await ex.selectFrom("rider_cards").select(["brand", "last4"]).where("payment_method_id", "=", paymentMethodId).where("rider_id", "=", trip.riderId).executeTakeFirst())
+        : shownCardOf(await card.paymentMethod(paymentMethodId).catch(() => null));
     } else {
       if (trip.method === "card") {
-        const saved = await ex.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", pmId).where("rider_id", "=", trip.riderId).where("removed_at", "is", null).executeTakeFirst();
+        const saved = await ex.selectFrom("rider_cards").select(["payment_method_id", "brand", "last4"]).where("payment_method_id", "=", pmId).where("rider_id", "=", trip.riderId).where("removed_at", "is", null).executeTakeFirst();
         if (!saved) throw badRequest("This card is not one of your saved cards.", "card_not_found");
+        shown = shownCardOf(saved);
       }
       const customerId = await customerOf(ex, card, trip.riderId, now);
       // v0.18.226 walletBinding: an apple_pay / google_pay pm_ is that wallet type and not another customer's.
       // v0.18.226 P1 step 6 (cardPayments.walletAgreement): and the rider accepted the current agreement (nothing held without).
       if (trip.method !== "card") checkWalletAgreement(trip.method, trip.walletAgreement);
-      if (trip.method !== "card") await checkWalletPaymentMethod(card, { method: trip.method, paymentMethodId: pmId, customerId }, ctx);
+      if (trip.method !== "card") shown = shownCardOf(await checkWalletPaymentMethod(card, { method: trip.method, paymentMethodId: pmId, customerId }, ctx));
       try {
         intent = await card.hold({ amountMinor: holdMinor, currency: trip.currency, customerId, paymentMethodId: pmId, metadata: { purpose: "ride_fare", ...(trip.tripId ? { tripId: trip.tripId } : {}), ...(trip.quoteId ? { quoteId: trip.quoteId } : {}), riderId: trip.riderId }, idempotencyKey: trip.idempotencyKey ?? `ride_hold:${trip.tripId ?? `quote:${trip.quoteId}`}` });
       } catch (e) {
@@ -167,7 +184,7 @@ export async function placeCardHold(ex: Executor, trip: HoldInput, now: Date, po
         throw declined();
       }
     }
-    return { intentId: intent.id, paymentMethodId, holdMinor, holdEnd: holdEndOf(intent, now), ...(isWalletMethod(trip.method) && trip.walletAgreement?.accepted === true ? { walletAgreement: { riderId: trip.riderId, wallet: trip.method, zoneId: trip.zoneId, at: now } } : {}) };
+    return { intentId: intent.id, paymentMethodId, holdMinor, holdEnd: holdEndOf(intent, now), ...(shown ? { card: shown } : {}), ...(isWalletMethod(trip.method) && trip.walletAgreement?.accepted === true ? { walletAgreement: { riderId: trip.riderId, wallet: trip.method, zoneId: trip.zoneId, at: now } } : {}) };
   });
 }
 
@@ -179,7 +196,7 @@ export async function recordCardHold(trx: Trx, tripId: string, placed: PlacedHol
   try {
     await trx
       .updateTable("trips")
-      .set({ payment_intent_id: placed.intentId, payment_method_id: placed.paymentMethodId, hold_amount_minor: placed.holdMinor, hold_expires_at: placed.holdEnd, card_state: "held", payment_status: "authorized" })
+      .set({ payment_intent_id: placed.intentId, payment_method_id: placed.paymentMethodId, hold_amount_minor: placed.holdMinor, hold_expires_at: placed.holdEnd, card_state: "held", payment_status: "authorized", payment_card_brand: placed.card?.brand ?? null, payment_card_last4: placed.card?.last4 ?? null }) // P1 step 8(b) B8: only with a recorded hold
       .where("trip_id", "=", tripId)
       .execute();
     await sql`RELEASE SAVEPOINT card_hold_claim`.execute(trx);
@@ -195,6 +212,20 @@ export async function recordCardHold(trx: Trx, tripId: string, placed: PlacedHol
     const lang = await noticeLanguage(trx, { actor: "rider", id: placed.walletAgreement.riderId }, placed.walletAgreement.zoneId);
     await recordWalletAgreement(trx, { riderId: placed.walletAgreement.riderId, wallet: placed.walletAgreement.wallet, lang, tripId }, placed.walletAgreement.at);
   }
+}
+
+/**
+ * P1 step 8(b) (Fable B1/B2): the card shown for a ride on the receipt and the invoice: the card stored on the trip at
+ * hold time ({ wallet } for Apple Pay / Google Pay); an older trip without it falls back as before (a saved card's row;
+ * a wallet shows none). Rider and invoice only: never sent to the driver (B5).
+ */
+export async function tripCardShown(ex: Executor, trip: { payment_method: string; payment_method_id: string | null; payment_card_brand?: string | null; payment_card_last4?: string | null }): Promise<{ wallet?: WalletType; brand: string; last4: string } | undefined> {
+  if (!isCardMethod(trip.payment_method)) return undefined;
+  const stored = shownCardOf({ brand: trip.payment_card_brand, last4: trip.payment_card_last4 });
+  if (stored) return trip.payment_method === "card" ? stored : { wallet: trip.payment_method as WalletType, ...stored };
+  if (trip.payment_method !== "card" || !trip.payment_method_id) return undefined;
+  const row = (await sql<{ brand: string; last4: string }>`SELECT brand, last4 FROM rider_cards WHERE payment_method_id = ${trip.payment_method_id}`.execute(ex)).rows[0];
+  return row ? { brand: row.brand, last4: row.last4 } : undefined;
 }
 
 /**
