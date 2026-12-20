@@ -1,7 +1,7 @@
 import { withGuestBookingFeature, withLivePickupEtaFeature } from "../riders/pickupEta.js";
 import { dontMatchSettings } from "../blockedPairs/service.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { tipAmountsFor, tipRulesOf, withPaymentOptions } from "../trips/finish.js";
+import { servedAppMethods, tipAmountsFor, tipRulesOf, withPaymentOptions } from "../trips/finish.js";
 import type { NotificationHub } from "../realtime/hub.js";
 import { attachConfig, streamConfig } from "../realtime/streams.js";
 import { openEventStream, wantsEventStream } from "../realtime/sse.js";
@@ -28,14 +28,17 @@ import { sendApprovedFeeRefunds } from "../admin/secondApproval.js";
 import { withShareTrip } from "./shareTrip.js";
 import { withPinFeature, zonePinOn } from "./pinFeature.js";
 import { withCrashReports } from "./crashReports.js";
+import { promotionsEnabled } from "../promotions/switch.js";
 import { withDriverProfile, zoneDriverProfile } from "../drivers/publicProfile.js";
 import { withOneStream } from "./oneStream.js";
 import { withLiveLocation } from "../trips/liveLocation.js";
 import { withSearchingSheet } from "./searchingSheet.js";
 import { withBusyLabel } from "./busyLabel.js";
 import { attachOfferFeed, offerHead } from "../dispatch/offerFeed.js";
-import { COUNTRY_ONLY_DOCS, CONFIG_DOCS, EDIT_PERMISSION, PUBLISH_PERMISSION, getDraft, getZone, liveDocument, publishDraft, putDraft, useStandard, withLivePricing } from "./service.js";
+import { COUNTRY_ONLY_DOCS, CONFIG_DOCS, EDIT_PERMISSION, PUBLISH_PERMISSION, countryOfKey, getDraft, getZone, liveDocument, publishDraft, putDraft, useStandard, withLivePricing } from "./service.js";
 import { servedPickupLock } from "../quotes/pickupLock.js";
+import { contractAtLeast } from "../drivers/reminders.js";
+import { APP_METHODS_SINCE, appPaymentMethodsStatus } from "../payments/appMethods.js";
 
 /** contract §6: rider/driver config reads, admin drafts and publish, approvals (§3.1). */
 
@@ -117,7 +120,11 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     // rider app gets the zone's "cancel after arrival = no-show" switch from the driver document.
     document = await withLivePricing(deps.db, doc, zoneId, document);
     // v0.18.10 (contract.json#finish.paymentMethods.served): the admin's methods and what the server takes.
-    document = withPaymentOptions(document, deps.paymentMethods ?? ["cash"], zone.country);
+    // v0.18.229 (contract.json#appPaymentMethods.served): Klarna, Revolut Pay and Link only to a rider app that sends
+    // X-Contract-Version 0.18.229 or newer, and only where every condition holds (servedAppMethods).
+    const supported = deps.paymentMethods ?? ["cash"];
+    const newApp = doc === "rider_app_config" && contractAtLeast(request.headers["x-contract-version"], APP_METHODS_SINCE);
+    document = withPaymentOptions(document, supported, zone.country, await servedAppMethods(deps.db, zone, document, supported, newApp));
     // Live G8 5a: tip rules saved without every field (no customMax) are served whole, with the defaults the server checks
     // (SE 200 kr / FR 20 €), so the rider app shows "Other amount" when the admin allows it.
     if (doc === "rider_app_config" && document["tipRules"] && typeof document["tipRules"] === "object") {
@@ -153,6 +160,10 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     if (doc === "driver_app_config") document = { ...document, sosContactsSms: await sosSmsDriverConfig(deps.db, zone.country, deps.smsConnected === true) };
     // v0.18.158 (contract.json#crashCatcher.setting): both apps always get crashReports.on (missing = on).
     document = withCrashReports(document);
+    // v0.18.227 P2b D-V (contract.json#promotions.vouchers.riderConfig): the rider app's "Add voucher code" row, true
+    // exactly when the redeem route would take a valid code of this country (the same promotionsEnabled). It reads the
+    // country_rules document emergencyNumbersFor read above (the live-document cache shares it in production).
+    if (doc === "rider_app_config") document = { ...document, vouchersEnabled: await promotionsEnabled(deps.db, zone.country) };
     // v0.7.1 (contract.json#categoryCatalog): label, sub-line and seats from the admin catalog; archived car types left out.
     return withCatalog(deps.db, document);
   };
@@ -217,7 +228,9 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     const who = await authenticateAdmin(request, guard, "settings.read");
     const { doc } = parseBody(DocParam, request.params);
     const zoneId = await scopeKey(deps.db, who, parseBody(ScopeQuery, request.query), doc);
-    return servedPickupLock(deps.db, await getDraft(deps.db, doc, zoneId), zoneId);
+    const view = await servedPickupLock(deps.db, await getDraft(deps.db, doc, zoneId), zoneId);
+    // v0.18.229 (contract.json#appPaymentMethods.adminRead): the read-only lock reason of each app method's switch.
+    return doc === "country_rules" ? { ...view, appPaymentMethodsStatus: appPaymentMethodsStatus(countryOfKey(zoneId)) } : view;
   });
 
   app.put(`${API_PREFIX}/admin/config/:doc`, async (request) => {

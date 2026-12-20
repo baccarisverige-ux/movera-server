@@ -11,6 +11,7 @@ import type { Db } from "../db/db.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
 import { checkPaymentMethod } from "../trips/finish.js";
+import { cardServer } from "./rideCard.js";
 
 /**
  * v0.18.226 P1 step 6 (contract.json#cardPayments.walletAgreement; Fable fix plan 6, owner Q2 2026-12-16): a ride paid
@@ -37,10 +38,22 @@ declare module "../db/schema.js" {
   }
 }
 
-type WalletContract = { version: number; texts: Record<Lang, string>; walletNames: Record<string, string>; errorTexts: Record<string, Record<Lang, string>> };
+type WalletContract = { required?: boolean; version: number; texts: Record<Lang, string>; walletNames: Record<string, string>; errorTexts: Record<string, Record<Lang, string>> };
 export const WALLET_AGREEMENT = (contract as unknown as { cardPayments: { walletAgreement: WalletContract } }).cardPayments.walletAgreement;
 export const WALLET_TYPES = ["apple_pay", "google_pay"] as const;
 export type WalletType = (typeof WALLET_TYPES)[number];
+/**
+ * v0.18.229 (contract.json#cardPayments.walletAgreement.required / requiredNote; owner 2026-12-18 "No need for this
+ * agreement." + "just TURN IT OFF"): the agreement is checked only when the contract says required true. Not true = no
+ * refusal (wallet_agreement_required / _outdated never sent) and off-session wallet charges do not wait for a row.
+ * Nothing is removed: the table, the route, the texts and the rows stay; a later required true brings the rule back.
+ * setWalletAgreementRequired is for tests only (null = back to the contract's value).
+ */
+let requiredOverride: boolean | null = null;
+export const walletAgreementRequired = (): boolean => requiredOverride ?? WALLET_AGREEMENT.required === true;
+export function setWalletAgreementRequired(value: boolean | null): void {
+  requiredOverride = value;
+}
 export const isWalletMethod = (method: string | null | undefined): method is WalletType => (WALLET_TYPES as readonly string[]).includes(method ?? "");
 
 /** The text the rider saw ({wallet} filled in) and its sha256 (proof of the exact words, no personal data). */
@@ -54,7 +67,7 @@ export type WalletAgreementInput = { version?: unknown; accepted?: unknown } | u
 
 /** A wallet hold from the app: refused (nothing held) without the current agreement. Card and cash: no rule. */
 export function checkWalletAgreement(method: string, given: WalletAgreementInput): void {
-  if (!isWalletMethod(method)) return;
+  if (!isWalletMethod(method) || !walletAgreementRequired()) return;
   if (!given || given.accepted !== true || typeof given.version !== "number") throw badRequest(WALLET_AGREEMENT.errorTexts["wallet_agreement_required"]!.en, "wallet_agreement_required");
   if (given.version !== WALLET_AGREEMENT.version) throw new ApiError("conflict", WALLET_AGREEMENT.errorTexts["wallet_agreement_outdated"]!.en, { reason: "wallet_agreement_outdated" });
 }
@@ -74,7 +87,7 @@ export async function recordWalletAgreement(trx: Trx, input: { riderId: string; 
  * P3's debt retry calls this before an off-session wallet charge (one line, at integration).
  */
 export async function walletOffSessionAllowed(ex: Executor, riderId: string, method: string | null | undefined): Promise<boolean> {
-  if (!isWalletMethod(method)) return true;
+  if (!isWalletMethod(method) || !walletAgreementRequired()) return true;
   const row = await ex.selectFrom("wallet_agreements").select("text_version").where("rider_id", "=", riderId).where("wallet_type", "=", method).limit(1).executeTakeFirst();
   return row !== undefined;
 }
@@ -108,6 +121,10 @@ export async function walletAgreementRoutes(app: FastifyInstance, deps: { db: Db
     // Owner 2026-12-17: the app shows the sheet only when accepted is false (first wallet ride, or a new version); the
     // server remembers it per rider + wallet type + CURRENT version, so a new phone does not ask again.
     const row = await deps.db.selectFrom("wallet_agreements").select("rider_id").where("rider_id", "=", who.subjectId).where("wallet_type", "=", q.method).where("text_version", "=", WALLET_AGREEMENT.version).executeTakeFirst();
-    return { version: WALLET_AGREEMENT.version, text: walletAgreementText(lang, q.method), accepted: row !== undefined };
+    // v0.18.229 (contract.json#cardPayments.walletAgreement.publishableKey, Fable P2 B2): the PUBLIC key only, and only
+    // when Stripe is on (this copy's card client, set by buildApp); never a secret or restricted key. Absent = the app
+    // keeps today's path.
+    const publishableKey = cardServer()?.publishableKey;
+    return { version: WALLET_AGREEMENT.version, text: walletAgreementText(lang, q.method), accepted: row !== undefined, ...(publishableKey && publishableKey.startsWith("pk_") ? { publishableKey } : {}) };
   });
 }

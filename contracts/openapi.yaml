@@ -1,11 +1,11 @@
-# Movera API v0.18.228 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.229 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.228
+  version: 0.18.229
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.228 in this folder; this file must agree with them.
+    v0.18.229 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.228
+  version: 0.18.229
   source: contract.json
 paths:
   /auth/otp/request:
@@ -795,7 +795,8 @@ paths:
           description: 'v0.18.223 Fable 2 (contract.json#cardPayments): business_profile_card_only (a business ride with cash
             or the wallet). v0.18.227 (contract.json#cardPayments.businessProfile): business_profile_card_only is not sent
             from v0.18.227 (a business ride may be paid with every zone method except Klarna); kept for older servers and
-            apps.'
+            apps. v0.18.229 (contract.json#appPaymentMethods): payment_method_not_for_business (a business ride with klarna);
+            payment_method_not_available for an app method that is not served.'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -826,7 +827,11 @@ paths:
         '402':
           description: 'v0.18.223 (contract.json#cardPayments): payment_declined | payment_action_required (code conflict;
             decide by reason). payment_declined and payment_action_required are both HTTP 402 with ErrorCode conflict; the
-            apps decide by reason only (never by the status code alone).'
+            apps decide by reason only (never by the status code alone). v0.18.229 (contract.json#appPaymentMethods): Reserved
+            for the hold step (not sent in v0.18.229): an app method that needs the rider''s approval in another app answers
+            the existing 402 conflict payment_action_required with details ["paymentIntentId:pi_…", "nextAction:redirect"];
+            the app finishes it with Stripe (returnURL movera-rider://stripe-redirect) and repeats with paymentMethodId =
+            that pi_, adopted only when held. Card holds keep allow_redirects never, byte for byte.'
           headers:
             X-Request-Id:
               description: Echo of the request id (server-generated if absent).
@@ -980,7 +985,16 @@ paths:
         a limit is reached, never two blocks); success, a 3-D Secure request or Stripe not answering removes it. A reservation
         older than 2 minutes (a server that stopped) no longer counts. Counting never uses the booking''s own transaction,
         so a booking that rolls back keeps its counted refusal. A refused adoption of a hold already on the rider''s OWN trip
-        (the same booking sent twice) is answered 402 payment_declined but not counted.'
+        (the same booking sent twice) is answered 402 payment_declined but not counted. v0.18.229 (contract.json#appPaymentMethods):
+        POST /trips, PATCH /trips/{tripId} (switch) and the upgrade with klarna, revolut_pay or link where it is not served
+        (switch off, not supported, not ready, currency not supported, zone card off, no Stripe; the zone''s own paymentMethods
+        list is not looked at for these three) are 400 invalid_request reason payment_method_not_available, the same as any
+        unknown method: no Stripe call and no trip row. A switch TO one of them during a ride is refused the same way. The
+        X-Contract-Version header is not checked at booking: a booking with a method that is served in the zone is accepted
+        whatever the header says (an older app cannot send an id it does not know, and the viewer rule protects every read;
+        Fable K2a ruling). A business ride (rideProfile business) with klarna is 400 invalid_request reason payment_method_not_for_business
+        (Klarna is for consumers only; owner 2026-12-15 ''Klarna hidden in Business''). business_profile_card_only is never
+        reused: it meant the opposite rule and is not sent since v0.18.227.'
   /trips/{tripId}:
     get:
       operationId: getTrip
@@ -26458,7 +26472,10 @@ paths:
         country redeems as 400 voucher_invalid, and GET /promotions/mine is empty. Owner D3 / D7 (2026-12-11): vouchers come
         AFTER launch and are a fixed wallet credit only. They stay in v0.18.213 as written because the server already has
         them, but they stay OFF (refused while CountryRules.promotions is off, as above); nothing new is built for vouchers.
-        POST /rider/vouchers/redeem is in v0.18.213 only (the wallet draft v0.18.214 must not repeat it).'
+        POST /rider/vouchers/redeem is in v0.18.213 only (the wallet draft v0.18.214 must not repeat it). Owner 2026-12-17
+        (P2b D-V): the voucher code sheet is built now; its row shows only where RiderAppConfig.vouchersEnabled is true (CountryRules.promotions
+        on in that country, vouchers.riderConfig); everything else about vouchers stays as written above. Until the admin''s
+        Promotions switch is live (admin draft #445) no country can turn it on, so the row stays hidden everywhere.'
       tags:
       - Admin · Promotions
       x-actor:
@@ -26521,7 +26538,10 @@ paths:
         and GET /promotions/mine is empty. Owner D3 / D7 (2026-12-11): vouchers come AFTER launch and are a fixed wallet credit
         only. They stay in v0.18.213 as written because the server already has them, but they stay OFF (refused while CountryRules.promotions
         is off, as above); nothing new is built for vouchers. POST /rider/vouchers/redeem is in v0.18.213 only (the wallet
-        draft v0.18.214 must not repeat it).'
+        draft v0.18.214 must not repeat it). Owner 2026-12-17 (P2b D-V): the voucher code sheet is built now; its row shows
+        only where RiderAppConfig.vouchersEnabled is true (CountryRules.promotions on in that country, vouchers.riderConfig);
+        everything else about vouchers stays as written above. Until the admin''s Promotions switch is live (admin draft #445)
+        no country can turn it on, so the row stays hidden everywhere.'
       tags:
       - Rider · Payments
       x-actor:
@@ -26577,7 +26597,10 @@ paths:
         and GET /promotions/mine is empty. Owner D3 / D7 (2026-12-11): vouchers come AFTER launch and are a fixed wallet credit
         only. They stay in v0.18.213 as written because the server already has them, but they stay OFF (refused while CountryRules.promotions
         is off, as above); nothing new is built for vouchers. POST /rider/vouchers/redeem is in v0.18.213 only (the wallet
-        draft v0.18.214 must not repeat it).'
+        draft v0.18.214 must not repeat it). Owner 2026-12-17 (P2b D-V): the voucher code sheet is built now; its row shows
+        only where RiderAppConfig.vouchersEnabled is true (CountryRules.promotions on in that country, vouchers.riderConfig);
+        everything else about vouchers stays as written above. Until the admin''s Promotions switch is live (admin draft #445)
+        no country can turn it on, so the row stays hidden everywhere.'
       tags:
       - Rider · Booking
       x-actor:
@@ -28812,7 +28835,16 @@ paths:
         rider has an agreement row for THIS wallet type and the CURRENT version (the server remembers it, so a new phone does
         not ask again). The app reads GET /rider/wallet-agreement when the wallet payment step opens; accepted true = no sheet;
         it never keeps the answer across app starts. A stale version is refused 409 wallet_agreement_outdated; the app then
-        reads again and asks again.'
+        reads again and asks again. v0.18.229 (contract.json#cardPayments.walletAgreement.requiredNote): v0.18.229 (owner
+        2026-12-18 "No need for this agreement." and 16:45Z "do NOT remove anything from the server; just TURN IT OFF"; Fable
+        10.H-2 corrected; Rules HANDOVER-2026-12-17-PAYMENTS.md 10.H / 10.H-2): required false = the wallet agreement is TURNED
+        OFF. The server checks the agreement only when required is true: with false (the default from v0.18.229) a wallet
+        booking or switch without walletAgreement is never refused (wallet_agreement_required / wallet_agreement_outdated
+        are not sent), and offSession charges do not wait for an agreement row. The rider app shows no agreement sheet; the
+        payment consent is in the Terms. If an app still sends walletAgreement it is accepted and may be stored as before.
+        Nothing is removed (Rule 21): the rule above, the texts, sheet, errorTexts, GET /rider/wallet-agreement, the table
+        wallet_agreements and its rows stay; no migration. A later required true brings the rule back as written. Admin and
+        driver: no change (contract copy only).'
       tags:
       - Rider · Payments
       x-actor:
@@ -29832,6 +29864,368 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /rider/business-receipt-email:
+    get:
+      operationId: getRiderWorkEmail
+      summary: The rider's work e-mail for business receipts
+      description: 'v0.18.229 (contract.json#businessReceiptEmail): v0.18.229 (P2b payment screens D-5, owner 2026-12-15 pictures
+        9a-9g, Rules plan/PAYMENT-3-BUILDERS-2026-12-16.md row P2b): a Business rider''s WORK E-MAIL, the address the receipts
+        of his business rides go to. One per rider, proved with a 6-digit code sent to that address. Its own server tables
+        (migration 0195: rider_business_receipt_emails one row per rider { email, verified_at }, rider_business_receipt_email_challenges);
+        it is NOT the account e-mail (emailVerified) and changes nothing there. Additive; X-Api-Version stays 0.5. Rider app
+        and admin only; the driver app is not affected. GET /rider/business-receipt-email (rider): 200 { verified: { email,
+        verifiedAt } | null, pending: { challengeId, email, expiresAt, resendAt } | null }. verified = the address the receipts
+        go to now; pending = the newest code still open (not expired), so the app reopens on the code step after leaving the
+        screen. An older server answers 404: the apps hide the Receipts section (never an error).'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkEmailState'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /rider/business-receipt-email/start:
+    post:
+      operationId: startRiderWorkEmail
+      summary: Send a code to the work e-mail (also Resend and a new address)
+      description: 'v0.18.229 (contract.json#businessReceiptEmail): POST /rider/business-receipt-email/start (rider) { email
+        } (also Resend and a new address): 202 { challengeId, expiresAt, resendAt, delivery: ''sent'' | ''pending_provider''
+        }. The address is trimmed and lower-cased; a new code ends the rider''s open one. The e-mail (subject and text in
+        the rider''s language sv / fr / en, valid 10 minutes, the code itself never stored, only sha256(challengeId:code))
+        is sent after the limits; delivery is never ''sent'' unless the provider accepted it (emailVerified.delivery). Refusals:
+        400 invalid_request reason invalid_email (not an address or over 200 characters); 429 rate_limited reason otp_resend_too_soon
+        (Retry-After = the seconds left of the 60), otp_too_many_attempts (Retry-After = until the newest code that reached
+        5 wrong tries is an hour old) or change_too_many (Retry-After 3600). Nothing is stored or sent on a refusal. A code
+        has 6 digits and lasts 600 s (10 minutes). A new code for the same address only 60 s after the last one (otp_resend_too_soon).
+        At most 5 wrong tries; the wrong tries of the last hour carry over to a new code, so a rider at 5 gets no new code
+        until the newest code that reached 5 is an hour old (otp_too_many_attempts). Per hour, counted for the rider AND for
+        the address (sha256 of the lower-cased address) separately: at most 3 starts whose e-mail was sent (delivery ''sent'';
+        a ''pending_provider'' start does not use one of the 3, as emailVerified.delivery) and at most 10 starts of any kind
+        (429 change_too_many). The limits hold across server copies (per-rider and per-address database locks). The address
+        is at most 200 characters after trimming, lower-cased. Owner 2026-12-16 (option a): to change a VERIFIED work e-mail
+        the rider taps the verified row and the address field opens again (no Change button on the verified row, no new picture).
+        The old address stays verified, shown above the field, and the receipts keep going to it until the new one is verified;
+        going back without verifying changes nothing. ''Change'' under the code (picture 9f) goes back to the address as typed.
+        No DELETE route (the pictures show Change only). The address is never written to logs (apps and server); it travels
+        only in request and answer bodies. Codes are stored only as sha256. Typed addresses are kept only as long as the limits
+        need them: codes older than 24 hours are deleted at the next start, and after a verify the rider''s codes for OTHER
+        addresses older than one hour are deleted. Account erasure deletes both tables'' rows of the rider.'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkEmailStartCommand'
+      responses:
+        '202':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkEmailStart'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /rider/business-receipt-email/verify:
+    post:
+      operationId: verifyRiderWorkEmail
+      summary: Make the work e-mail the verified one with its code
+      description: 'v0.18.229 (contract.json#businessReceiptEmail): POST /rider/business-receipt-email/verify (rider) { challengeId,
+        code }: 200 { email, verifiedAt }; the address becomes the rider''s verified one, replacing the old one, and the code
+        is used up. Refusals: 400 invalid_request reason invalid_email_challenge (no such code, or another rider''s), invalid_otp_code
+        (wrong code: one wrong try more); 400 otp_expired (code older than 10 minutes); 429 rate_limited reason otp_too_many_attempts
+        (5 wrong tries: ask for a new code). The verified address is never changed by a refusal. Owner 2026-12-16 (option
+        a): to change a VERIFIED work e-mail the rider taps the verified row and the address field opens again (no Change
+        button on the verified row, no new picture). The old address stays verified, shown above the field, and the receipts
+        keep going to it until the new one is verified; going back without verifying changes nothing. ''Change'' under the
+        code (picture 9f) goes back to the address as typed. No DELETE route (the pictures show Change only).'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkEmailVerifyCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerifiedWorkEmail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/riders/{riderId}/business-receipt-email:
+    get:
+      operationId: adminRiderWorkEmail
+      summary: A rider's work e-mail (read only)
+      description: 'v0.18.229 (contract.json#businessReceiptEmail): GET /admin/riders/{riderId}/business-receipt-email (riders.read;
+        zone scope): 200 { riderId, status: ''none'' | ''verified'', email: string | null, verifiedAt: timestamp | null, sensitiveMasked?:
+        true }. Read only. The address is masked like the rider''s own e-mail (sensitiveMasked true) unless the admin may
+        see sensitive rider data. Refusals: 404 not_found reason rider_not_found; 403 forbidden reason zone_out_of_scope.
+        The admin rider page shows one row ''Work e-mail'' with the address and Verified / Not verified; the row is hidden
+        when the route is missing (older server), forbidden or fails.'
+      tags:
+      - Admin · Riders
+      x-actor:
+      - admin
+      x-permission: riders.read
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RiderId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminWorkEmail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /rider/payment-defaults:
+    get:
+      operationId: getRiderPaymentDefaults
+      summary: The rider's default payment method per profile
+      description: 'v0.18.229 (contract.json#riderPaymentDefaults): v0.18.229 (P2b payment screens D-1 foundations, Fable
+        P2 ruling 2026-12-16, Rules plan/PAYMENT-3-BUILDERS-2026-12-16.md row P2b): the rider''s default payment method PER
+        RIDE PROFILE (personal | business; cardPayments.businessProfile), so a business ride can default to another method
+        than a personal one. Server migration 0196 (rider_payment_defaults, one row per rider and profile). Additive; X-Api-Version
+        stays 0.5. The old single default POST /payment-methods/default is unchanged and does not write these rows. Rider
+        app and admin only; the driver app is not affected. GET /rider/payment-defaults (rider): 200 { personal: { method,
+        paymentMethodId, updatedAt } | null, business: { method, paymentMethodId, updatedAt } | null }; null until the rider
+        (or the app''s fallback) sets one. paymentMethodId is the saved card (GET /rider/cards) for method card, else null.
+        An older server answers 404: the app keeps today''s single default with no error. The default is the rider''s, for
+        every zone. The apps check it before using it. When it cannot be used here now, the app falls back to Apple Pay (iOS)
+        or Google Pay (Android) when the zone offers it, else Pay in car, for this screen. The fallback is written back with
+        PUT ONLY when the stored default is a card that a saved-card list that was really read says is removed or expired.
+        The app NEVER writes back for a method that is off or coming soon in the current zone (it may be on in another zone
+        or country), when the zone''s config could not be read (offer unknown), when the saved cards could not be read, for
+        Apple Pay read on an Android phone or Google Pay read on an iPhone (that falls back for this phone only; the other
+        phone keeps it), or for today''s single default (no profile default yet). A failed write-back is no error. An older
+        server (404) or a server that cannot be reached: today''s single default, never an error; Pay in car always stays
+        selectable.'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderPaymentDefaults'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: putRiderPaymentDefault
+      summary: Set one profile's default payment method
+      description: 'v0.18.229 (contract.json#riderPaymentDefaults): PUT /rider/payment-defaults?zoneId= (rider; zoneId optional
+        as GET /rider/config, else the server''s default zone) { profile: personal | business, method, paymentMethodId? }:
+        200 the same answer as the read. paymentMethodId is required for method card and refused for every other method (400
+        invalid_request). The method must be one the zone offers the rider now, checked exactly as a booking (finish.paymentMethods.booking):
+        400 payment_method_off, payment_method_coming_soon or payment_method_not_available (also for wallet: the wallet is
+        the wallet-first switch, never a default); Pay in car (cash) is always there. A card must be an ACTIVE saved card
+        of THIS rider (not removed, not expired: valid through the end of its expiry month, UTC); anything else is 400 invalid_request
+        reason card_not_found, the same answer for another rider''s card and a card that never existed (never a leak). One
+        profile''s write never changes the other. The default is the rider''s, for every zone. The apps check it before using
+        it. When it cannot be used here now, the app falls back to Apple Pay (iOS) or Google Pay (Android) when the zone offers
+        it, else Pay in car, for this screen. The fallback is written back with PUT ONLY when the stored default is a card
+        that a saved-card list that was really read says is removed or expired. The app NEVER writes back for a method that
+        is off or coming soon in the current zone (it may be on in another zone or country), when the zone''s config could
+        not be read (offer unknown), when the saved cards could not be read, for Apple Pay read on an Android phone or Google
+        Pay read on an iPhone (that falls back for this phone only; the other phone keeps it), or for today''s single default
+        (no profile default yet). A failed write-back is no error. An older server (404) or a server that cannot be reached:
+        today''s single default, never an error; Pay in car always stays selectable.'
+      tags:
+      - Rider · Payments
+      x-actor:
+      - rider
+      parameters:
+      - name: zoneId
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Id'
+        description: The zone whose offer is checked (as GET /rider/config); else the server's default zone.
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentDefaultCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiderPaymentDefaults'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/riders/{riderId}/payment-defaults:
+    get:
+      operationId: adminRiderPaymentDefaults
+      summary: A rider's default payment methods (read only)
+      description: 'v0.18.229 (contract.json#riderPaymentDefaults): GET /admin/riders/{riderId}/payment-defaults (riders.read;
+        zone scope): 200 { riderId, personal: method | null, business: method | null } (methods only, no card id). Refusals:
+        404 not_found reason rider_not_found; 403 forbidden reason zone_out_of_scope. The admin rider page shows one read-only
+        row under Work e-mail: ''Default payment: Personal <method> · Business <method>'' (texts.admin, method names as the
+        admin''s payment-method labels); the row is hidden when the route is missing (older server), forbidden or fails.'
+      tags:
+      - Admin · Riders
+      x-actor:
+      - admin
+      x-permission: riders.read
+      x-read-only: true
+      parameters:
+      - $ref: '#/components/parameters/RiderId'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRiderPaymentDefaults'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -30435,6 +30829,9 @@ components:
       - google_pay
       - cash
       - wallet
+      - klarna
+      - revolut_pay
+      - link
       x-aliases:
         apple: apple_pay
       description: 'Payment method kind. A saved card is `card` + `paymentMethodId`. `wallet` is the rider''s balance in one
@@ -30446,7 +30843,18 @@ components:
         allowed, cashToCollect 0 (''Paid by card – collect nothing'' for the driver) and it can never switch to pay in car.
         Wherever a cardPayments text says ''card or apple_pay'' or ''card/Apple Pay'' it includes google_pay. The admin shows
         Google Pay wherever it shows Apple Pay (Settings › Payment methods, filters, trip details); the driver app names it
-        ''Google Pay'' as it names ''Apple Pay''. Shown as text only, no logo.'
+        ''Google Pay'' as it names ''Apple Pay''. Shown as text only, no logo. v0.18.229 (contract.json#appPaymentMethods):
+        A method of this list is in RiderAppConfig.paymentOptions (and the served zone paymentMethods list) only when ALL
+        hold: the country switch is on; it is supported there for the zone''s currency; it is ready there; the zone''s cardPayments.on
+        is true; the server has Stripe (a card method is supported by the server: Stripe card flows are present and not every
+        card method is paused by PAYMENT_METHODS_PAUSED, so pausing card, apple_pay and google_pay also hides these methods);
+        the country is not cash-only; and the rider app''s X-Contract-Version header is at least 0.18.229 (missing or older
+        = the methods are left out of both lists; the header decides only what is LISTED, see booking). The zone''s own paymentMethods
+        list is NOT a condition for these three (the country switch is the one switch per method, owner order; the zone''s
+        card switch is the per-zone off): when served, the method is added to the served paymentMethods list and to paymentOptions
+        (status available) after the zone''s own methods, in this order (klarna, revolut_pay, link), whether or not the stored
+        zone list names it. Otherwise it is left out of both entirely, also when a stored zone list names it: never listed
+        as coming_soon. Card, Apple Pay, Google Pay and cash keep their own rule unchanged (Fable K2c ruling).'
     ZonePaymentMethod:
       type: string
       enum:
@@ -30454,19 +30862,24 @@ components:
       - card
       - apple_pay
       - google_pay
+      - klarna
+      - revolut_pay
+      - link
       description: 'Owner Q7, changed by owner G8 item 2 (2026-10-29, v0.18.10): every country offers at most these methods,
         in this order: cash (shown as ''Pay in car''), card, Apple Pay. Google Pay is removed everywhere. config paymentMethods
         is the admin''s per-country / per-zone on list (a subset); the server adds what it can take today (finish.paymentMethods.served).
         No swish, no d17. The wallet is not a method here: it is one balance per currency, used first (features.wallet, wallet.usedFirst).
-        v0.18.223 (cardPayments.googlePay, owner 2026-12-14): google_pay is back after apple_pay, Android only. v0.18.223
-        (contract.json#cardPayments): Google Pay back (owner 2026-12-14, launch with payments): google_pay is again a PaymentMethod,
-        ZonePaymentMethod and TipMethod value (it was removed in v0.18.10), Android only (the rider app offers it only on
-        Android, as Apple Pay only on iPhone). It is treated exactly like apple_pay everywhere in cardPayments and the finish
-        rules: the same hold (price + holdPercent), capture at the end, saved off-session for the extra holds, retries and
-        card debt, Business allowed, cashToCollect 0 (''Paid by card – collect nothing'' for the driver) and it can never
-        switch to pay in car. Wherever a cardPayments text says ''card or apple_pay'' or ''card/Apple Pay'' it includes google_pay.
-        The admin shows Google Pay wherever it shows Apple Pay (Settings › Payment methods, filters, trip details); the driver
-        app names it ''Google Pay'' as it names ''Apple Pay''. Shown as text only, no logo.'
+        v0.18.223 (cardPayments.googlePay, owner 2026-12-14): google_pay is back after apple_pay, Android only. v0.18.229
+        (appPaymentMethods): klarna, revolut_pay and link follow google_pay; each is offered only behind its country switch
+        and the server''s readiness (appPaymentMethods.served), never as a tip method. v0.18.223 (contract.json#cardPayments):
+        Google Pay back (owner 2026-12-14, launch with payments): google_pay is again a PaymentMethod, ZonePaymentMethod and
+        TipMethod value (it was removed in v0.18.10), Android only (the rider app offers it only on Android, as Apple Pay
+        only on iPhone). It is treated exactly like apple_pay everywhere in cardPayments and the finish rules: the same hold
+        (price + holdPercent), capture at the end, saved off-session for the extra holds, retries and card debt, Business
+        allowed, cashToCollect 0 (''Paid by card – collect nothing'' for the driver) and it can never switch to pay in car.
+        Wherever a cardPayments text says ''card or apple_pay'' or ''card/Apple Pay'' it includes google_pay. The admin shows
+        Google Pay wherever it shows Apple Pay (Settings › Payment methods, filters, trip details); the driver app names it
+        ''Google Pay'' as it names ''Apple Pay''. Shown as text only, no logo.'
     Language:
       type: string
       enum:
@@ -31941,6 +32354,18 @@ components:
             keeps the single moveraKeepsNow row ''Moveras provision'' as before. For the admin live trip page this REPLACES
             the one-number rule of moneyBase.commissionRow.admin; the admin still never adds or subtracts, and every other
             admin place keeps that rule.'
+        appPaymentMethod:
+          type: string
+          enum:
+          - klarna
+          - revolut_pay
+          - link
+          description: 'v0.18.229 (contract.json#appPaymentMethods): the real method when paymentMethod says "card" for a
+            trip paid with klarna, revolut_pay or link (driver and rider views; the admin gets the real id in paymentMethod).
+            Every trip read of the driver (GET and command answers), his stream (and its replays) and offers say paymentMethod
+            "card" when the trip''s method is klarna, revolut_pay or link, plus the optional appPaymentMethod with the real
+            id. An older driver app therefore shows ''Paid by card – collect nothing'' (cashToCollect stays 0) and is never
+            shown a cash screen; a v0.18.229 driver app reads appPaymentMethod and shows ''Paid in the app – collect nothing''.'
     DriverSilentAlert:
       type: object
       description: 'v0.7.0: documents the server''s alert of 2026-10-26: no position for 30 min with the rider on board; the
@@ -32122,6 +32547,18 @@ components:
             no route request; without it the app asks GET /routes/driving per leg as before (the straight line when the server
             has no stored route). After accept the trip map keeps GET /routes/driving (the stored Google route of the active
             trip, contract.json#liveTraffic.navigation).'
+        appPaymentMethod:
+          type: string
+          enum:
+          - klarna
+          - revolut_pay
+          - link
+          description: 'v0.18.229 (contract.json#appPaymentMethods): the real method when paymentMethod says "card" for a
+            trip paid with klarna, revolut_pay or link (driver and rider views; the admin gets the real id in paymentMethod).
+            Every trip read of the driver (GET and command answers), his stream (and its replays) and offers say paymentMethod
+            "card" when the trip''s method is klarna, revolut_pay or link, plus the optional appPaymentMethod with the real
+            id. An older driver app therefore shows ''Paid by card – collect nothing'' (cashToCollect stays 0) and is never
+            shown a cash screen; a v0.18.229 driver app reads appPaymentMethod and shows ''Paid in the app – collect nothing''.'
     Quote:
       type: object
       required:
@@ -36169,6 +36606,56 @@ components:
             type: string
           description: 'v0.18.123 PUT answer only: the kept keys the server copied from the stored document into this draft
             (configDocs.keptKeys); absent when none.'
+        appPaymentMethodsStatus:
+          type: object
+          description: 'v0.18.229 (contract.json#appPaymentMethods): GET /admin/config/country_rules?country=XX serves the
+            read-only appPaymentMethodsStatus { klarna|revolut_pay|link: { supported, ready } } so the admin can show the
+            true lock reason. Only on GET /admin/config/country_rules; never part of a saved document.'
+          required:
+          - klarna
+          - revolut_pay
+          - link
+          properties:
+            klarna:
+              type: object
+              required:
+              - supported
+              - ready
+              properties:
+                supported:
+                  type: boolean
+                  description: The payment company offers it in this country.
+                ready:
+                  type: boolean
+                  description: The payment test of the method is done (set by a server release).
+              additionalProperties: false
+            revolut_pay:
+              type: object
+              required:
+              - supported
+              - ready
+              properties:
+                supported:
+                  type: boolean
+                  description: The payment company offers it in this country.
+                ready:
+                  type: boolean
+                  description: The payment test of the method is done (set by a server release).
+              additionalProperties: false
+            link:
+              type: object
+              required:
+              - supported
+              - ready
+              properties:
+                supported:
+                  type: boolean
+                  description: The payment company offers it in this country.
+                ready:
+                  type: boolean
+                  description: The payment test of the method is done (set by a server release).
+              additionalProperties: false
+          additionalProperties: false
     ConfigPublication:
       type: object
       required:
@@ -36910,6 +37397,58 @@ components:
           additionalProperties: false
         promotions:
           $ref: '#/components/schemas/PromotionsSetting'
+        appPaymentMethods:
+          type: object
+          description: 'v0.18.229 (contract.json#appPaymentMethods): CountryRules.appPaymentMethods { klarna: { enabled },
+            revolut_pay: { enabled }, link: { enabled } } on the country standard only (a zone''s own value is ignored), like
+            riderFeeStripe. Missing = off; any other shape = 400 invalid_document. Admin › Settings › Payment methods › Pay
+            in the app. Admin publish of country_rules with appPaymentMethods.<m>.enabled true where the method is not supported
+            for that country = 400 payment_method_not_supported_here; supported but not ready = 400 payment_method_not_ready.
+            enabled false is always accepted. A method is ready in a country only after a recorded Stripe test-mode run of
+            the real ride flow (hold, capture less, cancel of an unused hold, partial refund, Connect as the server pays drivers,
+            and off-session where a ride rule needs it); the value is set by a server release, never by an admin. All values
+            are false in v0.18.229. While false the admin switch is locked (''Not ready: the payment test for this method
+            has not been done''). ready may be set only by a release that contains the hold step (redirect / app switch, capture,
+            renewal, the switch lock of these methods and the rider and driver receipt views), with Fable''s GO (K2a ruling).
+            GET /admin/config/country_rules?country=XX serves the read-only appPaymentMethodsStatus { klarna|revolut_pay|link:
+            { supported, ready } } so the admin can show the true lock reason.'
+          properties:
+            klarna:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: Default OFF.
+                  default: false
+              additionalProperties: false
+            revolut_pay:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: Default OFF.
+                  default: false
+              additionalProperties: false
+            link:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: Default OFF.
+                  default: false
+              additionalProperties: false
+            approveWaitSeconds:
+              type: integer
+              minimum: 30
+              maximum: 600
+              default: 120
+              description: 'v0.18.229 (contract.json#appPaymentMethods): Owner 2026-12-16/17: how long the rider has to approve
+                a price-raising route change in the Klarna / Revolut app before the auto-switch to the saved card (routeChange).
+                An admin setting on the country standard, beside the switches: CountryRules.appPaymentMethods.approveWaitSeconds,
+                whole seconds 30-600, default 120 (2 minutes) when missing. Outside the range or not a whole number = 400
+                invalid_request reason approve_wait_out_of_range. Changes are audited like every config publish. Editable
+                even while the methods are not ready. Read by the later hold step (one server reader).'
+          additionalProperties: false
       x-server-only: true
     FeeRule:
       type: object
@@ -38829,6 +39368,19 @@ components:
             of that zone (reason + audit); missing = configDefaults.cardDebtRetry. The server validates it: triesPerDay integer
             1-3, maxTries integer 1-8, else 400 invalid_card_debt_retry. A debt follows the settings of the zone of its ride.
             DriverAppConfig has no such field.'
+        vouchersEnabled:
+          type: boolean
+          description: 'v0.18.229 (contract.json#promotions.vouchers.riderConfig): v0.18.229 (P2b D-V, owner 2026-12-17):
+            RiderAppConfig.vouchersEnabled (boolean, optional; absent = false). GET /rider/config writes it for every zone
+            from the zone country''s CountryRules.promotions.enabled, judged by the same function as POST /rider/vouchers/redeem
+            (server promotionsEnabled): true exactly when a valid code of that country can be redeemed. The rider app shows
+            the "Add voucher code" row only where it is true (Wallet & Payments: the rider''s zone; the ride''s Payment sheet:
+            the trip zone); absent (an older server), false or a config it cannot read = no row. When a rider sees a change:
+            a country_rules publish does not wake the rider config stream (it sends rider_app_config versions), so the app
+            sees the new value at its next GET /rider/config (app start, zone change or config refresh). One more database
+            read per GET /rider/config (the country''s rules document) only without the live-document cache; with the production
+            cache none (it shares the read of the country''s emergency numbers); a publish clears that cache at once. Driver
+            config: no field (vouchers are a rider wallet credit).'
     DriverAppConfig:
       type: object
       description: Per-zone driver document built by Admin exporters. Unknown keys are ignored; missing keys fall back to
@@ -42996,7 +43548,8 @@ components:
             first accepted_at kept, last_accepted_at moved at every later wallet ride. A new version is asked at the rider''s
             next wallet ride only. No app-version exception: a wallet ride (apple_pay / google_pay) without an accepted current
             agreement is refused for every app version, so an older app can never book or switch to a wallet ride, even after
-            a zone switches card on.'
+            a zone switches card on. v0.18.229 (contract.json#cardPayments.walletAgreement.requiredNote): optional while required
+            is false; never refused when missing.'
       not:
         anyOf:
         - required:
@@ -43080,7 +43633,8 @@ components:
             first accepted_at kept, last_accepted_at moved at every later wallet ride. A new version is asked at the rider''s
             next wallet ride only. No app-version exception: a wallet ride (apple_pay / google_pay) without an accepted current
             agreement is refused for every app version, so an older app can never book or switch to a wallet ride, even after
-            a zone switches card on.'
+            a zone switches card on. v0.18.229 (contract.json#cardPayments.walletAgreement.requiredNote): optional while required
+            is false; never refused when missing.'
     RouteQuoteRequest:
       type: object
       required:
@@ -48692,6 +49246,16 @@ components:
           enum:
           - available
           - coming_soon
+        maxAheadDays:
+          type: integer
+          minimum: 1
+          maximum: 365
+          description: 'v0.18.229 (contract.json#appPaymentMethods): Reserved for the hold step: a served paymentOptions item
+            of revolut_pay carries maxAheadDays (rideRules.revolutPayMaxAheadDays 5); other items carry none. Revolut Pay
+            for rides now and rides booked up to 5 days ahead (revolutPayMaxAheadDays 5, below the zone''s maxAheadDays).
+            Further ahead = 400 invalid_request reason booking_too_far with details [''limit:5'', ''method:revolut_pay''].
+            The rider learns it before choosing the time: the served paymentOptions item of revolut_pay carries maxAheadDays
+            5 (reserved for the hold step: sent only once a method is served).'
     EarlyEndSettings:
       type: object
       description: 'v0.18.10: DriverAppConfig.cancelFees.earlyEnd { repriceOverKm, repriceOverMin } — Admin › Cancellation,
@@ -48796,7 +49360,9 @@ components:
         the extra holds, retries and card debt, Business allowed, cashToCollect 0 (''Paid by card – collect nothing'' for
         the driver) and it can never switch to pay in car. Wherever a cardPayments text says ''card or apple_pay'' or ''card/Apple
         Pay'' it includes google_pay. The admin shows Google Pay wherever it shows Apple Pay (Settings › Payment methods,
-        filters, trip details); the driver app names it ''Google Pay'' as it names ''Apple Pay''. Shown as text only, no logo.'
+        filters, trip details); the driver app names it ''Google Pay'' as it names ''Apple Pay''. Shown as text only, no logo.
+        v0.18.229 (contract.json#appPaymentMethods): Tips are never paid with klarna, revolut_pay or link (TipMethod stays
+        cash, card, apple_pay, google_pay; card tips are themselves coming soon).'
     TripTip:
       type: object
       description: 'v0.18.10: TripProjection.tip { amount, method, at } on the rider, driver and admin views once given (event
@@ -61100,7 +61666,8 @@ components:
         row per rider + wallet type + version: first accepted_at kept, last_accepted_at moved at every later wallet ride.
         A new version is asked at the rider''s next wallet ride only. No app-version exception: a wallet ride (apple_pay /
         google_pay) without an accepted current agreement is refused for every app version, so an older app can never book
-        or switch to a wallet ride, even after a zone switches card on.'
+        or switch to a wallet ride, even after a zone switches card on. v0.18.229 (contract.json#cardPayments.walletAgreement.requiredNote):
+        optional while required is false; never refused when missing.'
       required:
       - version
       - accepted
@@ -61139,6 +61706,15 @@ components:
           type: boolean
           description: 'Owner 2026-12-17: true = this rider already agreed to this wallet type at the CURRENT version (no
             sheet); false = show the agreement sheet.'
+        publishableKey:
+          type: string
+          description: 'v0.18.229 (contract.json#cardPayments.walletAgreement.publishableKey): v0.18.229 (Fable P2 2026-12-17
+            B2, Rules HANDOVER-2026-12-17-PAYMENTS.md: an optional field on GET /rider/wallet-agreement, Batch 2): the answer
+            may carry publishableKey (string, optional): the payment company''s PUBLIC publishable key of the zone''s account
+            (test or live as the server runs), so the rider app can open the Apple Pay / Google Pay sheet before the booking
+            exists (today the key comes only with a payment or a setup). Absent (an older server, or no key configured) =
+            the app keeps today''s path and opens no sheet before booking. It is a public value by design, never a secret
+            key; the server never sends a secret or restricted key here. Additive; nothing else in the answer changes.'
       additionalProperties: false
     AdminFleetSellerCommand:
       type: object
@@ -62659,4 +63235,249 @@ components:
           minLength: 3
           maxLength: 500
           description: Why (audited).
+      additionalProperties: false
+    VerifiedWorkEmail:
+      type: object
+      description: 'v0.18.229 (contract.json#businessReceiptEmail): the address the business receipts go to now.'
+      required:
+      - email
+      - verifiedAt
+      properties:
+        email:
+          type: string
+          maxLength: 200
+          description: Trimmed and lower-cased by the server; at most 200 characters.
+        verifiedAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    PendingWorkEmail:
+      type: object
+      description: 'v0.18.229 (contract.json#businessReceiptEmail): the newest code still open.'
+      required:
+      - challengeId
+      - email
+      - expiresAt
+      - resendAt
+      properties:
+        challengeId:
+          $ref: '#/components/schemas/Id'
+        email:
+          type: string
+          maxLength: 200
+          description: Trimmed and lower-cased by the server; at most 200 characters.
+        expiresAt:
+          $ref: '#/components/schemas/Timestamp'
+        resendAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: From this moment Resend works (60 s after the code was asked).
+      additionalProperties: false
+    WorkEmailState:
+      type: object
+      description: 'v0.18.229 (contract.json#businessReceiptEmail): GET /rider/business-receipt-email (rider): 200 { verified:
+        { email, verifiedAt } | null, pending: { challengeId, email, expiresAt, resendAt } | null }. verified = the address
+        the receipts go to now; pending = the newest code still open (not expired), so the app reopens on the code step after
+        leaving the screen. An older server answers 404: the apps hide the Receipts section (never an error).'
+      required:
+      - verified
+      - pending
+      properties:
+        verified:
+          oneOf:
+          - $ref: '#/components/schemas/VerifiedWorkEmail'
+          - type: 'null'
+        pending:
+          oneOf:
+          - $ref: '#/components/schemas/PendingWorkEmail'
+          - type: 'null'
+      additionalProperties: false
+    WorkEmailStartCommand:
+      type: object
+      description: 'v0.18.229 (contract.json#businessReceiptEmail): also Resend and a new address.'
+      required:
+      - email
+      properties:
+        email:
+          type: string
+          maxLength: 250
+          description: The typed address (trimmed and lower-cased by the server).
+      additionalProperties: false
+    WorkEmailStart:
+      type: object
+      description: 'v0.18.229 (contract.json#businessReceiptEmail): POST /rider/business-receipt-email/start (rider) { email
+        } (also Resend and a new address): 202 { challengeId, expiresAt, resendAt, delivery: ''sent'' | ''pending_provider''
+        }. The address is trimmed and lower-cased; a new code ends the rider''s open one. The e-mail (subject and text in
+        the rider''s language sv / fr / en, valid 10 minutes, the code itself never stored, only sha256(challengeId:code))
+        is sent after the limits; delivery is never ''sent'' unless the provider accepted it (emailVerified.delivery). Refusals:
+        400 invalid_request reason invalid_email (not an address or over 200 characters); 429 rate_limited reason otp_resend_too_soon
+        (Retry-After = the seconds left of the 60), otp_too_many_attempts (Retry-After = until the newest code that reached
+        5 wrong tries is an hour old) or change_too_many (Retry-After 3600). Nothing is stored or sent on a refusal.'
+      required:
+      - challengeId
+      - expiresAt
+      - resendAt
+      - delivery
+      properties:
+        challengeId:
+          $ref: '#/components/schemas/Id'
+        expiresAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 600 s after the start.
+        resendAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 60 s after the start.
+        delivery:
+          type: string
+          enum:
+          - sent
+          - pending_provider
+          description: Never 'sent' unless the e-mail provider accepted it (contract.json#emailVerified.delivery).
+      additionalProperties: false
+    WorkEmailVerifyCommand:
+      type: object
+      description: 'v0.18.229 (contract.json#businessReceiptEmail): POST /rider/business-receipt-email/verify (rider) { challengeId,
+        code }: 200 { email, verifiedAt }; the address becomes the rider''s verified one, replacing the old one, and the code
+        is used up. Refusals: 400 invalid_request reason invalid_email_challenge (no such code, or another rider''s), invalid_otp_code
+        (wrong code: one wrong try more); 400 otp_expired (code older than 10 minutes); 429 rate_limited reason otp_too_many_attempts
+        (5 wrong tries: ask for a new code). The verified address is never changed by a refusal.'
+      required:
+      - challengeId
+      - code
+      properties:
+        challengeId:
+          $ref: '#/components/schemas/Id'
+        code:
+          type: string
+          maxLength: 12
+          description: The 6 digits from the e-mail; anything else is a wrong try.
+      additionalProperties: false
+    AdminWorkEmail:
+      type: object
+      description: 'v0.18.229 (contract.json#businessReceiptEmail): GET /admin/riders/{riderId}/business-receipt-email (riders.read;
+        zone scope): 200 { riderId, status: ''none'' | ''verified'', email: string | null, verifiedAt: timestamp | null, sensitiveMasked?:
+        true }. Read only. The address is masked like the rider''s own e-mail (sensitiveMasked true) unless the admin may
+        see sensitive rider data. Refusals: 404 not_found reason rider_not_found; 403 forbidden reason zone_out_of_scope.
+        The admin rider page shows one row ''Work e-mail'' with the address and Verified / Not verified; the row is hidden
+        when the route is missing (older server), forbidden or fails.'
+      required:
+      - riderId
+      - status
+      - email
+      - verifiedAt
+      properties:
+        riderId:
+          $ref: '#/components/schemas/Id'
+        status:
+          type: string
+          enum:
+          - none
+          - verified
+        email:
+          oneOf:
+          - type: string
+            description: Masked like the rider's own e-mail unless the admin may see sensitive rider data.
+          - type: 'null'
+        verifiedAt:
+          oneOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+        sensitiveMasked:
+          type: boolean
+          enum:
+          - true
+          description: Present (true) when email is masked.
+      additionalProperties: false
+    PaymentDefault:
+      type: object
+      description: 'v0.18.229 (contract.json#riderPaymentDefaults): one profile''s default.'
+      required:
+      - method
+      - paymentMethodId
+      - updatedAt
+      properties:
+        method:
+          type: string
+          description: A contract payment method (cash, card, apple_pay, google_pay).
+        paymentMethodId:
+          oneOf:
+          - type: string
+            description: The saved card (GET /rider/cards) for method card.
+          - type: 'null'
+        updatedAt:
+          $ref: '#/components/schemas/Timestamp'
+      additionalProperties: false
+    RiderPaymentDefaults:
+      type: object
+      description: 'v0.18.229 (contract.json#riderPaymentDefaults): GET /rider/payment-defaults (rider): 200 { personal: {
+        method, paymentMethodId, updatedAt } | null, business: { method, paymentMethodId, updatedAt } | null }; null until
+        the rider (or the app''s fallback) sets one. paymentMethodId is the saved card (GET /rider/cards) for method card,
+        else null. An older server answers 404: the app keeps today''s single default with no error.'
+      required:
+      - personal
+      - business
+      properties:
+        personal:
+          oneOf:
+          - $ref: '#/components/schemas/PaymentDefault'
+          - type: 'null'
+        business:
+          oneOf:
+          - $ref: '#/components/schemas/PaymentDefault'
+          - type: 'null'
+      additionalProperties: false
+    PaymentDefaultCommand:
+      type: object
+      description: 'v0.18.229 (contract.json#riderPaymentDefaults): PUT /rider/payment-defaults?zoneId= (rider; zoneId optional
+        as GET /rider/config, else the server''s default zone) { profile: personal | business, method, paymentMethodId? }:
+        200 the same answer as the read. paymentMethodId is required for method card and refused for every other method (400
+        invalid_request). The method must be one the zone offers the rider now, checked exactly as a booking (finish.paymentMethods.booking):
+        400 payment_method_off, payment_method_coming_soon or payment_method_not_available (also for wallet: the wallet is
+        the wallet-first switch, never a default); Pay in car (cash) is always there. A card must be an ACTIVE saved card
+        of THIS rider (not removed, not expired: valid through the end of its expiry month, UTC); anything else is 400 invalid_request
+        reason card_not_found, the same answer for another rider''s card and a card that never existed (never a leak). One
+        profile''s write never changes the other.'
+      required:
+      - profile
+      - method
+      properties:
+        profile:
+          type: string
+          enum:
+          - personal
+          - business
+        method:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: A method the zone offers the rider now.
+        paymentMethodId:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: Required for method card (an active saved card of this rider); refused for every other method.
+      additionalProperties: false
+    AdminRiderPaymentDefaults:
+      type: object
+      description: 'v0.18.229 (contract.json#riderPaymentDefaults): GET /admin/riders/{riderId}/payment-defaults (riders.read;
+        zone scope): 200 { riderId, personal: method | null, business: method | null } (methods only, no card id). Refusals:
+        404 not_found reason rider_not_found; 403 forbidden reason zone_out_of_scope. The admin rider page shows one read-only
+        row under Work e-mail: ''Default payment: Personal <method> · Business <method>'' (texts.admin, method names as the
+        admin''s payment-method labels); the row is hidden when the route is missing (older server), forbidden or fails.'
+      required:
+      - riderId
+      - personal
+      - business
+      properties:
+        riderId:
+          $ref: '#/components/schemas/Id'
+        personal:
+          oneOf:
+          - type: string
+          - type: 'null'
+        business:
+          oneOf:
+          - type: string
+          - type: 'null'
       additionalProperties: false
