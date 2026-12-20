@@ -280,7 +280,7 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
       return { id: String((await post("customers", { "metadata[riderId]": riderId }, idempotencyKey))["id"]) };
     },
     async createSetupIntent({ customerId, idempotencyKey, metadata }) {
-      const si = await post("setup_intents", { customer: customerId, usage: "off_session", "automatic_payment_methods[enabled]": "true", ...(metadata ? Object.fromEntries(Object.entries(metadata).map(([k, v]) => [`metadata[${k}]`, v])) : {}) }, idempotencyKey);
+      const si = await post("setup_intents", { customer: customerId, usage: "off_session", "payment_method_types[0]": "card", ...(metadata ? Object.fromEntries(Object.entries(metadata).map(([k, v]) => [`metadata[${k}]`, v])) : {}) }, idempotencyKey);
       return { id: String(si["id"]), clientSecret: String(si["client_secret"]) };
     },
     async createEphemeralKey({ customerId }) {
