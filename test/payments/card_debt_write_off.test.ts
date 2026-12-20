@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { contract, CONTRACTS_DIR } from "../../src/contract/contract.js";
 import { cardJobRun } from "../../src/jobs/cardSweep.js";
 import { claimOp } from "../../src/payments/cardOps.js";
+import { healCreditPaysCardDebt } from "../../src/payments/cardDebtWallet.js";
 import { queueTripRefund } from "../../src/payments/cardRefund.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
 import { Sim, type Admin } from "../e2e/harness.js";
@@ -204,6 +205,19 @@ describe("test 9: races (debt row lock + status WHERE)", () => {
     await job(0);
     expect(await debtOf(id)).toMatchObject({ status: "paid", paid_by: "credit", written_off_at: null });
     expect(await auditsOf("card_debt.write_off", id)).toEqual([]);
+  });
+  it("Fable F1: a positive wallet balance (heal not run yet) blocks the write-off; after the heal pays part, the rest is written off", async () => {
+    const riderId = await riderWithCard();
+    const id = await debt(riderId, 700, { status: "next_payment", retries: 8 });
+    await db().insertInto("rider_wallets").values({ rider_id: riderId, currency: "SEK", balance_minor: 300, updated_at: t0 }).execute();
+    const w = await writeOff();
+    await w.writeOffErasedDebts(db(), t0);
+    expect(await debtOf(id)).toMatchObject({ status: "next_payment", amount_minor: "700", written_off_at: null });
+    expect(await auditsOf("card_debt.write_off", id)).toEqual([]);
+    expect(await healCreditPaysCardDebt(db(), t0)).toBe(300);
+    await w.writeOffErasedDebts(db(), t0);
+    expect(await debtOf(id)).toMatchObject({ status: "written_off", amount_minor: "400" });
+    expect((await auditsOf("card_debt.write_off", id))[0]!.detail).toMatchObject({ amountMinor: 400 });
   });
   it("a card op still pending for the debt (a try is out): it waits", async () => {
     const riderId = await riderWithCard();

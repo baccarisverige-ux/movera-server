@@ -65,7 +65,8 @@ export async function eraseStripeCustomers(db: Db, now: Date, limit = 50): Promi
  * erased rider that is not removed is detached at Stripe once (outbox key pm_detach:<pm>, no transaction open), so the
  * card is gone even while the customer delete waits for a retry. Stripe's customer delete detaches the cards too, so a
  * refusal (already detached / not found, HTTP 400) counts as done, and any other failure never blocks the customer
- * delete and is never retried: the customer delete that follows detaches the card (its op is closed then).
+ * delete; it is resent only if the customer delete is retried, and the customer delete that succeeds detaches the card
+ * (its op is closed then).
  */
 async function detachCards(db: Db, card: StripeCardApi, riderId: string, now: Date): Promise<void> {
   const cards = await db.selectFrom("rider_cards").select("payment_method_id").where("rider_id", "=", riderId).where("removed_at", "is", null).execute();

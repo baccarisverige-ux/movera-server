@@ -72,6 +72,14 @@ const cardOpOut = sql<boolean>`EXISTS (
       OR split_part(o.op_key, ':', 3) = 'next'
       OR (split_part(o.op_key, ':', 3) = 'pay' AND coalesce(o.result->>'abandoned', 'false') <> 'true')))`;
 
+/**
+ * Fable F1: Movera credit pays card debts first (debtWallet.creditPaysDebt). While the rider has a real balance above 0 in
+ * the debt's currency, the debt is NOT written off (the credit heal pays it on its next run). A plain read, never
+ * creditPaysCardDebt here: that takes rider -> wallet -> debt locks, and this step holds the debt lock (deadlock).
+ */
+const walletAboveZero = async (ex: Executor, riderId: string, currency: string) =>
+  Number((await ex.selectFrom("rider_wallets").select("balance_minor").where("rider_id", "=", riderId).where("currency", "=", currency).executeTakeFirst())?.balance_minor ?? 0) > 0;
+
 const triesOf = async (ex: Executor, debtId: string, retries: number) =>
   retries + Number((await ex.selectFrom("rider_card_debt_tries").select(sql<number>`count(*)::int`.as("n")).where("debt_id", "=", debtId).executeTakeFirst())?.n ?? 0);
 
@@ -109,7 +117,7 @@ export async function writeOffErasedDebts(db: Db, now: Date, limit = 200): Promi
         out.alerts++;
         continue;
       }
-      if (d.op_out || liveClaim(d.paid_by, now)) continue;
+      if (d.op_out || liveClaim(d.paid_by, now) || (await walletAboveZero(db, d.rider_id, d.currency))) continue;
       const { maxTries } = await retrySettingsOfZone(db, d.zone_id ?? null);
       const first = writeOffReason({ erased: true, status: d.status, tries: await triesOf(db, d.debt_id, d.retries), maxTries, paymentMethodId: d.payment_method_id, cardOpPending: false, erasedAt: d.erased_at, lastTryAt: d.last_try_at, createdAt: d.created_at, now });
       if (!first) continue;
@@ -122,7 +130,7 @@ export async function writeOffErasedDebts(db: Db, now: Date, limit = 200): Promi
           .where("d.debt_id", "=", d.debt_id)
           .forUpdate("d")
           .executeTakeFirst();
-        if (!locked || locked.op_out || liveClaim(locked.paid_by, now)) return false;
+        if (!locked || locked.op_out || liveClaim(locked.paid_by, now) || (await walletAboveZero(trx, d.rider_id, locked.currency))) return false;
         const tries = await triesOf(trx, locked.debt_id, locked.retries);
         const reason = writeOffReason({ erased: true, status: locked.status, tries, maxTries, paymentMethodId: locked.payment_method_id, cardOpPending: false, erasedAt: d.erased_at, lastTryAt: locked.last_try_at, createdAt: locked.created_at, now });
         if (!reason) return false;
