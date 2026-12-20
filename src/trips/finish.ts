@@ -267,7 +267,7 @@ export async function receiptOf(ex: Executor, trip: TripRow, viewer: ReceiptView
     // v0.18.209 (contract.json#moveraCredit.receiptNumber): the running number of the country and year (absent before 0170).
     ...(trip.receipt_number ? { receiptNumber: trip.receipt_number } : {}),
     // v0.18.226 P1b (contract.json#finish.receipt.fields226): the simple receipt's ride facts, all optional.
-    ...(await receiptFacts(ex, trip)),
+    ...(await receiptFacts(ex, trip, viewer)),
     // v0.18.226 (owner 2026-12-16): the lost-items row and the invoice download, rider view only.
     ...(viewer === "rider" ? await invoiceFacts(ex, trip) : {}),
     // v0.18.226 P1b 2D (contract.json#finish.receipt.fields226.myRating): the rider's own stars, rider view only
@@ -284,17 +284,17 @@ async function myRatingOf(ex: Executor, tripId: string): Promise<{ myRating?: { 
 const ENDED: ReadonlySet<string> = new Set(DRIVER_HISTORY_STATUSES);
 const MIN_RATINGS_SHOWN = 5;
 /** finish.receipt.fields226: times, category name, car, driver first name + public rating, card brand / last 4. */
-async function receiptFacts(ex: Executor, trip: TripRow) {
+async function receiptFacts(ex: Executor, trip: TripRow, viewer: ReceiptViewer) {
   const started = trip.boarded_at ?? trip.started_at;
   const summary = (trip.driver_summary ?? null) as { firstName?: string; vehicle?: { plate?: string; make?: string; model?: string } } | null;
   const category = await ex.selectFrom("categories").select("label").where("category_id", "=", trip.category_id).executeTakeFirst();
   const driver = trip.driver_id ? await ex.selectFrom("drivers").select(["first_name", "rating_sum", "rating_count"]).where("driver_id", "=", trip.driver_id).executeTakeFirst() : undefined;
   const count = Number(driver?.rating_count ?? 0);
   const firstName = summary?.firstName ?? driver?.first_name;
-  // P1 step 8(b) B2 (tripCardShown): the card stored at hold time, else the old fallback. The receipt keeps its contract
-  // (finish.receipt.fields226: payment { brand, last4 } for a card ride only); a wallet's prefix waits for the screen's owner (B4).
+  // P1 step 8(b) B2 (tripCardShown): the card stored at hold time, else the old fallback. v0.18.230 B4
+  // (finish.receipt.fields226 payment): also the card behind Apple Pay / Google Pay when stored at hold time, never to the driver.
   const shown = await tripCardShown(ex, trip);
-  const card = shown && !shown.wallet ? shown : undefined;
+  const card = shown && (!shown.wallet || viewer !== "driver") ? shown : undefined;
   const v = summary?.vehicle;
   return {
     ...(started ? { startedAt: started.toISOString() } : {}),

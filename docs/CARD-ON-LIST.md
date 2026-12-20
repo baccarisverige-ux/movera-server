@@ -47,6 +47,7 @@ Tick a row only after its check passed.
 | 3.3 | Refund reasons known by support (driver fault / Movera fault / goodwill) | owner | Admin trip page › Give money back | One TEST refund of each reason shows the right driver line. |
 | 3.4 | Bank-change payout pause reviewed (72 h) | owner | Admin › Payouts settings | The pause length is the agreed one. |
 | 3.5 | Invoice / receipt VAT settings per country (seller details, VAT numbers) — builder P1b's items; checked there | owner | Admin (P1b's seller details) | See P1b's rows in section 6. |
+| 3.6 | Erased-rider card debt write-off (v0.18.230, contract `debtWallet.erasedRider`, N = 14 days) works on staging | owner + builder | staging server, Admin › Payments › Card money | A TEST erased rider's unpaid debt shows "Written off" (by system, date), no notice reached the rider, the card was detached and the Stripe TEST customer deleted; a disputed one shows one card alert and is kept. |
 
 ## 4. Apple Pay / Google Pay
 
@@ -74,7 +75,7 @@ Tick a row only after its check passed.
 
 | # | Item | Who | Where | How to check it is done |
 |---|---|---|---|---|
-| 6.1 | An erased rider with an unpaid card debt keeps her Stripe customer, saved cards (no details) and agreement language until the debt is paid or written off — keep, or write off after N days? | owner | Rules `decisions/` | Written answer. |
+| 6.1 | An erased rider with an unpaid card debt keeps her Stripe customer, saved cards (no details) and agreement language until the debt is paid or written off — keep, or write off after N days? **Answered** (owner answer A; owner 2026-12-19 "14 days (Recommended)", "Build now (Recommended)"): finish the remaining daily tries with no notice, then the server writes the debt off (`written_off`, by `system:erased_rider`; at once with no card, else at most 14 days after the erase / last try), then the card data is deleted. A disputed debt is never written off (one card alert). Built in server v0.18.230 (migration 0214, `src/payments/cardDebtWriteOff.ts`, contract `debtWallet.erasedRider`); not shipped yet; check row 3.6. Lawyer question open (spec section 6), not blocking. | owner | Rules `decisions/`, ledger L-ERASED-DEBT-WRITEOFF | Written answer (given); shipped in its release. |
 | 6.0 | Wallet rides show brand + last 4 on the receipt and invoice (e.g. "Apple Pay · VISA •••• 4242") — **not built; later version** (design and Fable rules B1-B8 in the P1 step 10 ledger rows). Until then a wallet ride's receipt / invoice names only the wallet | owner + builder | later version | Built, tested and shipped in its own release. |
 | 6.2 | Database link: production accepts `sslmode=require` (encrypted, server certificate not checked); `verify-full` only if the host gives a CA | owner (hosting question) | Render database settings | Written answer; nothing changed before it. |
 

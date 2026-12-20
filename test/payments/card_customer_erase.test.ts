@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eraseDueAccounts } from "../../src/accounts/deletion.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
+import { StripeRefused } from "../../src/payments/stripe.js";
 import { Sim, type Admin, type Rider } from "../e2e/harness.js";
+import { insertRider, insertTrip } from "../support/seed.js";
 import { cardFake } from "./cardFake.js";
 
 /**
@@ -94,4 +96,68 @@ describe("M6: erasing a rider deletes her Stripe customer", () => {
     expect(cards.length).toBeGreaterThan(0);
     for (const c of cards) expect(c).toEqual({ brand: "", last4: "0000", exp_month: null, exp_year: null, consent_text: null });
   });
+});
+
+describe("v0.18.230 erased rider with an unpaid card debt (contract.json#debtWallet.erasedRider): write-off, then the card data goes", () => {
+  const job = async (at: Date) => (await import("../../src/jobs/cardSweep.js")).cardJobRun(db(), at);
+  /** A fresh rider with a saved card + Stripe customer and a next_payment card debt (daily tries over), asked deletion 31 days ago, then erased. */
+  async function erasedWithDebt() {
+    await db().updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now }).where("ended_at", "is", null).execute();
+    const riderId = await insertRider(db());
+    const pm = `pm_card__${riderId}`;
+    const customer = `cus_${riderId}`;
+    await db().insertInto("rider_stripe_customers").values({ rider_id: riderId, customer_id: customer, created_at: sim.clock.now }).execute();
+    await db().insertInto("rider_cards").values({ payment_method_id: pm, rider_id: riderId, brand: "visa", last4: "4242", created_at: sim.clock.now, removed_at: null, consent_at: sim.clock.now }).execute();
+    const tripId = await insertTrip(db(), riderId, { status: "completed" });
+    await db().updateTable("trips").set({ ended_at: sim.clock.now, zone_id: "Z001", card_state: "debt" }).where("trip_id", "=", tripId).execute();
+    const debtId = `cdb_wo_${riderId}`;
+    await db().insertInto("rider_card_debts").values({ debt_id: debtId, rider_id: riderId, trip_id: tripId, currency: "SEK", amount_minor: 800, payment_method_id: pm, retries: 8, next_retry_at: null, status: "next_payment", created_at: sim.clock.now, paid_at: null }).execute();
+    await db().updateTable("riders").set({ deletion_requested_at: new Date(sim.clock.now.getTime() - 31 * DAY) }).where("rider_id", "=", riderId).execute();
+    await eraseDueAccounts(db(), sim.clock.now);
+    expect((await db().selectFrom("riders").select("erased_at").where("rider_id", "=", riderId).executeTakeFirstOrThrow()).erased_at).not.toBeNull();
+    return { rider: { id: riderId }, customer, debtId, pm };
+  }
+
+  it("test 4: one card job run writes the debt off, detaches the card once, deletes the customer once; card rows emptied; a replay calls Stripe again for nothing", async () => {
+    const { rider, customer, debtId, pm } = await erasedWithDebt();
+    await runCardJob();
+    expect(fake.ops("customer_delete")).toEqual([]); // the debt still blocks the erase before the write-off step
+    await job(sim.clock.now);
+    expect(await db().selectFrom("rider_card_debts").select(["status", "written_off_by"] as never).where("debt_id", "=", debtId).executeTakeFirstOrThrow()).toEqual({ status: "written_off", written_off_by: "system:erased_rider" });
+    expect(fake.ops("detach")).toEqual([{ op: "detach", id: pm }]);
+    expect(fake.ops("customer_delete")).toEqual([{ op: "customer_delete", id: customer }]);
+    expect(fake.calls.findIndex((c) => c.op === "detach")).toBeLessThan(fake.calls.findIndex((c) => c.op === "customer_delete"));
+    expect(await customerRow(rider.id)).toBeUndefined();
+    for (const c of await db().selectFrom("rider_cards").select(["brand", "last4", "removed_at"]).where("rider_id", "=", rider.id).execute()) expect(c).toMatchObject({ brand: "", last4: "0000", removed_at: expect.any(Date) });
+    await job(new Date(sim.clock.now.getTime() + 60_000));
+    expect(fake.ops("detach")).toHaveLength(1);
+    expect(fake.ops("customer_delete")).toHaveLength(1);
+  });
+
+  for (const [label, error] of [
+    ["a 400 refusal (already detached / resource_missing)", () => new StripeRefused("resource_missing")],
+    ["any other error (a 404 the client cannot tell apart)", () => new Error("No such PaymentMethod")],
+  ] as const) {
+    it(`test 11: detach answers ${label}: treated as done, the customer delete still runs, no retry loop`, async () => {
+      const original = fake.card.detachPaymentMethod;
+      fake.card.detachPaymentMethod = async (id: string) => {
+        fake.calls.push({ op: "detach", id });
+        throw error();
+      };
+      try {
+        const { rider, customer, pm } = await erasedWithDebt();
+        await job(sim.clock.now);
+        expect(fake.ops("detach")).toEqual([{ op: "detach", id: pm }]);
+        expect(fake.ops("customer_delete")).toEqual([{ op: "customer_delete", id: customer }]);
+        expect(await customerRow(rider.id)).toBeUndefined();
+        expect(await db().selectFrom("card_ops").select("status").where("op_key", "=", `pm_detach:${pm}`).executeTakeFirst()).not.toEqual({ status: "pending" });
+        expect(await db().selectFrom("card_job_failures").select("ref_id").where("ref_id", "like", `%${rider.id}%`).execute()).toEqual([]);
+        for (let i = 1; i <= 3; i++) await job(new Date(sim.clock.now.getTime() + i * 15 * 60_000));
+        expect(fake.ops("detach")).toHaveLength(1);
+        expect(fake.ops("customer_delete")).toHaveLength(1);
+      } finally {
+        fake.card.detachPaymentMethod = original;
+      }
+    });
+  }
 });

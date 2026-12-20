@@ -127,7 +127,8 @@ export async function disputeCardDebt(db: Db, who: Principal, tripId: string, bo
   }
   const res = await runIdempotent(db, idem, async (trx) => {
     const d = await trx.selectFrom("rider_card_debts as d").innerJoin("trips as t", "t.trip_id", "d.trip_id").select(["d.debt_id", "d.rider_id", "d.currency", "d.status", "d.paid_by", "d.payment_method_id", "d.retries", "t.zone_id"]).where("d.debt_id", "=", found.debt_id).forUpdate("d").executeTakeFirstOrThrow();
-    if (d.status === "paid" || d.status === "waived") throw notOpen();
+    // v0.18.230 (debtWallet.erasedRider.afterWriteOff): written_off is final; no dispute on or off (409 card_debt_not_open).
+    if (d.status === "paid" || d.status === "waived" || d.status === "written_off") throw notOpen();
     const before = d.status;
     let after: "open" | "next_payment" | "disputed" = d.status;
     if (body.disputed) {

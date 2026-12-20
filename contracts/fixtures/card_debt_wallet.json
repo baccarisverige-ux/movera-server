@@ -1255,5 +1255,380 @@
         "backToCard": 2000
       }
     }
-  ]
+  ],
+  "erasedWriteOff": {
+    "note": "v0.18.230 (contract.json#debtWallet.erasedRider): the automatic write-off of an erased rider's card debt (N = 14 days). reason: next_payment | max_tries | no_card | day_14; null = not written off now. Replayed by scripts/verify_v0_18_230.py.",
+    "cases": [
+      {
+        "id": "a-next-payment-written-off",
+        "debtId": "cd_1",
+        "erased": true,
+        "status": "next_payment",
+        "tries": 8,
+        "maxTries": 8,
+        "paymentMethodId": "pm_a",
+        "zoneRetryEnabled": true,
+        "networkGuardBlocks": false,
+        "cardOpPending": false,
+        "erasedAt": "2026-12-01T00:00:00Z",
+        "lastTryAt": "2026-12-05T00:00:00Z",
+        "createdAt": "2026-11-20T10:00:00Z",
+        "now": "2026-12-10T00:00:00Z",
+        "expect": {
+          "writtenOff": true,
+          "reason": "next_payment",
+          "alert": null
+        }
+      },
+      {
+        "id": "b-open-max-tries-written-off",
+        "debtId": "cd_1",
+        "erased": true,
+        "status": "open",
+        "tries": 3,
+        "maxTries": 3,
+        "paymentMethodId": "pm_a",
+        "zoneRetryEnabled": true,
+        "networkGuardBlocks": false,
+        "cardOpPending": false,
+        "erasedAt": "2026-12-01T00:00:00Z",
+        "lastTryAt": "2026-12-05T00:00:00Z",
+        "createdAt": "2026-11-20T10:00:00Z",
+        "now": "2026-12-10T00:00:00Z",
+        "expect": {
+          "writtenOff": true,
+          "reason": "max_tries",
+          "alert": null
+        }
+      },
+      {
+        "id": "c-open-no-card-at-once",
+        "debtId": "cd_1",
+        "erased": true,
+        "status": "open",
+        "tries": 2,
+        "maxTries": 8,
+        "paymentMethodId": null,
+        "zoneRetryEnabled": true,
+        "networkGuardBlocks": false,
+        "cardOpPending": false,
+        "erasedAt": "2026-12-01T00:00:00Z",
+        "lastTryAt": null,
+        "createdAt": "2026-11-20T10:00:00Z",
+        "now": "2026-12-01T01:00:00Z",
+        "expect": {
+          "writtenOff": true,
+          "reason": "no_card",
+          "alert": null
+        }
+      },
+      {
+        "id": "open-tries-left-tries-go-on",
+        "debtId": "cd_1",
+        "erased": true,
+        "status": "open",
+        "tries": 2,
+        "maxTries": 8,
+        "paymentMethodId": "pm_a",
+        "zoneRetryEnabled": true,
+        "networkGuardBlocks": false,
+        "cardOpPending": false,
+        "erasedAt": "2026-12-01T00:00:00Z",
+        "lastTryAt": "2026-12-05T00:00:00Z",
+        "createdAt": "2026-11-20T10:00:00Z",
+        "now": "2026-12-06T00:00:00Z",
+        "expect": {
+          "writtenOff": false,
+          "reason": null,
+          "alert": null
+        }
+      },
+      {
+        "id": "d-zone-off-before-day-14",
+        "debtId": "cd_1",
+        "erased": true,
+        "status": "open",
+        "tries": 2,
+        "maxTries": 8,
+        "paymentMethodId": "pm_a",
+        "zoneRetryEnabled": false,
+        "networkGuardBlocks": false,
+        "cardOpPending": false,
+        "erasedAt": "2026-12-01T00:00:00Z",
+        "lastTryAt": "2026-12-05T00:00:00Z",
+        "createdAt": "2026-11-20T10:00:00Z",
+        "now": "2026-12-18T23:59:59Z",
+        "expect": {
+          "writtenOff": false,
+          "reason": null,
+          "alert": null
+        }
+      },
+      {
+        "id": "d-zone-off-day-14-written-off",
+        "debtId": "cd_1",
+        "erased": true,
+        "status": "open",
+        "tries": 2,
+        "maxTries": 8,
+        "paymentMethodId": "pm_a",
+        "zoneRetryEnabled": false,
+        "networkGuardBlocks": false,
+        "cardOpPending": false,
+        "erasedAt": "2026-12-01T00:00:00Z",
+        "lastTryAt": "2026-12-05T00:00:00Z",
+        "createdAt": "2026-11-20T10:00:00Z",
+        "now": "2026-12-19T00:00:00Z",
+        "expect": {
+          "writtenOff": true,
+          "reason": "day_14",
+          "alert": null
+        }
+      },
+      {
+        "id": "d-guard-no-try-clock-from-erase-before",
+        "debtId": "cd_1",
+        "erased": true,
+        "status": "open",
+        "tries": 2,
+        "maxTries": 8,
+        "paymentMethodId": "pm_a",
+        "zoneRetryEnabled": true,
+        "networkGuardBlocks": true,
+        "cardOpPending": false,
+        "erasedAt": "2026-12-01T00:00:00Z",
+        "lastTryAt": null,
+        "createdAt": "2026-11-20T10:00:00Z",
+        "now": "2026-12-14T23:59:59Z",
+        "expect": {
+          "writtenOff": false,
+          "reason": null,
+          "alert": null
+        }
+      },
+      {
+        "id": "d-guard-no-try-clock-from-erase-after",
+        "debtId": "cd_1",
+        "erased": true,
+        "status": "open",
+        "tries": 2,
+        "maxTries": 8,
+        "paymentMethodId": "pm_a",
+        "zoneRetryEnabled": true,
+        "networkGuardBlocks": true,
+        "cardOpPending": false,
+        "erasedAt": "2026-12-01T00:00:00Z",
+        "lastTryAt": null,
+        "createdAt": "2026-11-20T10:00:00Z",
+        "now": "2026-12-15T00:00:00Z",
+        "expect": {
+          "writtenOff": true,
+          "reason": "day_14",
+          "alert": null
+        }
+      },
+      {
+        "id": "d-clock-from-created-when-erased-earlier",
+        "debtId": "cd_1",
+        "erased": true,
+        "status": "open",
+        "tries": 2,
+        "maxTries": 8,
+        "paymentMethodId": "pm_a",
+        "zoneRetryEnabled": true,
+        "networkGuardBlocks": true,
+        "cardOpPending": false,
+        "erasedAt": "2026-11-01T00:00:00Z",
+        "lastTryAt": null,
+        "createdAt": "2026-11-20T10:00:00Z",
+        "now": "2026-12-04T10:00:00Z",
+        "expect": {
+          "writtenOff": true,
+          "reason": "day_14",
+          "alert": null
+        }
+      },
+      {
+        "id": "disputed-not-written-off-one-alert",
+        "debtId": "cd_7",
+        "erased": true,
+        "status": "disputed",
+        "tries": 8,
+        "maxTries": 8,
+        "paymentMethodId": "pm_a",
+        "zoneRetryEnabled": true,
+        "networkGuardBlocks": false,
+        "cardOpPending": false,
+        "erasedAt": "2026-12-01T00:00:00Z",
+        "lastTryAt": "2026-12-05T00:00:00Z",
+        "createdAt": "2026-11-20T10:00:00Z",
+        "now": "2026-12-10T00:00:00Z",
+        "expect": {
+          "writtenOff": false,
+          "reason": null,
+          "alert": "erased_disputed:cd_7"
+        }
+      },
+      {
+        "id": "live-rider-at-max-stays-next-payment",
+        "debtId": "cd_1",
+        "erased": false,
+        "status": "next_payment",
+        "tries": 8,
+        "maxTries": 8,
+        "paymentMethodId": "pm_a",
+        "zoneRetryEnabled": true,
+        "networkGuardBlocks": false,
+        "cardOpPending": false,
+        "erasedAt": null,
+        "lastTryAt": "2026-12-05T00:00:00Z",
+        "createdAt": "2026-11-20T10:00:00Z",
+        "now": "2026-12-10T00:00:00Z",
+        "expect": {
+          "writtenOff": false,
+          "reason": null,
+          "alert": null
+        }
+      },
+      {
+        "id": "card-op-pending-waits",
+        "debtId": "cd_1",
+        "erased": true,
+        "status": "next_payment",
+        "tries": 8,
+        "maxTries": 8,
+        "paymentMethodId": "pm_a",
+        "zoneRetryEnabled": true,
+        "networkGuardBlocks": false,
+        "cardOpPending": true,
+        "erasedAt": "2026-12-01T00:00:00Z",
+        "lastTryAt": "2026-12-05T00:00:00Z",
+        "createdAt": "2026-11-20T10:00:00Z",
+        "now": "2026-12-10T00:00:00Z",
+        "expect": {
+          "writtenOff": false,
+          "reason": null,
+          "alert": null
+        }
+      },
+      {
+        "id": "already-written-off-second-run-no-change",
+        "debtId": "cd_1",
+        "erased": true,
+        "status": "written_off",
+        "tries": 8,
+        "maxTries": 8,
+        "paymentMethodId": "pm_a",
+        "zoneRetryEnabled": true,
+        "networkGuardBlocks": false,
+        "cardOpPending": false,
+        "erasedAt": "2026-12-01T00:00:00Z",
+        "lastTryAt": "2026-12-05T00:00:00Z",
+        "createdAt": "2026-11-20T10:00:00Z",
+        "now": "2026-12-10T00:00:00Z",
+        "expect": {
+          "writtenOff": false,
+          "reason": null,
+          "alert": null
+        }
+      },
+      {
+        "id": "paid-stays-paid",
+        "debtId": "cd_1",
+        "erased": true,
+        "status": "paid",
+        "tries": 4,
+        "maxTries": 8,
+        "paymentMethodId": "pm_a",
+        "zoneRetryEnabled": true,
+        "networkGuardBlocks": false,
+        "cardOpPending": false,
+        "erasedAt": "2026-12-01T00:00:00Z",
+        "lastTryAt": "2026-12-05T00:00:00Z",
+        "createdAt": "2026-11-20T10:00:00Z",
+        "now": "2026-12-10T00:00:00Z",
+        "expect": {
+          "writtenOff": false,
+          "reason": null,
+          "alert": null
+        }
+      },
+      {
+        "id": "waived-stays-waived",
+        "debtId": "cd_1",
+        "erased": true,
+        "status": "waived",
+        "tries": 1,
+        "maxTries": 8,
+        "paymentMethodId": "pm_a",
+        "zoneRetryEnabled": true,
+        "networkGuardBlocks": false,
+        "cardOpPending": false,
+        "erasedAt": "2026-12-01T00:00:00Z",
+        "lastTryAt": "2026-12-05T00:00:00Z",
+        "createdAt": "2026-11-20T10:00:00Z",
+        "now": "2026-12-10T00:00:00Z",
+        "expect": {
+          "writtenOff": false,
+          "reason": null,
+          "alert": null
+        }
+      }
+    ],
+    "lateTry": {
+      "id": "late-paid-answer-after-write-off",
+      "before": {
+        "status": "written_off",
+        "amount": 3000,
+        "writtenOffAt": "2026-12-15T03:00:00Z",
+        "writtenOffBy": "system:erased_rider"
+      },
+      "tryResult": "paid",
+      "expect": {
+        "status": "paid",
+        "amountCollected": 3000,
+        "writtenOffAt": "2026-12-15T03:00:00Z",
+        "writtenOffBy": "system:erased_rider",
+        "audit": "card_debt.paid_after_write_off"
+      }
+    },
+    "riderView": {
+      "id": "written-off-not-counted-not-listed",
+      "debts": [
+        {
+          "tripId": "trp_1",
+          "amount": 3000,
+          "status": "open"
+        },
+        {
+          "tripId": "trp_2",
+          "amount": 2000,
+          "status": "written_off"
+        },
+        {
+          "tripId": "trp_3",
+          "amount": 1500,
+          "status": "next_payment"
+        },
+        {
+          "tripId": "trp_4",
+          "amount": 900,
+          "status": "disputed"
+        },
+        {
+          "tripId": "trp_5",
+          "amount": 700,
+          "status": "paid"
+        }
+      ],
+      "expect": {
+        "cardDebtTotal": 4500,
+        "listed": [
+          "trp_1",
+          "trp_3",
+          "trp_4"
+        ]
+      }
+    }
+  }
 }

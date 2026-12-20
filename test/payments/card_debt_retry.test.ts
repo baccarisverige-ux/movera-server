@@ -7,7 +7,7 @@ import { afterTry, chargeDebtTry, mayTry } from "../../src/payments/cardDebtRetr
 import { payCardDebtWithCredit } from "../../src/payments/cardDebtWallet.js";
 import { cardSweep, customerOf, setCardStripe } from "../../src/payments/rideCard.js";
 import { Sim, type Admin, type Rider } from "../e2e/harness.js";
-import { insertTrip } from "../support/seed.js";
+import { insertRider, insertTrip } from "../support/seed.js";
 import { cardFake } from "./cardFake.js";
 
 /**
@@ -274,4 +274,57 @@ describe("notices in the rider's language (debtWallet.texts)", () => {
       await db().updateTable("riders").set({ language: "en" }).where("rider_id", "=", rider.id).execute();
     });
   }
+});
+
+describe("v0.18.230 erased rider (contract.json#debtWallet.erasedRider)", () => {
+  /** A second rider, erased (riders.erased_at set), with a saved card and one open card debt. */
+  async function erasedDebt(amount = 700): Promise<{ riderId: string; id: string }> {
+    const riderId = await insertRider(db());
+    await db().updateTable("riders").set({ last_seen_zone_id: "Z001", language: "en", erased_at: t0 }).where("rider_id", "=", riderId).execute();
+    await db().insertInto("rider_cards").values({ payment_method_id: `pm_card__${riderId}`, rider_id: riderId, brand: "visa", last4: "4242", created_at: t0, removed_at: null, consent_at: t0 }).execute();
+    const tripId = await insertTrip(db(), riderId, { status: "completed" });
+    await db().updateTable("trips").set({ zone_id: "Z001", payment_method: "card", card_state: "debt" }).where("trip_id", "=", tripId).execute();
+    const id = `cdb_e_${++seq}_${tripId}`;
+    await db().insertInto("rider_card_debts").values({ debt_id: id, rider_id: riderId, trip_id: tripId, currency: "SEK", amount_minor: amount, payment_method_id: `pm_card__${riderId}`, retries: 0, next_retry_at: null, status: "open", created_at: new Date(t0.getTime() - 24 * H), paid_at: null }).execute();
+    return { riderId, id };
+  }
+  const allNotices = (riderId: string) => db().selectFrom("notifications").select("kind").where("subject_id", "=", riderId).execute();
+
+  it("a late paid try after the write-off: the debt becomes paid (paid_by retry), written_off_* kept, audited, the money kept (no refund)", async () => {
+    const { riderId, id } = await erasedDebt();
+    const d = await debtOf(id);
+    await chargeDebtTry(db(), fake.card, d, t0); // the charge was sent before the write-off; its answer is recorded after it
+    const offAt = new Date(t0.getTime() + 60_000);
+    await db().updateTable("rider_card_debts").set({ status: "written_off" as never, written_off_at: offAt, written_off_by: "system:erased_rider", next_retry_at: null, paid_by: null } as never).where("debt_id", "=", id).execute();
+    await sweep(1);
+    expect(chargesOf(id)).toHaveLength(1);
+    const after = await debtOf(id);
+    expect(after).toMatchObject({ status: "paid", paid_by: "retry", written_off_by: "system:erased_rider" });
+    expect((after as unknown as { written_off_at: Date }).written_off_at.getTime()).toBe(offAt.getTime());
+    expect(await db().selectFrom("card_ops").select("op_key").where("kind", "=", "refund").where("ref_id", "=", d.trip_id).execute()).toEqual([]);
+    const audits = await db().selectFrom("admin_audit").selectAll().where("action", "=", "card_debt.paid_after_write_off").where("target_id", "=", d.trip_id).execute();
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ admin_id: null, target_type: "trip" });
+    expect(audits[0]!.detail).toMatchObject({ debtId: id, amountMinor: 700, currency: "SEK" });
+    expect(await allNotices(riderId)).toEqual([]);
+  });
+  it("noticeTry is skipped for an erased rider: no tryFailed, no paid", async () => {
+    const a = await erasedDebt();
+    decline("insufficient_funds");
+    await sweep(0);
+    expect(chargesOf(a.id)).toHaveLength(1);
+    expect(await allNotices(a.riderId)).toEqual([]);
+    Object.assign(fake.state, { declineCharge: false });
+    const b = await erasedDebt();
+    await sweep(24);
+    expect(await debtOf(b.id)).toMatchObject({ status: "paid" });
+    expect(await allNotices(b.riderId)).toEqual([]);
+  });
+  it("paidByCredit is skipped for an erased rider (credit still pays the debt)", async () => {
+    const { riderId, id } = await erasedDebt(300);
+    await db().insertInto("rider_wallets").values({ rider_id: riderId, currency: "SEK", balance_minor: 300, updated_at: t0 }).execute();
+    await payCardDebtWithCredit(db(), riderId, "SEK", t0);
+    expect(await debtOf(id)).toMatchObject({ status: "paid", paid_by: "credit" });
+    expect(await allNotices(riderId)).toEqual([]);
+  });
 });

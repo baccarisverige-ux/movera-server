@@ -1,11 +1,11 @@
-# Movera API v0.18.229 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.230 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.229
+  version: 0.18.230
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.229 in this folder; this file must agree with them.
+    v0.18.230 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.229
+  version: 0.18.230
   source: contract.json
 paths:
   /auth/otp/request:
@@ -27521,7 +27521,10 @@ paths:
         → { debts: CardDebt[] }: the rider''s card debts with status open (daily tries running), next_payment (daily tries
         ended: taken by the next ride paid in the app or Pay now) or disputed (paused by support), each with amount, tripId,
         createdAt, nextRetryAt (the next daily try; null when none is planned) and, v0.18.228 (debtWallet), tries, maxTries,
-        lastTryAt, lastResult, stopReason and paymentMethodLast4. Paid and waived debts are not listed.'
+        lastTryAt, lastResult, stopReason and paymentMethodLast4. Paid and waived debts are not listed. v0.18.230 (contract.json#debtWallet.erasedRider):
+        written_off is never counted and never listed for the rider: not in Wallet.balance / balances, not in Wallet.cardDebt
+        (total or debts), not in Quote.cardDebt, not in GET /rider/card-debts, never taken by the next ride. An erased rider
+        cannot sign in; an older rider app drops an unknown status.'
       tags:
       - Rider · Payments
       x-actor:
@@ -27582,7 +27585,13 @@ paths:
         number of open disputes. v0.18.228 (debtWallet.admin): each card debt also carries its tries (CardDebtTry[]: kind,
         result, decline code, card, when), stopReason, disputedReason and the rider''s shown balance; status disputed is added;
         negativeBalances lists the riders whose shown balance is below 0 (real balance and card debt apart); POST /admin/payments/card-debts/{tripId}/dispute
-        pauses or resumes all tries (finance.edit, reason, audited).'
+        pauses or resumes all tries (finance.edit, reason, audited). v0.18.230 (contract.json#debtWallet.erasedRider): Admin
+        › Payments › Card money (CardMoneyOverview.debts) and the card box of the admin trip read and the admin receipt (CardPaymentState.debt.status,
+        the raw debt status; it may also be disputed, sent since v0.18.228 and listed in the enum from v0.18.230): status
+        written_off. The Card money rows also carry writtenOffAt (Timestamp or null) and writtenOffBy (''system:erased_rider''
+        or null), read only (no dispute on / off button), label adminLabel; an unknown status shows the raw word. Both fields
+        are optional and null for every other status; an older admin leaves the row out and does not show the trip''s card
+        box (no crash, read only).'
       tags:
       - Admin · Money
       x-actor:
@@ -29759,7 +29768,8 @@ paths:
         (POST /admin/payments/card-debts/{tripId}/dispute { disputed: true, reason }, finance.edit, audited card_debt.dispute):
         no try of any kind (daily, next ride, Pay now: 409 card_debt_disputed) and credit does not pay it; it is still listed
         (cardDebt.debts, admin) but not counted in Wallet.balance or cardDebt.total. disputed: false resumes it (back to open
-        if tries < maxTries and its card is not hard-stopped, else next_payment).'
+        if tries < maxTries and its card is not hard-stopped, else next_payment). v0.18.230 (contract.json#debtWallet.erasedRider):
+        a written_off debt answers 409 card_debt_not_open.'
       tags:
       - Rider · Payments
       x-actor:
@@ -29821,7 +29831,8 @@ paths:
         disputed (POST /admin/payments/card-debts/{tripId}/dispute { disputed: true, reason }, finance.edit, audited card_debt.dispute):
         no try of any kind (daily, next ride, Pay now: 409 card_debt_disputed) and credit does not pay it; it is still listed
         (cardDebt.debts, admin) but not counted in Wallet.balance or cardDebt.total. disputed: false resumes it (back to open
-        if tries < maxTries and its card is not hard-stopped, else next_payment). 404 card_debt_not_found; 409 card_debt_not_open.'
+        if tries < maxTries and its card is not hard-stopped, else next_payment). 404 card_debt_not_found; 409 card_debt_not_open.
+        v0.18.230 (contract.json#debtWallet.erasedRider): a written_off debt answers 409 card_debt_not_open.'
       tags:
       - Admin · Money
       x-actor:
@@ -49583,7 +49594,14 @@ components:
         view): true when the pickup happened (the rule of contract.json#sellerDetails.invoice.seller) — the rider app shows
         the lost-items row only then. Receipt.invoiceAvailable (rider view): true when this trip can have an invoice (pickup
         happened, price above 0, the seller is a fleet, a seller snapshot exists) — the app shows the download only then;
-        incomplete invoice settings do not change it (the download then answers 409 with its reason).'
+        incomplete invoice settings do not change it (the download then answers 409 with its reason). v0.18.230 (contract.json#finish.receipt.fields230):
+        v0.18.230 B4 (owner 2026-12-19 "build all", Fable GO; additive, no new field; fields226 above stays as written): Receipt.payment
+        { brand, last4 } is ALSO sent for an apple_pay or google_pay ride when the card behind the wallet was stored at hold
+        time (the brand and last4 of the payment method Stripe returned for the hold); when nothing was stored it stays absent,
+        as in fields226. The app builds the line from the existing Receipt.paymentMethod: apple_pay -> "Apple Pay", google_pay
+        -> "Google Pay", then " · " and the brand (named as the app''s card rows already name it) with "•••• " and last4 when
+        Receipt.payment is present (e.g. "Apple Pay · Visa •••• 4242"); without Receipt.payment only "Apple Pay" / "Google
+        Pay". A card ride is unchanged.'
       required:
       - tripId
       - issuedAt
@@ -49737,7 +49755,9 @@ components:
             the download only then.'
         payment:
           type: object
-          description: 'v0.18.226 (contract.json#finish.receipt.fields226): a card ride with a saved card only.'
+          description: 'v0.18.226 (contract.json#finish.receipt.fields226): a card ride with a saved card only. v0.18.230
+            (contract.json#finish.receipt.fields230): also for apple_pay / google_pay when the card was stored at hold time;
+            the app builds the prefix from paymentMethod.'
           required:
           - brand
           - last4
@@ -60016,13 +60036,18 @@ components:
           - disputed
           - paid
           - waived
+          - written_off
           description: 'open = daily tries running; next_payment = daily tries ended (taken by the next ride paid in the app
             or Pay now); disputed = paused by support (no try of any kind); paid; waived (paid and waived are not listed to
             the rider). v0.18.228 (contract.json#debtWallet): While support handles an objection to the debt, an admin marks
             it disputed (POST /admin/payments/card-debts/{tripId}/dispute { disputed: true, reason }, finance.edit, audited
             card_debt.dispute): no try of any kind (daily, next ride, Pay now: 409 card_debt_disputed) and credit does not
             pay it; it is still listed (cardDebt.debts, admin) but not counted in Wallet.balance or cardDebt.total. disputed:
-            false resumes it (back to open if tries < maxTries and its card is not hard-stopped, else next_payment).'
+            false resumes it (back to open if tries < maxTries and its card is not hard-stopped, else next_payment). v0.18.230
+            (contract.json#debtWallet.erasedRider): written_off (debtWallet.erasedRider) is never sent to the rider: written_off
+            is never counted and never listed for the rider: not in Wallet.balance / balances, not in Wallet.cardDebt (total
+            or debts), not in Quote.cardDebt, not in GET /rider/card-debts, never taken by the next ride. An erased rider
+            cannot sign in; an older rider app drops an unknown status.'
         createdAt:
           $ref: '#/components/schemas/Timestamp'
         nextRetryAt:
@@ -60165,6 +60190,16 @@ components:
                 - next_payment
                 - paid
                 - waived
+                - disputed
+                - written_off
+                description: 'v0.18.230 (contract.json#debtWallet.erasedRider): the raw debt status (debtWallet.statuses);
+                  disputed and written_off added in v0.18.230. Admin › Payments › Card money (CardMoneyOverview.debts) and
+                  the card box of the admin trip read and the admin receipt (CardPaymentState.debt.status, the raw debt status;
+                  it may also be disputed, sent since v0.18.228 and listed in the enum from v0.18.230): status written_off.
+                  The Card money rows also carry writtenOffAt (Timestamp or null) and writtenOffBy (''system:erased_rider''
+                  or null), read only (no dispute on / off button), label adminLabel; an unknown status shows the raw word.
+                  Both fields are optional and null for every other status; an older admin leaves the row out and does not
+                  show the trip''s card box (no crash, read only).'
             additionalProperties: false
           - type: 'null'
         openDisputes:
@@ -60231,7 +60266,17 @@ components:
         + reason, the rider''s shown balance; a negative-balance list (CardMoneyOverview.negativeBalances: rider, currency,
         real balance, card debt (open + next_payment), disputed amount, shown balance); a dispute on / off button with a reason;
         settings in Dispatch › Card & Apple Pay of the zone: Card debt retries on / off, tries per day (1-3, default 1), max
-        tries (1-8, default 8). Texts en / sv / fr.'
+        tries (1-8, default 8). Texts en / sv / fr. v0.18.230 (contract.json#debtWallet.erasedRider): A server sweep step
+        (the card sweep, AFTER Movera credit pays card debts and BEFORE the card-data erase) writes off a debt of an erased
+        rider when, and only when: (a) status next_payment; or (b) status open and tries >= maxTries; or (c) status open and
+        no try can ever happen (no payment_method_id, the card is gone): at once; or (d) status open and the day-N clock (clock)
+        has passed. A TEMPORARY block (cardDebtRetry.enabled false in the zone, the networkGuard skipping the card) is not
+        a reason to write off at once: tries may resume, so it falls under (d) only. Never while a card op (outbox) for that
+        debt is pending or a try is out. Never written off automatically: disputed (an admin paused it; it waits for the admin:
+        the server writes ONE card alert per debt, alert key erased_disputed:<debtId>, with the zone and the trip of the debt,
+        detail = only the debt id and the amount, no person data (no rider id, name, phone, e-mail or card); a replay writes
+        no second alert), paid, waived, written_off, and every debt of a rider who is not erased (a live rider at max tries
+        stays next_payment).'
       required:
       - debts
       - disputes
@@ -60270,6 +60315,15 @@ components:
                 - disputed
                 - paid
                 - waived
+                - written_off
+                description: 'v0.18.230 (contract.json#debtWallet.erasedRider): written_off = written off by the server for
+                  an erased rider (read only, no dispute button). Admin › Payments › Card money (CardMoneyOverview.debts)
+                  and the card box of the admin trip read and the admin receipt (CardPaymentState.debt.status, the raw debt
+                  status; it may also be disputed, sent since v0.18.228 and listed in the enum from v0.18.230): status written_off.
+                  The Card money rows also carry writtenOffAt (Timestamp or null) and writtenOffBy (''system:erased_rider''
+                  or null), read only (no dispute on / off button), label adminLabel; an unknown status shows the raw word.
+                  Both fields are optional and null for every other status; an older admin leaves the row out and does not
+                  show the trip''s card box (no crash, read only).'
               retries:
                 type: integer
                 minimum: 0
@@ -60305,6 +60359,18 @@ components:
                 allOf:
                 - $ref: '#/components/schemas/Money'
                 description: The rider's shown wallet balance in this currency (real − card debts).
+              writtenOffAt:
+                oneOf:
+                - $ref: '#/components/schemas/Timestamp'
+                - type: 'null'
+                description: 'v0.18.230 (contract.json#debtWallet.erasedRider): when the server wrote the debt off; null for
+                  every other status.'
+              writtenOffBy:
+                type:
+                - string
+                - 'null'
+                description: 'v0.18.230 (contract.json#debtWallet.erasedRider): who wrote it off: ''system:erased_rider'';
+                  null for every other status.'
             additionalProperties: false
         disputes:
           type: array
@@ -63146,8 +63212,9 @@ components:
         total:
           allOf:
           - $ref: '#/components/schemas/Money'
-          description: The card debts of this currency counted in Wallet.balance (open + next_payment; a disputed debt is
-            listed in debts but not counted).
+          description: 'The card debts of this currency counted in Wallet.balance (open + next_payment; a disputed debt is
+            listed in debts but not counted). v0.18.230 (contract.json#debtWallet.erasedRider): a written_off debt is neither
+            counted nor listed.'
         debts:
           type: array
           items:

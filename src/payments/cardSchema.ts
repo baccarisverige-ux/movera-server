@@ -16,7 +16,8 @@ export interface RiderCardDebtsTable {
   payment_method_id: string | null;
   retries: ColumnType<number, number | undefined, number>;
   next_retry_at: MaybeAt;
-  status: "open" | "next_payment" | "disputed" | "paid" | "waived";
+  // v0.18.230 (contract.json#debtWallet.erasedRider, migration 0214): + written_off (an erased rider's debt, by the card job).
+  status: "open" | "next_payment" | "disputed" | "paid" | "waived" | "written_off";
   paid_by: ColumnType<string | null, string | null | undefined, string | null>;
   paid_intent_id: ColumnType<string | null, string | null | undefined, string | null>;
   created_at: At;
@@ -28,6 +29,9 @@ export interface RiderCardDebtsTable {
   disputed_reason: ColumnType<string | null, string | null | undefined, string | null>;
   disputed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   disputed_by: ColumnType<string | null, string | null | undefined, string | null>;
+  // v0.18.230 (migration 0214): when and by whom the debt was written off ('system:erased_rider'); kept if a late try pays it.
+  written_off_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  written_off_by: ColumnType<string | null, string | null | undefined, string | null>;
 }
 /** v0.18.228 (contract.json#debtWallet.tries, migration 0198): one row per counted try of a card debt. */
 export interface RiderCardDebtTriesTable {

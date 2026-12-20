@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { audit } from "../admin/audit.js";
 import { contract } from "../contract/contract.js";
 import { liveDocument } from "../config/service.js";
 import type { Db, Executor } from "../db/db.js";
@@ -203,11 +204,15 @@ export async function recordDebtTry(db: Db, debtId: string, key: string, op: OpR
       .executeTakeFirst();
     if (!inserted) return { state: "skipped" as const };
     const settings = await retrySettingsOfZone(trx, d.zone_id ?? null);
-    const owedNow = d.status === "open" || d.status === "next_payment" ? Number(d.amount_minor) : 0;
+    // v0.18.230 (debtWallet.erasedRider.lateTry): a try sent before the write-off and answered paid after it still pays
+    // the debt (the money is kept, never refunded); written_off_at / written_off_by stay for the record.
+    const writtenOff = d.status === "written_off";
+    const owedNow = d.status === "open" || d.status === "next_payment" || writtenOff ? Number(d.amount_minor) : 0;
     if (op.status === "done") {
       const charged = (await plannedOp(trx, key))?.amountMinor ?? Number(d.amount_minor);
       if (owedNow > 0) await trx.updateTable("rider_card_debts").set({ status: "paid", paid_at: now, paid_by: kind === "daily" ? "retry" : kind, next_retry_at: null, paid_intent_id: op.stripeId, last_try_at: now, last_decline_code: null }).where("debt_id", "=", debtId).execute();
       else await trx.updateTable("rider_card_debts").set({ last_try_at: now, ...ownClaim }).where("debt_id", "=", debtId).execute();
+      if (writtenOff) await audit(trx, { adminId: null, action: "card_debt.paid_after_write_off", targetType: "trip", targetId: d.trip_id, zoneId: d.zone_id ?? null, detail: { debtId, riderId: d.rider_id, amountMinor: Number(d.amount_minor), charged, currency: d.currency, opKey: key }, at: now });
       if (charged > owedNow && op.stripeId) await queueRefundOn(trx, d.trip_id, op.stripeId, charged - owedNow, now);
       return { state: "paid" as const, d, amount: charged, notice: owedNow > 0 ? "paid" : null };
     }
@@ -230,6 +235,8 @@ type NoticeKey = "paid" | "tryFailed" | "tryStopped" | "tryNeedsYou";
 const NOTICE_KIND: Record<NoticeKey, string> = { paid: "card_debt_paid", tryFailed: "card_debt_try_failed", tryStopped: "card_debt_try_stopped", tryNeedsYou: "card_debt_try_needs_you" };
 /** debtWallet.notices: one per try, in the rider's language, opening the Wallet. */
 async function noticeTry(db: Db, d: { rider_id: string; trip_id: string; currency: string; payment_method_id: string | null; zone_id: string | null; ended_at: Date | null; created_at: Date }, key: NoticeKey, amountMinor: number, now: Date): Promise<void> {
+  // v0.18.230 (debtWallet.erasedRider.tries): an erased rider gets no notice of any kind (no row, no push, no e-mail).
+  if ((await db.selectFrom("riders").select("erased_at").where("rider_id", "=", d.rider_id).executeTakeFirst())?.erased_at) return;
   const lang = await noticeLanguage(db, { actor: "rider", id: d.rider_id }, d.zone_id);
   const last4 = d.payment_method_id ? ((await db.selectFrom("rider_cards").select("last4").where("payment_method_id", "=", d.payment_method_id).executeTakeFirst())?.last4 ?? "") : "";
   const body = D.texts[key]![lang].replace("{amount}", moneyText({ amountMinor, currency: d.currency })).replace("{date}", (d.ended_at ?? d.created_at).toISOString().slice(0, 10)).replace("{last4}", last4);
