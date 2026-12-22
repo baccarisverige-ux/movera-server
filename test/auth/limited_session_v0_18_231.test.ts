@@ -146,7 +146,7 @@ describe("the server decides, on every request", () => {
   it("the closed list: every other rider route of the server is refused before it reads anything", async () => {
     // Read from the server and the contract, so a new route is refused until the contract opens it.
     const ops = contractOps();
-    const open = new Set(RULES.open.map((r) => r.replace(/\{(\w+)\}/g, ":$1")));
+    const open = new Set([...RULES.open, "GET /rider/trips/active"].map((r) => r.replace(/\{(\w+)\}/g, ":$1")));
     await moderate("banned");
     let refused = 0;
     for (const route of serverRoutes(sim)) {
@@ -280,6 +280,9 @@ describe("the ride he is in", () => {
     const live = await rider.events(tripId);
     expect(live.status).toBe(200);
     await moderate("banned");
+    // Contract 0.18.235: an app that starts again finds the ride.
+    const active = await rider.get("/rider/trips/active");
+    expect([active.status, active.body["tripId"], active.body["status"]]).toEqual([200, tripId, "driver_to_pickup"]);
     for (const path of [`/trips/${tripId}`, `/rides/${tripId}`, `/trips/${tripId}/events`, `/trips/${tripId}/messages`]) expect((await rider.get(path)).status, path).toBe(200);
     expect((await rider.get(`/trips/${tripId}/pin`)).body["reason"]).not.toBe("account_suspended");
     expect((await rider.post(`/trips/${tripId}/messages`, { text: "I am here" })).status).toBe(201);
@@ -300,6 +303,8 @@ describe("the ride he is in", () => {
     await live.reach("completed");
     expect(await until(() => live.ended, 5000)).toBe(true);
     expect(answer(await rider.get(`/trips/${tripId}`))).toEqual(REFUSED);
+    // No ride is going: 204, never 403.
+    expect((await rider.get("/rider/trips/active")).status).toBe(204);
   });
 
   it("a search he started goes on and can be stopped; a booked ride counts only when the driver is on the way", async () => {
@@ -312,6 +317,8 @@ describe("the ride he is in", () => {
     for (const [status, held, open] of [["searching", false, false], ["accepted", true, false], ["accepted", false, true], ["driver_to_pickup", false, true], ["in_trip", false, true]] as const) {
       await set({ kind: "scheduled", scheduled_at: at, status, reservation: JSON.stringify({ held }) });
       expect((await rider.get(`/trips/${tripId}/messages`)).body["reason"] === "account_suspended", `${status} held ${held}`).toBe(!open);
+      const active = await rider.get("/rider/trips/active");
+      expect([active.status, active.body["tripId"]], `active, ${status} held ${held}`).toEqual(open ? [200, tripId] : [204, undefined]);
     }
     await set({ kind: before.kind, scheduled_at: null, status: before.status, reservation: before.reservation === null ? null : JSON.stringify(before.reservation) });
     const trip = (await rider.get(`/trips/${tripId}`)).body;

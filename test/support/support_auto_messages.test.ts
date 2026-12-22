@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { sql } from "kysely";
-import { sweepAlerts } from "../../src/alerts/detector.js";
 import { contract } from "../../src/contract/contract.js";
 import { fakeOsrm, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
+import { runSupportChores } from "../../src/support/chores.js";
 
 /** Contract v0.18.231 (contract.json#supportDesk.autoMessages, finish, personUnread): plan job 19, S-contract step 1. */
 let sim: Sim;
@@ -21,10 +21,13 @@ async function settings(who: Admin, change: Json) {
   const s = (await owner.get("/admin/support/settings?country=SE")).body;
   return who.put("/admin/support/settings", { country: "SE", expectedRev: s["rev"], topics: s["topics"], ...change });
 }
-/** The five standard messages with only these on. */
+const only = (...ids: string[]): Json[] => AUTO.defaults.map((m) => ({ ...m, on: ids.includes(m["id"]) }));
+/** The five standard messages with only these on, switched on a week ago. */
 async function on(...ids: string[]) {
-  const res = await settings(owner, { autoMessages: AUTO.defaults.map((m) => ({ ...m, on: ids.includes(m["id"]) })) });
+  const res = await settings(owner, { autoMessages: only(...ids) });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
+  const since = JSON.stringify(Object.fromEntries(ids.map((id) => [id, new Date(sim.clock.now.getTime() - 7 * 86_400_000).toISOString()])));
+  await sql`UPDATE support_settings SET doc = jsonb_set(doc, '{autoSince}', ${since}::jsonb) WHERE country = 'SE'`.execute(sim.db);
 }
 async function open(who: Rider | Driver = rider, extra: Json = {}): Promise<string> {
   const res = await who.post("/support/tickets", { category: "help", subject: "Help", text: `Question ${++nr}`, ...extra });
@@ -39,7 +42,8 @@ async function age(id: string, seconds: number) {
   await sql`UPDATE ticket_messages SET at = at - make_interval(secs => ${seconds}) WHERE ticket_id = ${id}`.execute(sim.db);
   await sql`UPDATE support_tickets SET waiting_since = waiting_since - make_interval(secs => ${seconds}) WHERE ticket_id = ${id}`.execute(sim.db);
 }
-const sweep = () => sim.db.transaction().execute((trx) => sweepAlerts(trx, sim.clock.now));
+/** The support chat's own 30-second job. */
+const sweep = () => sim.db.transaction().execute((trx) => runSupportChores(trx, sim.clock.now));
 
 beforeAll(async () => {
   osrm = await fakeOsrm({ distance: 8000, duration: 1080 });
@@ -191,6 +195,35 @@ describe("silence (the 30-second check)", () => {
     await sweep();
     expect((await autos(id)).slice(3)).toEqual(["support", "rider", "support_silent"]);
     expect(await pushes(id)).toBe(1);
+  });
+
+  it("switched on, or other minutes: only for a silence that began after it; the switch-on time stays on the server", async () => {
+    await settings(owner, { autoMessages: only() });
+    const old = await open();
+    const oldAnswered = await open();
+    await anna.post(`/admin/tickets/${oldAnswered}/reply`, { text: "Which ride?" });
+    for (const t of [old, oldAnswered]) await age(t, 3 * 86_400);
+    const saved = await settings(owner, { autoMessages: only("support_silent", "person_silent") });
+    expect(JSON.stringify([saved.body, (await owner.get("/admin/support/settings?country=SE")).body])).not.toContain("autoSince");
+    await sweep();
+    expect(await autos(old)).toEqual(["rider"]);
+    expect(await autos(oldAnswered)).toEqual(["rider", "support"]);
+    // A silence that began after the switch-on gets it; the same settings saved again do not move the start.
+    const setBack = (seconds: number) => sql`UPDATE support_settings SET doc = jsonb_set(doc, '{autoSince,support_silent}', to_jsonb(to_char((${sim.clock.now}::timestamptz - make_interval(secs => ${seconds})) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))) WHERE country = 'SE'`.execute(sim.db);
+    await setBack(700);
+    const fresh = await open();
+    await age(fresh, 601);
+    await settings(owner, { autoMessages: only("support_silent", "person_silent") });
+    await sweep();
+    expect(await autos(fresh)).toEqual(["rider", "support_silent"]);
+    expect(await autos(old)).toEqual(["rider"]);
+    // Other minutes: it starts again.
+    const later = await open();
+    await age(later, 601);
+    await settings(owner, { autoMessages: only("support_silent").map((m) => (m["id"] === "support_silent" ? { ...m, minutes: 5 } : m)) });
+    await sweep();
+    expect(await autos(later)).toEqual(["rider"]);
+    for (const t of [old, oldAnswered, fresh, later]) await anna.post(`/admin/tickets/${t}/finish`, {});
   });
 
   it("person_silent: a day after the answer, once per silence, with a push; not on a solved or a Movera ticket", async () => {

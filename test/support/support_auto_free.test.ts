@@ -1,8 +1,8 @@
 import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { changeAdminRole } from "../../src/admin/auth.js";
-import { sweepAlerts } from "../../src/alerts/detector.js";
 import { fakeOsrm, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
+import { runSupportChores } from "../../src/support/chores.js";
 
 /** Contract v0.18.231 (contract.json#supportDesk.adminState, autoFree): plan job 19, S-contract step 2. */
 let sim: Sim;
@@ -14,7 +14,8 @@ let anna: Admin;
 let bo: Admin;
 let nr = 0;
 
-const sweep = () => sim.db.transaction().execute((trx) => sweepAlerts(trx, sim.clock.now));
+/** The support chat's own 30-second job. */
+const sweep = () => sim.db.transaction().execute((trx) => runSupportChores(trx, sim.clock.now));
 /** The ticket's messages, wait and claim happened this much earlier. */
 async function age(id: string, minutes: number, what: { taken?: boolean; waiting?: boolean } = { taken: true, waiting: true }) {
   if (what.waiting) await sql`UPDATE support_tickets SET waiting_since = waiting_since - make_interval(mins => ${minutes}) WHERE ticket_id = ${id}`.execute(sim.db);
@@ -71,6 +72,19 @@ describe("left and not finished", () => {
     // the person sees none of it
     const own = (await rider.get(`/support/tickets/${id}`)).body;
     for (const f of ["notFinished", "leftAt", "leftBy", "workedBefore", "takenAt", "person"]) expect(own).not.toHaveProperty(f);
+  });
+
+  it("another person's chat cannot be given to nobody, not by a Super admin either; after a takeover, left by the one who had it", async () => {
+    const id = await claimed(anna);
+    const nobody = { adminId: null, reason: "Shift is over" };
+    expect((await owner.post(`/admin/tickets/${id}/assign`, nobody)).body["reason"]).toBe("ticket_not_yours");
+    expect(await held(id)).toBe(anna.id);
+    const mine = await anna.post(`/admin/tickets/${id}/assign`, nobody);
+    expect(mine.body).toMatchObject({ notFinished: true, leftReason: "left", leftBy: { adminId: anna.id, name: "Anna" } });
+    await anna.post(`/admin/tickets/${id}/claim`, {});
+    expect((await owner.post(`/admin/tickets/${id}/claim`, {})).status).toBe(200);
+    expect((await owner.post(`/admin/tickets/${id}/assign`, nobody)).body).toMatchObject({ notFinished: true, leftBy: { adminId: owner.id }, workedBefore: ["Anna"] });
+    expect(await held(id)).toBeUndefined();
   });
 
   it("handing it over clears it; solving it clears it for good", async () => {

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { sweepAlerts } from "../../src/alerts/detector.js";
+import { mayHearLive } from "../../src/realtime/adminEvents.js";
 import { fakeOsrm, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 
 /**
@@ -211,5 +212,16 @@ describe("staff write to a person", () => {
     const sent = await owner.post(`/admin/drivers/${driver.id}/message`, { text: "Call us." });
     const rows = await sim.db.selectFrom("notifications").select(["kind", "body"]).where("subject_id", "=", driver.id).where("deep_link", "like", `%${sent.body["ticketId"]}`).execute();
     expect(rows).toEqual([{ kind: "movera_message", body: "Call us." }]);
+  });
+
+  it("a Super admin under a country filter hears it too, like the list; other admins of that country do not", () => {
+    const row = { type: "ticket.changed", zone_id: null, country: null };
+    const perms = ["support.reply", "overview.read"];
+    const as = (role: string) => mayHearLive({ actor: "admin", subjectId: "adm_x", sessionId: "s", zones: ["FR-PC"], countries: ["FR"], role, perms }, row);
+    expect(as("super")).toBe(true);
+    expect(as("support")).toBe(false);
+    // Only a ticket of no country: Sweden's own tickets are not France's under the filter.
+    expect(mayHearLive({ actor: "admin", subjectId: "adm_x", sessionId: "s", zones: ["FR-PC"], countries: ["FR"], role: "super", perms }, { ...row, country: "SE" })).toBe(false);
+    expect(mayHearLive({ actor: "admin", subjectId: "adm_x", sessionId: "s", zones: ["FR-PC"], countries: ["FR"], role: "super", perms }, { ...row, type: "driver.changed" })).toBe(false);
   });
 });
