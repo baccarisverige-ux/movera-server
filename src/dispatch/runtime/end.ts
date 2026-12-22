@@ -95,7 +95,8 @@ async function expireSearch(trx: Trx, tripId: string, now: Date) {
   await queue.flush(trx, now);
   trip = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
   // S5 J6 (owner 2026-11-13): an end without a paid ride follows only the cancel-fee rules; the admin's change is dropped.
-  await applyCommand(trx, trip, { command: "expire", actor: "system", now, set: { ended_by_command: "expire", driver_adjustments_minor: 0 } });
+  // ended_at: the card job releases a hold only for a trip with an end time; without one it renews the hold.
+  await applyCommand(trx, trip, { command: "expire", actor: "system", now, set: { ended_by_command: "expire", ended_at: now, driver_adjustments_minor: 0 } });
   await endSearchTimers(trx, tripId);
   await endTripSends(trx, tripId, "search_ended", null, now);
 }

@@ -10,7 +10,7 @@ import type { Db, Executor, Trx } from "../db/db.js";
 import { pickupEtaSecondsFor } from "../trips/upgrade.js";
 import { tripTimeRouter } from "../maps/liveTraffic.js";
 import { schemaProblem } from "../contract/schemas.js";
-import { resolveAirportPlaces } from "../airports/service.js";
+import { plainStops, resolveAirportPlaces } from "../airports/service.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { liveDocument } from "../config/service.js";
@@ -152,6 +152,7 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
   const body = request as QuoteRequest;
   // v0.18.224 (contract.json#airportPickup.validation): an airport point must be real and within 30 m; the server labels it.
   [body.pickup, body.dropoff] = (await resolveAirportPlaces(trx, [body.pickup, body.dropoff])) as [typeof body.pickup, typeof body.dropoff];
+  body.stops = plainStops(body.stops);
   const kind = body.kind ?? "live";
   if (kind === "scheduled" && body.scheduledAt === undefined) throw badRequest("A scheduled ride needs scheduledAt.", "scheduled_at_missing");
 

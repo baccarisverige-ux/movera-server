@@ -2,6 +2,7 @@ import { owesState } from "./owes.js";
 import { DEBT_MODEL_SINCE } from "../riders/debt.js";
 import type { Executor } from "../db/db.js";
 import { contract } from "../contract/contract.js";
+import { noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
 import { ONBOARDING } from "./onboardingRules.js";
 import { PHOTO_TYPES, daysLeft, largestWarnDays, onboardingSettings, publishedOnboarding, requiredOf, settingsFrom, typeInfo, type OnboardingSettings } from "./onboardingSettings.js";
@@ -188,16 +189,17 @@ export async function listReminders(ex: Executor, driver: DriverLike, now: Date,
 /** v0.18.66 §87: the one notice-language rule (his language, else his country's, TN fr, else en). */
 const lang = (language: string | null | undefined, country: string | null | undefined) => pickNoticeLanguage(language, country);
 
+// French: "name : state", as the approved / rejected lines of the contract (a name can be feminine or plural).
 const EXPIRY_TEXT: Record<"document_expiring" | "document_expired", Record<"sv" | "fr" | "en", (name: string, days: number) => { title: string; body: string }>> = {
   document_expiring: {
-    sv: (name, days) => ({ title: `${name} går ut om ${days} ${days === 1 ? "dag" : "dagar"}`, body: "Ladda upp ett nytt i Movera Driver innan det går ut." }),
-    fr: (name, days) => ({ title: `${name} expire dans ${days} jour${days === 1 ? "" : "s"}`, body: "Envoyez le nouveau dans Movera Driver avant l’expiration." }),
-    en: (name, days) => ({ title: `${name} expires in ${days} day${days === 1 ? "" : "s"}`, body: "Upload the new one in Movera Driver before it expires." }),
+    sv: (name, days) => ({ title: `${name} går ut om ${days} ${days === 1 ? "dag" : "dagar"}`, body: "Ladda upp ett nytt dokument i Movera Driver innan det gamla går ut." }),
+    fr: (name, days) => ({ title: `${name} : expire dans ${days} jour${days === 1 ? "" : "s"}`, body: "Envoyez un nouveau document dans Movera Driver avant l’expiration." }),
+    en: (name, days) => ({ title: `${name} expires in ${days} day${days === 1 ? "" : "s"}`, body: "Upload a new document in Movera Driver before the old one expires." }),
   },
   document_expired: {
-    sv: (name) => ({ title: `${name} har gått ut`, body: "Ladda upp ett nytt för att kunna köra igen." }),
-    fr: (name) => ({ title: `${name} a expiré`, body: "Envoyez le nouveau pour pouvoir rouler à nouveau." }),
-    en: (name) => ({ title: `${name} has expired`, body: "Upload the new one to drive again." }),
+    sv: (name) => ({ title: `${name} har gått ut`, body: "Ladda upp ett nytt dokument för att kunna köra igen." }),
+    fr: (name) => ({ title: `${name} : expiré`, body: "Envoyez un nouveau document pour pouvoir rouler à nouveau." }),
+    en: (name) => ({ title: `${name} has expired`, body: "Upload a new document to drive again." }),
   },
 };
 
@@ -251,15 +253,14 @@ export async function sweepDocumentExpiry(ex: Executor, now: Date): Promise<void
       for (const d of larger) await ex.insertInto("document_notices").values({ document_id: doc.document_id, expires_at: expiresAt, warn_day: d, sent_at: now }).onConflict((c) => c.doNothing()).execute();
     }
     const language = lang(driver.language, driver.country);
-    const name = typeInfo(settings, doc.type)?.name[language] ?? doc.type;
-    const text = EXPIRY_TEXT[kind][language](name, left);
+    const { texts, ...text } = noticeTexts(language, (l) => EXPIRY_TEXT[kind][l](typeInfo(settings, doc.type)?.name[l] ?? doc.type, left));
     await notify(ex, {
       audience: "driver",
       subjectId: doc.driver_id,
       kind,
       ...text,
       deepLink: `movera-driver://documents/${doc.type}${vehicleId ? `?vehicleId=${vehicleId}` : ""}`,
-      data: { documentId: doc.document_id, type: doc.type, scope, ...(vehicleId ? { vehicleId } : {}), daysLeft: left, expiresAt: expiresAt.toISOString() },
+      data: { documentId: doc.document_id, type: doc.type, scope, ...(vehicleId ? { vehicleId } : {}), daysLeft: left, expiresAt: expiresAt.toISOString(), texts },
     }, now);
   }
   await offlineIfDocumentsExpired(ex, now);
@@ -290,7 +291,8 @@ export async function sweepSignUpReminders(ex: Executor, now: Date): Promise<voi
     if (!(await waitsOnItself(ex, d, settings))) continue;
     await ex.insertInto("sign_up_reminders").values({ driver_id: d.driver_id, sent_at: now }).execute();
     const language = lang(d.language, d.country);
-    await notify(ex, { audience: "driver", subjectId: d.driver_id, kind: SIGN_UP.kind, title: SIGN_UP.text.title[language]!, body: SIGN_UP.text.body[language]!, deepLink: "movera-driver://home" }, now);
+    const { texts, ...text } = noticeTexts(language, (l) => ({ title: SIGN_UP.text.title[l]!, body: SIGN_UP.text.body[l]! }));
+    await notify(ex, { audience: "driver", subjectId: d.driver_id, kind: SIGN_UP.kind, ...text, deepLink: "movera-driver://home", data: { texts } }, now);
   }
 }
 

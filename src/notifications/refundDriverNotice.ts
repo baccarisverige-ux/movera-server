@@ -2,6 +2,7 @@ import type { Executor } from "../db/db.js";
 import type { Money } from "../rules/money.js";
 import { moneyShown } from "../rules/money.js";
 import { noticeLanguage, type Lang } from "./noticeLanguage.js";
+import { noticeTexts } from "./noticeTexts.js";
 import { notify } from "./service.js";
 
 /**
@@ -41,6 +42,6 @@ export function driverRefundText(lang: Lang, share: Money, reason: string): { ti
 /** Writes the driver's notice (bell + push, his language) for a refund share taken from him. */
 export async function noticeDriverRefund(ex: Executor, trip: { trip_id: string; zone_id: string; driver_id: string }, share: Money, refundId: string, reason: string, now: Date): Promise<void> {
   const lang = await noticeLanguage(ex, { actor: "driver", id: trip.driver_id }, trip.zone_id);
-  const text = driverRefundText(lang, share, reason);
-  await notify(ex, { audience: "driver", subjectId: trip.driver_id, kind: DRIVER_REFUND_NOTICE.kind, ...text, deepLink: DRIVER_REFUND_NOTICE.deepLink.replace("{tripId}", trip.trip_id), tripId: trip.trip_id, data: { tripId: trip.trip_id, refundId, amount: share, reason: reason.trim() } }, now);
+  const { texts, ...text } = noticeTexts(lang, (l) => driverRefundText(l, share, reason));
+  await notify(ex, { audience: "driver", subjectId: trip.driver_id, kind: DRIVER_REFUND_NOTICE.kind, ...text, deepLink: DRIVER_REFUND_NOTICE.deepLink.replace("{tripId}", trip.trip_id), tripId: trip.trip_id, data: { tripId: trip.trip_id, refundId, amount: share, reason: reason.trim(), texts } }, now);
 }

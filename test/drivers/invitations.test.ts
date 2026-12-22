@@ -195,7 +195,7 @@ describe("the driver asks with the code", () => {
     expect((await call(app, "POST", `/driver/fleet/invitations/${requestId}/accept`, bo)).json()).toMatchObject({ reason: "not_receiver" });
     const cancelled = await call(app, "POST", `/driver/fleet/invitations/${requestId}/cancel`, bo);
     expect(cancelled.json()).toMatchObject({ status: "cancelled" });
-    expect(await notice(owner, "Inbjudan återkallad")).toMatchObject({ body: "Bo Ek tog tillbaka sin förfrågan." });
+    expect(await notice(owner, "Förfrågan återkallad")).toMatchObject({ body: "Bo Ek tog tillbaka sin förfrågan." });
     expect((await me(owner)).pendingFleetInvitations).toBe(0);
   });
 
@@ -203,7 +203,7 @@ describe("the driver asks with the code", () => {
     const res = await join(bo);
     const declined = await call(app, "POST", `/driver/fleet/invitations/${res.json().invitationId}/decline`, owner);
     expect(declined.json()).toMatchObject({ status: "declined" });
-    expect(await notice(bo, "Invitation declined")).toMatchObject({ body: "Åkessons Taxi AB declined your request." });
+    expect(await notice(bo, "Request declined")).toMatchObject({ body: "Åkessons Taxi AB declined your request." });
   });
 
   it("an owner's invite meets an open request: linked at once (and the other way round)", async () => {
@@ -226,7 +226,7 @@ describe("the driver asks with the code", () => {
     const res = await join(bo);
     const cancelled = await call(app, "POST", `/admin/fleets/${fleetId}/invitations/${res.json().invitationId}/cancel`, admin.headers);
     expect(cancelled.json()).toMatchObject({ status: "cancelled" });
-    expect(await notice(bo, "Invitation withdrawn")).toBeDefined();
+    expect(await notice(bo, "Request withdrawn")).toBeDefined();
     const late = await join(bo);
     // Seven days pass (the tokens would expire with the clock, so the row is aged instead; the profile badge reads the database clock).
     await database.db.updateTable("fleet_invitations").set({ expires_at: new Date(clock.now.getTime() - 2 * 24 * 3600_000) }).where("invitation_id", "=", late.json().invitationId).execute();

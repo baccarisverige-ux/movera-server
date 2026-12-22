@@ -12,6 +12,7 @@ import { runIdempotent } from "../http/idempotency.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
 import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
+import { noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
 import type { SmsProvider } from "../sms/sms.js";
 import type { CodeSmsSender } from "../sms/elks.js";
@@ -100,12 +101,21 @@ async function storeExternal(trx: Trx, accountId: string, driverId: string, x: E
   await trx.insertInto("driver_bank_accounts").values({ account_id: accountId, external_id: x.externalId, driver_id: driverId, ...values }).onConflict((oc) => oc.columns(["account_id", "external_id"]).doUpdateSet(values)).execute();
 }
 
-/** "YYYY-MM-DD HH:MM" in the driver's time zone (his first zone, else his country's, else Stockholm). */
-async function localUntil(ex: Executor, driverId: string, until: Date): Promise<string> {
+/** Whose clock a time is, in words. A time zone that is not here is named by its own id. */
+const CLOCK: Record<string, Record<Lang, string>> = {
+  "Europe/Stockholm": { sv: "svensk tid", fr: "heure de Stockholm", en: "Swedish time" },
+  "Europe/Paris": { sv: "fransk tid", fr: "heure de Paris", en: "French time" },
+  "Africa/Tunis": { sv: "tunisisk tid", fr: "heure de Tunis", en: "Tunisian time" },
+};
+
+/** The end of the pause in the driver's time zone (his first zone, else his country's, else Stockholm), and whose clock it is. */
+async function localUntil(ex: Executor, driverId: string, until: Date): Promise<Record<Lang, string>> {
   const row = (await sql<{ time_zone: string | null; country: string | null }>`SELECT z.time_zone, d.country FROM drivers d LEFT JOIN zones z ON z.zone_id = d.zone_ids[1] WHERE d.driver_id = ${driverId}`.execute(ex)).rows[0];
   const timeZone = row?.time_zone ?? countryTimeZone(row?.country ?? null) ?? "Europe/Stockholm";
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(until).map((x) => [x.type, x.value]));
-  return `${p["year"]}-${p["month"]}-${p["day"]} ${p["hour"]}:${p["minute"]}`;
+  const day = `${p["year"]}-${p["month"]}-${p["day"]}`, time = `${p["hour"]}:${p["minute"]}`;
+  const clock = (l: Lang) => CLOCK[timeZone]?.[l] ?? timeZone;
+  return { sv: `${day} kl. ${time} (${clock("sv")})`, fr: `${p["day"]}/${p["month"]}/${p["year"]} à ${time} (${clock("fr")})`, en: `${day} at ${time} (${clock("en")})` };
 }
 
 /**
@@ -186,8 +196,8 @@ async function queueBankNotices(trx: Trx, driverId: string, holdId: string, last
   const driver = await trx.selectFrom("drivers").select(["phone", "email", "email_verified_at", "language"]).where("driver_id", "=", driverId).executeTakeFirstOrThrow();
   const lang = await noticeLanguage(trx, { actor: "driver", id: driverId, language: driver.language });
   const at = await localUntil(trx, driverId, until);
-  const body = (l: Lang) => BC.noticeTexts.body[l].replace("{last4}", last4).replace("{until}", at);
-  await notify(trx, { audience: "driver", subjectId: driverId, kind: BANK_NOTICE_KIND, title: BC.noticeTexts.title[lang], body: body(lang), deepLink: "movera-driver://wallet", data: { until: until.toISOString(), newLast4: last4 } }, now);
+  const body = (l: Lang) => BC.noticeTexts.body[l].replace("{last4}", last4).replace("{until}", at[l]);
+  await notify(trx, { audience: "driver", subjectId: driverId, kind: BANK_NOTICE_KIND, title: BC.noticeTexts.title[lang], body: body(lang), deepLink: "movera-driver://wallet", data: { until: until.toISOString(), newLast4: last4, texts: noticeTexts(lang, (l) => ({ title: BC.noticeTexts.title[l], body: body(l) })).texts } }, now);
   if (driver.phone) await trx.insertInto("bank_change_notices").values({ hold_id: holdId, driver_id: driverId, channel: "sms", to_address: driver.phone, text: body(lang), created_at: now }).execute();
   if (driver.email && driver.email_verified_at) await trx.insertInto("bank_change_notices").values({ hold_id: holdId, driver_id: driverId, channel: "email", to_address: driver.email, subject: BC.noticeTexts.title[lang], text: body(lang), created_at: now }).execute();
 }

@@ -111,12 +111,13 @@ describe("the contract table covers every kind the server sends to a driver", ()
         else if (p.endsWith(".ts")) files.push(p);
       }
     };
-    walk(new URL("../../src", import.meta.url).pathname);
+    const src = new URL("../../src", import.meta.url).pathname;
+    walk(src);
     const found = new Set<string>();
     for (const f of files) {
       const text = readFileSync(f, "utf8");
       for (const m of text.matchAll(/notify\([^;]*?kind: "([a-z_]+)"/gs)) found.add(m[1]!);
-      for (const m of text.matchAll(/(?:KIND|_KIND|kind)\s*=\s*"([a-z][a-z_]+)"/g)) if (/notif|push|notice/i.test(f) || text.includes("notify(")) found.add(m[1]!);
+      for (const m of text.matchAll(/(?:KIND|_KIND|kind)\s*=\s*"([a-z][a-z_]+)"/g)) if (/notif|push|notice/i.test(f.slice(src.length)) || text.includes("notify(")) found.add(m[1]!);
     }
     const reservationKinds = /type PushKind = ([^;]+);/.exec(readFileSync(new URL("../../src/reservations/service.ts", import.meta.url), "utf8"))![1]!.match(/"([a-z_]+)"/g)!.map((s) => s.slice(1, -1));
     expect(reservationKinds).toHaveLength(17);

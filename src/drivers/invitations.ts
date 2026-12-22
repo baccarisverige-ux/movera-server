@@ -4,13 +4,14 @@ import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { audit } from "../admin/audit.js";
 import { maskInvitationView } from "../admin/masking.js";
+import { driverNameIn, fromDriverIn, noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
 import { sendSms, type SmsDeps } from "../sms/sms.js";
 import { loadFleet, ownedFleet, coversFleet, type Admin, type FleetRow } from "./fleets.js";
 import { ONBOARDING, normalizeFleetCode, sameEmail, sameName } from "./onboardingRules.js";
 import { driverView, loadDriver, type DriverRow } from "./service.js";
 import { DRIVER_ASSIGNED } from "../rules/transitions.js";
-import { personCountry, pickNoticeLanguage } from "../notifications/noticeLanguage.js";
+import { personCountry, pickNoticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
 
 /**
  * Joining a fleet is a two-sided invitation (contract v0.5.3 §14, contract.json#driverOnboarding.fleetInvitations;
@@ -45,25 +46,36 @@ const PHONE = /^\+[1-9][0-9]{6,14}$/;
 /* ---------------------------------------------------------------- words */
 
 // v0.18.66 §87: the one notice-language rule (his language, else his country's, TN fr, else en).
-const language = (row: { language: string | null; country: string | null } | undefined): string => pickNoticeLanguage(row?.language, row?.country);
+const language = (row: { language: string | null; country: string | null } | undefined): Lang => pickNoticeLanguage(row?.language, row?.country);
 
-const TEXT: Record<string, Record<string, (a: string, b?: string) => string>> = {
+const TEXT: Record<string, Record<Lang, (a: string, b?: string) => string>> = {
   invited_title: { sv: () => "Inbjudan till åkeri", fr: () => "Invitation d’une flotte", en: () => "Fleet invitation" },
   invited_body: { sv: (f) => `${f} bjuder in dig till sitt åkeri. Svara i Mitt åkeri.`, fr: (f) => `${f} vous invite dans sa flotte. Répondez dans Ma flotte.`, en: (f) => `${f} invites you to its fleet. Answer in My fleet.` },
-  request_title: { sv: () => "Förare vill gå med", fr: () => "Un chauffeur veut rejoindre", en: () => "Driver wants to join" },
+  request_title: { sv: () => "Förare vill gå med", fr: () => "Un chauffeur veut rejoindre votre flotte", en: () => "Driver wants to join" },
   request_body: { sv: (d, f) => `${d} vill gå med i ${f}. Svara i Mitt åkeri.`, fr: (d, f) => `${d} veut rejoindre ${f}. Répondez dans Ma flotte.`, en: (d, f) => `${d} wants to join ${f}. Answer in My fleet.` },
   accepted_title: { sv: () => "Du är med i åkeriet", fr: () => "Vous êtes dans la flotte", en: () => "You are in the fleet" },
-  accepted_body: { sv: (f) => `${f} har tagit emot dig. Välj en bil och gå online.`, fr: (f) => `${f} vous a accepté. Choisissez une voiture et passez en ligne.`, en: (f) => `${f} accepted you. Pick a car and go online.` },
+  accepted_body: { sv: (f) => `${f} har godkänt dig. Välj en bil och gå online.`, fr: (f) => `${f} vous a accepté. Choisissez une voiture et passez en ligne.`, en: (f) => `${f} accepted you. Pick a car and go online.` },
   joined_title: { sv: () => "Ny förare i åkeriet", fr: () => "Nouveau chauffeur", en: () => "New driver in the fleet" },
   joined_body: { sv: (d) => `${d} är nu med i ditt åkeri.`, fr: (d) => `${d} fait maintenant partie de votre flotte.`, en: (d) => `${d} is now in your fleet.` },
   declined_title: { sv: () => "Inbjudan avböjd", fr: () => "Invitation refusée", en: () => "Invitation declined" },
+  request_declined_title: { sv: () => "Förfrågan avböjd", fr: () => "Demande refusée", en: () => "Request declined" },
   declined_body_driver: { sv: (f) => `${f} tackade nej till din förfrågan.`, fr: (f) => `${f} a refusé votre demande.`, en: (f) => `${f} declined your request.` },
-  declined_body_owner: { sv: (d) => `${d} tackade nej till inbjudan.`, fr: (d) => `${d} a refusé l’invitation.`, en: (d) => `${d} declined the invitation.` },
+  declined_body_owner: { sv: (n) => `${n || "Den inbjudna föraren"} tackade nej till inbjudan.`, fr: (n) => `${n || "Le chauffeur invité"} a refusé l’invitation.`, en: (n) => `${n || "The invited driver"} declined the invitation.` },
   cancelled_title: { sv: () => "Inbjudan återkallad", fr: () => "Invitation annulée", en: () => "Invitation withdrawn" },
-  cancelled_body_driver: { sv: (f) => `Inbjudan från ${f} gäller inte längre.`, fr: (f) => `L’invitation de ${f} n’est plus valable.`, en: (f) => `The invitation from ${f} is withdrawn.` },
+  request_cancelled_title: { sv: () => "Förfrågan återkallad", fr: () => "Demande annulée", en: () => "Request withdrawn" },
+  cancelled_body_driver: { sv: (f) => `Inbjudan från ${f} gäller inte längre.`, fr: (f) => `L’invitation envoyée par ${f} n’est plus valable.`, en: (f) => `The invitation from ${f} is withdrawn.` },
   cancelled_body_owner: { sv: (d) => `${d} tog tillbaka sin förfrågan.`, fr: (d) => `${d} a retiré sa demande.`, en: (d) => `${d} withdrew the request.` },
+  movera_cancelled_own_request: { sv: (f) => `Din förfrågan till ${f} gäller inte längre.`, fr: (f) => `Votre demande à ${f} n’est plus valable.`, en: (f) => `Your request to ${f} is withdrawn.` },
+  // The number the owner invited; a row without one (none is made today) says "the invited driver", never the name.
+  movera_cancelled_invite: { sv: (n) => `Movera återkallade inbjudan till ${n || "den inbjudna föraren"}.`, fr: (n) => `Movera a annulé l’invitation envoyée au ${n || "chauffeur invité"}.`, en: (n) => `Movera withdrew the invitation to ${n || "the invited driver"}.` },
+  movera_cancelled_request: { sv: (d) => `Movera återkallade förfrågan ${d}.`, fr: (d) => `Movera a annulé la demande ${d}.`, en: (d) => `Movera withdrew the request ${d}.` },
 };
-const words = (key: string, lang: string, a: string, b?: string) => (TEXT[key]![lang] ?? TEXT[key]!.en!)(a, b);
+const words = (key: string, lang: Lang, a: string, b?: string) => TEXT[key]![lang](a, b);
+/** One invitation notice (bell + push), kept in every language; `values` = the names in the body, in that language. */
+async function tell(trx: Trx, to: { id: string; lang: Lang }, title: string, body: string, values: (l: Lang) => [string, string?], data: Record<string, unknown>, now: Date, deepLink?: string): Promise<void> {
+  const { texts, ...text } = noticeTexts(to.lang, (l) => ({ title: words(title, l, ""), body: words(body, l, ...values(l)) }));
+  await notify(trx, { audience: "driver", subjectId: to.id, kind: KIND, ...text, ...(deepLink ? { deepLink } : {}), data: { ...data, texts } }, now);
+}
 const fill = (template: string, values: Record<string, string>) => template.replace(/\{(\w+)\}/g, (_, k: string) => values[k] ?? "");
 
 const fullName = (d: { first_name: string; last_name: string }) => `${d.first_name} ${d.last_name}`.trim() || "A driver";
@@ -189,8 +201,8 @@ export async function requestJoin(trx: Trx, deps: InviteDeps, driverId: string, 
   await trx.updateTable("drivers").set({ version: row.version + 1, updated_at: now }).where("driver_id", "=", driverId).execute();
   const owner = await loadDriver(trx, fleet.owner_driver_id);
   const lang = language(owner);
-  await notify(trx, { audience: "driver", subjectId: owner.driver_id, kind: KIND, title: words("request_title", lang, ""), body: words("request_body", lang, fullName(row), fleet.name), deepLink: "movera-driver://fleet/invitations", data: { invitationId: created.invitation_id, direction: "driver_request" } }, now);
-  await sendSms(trx, deps.sms, { phone: owner.phone, text: fill(INVITATIONS.smsTextRequest[lang] ?? INVITATIONS.smsTextRequest.en!, { driver: fullName(row), fleet: fleet.name }), kind: KIND }, now);
+  await tell(trx, { id: owner.driver_id, lang }, "request_title", "request_body", (l) => [driverNameIn(l, row), fleet.name], { invitationId: created.invitation_id, direction: "driver_request" }, now, "movera-driver://fleet/invitations");
+  await sendSms(trx, deps.sms, { phone: owner.phone, text: fill(INVITATIONS.smsTextRequest[lang] ?? INVITATIONS.smsTextRequest.en!, { driver: driverNameIn(lang, row), fleet: fleet.name }), kind: KIND }, now);
   return viewOf(trx, created, "driver", now);
 }
 
@@ -221,7 +233,7 @@ export async function inviteByPhone(trx: Trx, deps: InviteDeps, ownerId: string,
   const created = await insertInvitation(trx, { fleetId: fleet.fleet_id, direction: "owner_invite", driverId: driver?.driver_id ?? null, phone: body.phone }, now);
   if (driver !== undefined) {
     const lang = language(driver);
-    await notify(trx, { audience: "driver", subjectId: driver.driver_id, kind: KIND, title: words("invited_title", lang, ""), body: words("invited_body", lang, fleet.name), deepLink: "movera-driver://fleet/invitations", data: { invitationId: created.invitation_id, direction: "owner_invite" } }, now);
+    await tell(trx, { id: driver.driver_id, lang }, "invited_title", "invited_body", () => [fleet.name], { invitationId: created.invitation_id, direction: "owner_invite" }, now, "movera-driver://fleet/invitations");
     await sendSms(trx, deps.sms, { phone: body.phone, text: fill(INVITATIONS.smsText[lang] ?? INVITATIONS.smsText.en!, { fleet: fleet.name }), kind: KIND }, now);
   } else {
     const lang = pickNoticeLanguage(null, fleet.country);
@@ -238,7 +250,7 @@ export async function attachInvitesToNewDriver(trx: Trx, driverId: string, phone
     await trx.updateTable("fleet_invitations").set({ driver_id: driverId, updated_at: now }).where("invitation_id", "=", row.invitation_id).execute();
     const fleet = await trx.selectFrom("fleets").select(["name", "country"]).where("fleet_id", "=", row.fleet_id).executeTakeFirstOrThrow();
     const lang = pickNoticeLanguage(null, fleet.country);
-    await notify(trx, { audience: "driver", subjectId: driverId, kind: KIND, title: words("invited_title", lang, ""), body: words("invited_body", lang, fleet.name), deepLink: "movera-driver://fleet/invitations", data: { invitationId: row.invitation_id, direction: "owner_invite" } }, now);
+    await tell(trx, { id: driverId, lang }, "invited_title", "invited_body", () => [fleet.name], { invitationId: row.invitation_id, direction: "owner_invite" }, now, "movera-driver://fleet/invitations");
   }
   // v0.18.162 (contract.json#driverCountryFirst.step.invited): invited by fleets of one country, he gets that country
   // (and the first fleet's zone) at once and never sees the country step.
@@ -272,6 +284,18 @@ type Project = (row: InvitationRow) => Promise<ReturnType<typeof invitationView>
 /** The 409 projection is the view the caller would get on success: driver, owner, or (masked per §76) admin. */
 const as = (trx: Trx, viewer: "driver" | "owner", now: Date): Project => (r) => viewOf(trx, r, viewer, now);
 const asAdmin = (trx: Trx, who: Admin, now: Date): Project => async (r) => maskInvitationView(await viewOf(trx, r, "admin", now), who);
+
+/**
+ * fleetInvitations.privacy (G2-D5.5): the view of the person who asks, for the answer to a refused call: the fleet's
+ * owner or the driver. Anybody else gets a plain 403 with nothing of the invitation, open or closed.
+ */
+async function askerOf(trx: Trx, row: InvitationRow, actorId: string, refusal: { message: string; reason: string }): Promise<"driver" | "owner"> {
+  if ((await loadFleet(trx, row.fleet_id)).owner_driver_id === actorId) return "owner";
+  if (row.driver_id === actorId) return "driver";
+  throw new ApiError("forbidden", refusal.message, { reason: refusal.reason });
+}
+const NOT_RECEIVER = { message: "This invitation is not yours to answer.", reason: "not_receiver" };
+const NOT_SENDER = { message: "Only the side that sent it can cancel it.", reason: "not_sender" };
 
 async function mustBePending(trx: Trx, row: InvitationRow, now: Date, project: Project): Promise<void> {
   if (row.status === "pending" && row.expires_at.getTime() <= now.getTime()) {
@@ -308,38 +332,40 @@ async function link(trx: Trx, deps: InviteDeps, row: InvitationRow, driver: Driv
     .execute();
   await trx.updateTable("drivers").set({ fleet_id: fleet.fleet_id, fleet_linked_at: now, version: driver.version + 1, updated_at: now }).where("driver_id", "=", driver.driver_id).execute();
   const owner = await loadDriver(trx, fleet.owner_driver_id);
-  await notify(trx, { audience: "driver", subjectId: driver.driver_id, kind: KIND, title: words("accepted_title", language(driver), ""), body: words("accepted_body", language(driver), fleet.name), deepLink: "movera-driver://fleet", data: { invitationId: row.invitation_id, status: "accepted" } }, now);
-  await notify(trx, { audience: "driver", subjectId: owner.driver_id, kind: KIND, title: words("joined_title", language(owner), ""), body: words("joined_body", language(owner), fullName(driver)), deepLink: "movera-driver://fleet", data: { invitationId: row.invitation_id, status: "accepted" } }, now);
+  await tell(trx, { id: driver.driver_id, lang: language(driver) }, "accepted_title", "accepted_body", () => [fleet.name], { invitationId: row.invitation_id, status: "accepted" }, now, "movera-driver://fleet");
+  await tell(trx, { id: owner.driver_id, lang: language(owner) }, "joined_title", "joined_body", (l) => [driverNameIn(l, driver)], { invitationId: row.invitation_id, status: "accepted" }, now, "movera-driver://fleet");
 }
 
 /** Who may answer: an owner_invite is answered by the driver, a driver_request by the fleet's owner. */
-async function receiver(trx: Trx, row: InvitationRow, actorId: string, now: Date): Promise<{ driver: DriverRow; fleet: FleetRow }> {
+async function receiver(trx: Trx, row: InvitationRow, actorId: string, asker: "driver" | "owner", now: Date): Promise<{ driver: DriverRow; fleet: FleetRow }> {
   const fleet = await loadFleet(trx, row.fleet_id, true);
   const expected = row.direction === "owner_invite" ? row.driver_id : fleet.owner_driver_id;
-  if (expected !== actorId) throw new ApiError("forbidden", "This invitation is not yours to answer.", { reason: "not_receiver", projection: await viewOf(trx, row, "driver", now) });
+  if (expected !== actorId) throw new ApiError("forbidden", NOT_RECEIVER.message, { reason: NOT_RECEIVER.reason, projection: await viewOf(trx, row, asker, now) });
   if (row.driver_id === null) throw new ApiError("invalid_transition", "That number has no account yet.", { reason: "driver_not_signed_up" });
   return { driver: await loadDriver(trx, row.driver_id, true), fleet };
 }
 
 export async function acceptInvitation(trx: Trx, deps: InviteDeps, actorId: string, invitationId: string, now: Date) {
   const row = await load(trx, invitationId);
-  await mustBePending(trx, row, now, as(trx, row.direction === "owner_invite" ? "driver" : "owner", now));
-  const { driver, fleet } = await receiver(trx, row, actorId, now);
+  const asker = await askerOf(trx, row, actorId, NOT_RECEIVER);
+  await mustBePending(trx, row, now, as(trx, asker, now));
+  const { driver, fleet } = await receiver(trx, row, actorId, asker, now);
   await link(trx, deps, row, driver, fleet, actorId, now);
   return viewOf(trx, await load(trx, invitationId), row.direction === "owner_invite" ? "driver" : "owner", now);
 }
 
 export async function declineInvitation(trx: Trx, _deps: InviteDeps, actorId: string, invitationId: string, now: Date) {
   const row = await load(trx, invitationId);
-  await mustBePending(trx, row, now, as(trx, row.direction === "owner_invite" ? "driver" : "owner", now));
-  const { driver, fleet } = await receiver(trx, row, actorId, now);
+  const asker = await askerOf(trx, row, actorId, NOT_RECEIVER);
+  await mustBePending(trx, row, now, as(trx, asker, now));
+  const { driver, fleet } = await receiver(trx, row, actorId, asker, now);
   await decide(trx, row, "declined", actorId, now);
   if (row.direction === "driver_request") {
-    await notify(trx, { audience: "driver", subjectId: driver.driver_id, kind: KIND, title: words("declined_title", language(driver), ""), body: words("declined_body_driver", language(driver), fleet.name), data: { invitationId, status: "declined" } }, now);
+    await tell(trx, { id: driver.driver_id, lang: language(driver) }, "request_declined_title", "declined_body_driver", () => [fleet.name], { invitationId, status: "declined" }, now);
   } else {
     const owner = await loadDriver(trx, fleet.owner_driver_id);
     // v0.18.5 (G2-D5.5): the owner never learns the name of a driver who declined; only the number he invited.
-    await notify(trx, { audience: "driver", subjectId: owner.driver_id, kind: KIND, title: words("declined_title", language(owner), ""), body: words("declined_body_owner", language(owner), row.phone ?? fullName(driver)), data: { invitationId, status: "declined" } }, now);
+    await tell(trx, { id: owner.driver_id, lang: language(owner) }, "declined_title", "declined_body_owner", () => [row.phone ?? ""], { invitationId, status: "declined" }, now);
   }
   return viewOf(trx, await load(trx, invitationId), row.direction === "owner_invite" ? "driver" : "owner", now);
 }
@@ -347,18 +373,18 @@ export async function declineInvitation(trx: Trx, _deps: InviteDeps, actorId: st
 /** Only the side that created it: the driver his request, the owner his invite. */
 export async function cancelInvitation(trx: Trx, _deps: InviteDeps, actorId: string, invitationId: string, now: Date) {
   const row = await load(trx, invitationId);
-  await mustBePending(trx, row, now, as(trx, row.direction === "driver_request" ? "driver" : "owner", now));
+  await mustBePending(trx, row, now, as(trx, await askerOf(trx, row, actorId, NOT_SENDER), now));
   const fleet = await loadFleet(trx, row.fleet_id);
   const creator = row.direction === "driver_request" ? row.driver_id : fleet.owner_driver_id;
-  if (creator !== actorId) throw new ApiError("forbidden", "Only the side that sent it can cancel it.", { reason: "not_sender" });
+  if (creator !== actorId) throw new ApiError("forbidden", NOT_SENDER.message, { reason: NOT_SENDER.reason });
   await decide(trx, row, "cancelled", actorId, now);
   if (row.direction === "driver_request") {
     const owner = await loadDriver(trx, fleet.owner_driver_id);
     const driver = await loadDriver(trx, row.driver_id!);
-    await notify(trx, { audience: "driver", subjectId: owner.driver_id, kind: KIND, title: words("cancelled_title", language(owner), ""), body: words("cancelled_body_owner", language(owner), fullName(driver)), data: { invitationId, status: "cancelled" } }, now);
+    await tell(trx, { id: owner.driver_id, lang: language(owner) }, "request_cancelled_title", "cancelled_body_owner", (l) => [driverNameIn(l, driver)], { invitationId, status: "cancelled" }, now);
   } else if (row.driver_id) {
     const driver = await loadDriver(trx, row.driver_id);
-    await notify(trx, { audience: "driver", subjectId: driver.driver_id, kind: KIND, title: words("cancelled_title", language(driver), ""), body: words("cancelled_body_driver", language(driver), fleet.name), data: { invitationId, status: "cancelled" } }, now);
+    await tell(trx, { id: driver.driver_id, lang: language(driver) }, "cancelled_title", "cancelled_body_driver", () => [fleet.name], { invitationId, status: "cancelled" }, now);
   }
   return viewOf(trx, await load(trx, invitationId), row.direction === "driver_request" ? "driver" : "owner", now);
 }
@@ -379,11 +405,17 @@ export async function adminDecideInvitation(trx: Trx, deps: InviteDeps, who: Adm
     await decide(trx, row, "cancelled", who.subjectId, now);
     if (row.driver_id) {
       const driver = await loadDriver(trx, row.driver_id);
-      await notify(trx, { audience: "driver", subjectId: driver.driver_id, kind: KIND, title: words("cancelled_title", language(driver), ""), body: words("cancelled_body_driver", language(driver), fleet.name), data: { invitationId, status: "cancelled" } }, now);
+      const own = row.direction === "driver_request";
+      await tell(trx, { id: driver.driver_id, lang: language(driver) }, own ? "request_cancelled_title" : "cancelled_title", own ? "movera_cancelled_own_request" : "cancelled_body_driver", () => [fleet.name], { invitationId, status: "cancelled" }, now);
     }
     const owner = await loadDriver(trx, fleet.owner_driver_id);
-    const named = row.driver_id ? fullName(await loadDriver(trx, row.driver_id)) : (row.phone ?? "");
-    await notify(trx, { audience: "driver", subjectId: owner.driver_id, kind: KIND, title: words("cancelled_title", language(owner), ""), body: words("cancelled_body_owner", language(owner), named), data: { invitationId, status: "cancelled" } }, now);
+    // fleetInvitations.privacy (G2-D5.5): his own invitation shows the owner the number, never the name.
+    if (row.direction === "owner_invite") {
+      await tell(trx, { id: owner.driver_id, lang: language(owner) }, "cancelled_title", "movera_cancelled_invite", () => [row.phone ?? ""], { invitationId, status: "cancelled" }, now);
+    } else {
+      const asked = await loadDriver(trx, row.driver_id!);
+      await tell(trx, { id: owner.driver_id, lang: language(owner) }, "request_cancelled_title", "movera_cancelled_request", (l) => [fromDriverIn(l, asked)], { invitationId, status: "cancelled" }, now);
+    }
   }
   await audit(trx, { adminId: who.subjectId, action: `fleet.invitation.${action}`, targetType: "fleet", targetId: fleetId, zoneId: fleet.zone_id, detail: { invitationId, direction: row.direction, driverId: row.driver_id }, at: now });
   return maskInvitationView(await viewOf(trx, await load(trx, invitationId), "admin", now), who);

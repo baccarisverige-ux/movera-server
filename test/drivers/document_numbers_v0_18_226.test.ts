@@ -56,6 +56,9 @@ const FR_KBIS = { address: "1 rue de Paris, 75001 Paris", vat: { registered: fal
 const fleetOf = (fleetId: string) => database.db.selectFrom("fleets").selectAll().where("fleet_id", "=", fleetId).executeTakeFirstOrThrow();
 const audits = async () => JSON.stringify((await database.db.selectFrom("admin_audit").select(["action", "detail"]).execute()));
 
+/** An answer as text without its ids (tripId, documentId, requestId …): they are random, so one can hold "TST" or "987" by chance. */
+const withoutIds = (body: unknown): string => JSON.stringify(body, (key, value: unknown) => (key.endsWith("Id") ? undefined : value));
+
 beforeAll(async () => {
   database = await freshDatabase();
   app = await testWorld(database.db, database.url, clock);
@@ -143,7 +146,7 @@ describe("licence number typed at approval (taxi_traffic_permit / vtc_register_c
     const res = await review(id, { decision: "approved", expiresAt: "2028-01-01T00:00:00Z", licenceNumber: "#SECRET-4711!" });
     expect(res.statusCode).toBe(400);
     expect(res.json()).toMatchObject({ reason: "invalid_licence_number" });
-    expect(res.body).not.toContain("4711");
+    expect(withoutIds(res.json())).not.toContain("4711");
   });
   it("SE: approving with the number stores it on the fleet normalised, with history and a masked audit", async () => {
     const id = await inReview("driver", se.ownerId, "taxi_traffic_permit");
@@ -200,7 +203,7 @@ describe("org number tick (company_registration) and typed plate (vehicle_regist
     const old = await review(id, { decision: "approved", issuedAt: "2026-12-01T00:00:00Z" });
     expect(old.statusCode).toBe(400);
     expect(old.json()).toMatchObject({ reason: "org_number_confirm_required" });
-    expect(old.body).not.toContain("987");
+    expect(withoutIds(old.json())).not.toContain("987");
     const stale = await review(id, { decision: "approved", issuedAt: "2026-12-01T00:00:00Z", confirm: { orgNumber: "111 222 333" }, ...FR_KBIS });
     expect(stale.statusCode).toBe(409);
     expect(stale.json()).toMatchObject({ reason: "org_number_changed" });
@@ -283,7 +286,7 @@ describe("read side: checks per document, the to-do list, the owner's fleet", ()
     expect(items).toEqual([expect.objectContaining({ documentType: "vehicle_registration", field: "plate", state: "not_confirmed", value: "TST 0010", documentStatus: "approved" })]);
     const todo = (await call(app, "GET", "/admin/document-numbers/todo?kind=plate_not_confirmed", sup)).json();
     expect(todo).toEqual({ items: [expect.objectContaining({ kind: "plate_not_confirmed", vehicleId: se.vehicleId, fleetId: se.fleetId, country: "SE" })], total: 1 });
-    expect(JSON.stringify(todo)).not.toContain("TST");
+    expect(withoutIds(todo)).not.toContain("TST");
     expect((await call(app, "GET", "/admin/document-numbers/todo?kind=plate_not_confirmed&country=FR", sup)).json()).toEqual({ items: [], total: 0 });
   });
   it("Fleet.licenceNumber: the owner and admins see it, a member does not", async () => {

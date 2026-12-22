@@ -4,6 +4,7 @@ import type { Principal } from "../auth/guard.js";
 import type { Executor, Trx } from "../db/db.js";
 import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { audit } from "./audit.js";
+import { noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
 import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 
@@ -92,9 +93,9 @@ export async function applyPersonRules(trx: Trx, who: "driver" | "rider", person
   if (level === "warn") {
     // v0.18.66 §87: the one notice-language rule (his language, else the country's, TN fr, else en).
     const lang: Lang = ownLanguage(person.language) ?? pickNoticeLanguage(null, country ?? (await personCountry(trx, who, personId)));
-    const avg = average.toFixed(2).replace(".", lang === "en" ? "." : ",");
     // Owner 2026-11-02 "Softer": the country's text, the admin can edit it per language.
-    await notify(trx, { audience: who, subjectId: personId, kind: "review_warning", title: rules.warningText[lang].split(".")[0] ?? "", body: rules.warningText[lang].replace("{average}", avg), data: { average, count } }, now);
+    const { texts, ...text } = noticeTexts(lang, (l) => ({ title: rules.warningText[l].split(".")[0] ?? "", body: rules.warningText[l].replace("{average}", average.toFixed(2).replace(".", l === "en" ? "." : ",")) }));
+    await notify(trx, { audience: who, subjectId: personId, kind: "review_warning", ...text, data: { average, count, texts } }, now);
   }
   // Owner 2026-11-02 "No automatic pause": the rules never pause or suspend an account.
   await audit(trx, { adminId: null, action: `reviews.${level}`, targetType: who, targetId: personId, detail: { average, count, country }, at: now });

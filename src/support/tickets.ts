@@ -102,6 +102,32 @@ async function messagesOf(ex: Executor, ticketId: string): Promise<MessageRow[]>
     .execute();
 }
 
+/** Plan job 19: how long the same ticket sent again (with another key) gives the first one back. */
+const SAME_TICKET_MS = 60_000;
+
+/**
+ * Plan job 19, the safety net against double tickets: the person's ticket about the same ride (or none) with the same
+ * subject and first message, made in the last 60 seconds and not solved or closed (those take no more messages). The
+ * lock makes two sends at the same moment wait for each other.
+ */
+async function sameTicketJustOpened(trx: Trx, who: Who, body: { tripId?: string; subject: string; text: string }, now: Date): Promise<string | undefined> {
+  await sql`SELECT pg_advisory_xact_lock(hashtext(${`support_ticket:${who.actor}:${who.subjectId}`}))`.execute(trx);
+  const same = await trx
+    .selectFrom("support_tickets as t")
+    .select("t.ticket_id")
+    .where("t.opened_by", "=", who.actor)
+    .where(who.actor === "rider" ? "t.rider_id" : "t.driver_id", "=", who.subjectId)
+    .where("t.trip_id", body.tripId ? "=" : "is", body.tripId ?? null)
+    .where("t.subject", "=", body.subject)
+    .where("t.status", "in", ["open", "pending"])
+    .where("t.created_at", ">", new Date(now.getTime() - SAME_TICKET_MS))
+    .where(sql<boolean>`(SELECT m.text FROM ticket_messages m WHERE m.ticket_id = t.ticket_id ORDER BY m.n LIMIT 1) = ${body.text}`)
+    .orderBy("t.created_at")
+    .limit(1)
+    .executeTakeFirst();
+  return same?.ticket_id;
+}
+
 /** POST /support/tickets: a rider or driver opens a ticket; the text is its first message. */
 export async function openTicket(trx: Trx, who: Who, body: { tripId?: string; category: string; subject: string; text: string }, now: Date) {
   if (!TICKET_CATEGORIES.includes(body.category)) throw badRequest(`Unknown category ${body.category}.`, "invalid_ticket_category");
@@ -118,6 +144,8 @@ export async function openTicket(trx: Trx, who: Who, body: { tripId?: string; ca
     const last = await trx.selectFrom("trips").select("zone_id").where("rider_id", "=", who.subjectId).orderBy("created_at", "desc").limit(1).executeTakeFirst();
     zoneId = last?.zone_id ?? null;
   }
+  const same = await sameTicketJustOpened(trx, who, body, now);
+  if (same) return ownTicket(trx, who, same, now);
   const country = await desk.personCountry(trx, who);
   await desk.assertTopicOn(trx, zoneId, body.category, country);
   const assignee = await desk.autoAssignee(trx, zoneId, body.category, country, (role) => (isAdminRole(role) ? permissionsOf(role) : []));
@@ -327,14 +355,17 @@ export async function adminDeskCommand(trx: Trx, who: Principal, ticketId: strin
   return adminTicket(trx, who, ticketId, now);
 }
 
-/** POST /admin/tickets/{ticketId}/reply: the answer goes on the ticket; the status is pending unless said otherwise. */
+/**
+ * POST /admin/tickets/{ticketId}/reply: the answer goes on the ticket; the status is pending unless said otherwise.
+ * Solved or closed (plan job 19) ends the claim, so a colleague can reopen the ticket.
+ */
 export async function adminReply(trx: Trx, who: Principal, ticketId: string, body: { text: string; status?: "pending" | "resolved" | "closed" }, now: Date) {
   const row = await ticketForAdmin(trx, who, ticketId, true);
   assertMine(who, row);
   if (row.status === "closed") throw new ApiError("invalid_transition", "This ticket is closed.", { reason: "ticket_closed" });
   const status = body.status ?? "pending";
   await trx.insertInto("ticket_messages").values({ message_id: newId("tmg", now.getTime()), ticket_id: ticketId, sender: "support", admin_id: who.subjectId, text: body.text, at: now }).execute();
-  await trx.updateTable("support_tickets").set({ status, updated_at: now, last_message_at: now, ...(row.first_reply_at ? {} : { first_reply_at: now }), ...(status === "resolved" ? { solved_by: who.subjectId, solved_at: now, assigned_admin_id: null } : {}) }).where("ticket_id", "=", ticketId).execute();
+  await trx.updateTable("support_tickets").set({ status, updated_at: now, last_message_at: now, ...(row.first_reply_at ? {} : { first_reply_at: now }), ...(status === "resolved" ? { solved_by: who.subjectId, solved_at: now } : {}), ...(status === "pending" ? {} : { assigned_admin_id: null }) }).where("ticket_id", "=", ticketId).execute();
   await desk.refreshWaiting(trx, ticketId);
   await audit(trx, { adminId: who.subjectId, action: "ticket.reply", targetType: "ticket", targetId: ticketId, zoneId: row.zone_id, detail: { status }, at: now });
   // v0.18.53 §75 (owner Q39): the answer pushes the ticket's owner at once (never for a case the person cannot see).
