@@ -2,7 +2,7 @@ import { sql } from "kysely";
 import type { Db, Executor, Trx } from "../db/db.js";
 import { alertOnce } from "./cardEvents.js";
 import { notBackedOff, stripeOnce, type OpAnswer } from "./cardOps.js";
-import { closeFailedRefund } from "./cardRefundOutcome.js";
+import { closeFailedRefund, REFUND_FINAL_NO } from "./cardRefundOutcome.js";
 import type { StripeApi } from "./stripe.js";
 import "./cardSchema.js";
 import { dropSmallDebt } from "./cardDebtSmall.js";
@@ -147,8 +147,9 @@ export async function sendQueuedRefunds(db: Db, server: StripeApi | null, now: D
     if (op.status === "declined") {
       const trip = await db.selectFrom("trips").select(["zone_id"]).where("trip_id", "=", q.ref_id).executeTakeFirst();
       await alertOnce(db, `refund_refused:${q.op_key}`, { zoneId: trip?.zone_id ?? null, tripId: q.ref_id, title: "A card refund was refused by Stripe", detail: `${q.op_key}` }, now);
-      // A final no: closed for good, and the money is hers to choose another way.
-      await db.transaction().execute((trx) => closeFailedRefund(trx, q.op_key, "refused", now));
+      // Stripe took it and says failed or canceled: a final no about her card, so the money is hers to choose another way.
+      // Stripe refused the request itself: that says nothing about her card. It stops here: a person looks (failedCardRefunds).
+      if (REFUND_FINAL_NO.includes(String(op.result["stripeStatus"] ?? ""))) await db.transaction().execute((trx) => closeFailedRefund(trx, q.op_key, "refused", now));
     }
   }
   return sent;

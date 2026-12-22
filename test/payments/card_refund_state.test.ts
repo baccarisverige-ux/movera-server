@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
+import { sendQueuedRefunds } from "../../src/payments/cardRefund.js";
 import { StripeRefused } from "../../src/payments/stripe.js";
 import { PLACES, Sim, type Admin, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
@@ -142,19 +143,59 @@ describe("Stripe could not give it back: she gets it another way", () => {
     expect((await sim.db.selectFrom("card_alerts").select("title").where("trip_id", "=", id).execute()).map((a) => a.title)).toEqual(["A card refund failed"]);
   });
 
-  it("Stripe refuses it at once: the same, and it is never sent again", async () => {
+  it("Stripe takes the refund and answers 'failed' at once: hers to choose, never sent again", async () => {
     const id = await cardRide(20_000);
-    const real = fake.api.refund;
-    fake.api.refund = async () => { throw new StripeRefused("charge_disputed"); };
+    const real = fake.api.refund.bind(fake.api);
+    fake.api.refund = async (i) => ({ ...(await real(i)), status: "failed" });
     try {
       await refund(id, 8_000);
-      await sweep();
+      await sendQueuedRefunds(sim.db, fake.api, sim.clock.now);
     } finally {
       fake.api.refund = real;
     }
     await sweep();
-    expect(fake.refunds).toEqual([]);
+    expect(fake.ops("refund")).toHaveLength(1);
     expect(await mine(id)).toMatchObject([{ destination: null, amount: sek(8_000), choices: CHOICES, cardRefund: { state: "failed" } }]);
+  });
+
+  /** Stripe refuses the request itself, for a reason that says nothing about her card. */
+  async function refusedRequest(code: string): Promise<string> {
+    const id = await cardRide(20_000);
+    const real = fake.api.refund;
+    fake.api.refund = async () => { throw new StripeRefused(code); };
+    try {
+      await refund(id, 8_000);
+      await sendQueuedRefunds(sim.db, fake.api, sim.clock.now); // not through the job, which only logs an error
+    } finally {
+      fake.api.refund = real;
+    }
+    await sweep();
+    return id;
+  }
+  const failedList = async (id: string) => ((await owner.get("/admin/refunds/card-failed")).body["items"] as Json[]).filter((x) => x["tripId"] === id);
+
+  it("Stripe refuses the request: not sent again, an alert, on the admin's list; hers to choose only when the admin says so", async () => {
+    const id = await refusedRequest("charge_disputed");
+    expect(fake.refunds).toEqual([]);
+    expect(await mine(id)).toMatchObject([{ destination: "card", amount: sek(8_000), cardRefund: { state: "on_its_way" } }]);
+    expect(await sim.db.selectFrom("notifications").select("title").where("trip_id", "=", id).where("title", "in", ["Your card could not take the refund", "Ditt kort kunde inte ta emot återbetalningen"]).execute()).toEqual([]);
+    expect((await sim.db.selectFrom("card_alerts").select(["title", "solved_at"]).where("trip_id", "=", id).execute())).toEqual([{ title: "A card refund was refused by Stripe", solved_at: null }]);
+    const [item] = await failedList(id);
+    expect(item).toMatchObject({ amount: sek(8_000), canLetChoose: true });
+    const res = await owner.post(`/admin/refunds/card-failed/${encodeURIComponent(item!["failureId"])}/let-rider-choose`, { reason: "looked in Stripe" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await mine(id)).toMatchObject([{ destination: null, amount: sek(8_000), choices: CHOICES, cardRefund: { state: "failed" } }]);
+    expect(await failedList(id)).toEqual([]);
+    expect((await sim.db.selectFrom("card_alerts").select("solved_at").where("trip_id", "=", id).executeTakeFirstOrThrow()).solved_at).not.toBeNull();
+  });
+
+  it("refused because it was already given back outside the server: never hers to choose by itself", async () => {
+    const id = await refusedRequest("charge_already_refunded");
+    for (let i = 0; i < 3; i++) await sweep();
+    expect(await mine(id)).toMatchObject([{ destination: "card", cardRefund: { state: "on_its_way" } }]);
+    const pick = await rider.post(`/rider/refunds/${(await mine(id))[0]!["refundId"]}/destination`, { destination: "wallet" });
+    expect(pick.status).toBeGreaterThanOrEqual(400);
+    expect(await failedList(id)).toHaveLength(1);
   });
 
   it("the failed event comes before the server wrote Stripe's answer down: still failed, not sent", async () => {

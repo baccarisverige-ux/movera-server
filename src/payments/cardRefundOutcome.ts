@@ -15,8 +15,11 @@ import "./cardSchema.js";
  * Plan job 13 (Fable 1, 2026-12-22): what really happened to a card refund. Each Stripe refund (card_ops kind refund) names
  * its refund row (payload refundId).
  *   - The rider is told on_its_way / sent / failed / not_charged (RiderRefund.cardRefund); nothing for a refund made before.
- *   - A FINAL no (Stripe says failed or canceled, or refused the request; never pending, never no answer) closes that
- *     Stripe refund for good and makes its money hers to choose again: Movera credit, Swish or bank. The same money, once.
+ *   - A FINAL no (Stripe took the refund and says failed or canceled; never pending, never no answer) closes that Stripe
+ *     refund for good and makes its money hers to choose again: Movera credit, Swish or bank. The same money, once.
+ *   - Stripe refused the REQUEST (already refunded there, a dispute, Movera's balance): this says nothing about her card. It
+ *     is not sent again, an alert is raised, the rider still reads on_its_way, and an admin who looked in Stripe may let her
+ *     choose (letRiderChoose). Never by itself.
  *   - Stripe says succeeded after all: still waiting for her choice = back to sent; already chosen = a loud alert, nothing by
  *     itself; and "Mark as paid" is refused (markRefundPaid).
  */
@@ -25,7 +28,8 @@ type Result = { stripeStatus?: string; succeededAt?: string; closed?: boolean; r
 type OpRow = { op_key: string; ref_id: string; status: "pending" | "done" | "declined"; stripe_id: string | null; payload: Payload; result: Result; created_at: Date; done_at: Date | null };
 const COLUMNS = ["op_key", "ref_id", "status", "stripe_id", "payload", "result", "created_at", "done_at"] as const;
 const asOp = (r: Record<string, unknown>) => ({ ...r, payload: r["payload"] ?? {}, result: r["result"] ?? {} }) as unknown as OpRow;
-const FINAL_NO = ["failed", "canceled"];
+/** What Stripe says of a refund it took and could not give. */
+export const REFUND_FINAL_NO: readonly string[] = ["failed", "canceled"];
 
 export type CardRefund = { state: "on_its_way" | "sent" | "failed" | "not_charged"; sentAt?: string; amount?: { amountMinor: number; currency: string } };
 /** RiderRefund.cardRefund / Refund.cardRefund of these refund rows; a row that is not in the map: not known (or no card part). */
@@ -42,7 +46,7 @@ export async function cardRefundStates(ex: Executor, rows: ReadonlyArray<{ refun
     const toCard = mine.reduce((sum, o) => sum + Number(o.payload.amountMinor ?? 0), 0);
     const part = toCard < Number(r.amount_minor) ? { amount: { amountMinor: toCard, currency: r.currency } } : {};
     if (mine.length === 0) out.set(id, { state: "not_charged" });
-    else if (mine.some((o) => o.status === "declined")) out.set(id, { state: "failed" });
+    else if (mine.some((o) => o.status === "declined" && o.result.closed)) out.set(id, { state: "failed" });
     else if (mine.every((o) => o.status === "done" && (o.result.stripeStatus ?? "succeeded") === "succeeded")) {
       const sentAt = mine.map((o) => o.result.succeededAt ?? o.done_at!.toISOString()).sort().at(-1)!;
       out.set(id, { state: "sent", sentAt, ...part });
@@ -97,7 +101,7 @@ export async function refundReported(trx: Trx, refund: { id: string | null; stat
   const found = (await by("op_key", refund.opKey)) ?? (await by("stripe_id", refund.id));
   if (!found) return false;
   const op = asOp(found);
-  if (FINAL_NO.includes(refund.status)) {
+  if (REFUND_FINAL_NO.includes(refund.status)) {
     await closeFailedRefund(trx, op.op_key, refund.reason ?? null, now);
     return true;
   }
@@ -131,7 +135,7 @@ async function askStripe(db: Db, server: StripeApi | null, op: OpRow, now: Date)
     if (!(e instanceof StripeRefused)) throw unavailable();
     seen = null; // Stripe does not know it: nothing was given back
   }
-  if (seen === null || FINAL_NO.includes(seen.status ?? "")) return;
+  if (seen === null || REFUND_FINAL_NO.includes(seen.status ?? "")) return;
   await db.transaction().execute((trx) => refundReported(trx, { id: seen.id, status: seen.status ?? "pending", opKey: op.op_key }, now));
   throw sentAfterAll();
 }
@@ -146,20 +150,22 @@ export async function refuseIfPaidTwice(ex: Executor, refundId: string): Promise
   if (twice) throw sentAfterAll();
 }
 
-/* ---- card refunds that failed before this (no link to their row): a list, and one button per row */
+/* ---- card refunds a person must look at: failed before this (no link to their row), or the request was refused: a list, one button per row */
 async function oldFailed(ex: Executor, only?: string) {
   const rows = await sql<Record<string, unknown> & { zone_id: string; rider_id: string; currency: string; first_name: string | null }>`
     SELECT o.op_key, o.ref_id, o.status, o.stripe_id, o.payload, o.result, o.created_at, o.done_at, t.zone_id, t.rider_id, t.currency, r.first_name
       FROM card_ops o JOIN trips t ON t.trip_id = o.ref_id LEFT JOIN riders r ON r.rider_id = t.rider_id
-     WHERE o.kind = 'refund' AND o.payload->>'refundId' IS NULL AND coalesce(o.result->>'closed', 'false') <> 'true'
+     WHERE o.kind = 'refund' AND (o.payload->>'refundId' IS NULL OR o.status = 'declined') AND coalesce(o.result->>'closed', 'false') <> 'true'
        AND (o.status = 'declined' OR EXISTS (SELECT 1 FROM card_alerts a WHERE a.alert_key = 'refund_failed:' || o.stripe_id))
        AND (${only ?? null}::text IS NULL OR o.op_key = ${only ?? null})
      ORDER BY o.created_at DESC LIMIT 200`.execute(ex);
   return rows.rows.map((r) => ({ op: asOp(r), zoneId: r.zone_id, riderId: r.rider_id, currency: r.currency, riderName: r.first_name }));
 }
-/** The refund row that money belongs to: the same amount first, else the smallest card row that holds it. */
-const rowFor = (ex: Executor, tripId: string, amount: number) =>
-  ex.selectFrom("refunds").select("refund_id").where("trip_id", "=", tripId).where("destination", "=", "card").where("status", "=", "done").where("card_tracked", "=", false).where("amount_minor", ">=", String(amount)).orderBy("amount_minor").orderBy("created_at").executeTakeFirst();
+/** The refund row that money belongs to: the one it names, else the same amount first, else the smallest card row that holds it. */
+const rowFor = (ex: Executor, op: OpRow, amount: number) =>
+  op.payload.refundId
+    ? ex.selectFrom("refunds").select("refund_id").where("refund_id", "=", op.payload.refundId).where("destination", "=", "card").executeTakeFirst()
+    : ex.selectFrom("refunds").select("refund_id").where("trip_id", "=", op.ref_id).where("destination", "=", "card").where("status", "=", "done").where("card_tracked", "=", false).where("amount_minor", ">=", String(amount)).orderBy("amount_minor").orderBy("created_at").executeTakeFirst();
 
 /** GET /admin/refunds/card-failed. */
 export async function failedCardRefunds(ex: Executor, who: Principal) {
@@ -167,7 +173,7 @@ export async function failedCardRefunds(ex: Executor, who: Principal) {
   for (const f of await oldFailed(ex)) {
     if (!adminCoversZone(who, f.zoneId)) continue;
     const amountMinor = Number(f.op.payload.amountMinor ?? 0);
-    const row = await rowFor(ex, f.op.ref_id, amountMinor);
+    const row = await rowFor(ex, f.op, amountMinor);
     items.push({ failureId: f.op.op_key, tripId: f.op.ref_id, riderId: f.riderId, ...(f.riderName ? { riderName: f.riderName } : {}), amount: { amountMinor, currency: f.currency }, createdAt: f.op.created_at.toISOString(), canLetChoose: row !== undefined });
   }
   return { items };
@@ -185,7 +191,7 @@ export async function letRiderChoose(db: Db, server: StripeApi | null, who: Prin
     const f = (await oldFailed(trx, failureId))[0];
     if (!f || !before) throw gone();
     const amountMinor = Number(f.op.payload.amountMinor ?? 0);
-    const row = await rowFor(trx, f.op.ref_id, amountMinor);
+    const row = await rowFor(trx, f.op, amountMinor);
     if (!row) throw new ApiError("conflict", "There is no card refund of this amount left to change.", { reason: "no_card_refund" });
     await trx.updateTable("card_ops").set({ payload: JSON.stringify({ ...f.op.payload, refundId: row.refund_id }) }).where("op_key", "=", failureId).execute();
     await closeFailedRefund(trx, failureId, "let_rider_choose", now);
