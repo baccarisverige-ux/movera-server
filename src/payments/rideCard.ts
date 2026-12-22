@@ -5,7 +5,7 @@ import type { TripRow } from "../db/tripLog.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { CARD_METHODS, cardSettingsOf, holdAmountOf, isCardMethod } from "./cardZone.js";
-import { cardPays, NO_HOLD_CHARGE_MS, paidEnd, settlesWithoutHold } from "./cardPays.js";
+import { cardPays, NO_HOLD_CHARGE_MS, noHoldFrom, paidEnd, settlesWithoutHold } from "./cardPays.js";
 import { CardDeclined, StripeRefused, STRIPE_CURRENCIES, chargeable, type CardIntent, type StripeApi, type StripeCardApi } from "./stripe.js";
 import { noteFailure, noteSuccess, notBackedOff, plannedOp, stripeOnce, type OpAnswer } from "./cardOps.js";
 import { queueCardRefund, queueRefundOn, sendQueuedRefunds } from "./cardRefund.js";
@@ -703,8 +703,9 @@ export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settle
   out.settled = await each(db, now, ended, (t) => t.trip_id, async (trip) => (await settleTrip(db, card, trip as HeldTrip, now)) !== "skipped");
   // Payment audit 6: ended card rides that never had a hold (Movera credit covered the price at booking) and whose card
   // owes something now: charged on the saved card, refused = the card debt.
-  const bare = await db.selectFrom("trips").select([...HELD_COLUMNS, "payment_method", "card_state"]).where("card_state", "is", null).where("payment_intent_id", "is", null).where("payment_method", "in", [...CARD_METHODS]).where("ended_at", ">", new Date(now.getTime() - NO_HOLD_CHARGE_MS)).where(sql<boolean>`fare_minor - coalesce(wallet_applied_minor, 0) - refunded_minor > 0`).where(notBackedOff(sql<string>`trips.trip_id`, now)).orderBy("ended_at").limit(limit).execute();
-  out.settled += await each(db, now, bare.filter((t) => settlesWithoutHold(t, now)), (t) => t.trip_id, async (trip) => (await settleTrip(db, card, trip as HeldTrip, now)) !== "skipped");
+  const from = await noHoldFrom(db); // only rides that ended after this rule was deployed; not known = none
+  const bare = from === null ? [] : await db.selectFrom("trips").select([...HELD_COLUMNS, "payment_method", "card_state"]).where("card_state", "is", null).where("payment_intent_id", "is", null).where("payment_method", "in", [...CARD_METHODS]).where("ended_at", ">", new Date(Math.max(from.getTime(), now.getTime() - NO_HOLD_CHARGE_MS))).where(sql<boolean>`fare_minor - coalesce(wallet_applied_minor, 0) - refunded_minor > 0`).where(notBackedOff(sql<string>`trips.trip_id`, now)).orderBy("ended_at").limit(limit).execute();
+  out.settled += await each(db, now, bare.filter((t) => settlesWithoutHold(t, now, from)), (t) => t.trip_id, async (trip) => (await settleTrip(db, card, trip as HeldTrip, now)) !== "skipped");
   // The same ride while it is going, once it has a driver: the card part is held as soon as there is one.
   await holdMissing(db, card, now, limit);
   // A live ride: a new hold a day before its hold ends. A booked ride: ONE new hold about a day before pickup, only when

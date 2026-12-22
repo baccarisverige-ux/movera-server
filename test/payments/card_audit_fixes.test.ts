@@ -1,6 +1,8 @@
+import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { drive, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
+import { STRIPE_MINIMUM_MINOR, StripeRefused } from "../../src/payments/stripe.js";
 import { cardFake } from "./cardFake.js";
 
 /**
@@ -23,8 +25,12 @@ async function clean() {
   for (const t of await db().selectFrom("trips").select("trip_id").where("ended_at", "is", null).execute())
     await owner.post(`/admin/trips/${t.trip_id}/cancel`, { reasonCode: "admin_other", note: "test", expectedVersion: (await owner.trip(t.trip_id))["version"] });
   await cardSweep(db(), sim.clock.now);
+  // A ride a test left uncharged is long over for the next one.
+  await sql`UPDATE trips SET ended_at = ended_at - interval '60 days' WHERE card_state IS NULL AND ended_at IS NOT NULL`.execute(db());
   await db().updateTable("rider_card_debts").set({ status: "waived", next_retry_at: null }).where("status", "in", ["open", "next_payment"]).execute();
   await db().deleteFrom("rider_wallets").where("rider_id", "=", rider.id).execute();
+  await db().deleteFrom("card_attempt_failures" as never).execute();
+  await db().deleteFrom("card_attempt_blocks" as never).execute();
   fake.reset();
 }
 async function book(body: Json = {}): Promise<{ tripId: string; price: number; res: { status: number; body: Json } }> {
@@ -48,6 +54,19 @@ async function job(days: number) {
   for (let h = 0; h <= days * 24; h++) await cardSweep(db(), new Date(start + h * 3_600_000));
 }
 
+const give = (amountMinor: number) => db().insertInto("rider_wallets").values({ rider_id: rider.id, currency: "SEK", balance_minor: amountMinor, updated_at: sim.clock.now }).onConflict((c) => c.columns(["rider_id", "currency"]).doUpdateSet({ balance_minor: amountMinor })).execute();
+const priceNow = async () => Number(((await rider.quote({ categoryIds: ["economy"] })).body["quotes"][0] as Json)["total"]["amountMinor"]);
+async function finish(tripId: string) {
+  await sim.advance(60);
+  await driver.moveTo(PLACES.medborgar);
+  await sim.advance(17 * 60);
+  await driver.moveTo(PLACES.medborgar);
+  const done = await driver.command(tripId, "complete");
+  expect(done.status, JSON.stringify(done.body)).toBe(200);
+}
+const debts = (tripId: string) => db().selectFrom("rider_card_debts").select(["amount_minor", "status", "written_off_by"]).where("trip_id", "=", tripId).execute();
+
+
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
   rider = await sim.rider(0);
@@ -56,8 +75,24 @@ beforeAll(async () => {
   pm = `pm_card__${rider.id}`;
   await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card"], cardPayments: { on: true, holdPercent: 20 } }));
   expect((await rider.post("/rider/cards", { paymentMethodId: pm, consent: true })).status).toBe(201);
+  // Like Stripe: a hold or a charge under the smallest amount is refused with HTTP 400 (a capture too: ASSUMED, not yet
+  // seen on real Stripe).
+  const real = { hold: fake.card.hold.bind(fake.card), charge: fake.card.charge.bind(fake.card), capture: fake.card.capture.bind(fake.card) };
+  const small = (op: string, i: { amountMinor: number }) => {
+    if (i.amountMinor >= STRIPE_MINIMUM_MINOR["SEK"]!) return;
+    fake.calls.push({ op, ...i });
+    throw new StripeRefused("amount_too_small");
+  };
+  fake.card.hold = async (i) => { small("hold", i); return real.hold(i); };
+  fake.card.charge = async (i) => { small("charge", i); return real.charge(i); };
+  fake.card.capture = async (i) => { small("capture", i); return real.capture(i); };
 });
-beforeEach(clean);
+/** The rule of finding 6 counts from the moment its marker migration ran; the test clock is in the past. */
+const deployedAt = (at: Date) => sql`UPDATE schema_migrations SET applied_at = ${at} WHERE name = '0221_no_hold_charge_from.sql'`.execute(db());
+beforeEach(async () => {
+  await clean();
+  await deployedAt(new Date(sim.clock.now.getTime() - 30 * DAY));
+});
 afterAll(async () => {
   setCardStripe(null);
   await sim.stop();
@@ -105,8 +140,6 @@ describe("finding 1: a hold is never placed again while the ride has no driver",
 });
 
 describe("finding 6: Movera credit covered the whole price at booking, so nothing was held", () => {
-  const give = (amountMinor: number) => db().insertInto("rider_wallets").values({ rider_id: rider.id, currency: "SEK", balance_minor: amountMinor, updated_at: sim.clock.now }).onConflict((c) => c.columns(["rider_id", "currency"]).doUpdateSet({ balance_minor: amountMinor })).execute();
-  const priceNow = async () => Number(((await rider.quote({ categoryIds: ["economy"] })).body["quotes"][0] as Json)["total"]["amountMinor"]);
   /** Booked with credit for the whole price; the rider lets the driver wait 7 minutes, so the price rises. */
   async function waited(): Promise<{ tripId: string; owes: number }> {
     await give(await priceNow());
@@ -120,16 +153,6 @@ describe("finding 6: Movera credit covered the whole price at booking, so nothin
     expect(owes, "setup: the card must pay something now").toBeGreaterThan(300);
     return { tripId, owes };
   }
-  async function finish(tripId: string) {
-    await sim.advance(60);
-    await driver.moveTo(PLACES.medborgar);
-    await sim.advance(17 * 60);
-    await driver.moveTo(PLACES.medborgar);
-    const done = await driver.command(tripId, "complete");
-    expect(done.status, JSON.stringify(done.body)).toBe(200);
-  }
-  const debts = (tripId: string) => db().selectFrom("rider_card_debts").select(["amount_minor", "status", "written_off_by"]).where("trip_id", "=", tripId).execute();
-
   it("the price rises: the card job holds the part the card must pay, and the end takes it once", async () => {
     const { tripId, owes } = await waited();
     await cardSweep(db(), sim.clock.now);
@@ -215,6 +238,55 @@ describe("finding 6: Movera credit covered the whole price at booking, so nothin
     const owes = Number(yes.quote["total"]["amountMinor"]) - Number((await row(tripId)).wallet_applied_minor);
     expect(fake.ops("hold").at(-1)!["amountMinor"]).toBe(Math.ceil(owes * 1.2));
     expect(yes.quote["cardHold"]["amount"]["amountMinor"], "and she was shown it").toBe(Math.ceil(owes * 1.2));
+  });
+
+  const refund = async (tripId: string, amountMinor: number, reasonCode?: string) =>
+    owner.post(`/admin/trips/${tripId}/refund`, { amount: { amountMinor, currency: "SEK" }, reason: "test refund", ...(reasonCode ? { reasonCode } : {}), expectedVersion: (await owner.trip(tripId))["version"] });
+
+  for (const [name, age] of [
+    ["ended before this rule was deployed", async (_tripId: string) => { await deployedAt(new Date(sim.clock.now.getTime() + 1_000)); }],
+    ["ended more than 7 days ago and was never charged", async (tripId: string) => { await db().updateTable("trips").set({ ended_at: new Date(sim.clock.now.getTime() - 8 * DAY) }).where("trip_id", "=", tripId).execute(); }],
+  ] as const)
+    it(`a ride that ${name}: never charged, and a refund gives back only the credit that really paid`, async () => {
+      const { tripId, owes } = await waited();
+      await finish(tripId);
+      await age(tripId);
+      await job(1);
+      expect([fake.totalPaid(), fake.ops("charge").length, await debts(tripId), (await row(tripId)).card_state]).toEqual([0, 0, [], null]);
+      const fare = Number((await row(tripId)).fare_minor);
+      const no = await refund(tripId, fare);
+      expect([no.status, no.body["reason"]], JSON.stringify(no.body)).toEqual([400, "refund_too_large"]);
+      expect(no.body["message"]).toMatch(/^At most .* is left to refund\. The card was never charged for this ride\.$/);
+      const yes = await refund(tripId, fare - owes);
+      expect(yes.status, JSON.stringify(yes.body)).toBe(201);
+      const back = await db().selectFrom("refunds").select(["amount_minor", "destination"]).where("trip_id", "=", tripId).execute();
+      expect(back.map((r) => [Number(r.amount_minor), r.destination])).toEqual([[fare - owes, null]]);
+      const t = await row(tripId);
+      expect([Number(t.refunded_minor), t.payment_status]).toEqual([fare - owes, "refunded"]);
+      expect((await refund(tripId, 1)).status, "and nothing more").toBe(409);
+    });
+
+  it("such a ride, the driver carries the refund: one adjustment, his share x refund / the full price", async () => {
+    const { tripId, owes } = await waited();
+    await finish(tripId);
+    await deployedAt(new Date(sim.clock.now.getTime() + 1_000));
+    const t = await row(tripId);
+    const [fare, share] = [Number(t.fare_minor), Number(t.driver_earnings_minor)];
+    expect((await refund(tripId, fare - owes, "driver_fault")).status).toBe(201);
+    const taken = await db().selectFrom("earnings_entries").select("amount_minor").where("trip_id", "=", tripId).where("kind", "=", "adjustment").execute();
+    expect(taken.map((e) => Number(e.amount_minor))).toEqual([-Math.round((share * (fare - owes)) / fare)]);
+  });
+
+  it("no marker row: nobody is charged", async () => {
+    const { tripId } = await waited();
+    await finish(tripId);
+    const kept = (await sql<{ sha256: string }>`DELETE FROM schema_migrations WHERE name = '0221_no_hold_charge_from.sql' RETURNING sha256`.execute(db())).rows[0]!;
+    try {
+      await job(3);
+      expect([fake.totalPaid(), await debts(tripId), (await row(tripId)).card_state]).toEqual([0, [], null]);
+    } finally {
+      await sql`INSERT INTO schema_migrations (name, sha256) VALUES ('0221_no_hold_charge_from.sql', ${kept.sha256})`.execute(db());
+    }
   });
 
   it("a ride paid in the car, or one that ended long ago, is never charged", async () => {
