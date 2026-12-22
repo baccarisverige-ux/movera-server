@@ -14,7 +14,7 @@ S["IdentitySessionStarted"] = obj(OrderedDict([
 _frame237 = lambda what: {**arr(s(contentMediaType="image/jpeg")), "description": what}
 S["IdentityFinishUpload"] = obj(OrderedDict(
     [(_f, _frame237("The frame that shows " + ("the face looking straight ahead; optional." if _f == "front" else "the turn " + _f + "."))) for _f in _ID["frameLabels"]]
-    + [("attestation", s("The app attestation token made for this sessionId. Missing or bad: straight to support.", maxLength=_ID["defaults"]["attestationMaxBytes"]))]),
+    + [("attestation", s("The app proof made for this sessionId and these pictures (JSON text). Missing or bad: straight to support.", maxLength=_ID["defaults"]["attestationMaxBytes"]))]),
     _ID["steps"], _V237 + _ID["finish"])
 S["IdentitySessionFinished"] = obj(OrderedDict([
     ("sessionId", ref("Id")), ("result", ref("IdentityResult")), ("triesLeft", i(minimum=0)),
