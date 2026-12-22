@@ -88,6 +88,12 @@ async function moveTo(at: { lat: number; lng: number }, seconds = 1) {
   expect((await call(app, "POST", "/driver/location", driverA.headers, fix(at))).statusCode).toBe(200);
 }
 
+/** Off route needs two positions in a row, at least 10 s apart (owner order 2026-12-22). */
+async function farEast(seconds: number) {
+  await moveTo(FAR_EAST, seconds);
+  await moveTo(FAR_EAST, 10);
+}
+
 beforeEach(async () => {
   clock.now = new Date(clock.now.getTime() + 3600_000);
   await database.db.updateTable("trips").set({ status: "cancelled_by_admin" }).where("status", "not in", ["completed", "cancelled_by_admin", "cancelled_by_rider", "cancelled_by_driver", "no_show", "expired"]).execute();
@@ -149,7 +155,7 @@ const report = (tripId: string, who: "rider" | "driver", checkId: string, trigge
 
 describe("settings with defaults (owner rule 16, decision 2: 2 km)", () => {
   it("ride check and route change defaults; a value outside its range reads as the default", () => {
-    expect(rideCheckSettingsOf(undefined)).toEqual({ on: true, stopMinutes: 2, offRouteKm: 2, endFarMeters: 500, noAnswerSeconds: 120, repeatMinutes: 10, noAnswerAlarm: false, scanEverySeconds: 30 });
+    expect(rideCheckSettingsOf(undefined)).toEqual({ on: true, stopMinutes: 2, offRouteKm: 2, endFarMeters: 500, noAnswerSeconds: 120, repeatMinutes: 10, noAnswerAlarm: false, scanEverySeconds: 30, stopOn: true, routeOn: true, farOn: true, longerOn: false, crashOn: true });
     expect(rideCheckSettingsOf({ rideCheck: { offRouteKm: 99, stopMinutes: 5, on: "yes" } })).toMatchObject({ offRouteKm: 2, stopMinutes: 5, on: true });
     expect(routeChangeSettingsOf({ routeChange: { answerSeconds: 5, driverCanRefuse: false } })).toEqual({ on: true, driverCanRefuse: false, answerSeconds: 60, beforePickup: true, fixedPriceTrips: "block" });
     expect(MAX_STOPS_DEFAULT).toBe(3);
@@ -222,9 +228,9 @@ describe("v0.18.100 BQ-V37 (owner W1 Q66 = Q-B6): the ride-check scan runs at mo
     expect(Number((await scanTimer(trip.tripId))!.due_at)).toBe(firstScan + 30_000);
     await worker.runDue();
     expect((await view(trip.tripId, rider)).rideCheck).toBeUndefined();
-    await moveTo(FAR_EAST, 5); // another batch: the pending scan keeps its time (never later)
+    await moveTo(FAR_EAST, 10); // another batch: the pending scan keeps its time (never later)
     expect(Number((await scanTimer(trip.tripId))!.due_at)).toBe(firstScan + 30_000);
-    await advance(20);
+    await advance(15);
     const rc = (await view(trip.tripId, rider)).rideCheck;
     expect(rc).toMatchObject({ trigger: "off_route" });
     expect(Date.parse(rc.askedAt)).toBe(firstScan + 30_000);
@@ -291,7 +297,7 @@ describe("items 1 + 2: the server's ride check, asked to the rider AND the drive
     await worker.runDue();
     expect((await view(trip.tripId, rider)).rideCheck).toBeUndefined();
     // v0.18.100 (BQ-V37): the next scan may run 30 s (scanEverySeconds default) after the one above.
-    await moveTo(FAR_EAST, 30);
+    await farEast(30);
     await worker.runDue();
     const riderSide = await view(trip.tripId, rider);
     const driverSide = await view(trip.tripId, driverA.headers);
@@ -321,7 +327,7 @@ describe("items 1 + 2: the server's ride check, asked to the rider AND the drive
     await publish("driver_app_config", "Z001", driverDoc({ rideCheck: { noAnswerAlarm: true, noAnswerSeconds: 30 } }));
     const trip = await accepted();
     await onBoard(trip);
-    await moveTo(FAR_EAST, 20);
+    await farEast(20);
     await worker.runDue();
     const check = (await view(trip.tripId, rider)).rideCheck;
     await advance(31);
@@ -352,7 +358,7 @@ describe("items 1 + 2: the server's ride check, asked to the rider AND the drive
     await publish("driver_app_config", "Z001", driverDoc({ rideCheck: { on: false } }));
     const trip = await accepted();
     await onBoard(trip);
-    await moveTo(FAR_EAST, 20);
+    await farEast(20);
     await worker.runDue();
     expect((await view(trip.tripId, rider)).rideCheck).toBeUndefined();
   });
@@ -380,7 +386,7 @@ describe("items 1 + 2: the server's ride check, asked to the rider AND the drive
   it("the admin ride-check list: server rows with origin and answers, filters, zone scope", async () => {
     const trip = await accepted();
     await onBoard(trip);
-    await moveTo(FAR_EAST, 20);
+    await farEast(20);
     await worker.runDue();
     const admin = await adminSession(app, database.db, "super", { now: clock.now });
     const list = (await call(app, "GET", `/admin/ride-checks?tripId=${trip.tripId}`, admin.headers)).json();
@@ -647,7 +653,7 @@ describe("owner rule 16 (2026-11-01): the four G7 open questions as admin settin
     await database.db.updateTable("riders").set({ consents: JSON.stringify({ rideUpdates: false }) }).execute();
     const trip = await accepted();
     await onBoard(trip);
-    await moveTo(FAR_EAST, 20);
+    await farEast(20);
     await worker.runDue();
     const check = (await view(trip.tripId, rider)).rideCheck;
     expect(check.trigger).toBe("off_route");

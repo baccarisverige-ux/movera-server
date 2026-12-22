@@ -16,7 +16,7 @@ import { capProblem } from "../finance/moveraCreditCap.js";
 import { taximeterLineProblem } from "../finance/taximeterSetting.js";
 import { appUpdateProblem } from "./appUpdate.js";
 import { reservationSettings } from "../reservations/plan.js";
-import { rideCheckSettingsOf } from "../trips/onTripSettings.js";
+import { rideCheckProblem, rideCheckSettingsOf } from "../trips/onTripSettings.js";
 import { sql } from "kysely";
 import type { Executor, Trx } from "../db/db.js";
 import type { ConfigDoc } from "../db/schema.js";
@@ -218,6 +218,9 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "driver_app_config") {
     const silent = silentSettingsProblem(document);
     if (silent !== null) throw badRequest(`The driver_app_config document is not valid: ${silent}.`, "invalid_document");
+    // contract.json#onTrip.rideCheck.settings.ranges: a number outside its range is refused, never read as the default.
+    const check = rideCheckProblem(document);
+    if (check !== null) throw badRequest(`The driver_app_config document is not valid: ${check}.`, "invalid_document");
   }
   // v0.18.219 (contract.json#oldPositionOffers.setting): exclusive.oldPositionSeconds is a whole number from 5 to 30.
   if (doc === "dispatch") {

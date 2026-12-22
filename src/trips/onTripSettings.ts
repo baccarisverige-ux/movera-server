@@ -11,16 +11,23 @@ import { ApiError } from "../http/errors.js";
 
 type Range = [number, number];
 type OnTripContract = {
-  configDefaults: { maxStops: number; rideCheck: RideCheckSettings; routeChange: RouteChangeSettings };
+  configDefaults: { maxStops: number; rideCheck: Omit<RideCheckSettings, keyof RideCheckSwitches> & Partial<RideCheckSwitches>; routeChange: RouteChangeSettings };
   onTrip: { rideCheck: { settings: { ranges: Record<string, Range> } }; routeChange: { settings: { ranges: Record<string, Range> } } };
 };
 const C = contract as unknown as OnTripContract;
 
-export type RideCheckSettings = { on: boolean; stopMinutes: number; offRouteKm: number; endFarMeters: number; noAnswerSeconds: number; repeatMinutes: number; noAnswerAlarm: boolean; scanEverySeconds: number };
+export type RideCheckSettings = { on: boolean; stopMinutes: number; offRouteKm: number; endFarMeters: number; noAnswerSeconds: number; repeatMinutes: number; noAnswerAlarm: boolean; scanEverySeconds: number } & RideCheckSwitches;
+/**
+ * Ride Check times (owner order 2026-12-22): one switch per reason, per zone. The server obeys stopOn (long_stop), routeOn
+ * (off_route) and farOn (dropped_far); longerOn and crashOn belong to the apps' own checks and are only passed on.
+ */
+export type RideCheckSwitches = { stopOn: boolean; routeOn: boolean; farOn: boolean; longerOn: boolean; crashOn: boolean };
 export type FixedPriceTrips = "block" | "switch_to_normal";
 export type RouteChangeSettings = { on: boolean; driverCanRefuse: boolean; answerSeconds: number; beforePickup: boolean; fixedPriceTrips: FixedPriceTrips };
 
-export const RIDE_CHECK_DEFAULTS: RideCheckSettings = C.configDefaults.rideCheck;
+/** Used for a switch the contract copy gives no default for: four on, "the trip takes longer" off. */
+const SWITCH_DEFAULTS: RideCheckSwitches = { stopOn: true, routeOn: true, farOn: true, longerOn: false, crashOn: true };
+export const RIDE_CHECK_DEFAULTS: RideCheckSettings = { ...SWITCH_DEFAULTS, ...C.configDefaults.rideCheck };
 export const ROUTE_CHANGE_DEFAULTS: RouteChangeSettings = C.configDefaults.routeChange;
 export const MAX_STOPS_DEFAULT = C.configDefaults.maxStops;
 const RC_RANGES = C.onTrip.rideCheck.settings.ranges;
@@ -45,7 +52,27 @@ export function rideCheckSettingsOf(driverDoc: unknown): RideCheckSettings {
     noAnswerAlarm: bool(r["noAnswerAlarm"], d.noAnswerAlarm),
     // v0.18.100 (BQ-V37, owner W1 Q66 = Q-B6): the scan runs at most once every this many seconds per trip (default 30).
     scanEverySeconds: num(r["scanEverySeconds"], RC_RANGES["scanEverySeconds"], d.scanEverySeconds),
+    stopOn: bool(r["stopOn"], d.stopOn),
+    routeOn: bool(r["routeOn"], d.routeOn),
+    farOn: bool(r["farOn"], d.farOn),
+    longerOn: bool(r["longerOn"], d.longerOn),
+    crashOn: bool(r["crashOn"], d.crashOn),
   };
+}
+
+/**
+ * PUT / publish of a driver_app_config: why its rideCheck is not valid (null = valid or absent). A number outside its
+ * range was accepted and then silently read as the default, so the admin saw one number and the server used another.
+ */
+export function rideCheckProblem(document: unknown): string | null {
+  const r = isObj(document) ? document["rideCheck"] : undefined;
+  if (!isObj(r)) return null;
+  for (const [field, [min, max]] of Object.entries(RC_RANGES)) {
+    const v = r[field];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== "number" || !Number.isFinite(v) || v < min || v > max) return `rideCheck.${field} must be a number from ${min} to ${max}`;
+  }
+  return null;
 }
 
 export function routeChangeSettingsOf(driverDoc: unknown): RouteChangeSettings {
