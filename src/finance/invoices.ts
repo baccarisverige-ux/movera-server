@@ -13,8 +13,8 @@ import { scrubText } from "../telemetry/scrub.js";
  * v0.18.226 P1b step 2B (contract.json#sellerDetails.invoice; owner 2026-12-16: a simple receipt for every ride and an
  * invoice on request with the driver's FLEET as the seller, no Movera company block; Fable's VAT rulings): the seller
  * snapshot written at every paid or fee end (never rewritten), the invoice made on the first request with a gap-free
- * number from the seller's own series, its VAT computed once from the country's settings, and credit notes for refunds
- * made after it. Data only: the PDF comes after the owner approves the pictures.
+ * number from the seller's own series, its VAT computed once from the country's settings, and a credit note for every
+ * refund (also one made before the invoice; the invoice itself never shows a refund, owner 2026-12-21). Data only: the PDF comes after the owner approves the pictures.
  */
 
 const IV = (contract as unknown as { sellerDetails: { invoice: { lineTypes: string[] } } }).sellerDetails.invoice;
@@ -298,7 +298,6 @@ async function prepareInvoice(trx: Executor, snap: Snapshot, trip: TripRow) {
 async function createInvoice(trx: Trx, snap: Snapshot, trip: TripRow, by: InvoiceActor, now: Date) {
   const { settings, status, lines, day } = await prepareInvoice(trx, snap, trip);
   const totals = totalsOf(lines);
-  const refunded = await trx.selectFrom("refunds").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), sql<string>`0`).as("n")).where("trip_id", "=", snap.trip_id).where("status", "=", "done").executeTakeFirstOrThrow();
   const number = await invoiceNumberFor(trx, snap.seller_id!);
   const invoiceId = newId("riv", now.getTime());
   const data = {
@@ -308,7 +307,6 @@ async function createInvoice(trx: Trx, snap: Snapshot, trip: TripRow, by: Invoic
     route: snap.route, ...(snap.distance_meters !== null ? { distanceMeters: snap.distance_meters } : {}), ...(snap.duration_seconds !== null ? { durationSeconds: snap.duration_seconds } : {}),
     recipient: snap.recipient, currency: snap.currency, country: snap.country, lines, totals,
     payment: { ...snap.payment, chargedMinor: totals.amountMinor - snap.payment.paidByPromotionMinor },
-    ...(Number(refunded.n) > 0 ? { refundedBeforeMinor: Number(refunded.n) } : {}),
     ...(!status.vatRegistered && settings.exemptText ? { exemptText: settings.exemptText } : {}),
     ...(settings.onBehalfOn && settings.onBehalfText ? { onBehalfText: settings.onBehalfText } : {}),
   };
@@ -317,12 +315,15 @@ async function createInvoice(trx: Trx, snap: Snapshot, trip: TripRow, by: Invoic
   return { id: invoiceId, data };
 }
 
-/** Credit notes for the refunds done after the invoice that have none yet (sellerDetails.invoice.creditNotes). */
+/**
+ * Credit notes for the refunds of the ride that have none yet (sellerDetails.invoice.creditNotes): EVERY refund, also one
+ * made before the invoice (owner 2026-12-21), the oldest first. The caller holds the ride's lock (lockRideForInvoice).
+ */
 export async function creditNotes(trx: Trx, invoice: { invoice_id: string; trip_id: string; seller_id: string; issued_at: Date; data: { number: string; issuedAt: string; lines: InvoiceLine[] } }, now: Date) {
   const done = await trx.selectFrom("ride_credit_notes").select("refund_id").where("invoice_id", "=", invoice.invoice_id).execute();
   const have = new Set(done.map((d) => d.refund_id));
   const refunds = await trx.selectFrom("refunds").select(["refund_id", "amount_minor", "created_at"]).where("trip_id", "=", invoice.trip_id).where("status", "=", "done")
-    .where("created_at", ">", invoice.issued_at).orderBy("created_at").orderBy("refund_id").execute();
+    .orderBy("created_at").orderBy("refund_id").execute();
   const invoiceTotal = invoice.data.lines.reduce((s, l) => s + l.amountMinor, 0);
   const credited = await trx.selectFrom("ride_credit_notes").select("data").where("invoice_id", "=", invoice.invoice_id).execute();
   let left = invoiceTotal - credited.reduce((s, c) => s + Number((c.data as { totals: { amountMinor: number } }).totals.amountMinor), 0);
@@ -342,12 +343,33 @@ export async function creditNotes(trx: Trx, invoice: { invoice_id: string; trip_
     const data = { creditNoteId: id, number, issuedAt: now.toISOString(), invoiceNumber: invoice.data.number, invoiceIssuedAt: invoice.data.issuedAt, refundId: r.refund_id, lines, totals: { exMinor: t.exMinor, vatMinor: t.vatMinor, amountMinor: t.amountMinor } };
     await trx.insertInto("ride_credit_notes").values({ credit_note_id: id, invoice_id: invoice.invoice_id, refund_id: r.refund_id, number, issued_at: now, data: JSON.stringify(data) }).execute();
   }
-  const all = await trx.selectFrom("ride_credit_notes").select("data").where("invoice_id", "=", invoice.invoice_id).orderBy("issued_at").orderBy("number").execute();
-  return all.map((c) => c.data);
+  const all = await trx.selectFrom("ride_credit_notes as c").leftJoin("refunds as r", "r.refund_id", "c.refund_id").select(["c.data", "r.created_at as refunded_at"]).where("c.invoice_id", "=", invoice.invoice_id).orderBy("c.issued_at").orderBy("c.number").execute();
+  return all.map((c) => ({ ...(c.data as Record<string, unknown>), ...(c.refunded_at ? { refundedAt: c.refunded_at.toISOString() } : {}) }));
+}
+
+/** Receipt.creditNotes (finish.receipt.fields232), rider view: the credit notes that exist, oldest refund first. Read only: makes none. */
+export async function receiptCreditNotes(ex: Executor, trip: TripRow): Promise<{ creditNotes?: Array<Record<string, unknown>> }> {
+  const rows = await ex.selectFrom("ride_credit_notes as c").innerJoin("ride_invoices as i", "i.invoice_id", "c.invoice_id").innerJoin("refunds as r", "r.refund_id", "c.refund_id")
+    .select(["c.credit_note_id", "c.number", "c.refund_id", "c.issued_at", "c.data", "r.created_at"]).where("i.trip_id", "=", trip.trip_id).orderBy("r.created_at").orderBy("c.number").execute();
+  if (rows.length === 0) return {};
+  return { creditNotes: rows.map((c) => ({ creditNoteId: c.credit_note_id, number: c.number, refundId: c.refund_id, amount: { amountMinor: (c.data as { totals: { amountMinor: number } }).totals.amountMinor, currency: trip.currency }, refundedAt: c.created_at.toISOString(), issuedAt: c.issued_at.toISOString() })) };
+}
+
+/**
+ * The one lock of a ride's invoice and credit notes: its trip row, always taken FIRST. A refund holds it already (lockTrip,
+ * FOR NO KEY UPDATE); FOR SHARE waits for that and makes the refund wait for this read. So a refund and a read never make
+ * the note of one refund twice (refund_id is unique: one of them would fail) and never miss one. No deadlock: nobody asks
+ * for the trip row while holding the snapshot row or the seller's number row. Two reads share it and queue on the snapshot.
+ */
+async function lockRideForInvoice(trx: Trx, tripId: string): Promise<TripRow | undefined> {
+  return trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).forShare().executeTakeFirst();
 }
 
 /** The RideInvoiceView of a trip: made on the first read (one invoice, one number under parallel reads), then fixed. */
-export async function rideInvoiceView(trx: Trx, trip: TripRow, by: InvoiceActor, now: Date) {
+export async function rideInvoiceView(trx: Trx, tripRead: TripRow, by: InvoiceActor, now: Date) {
+  // Read again under the lock: a refund or a tip may have been saved while this waited.
+  const trip = await lockRideForInvoice(trx, tripRead.trip_id);
+  if (!trip) throw noInvoice();
   const snap = (await trx.selectFrom("trip_seller_snapshots").selectAll().where("trip_id", "=", trip.trip_id).forUpdate().executeTakeFirst()) as Snapshot | undefined;
   if (!snap || !invoiceable(snap)) throw noInvoice();
   let row = await trx.selectFrom("ride_invoices").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirst();
@@ -355,7 +377,9 @@ export async function rideInvoiceView(trx: Trx, trip: TripRow, by: InvoiceActor,
     await createInvoice(trx, snap, trip, by, now);
     row = await trx.selectFrom("ride_invoices").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
   }
-  const data = row.data as { number: string; issuedAt: string; lines: InvoiceLine[] };
+  // An invoice made before the rule of 2026-12-21 may hold the refunds before it: never sent (its stored row stays as it is).
+  const { refundedBeforeMinor: _old, ...data } = row.data as { number: string; issuedAt: string; lines: InvoiceLine[]; refundedBeforeMinor?: number };
+  void _old;
   return { invoice: data, creditNotes: await creditNotes(trx, { invoice_id: row.invoice_id, trip_id: row.trip_id, seller_id: row.seller_id, issued_at: row.issued_at, data }, now) };
 }
 
@@ -386,6 +410,8 @@ export async function invoiceStatus(ex: Executor, trip: TripRow): Promise<Record
  * transaction): makes the missing credit notes of its invoice; nothing when the trip has no invoice yet.
  */
 export async function syncCreditNotes(trx: Trx, tripId: string, now: Date): Promise<void> {
+  // The refund holds the ride's lock (lockTrip); another caller gets the same lock here (lockRideForInvoice).
+  await trx.selectFrom("trips").select("trip_id").where("trip_id", "=", tripId).forNoKeyUpdate().executeTakeFirst();
   const row = await trx.selectFrom("ride_invoices").selectAll().where("trip_id", "=", tripId).forUpdate().executeTakeFirst();
   if (!row) return;
   await creditNotes(trx, { invoice_id: row.invoice_id, trip_id: row.trip_id, seller_id: row.seller_id, issued_at: row.issued_at, data: row.data as { number: string; issuedAt: string; lines: InvoiceLine[] } }, now);

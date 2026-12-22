@@ -17,7 +17,7 @@ import { noticeLanguage } from "../notifications/noticeLanguage.js";
 import { CARD_METHODS, cardSettingsOf, isCardMethod } from "../payments/cardZone.js";
 import { APP_METHODS, appMethodServed, appSwitchesOf, isAppMethod } from "../payments/appMethods.js";
 import { tripCardShown } from "../payments/rideCard.js";
-import { invoiceFacts } from "../finance/invoices.js";
+import { invoiceFacts, receiptCreditNotes } from "../finance/invoices.js";
 import { maskTripPlaces } from "./ride/driverPlaceMask.js";
 import { DRIVER_HISTORY_STATUSES } from "./ride/history.js";
 
@@ -270,6 +270,8 @@ export async function receiptOf(ex: Executor, trip: TripRow, viewer: ReceiptView
     ...(await receiptFacts(ex, trip, viewer)),
     // v0.18.226 (owner 2026-12-16): the lost-items row and the invoice download, rider view only.
     ...(viewer === "rider" ? await invoiceFacts(ex, trip) : {}),
+    // Job 4 (owner 2026-12-22): the ride's credit notes, for the download buttons; rider view only.
+    ...(viewer === "rider" ? await receiptCreditNotes(ex, trip) : {}),
     // v0.18.226 P1b 2D (contract.json#finish.receipt.fields226.myRating): the rider's own stars, rider view only
     // (shown to him even when an admin or a word rule hid the rating).
     ...(viewer === "rider" ? await myRatingOf(ex, trip.trip_id) : {}),

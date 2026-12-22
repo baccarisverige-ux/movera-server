@@ -75,6 +75,24 @@ export async function invoiceRoutes(app: FastifyInstance, deps: { db: Db; jwtSec
     });
     return sendPdf(reply, invoice.number, await renderInvoicePdf({ kind: "invoice", invoice }, lang, timeZone));
   });
+  // Job 4 (owner 2026-12-22, design B): the rider downloads the credit notes of his own ride.
+  app.get(`${API_PREFIX}/trips/:tripId/credit-notes/:creditNoteId.pdf`, async (request, reply) => {
+    const who = await authenticate(request, guard, ["rider"]);
+    const asked = langOf(request);
+    const creditNoteId = parseBody(z.object({ creditNoteId: ID }).passthrough(), request.params).creditNoteId;
+    const trip = await tripOf(tripIdOf(request));
+    if (trip.rider_id !== who.subjectId) throw notFound();
+    const { invoice, credit, lang, timeZone } = await deps.db.transaction().execute(async (trx) => {
+      const view = await rideInvoiceView(trx, trip, { actor: "rider", id: who.subjectId }, now());
+      const credit = (view.creditNotes as unknown as Array<CreditDoc & { creditNoteId: string }>).find((c) => c.creditNoteId === creditNoteId);
+      // Thrown inside the transaction: an unknown id never leaves a new invoice behind.
+      if (!credit) throw new ApiError("not_found", "No such credit note.", { reason: "credit_note_not_found" });
+      const rider = await trx.selectFrom("riders").select("language").where("rider_id", "=", trip.rider_id).executeTakeFirst();
+      const doc = view.invoice as unknown as InvoiceDoc;
+      return { invoice: doc, credit, lang: pdfLang({ lang: asked }, rider?.language, doc.country), timeZone: await timeZoneOf(trx, trip) };
+    });
+    return sendPdf(reply, credit.number, await renderInvoicePdf({ kind: "credit", invoice, credit }, lang, timeZone));
+  });
   const adminTrip = async (request: FastifyRequest) => {
     const who = await authenticateAdmin(request, guard, "trips.read");
     const trip = await tripOf(tripIdOf(request));
