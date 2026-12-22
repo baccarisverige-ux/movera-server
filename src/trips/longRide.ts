@@ -31,7 +31,7 @@ import { stopWaitedSeconds, visitsOf } from "./ride/stopClock.js";
  */
 type Lang = "sv" | "fr" | "en";
 type Range = [number, number];
-const LR = (contract as unknown as { longRide: { settings: { ranges: Record<string, Range>; nullable: string[] }; texts: Record<"title" | "pushBody", Record<Lang, string>> } }).longRide;
+const LR = (contract as unknown as { longRide: { settings: { ranges: Record<string, Range>; nullable: string[] }; texts: Record<"title" | "titleKm" | "pushBody", Record<Lang, string>> } }).longRide;
 const DEFAULTS = (contract as unknown as { configDefaults: { longRide: Settings } }).configDefaults.longRide;
 export const LONG_RIDE_REMIND = "long_ride_remind";
 
@@ -159,7 +159,7 @@ async function check(trx: Trx, tripId: string, settings: Settings, left: RouteLe
     return;
   }
   await writeLongRide(trx, trip, state, now);
-  await pushLongRide(trx, trip, now);
+  await pushLongRide(trx, trip, state, now);
   await scheduleTimer(trx, { kind: LONG_RIDE_REMIND, refId: tripId, dueAt: new Date(now.getTime() + settings.reminderMinutes * 60_000), payload: {} });
 }
 
@@ -171,19 +171,22 @@ async function writeLongRide(trx: Trx, trip: TripRow, state: LongRideState, now:
   return { ...updated, sequence: String(sequence) };
 }
 
-async function pushLongRide(trx: Trx, trip: Pick<TripRow, "trip_id" | "rider_id" | "zone_id">, now: Date): Promise<void> {
+async function pushLongRide(trx: Trx, trip: Pick<TripRow, "trip_id" | "rider_id" | "zone_id">, state: LongRideState, now: Date): Promise<void> {
+  // contract.json#longRide.textRule: only the km = the words about the way, else the words about the time.
+  const title = state.reasons.length > 0 && state.reasons.every((r) => r === "km") ? LR.texts.titleKm : LR.texts.title;
   const lang = await noticeLanguage(trx, { actor: "rider", id: trip.rider_id }, trip.zone_id);
   await notify(trx, {
-    audience: "rider", subjectId: trip.rider_id, kind: "trip_update", title: LR.texts.title[lang], body: LR.texts.pushBody[lang],
-    deepLink: `movera://trips/${trip.trip_id}`, tripId: trip.trip_id, data: { tripId: trip.trip_id, moment: "long_ride", texts: { title: LR.texts.title, body: LR.texts.pushBody } },
+    audience: "rider", subjectId: trip.rider_id, kind: "trip_update", title: title[lang], body: LR.texts.pushBody[lang],
+    deepLink: `movera://trips/${trip.trip_id}`, tripId: trip.trip_id, data: { tripId: trip.trip_id, moment: "long_ride", texts: { title, body: LR.texts.pushBody } },
   }, now);
 }
 
 /** One reminder while she has not answered. */
 export const longRideRemindHandler: TimerHandler = async (trx, timer) => {
   const trip = await lockTripNow(trx, timer.refId);
-  if (!trip || longRideOf(trip)?.state !== "open" || !ONBOARD.includes(trip.status)) return;
-  await pushLongRide(trx, trip, timer.firedAt);
+  const state = trip ? longRideOf(trip) : null;
+  if (!trip || state?.state !== "open" || !ONBOARD.includes(trip.status)) return;
+  await pushLongRide(trx, trip, state, timer.firedAt);
 };
 
 export type LongRideAnswerBody = { askId: string; answer: "accept" | "continue" };

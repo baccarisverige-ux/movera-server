@@ -1755,8 +1755,8 @@ paths:
         driver_to_pickup. v0.18.235 (contract.json#riderModeration.limitedSession.runningRide): v0.18.235 (Fable 3, safety):
         GET /rider/trips/active gives a blocked rider the ride that is going, so an app restart or another phone finds it
         again. It returns that ride only (200). When no ride of his is going, also when he only has a booked ride whose driver
-        is not on the way yet: 403 forbidden, reason account_suspended, like every other closed call (never 204). A rider
-        who is not blocked: unchanged.'
+        is not on the way yet: 204, as for every rider, so the app knows for certain that nothing is going. A rider who is
+        not blocked: unchanged.'
       tags:
       - Rider · Booking
       x-actor:
@@ -64239,10 +64239,11 @@ components:
     TripLongRide:
       type: object
       description: 'v0.18.236 (contract.json#longRide): TripProjection.longRide, only in mode on and only once asked. Rider:
-        { askId, state, agreedPrice, maxPrice, askedAt, answeredAt? }. Driver: nothing until the rider accepted, then the
-        same fields. Admin: also reasons and driverLeftRoute. Sent as a trip_projection event without a version change, also
-        on GET /trips/{tripId}. State: open, accepted, continued, declined (the bank said no), ended (the rider ended the
-        ride), closed (a route change, or the ride ended with no answer). A state an app does not know is shown as nothing.'
+        { askId, state, agreedPrice, maxPrice, askedAt, answeredAt?, reasons } (reasons picks the words, textRule). Driver:
+        nothing until the rider accepted, then the same fields without reasons. Admin: also driverLeftRoute. Sent as a trip_projection
+        event without a version change, also on GET /trips/{tripId}. State: open, accepted, continued, declined (the bank
+        said no), ended (the rider ended the ride), closed (a route change, or the ride ended with no answer). A state an
+        app does not know is shown as nothing.'
       required:
       - askId
       - state
@@ -64271,7 +64272,9 @@ components:
             - minutes
             - percent
             - km
-          description: 'Admin view only: every limit that was passed.'
+          description: 'Rider and admin view: every limit that was passed. The app picks the words from longRide.reasons.
+            minutes and percent are both time. Time only: title, subtitle. km only: titleKm, subtitleKm. Time and km: title,
+            subtitleBoth. No reasons, or none the app knows: title and no subtitle.'
         driverLeftRoute:
           type: boolean
           description: 'Admin view only: When the car left the planned route the server writes it down for the admin (admin.list).

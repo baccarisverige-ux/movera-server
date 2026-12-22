@@ -12,7 +12,7 @@ _reasons236 = arr(s(enum=["minutes", "percent", "km"]))
 S["TripLongRide"] = obj(OrderedDict([
     ("askId", ref("Id")), ("state", s("open, accepted, continued, declined, ended or closed; ignore a state you do not know.")),
     ("agreedPrice", ref("Money")), ("maxPrice", ref("Money")), ("askedAt", ref("Timestamp")), ("answeredAt", ref("Timestamp")),
-    ("reasons", {**_reasons236, "description": "Admin view only: every limit that was passed."}),
+    ("reasons", {**_reasons236, "description": "Rider and admin view: every limit that was passed. " + _LR["textRule"]}),
     ("driverLeftRoute", b("Admin view only: " + _LR["rule"]["driverLeftRoute"])),
 ]), ["askId", "state", "agreedPrice", "maxPrice", "askedAt"], _V236 + _LR["projection"])
 S["TripProjection"]["properties"]["longRide"] = ref("TripLongRide")

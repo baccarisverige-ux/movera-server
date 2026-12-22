@@ -13,6 +13,7 @@ import { bookAndAccept, drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, t
  */
 const F = cardFake();
 const PLAN = 18; // minutes
+const MID = 30; // minutes on board at the end that cost more than agreed and less than the limit
 const FAR = { address: "Bromma", lat: 59.3544, lng: 17.9415 };
 let sim: Sim;
 let osrm: Awaited<ReturnType<typeof fakeOsrm>>;
@@ -24,7 +25,8 @@ const row = (tripId: string) => sim.db.selectFrom("trips").selectAll().where("tr
 const publish = (longRideDoc: Json | undefined) => sim.publish(owner, "driver_app_config", "Z001", (doc) => ({ ...doc, ...(longRideDoc ? { longRide: longRideDoc } : {}) }));
 const on = { mode: "on" };
 async function start(pay: "cash" | "card" = "cash"): Promise<{ tripId: string; agreed: number }> {
-  await driver.moveTo(PLACES.nearSergels);
+  await sim.db.deleteFrom("earnings_entries").where("driver_id", "=", driver.id).execute(); // he never owes too much for a cash ride
+  await driver.goOnline(PLACES.nearSergels);
   const { tripId } = await bookAndAccept(sim, rider, driver, pay === "card" ? ({ paymentMethod: "card", paymentMethodId: `pm_card__${rider.id}` } as never) : {});
   await drive(driver, tripId, "in_trip");
   // The booked route came from the map (a straight-line estimate is no plan).
@@ -46,9 +48,15 @@ async function asked(pay: "cash" | "card" = "cash") {
   expect(q, "setup: she is asked").toBeTruthy();
   return { ...t, q, askId: q["askId"] as string, max: q["maxPrice"]["amountMinor"] as number };
 }
-async function finish(tripId: string, minutes: number, body: Json = {}) {
+/** The ride has now lasted exactly `minutes` on board. */
+async function onBoard(tripId: string, minutes: number) {
   const t = await row(tripId);
-  sim.clock.now = new Date(Math.max(sim.clock.now.getTime(), t.boarded_at!.getTime() + minutes * 60_000));
+  const end = t.boarded_at!.getTime() + minutes * 60_000;
+  if (end > sim.clock.now.getTime()) sim.clock.now = new Date(end);
+  else await sim.db.updateTable("trips").set({ boarded_at: new Date(sim.clock.now.getTime() - minutes * 60_000) }).where("trip_id", "=", tripId).execute();
+}
+async function finish(tripId: string, minutes: number, body: Json = {}) {
+  await onBoard(tripId, minutes);
   await driver.moveTo(PLACES.medborgar);
   await sim.db.deleteFrom("trip_locations").where("trip_id", "=", tripId).execute();
   return driver.command(tripId, "complete", body);
@@ -101,7 +109,7 @@ describe("the setting", () => {
 
   it("more than 50 percent cannot be saved, an older admin's save keeps it, and no app gets it", async () => {
     const draft = (await owner.get("/admin/config/driver_app_config?zoneId=Z001")).body;
-    const put = (document: Json, expectedVersion: number) => owner.send("PUT", "/admin/config/driver_app_config?zoneId=Z001", { expectedVersion, document });
+    const put = (document: Json, expectedVersion: number) => owner.put("/admin/config/driver_app_config", { expectedVersion, zoneId: "Z001", document });
     const bad = await put({ ...draft["document"], longRide: { mode: "on", maxRaisePercent: 51 } }, draft["version"]);
     expect([bad.status, bad.body["reason"]]).toEqual([400, "invalid_document"]);
     const { longRide: _l, ...older } = draft["document"] as Json;
@@ -190,6 +198,8 @@ describe("when she is asked", () => {
     expect((await row(tripId)).long_ride).toBeNull();
     await tick(4500); // 10.5 km
     expect((await row(tripId)).long_ride).toMatchObject({ state: "open", reasons: ["km"] });
+    const titles = async () => (await sim.db.selectFrom("notifications").select("data").where("trip_id", "=", tripId).where("audience", "=", "rider").execute()).map((n) => n.data as Json).filter((d) => d["moment"] === "long_ride").map((d) => d["texts"]["title"]["en"]);
+    expect(await titles(), "the words about the way").toEqual(["Your ride is longer than expected"]);
   });
 
   it("not asked: only an estimate, off the route, a plan that was an estimate, booked ahead, a change that waits, a blocked rider", async () => {
@@ -277,10 +287,10 @@ describe("the price at the end, paid in the car", () => {
     expect((await driver.trip(tripId))["longRide"], "now the driver sees it, without the reasons").toEqual(Object.fromEntries(Object.entries(ok.body["longRide"] as Json).filter(([k]) => k !== "reasons")));
     expect(ok.body["longRide"]["reasons"], "her words follow the reasons").toEqual(["minutes"]);
     const before = await row(tripId);
-    const real = await more(tripId, 50);
+    const real = await more(tripId, MID);
     expect(real.total, "setup: between").toBeGreaterThan(0);
     expect(agreed + real.total, "setup: between").toBeLessThan(max);
-    expect((await finish(tripId, 50)).status).toBe(200);
+    expect((await finish(tripId, MID)).status).toBe(200);
     const t = await row(tripId);
     expect([Number(t.fare_minor), Number(t.cash_collected_minor), delayOf(t.fare_lines)]).toEqual([agreed + real.total, agreed + real.total, [real.total]]);
     expect(Number(t.driver_earnings_minor)).toBe(Number(before.driver_earnings_minor) + real.driver);
@@ -301,7 +311,6 @@ describe("the price at the end, paid in the car", () => {
     expect(Number(t.driver_earnings_minor)).toBe(Number(before.driver_earnings_minor) + Math.round((real.driver * (long.max - long.agreed)) / real.total));
     const short = await asked();
     await answer(short.tripId, short.askId, "accept");
-    await sim.db.updateTable("trips").set({ boarded_at: new Date(sim.clock.now.getTime() - 5 * 60_000) }).where("trip_id", "=", short.tripId).execute();
     expect((await finish(short.tripId, 5)).status).toBe(200);
     expect(Number((await row(short.tripId)).fare_minor)).toBe(short.agreed);
   });
@@ -316,8 +325,8 @@ describe("the price at the end, paid in the car", () => {
     await sim.db.transaction().execute((trx) => creditWallet(trx, rider.id, { amountMinor: 3_000, currency: "SEK" }, null, sim.clock.now, "adjustment"));
     const { tripId, agreed, askId } = await asked();
     await answer(tripId, askId, "accept");
-    const real = await more(tripId, 50);
-    await finish(tripId, 50);
+    const real = await more(tripId, MID);
+    await finish(tripId, MID);
     const t = await row(tripId);
     expect([Number(t.wallet_applied_minor), Number(t.cash_collected_minor)]).toEqual([3_000, agreed + real.total - 3_000]);
   });
@@ -327,8 +336,8 @@ describe("the price at the end, paid in the car", () => {
     const line = { code: "discount", amount: { amountMinor: -1_000, currency: "SEK" }, paidBy: "movera" };
     await sim.db.updateTable("trips").set({ fare_lines: JSON.stringify([...((await row(tripId)).fare_lines as Json[]), line]), movera_credit_minor: 1_000 }).where("trip_id", "=", tripId).execute();
     await answer(tripId, askId, "accept");
-    const real = await more(tripId, 50);
-    await finish(tripId, 50);
+    const real = await more(tripId, MID);
+    await finish(tripId, MID);
     const t = await row(tripId);
     expect([Number(t.fare_minor), Number(t.cash_collected_minor), Number(t.movera_credit_minor)]).toEqual([agreed + real.total, agreed + real.total - 1_000, 1_000]);
   });
@@ -370,7 +379,8 @@ describe("at the same moment", () => {
     const { tripId, askId, agreed } = await asked("card");
     await driver.moveTo(PLACES.medborgar);
     await sim.db.deleteFrom("trip_locations").where("trip_id", "=", tripId).execute();
-    const real = await more(tripId, 45);
+    await onBoard(tripId, MID);
+    const real = await more(tripId, MID);
     const [a, done] = await Promise.all([answer(tripId, askId, "accept"), driver.command(tripId, "complete")]);
     expect(done.status, JSON.stringify(done.body)).toBe(200);
     const t = await row(tripId);
@@ -405,8 +415,8 @@ describe("card rides", () => {
     const first = Math.ceil(agreed * 1.2);
     expect((await answer(tripId, askId, "accept")).status).toBe(200);
     expect(Number(F.ops("hold").at(-1)!["amountMinor"])).toBe(Math.ceil(max * 1.2) - first);
-    const real = await more(tripId, 50);
-    expect((await finish(tripId, 50)).status).toBe(200);
+    const real = await more(tripId, MID);
+    expect((await finish(tripId, MID)).status).toBe(200);
     await cardSweep(sim.db, sim.clock.now);
     expect(F.totalPaid()).toBe(agreed + real.total);
     expect((await row(tripId)).card_state).toBe("captured");
@@ -442,7 +452,7 @@ describe("card rides", () => {
     expect((await answer(tripId, askId, "accept")).status).toBe(200);
     expect((await sim.db.selectFrom("trip_card_holds").select("payment_intent_id").where("trip_id", "=", tripId).execute()).map((h) => h.payment_intent_id)).toEqual([lost.intentId]);
 
-    await finish(tripId, 50);
+    await finish(tripId, MID);
     const b = await asked("card");
     const gone = (await prepareLongRideHold(sim.db, rider.id, b.tripId, { askId: b.askId, answer: "accept" }, sim.clock.now))!;
     await F.card.cancel(gone.intentId);

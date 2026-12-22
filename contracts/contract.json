@@ -9453,7 +9453,7 @@
         "POST /auth/refresh",
         "POST /auth/sign-out"
       ],
-      "openNote": "A closed list, checked in one place before any route runs: a route that is not named here, also every new one, is refused. Routes that need no sign-in are not touched. GET /rider/profile is the account status (Rider.status, Rider.moderation). The push routes are open only so that support's answer reaches the phone. The app's Idempotency-Key and all write limits count as usual. His tickets and messages are his own only, as before. v0.18.235: while a ride is going, GET /rider/trips/active is also open (runningRide.active).",
+      "openNote": "A closed list, checked in one place before any route runs: a route that is not named here, also every new one, is refused. Routes that need no sign-in are not touched. GET /rider/profile is the account status (Rider.status, Rider.moderation). The push routes are open only so that support's answer reaches the phone. The app's Idempotency-Key and all write limits count as usual. His tickets and messages are his own only, as before. v0.18.235: GET /rider/trips/active is also open (runningRide.active).",
       "refused": "Every other call with the rider's token: 403 forbidden, reason account_suspended, projection = Rider.moderation (the existing answer). So no price, booking, ride, chat with a driver, card, payment, wallet, promotion, saved place, profile change or notification list.",
       "limits": {
         "maxOpenTickets": 3,
@@ -9461,7 +9461,7 @@
         "rule": "Tighter than for others, counted by the server per rider while he is blocked, over all his phones: at most maxOpenTickets open or pending tickets (one more: 409 conflict, reason support_ticket_limit) and at most messagesPerDay messages in the last 24 hours, the first text of a ticket included (one more: 429 rate_limited, reason support_message_limit, with Retry-After). The usual write limits count too. Tickets Movera opened do not count."
       },
       "runningRide": {
-        "rule": "SAFETY: a ride that is going when the rider is blocked is not cut off. While it has not ended, exactly the calls in `open` stay open, for THAT ride only (its id in the path; GET /rider/trips/active has no id: see active), and its live stream (GET /trips/{tripId}/events) stays open and ends with the ride; when it has ended they are refused too. No new ride and no change of route, price or payment. A booked ride whose driver is not on the way yet is not a ride that is going. A closed list of exact method + path: a route that is not named here is refused, also another route under /trips/{tripId}.",
+        "rule": "SAFETY: a ride that is going when the rider is blocked is not cut off. While it has not ended, exactly the calls in `open` stay open, for THAT ride only (its id in the path; GET /rider/trips/active has no id and is not refused when no ride is going: see active), and its live stream (GET /trips/{tripId}/events) stays open and ends with the ride; when it has ended they are refused too. No new ride and no change of route, price or payment. A booked ride whose driver is not on the way yet is not a ride that is going. A closed list of exact method + path: a route that is not named here is refused, also another route under /trips/{tripId}.",
         "ruleBefore0_18_235": "Replaced in v0.18.235 (kept, Rule 21): SAFETY: a ride that is going when the rider is blocked is not cut off. While it has not ended, exactly the calls in `open` stay open, for THAT ride only (its id in the path), and its live stream (GET /trips/{tripId}/events) stays open and ends with the ride; when it has ended they are refused too. No new ride and no change of route, price or payment. A booked ride whose driver is not on the way yet is not a ride that is going. A closed list of exact method + path: a route that is not named here is refused, also another route under /trips/{tripId}.",
         "open": [
           "GET /rider/trips/active",
@@ -9478,7 +9478,7 @@
           "POST /rider/trips/{tripId}/sos",
           "POST /rider/trips/{tripId}/ride-check"
         ],
-        "active": "v0.18.235 (Fable 3, safety): GET /rider/trips/active gives a blocked rider the ride that is going, so an app restart or another phone finds it again. It returns that ride only (200). When no ride of his is going, also when he only has a booked ride whose driver is not on the way yet: 403 forbidden, reason account_suspended, like every other closed call (never 204). A rider who is not blocked: unchanged."
+        "active": "v0.18.235 (Fable 3, safety): GET /rider/trips/active gives a blocked rider the ride that is going, so an app restart or another phone finds it again. It returns that ride only (200). When no ride of his is going, also when he only has a booked ride whose driver is not on the way yet: 204, as for every rider, so the app knows for certain that nothing is going. A rider who is not blocked: unchanged."
       },
       "app": "The rider app shows the paused / blocked screen (riderText) with 'Contact support', which opens the support pages, and 'Sign out'."
     }
@@ -17649,11 +17649,11 @@
       "card": "card, apple_pay, google_pay: Accept first places an EXTRA hold for the part of maxPrice the ride's holds do not cover, made as in cardPayments.routeChangeHold. The bank refuses, or asks for a check: HTTP 402, code conflict, reason payment_declined; the hold is released, the state is declined, the agreed price stays and the rider is not asked again. (Advice, waits for the owner.) Never a switch to pay in the car.",
       "cash": "The driver collects the final price, at most maxPrice (TripProjection.cashToCollect at the end)."
     },
-    "projection": "TripProjection.longRide, only in mode on and only once asked. Rider: { askId, state, agreedPrice, maxPrice, askedAt, answeredAt? }. Driver: nothing until the rider accepted, then the same fields. Admin: also reasons and driverLeftRoute. Sent as a trip_projection event without a version change, also on GET /trips/{tripId}. State: open, accepted, continued, declined (the bank said no), ended (the rider ended the ride), closed (a route change, or the ride ended with no answer). A state an app does not know is shown as nothing.",
+    "projection": "TripProjection.longRide, only in mode on and only once asked. Rider: { askId, state, agreedPrice, maxPrice, askedAt, answeredAt?, reasons } (reasons picks the words, textRule). Driver: nothing until the rider accepted, then the same fields without reasons. Admin: also driverLeftRoute. Sent as a trip_projection event without a version change, also on GET /trips/{tripId}. State: open, accepted, continued, declined (the bank said no), ended (the rider ended the ride), closed (a route change, or the ride ended with no answer). A state an app does not know is shown as nothing.",
     "answer": "POST /trips/{tripId}/long-ride/answer { askId, answer: accept | continue } (rider, own ride, Idempotency-Key) → 200 TripProjection. The same answer again = 200, nothing changes; an accept after continue, or any answer after the state is final: 409 conflict, reason long_ride_not_open. Wrong askId: the same 409. Accept and the end of the ride at the same moment: the ride's row lock decides, one of them is first.",
     "push": {
       "rule": "The rider gets one push when he is asked and one reminder after reminderMinutes while the state is open. Always sent (it is about money). kind trip_update, data { tripId, moment: long_ride }, deepLink movera://trips/{tripId}. Never in mode measure.",
-      "title": "texts.title",
+      "title": "texts.title or texts.titleKm (textRule)",
       "body": "texts.pushBody"
     },
     "admin": {
@@ -17667,7 +17667,8 @@
       "Commission on the extra part: the zone's normal rule.",
       "The lawyer's answer, for Sweden and for France, before mode on."
     ],
-    "textsStatus": "en title, subtitle, buttons and the end question: the approved pictures Da10 and Db5 (Rules mockups/delay-2026-12-19-v2). The line under the buttons (info): approved in en, sv and fr. Every other sv and fr text, pushBody and driverAccepted: proposals, they wait for the owner.",
+    "textRule": "The app picks the words from longRide.reasons. minutes and percent are both time. Time only: title, subtitle. km only: titleKm, subtitleKm. Time and km: title, subtitleBoth. No reasons, or none the app knows: title and no subtitle.",
+    "textsStatus": "titleKm, subtitleKm and subtitleBoth: words by Fable 1 (2026-12-22). en title, subtitle, buttons and the end question: the approved pictures Da10 and Db5 (Rules mockups/delay-2026-12-19-v2). The line under the buttons (info): approved in en, sv and fr. Every other sv and fr text, pushBody and driverAccepted: proposals, they wait for the owner.",
     "texts": {
       "title": {
         "en": "Your ride is taking longer than expected",
@@ -17678,6 +17679,21 @@
         "en": "It will take more time than planned",
         "sv": "Den tar mer tid än planerat",
         "fr": "Il prendra plus de temps que prévu"
+      },
+      "titleKm": {
+        "en": "Your ride is longer than expected",
+        "sv": "Din resa blir längre än väntat",
+        "fr": "Votre trajet est plus long que prévu"
+      },
+      "subtitleKm": {
+        "en": "The way is longer than planned",
+        "sv": "Vägen blir längre än planerat",
+        "fr": "L'itinéraire est plus long que prévu"
+      },
+      "subtitleBoth": {
+        "en": "It will take more time and the way is longer than planned",
+        "sv": "Den tar mer tid och vägen blir längre än planerat",
+        "fr": "Il prendra plus de temps et l'itinéraire est plus long que prévu"
       },
       "now": {
         "en": "Now",
