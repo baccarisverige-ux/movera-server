@@ -75,7 +75,7 @@ async function outage(seconds: number) {
 describe("B1.23: no mass offline after an outage", () => {
   it("a 6-minute outage, restart: the first run sets 0 drivers offline and releases no booked ride; a silent driver goes after the grace", async () => {
     // A holds a booked ride and stays online; B holds one and is offline until his go-online time (as the app asks).
-    const heldByA = await bookAndHold(a, 70);
+    const heldByA = await bookAndHold(a, 71); // not the same minute as B: the same ride twice from one rider is one ride (sameBooked.ts)
     const heldByB = await bookAndHold(b, 70);
     await tapOffline(b);
     expect(await statuses()).toEqual(["online", "offline", "online"]);
