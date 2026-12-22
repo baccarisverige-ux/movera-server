@@ -673,7 +673,9 @@ export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settle
     .where(notBackedOff(sql<string>`trips.trip_id`, now))
     .where((eb) =>
       eb.or([
-        eb.and([eb("kind", "=", "live"), eb("hold_expires_at", "<=", soon)]),
+        // Payment audit 1 (2026-12-22): never while a live ride has no driver: nobody may be waiting any more. A driver
+        // who takes it later gets its new hold in the next run.
+        eb.and([eb("kind", "=", "live"), eb("driver_id", "is not", null), eb("hold_expires_at", "<=", soon)]),
         eb.and([eb("kind", "=", "scheduled"), eb("scheduled_at", "<=", new Date(now.getTime() + REHOLD_BEFORE_PICKUP_MS)), eb("hold_expires_at", "<", sql<Date>`scheduled_at + interval '12 hours'`)]),
       ]),
     )

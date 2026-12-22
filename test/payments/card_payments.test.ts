@@ -234,7 +234,7 @@ describe("2-3 hold at booking", () => {
     const pm = await savedCard();
     const { body } = await bookCard("card", pm);
     const old = (await tripRow(body["tripId"])).payment_intent_id;
-    await sim.database.db.updateTable("trips").set({ hold_expires_at: new Date(sim.clock.now.getTime() + 60_000) }).where("trip_id", "=", body["tripId"]).execute();
+    await sim.database.db.updateTable("trips").set({ driver_id: driver.id, hold_expires_at: new Date(sim.clock.now.getTime() + 60_000) }).where("trip_id", "=", body["tripId"]).execute();
     calls.length = 0;
     expect((await sweep()).renewed).toBe(1);
     expect(ops("hold")).toHaveLength(1);

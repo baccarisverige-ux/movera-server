@@ -146,7 +146,7 @@ describe("10 SHOULD server", () => {
     const tripId = (await rider.book()).tripId;
     const pi = (await fake.card.hold({ amountMinor: 500, currency: "SEK", customerId: "c", paymentMethodId: "pm", metadata: { purpose: "ride_fare", tripId }, idempotencyKey: `rn:${tripId}` })).id;
     const ends = new Date(sim.clock.now.getTime() + 3_600_000);
-    await db.updateTable("trips").set({ payment_method: "card", payment_method_id: `pm_card__${rider.id}`, payment_intent_id: pi, hold_amount_minor: 500, hold_expires_at: ends, card_state: "held" }).where("trip_id", "=", tripId).execute();
+    await db.updateTable("trips").set({ driver_id: driver.id, payment_method: "card", payment_method_id: `pm_card__${rider.id}`, payment_intent_id: pi, hold_amount_minor: 500, hold_expires_at: ends, card_state: "held" }).where("trip_id", "=", tripId).execute();
     fake.reset();
     fake.state.declineHold = true;
     let at = sim.clock.now.getTime();
