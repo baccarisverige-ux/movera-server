@@ -28,6 +28,8 @@ export function driverMomentOf(before: Pick<TripRow, "driver_id" | "next_after_t
     if (command === "end_early") return "rider_ended_early";
     return null;
   }
+  // v0.18.246 (bookedRide.cancelledByBlock): Movera itself cancels it; the driver reads the same words as at an admin's cancel.
+  if (actor === "system" && command === "system_cancel") return "admin_cancelled";
   if (actor === "admin") {
     if (command === "cancel") return "admin_cancelled";
     if (command === "reassign") return "admin_reassigned";
