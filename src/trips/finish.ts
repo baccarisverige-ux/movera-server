@@ -348,15 +348,15 @@ export async function resendReceipt(trx: Trx, who: Principal, tripId: string, bo
   const receipt = await receiptOf(trx, trip, "admin");
   const lang = await languageOf(trx, "riders", trip.rider_id, trip.zone_id);
   const date = trip.ended_at!.toISOString().slice(0, 10);
+  const { texts, ...text } = noticeTexts(lang, (l) => ({ title: TEXTS_RECEIPT["resendTitle"]![l]!, body: fill(TEXTS_RECEIPT["resendBody"]![l]!, { date, amount: amountText(receipt.total, l) }) }));
   const notificationId = await notify(trx, {
     audience: "rider",
     subjectId: trip.rider_id,
     kind: "receipt",
-    title: TEXTS_RECEIPT["resendTitle"]![lang]!,
-    body: fill(TEXTS_RECEIPT["resendBody"]![lang]!, { date, amount: amountText(receipt.total, lang) }),
+    ...text,
     deepLink: `movera-rider://trips/${tripId}/receipt`, // v0.18.49 §71 (owner Q9): trips/{id}
     tripId,
-    data: { tripId },
+    data: { tripId, texts },
   }, now);
   await audit(trx, { adminId: who.subjectId, action: "trip.receipt_resend", targetType: "trip", targetId: tripId, zoneId: trip.zone_id, detail: { reason: body.reason, notificationId }, at: now });
   return { tripId, notificationId, sentAt: now.toISOString() };
