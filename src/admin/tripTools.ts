@@ -75,6 +75,8 @@ export async function openTripCase(trx: Trx, who: Principal, tripId: string, bod
       category: body.category,
       subject: body.subject,
       priority: body.category === "safety" ? "high" : "normal",
+      // v0.18.231: he writes first, so his next answer does not greet.
+      worked_by: [who.subjectId],
       created_at: now,
       updated_at: now,
       last_message_at: now,

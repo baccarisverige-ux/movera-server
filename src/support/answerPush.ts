@@ -20,21 +20,36 @@ export const SUPPORT_ANSWER_PUSH: Spec = (contract as unknown as { support: { an
 
 type Ticket = { ticket_id: string; opened_by: "rider" | "driver" | "admin"; visible_to_person?: boolean | null; rider_id: string | null; driver_id: string | null; zone_id: string | null; country?: string | null };
 
+type Person = { audience: "rider" | "driver"; subjectId: string };
+function personOf(ticket: Pick<Ticket, "rider_id" | "driver_id">): Person | null {
+  if (ticket.rider_id) return { audience: "rider", subjectId: ticket.rider_id };
+  return ticket.driver_id ? { audience: "driver", subjectId: ticket.driver_id } : null;
+}
+
+/**
+ * v0.18.66 §87: the one notice-language rule: the person's language, else the ticket's country (its zone's, else its
+ * own), else the person's zone's country; TN fr; else en. Null when the person is not there. Also the language of the
+ * automatic messages (v0.18.231, contract.json#supportDesk.autoMessages.language).
+ */
+export async function answerLanguage(ex: Executor, ticket: Pick<Ticket, "rider_id" | "driver_id" | "zone_id" | "country">): Promise<Lang | null> {
+  const to = personOf(ticket);
+  if (to === null) return null;
+  const person =
+    to.audience === "rider"
+      ? await ex.selectFrom("riders").select("language").where("rider_id", "=", to.subjectId).executeTakeFirst()
+      : await ex.selectFrom("drivers").select("language").where("driver_id", "=", to.subjectId).executeTakeFirst();
+  if (!person) return null;
+  return ownLanguage(person.language)
+    ?? pickNoticeLanguage(null, (await zoneCountry(ex, ticket.zone_id)) ?? ticket.country ?? (await personCountry(ex, to.audience, to.subjectId)));
+}
+
 /** Writes the notice inside the command's transaction (the dispatcher sends it after commit). Returns the notice id, or null when nobody is told. */
 export async function pushSupportAnswer(ex: Executor, ticket: Ticket, now: Date): Promise<string | null> {
   if (ticket.opened_by === "admin" && ticket.visible_to_person !== true) return null;
-  const audience = ticket.driver_id && !ticket.rider_id ? "driver" : ticket.rider_id ? "rider" : null;
-  if (audience === null) return null;
-  const subjectId = audience === "rider" ? ticket.rider_id! : ticket.driver_id!;
-  const person =
-    audience === "rider"
-      ? await ex.selectFrom("riders").select("language").where("rider_id", "=", subjectId).executeTakeFirst()
-      : await ex.selectFrom("drivers").select("language").where("driver_id", "=", subjectId).executeTakeFirst();
-  if (!person) return null;
-  // v0.18.66 §87: the one notice-language rule: the person's language, else the ticket's country (its zone's, else
-  // its own), else the person's zone's country; TN fr; else en.
-  const language: Lang = ownLanguage(person.language)
-    ?? pickNoticeLanguage(null, (await zoneCountry(ex, ticket.zone_id)) ?? ticket.country ?? (await personCountry(ex, audience, subjectId)));
+  const to = personOf(ticket);
+  const language = await answerLanguage(ex, ticket);
+  if (to === null || language === null) return null;
+  const { audience, subjectId } = to;
   return notify(ex, {
     audience,
     subjectId,

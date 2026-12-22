@@ -11,6 +11,7 @@ import { permissionsOf, isAdminRole } from "../admin/permissions.js";
 import * as desk from "./desk.js";
 import { pokeAlerts } from "../alerts/detector.js";
 import { pushSupportAnswer } from "./answerPush.js";
+import { greet, sendAuto, unreadForPerson } from "./autoMessages.js";
 import { moveraNotice } from "./moveraMessage.js";
 
 /**
@@ -52,11 +53,15 @@ type TicketRow = {
   feedback_at?: Date | null;
   /** v0.18.112 BQ-A04 (migration 0112, desk.refreshWaiting). */
   waiting_since?: Date | null;
+  /** v0.18.231 (migration 0215). */
+  worked_by?: string[];
+  feedback_stars?: number | null;
+  person_read_n?: string;
 };
-type MessageRow = { message_id: string; sender: "rider" | "driver" | "support"; text: string; at: Date; admin_name?: string | null; admin_first?: string | null };
+type MessageRow = { message_id: string; sender: "rider" | "driver" | "support"; text: string; at: Date; n?: string; auto?: string | null; admin_name?: string | null; admin_first?: string | null };
 
 /** v0.18.15: `person` = the rider's / driver's own view (support names = first name only, QO-2); `extra` = admin desk fields. */
-export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opts: { person?: boolean; extra?: Record<string, unknown> | undefined } = {}) {
+export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opts: { person?: boolean; unread?: boolean; extra?: Record<string, unknown> | undefined } = {}) {
   // v0.18.18 (owner "Real name from Team"): the first name set in Team; never an e-mail. The person's apps fall back
   // to the first word of the name only when it is not an e-mail (older accounts).
   // Checker LOW4: without a first name the apps show only "Movera Support" (no word of the old name).
@@ -79,15 +84,18 @@ export function ticketView(row: TicketRow, messages?: readonly MessageRow[], opt
     origin: row.origin ?? "person",
     // v0.18.202: admin views only: the person wrote last and no support message came after (desk.refreshWaiting).
     ...(opts.person ? {} : { unreadForAdmin: row.waiting_since != null }),
+    // v0.18.231 (personUnread): the person's own views only.
+    ...(opts.unread === undefined ? {} : { unread: opts.unread }),
     ...(messages
       ? {
           messages: messages.map((m) => {
             const name = m.sender === "support" ? nameOf(m) : undefined;
-            return { messageId: m.message_id, from: m.sender, text: m.text, at: m.at.toISOString(), ...(name ? { adminName: name, ...(opts.person ? { supportName: name } : {}) } : {}) };
+            return { messageId: m.message_id, from: m.sender, text: m.text, at: m.at.toISOString(), ...(m.auto ? { auto: m.auto } : {}), ...(name ? { adminName: name, ...(opts.person ? { supportName: name } : {}) } : {}) };
           }),
         }
       : {}),
-    ...(row.feedback_text && row.feedback_at ? { feedback: { text: row.feedback_text, at: row.feedback_at.toISOString() } } : {}),
+    // v0.18.231: text is "" when the person gave only stars (older admins read it).
+    ...(row.feedback_at ? { feedback: { ...(row.feedback_stars ? { stars: row.feedback_stars } : {}), text: row.feedback_text ?? "", at: row.feedback_at.toISOString() } } : {}),
     ...(opts.extra ?? {}),
   };
 }
@@ -96,7 +104,7 @@ async function messagesOf(ex: Executor, ticketId: string): Promise<MessageRow[]>
   return ex
     .selectFrom("ticket_messages")
     .leftJoin("admins", "admins.admin_id", "ticket_messages.admin_id")
-    .select(["ticket_messages.message_id", "ticket_messages.sender", "ticket_messages.text", "ticket_messages.at", "admins.first_name as admin_first", "admins.name as admin_name"])
+    .select(["ticket_messages.n", "ticket_messages.auto", "ticket_messages.message_id", "ticket_messages.sender", "ticket_messages.text", "ticket_messages.at", "admins.first_name as admin_first", "admins.name as admin_name"])
     .where("ticket_messages.ticket_id", "=", ticketId)
     .orderBy("ticket_messages.n")
     .execute();
@@ -172,10 +180,11 @@ export async function openTicket(trx: Trx, who: Who, body: { tripId?: string; ca
     .returningAll()
     .executeTakeFirstOrThrow();
   await trx.insertInto("ticket_messages").values({ message_id: newId("tmg", now.getTime()), ticket_id: ticketId, sender: who.actor, admin_id: null, text: body.text, at: now }).execute();
+  await sendAuto(trx, row as TicketRow, "person_wrote", now);
   await desk.refreshWaiting(trx, ticketId);
   // v0.18.23: the "Support ticket waiting" admin alert at once.
   await pokeAlerts(trx, now);
-  return ticketView(row as TicketRow, await messagesOf(trx, ticketId), { person: true });
+  return ownTicket(trx, who, ticketId, now);
 }
 
 const ownColumn = (who: Who) => (who.actor === "rider" ? "rider_id" : "driver_id");
@@ -183,7 +192,7 @@ const ownColumn = (who: Who) => (who.actor === "rider" ? "rider_id" : "driver_id
 /** GET /support/tickets: the person's own tickets, newest change first. */
 export async function ownTickets(ex: Executor, who: Who, input: { cursor?: string; limit: number; status?: string }) {
   // v0.18.9: cases an admin opened are internal; the person does not see them.
-  let q = ex.selectFrom("support_tickets").selectAll().where(ownColumn(who), "=", who.subjectId).where((eb) => eb.or([eb("opened_by", "!=", "admin"), eb("visible_to_person", "=", true)]));
+  let q = ex.selectFrom("support_tickets").selectAll().select(unreadForPerson.as("unread")).where(ownColumn(who), "=", who.subjectId).where((eb) => eb.or([eb("opened_by", "!=", "admin"), eb("visible_to_person", "=", true)]));
   if (input.status) q = q.where("status", "=", input.status as TicketRow["status"]);
   if (input.cursor) {
     const c = readCursor(input.cursor);
@@ -192,16 +201,21 @@ export async function ownTickets(ex: Executor, who: Who, input: { cursor?: strin
   const rows = await q.orderBy("updated_at", "desc").orderBy("ticket_id", "desc").limit(input.limit + 1).execute();
   const page = rows.slice(0, input.limit);
   const last = page[page.length - 1];
-  return { items: page.map((r) => ticketView(r as TicketRow)), nextCursor: rows.length > input.limit && last ? cursorOf(last.updated_at, last.ticket_id) : null };
+  return { items: page.map((r) => ticketView(r as TicketRow, undefined, { unread: r.unread === true })), nextCursor: rows.length > input.limit && last ? cursorOf(last.updated_at, last.ticket_id) : null };
 }
 
 /** GET /support/tickets/{ticketId}: one own ticket with the messages (the admins' answers included). */
-export async function ownTicket(ex: Executor, who: Who, ticketId: string, now: Date = new Date()) {
+export async function ownTicket(ex: Executor, who: Who, ticketId: string, now: Date = new Date(), preview = false) {
   const row = await ex.selectFrom("support_tickets").selectAll().where("ticket_id", "=", ticketId).where(ownColumn(who), "=", who.subjectId).where((eb) => eb.or([eb("opened_by", "!=", "admin"), eb("visible_to_person", "=", true)])).executeTakeFirst();
   if (row === undefined) throw notFound("No such ticket.", "ticket_not_found");
   // v0.18.202 (contract.json#driverNoticeGroups.moveraSend.readOnOpen): opening the ticket reads its notices.
   await ex.updateTable("notifications").set({ read_at: now }).where("audience", "=", who.actor).where("subject_id", "=", who.subjectId).where("read_at", "is", null).where(sql<boolean>`data->>'ticketId' = ${ticketId}`).execute();
-  return ticketView(row as TicketRow, await messagesOf(ex, ticketId), { person: true });
+  const messages = await messagesOf(ex, ticketId);
+  // v0.18.231 (personUnread): read up to the newest message in this answer; written only when it moves.
+  const newest = messages.at(-1)?.n;
+  // An admin's preview of the app only looks.
+  if (newest !== undefined && !preview) await ex.updateTable("support_tickets").set({ person_read_n: newest }).where("ticket_id", "=", ticketId).where("person_read_n", "<", newest).execute();
+  return ticketView(row as TicketRow, messages, { person: true, unread: false });
 }
 
 /** v0.18.15 (owner QO-1, chat-style): the person writes on their own ticket; it is open again for the desk. */
@@ -217,13 +231,13 @@ export async function writeOwnTicket(trx: Trx, who: Who, ticketId: string, text:
   return ownTicket(trx, who, ticketId);
 }
 
-/** v0.18.15 (owner "Not rating only comment suggestions"): an optional comment once the ticket is solved; no stars. */
-export async function giveFeedback(trx: Trx, who: Who, ticketId: string, text: string, now: Date) {
+/** v0.18.231 (contract.json#supportDesk.feedback): stars and / or a comment, once, when the conversation is over. */
+export async function giveFeedback(trx: Trx, who: Who, ticketId: string, given: { stars?: number | undefined; text?: string | undefined }, now: Date) {
   const row = await trx.selectFrom("support_tickets").selectAll().where("ticket_id", "=", ticketId).where(ownColumn(who), "=", who.subjectId).where((eb) => eb.or([eb("opened_by", "!=", "admin"), eb("visible_to_person", "=", true)])).forUpdate().executeTakeFirst();
   if (row === undefined) throw notFound("No such ticket.", "ticket_not_found");
   if (row.status !== "resolved" && row.status !== "closed") throw new ApiError("invalid_transition", "This ticket is not solved yet.", { reason: "ticket_not_solved" });
-  if (row.feedback_text) throw new ApiError("invalid_transition", "You already left a comment.", { reason: "feedback_given" });
-  await trx.updateTable("support_tickets").set({ feedback_text: text.trim(), feedback_at: now }).where("ticket_id", "=", ticketId).execute();
+  if (row.feedback_at) throw new ApiError("invalid_transition", "You already rated this conversation.", { reason: "feedback_given" });
+  await trx.updateTable("support_tickets").set({ feedback_text: given.text?.trim() ?? "", feedback_stars: given.stars ?? null, feedback_at: now }).where("ticket_id", "=", ticketId).execute();
   return ownTicket(trx, who, ticketId);
 }
 
@@ -327,6 +341,7 @@ export type DeskCommand =
   | { verb: "topic"; category: string }
   | { verb: "waiting"; waiting: boolean }
   | { verb: "solve"; note?: string | undefined }
+  | { verb: "finish"; text?: string | undefined }
   | { verb: "reopen"; reason: string }
   | { verb: "case"; reason: string };
 
@@ -340,7 +355,11 @@ export async function adminDeskCommand(trx: Trx, who: Principal, ticketId: strin
   if (command.verb !== "claim" && command.verb !== "leave") assertMine(who, row);
   const r = { ...row, country: row.country ?? null, assigned_admin_id: row.assigned_admin_id ?? null, incident_id: row.incident_id ?? null };
   switch (command.verb) {
-    case "claim": await desk.claim(trx, who, r, now); break;
+    case "claim":
+      await desk.claim(trx, who, r, now);
+      if ((await greet(trx, row, who.subjectId, now)) > 0) await pushSupportAnswer(trx, row, now);
+      break;
+    case "finish": await finishTicket(trx, who, row, command.text, now); break;
     case "leave": await desk.leave(trx, who, r, now); break;
     case "assign": await desk.assign(trx, who, r, command, now, (role) => (isAdminRole(role) ? permissionsOf(role) : [])); break;
     case "topic": await desk.setTopic(trx, who, r, command.category, now); break;
@@ -353,6 +372,24 @@ export async function adminDeskCommand(trx: Trx, who: Principal, ticketId: strin
   return adminTicket(trx, who, ticketId, now);
 }
 
+/** A staff member's answer on the ticket; his first one here greets the person just before it (v0.18.231). */
+async function writeAnswer(trx: Trx, who: Principal, row: TicketRow, text: string, now: Date): Promise<void> {
+  await greet(trx, row, who.subjectId, now);
+  await trx.insertInto("ticket_messages").values({ message_id: newId("tmg", now.getTime()), ticket_id: row.ticket_id, sender: "support", admin_id: who.subjectId, text, at: now }).execute();
+  await trx.updateTable("support_tickets").set({ updated_at: now, last_message_at: now, ...(row.first_reply_at ? {} : { first_reply_at: now }) }).where("ticket_id", "=", row.ticket_id).execute();
+}
+
+/** v0.18.231 (contract.json#supportDesk.finish): the answer (if any), the `finished` messages, solved; one push for all. */
+async function finishTicket(trx: Trx, who: Principal, row: TicketRow, text: string | undefined, now: Date): Promise<void> {
+  if (row.status === "closed") throw new ApiError("invalid_transition", "This ticket is closed.", { reason: "ticket_closed" });
+  if (row.status === "resolved") throw new ApiError("invalid_transition", "This ticket is already solved.", { reason: "ticket_not_open" });
+  if (text !== undefined) await writeAnswer(trx, who, row, text, now);
+  const autos = await sendAuto(trx, row, "finished", now, who.subjectId);
+  await desk.finish(trx, who, { ...row, country: row.country ?? null, assigned_admin_id: row.assigned_admin_id ?? null, incident_id: row.incident_id ?? null }, text !== undefined, now);
+  if (text !== undefined && row.origin === "movera") await moveraNotice(trx, row, text, undefined, now);
+  else if (text !== undefined || autos > 0) await pushSupportAnswer(trx, row, now);
+}
+
 /**
  * POST /admin/tickets/{ticketId}/reply: the answer goes on the ticket; the status is pending unless said otherwise.
  * Solved or closed (plan job 19) ends the claim, so a colleague can reopen the ticket.
@@ -362,8 +399,8 @@ export async function adminReply(trx: Trx, who: Principal, ticketId: string, bod
   assertMine(who, row);
   if (row.status === "closed") throw new ApiError("invalid_transition", "This ticket is closed.", { reason: "ticket_closed" });
   const status = body.status ?? "pending";
-  await trx.insertInto("ticket_messages").values({ message_id: newId("tmg", now.getTime()), ticket_id: ticketId, sender: "support", admin_id: who.subjectId, text: body.text, at: now }).execute();
-  await trx.updateTable("support_tickets").set({ status, updated_at: now, last_message_at: now, ...(row.first_reply_at ? {} : { first_reply_at: now }), ...(status === "resolved" ? { solved_by: who.subjectId, solved_at: now } : {}), ...(status === "pending" ? {} : { assigned_admin_id: null }) }).where("ticket_id", "=", ticketId).execute();
+  await writeAnswer(trx, who, row, body.text, now);
+  await trx.updateTable("support_tickets").set({ status, ...(status === "resolved" ? { solved_by: who.subjectId, solved_at: now } : {}), ...(status === "pending" ? {} : { assigned_admin_id: null }) }).where("ticket_id", "=", ticketId).execute();
   await desk.refreshWaiting(trx, ticketId);
   await audit(trx, { adminId: who.subjectId, action: "ticket.reply", targetType: "ticket", targetId: ticketId, zoneId: row.zone_id, detail: { status }, at: now });
   // v0.18.53 §75 (owner Q39): the answer pushes the ticket's owner at once (never for a case the person cannot see).

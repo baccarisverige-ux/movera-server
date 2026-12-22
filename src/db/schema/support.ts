@@ -32,6 +32,24 @@ export interface SupportTicketsTable {
   feedback_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** v0.18.112 BQ-A04 (migration 0112): open + the first rider / driver message with no support answer after it; else NULL. */
   waiting_since: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** v0.18.231 (migration 0215, contract.json#supportDesk.adminState): when the present staff member got the ticket. */
+  taken_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** v0.18.231: the last time it was left: when, why (left | auto | staff_off) and by whom. */
+  left_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  left_reason: ColumnType<"left" | "auto" | "staff_off" | null, "left" | "auto" | "staff_off" | null | undefined, "left" | "auto" | "staff_off" | null>;
+  left_by: ColumnType<string | null, string | null | undefined, string | null>;
+  /** v0.18.231: the staff members who took or answered it, oldest first. */
+  worked_by: ColumnType<string[], string[] | undefined, string[]>;
+  feedback_stars: ColumnType<number | null, number | null | undefined, number | null>;
+  /** v0.18.231 (personUnread): the ticket_messages.n up to which the person has read. */
+  person_read_n: ColumnType<string, string | number | undefined, string | number>;
+}
+
+/** v0.18.231 (migration 0215): which silence message a ticket has got (autoMessages.several: never one twice). */
+export interface TicketAutoSentTable {
+  ticket_id: string;
+  key: string;
+  sent_at: Timestamp;
 }
 
 /** v0.18.15 (migration 0049): Admin › Support › Settings per country. */
@@ -111,6 +129,8 @@ export interface TicketMessagesTable {
   sender: "rider" | "driver" | "support";
   admin_id: string | null;
   text: string;
+  /** v0.18.231 (migration 0215): an automatic message's `when`; NULL = written by a person. */
+  auto: ColumnType<string | null, string | null | undefined, string | null>;
   at: Timestamp;
 }
 

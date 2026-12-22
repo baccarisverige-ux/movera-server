@@ -79,6 +79,8 @@ function ticketBody(raw: unknown): z.infer<typeof TicketBody> {
 }
 /* v0.18.15 support desk (contract.json#supportDesk) */
 const PersonMessageBody = z.object({ text: z.string().trim().min(1).max(5000) });
+/** v0.18.231 (contract.json#supportDesk.feedback): stars, a comment, or both. */
+const FeedbackBody = z.object({ stars: z.number().int().min(1).max(5).optional(), text: z.string().trim().min(1).max(2000).optional() }).refine((b) => b.stars !== undefined || b.text !== undefined, "stars or text is needed");
 const REASON = z.string().min(1).max(500);
 const DESK_BODIES = {
   claim: z.object({}).passthrough(),
@@ -87,13 +89,15 @@ const DESK_BODIES = {
   topic: z.object({ category: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/) }),
   waiting: z.object({ waiting: z.boolean() }),
   solve: z.object({ note: z.string().max(2000).optional() }),
+  // v0.18.231 (contract.json#supportDesk.finish)
+  finish: z.object({ text: z.string().trim().min(1).max(5000).optional() }).strict(),
   reopen: z.object({ reason: REASON }),
   case: z.object({ reason: REASON }),
 } as const;
 const SupportCountry = z.enum(SUPPORT_COUNTRIES as [string, ...string[]]);
 const TopicSettingBody = z.object({ code: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/), on: z.boolean(), firstReplyMin: z.number().int().min(1).max(10080), solveHours: z.number().int().min(1).max(720), assignTo: ID.optional() });
 const ReadyReplyBody = z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/), lang: z.enum(["sv", "fr", "en"]), title: z.string().trim().min(1).max(80), text: z.string().trim().min(1).max(2000) });
-const SupportSettingsBody = z.object({ country: SupportCountry, expectedRev: z.number().int().min(1), topics: z.array(TopicSettingBody).min(1).max(20), replies: z.array(ReadyReplyBody).max(100).optional(), deletionFollowUpDays: z.number().optional() }).passthrough();
+const SupportSettingsBody = z.object({ country: SupportCountry, expectedRev: z.number().int().min(1), topics: z.array(TopicSettingBody).min(1).max(20), replies: z.array(ReadyReplyBody).max(100).optional(), deletionFollowUpDays: z.number().optional(), autoMessages: z.unknown().optional() }).passthrough();
 /* v0.18.15 alerts full flow (contract.json#alertDesk) */
 const ALERT_ID = z.string().regex(/^[A-Za-z0-9_:.-]{1,200}$/);
 const KIND = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
@@ -265,7 +269,7 @@ export async function realDataRoutes(app: FastifyInstance, deps: RealDataDeps): 
   });
   app.get(`${API_PREFIX}/support/tickets/:ticketId`, async (request) => {
     const who = await authenticate(request, guard, ["rider", "driver"]);
-    return ownTicket(deps.db, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId }, param(request, "ticketId"), now());
+    return ownTicket(deps.db, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId }, param(request, "ticketId"), now(), who.preview === true);
   });
   app.get(`${API_PREFIX}/admin/tickets`, async (request) => {
     const who = await authenticateAdmin(request, guard, "support.reply");
@@ -303,8 +307,8 @@ export async function realDataRoutes(app: FastifyInstance, deps: RealDataDeps): 
   app.post(`${API_PREFIX}/support/tickets/:ticketId/feedback`, async (request, reply) => {
     const who = await authenticate(request, guard, ["rider", "driver"]);
     const ticketId = param(request, "ticketId");
-    const body = parseBody(z.object({ text: z.string().trim().min(1).max(2000) }), request.body);
-    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 201, body: await giveFeedback(trx, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId }, ticketId, body.text, now()) }));
+    const body = parseBody(FeedbackBody, request.body);
+    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 201, body: await giveFeedback(trx, { actor: who.actor as "rider" | "driver", subjectId: who.subjectId }, ticketId, body, now()) }));
     return reply.status(result.status).send(result.body);
   });
   app.get(`${API_PREFIX}/support/topics`, async (request) => {

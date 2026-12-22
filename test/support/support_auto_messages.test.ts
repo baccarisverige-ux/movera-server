@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { sql } from "kysely";
 import { sweepAlerts } from "../../src/alerts/detector.js";
 import { contract } from "../../src/contract/contract.js";
 import { fakeOsrm, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
@@ -33,6 +34,11 @@ async function open(who: Rider | Driver = rider, extra: Json = {}): Promise<stri
 const messages = async (id: string, who: Rider | Driver = rider) => (await who.get(`/support/tickets/${id}`)).body["messages"] as Json[];
 const autos = async (id: string, who: Rider | Driver = rider) => (await messages(id, who)).map((m) => m["auto"] ?? m["from"]);
 const pushes = async (id: string) => (await sim.db.selectFrom("notifications").select(["kind", "deep_link"]).where("deep_link", "like", `%${id}`).execute()).length;
+/** Everything on the ticket happened this much earlier (moving the clock itself would end every sign-in). */
+async function age(id: string, seconds: number) {
+  await sql`UPDATE ticket_messages SET at = at - make_interval(secs => ${seconds}) WHERE ticket_id = ${id}`.execute(sim.db);
+  await sql`UPDATE support_tickets SET waiting_since = waiting_since - make_interval(secs => ${seconds}) WHERE ticket_id = ${id}`.execute(sim.db);
+}
 const sweep = () => sim.db.transaction().execute((trx) => sweepAlerts(trx, sim.clock.now));
 
 beforeAll(async () => {
@@ -146,11 +152,17 @@ describe("the beginning", () => {
   it("a ticket only GIVEN to somebody greets when he answers; no first name = no greeting; an internal case gets none", async () => {
     await on("support_took");
     const id = await open();
+    // the owner has no first name in Team
     await owner.post(`/admin/tickets/${id}/claim`, {});
     await owner.post(`/admin/tickets/${id}/assign`, { adminId: anna.id, reason: "Knows it" });
     expect(await autos(id)).toEqual(["rider"]);
     await anna.post(`/admin/tickets/${id}/reply`, { text: "Hello." });
     expect(await autos(id)).toEqual(["rider", "support_took", "support"]);
+    const internal = await open();
+    await sim.db.updateTable("support_tickets").set({ opened_by: "admin", visible_to_person: false }).where("ticket_id", "=", internal).execute();
+    await anna.post(`/admin/tickets/${internal}/claim`, {});
+    expect(await pushes(internal)).toBe(0);
+    expect((await anna.get(`/admin/tickets/${internal}`)).body["messages"]).toHaveLength(1);
   });
 });
 
@@ -158,24 +170,24 @@ describe("silence (the 30-second check)", () => {
   it("support_silent: after its minutes, once per silence; a new one after an answer and a new message; never a push", async () => {
     await on("support_silent");
     const id = await open();
-    await sim.advance(9 * 60);
+    await age(id, 9 * 60);
     await sweep();
     expect(await autos(id)).toEqual(["rider"]);
-    await sim.advance(61);
+    await age(id, 61);
     await Promise.all([sweep(), sweep()]);
-    await sim.advance(3600);
+    await age(id, 3600);
     await sweep();
     expect(await autos(id)).toEqual(["rider", "support_silent"]);
     // more words in the same silence start no new one
     await rider.post(`/support/tickets/${id}/messages`, { text: "Hello?" });
-    await sim.advance(3600);
+    await age(id, 3600);
     await sweep();
     expect(await autos(id)).toEqual(["rider", "support_silent", "rider"]);
     expect((await anna.get(`/admin/tickets/${id}`)).body).toMatchObject({ unreadForAdmin: true });
     await anna.post(`/admin/tickets/${id}/reply`, { text: "Here." });
     await rider.post(`/support/tickets/${id}/messages`, { text: "And this?" });
     expect(await pushes(id)).toBe(1);
-    await sim.advance(601);
+    await age(id, 601);
     await sweep();
     expect((await autos(id)).slice(3)).toEqual(["support", "rider", "support_silent"]);
     expect(await pushes(id)).toBe(1);
@@ -188,14 +200,14 @@ describe("silence (the 30-second check)", () => {
     await anna.post(`/admin/tickets/${id}/reply`, { text: "Which ride?" });
     await anna.post(`/admin/tickets/${solved}/reply`, { text: "Done.", status: "resolved" });
     const movera = (await owner.post(`/admin/drivers/${driver.id}/message`, { text: "News" })).body["ticketId"] as string;
-    await sim.advance(86_400 - 60);
+    for (const t of [id, solved, movera]) await age(t, 86_400 - 60);
     await sweep();
     expect(await autos(id)).toEqual(["rider", "support"]);
-    await sim.advance(61);
+    for (const t of [id, solved, movera]) await age(t, 61);
     await sweep();
     // a second answer without a word from the person is the same silence
     await anna.post(`/admin/tickets/${id}/reply`, { text: "Are you there?" });
-    await sim.advance(2 * 86_400);
+    await age(id, 2 * 86_400);
     await sweep();
     expect(await autos(id)).toEqual(["rider", "support", "person_silent", "support"]);
     expect(await pushes(id)).toBe(3);

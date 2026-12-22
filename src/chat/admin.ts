@@ -92,7 +92,7 @@ export async function adminMessagePerson(trx: Trx, who: Principal, actor: "rider
     ticket_id: ticketId, opened_by: "admin", visible_to_person: true,
     rider_id: actor === "rider" ? personId : null, driver_id: null,
     trip_id: null, zone_id: zoneId, country, category: "help", subject: "Message from Movera Support",
-    priority: "normal", assigned_admin_id: who.subjectId, first_reply_at: now,
+    priority: "normal", assigned_admin_id: who.subjectId, taken_at: now, worked_by: [who.subjectId], first_reply_at: now,
     created_at: now, updated_at: now, last_message_at: now,
   }).returningAll().executeTakeFirstOrThrow();
   await trx.insertInto("ticket_messages").values({ message_id: newId("tmg", now.getTime()), ticket_id: ticketId, sender: "support", admin_id: who.subjectId, text, at: now }).execute();

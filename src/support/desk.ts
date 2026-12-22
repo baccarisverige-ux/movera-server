@@ -7,6 +7,7 @@ import { audit } from "../admin/audit.js";
 import { lockTrip } from "../db/tripLog.js";
 import { openIncident, openOf } from "../safety/incidents.js";
 import { isAdminRole, permissionsOf } from "../admin/permissions.js";
+import { AUTO_DEFAULTS, checkAutoMessages, type AutoMessage } from "./autoList.js";
 
 /**
  * Support desk (contract v0.18.15 §37, contract.json#supportDesk; owner 2026-11-02 decisions/other-support-promos.md
@@ -17,18 +18,20 @@ import { isAdminRole, permissionsOf } from "../admin/permissions.js";
 type TopicSetting = { code: string; on: boolean; firstReplyMin: number; solveHours: number; assignTo?: string | undefined };
 /** v0.18.15 (owner "Yes"): a ready reply in one language. */
 export type ReadyReply = { id: string; lang: "sv" | "fr" | "en"; title: string; text: string };
-export type SupportSettings = { country: string; rev: number; replies: ReadyReply[]; topics: TopicSetting[]; deletionFollowUpDays: number; updatedAt?: string; updatedBy?: string };
+export type SupportSettings = { country: string; rev: number; replies: ReadyReply[]; topics: TopicSetting[]; deletionFollowUpDays: number; autoMessages: AutoMessage[]; updatedAt?: string; updatedBy?: string };
 
 const DESK = (contract as unknown as {
   supportDesk: { settings: { countries: string[]; defaults: { replies: ReadyReply[]; topics: TopicSetting[]; deletionFollowUpDays: number } }; caseIncidentKind: string };
 }).supportDesk;
 export const SUPPORT_COUNTRIES: readonly string[] = DESK.settings.countries;
+/** v0.18.231 (contract.json#supportDesk.fallbackCountry): whose a ticket with no zone and no country is. */
+export const SUPPORT_FALLBACK_COUNTRY: string = (contract as unknown as { configDefaults: { supportFallbackCountry: string } }).configDefaults.supportFallbackCountry;
 const DELETION_CATEGORY: string = (contract as unknown as { deletionFollowUp: { category: string } }).deletionFollowUp.category;
 const CATEGORIES: readonly string[] = (contract as unknown as { support: { categories: string[] } }).support.categories;
 
 export function defaultSettings(country: string): SupportSettings {
   const d = DESK.settings.defaults;
-  return { country, rev: 1, replies: d.replies.map((r) => ({ ...r })), topics: d.topics.map((t) => ({ ...t })), deletionFollowUpDays: d.deletionFollowUpDays };
+  return { country, rev: 1, replies: d.replies.map((r) => ({ ...r })), topics: d.topics.map((t) => ({ ...t })), deletionFollowUpDays: d.deletionFollowUpDays, autoMessages: AUTO_DEFAULTS.map((m) => ({ ...m, text: { ...m.text } })) };
 }
 
 /** v0.18.188 (contract.json#deletionFollowUp.deadline, owner "Yes, 30 days alert"): 1-365 days, else the default. */
@@ -47,15 +50,28 @@ function merged(country: string, doc: unknown, rev: number, updatedAt?: Date, up
     replies: Array.isArray(raw.replies) ? raw.replies : base.replies,
     topics: base.topics.map((t) => ({ ...t, ...(saved.get(t.code) ?? {}), code: t.code })),
     deletionFollowUpDays: followUpDays(raw.deletionFollowUpDays, base.deletionFollowUpDays),
+    // v0.18.231: never saved = the defaults; a saved list is the whole list (a removed standard message stays removed).
+    autoMessages: Array.isArray(raw.autoMessages) ? raw.autoMessages : base.autoMessages,
     ...(updatedAt ? { updatedAt: updatedAt.toISOString() } : {}),
     ...(updatedBy ? { updatedBy } : {}),
   };
 }
 
 export async function settingsOf(ex: Executor, country: string | null): Promise<SupportSettings> {
-  const c = country ?? "SE";
+  const c = country ?? SUPPORT_FALLBACK_COUNTRY;
   const row = await ex.selectFrom("support_settings").selectAll().where("country", "=", c).executeTakeFirst();
   return row ? merged(c, row.doc, row.rev, row.updated_at, row.updated_by) : defaultSettings(c);
+}
+
+/** v0.18.231: the settings of every country that saved them (a country that never did has every automatic message off). */
+export async function savedSettings(ex: Executor): Promise<SupportSettings[]> {
+  const rows = await ex.selectFrom("support_settings").selectAll().orderBy("country").execute();
+  return rows.map((row) => merged(row.country, row.doc, row.rev, row.updated_at, row.updated_by));
+}
+
+/** The country whose team, settings and time limits a ticket has: its zone's, else its own, else the fallback. */
+export async function ticketCountry(ex: Executor, ticket: { zone_id: string | null; country?: string | null }): Promise<string> {
+  return (await countryOfZone(ex, ticket.zone_id)) ?? ticket.country ?? SUPPORT_FALLBACK_COUNTRY;
 }
 
 export async function countryOfZone(ex: Executor, zoneId: string | null): Promise<string | null> {
@@ -101,7 +117,7 @@ export async function adminGetSettings(ex: Executor, who: Principal, country: st
   return { ...(await settingsOf(ex, country)), agents: await countryAgents(ex, country) };
 }
 
-export async function adminPutSettings(trx: Trx, who: Principal, body: { country: string; expectedRev: number; topics: TopicSetting[]; replies?: ReadyReply[] | undefined; deletionFollowUpDays?: number | undefined }, now: Date): Promise<SupportSettings> {
+export async function adminPutSettings(trx: Trx, who: Principal, body: { country: string; expectedRev: number; topics: TopicSetting[]; replies?: ReadyReply[] | undefined; deletionFollowUpDays?: number | undefined; autoMessages?: unknown }, now: Date): Promise<SupportSettings> {
   if (!(await coversCountry(trx, who, body.country))) throw new ApiError("forbidden", "This country is outside your scope.", { reason: "zone_out_of_scope" });
   const codes = body.topics.map((t) => t.code);
   if (new Set(codes).size !== codes.length || codes.some((c) => !CATEGORIES.includes(c)) || codes.length !== CATEGORIES.length) {
@@ -109,6 +125,7 @@ export async function adminPutSettings(trx: Trx, who: Principal, body: { country
   }
   if (!body.topics.some((t) => t.on)) throw badRequest("At least one topic must be on.", "topics_required");
   if (body.deletionFollowUpDays !== undefined && followUpDays(body.deletionFollowUpDays, -1) === -1) throw badRequest(`deletionFollowUpDays must be whole days from ${FOLLOW_UP_DAYS_MIN} to ${FOLLOW_UP_DAYS_MAX}.`, "invalid_body");
+  const autoMessages = body.autoMessages === undefined ? undefined : checkAutoMessages(body.autoMessages);
   for (const topic of body.topics) {
     if (!topic.assignTo) continue;
     const admin = await trx.selectFrom("admins").select(["role", "active", "zone_ids"]).where("admin_id", "=", topic.assignTo).executeTakeFirst();
@@ -121,15 +138,18 @@ export async function adminPutSettings(trx: Trx, who: Principal, body: { country
   const locked = await trx.selectFrom("support_settings").select("rev").where("country", "=", body.country).forUpdate().executeTakeFirstOrThrow();
   if (locked.rev !== body.expectedRev) throw new ApiError("version_mismatch", "Someone saved the support settings first. Load them again.");
   const before = await settingsOf(trx, body.country);
+  const kept = (await trx.selectFrom("support_settings").select("doc").where("country", "=", body.country).executeTakeFirstOrThrow()).doc as Partial<SupportSettings>;
+  // Without the field the stored list is kept (an older admin tab); a country that never saved one stays on the defaults.
+  const autoList = autoMessages ?? kept.autoMessages;
   const replies = body.replies ?? before.replies;
   if (new Set(replies.map((r) => r.id)).size !== replies.length) throw badRequest("Every ready reply needs its own id.", "invalid_body");
-  const doc = { replies: replies.map(({ id, lang, title, text }) => ({ id, lang, title: title.trim(), text: text.trim() })), topics: body.topics.map(({ code, on, firstReplyMin, solveHours, assignTo }) => ({ code, on, firstReplyMin, solveHours, ...(assignTo ? { assignTo } : {}) })), deletionFollowUpDays: body.deletionFollowUpDays ?? before.deletionFollowUpDays };
+  const doc = { replies: replies.map(({ id, lang, title, text }) => ({ id, lang, title: title.trim(), text: text.trim() })), topics: body.topics.map(({ code, on, firstReplyMin, solveHours, assignTo }) => ({ code, on, firstReplyMin, solveHours, ...(assignTo ? { assignTo } : {}) })), deletionFollowUpDays: body.deletionFollowUpDays ?? before.deletionFollowUpDays, ...(autoList ? { autoMessages: autoList } : {}) };
   await trx
     .insertInto("support_settings")
     .values({ country: body.country, doc: JSON.stringify(doc), updated_at: now, updated_by: who.subjectId })
     .onConflict((oc) => oc.column("country").doUpdateSet({ doc: JSON.stringify(doc), rev: locked.rev + 1, updated_at: now, updated_by: who.subjectId }))
     .execute();
-  await audit(trx, { adminId: who.subjectId, action: "support.settings", targetType: "support_settings", targetId: body.country, detail: { before: { replies: before.replies, topics: before.topics, deletionFollowUpDays: before.deletionFollowUpDays }, after: doc }, at: now });
+  await audit(trx, { adminId: who.subjectId, action: "support.settings", targetType: "support_settings", targetId: body.country, detail: { before: { replies: before.replies, topics: before.topics, deletionFollowUpDays: before.deletionFollowUpDays, autoMessages: before.autoMessages }, after: doc }, at: now });
   return settingsOf(trx, body.country);
 }
 
@@ -163,7 +183,7 @@ export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Da
   const zones = zoneIds.length ? await ex.selectFrom("zones").select(["zone_id", "country"]).where("zone_id", "in", zoneIds).execute() : [];
   const countryOf = new Map(zones.map((z) => [z.zone_id, z.country as string | null]));
   // Plan job 19: a ticket without a zone has its own country's time limits.
-  const limitsCountry = (r: DeskRow) => (r.zone_id ? countryOf.get(r.zone_id) : null) ?? r.country ?? "SE";
+  const limitsCountry = (r: DeskRow) => (r.zone_id ? countryOf.get(r.zone_id) : null) ?? r.country ?? SUPPORT_FALLBACK_COUNTRY;
   const settings = new Map<string, SupportSettings>();
   for (const c of new Set(rows.map(limitsCountry))) settings.set(c, await settingsOf(ex, c));
   const adminIds = [...new Set(rows.map((r) => r.assigned_admin_id).filter((a): a is string => Boolean(a)))];
@@ -252,7 +272,7 @@ export async function assertTopicOn(ex: Executor, zoneId: string | null, categor
 /**
  * v0.18.112 BQ-A04 (contract.json#supportDesk.inboxOrder.waitingSince, migration 0112): while the ticket is open, the
  * time of the first rider / driver message with no support answer after it (ticket_messages.n gives the order); else
- * NULL. Called after every message and status change, so the inbox reads it from one indexed column.
+ * NULL. An automatic message is never an answer (v0.18.231). Called after every message and status change, so the inbox reads it from one indexed column.
  */
 export async function refreshWaiting(trx: Executor, ticketId: string): Promise<void> {
   await trx
@@ -261,7 +281,7 @@ export async function refreshWaiting(trx: Executor, ticketId: string): Promise<v
       waiting_since: sql<Date | null>`CASE WHEN support_tickets.status = 'open' THEN (
         SELECT min(m.at) FROM ticket_messages m
         WHERE m.ticket_id = support_tickets.ticket_id AND m.sender <> 'support'
-          AND m.n > coalesce((SELECT max(s.n) FROM ticket_messages s WHERE s.ticket_id = support_tickets.ticket_id AND s.sender = 'support'), 0)
+          AND m.n > coalesce((SELECT max(s.n) FROM ticket_messages s WHERE s.ticket_id = support_tickets.ticket_id AND s.sender = 'support' AND s.auto IS NULL), 0)
       ) END`,
     })
     .where("ticket_id", "=", ticketId)
@@ -325,6 +345,13 @@ export async function solve(trx: Trx, who: Principal, row: Row, note: string | u
   await refreshWaiting(trx, row.ticket_id);
   // The note is private: only in the audit log, never on the ticket the person reads.
   await audit(trx, { adminId: who.subjectId, action: "ticket.solve", targetType: "ticket", targetId: row.ticket_id, zoneId: row.zone_id, detail: { before: row.status, ...(note ? { note } : {}) }, at: now });
+}
+
+/** v0.18.231 (contract.json#supportDesk.finish): the end of a conversation; the caller has sent the answer, if any. */
+export async function finish(trx: Trx, who: Principal, row: Row, answered: boolean, now: Date) {
+  await trx.updateTable("support_tickets").set({ status: "resolved", solved_by: who.subjectId, solved_at: now, assigned_admin_id: null, updated_at: now }).where("ticket_id", "=", row.ticket_id).execute();
+  await refreshWaiting(trx, row.ticket_id);
+  await audit(trx, { adminId: who.subjectId, action: "ticket.finish", targetType: "ticket", targetId: row.ticket_id, zoneId: row.zone_id, detail: { before: row.status, answered }, at: now });
 }
 
 export async function reopen(trx: Trx, who: Principal, row: Row, reason: string, now: Date) {
