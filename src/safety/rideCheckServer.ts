@@ -249,14 +249,16 @@ async function roadLineOf(trx: Trx, trip: TripRow, router: Router | undefined): 
 }
 
 /**
- * With no road line: how far (km) the farthest place the trip starts from or passes is from the drop-off. The car is off
- * only when it is farther from the drop-off than this, so a road that swings away from the straight line is never "off".
- * After an accepted route change the trip starts from where the car was at that moment, not from the old pickup.
+ * With no road line: where the trip starts from. After an accepted route change the trip starts from where the car was
+ * at that moment, not from the old pickup. `known` = false: a route change with no good position before it (the start
+ * is then the old pickup, which may not be on the new way at all).
  */
-async function farthestStartKm(trx: Trx, trip: TripRow): Promise<number> {
+async function startOf(trx: Trx, trip: TripRow): Promise<{ start: LatLng; known: boolean }> {
   let start = pointOf(trip.pickup);
+  let known = true;
   const change = trip.route_change as { status?: string; answeredAt?: string } | null;
   if (change?.status === "accepted" && change.answeredAt) {
+    known = false;
     const then = await trx
       .selectFrom("trip_locations")
       .select(["lat", "lng"])
@@ -266,11 +268,20 @@ async function farthestStartKm(trx: Trx, trip: TripRow): Promise<number> {
       .orderBy("measured_at", "desc")
       .limit(1)
       .executeTakeFirst();
-    if (then) start = pointOf(then);
+    if (then) {
+      start = pointOf(then);
+      known = true;
+    }
   }
-  const dropoff = pointOf(trip.dropoff);
-  return Math.max(...[start, ...((trip.stops as unknown[]) ?? []).map(pointOf)].map((p) => haversineKm(p, dropoff)));
+  return { start, known };
 }
+
+/**
+ * D14 (L-OFFROUTE-SIDEWAYS): with no road line, the straight line start → stops → drop-off is also measured, less this
+ * much for roads that bend away from it. A car more than offRouteKm + 1 km beside that line is off, even when it is
+ * not farther from the drop-off than the start was. With a road line this is not used.
+ */
+export const STRAIGHT_LINE_SLACK_KM = 1;
 
 /** The newest positions that make "two in a row": the last one at least 10 s before the newest, and all after it. */
 export function lastTwo(fixes: readonly Fix[]): readonly Fix[] | null {
@@ -288,9 +299,16 @@ async function kmOffRoute(trx: Trx, trip: TripRow, settings: RideCheckSettings, 
   let off: (at: LatLng) => number;
   if (line) off = (at) => kmFromRoute(at, line);
   else {
+    // No road line, two rules, the larger counts. (1) Farther from the drop-off than the farthest place the trip starts
+    // from or passes, so a road that swings away from the straight line is never "off". (2) D14: beside the straight
+    // line start → stops → drop-off by more than STRAIGHT_LINE_SLACK_KM, so a car driven sideways is seen too.
     const dropoff = pointOf(trip.dropoff);
-    const start = await farthestStartKm(trx, trip);
-    off = (at) => haversineKm(at, dropoff) - start;
+    const { start, known } = await startOf(trx, trip);
+    const stops = ((trip.stops as unknown[]) ?? []).map(pointOf);
+    const farthest = Math.max(...[start, ...stops].map((p) => haversineKm(p, dropoff)));
+    const straight = [start, ...stops, dropoff];
+    // A route change with no known start: only rule (1), as before D14 (the old pickup is no start for the new way).
+    off = (at) => Math.max(haversineKm(at, dropoff) - farthest, known ? kmFromRoute(at, straight) - STRAIGHT_LINE_SLACK_KM : -Infinity);
   }
   return last.every((f) => off(f) > settings.offRouteKm) ? off(last[last.length - 1]!) : null;
 }
