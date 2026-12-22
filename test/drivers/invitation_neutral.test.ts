@@ -283,7 +283,10 @@ describe("20 invitations in 24 hours for one fleet", () => {
     for (let i = 0; i < 20; i++) expect((await invite(`+4673800${String(i).padStart(4, "0")}`)).statusCode).toBe(201);
     const refused = [];
     for (const kind of KINDS) {
-      const { requestId: _id, ...body } = (await invite(phones[kind])).json();
+      const res = await invite(phones[kind]);
+      // ANSWERS-F 18:02: the wait is the Retry-After header (contract errors.shape has no retryAfterSeconds in the body).
+      expect(Number(res.headers["retry-after"]), kind).toBeGreaterThan(0);
+      const { requestId: _id, ...body } = res.json();
       refused.push(JSON.stringify(body));
       expect(body).toMatchObject({ code: "rate_limited", reason: "fleet_invite_limit", details: ["max=20"], message: "This fleet has sent 20 invitations in the last 24 hours. Try again later." });
     }
