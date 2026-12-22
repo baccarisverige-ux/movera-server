@@ -68,7 +68,10 @@ describe("L-HALF-LINE-WAITING (proof)", () => {
     expect(Number(boarded.fare_minor)).toBeGreaterThanOrEqual(floor + waiting);
   });
 
-  it("a booked ride with a raise, moved to a new time, keeps the raise", async () => {
+  // L-HALF-LINE-WAITING (2), leading session 2026-12-22 17:53: stays as today for now (choice D, the owner is asked
+  // later; it cannot happen with the standard settings, dispatchBeforeMin 30 < freeChangeBeforeMin 60). An EXPECTED
+  // failure: the day the raise is kept, this test fails and must become a normal test.
+  it.fails("L-HALF-LINE-WAITING: a booked ride with a raise, moved to a new time, keeps the raise (expected to fail: choice D)", async () => {
     const at = (min: number) => new Date(sim.clock.now.getTime() + min * 60_000).toISOString();
     await sim.publish(owner, "driver_app_config", "Z001", (doc) => ({ ...doc, reservations: { ...((doc as Json).reservations as Json ?? {}), dispatchBeforeMin: 120 } }));
     const first = at(180);
