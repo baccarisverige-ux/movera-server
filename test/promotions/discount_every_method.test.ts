@@ -823,5 +823,64 @@ describe("pre-check: more of each rule", () => {
       osrm.set({ distance: 8000, duration: 1080 });
     }
   });
+
+  it.each(["cash", "card"])("R8, %s: a no-show: the fee is never discounted; the held discount goes back to the budget", async (method) => {
+    const before = await totals();
+    const { tripId } = await ride(method);
+    await drive(driver, tripId, "arrived");
+    await sim.advance(6 * 60);
+    const res = await driver.command(tripId, "no-show", { reasonCode: "rider_no_show" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body["cancellation"]).toMatchObject({ fee: { amountMinor: 6500, currency: "SEK" } });
+    expect((await promoHold(tripId)).state).toBe("released");
+    expect(await totals()).toEqual(before);
+    expect(await credits(tripId)).toEqual([]);
+  });
+
+  it("R8: the rider cancels after the free minutes at the pickup: the fee is the full fee; the held discount goes back", async () => {
+    const before = await totals();
+    const { tripId } = await ride("card");
+    await drive(driver, tripId, "arrived");
+    await sim.advance(6 * 60);
+    const res = await rider.command(tripId, "cancel", { reasonCode: "plans_changed" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body["cancellation"]).toMatchObject({ fee: { amountMinor: 6500, currency: "SEK" }, feeKind: "no_show" });
+    expect((await promoHold(tripId)).state).toBe("released");
+    expect(await totals()).toEqual(before);
+  });
+
+  it("R9: a raised price before a driver takes it: the discount stays the booked one", async () => {
+    await driver.moveTo(PLACES.nearSergels);
+    const quote = await price("card");
+    const discount = minor(quote["appliedDiscount"]["amount"])!;
+    const res = await book(quote, "card");
+    expect(res.status).toBe(201);
+    const tripId = res.body["tripId"] as string;
+    const up = await rider.post(`/trips/${tripId}/raise-price`, { expectedVersion: (await rider.trip(tripId))["version"], increase: { amountMinor: 2000, currency: "SEK" } });
+    expect(up.status, JSON.stringify(up.body)).toBeLessThan(300);
+    await sim.tick();
+    expect((await driver.accept((await driver.offerFor(tripId))!)).status).toBe(200);
+    await drive(driver, tripId, "in_trip");
+    await finish(tripId);
+    await sweep();
+    const r = await receipt(tripId);
+    expect(lineOf(r["fareLines"])).toBe(discount);
+  });
+
+  it("R5: a card part under the bank's smallest charge: nothing is held, nothing charged, Movera carries it", async () => {
+    const quote = await price("card");
+    const full = minor(quote["total"])!;
+    const discount = minor(quote["appliedDiscount"]["amount"])!;
+    await sim.db.transaction().execute((trx) => creditWallet(trx, rider.id, { amountMinor: full - discount - 100, currency: "SEK" }, null, sim.clock.now, "adjustment"));
+    const { tripId } = await ride("card");
+    expect(F.ops("hold")).toEqual([]);
+    await drive(driver, tripId, "in_trip");
+    await finish(tripId);
+    await sweep();
+    expect(F.totalPaid()).toBe(0);
+    const r = await receipt(tripId);
+    expect([minor(r["cardPart"]), minor(r["cardPaid"]), minor(r["walletPaid"])]).toEqual([100, 0, full - discount - 100]);
+    expect(lineOf(r["fareLines"])).toBe(discount);
+  });
 });
 
