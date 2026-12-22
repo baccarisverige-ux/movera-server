@@ -2,6 +2,7 @@ import { sql } from "kysely";
 import type { Executor } from "../db/db.js";
 import { badRequest, notFound } from "../http/errors.js";
 import { newId } from "../ids.js";
+import { ownLanguage } from "./noticeLanguage.js";
 import { DRIVER_HIDDEN_KINDS, noticeGroupOf, NOTICE_GROUPS, type NoticeGroup } from "./groups.js";
 
 /**
@@ -125,6 +126,17 @@ function bellRows(ex: Executor, who: { audience: Audience; subjectId: string }) 
   return q;
 }
 
+/**
+ * The reader's own language (the first half of noticeLanguage's rule). None set: the row stays as written, because
+ * noticeLanguage already chose the trip country's or the person's country's language when the notice was written.
+ */
+async function readerLanguage(ex: Executor, who: { audience: Audience; subjectId: string }) {
+  const person = who.audience === "rider"
+    ? await ex.selectFrom("riders").select("language").where("rider_id", "=", who.subjectId).executeTakeFirst()
+    : await ex.selectFrom("drivers").select("language").where("driver_id", "=", who.subjectId).executeTakeFirst();
+  return ownLanguage(person?.language);
+}
+
 export async function listNotifications(ex: Executor, who: { audience: Audience; subjectId: string }, input: { cursor?: string | undefined; limit: number; unreadOnly?: boolean | undefined; group?: NoticeGroup[] | undefined; excludeGroup?: NoticeGroup[] | undefined }) {
   // v0.18.6: push-only rows (bell = false, the new-offer push) are never bell notices.
   let q = bellRows(ex, who).selectAll();
@@ -141,11 +153,9 @@ export async function listNotifications(ex: Executor, who: { audience: Audience;
   const rows = await q.orderBy("created_at", "desc").orderBy("notification_id", "desc").limit(input.limit + 1).execute();
   const page = rows.slice(0, input.limit) as unknown as NotificationRow[];
   const last = page[page.length - 1];
-  const person = who.audience === "rider"
-    ? await ex.selectFrom("riders").select("language").where("rider_id", "=", who.subjectId).executeTakeFirst()
-    : await ex.selectFrom("drivers").select("language").where("driver_id", "=", who.subjectId).executeTakeFirst();
+  const language = await readerLanguage(ex, who);
   return {
-    items: page.map((r) => notificationView(r, person?.language)),
+    items: page.map((r) => notificationView(r, language)),
     nextCursor: rows.length > input.limit && last ? Buffer.from(`${last.created_at.toISOString()}|${last.notification_id}`).toString("base64url") : null,
   };
 }
@@ -155,7 +165,7 @@ export async function markNotificationRead(ex: Executor, who: { audience: Audien
   const row = await ex.selectFrom("notifications").selectAll().where("notification_id", "=", notificationId).executeTakeFirst();
   if (row === undefined || row.audience !== who.audience || row.subject_id !== who.subjectId || row.bell === false) throw notFound("No such notification.", "notification_not_found");
   if (row.read_at === null) await ex.updateTable("notifications").set({ read_at: now }).where("notification_id", "=", notificationId).execute();
-  return notificationView({ ...(row as unknown as NotificationRow), read_at: row.read_at ?? now });
+  return notificationView({ ...(row as unknown as NotificationRow), read_at: row.read_at ?? now }, await readerLanguage(ex, who));
 }
 
 /** Unread notices of one kind, for a badge. */
