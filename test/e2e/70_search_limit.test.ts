@@ -2,6 +2,7 @@ import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { forgetLiveDocuments } from "../../src/config/service.js";
 import { END, NO_END, ROUND } from "../../src/dispatch/runtime/shared.js";
+import { endEndlessSearches } from "../../src/dispatch/runtime/endlessSearches.js";
 import { scheduleTimer } from "../../src/jobs/timers.js";
 import { PLACEHOLDER_CARD_ID } from "../../src/promotions/cards.js";
 import { bookAndAccept, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "./harness.js";
@@ -84,7 +85,7 @@ describe("the end after the default 15 minutes", () => {
     expect(await timersOf(tripId)).toEqual([]);
     const seen = await rider.trip(tripId);
     expect(seen.cancellation?.fee ?? null).toBeNull();
-    expect(seen.searchStep?.kind ?? null).not.toBe("no_driver_nearby");
+    expect(seen.searchStep).toMatchObject({ kind: "no_driver_found", message: "No driver available right now. You pay nothing. Try again in a moment." });
   });
 
   it("the rider gets the 'no driver found' push once, has no active ride, and can book again", async () => {
@@ -175,6 +176,33 @@ describe("when the clock starts", () => {
     expect(await status(tripId)).toBe("expired");
   });
 
+  /** Six minutes in, `restart` starts the search again: it is still on at 20 minutes and ends 15 minutes after the restart. */
+  async function wholeLimitAgain(restart: (tripId: string) => Promise<{ status: number; body: Json }>) {
+    const { tripId } = await rider.book({ categoryId: "economy" });
+    await sim.advance(6 * 60);
+    const res = await restart(tripId);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    await sim.advance(LIMIT - 10);
+    expect(await status(tripId)).toMatch(OPEN);
+    await sim.advance(15);
+    expect(await status(tripId)).toBe("expired");
+  }
+
+  it("the rider raises the price: the whole 15 minutes again", () => wholeLimitAgain((tripId) => rider.command(tripId, "raise-price", { increase: { amountMinor: 2000, currency: "SEK" } })));
+
+  it("the rider changes the route: the whole 15 minutes again", () => wholeLimitAgain(async (tripId) => {
+    const { version } = await rider.trip(tripId);
+    const quote = await rider.post(`/trips/${tripId}/route-quote`, { expectedVersion: version, dropoff: PLACES.odenplan, stops: [] });
+    expect(quote.status, JSON.stringify(quote.body)).toBe(201);
+    return rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: version, routeQuoteId: quote.body["routeQuoteId"] });
+  }));
+
+  it("the rider upgrades the category: the whole 15 minutes again", () => wholeLimitAgain(async (tripId) => {
+    const quote = await rider.post(`/trips/${tripId}/upgrade-quote`, {});
+    expect(quote.status, JSON.stringify(quote.body)).toBe(200);
+    return rider.command(tripId, "upgrade", { upgradeQuoteId: quote.body["upgradeQuoteId"] });
+  }));
+
   it("searches that already run at the release (end in year 9999, no end timer) end too: 20 hours old = at once", async () => {
     const { tripId } = await rider.book();
     await sim.advance(5);
@@ -184,6 +212,51 @@ describe("when the clock starts", () => {
     await sim.db.deleteFrom("timers").where("kind", "=", END).where("ref_id", "=", tripId).execute();
     await sim.advance(60);
     expect(await status(tripId)).toBe("expired");
+  });
+});
+
+describe("the start-up step for searches an older version started with no end", () => {
+  /** As the older version left it: started `minutesAgo`, end in year 9999, no end timer; no round either, so only the start-up step can end it. */
+  async function endless(tripId: string, minutesAgo: number) {
+    await sim.db.updateTable("searches").set({ started_at: new Date(sim.clock.now.getTime() - minutesAgo * 60_000), end_at: NO_END }).where("trip_id", "=", tripId).execute();
+    await sim.db.deleteFrom("timers").where("ref_id", "like", `${tripId}%`).execute();
+  }
+  const endOf = async (tripId: string) => (await sim.db.selectFrom("searches").select("end_at").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).end_at;
+  const pushes = async (tripId: string) => (await sim.db.selectFrom("notifications").select("data").where("trip_id", "=", tripId).where("audience", "=", "rider").execute()).filter((n) => (n.data as Json | null)?.["moment"] === "no_driver_found").length;
+
+  it("each gets 15 minutes from its own start: an old one ends at once, a young one later, one push each; a booked ride is left alone; twice is safe", async () => {
+    const old = (await rider.book()).tripId;
+    const young = (await (await sim.rider(1)).book()).tripId;
+    await endless(old, 20 * 60);
+    await endless(young, 10);
+    const booked = (await (await sim.rider(2)).book()).tripId;
+    await endless(booked, 60);
+    await sim.db.updateTable("trips").set({ kind: "scheduled", scheduled_at: new Date(sim.clock.now.getTime() + 3_600_000) }).where("trip_id", "=", booked).execute();
+
+    // Batches of one, on two copies of the server at once; then once more.
+    const given = await Promise.all([endEndlessSearches(sim.db, sim.clock.now, 1), endEndlessSearches(sim.db, sim.clock.now, 1)]);
+    expect(given[0]! + given[1]!).toBe(2);
+    expect(await endEndlessSearches(sim.db, sim.clock.now)).toBe(0);
+    expect(await endOf(young)).toEqual(new Date(sim.clock.now.getTime() + 5 * 60_000));
+    expect(await endOf(booked)).toEqual(NO_END);
+    expect(await timersOf(booked)).toEqual([]);
+
+    await sim.advance(5);
+    expect(await status(old)).toBe("expired");
+    expect(await status(young)).toMatch(OPEN);
+    await sim.advance(5 * 60);
+    expect(await status(young)).toBe("expired");
+    expect([await pushes(old), await pushes(young)]).toEqual([1, 1]);
+    await sim.db.updateTable("trips").set({ kind: "live", scheduled_at: null, status: "cancelled_by_admin", ended_at: sim.clock.now }).where("trip_id", "=", booked).execute();
+  });
+
+  it("it uses 15 minutes, not the zone's number of today", async () => {
+    await setDispatch({ searchStopAfterMin: 60 });
+    const { tripId } = await rider.book();
+    await endless(tripId, 0);
+    await endEndlessSearches(sim.db, sim.clock.now);
+    expect(await endOf(tripId)).toEqual(new Date(sim.clock.now.getTime() + LIMIT * 1000));
+    await setDispatch({ searchStopAfterMin: 15 });
   });
 });
 
@@ -215,6 +288,17 @@ describe("the setting of the zone (DispatchDocument.searchStopAfterMin)", () => 
     const answers: Record<string, number> = {};
     for (const v of [4, 121, 7.5, "15", 5, 120]) answers[JSON.stringify(v)] = await save(v);
     expect(answers).toEqual({ "4": 400, "121": 400, "7.5": 400, '"15"': 400, "5": 200, "120": 200 });
+  });
+});
+
+describe("the setting is kept (an admin page of before this version leaves it out)", () => {
+  it("a save without the field keeps the stored number", async () => {
+    await setDispatch({ searchStopAfterMin: 45 });
+    await sim.publish(owner, "dispatch", "Z001", ({ searchStopAfterMin: _gone, ...rest }) => rest);
+    const { tripId } = await rider.book();
+    const search = await sim.db.selectFrom("searches").select(["started_at", "end_at"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    expect(search.end_at.getTime() - search.started_at.getTime()).toBe(45 * 60_000);
+    await setDispatch({ searchStopAfterMin: 15 });
   });
 });
 

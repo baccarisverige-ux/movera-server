@@ -148,7 +148,7 @@ describe("automatic dispatch at run time", () => {
     expect(still.searchStep).toMatchObject({ kind: "no_driver_nearby" });
   });
 
-  it("Keep waiting? on a live ride wait changes nothing (no end); stop is a free cancel", async () => {
+  it("Keep waiting? on a live ride wait does not move the end (15 min from the start, owner 2026-12-22); stop is a free cancel", async () => {
     await database.db.updateTable("config_live").set({ document: JSON.stringify({ ...sample("dispatch_document"), noDriverNearby: { on: false, afterSec: 300 } }) }).where("doc", "=", "dispatch").where("zone_id", "=", "Z001").execute();
     const tripId = await book();
     for (let t = 0; t < 30; t++) await advance(10);
@@ -159,7 +159,7 @@ describe("automatic dispatch at run time", () => {
     const again = await call(app, "POST", `/trips/${tripId}/keep-waiting`, rider, { answer: "wait" });
     expect(again.json()).toMatchObject({ code: "invalid_transition" });
     const search = await database.db.selectFrom("searches").select(["started_at", "end_at"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
-    expect(search.end_at.toISOString()).toBe("9999-12-31T00:00:00.000Z");
+    expect(search.end_at.getTime() - search.started_at.getTime()).toBe(15 * 60_000);
     for (let t = 0; t < 21; t++) await advance(10);
     expect(["searching", "offered"]).toContain((await tripOf(tripId)).status);
 
