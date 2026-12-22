@@ -11,15 +11,28 @@ import type { StripeCardApi } from "./stripe.js";
  * owner fleet". Until the company's payout is built, no money of a driver who belongs to a company (drivers.fleet_id) and
  * is not its owner (fleets.owner_driver_id) is sent to that driver: no card transfer, no held share, no "Mark as paid".
  * The payout waits as it is, with one admin alert, and goes on when they become the owner. Membership is read live every
- * time. When they leave, the money earned in the company stays the company's: holdLeavingMember below.
+ * time. A payout whose period ended before they joined is their own and goes on (companyPayoutSql). When they leave, the money earned in the company stays the company's: holdLeavingMember below.
  */
 export const COMPANY_STOP_REASON = "payout_goes_to_company";
 const ALERT = "company_payout_stop:";
 const OVER = "company_stop_over";
+const LEFT_TITLE = "A driver left a company with money earned there: the payouts are paused";
 
 /** SQL: the driver whose id is `driverId` (a column reference) is in a company and is not its owner. */
 export const companyMemberSql = (driverId: RawBuilder<unknown>) =>
   sql<boolean>`EXISTS (SELECT 1 FROM drivers cd WHERE cd.driver_id = ${driverId} AND cd.fleet_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM fleets cf WHERE cf.fleet_id = cd.fleet_id AND cf.owner_driver_id = cd.driver_id))`;
+
+/**
+ * SQL: the payout `payoutId` is the company's and waits: its driver is a member, and its period did not end before they
+ * joined (drivers.fleet_linked_at). The week of joining is mixed and waits; so does every payout when no joining time is
+ * known. A held share follows its payout.
+ */
+export const companyPayoutSql = (payoutId: RawBuilder<unknown>) =>
+  sql<boolean>`EXISTS (SELECT 1 FROM payouts cp JOIN drivers cj ON cj.driver_id = cp.driver_id WHERE cp.payout_id = ${payoutId} AND (cp.period_end <= cj.fleet_linked_at) IS NOT TRUE AND ${companyMemberSql(sql.ref("cp.driver_id"))})`;
+
+export async function isCompanyPayout(ex: Executor, payoutId: string): Promise<boolean> {
+  return (await sql<{ company: boolean }>`SELECT ${companyPayoutSql(sql`${payoutId}`)} AS company`.execute(ex)).rows[0]!.company;
+}
 
 export async function isCompanyMember(ex: Executor, driverId: string): Promise<boolean> {
   return (await sql<{ member: boolean }>`SELECT ${companyMemberSql(sql`${driverId}`)} AS member`.execute(ex)).rows[0]!.member;
@@ -28,6 +41,11 @@ export async function isCompanyMember(ex: Executor, driverId: string): Promise<b
 /** 409 for a member; nothing for anyone else. */
 export async function refuseCompanyMember(ex: Executor, driverId: string, message: string): Promise<void> {
   if (await isCompanyMember(ex, driverId)) throw new ApiError("conflict", message, { reason: COMPANY_STOP_REASON });
+}
+
+/** 409 for a payout that is the company's; nothing for any other. */
+export async function refuseCompanyPayout(ex: Executor, payoutId: string, message: string): Promise<void> {
+  if (await isCompanyPayout(ex, payoutId)) throw new ApiError("conflict", message, { reason: COMPANY_STOP_REASON });
 }
 
 /* ---- a transfer claimed before the stop ---- */
@@ -62,18 +80,19 @@ export async function forgetNotSent(ex: Executor, key: string): Promise<void> {
 
 /* ---- the admin alert ---- */
 
-/** SQL: money of the driver waits here: a payout above 0, a held share, or (`unpaid`) earnings not in a payout yet. */
+/** SQL: money of the company waits with this member: a payout above 0, a held share, or (`unpaid`) earnings in no payout yet. */
 const moneyWaits = (driverId: RawBuilder<unknown>, unpaid: boolean) => sql<boolean>`(
-  EXISTS (SELECT 1 FROM payouts p WHERE p.driver_id = ${driverId} AND p.status IN ('pending', 'pending_approval') AND p.amount_minor > 0)
-  OR EXISTS (SELECT 1 FROM card_transfer_items i WHERE i.driver_id = ${driverId} AND i.held AND i.outcome IS NULL)
+  EXISTS (SELECT 1 FROM payouts p WHERE p.driver_id = ${driverId} AND p.status IN ('pending', 'pending_approval') AND p.amount_minor > 0 AND ${companyPayoutSql(sql.ref("p.payout_id"))})
+  OR EXISTS (SELECT 1 FROM card_transfer_items i WHERE i.driver_id = ${driverId} AND i.held AND i.outcome IS NULL AND ${companyPayoutSql(sql.ref("i.payout_id"))})
   ${unpaid ? sql`OR EXISTS (SELECT 1 FROM earnings_entries e WHERE e.driver_id = ${driverId} AND e.payout_id IS NULL GROUP BY e.currency HAVING sum(e.amount_minor - coalesce(e.cash_minor, 0)) > 0)` : sql``})`;
 
 /**
- * One alert per driver and company while money of theirs waits here (a payout above 0 or a held share). It closes by
- * itself when nothing waits any more and opens again when it does; one an admin closed stays closed. The alert of a driver
- * who left (holdLeavingMember) stays open until their payout hold is released.
+ * One alert per driver and company while the company's money waits with them (a payout above 0 or a held share). It closes
+ * by itself when nothing waits any more and opens again when it does; one an admin closed stays closed. The alert of a
+ * driver who left (holdLeavingMember) stays as it is until their payout hold is released, also when they join again.
  */
 export async function companyStopAlerts(db: Executor, now: Date): Promise<void> {
+  const leftAndHeld = sql`(card_alerts.title = ${LEFT_TITLE} AND EXISTS (SELECT 1 FROM drivers h WHERE h.driver_id = card_alerts.driver_id AND h.payout_hold_at IS NOT NULL))`;
   const waiting = sql`
     SELECT ${ALERT} || d.driver_id || ':' || d.fleet_id AS alert_key, d.driver_id, d.zone_ids[1] AS zone_id,
            left('This driver drives for the company ' || coalesce(f.name, '?') || ' and is not its owner, so nothing is sent to the driver. Nothing is lost: the money waits until the company''s payout is built or an admin decides.', 500) AS detail
@@ -83,17 +102,17 @@ export async function companyStopAlerts(db: Executor, now: Date): Promise<void> 
     INSERT INTO card_alerts (alert_key, zone_id, driver_id, title, detail, created_at)
     SELECT w.alert_key, w.zone_id, w.driver_id, 'A company driver''s payout waits: the money goes to the company', w.detail, ${now} FROM (${waiting}) w
     ON CONFLICT (alert_key) DO UPDATE SET solved_at = NULL, solved_by = NULL, title = excluded.title, detail = excluded.detail, created_at = excluded.created_at
-     WHERE card_alerts.solved_by = ${OVER} OR (card_alerts.solved_at IS NULL AND card_alerts.detail IS DISTINCT FROM excluded.detail)`.execute(db);
+     WHERE card_alerts.solved_by = ${OVER} OR (card_alerts.solved_at IS NULL AND card_alerts.detail IS DISTINCT FROM excluded.detail AND NOT ${leftAndHeld})`.execute(db);
   await sql`
-    UPDATE card_alerts a SET solved_at = ${now}, solved_by = ${OVER}
-     WHERE a.solved_at IS NULL AND a.alert_key LIKE ${`${ALERT}%`}
-       AND NOT EXISTS (SELECT 1 FROM (${waiting}) w WHERE w.alert_key = a.alert_key)
-       AND NOT EXISTS (SELECT 1 FROM drivers h WHERE h.driver_id = a.driver_id AND h.payout_hold_at IS NOT NULL AND a.alert_key <> ${ALERT} || h.driver_id || ':' || coalesce(h.fleet_id, ''))`.execute(db);
+    UPDATE card_alerts SET solved_at = ${now}, solved_by = ${OVER}
+     WHERE solved_at IS NULL AND alert_key LIKE ${`${ALERT}%`} AND NOT ${leftAndHeld}
+       AND NOT EXISTS (SELECT 1 FROM (${waiting}) w WHERE w.alert_key = card_alerts.alert_key)`.execute(db);
 }
 
 /* ---- leaving the company ---- */
 
 const HOLD_REASON_MAX = 300;
+const RELEASE_SENDS_ALL = "Releasing the pause sends ALL waiting money to the driver, also the part earned in the company. To pay the company instead: pay it outside and close the payout with Mark as paid.";
 
 /**
  * A driver leaves a company that is not theirs (or is removed), in that transaction, driver row locked, BEFORE fleet_id
@@ -115,8 +134,8 @@ export async function holdLeavingMember(trx: Trx, driverId: string, now: Date): 
   await audit(trx, { adminId: null, action: "payout.hold", targetType: "driver", targetId: driverId, zoneId, detail: { reason: left, fleetId: driver.fleet_id, alreadyHeld: driver.payout_hold_at !== null }, at: now });
   const alert = {
     zone_id: zoneId,
-    title: "A driver left a company with money earned there: the payouts are paused",
-    detail: `This driver left the company ${driver.name.slice(0, 200)} while money earned there waited. It belongs to the company, so nothing is sent. An admin decides, then releases the payout pause on the driver's profile.`,
+    title: LEFT_TITLE,
+    detail: `This driver left the company ${driver.name.slice(0, 120)} with money earned there waiting. It belongs to the company, so the payouts are paused and an admin decides. ${RELEASE_SENDS_ALL}`,
     created_at: now,
     solved_at: null,
     solved_by: null,

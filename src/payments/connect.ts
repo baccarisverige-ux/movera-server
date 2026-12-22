@@ -13,7 +13,7 @@ import { CARD_JOB_LOCK, noteFailure, noteSuccess, notBackedOff, recordOp, stripe
 import type { StripeCardApi } from "./stripe.js";
 import "./cardSchema.js";
 import { baselineFromAccount, driverBankHoldView, driverPayable, noBankHoldSql, runningBankHold } from "./bankChange.js";
-import { companyMemberSql, companyStopAlerts, forgetNotSent, isCompanyMember, maybeSentSql, refuseCompanyMember, sentBefore } from "./companyStop.js";
+import { companyPayoutSql, companyStopAlerts, forgetNotSent, isCompanyMember, isCompanyPayout, maybeSentSql, refuseCompanyMember, sentBefore } from "./companyStop.js";
 
 /**
  * v0.18.223 (contract.json#cardPayments.payout + driverApp): the driver's bank for card rides is a Stripe Connect Express
@@ -144,7 +144,7 @@ async function itemsOf(ex: Executor, payoutId: string, cap: number, now: Date): 
  * Claim (one short transaction, driver then payout locked): the payout is still pending and untransferred; the plan
  * (netted older owes, held-out rides, the amount) is written once as the card_ops row of key card_payout:<payout>.
  * A plan written by an earlier run is reused as it is (the same amount under the same key).
- * Company stop: a company's driver who is not its owner gets no new claim; an earlier one comes back `stopped`: it is
+ * Company stop: a payout that is the company's (companyPayoutSql) gets no new claim; an earlier one comes back `stopped`: it is
  * only recorded if Stripe already made it, never sent.
  */
 async function claimTransfer(db: Db, driverId: string, payoutId: string, skipCurrencies: ReadonlySet<string>, now: Date): Promise<{ plan: TransferPlan; stopped: boolean } | null> {
@@ -161,7 +161,7 @@ async function claimTransfer(db: Db, driverId: string, payoutId: string, skipCur
     if (await trx.selectFrom("card_transfers").select("payout_id").where("payout_id", "=", payoutId).executeTakeFirst()) return null;
     const key = `card_payout:${payoutId}`;
     const before = await trx.selectFrom("card_ops").select("payload").where("op_key", "=", key).executeTakeFirst();
-    const stopped = await isCompanyMember(trx, driverId);
+    const stopped = await isCompanyPayout(trx, payoutId);
     if (before?.payload) {
       const plan = before.payload as TransferPlan;
       if (stopped) return plan.amount > 0 ? { plan, stopped } : null;
@@ -261,8 +261,8 @@ export async function releaseHeldShares(db: Db, card: StripeCardApi, now: Date, 
     // v0.18.226 (payoutHold.bankChange.payable): never released to a driver with a manual hold or a bank change pause.
     .where(sql<boolean>`NOT EXISTS (SELECT 1 FROM drivers hd WHERE hd.driver_id = i.driver_id AND hd.payout_hold_at IS NOT NULL)`)
     .where(noBankHoldSql(sql.ref("i.driver_id"), now))
-    // Company stop: a member's share waits; only one that may already be at Stripe is looked at (to record it).
-    .where(sql<boolean>`(NOT ${companyMemberSql(sql.ref("i.driver_id"))} OR ${maybeSentSql(sql`'card_hold_release:' || i.payout_id || ':' || i.trip_id`)})`)
+    // Company stop: the share of a company's payout waits; only one that may already be at Stripe is looked at (to record it).
+    .where(sql<boolean>`(NOT ${companyPayoutSql(sql.ref("i.payout_id"))} OR ${maybeSentSql(sql`'card_hold_release:' || i.payout_id || ':' || i.trip_id`)})`)
     .limit(limit)
     .execute();
   let released = 0;
@@ -273,9 +273,9 @@ export async function releaseHeldShares(db: Db, card: StripeCardApi, now: Date, 
       // v0.18.226 (payoutHold.bankChange.payable): checked again under his row lock right before the transfer.
       const stopped = await db.transaction().execute(async (trx) => {
         if (!(await driverPayable(trx, item.driver_id, now))) return null;
-        const member = await isCompanyMember(trx, item.driver_id);
-        if (!member) await forgetNotSent(trx, key);
-        return member;
+        const waits = await isCompanyPayout(trx, item.payout_id);
+        if (!waits) await forgetNotSent(trx, key);
+        return waits;
       });
       if (stopped === null) continue;
       // Owner 2026-12-14: after a lost dispute only the part Movera kept (forfeited_minor) stays; the rest is sent.
@@ -353,8 +353,8 @@ export async function transferRunLocked(db: Db, now: Date, limit = 50): Promise<
     .where("p.status", "=", "pending")
     .where("p.amount_minor", ">", "0")
     .where(notBackedOff(sql<string>`'driver:' || a.driver_id`, now))
-    // Company stop: a member is in the run only for a transfer that may already be at Stripe (to record it).
-    .where(sql<boolean>`(NOT ${companyMemberSql(sql.ref("a.driver_id"))} OR ${maybeSentSql(sql`'card_payout:' || p.payout_id`)})`)
+    // Company stop: a company's payout is in the run only for a transfer that may already be at Stripe (to record it).
+    .where(sql<boolean>`(NOT ${companyPayoutSql(sql.ref("p.payout_id"))} OR ${maybeSentSql(sql`'card_payout:' || p.payout_id`)})`)
     .limit(limit)
     .execute();
   // Fable security 10: the platform balance must cover the planned transfers of each currency; if not, an alert for the
@@ -367,7 +367,7 @@ export async function transferRunLocked(db: Db, now: Date, limit = 50): Promise<
     .where("p.status", "=", "pending")
     .where("p.amount_minor", ">", "0")
     .where(({ not, exists, selectFrom }) => not(exists(selectFrom("card_transfers").select("card_transfers.payout_id").whereRef("card_transfers.payout_id", "=", "p.payout_id"))))
-    .where(sql<boolean>`NOT ${companyMemberSql(sql.ref("a.driver_id"))}`)
+    .where(sql<boolean>`NOT ${companyPayoutSql(sql.ref("p.payout_id"))}`)
     .groupBy("p.currency")
     .execute();
   const short = new Set<string>();

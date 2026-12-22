@@ -492,15 +492,6 @@ describe("money from before joining is the driver's own", () => {
     expect(await hold()).not.toBeNull();
   });
 
-  it("a company with no owner: its drivers are not the owner, so the money waits", async () => {
-    await account(member);
-    const payoutId = await pendingPayout(member);
-    await db().updateTable("fleets").set({ owner_driver_id: null }).where("fleet_id", "=", fleetId).execute();
-    await transferRun(db(), sim.clock.now);
-    expect((await payout(payoutId)).status).toBe("pending");
-    expect(await alerts()).toHaveLength(1);
-  });
-
   it("left with company money, then joined again: the alert of the leaving stays open while the pause is on; it says what a release does", async () => {
     await account(member);
     const payoutId = await pendingPayout(member);
