@@ -1,11 +1,11 @@
-# Movera API v0.18.230 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.232 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.230
+  version: 0.18.232
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.230 in this folder; this file must agree with them.
+    v0.18.232 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.230
+  version: 0.18.232
   source: contract.json
 paths:
   /auth/otp/request:
@@ -418,6 +418,7 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
       security: []
+      x-limited-session: true
   /auth/waitlist:
     post:
       operationId: joinWaitlist
@@ -561,6 +562,7 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      x-limited-session: true
   /push/devices:
     post:
       operationId: registerPushDevice
@@ -621,6 +623,7 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      x-limited-session: true
   /push/devices/unregister:
     post:
       operationId: unregisterPushDevice
@@ -666,6 +669,7 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      x-limited-session: true
   /quotes:
     post:
       operationId: createQuotes
@@ -1041,6 +1045,7 @@ paths:
         admins only. v0.18.113 (inAppCalls.callOpenUntil): a completed trip carries callOpenUntil while its zone''s calls
         are on; the apps read it once when the finished trip opens and show the call button until then.'
       x-permission: trips.read
+      x-limited-session: running-ride
     patch:
       operationId: updateTrip
       summary: Move the pickup (v0.18.7); route / payment change later
@@ -1362,6 +1367,7 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      x-limited-session: running-ride
   /trips/{tripId}/end-early:
     post:
       operationId: endTripEarly
@@ -1415,6 +1421,7 @@ paths:
         is pending, so POST /driver/trips/{tripId}/rating works on a cancelled_by_rider trip ended by end_early. The driver
         app shows the cash sheet with this amount (texts.driverRiderEnded), then the rating, never straight Home. Stop waiting
         already charged is kept.'
+      x-limited-session: running-ride
   /trips/{tripId}/cancel-reason:
     post:
       operationId: setCancelReason
@@ -1581,6 +1588,7 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
       x-permission: trips.read
+      x-limited-session: running-ride
   /trips/{tripId}/pin:
     get:
       operationId: getTripPin
@@ -1622,6 +1630,7 @@ paths:
         stream) and GET /trips/{tripId}/pin → PinCode { tripId, pin, expiresAt } (expiresAt = 24 h after booking or the booked
         time; once the trip is over 404 not_found, reason pin_trip_over). Without pinRequired: no pickupPin; GET /pin answers
         404 not_found (reason pin_not_required).'
+      x-limited-session: running-ride
   /trips/{tripId}/rating:
     post:
       operationId: rateTrip
@@ -2008,6 +2017,7 @@ paths:
       description: ' v0.18.7 (Q3): Rider.outstanding = the owed fees in the rider''s oldest owed currency (Money, null when
         nothing is owed); Rider.outstandingByCurrency = every currency with an owed amount (Money[], one per currency, ascending
         by first debt). The admin rider view shows all of them.'
+      x-limited-session: true
     patch:
       operationId: updateRiderProfile
       summary: Update own rider profile
@@ -2844,6 +2854,7 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      x-limited-session: running-ride
     post:
       operationId: sendTripMessage
       summary: Send a trip chat message (emits kind=message)
@@ -2854,7 +2865,8 @@ paths:
         Support (admin) is not limited. Default 10. POST /trips/{tripId}/messages { text, quickReplyId }: with quickReplyId
         (an id of the sender''s side list) the server writes the text of that chip in the reader''s app language (the other
         side''s profile language, else the zone country''s language, else en) and ignores text; an unknown id is 400 invalid_request,
-        reason unknown_quick_reply. Message.quickReplyId is set on the stored message.'
+        reason unknown_quick_reply. Message.quickReplyId is set on the stored message. v0.18.231 (contract.json#chat.window):
+        support cannot write after the trip has ended either: 409 chat_closed.'
       tags:
       - Notifications & messages
       x-actor:
@@ -2899,6 +2911,7 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      x-limited-session: running-ride
   /trips/{tripId}/call:
     post:
       operationId: callTripPeer
@@ -2961,6 +2974,7 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      x-limited-session: running-ride
   /support/tickets:
     get:
       operationId: listOwnTickets
@@ -3009,6 +3023,7 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      x-limited-session: true
     post:
       operationId: createTicket
       summary: Open a support ticket
@@ -3055,7 +3070,13 @@ paths:
           $ref: '#/components/responses/Unavailable'
       description: 'v0.18.188 (contract.json#deletionFollowUp): account_deletion is not in support.categories and never in
         GET /support/topics or the support settings topics; POST /support/tickets with it answers 400 invalid_ticket_category
-        as before. The admin may change the topic of such a ticket like any other (the history then shows no ticket link).'
+        as before. The admin may change the topic of such a ticket like any other (the history then shows no ticket link).
+        v0.18.231 (contract.json#riderModeration.limitedSession): Tighter than for others, counted by the server per rider
+        while he is blocked, over all his phones: at most maxOpenTickets open or pending tickets (one more: 409 conflict,
+        reason support_ticket_limit) and at most messagesPerDay messages in the last 24 hours, the first text of a ticket
+        included (one more: 429 rate_limited, reason support_message_limit, with Retry-After). The usual write limits count
+        too. Tickets Movera opened do not count.'
+      x-limited-session: true
   /driver/availability:
     post:
       operationId: setDriverAvailability
@@ -5806,7 +5827,10 @@ paths:
         tie-break follows each part''s direction: ascending in the first part (waitingSince oldest first), descending in the
         second (updatedAt newest first). Cursor paging as before (limit, nextCursor; nextCursor null = the last page). One
         cursor carries the place in both parts of the order; the panel sends it back unchanged with the same filters. A cursor
-        made before v0.18.112 continues in the second part (updatedAt newest first), never 400.'
+        made before v0.18.112 continues in the second part (updatedAt newest first), never 400. v0.18.231 (contract.json#supportDesk.fallbackCountry):
+        For the ticket list and one ticket, assign, autoSort, topics, time limits, automatic messages, autoFree, the alert
+        and the live event, such a ticket counts as a ticket of the fallback country without a zone (countryTeam). SupportTicket
+        shows no country for it. A Super admin sees it under every country filter of GET /admin/tickets.'
       tags:
       - Admin · Lists
       x-actor:
@@ -7083,7 +7107,11 @@ paths:
         driver marks read every unread notice of his with data.ticketId = that ticket (support_reply and movera_message),
         so the bell and Messages counts drop at once. Movera tickets ARE listed in the driver''s Support inbox (GET /support/tickets)
         like any ticket he can see, so he can answer there; the driver app''s Messages tab is the main place and may hide
-        origin movera tickets from the Support inbox list (app choice, no server filter).'
+        origin movera tickets from the Support inbox list (app choice, no server filter). v0.18.231 (contract.json#supportDesk.personUnread):
+        SupportTicket.unread (the person''s own views: GET /support/tickets and GET /support/tickets/{ticketId}): true when
+        support wrote after the person last opened the ticket. GET /support/tickets/{ticketId} by the person marks it read
+        (as moveraSend.readOnOpen) and answers unread false; writing on it does too. The automatic person_wrote message never
+        makes a ticket unread. Tickets from before v0.18.231 start as read.'
       tags:
       - Support
       x-actor:
@@ -7117,6 +7145,7 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      x-limited-session: true
   /admin/tickets/{ticketId}:
     get:
       operationId: adminGetTicket
@@ -7212,7 +7241,11 @@ paths:
       operationId: writeOwnTicket
       summary: Write on an own support ticket
       description: 'v0.18.15 (owner QO-1, chat-style): the status becomes open. A solved or closed ticket takes no more messages
-        (owner: "Can''t write"): 409 invalid_transition, reason ticket_solved or ticket_closed.'
+        (owner: "Can''t write"): 409 invalid_transition, reason ticket_solved or ticket_closed. v0.18.231 (contract.json#riderModeration.limitedSession):
+        Tighter than for others, counted by the server per rider while he is blocked, over all his phones: at most maxOpenTickets
+        open or pending tickets (one more: 409 conflict, reason support_ticket_limit) and at most messagesPerDay messages
+        in the last 24 hours, the first text of a ticket included (one more: 429 rate_limited, reason support_message_limit,
+        with Retry-After). The usual write limits count too. Tickets Movera opened do not count.'
       tags:
       - Support
       x-actor:
@@ -7255,14 +7288,18 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      x-limited-session: true
   /support/tickets/{ticketId}/feedback:
     post:
       operationId: giveTicketFeedback
       summary: Comment on a solved ticket
-      description: 'v0.18.15. Owner 2026-11-02 ''Not rating only comment suggestions'': no stars after a solved ticket. POST
-        /support/tickets/{ticketId}/feedback { text } (rider / driver, own ticket, 1-2000 chars) -> 201 SupportTicket with
-        feedback { text, at }: only on a solved or closed ticket (else 409 invalid_transition, reason ticket_not_solved),
-        once (else 409, reason feedback_given). Optional for the person; admin views show it.'
+      description: 'v0.18.15. v0.18.231 (owner 2026-12-22, replaces ''no stars'' of 2026-11-02): the person rates a finished
+        conversation: POST /support/tickets/{ticketId}/feedback { stars 1-5, text? } (rider / driver, own ticket; text 1-2000
+        characters, optional) -> 201 SupportTicket with feedback { stars?, text, at }. The older form { text } without stars
+        stays accepted; at least one of the two is needed (else 400 invalid_body). feedback.text is always sent, an empty
+        string when the person gave only stars, so older admins keep working. Only on a solved or closed ticket (else 409
+        invalid_transition, reason ticket_not_solved), once for stars and text together (else 409, reason feedback_given).
+        Optional for the person; admin views show it.'
       tags:
       - Support
       x-actor:
@@ -7305,6 +7342,7 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      x-limited-session: true
   /support/topics:
     get:
       operationId: listSupportTopics
@@ -7342,15 +7380,16 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      x-limited-session: true
   /admin/tickets/{ticketId}/claim:
     post:
       operationId: adminTicketClaim
       summary: Claim a ticket
-      description: 'v0.18.15. POST /admin/tickets/{ticketId}/claim {} -> SupportTicket: assignedTo = the caller. Owner 2026-11-02
-        ''Never'': a claim never runs out by itself; it stays until the ticket is solved or handed over (assign). Another
-        admin''s claim -> 409 conflict, reason ticket_claimed, except for a Super admin, who takes it over (owner 2026-11-03,
-        audited ticket.takeover); a solved or closed ticket -> 409 invalid_transition, reason ticket_not_open. Audited ticket.claim.
-        The admin''s zones only (else 403 zone_out_of_scope).'
+      description: 'v0.18.15. POST /admin/tickets/{ticketId}/claim {} -> SupportTicket: assignedTo = the caller. v0.18.231:
+        a claim ends when the ticket is solved, finished, left or handed over (assign), or by itself (supportDesk.autoFree).
+        Another admin''s claim -> 409 conflict, reason ticket_claimed, except for a Super admin, who takes it over (owner
+        2026-11-03, audited ticket.takeover); a solved or closed ticket -> 409 invalid_transition, reason ticket_not_open.
+        Audited ticket.claim. The admin''s zones only (else 403 zone_out_of_scope).'
       tags:
       - Admin · Support
       x-actor:
@@ -7399,8 +7438,11 @@ paths:
       summary: Leave a claimed ticket
       description: 'v0.18.15. POST /admin/tickets/{ticketId}/leave {} -> SupportTicket: owner 2026-11-02 ''Leave ticket'':
         the admin who works on the ticket gives it back; assignedTo is cleared and the ticket waits in the queue for any admin.
-        Only that admin (else 409 conflict, reason ticket_not_yours). No automatic timeout. Audited ticket.leave. The admin''s
-        zones only (else 403 zone_out_of_scope).'
+        Only that admin (else 409 conflict, reason ticket_not_yours). The ticket then shows notFinished (supportDesk.adminState)
+        and the alert check runs at once. Automatic: supportDesk.autoFree. Audited ticket.leave. The admin''s zones only (else
+        403 zone_out_of_scope). v0.18.231 (contract.json#supportDesk.adminState): leftAt, leftReason (left = the staff member
+        left it | auto | staff_off) and leftBy { adminId, name? (first name) }: the last time it was left; sent while notFinished
+        is true. claim and assign to a person clear them. leave sets them and runs the alert check at once.'
       tags:
       - Admin · Support
       x-actor:
@@ -7794,7 +7836,15 @@ paths:
       operationId: adminPutSupportSettings
       summary: Save the support settings of a country
       description: 'v0.18.15. firstReplyMin 1-10080; solveHours 1-720; every contract topic once; at least one topic on. v0.18.188:
-        deletionFollowUpDays 1-365 (default 30; contract.json#deletionFollowUp.deadline).'
+        deletionFollowUpDays 1-365 (default 30; contract.json#deletionFollowUp.deadline). v0.18.231 (contract.json#supportDesk.autoFree.setting):
+        SupportSettings.autoFreeMinutes per country. ONLY a Super admin changes it: a PUT with another value than the stored
+        one from anybody else is 403 forbidden, reason super_admin_only, and nothing is saved; without the field, or with
+        the stored value, the other settings save as today. The admin shows it read-only to the others. v0.18.231 (contract.json#supportDesk.autoMessages.save):
+        PUT /admin/support/settings (settings.edit) with autoMessages saves the whole list; without it the stored list is
+        kept (an older admin tab). Never saved = the defaults below. A default message the admin removed stays removed. At
+        most 30 messages per country; id 1-40 characters A-Z a-z 0-9 _ - and unique; text 1-1000 characters in each of sv,
+        fr and en (all three needed); minutes 1-10080, needed for support_silent and person_silent and refused on the others.
+        Wrong: 400 invalid_request, reason auto_message_invalid, details name the message id.'
       tags:
       - Admin · Support
       x-actor:
@@ -7865,7 +7915,11 @@ paths:
         AlertBookState.alertsMore { open: boolean, solved: boolean } is sent only when a part was cut: open true when open
         non-safety alerts past openOtherCap were left out, solved true when solved alerts past solvedCap were left out. Missing
         = nothing was left out. No count is sent. The admin panel shows a line at the end of the list when it is there (alertDesk.serverDetection.liveList.adminLine);
-        it never hides or cuts a safety alert.'
+        it never hides or cuts a safety alert. v0.18.231: a ticket_open or deletion_follow_up alert of a ticket WITHOUT a
+        zone is seen and acted on by the admins with a zone in the ticket''s country (supportDesk.countryTeam; no country:
+        supportDesk.fallbackCountry) and by Super admins. This replaces, for these two kinds only, ''an alert without zone
+        only for a Super admin'' in alertDesk.book, take, pass, done and snooze. LiveAlert and AlertRecord carry no zoneId
+        for it. Levels already saved: alertDesk.ticketOpenRelease.'
       tags:
       - Admin · Alerts
       x-actor:
@@ -9145,6 +9199,7 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      x-limited-session: running-ride
   /driver/trips/{tripId}/sos:
     post:
       operationId: driverSos
@@ -9270,6 +9325,7 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      x-limited-session: running-ride
   /driver/trips/{tripId}/ride-check:
     post:
       operationId: driverRideCheck
@@ -10276,36 +10332,36 @@ paths:
         "problem:<code>"] (not_a_list, too_many_steps, pct_or_amount, up_to_missing, pct_out_of_range, amount_out_of_range,
         above_not_last, last_not_above, up_to_out_of_range, up_to_not_increasing); nothing is saved. v0.18.123 (configDocs.keptKeys;
         country_rules: payoutMode, payoutSchedule, maxRiderDebt, driverOwesLimit, calls.adminCallRoles, calls.phoneProvider,
-        driverPayRequest, riderFeeStripe, smsSignInOtherCountries, mapCars; dispatch: radar.reaskAfterSeconds, exclusive.reaskAfterSeconds):
-        v0.18.123 (SF-F1-3 safe config saves; owner 2026-11-17 Q-SCS-1 "Keep values, save rest (Rec.)", 2026-11-16 Q-SCS-2
-        "No, keep current (Rec.)", Rules audits/impact/safe-config-saves.md §3, decisions/session-2026-11-06.md): PUT /admin/config/{doc}
-        replaces the draft, except the kept keys of the document listed here (dotted paths). A kept key that the stored document
-        (the scope''s draft, else the scope''s own live document) has and the sent document leaves out is kept by the server:
-        its stored value is copied into the draft, the rest is saved as sent. The save is never refused for a missing kept
-        key. A key the request names in removeKeys is really removed (left out as sent). A scope with no own document (a zone
-        on the standard, a first save) has no stored document and keeps nothing, so a Standard-only key never gets into a
-        zone document. The answer (ConfigDraft.keptKeys) and the audit line config.draft (details.kept) list the paths the
-        server kept; both are absent when nothing was kept. Publish is unchanged (the draft is already whole). Rule for later:
-        a field that no whole-document admin screen owns goes on this list in the same contract version that adds it. ConfigDraftUpdate.removeKeys
-        (optional, array of dotted paths): each must be a kept key of that document, else 400 invalid_request, reason unknown_kept_key,
-        details ["key:<path>"], nothing saved. A named key that the sent document carries is saved as sent (removeKeys only
-        stops the keep). v0.18.130 (configDocs.keptKeys; driver_app_config: realtime.oneStream, realtime.oneStreamFallback,
-        offers.autoOffline.silentExcludeSeconds, offers.autoOffline.silentPushSeconds): v0.18.130 (SCS guard re-check follow-up,
-        owner Q-SCS-1 "Keep values, save rest (Rec.)"): the driver document keeps realtime.oneStream (driverOneStream, v0.18.122)
-        when a save leaves out realtime, so the one-live-connection switch never falls back to off by a save from another
-        screen. offers.autoOffline is not listed: every admin save of the driver document starts from the server document
-        and writes offers whole from the Dispatch page that owns it. Publish and Restore are unchanged (Restore names a removed
-        kept key in removeKeys, as for the other documents). v0.18.150 (driverOneStreamFallback): the driver document also
-        keeps realtime.oneStreamFallback (the two backup numbers under the switch) when a save leaves it out, the same way.
-        v0.18.139 (driverPayRequest): CountryRules.driverPayRequest { enabled (default false), dayOfMonth (1-28, default 1),
-        payLink (an https:// link, at most 500 characters, '''' = none), minAmount (Money in the country''s currency, 0 or
-        above, or null) } on the country standard only (Admin > Pricing > Tips & limits; a zone''s own value is ignored).
-        configDefaults.driverPayRequest: off, day 1, no link, no amount, in every country. Saving enabled true needs minAmount
-        in the country''s currency (else 400 invalid_request, reason pay_request_needs_amount); v0.18.141 DRAFT (owner 2026-11-20
-        "So we use stripe ... And for the driver to pay his monthly invoice"): Stripe replaces the payment link, so payLink
-        is no longer needed to switch it on (the reason pay_request_needs_link is no longer sent); payLink stays as hidden
-        legacy (Rule D: hidden, not removed): kept, checked when set, sent to the app (DriverPayMovera.payLink) only while
-        Stripe is not available (DriverPayMovera.stripe false); with neither Stripe nor a usable link, DriverPayMovera.enabled
+        driverPayRequest, riderFeeStripe, smsSignInOtherCountries, mapCars; dispatch: radar.reaskAfterSeconds, exclusive.reaskAfterSeconds,
+        searchStopAfterMin): v0.18.123 (SF-F1-3 safe config saves; owner 2026-11-17 Q-SCS-1 "Keep values, save rest (Rec.)",
+        2026-11-16 Q-SCS-2 "No, keep current (Rec.)", Rules audits/impact/safe-config-saves.md §3, decisions/session-2026-11-06.md):
+        PUT /admin/config/{doc} replaces the draft, except the kept keys of the document listed here (dotted paths). A kept
+        key that the stored document (the scope''s draft, else the scope''s own live document) has and the sent document leaves
+        out is kept by the server: its stored value is copied into the draft, the rest is saved as sent. The save is never
+        refused for a missing kept key. A key the request names in removeKeys is really removed (left out as sent). A scope
+        with no own document (a zone on the standard, a first save) has no stored document and keeps nothing, so a Standard-only
+        key never gets into a zone document. The answer (ConfigDraft.keptKeys) and the audit line config.draft (details.kept)
+        list the paths the server kept; both are absent when nothing was kept. Publish is unchanged (the draft is already
+        whole). Rule for later: a field that no whole-document admin screen owns goes on this list in the same contract version
+        that adds it. ConfigDraftUpdate.removeKeys (optional, array of dotted paths): each must be a kept key of that document,
+        else 400 invalid_request, reason unknown_kept_key, details ["key:<path>"], nothing saved. A named key that the sent
+        document carries is saved as sent (removeKeys only stops the keep). v0.18.130 (configDocs.keptKeys; driver_app_config:
+        realtime.oneStream, realtime.oneStreamFallback, offers.autoOffline.silentExcludeSeconds, offers.autoOffline.silentPushSeconds):
+        v0.18.130 (SCS guard re-check follow-up, owner Q-SCS-1 "Keep values, save rest (Rec.)"): the driver document keeps
+        realtime.oneStream (driverOneStream, v0.18.122) when a save leaves out realtime, so the one-live-connection switch
+        never falls back to off by a save from another screen. offers.autoOffline is not listed: every admin save of the driver
+        document starts from the server document and writes offers whole from the Dispatch page that owns it. Publish and
+        Restore are unchanged (Restore names a removed kept key in removeKeys, as for the other documents). v0.18.150 (driverOneStreamFallback):
+        the driver document also keeps realtime.oneStreamFallback (the two backup numbers under the switch) when a save leaves
+        it out, the same way. v0.18.139 (driverPayRequest): CountryRules.driverPayRequest { enabled (default false), dayOfMonth
+        (1-28, default 1), payLink (an https:// link, at most 500 characters, '''' = none), minAmount (Money in the country''s
+        currency, 0 or above, or null) } on the country standard only (Admin > Pricing > Tips & limits; a zone''s own value
+        is ignored). configDefaults.driverPayRequest: off, day 1, no link, no amount, in every country. Saving enabled true
+        needs minAmount in the country''s currency (else 400 invalid_request, reason pay_request_needs_amount); v0.18.141
+        DRAFT (owner 2026-11-20 "So we use stripe ... And for the driver to pay his monthly invoice"): Stripe replaces the
+        payment link, so payLink is no longer needed to switch it on (the reason pay_request_needs_link is no longer sent);
+        payLink stays as hidden legacy (Rule D: hidden, not removed): kept, checked when set, sent to the app (DriverPayMovera.payLink)
+        only while Stripe is not available (DriverPayMovera.stripe false); with neither Stripe nor a usable link, DriverPayMovera.enabled
         is false (nothing to pay with); a dayOfMonth outside 1-28 or a payLink that is not https or is too long is 400 invalid_request,
         reason pay_request_invalid. A kept key of country_rules (configDocs.keptKeys.country_rules): a whole-document save
         that leaves it out keeps the stored value, and a Restore or Undo last publish keeps today''s live value, so no other
@@ -11885,18 +11941,18 @@ paths:
         }: nothing else changes, the search goes on) and Cancel free (answer stop: the normal rider cancel, free because no
         driver has accepted). keep-waiting accepts searchStep.kind keep_waiting or no_driver_nearby, once per step for wait;
         v0.18.191: stop is always the free cancel while searching or offered (contract.json#cancelFreeAnyTime.keepWaitingStop).
-        No answer: the search goes on. Owner N2 ''search keeps going until the rider cancels'': a LIVE ride''s search has
-        no end time any more. radius.maxWaitMin and the busy step no longer end it (busy is shown as a message only, never
-        after no_driver_nearby; keep_waiting is not shown after no_driver_nearby, which already asks). The trip leaves the
-        search only when a driver accepts, the rider cancels, or an admin acts. A zone with no published dispatch rules still
-        ends after 10 min (nobody can be dispatched). Supersedes, for live rides, the ''search end'' and ''busy: the search
-        ends'' rules of contract.json#dispatch.rules. v0.18.191 (contract.json#cancelFreeAnyTime): POST /trips/{tripId}/keep-waiting
-        { answer: stop } (Cancel free) is ALWAYS the normal free rider cancel while the trip is searching or offered, even
-        when the current search step was already answered, is not a question, or there is none (before v0.18.191 it was 409
-        invalid_transition "There is no question to answer now."). The once-per-step rule (409 invalid_transition) applies
-        only to answer wait. A trip that is no longer searching or offered: 409 invalid_transition with the projection, as
-        before. No body change. Rider app: if the stop answer still fails it falls back to POST /rides/{id}/cancel (the X
-        › Cancel trip path), never an error toast.'
+        No answer: the search goes on. v0.18.232: a LIVE ride''s search ends by itself after DispatchDocument.searchStopAfterMin
+        minutes (default 15, contract.json#dispatch.searchStop). Until then it goes on: radius.maxWaitMin and the busy step
+        do not end it (busy is shown as a message only, never after no_driver_nearby; keep_waiting is not shown after no_driver_nearby,
+        which already asks). Before that the trip leaves the search only when a driver accepts, the rider cancels, or an admin
+        acts. A zone with no published dispatch rules still ends after 10 min (nobody can be dispatched). For live rides this
+        replaces the ''search end'' and ''busy: the search ends'' rules of contract.json#dispatch.rules. v0.18.191 (contract.json#cancelFreeAnyTime):
+        POST /trips/{tripId}/keep-waiting { answer: stop } (Cancel free) is ALWAYS the normal free rider cancel while the
+        trip is searching or offered, even when the current search step was already answered, is not a question, or there
+        is none (before v0.18.191 it was 409 invalid_transition "There is no question to answer now."). The once-per-step
+        rule (409 invalid_transition) applies only to answer wait. A trip that is no longer searching or offered: 409 invalid_transition
+        with the projection, as before. No body change. Rider app: if the stop answer still fails it falls back to POST /rides/{id}/cancel
+        (the X › Cancel trip path), never an error toast.'
       tags:
       - Rider · Booking
       x-actor:
@@ -12394,6 +12450,7 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      x-limited-session: running-ride
   /rides/{rideId}/cancel:
     post:
       operationId: cancelRideDeprecated
@@ -12441,6 +12498,7 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      x-limited-session: running-ride
   /admin/drivers/{driverId}/documents/{type}/check:
     post:
       operationId: adminCheckDocument
@@ -18599,6 +18657,9 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+      description: 'v0.18.231: a ticket.changed or alert.changed event of a ticket without a zone has zoneId null and the
+        optional country (the ticket''s, else supportDesk.fallbackCountry); it also reaches the admins with a zone in that
+        country who have the type''s permission. Every other event with zoneId null reaches only ''*'' admins, as before.'
   /admin/preview-sessions:
     post:
       operationId: adminCreatePreviewSession
@@ -19634,14 +19695,18 @@ paths:
         zone_out_of_scope) → 201 SupportTicket: the server opens a support ticket for that person (openedBy admin, topic help,
         the text as its first message from support, zoneId = the person''s first zone), which the person sees in the app''s
         Support inbox (GET /support/tickets) and answers there. Audited driver.message / rider.message { ticketId } (never
-        the text). No push in this version: the push half is IN-OTHER.1, the first job of G13. The person sees the message
-        on the next open of Support. v0.18.202 (contract.json#driverNoticeGroups.moveraSend): POST /admin/drivers/{driverId}/message
-        { text, title? } now opens the ticket with origin movera (openedBy admin, visible to the driver). If the driver already
-        has an open or pending movera ticket the message is added to it instead (one open Movera ticket per driver); a solved
-        or closed one stays closed and a new ticket is opened. Each message writes one notice kind movera_message (group messages,
-        important true, bell true, push after commit), title = title or the default ''Message from Movera'' text in his language,
-        body = the text, deepLink movera-driver://support/{ticketId}, data { ticketId }. POST /admin/riders/{riderId}/message
-        is unchanged (origin person rules do not apply to riders; rider tickets keep support_reply).'
+        the text). v0.18.231 (owner 2026-12-22): a message to a RIDER writes one notice and a push at once: kind support_reply,
+        bell true, title driverNoticeGroups.moveraSend.defaultTitle (''Message from Movera'') in his language, body = the
+        text (a push shows the start of it), deepLink movera://support/{ticketId}, data { ticketId }. A service message, sent
+        even with Rider.consents.rideUpdates false. A message to a DRIVER: driverNoticeGroups.moveraSend, unchanged. v0.18.202
+        (contract.json#driverNoticeGroups.moveraSend): POST /admin/drivers/{driverId}/message { text, title? } now opens the
+        ticket with origin movera (openedBy admin, visible to the driver). If the driver already has an open or pending movera
+        ticket the message is added to it instead (one open Movera ticket per driver); a solved or closed one stays closed
+        and a new ticket is opened. Each message writes one notice kind movera_message (group messages, important true, bell
+        true, push after commit), title = title or the default ''Message from Movera'' text in his language, body = the text,
+        deepLink movera-driver://support/{ticketId}, data { ticketId }. POST /admin/riders/{riderId}/message is unchanged
+        (origin person rules do not apply to riders; rider tickets keep support_reply). v0.18.231: it now writes a notice
+        and a push, see chat.adminMessage.push.'
       tags:
       - Admin · Support
       x-actor:
@@ -19693,8 +19758,14 @@ paths:
         zone_out_of_scope) → 201 SupportTicket: the server opens a support ticket for that person (openedBy admin, topic help,
         the text as its first message from support, zoneId = the person''s first zone), which the person sees in the app''s
         Support inbox (GET /support/tickets) and answers there. Audited driver.message / rider.message { ticketId } (never
-        the text). No push in this version: the push half is IN-OTHER.1, the first job of G13. The person sees the message
-        on the next open of Support.'
+        the text). v0.18.231 (owner 2026-12-22): a message to a RIDER writes one notice and a push at once: kind support_reply,
+        bell true, title driverNoticeGroups.moveraSend.defaultTitle (''Message from Movera'') in his language, body = the
+        text (a push shows the start of it), deepLink movera://support/{ticketId}, data { ticketId }. A service message, sent
+        even with Rider.consents.rideUpdates false. A message to a DRIVER: driverNoticeGroups.moveraSend, unchanged. (contract.json#chat.adminMessage.push)
+        v0.18.231 (owner 2026-12-22): a message to a RIDER writes one notice and a push at once: kind support_reply, bell
+        true, title driverNoticeGroups.moveraSend.defaultTitle (''Message from Movera'') in his language, body = the text
+        (a push shows the start of it), deepLink movera://support/{ticketId}, data { ticketId }. A service message, sent even
+        with Rider.consents.rideUpdates false. A message to a DRIVER: driverNoticeGroups.moveraSend, unchanged.'
       tags:
       - Admin · Support
       x-actor:
@@ -24014,16 +24085,17 @@ paths:
         opens is marked as opened by biometrics; the sign-in is audited (biometric.sign_in), as is a reused token (biometric.token_reused).
         Listed in the refresh routes (no bearer, own rate limit). Every refusal is audited (biometric.sign_in_refused); so
         are the person''s own switch-off (biometric.turned_off), a sign-out (biometric.signed_out) and a new phone (biometric.new_phone).
-        Fable review 2026-12-02 (S2): the previous token is never accepted again. Its hash is kept after the rotation; presenting
-        it (a lost answer, a copy or a replay) revokes the device, ends EVERY session it opened (auth_sessions records the
-        device that opened each one; Fable round 2 B1) and answers 401 unauthenticated, reason biometric_token_reused (audited).
-        After a lost answer the app asks for SMS once. Superseded hashes are kept historyDays (90) days, then deleted (housekeeping).
-        SMS is asked ONLY when: Face ID is not set up or is turned off; the scan fails or is cancelled and the person taps
-        Annan metod; the phone''s biometrics changed or were removed (the key is invalidated); the person signed out while
-        keepAfterSignOut is off (on, the default: the Face ID block is shown again, apps.signedOut); the server refused the
-        token (any reason above); it is a new phone (and the other phones lose Face ID, deviceHeader); the account is being
-        deleted; or the country''s maxAgeDays is set and passed. With Face ID on there is no periodic SMS check (owner 2026-11-29).
-        Revoke fix 2 (owner 2026-12-02): when a session ends with a 401 reason other than session_expired (signed_out_by_movera,
+        v0.18.231: a blocked rider with limitedSession true: riderModeration.limitedSession. Fable review 2026-12-02 (S2):
+        the previous token is never accepted again. Its hash is kept after the rotation; presenting it (a lost answer, a copy
+        or a replay) revokes the device, ends EVERY session it opened (auth_sessions records the device that opened each one;
+        Fable round 2 B1) and answers 401 unauthenticated, reason biometric_token_reused (audited). After a lost answer the
+        app asks for SMS once. Superseded hashes are kept historyDays (90) days, then deleted (housekeeping). SMS is asked
+        ONLY when: Face ID is not set up or is turned off; the scan fails or is cancelled and the person taps Annan metod;
+        the phone''s biometrics changed or were removed (the key is invalidated); the person signed out while keepAfterSignOut
+        is off (on, the default: the Face ID block is shown again, apps.signedOut); the server refused the token (any reason
+        above); it is a new phone (and the other phones lose Face ID, deviceHeader); the account is being deleted; or the
+        country''s maxAgeDays is set and passed. With Face ID on there is no periodic SMS check (owner 2026-11-29). Revoke
+        fix 2 (owner 2026-12-02): when a session ends with a 401 reason other than session_expired (signed_out_by_movera,
         session_ended, session_revoked, refresh_token_reused and any other), the app deletes its kept token and opens the
         SMS sign-in at once, with no scan. Only session_expired (or an app opened with no session) starts the scan. On POST
         /auth/biometric/refresh a 401, 403, 404 or 410 deletes the token and asks for SMS; 408, 429, 5xx and no answer keep
@@ -30237,6 +30309,58 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /admin/tickets/{ticketId}/finish:
+    post:
+      operationId: adminTicketFinish
+      summary: Finish a conversation
+      description: 'v0.18.231 (contract.json#supportDesk.finish): POST /admin/tickets/{ticketId}/finish { text? } (support.reply)
+        -> SupportTicket: ends the conversation. With text (1-5000) it is sent first as an ordinary answer. Then the `finished`
+        automatic messages that are on. The status becomes resolved, solvedBy / solvedAt are set and the claim ends, as with
+        solve. One push for all of it; when nothing was sent (no text, no finished message on) there is no push. Another admin''s
+        ticket: 409 conflict, reason ticket_not_yours. Closed: 409 invalid_transition, reason ticket_closed. Already solved:
+        409 invalid_transition, reason ticket_not_open. Audited ticket.finish (never the text).'
+      tags:
+      - Admin · Support
+      x-actor:
+      - admin
+      x-permission: support.reply
+      parameters:
+      - $ref: '#/components/parameters/TicketId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketFinishCommand'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportTicket'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -31885,7 +32009,11 @@ components:
           allOf:
           - $ref: '#/components/schemas/SearchStep'
           description: 'v0.5.1 (CONTRACT.md §3.6): the latest rider-waiting step while searching (rider view). Changing it
-            does not change version.'
+            does not change version. v0.18.232 (contract.json#dispatch.searchStop): System expire: status expired, ended_by_command
+            expire, endedAt set, no fee. TripProjection.searchStep { kind no_driver_found }. Open offers are withdrawn; the
+            card hold, the wallet part and the promotion part are released. The rider gets ONE push, riderTripPush no_driver_found.
+            The ride can be asked again as a new booking. The rider app shows riderTripPush.texts.no_driver_found (title and
+            body) for a live ride. noDriverNearby.texts.no_driver_found speaks of a booked ride and stays for that one.'
         stopVisits:
           type: array
           items:
@@ -34592,8 +34720,14 @@ components:
             text:
               type: string
               maxLength: 2000
+              description: 'v0.18.231 (contract.json#supportDesk.feedback): an empty string when the person gave only stars.'
             at:
               $ref: '#/components/schemas/Timestamp'
+            stars:
+              type: integer
+              minimum: 1
+              maximum: 5
+              description: 'v0.18.231 (contract.json#supportDesk.feedback): absent when the person gave only a comment.'
         late:
           type: object
           description: 'v0.18.15: past the topic''s time limits of the ticket''s country (admin views only).'
@@ -34645,6 +34779,71 @@ components:
           type: boolean
           description: 'v0.18.202 (contract.json#driverNoticeGroups.moveraSend): SupportTicket.unreadForAdmin (admin views
             only): true when the ticket''s latest message is from the rider or driver (no support message after it).'
+        person:
+          type: object
+          description: 'v0.18.231 (contract.json#supportDesk.adminState): person { firstName?, blocked? }: the rider''s or
+            driver''s first name (never a last name, phone or e-mail; absent without one or after the account was erased).
+            riderId / driverId open the person''s page. person.blocked true: a rider who is paused or banned now (riderModeration),
+            so staff know that he writes from a limited session; absent otherwise, and for a driver.'
+          properties:
+            firstName:
+              type: string
+            blocked:
+              type: boolean
+        takenAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 'v0.18.231 (contract.json#supportDesk.adminState): takenAt: when the present staff member got the ticket
+            (claim, take-over, assign to him, the topic''s assignTo when the ticket was opened, or his first answer on a free
+            ticket if that takes it); sent only while the ticket is assigned. A new person = a new takenAt; the same person
+            claiming his own ticket again does not move it. A claim after the ticket was left or freed sets a new takenAt,
+            also by the same person.'
+        notFinished:
+          type: boolean
+          description: 'v0.18.231 (contract.json#supportDesk.adminState): notFinished true: somebody worked on this ticket
+            and left it, or it was freed (autoFree), and it is not solved, closed or taken again. The list and the chat show
+            ''Not finished'', so that somebody picks it up.'
+        leftAt:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: 'v0.18.231 (contract.json#supportDesk.adminState): leftAt, leftReason (left = the staff member left
+            it | auto | staff_off) and leftBy { adminId, name? (first name) }: the last time it was left; sent while notFinished
+            is true. claim and assign to a person clear them. leave sets them and runs the alert check at once.'
+        leftReason:
+          type: string
+          enum:
+          - left
+          - auto
+          - staff_off
+          description: 'v0.18.231 (contract.json#supportDesk.adminState): leftAt, leftReason (left = the staff member left
+            it | auto | staff_off) and leftBy { adminId, name? (first name) }: the last time it was left; sent while notFinished
+            is true. claim and assign to a person clear them. leave sets them and runs the alert check at once.'
+        leftBy:
+          type: object
+          required:
+          - adminId
+          properties:
+            adminId:
+              $ref: '#/components/schemas/Id'
+            name:
+              type: string
+              description: First name; absent until set.
+          description: 'v0.18.231 (contract.json#supportDesk.adminState): leftAt, leftReason (left = the staff member left
+            it | auto | staff_off) and leftBy { adminId, name? (first name) }: the last time it was left; sent while notFinished
+            is true. claim and assign to a person clear them. leave sets them and runs the alert check at once.'
+        workedBefore:
+          type: array
+          items:
+            type: string
+          description: 'v0.18.231 (contract.json#supportDesk.adminState): workedBefore [first name]: the staff members who
+            took or answered this ticket before, oldest first, each once, without the one who has it now.'
+        unread:
+          type: boolean
+          description: 'v0.18.231 (contract.json#supportDesk.personUnread): SupportTicket.unread (the person''s own views:
+            GET /support/tickets and GET /support/tickets/{ticketId}): true when support wrote after the person last opened
+            the ticket. GET /support/tickets/{ticketId} by the person marks it read (as moveraSend.readOnOpen) and answers
+            unread false; writing on it does too. The automatic person_wrote message never makes a ticket unread. Tickets
+            from before v0.18.231 start as read.'
     TicketMessage:
       type: object
       description: 'v0.9.0: one message on a support ticket.'
@@ -34676,6 +34875,17 @@ components:
           type: string
           description: 'v0.18.15: the person''s views only: the answering admin''s first name; the apps show ''<supportName>
             · Movera Support''.'
+        auto:
+          type: string
+          enum:
+          - person_wrote
+          - support_took
+          - support_silent
+          - person_silent
+          - finished
+          description: 'v0.18.231 (contract.json#supportDesk.autoMessages.message): An automatic message is a ticket message
+            from support with TicketMessage.auto = its `when`. It has no adminName and no supportName (the apps show ''Movera
+            Support''), except support_took, which carries the first name. Older apps show it as an ordinary support message.'
     TicketReplyCommand:
       type: object
       description: 'v0.9.0: Admin › Support answers a ticket.'
@@ -34705,17 +34915,28 @@ components:
           maxLength: 5000
     TicketFeedback:
       type: object
-      description: 'v0.18.15: Owner 2026-11-02 ''Not rating only comment suggestions'': no stars after a solved ticket. POST
-        /support/tickets/{ticketId}/feedback { text } (rider / driver, own ticket, 1-2000 chars) -> 201 SupportTicket with
-        feedback { text, at }: only on a solved or closed ticket (else 409 invalid_transition, reason ticket_not_solved),
-        once (else 409, reason feedback_given). Optional for the person; admin views show it.'
-      required:
-      - text
+      description: 'v0.18.15: v0.18.231 (owner 2026-12-22, replaces ''no stars'' of 2026-11-02): the person rates a finished
+        conversation: POST /support/tickets/{ticketId}/feedback { stars 1-5, text? } (rider / driver, own ticket; text 1-2000
+        characters, optional) -> 201 SupportTicket with feedback { stars?, text, at }. The older form { text } without stars
+        stays accepted; at least one of the two is needed (else 400 invalid_body). feedback.text is always sent, an empty
+        string when the person gave only stars, so older admins keep working. Only on a solved or closed ticket (else 409
+        invalid_transition, reason ticket_not_solved), once for stars and text together (else 409, reason feedback_given).
+        Optional for the person; admin views show it.'
       properties:
+        stars:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: 'v0.18.231 (contract.json#supportDesk.feedback): 1-5.'
         text:
           type: string
           minLength: 1
           maxLength: 2000
+      anyOf:
+      - required:
+        - stars
+      - required:
+        - text
     SupportTopics:
       type: object
       description: 'v0.18.15: the ticket topics that are on for the caller''s country (contract.json#supportDesk.topics).'
@@ -34915,6 +35136,30 @@ components:
           description: Days before an open account_deletion follow-up ticket raises the deletion_follow_up alert. PUT without
             it keeps the stored value.
           default: 30
+        autoMessages:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupportAutoMessage'
+          maxItems: 30
+          description: 'v0.18.231 (contract.json#supportDesk.autoMessages): v0.18.231 (job 19, owner 2026-12-22): automatic
+            messages in the support chat, a LIST the admin writes, adds, changes, removes and saves per country (SupportSettings.autoMessages;
+            Admin › Support › Settings › Automatic messages). Each: { id, when, on, minutes?, text { sv, fr, en } }. They
+            ship OFF in every country (on false); a Super admin or an admin with settings.edit switches each one on. The default
+            texts below are approved by the owner in sv, fr and en (2026-12-22). PUT /admin/support/settings (settings.edit)
+            with autoMessages saves the whole list; without it the stored list is kept (an older admin tab). Never saved =
+            the defaults below. A default message the admin removed stays removed.'
+        autoFreeMinutes:
+          type: integer
+          minimum: 10
+          maximum: 1440
+          default: 60
+          description: 'v0.18.231 (contract.json#supportDesk.autoFree): Ticket open, assigned, waitingSince set, and now >=
+            (the later of waitingSince and takenAt) + autoFreeMinutes: assignedTo is cleared, notFinished true, leftAt = now,
+            leftReason auto, leftBy = the staff member who had it. Checked by the alert sweep (every 30 s); at most once per
+            claim. A ticket waiting for the person (status pending) is never freed. SupportSettings.autoFreeMinutes per country.
+            ONLY a Super admin changes it: a PUT with another value than the stored one from anybody else is 403 forbidden,
+            reason super_admin_only, and nothing is saved; without the field, or with the stored value, the other settings
+            save as today. The admin shows it read-only to the others.'
     AlertEvent:
       type: object
       required:
@@ -38743,6 +38988,15 @@ components:
         linkToken:
           type: string
           minLength: 1
+        limitedSession:
+          type: boolean
+          description: 'v0.18.231 (contract.json#riderModeration.limitedSession): POST /auth/otp/verify, POST /auth/provider
+            and POST /auth/biometric/refresh take the optional limitedSession true. With it a blocked rider gets 200 and tokens
+            with limited true. Without it, or false (older apps): 403 account_suspended, as before (auth.signInErrors.account_suspended).
+            The code, the tries, the limits and the closed-account check are the same and come first. A limited sign-in changes
+            nothing on the account: it links no Apple / Google identity (a linkToken is not used up) and enrols no biometrics.
+            For a rider who is not blocked, and for a driver, the field changes nothing and limited is absent.'
+          default: false
     AuthTokens:
       type: object
       description: Signed in. Actor, subject id and zone scope are inside the access token.
@@ -38790,6 +39044,10 @@ components:
             At or after eraseDueAt and before the erase: 403 account_closed as before. After the erase the number signs up
             as a new account (unchanged). A later delete request works again from the start (a new follow-up ticket). Riders:
             unchanged (no window; rider sign-in during the 30 days stays 403 account_closed).'
+        limited:
+          type: boolean
+          description: 'v0.18.231 (contract.json#riderModeration.limitedSession): rider only, true = this session is limited
+            now: support and account status only.'
     ProviderSignInRequest:
       type: object
       required:
@@ -38814,6 +39072,15 @@ components:
         name:
           type: string
           maxLength: 120
+        limitedSession:
+          type: boolean
+          description: 'v0.18.231 (contract.json#riderModeration.limitedSession): POST /auth/otp/verify, POST /auth/provider
+            and POST /auth/biometric/refresh take the optional limitedSession true. With it a blocked rider gets 200 and tokens
+            with limited true. Without it, or false (older apps): 403 account_suspended, as before (auth.signInErrors.account_suspended).
+            The code, the tries, the limits and the closed-account check are the same and come first. A limited sign-in changes
+            nothing on the account: it links no Apple / Google identity (a linkToken is not used up) and enrols no biometrics.
+            For a rider who is not blocked, and for a driver, the field changes nothing and limited is absent.'
+          default: false
     PhoneRequired:
       type: object
       description: 'No account is linked to this provider identity yet: verify a phone with this linkToken on the OTP calls
@@ -40718,12 +40985,12 @@ components:
             message (default ''No driver nearby right now. We keep searching for you.'') }, per zone (Admin › Dispatch). A
             live ride still without a driver afterSec seconds after its search started shows the rider TripProjection.searchStep
             { kind no_driver_nearby, message } ONCE (one search step, id nd, fired once per search). The search keeps going.
-            Booked rides never get it (they have P17). Owner N2 ''search keeps going until the rider cancels'': a LIVE ride''s
-            search has no end time any more. radius.maxWaitMin and the busy step no longer end it (busy is shown as a message
-            only, never after no_driver_nearby; keep_waiting is not shown after no_driver_nearby, which already asks). The
-            trip leaves the search only when a driver accepts, the rider cancels, or an admin acts. A zone with no published
-            dispatch rules still ends after 10 min (nobody can be dispatched). Supersedes, for live rides, the ''search end''
-            and ''busy: the search ends'' rules of contract.json#dispatch.rules.'
+            Booked rides never get it (they have P17). v0.18.232: a LIVE ride''s search ends by itself after DispatchDocument.searchStopAfterMin
+            minutes (default 15, contract.json#dispatch.searchStop). Until then it goes on: radius.maxWaitMin and the busy
+            step do not end it (busy is shown as a message only, never after no_driver_nearby; keep_waiting is not shown after
+            no_driver_nearby, which already asks). Before that the trip leaves the search only when a driver accepts, the
+            rider cancels, or an admin acts. A zone with no published dispatch rules still ends after 10 min (nobody can be
+            dispatched). For live rides this replaces the ''search end'' and ''busy: the search ends'' rules of contract.json#dispatch.rules.'
           required:
           - 'on'
           - afterSec
@@ -40918,6 +41185,21 @@ components:
                 ride.'
               default: true
           additionalProperties: false
+        searchStopAfterMin:
+          type: integer
+          minimum: 5
+          maximum: 120
+          default: 15
+          description: 'v0.18.232 (contract.json#dispatch.searchStop): A live ride (kind live) in searching or offered ends
+            by itself searchStopAfterMin minutes after its search started, with the app open or closed. A NEW search starts
+            the time again: the driver cancelled, the price was raised, the route was changed, or an upgrade. Keep waiting
+            (keep-waiting, answer wait) does not. A search keeps the number it started with: a changed setting counts for
+            the next search. A search started before this version uses 15 minutes from its start. A zone with no published
+            dispatch rules: 10 minutes, the same end (endedAt, no_driver_found, one push). When noDriverNearby.afterSec is
+            not below searchStopAfterMin, the step is never shown; the admin warns. DispatchDocument.searchStopAfterMin, per
+            zone (Admin › Dispatch; its own, else its country standard, else the default): a whole number of minutes. Outside
+            the range: 400 invalid_request, reason invalid_document. A kept key (configDocs.keptKeys.dispatch): a save that
+            leaves it out, from an older admin, keeps the stored value.'
       x-server-only: true
       x-ranges:
         radar.drivers:
@@ -44980,8 +45262,9 @@ components:
             - realtime.oneStream
             - realtime.oneStreamFallback
             - riderFeeStripe
+            - searchStopAfterMin
             - smsSignInOtherCountries
-          maxItems: 18
+          maxItems: 19
           description: 'v0.18.123 (configDocs.keptKeys.removeKeys): ConfigDraftUpdate.removeKeys (optional, array of dotted
             paths): each must be a kept key of that document, else 400 invalid_request, reason unknown_kept_key, details ["key:<path>"],
             nothing saved. A named key that the sent document carries is saved as sent (removeKeys only stops the keep).'
@@ -51080,6 +51363,13 @@ components:
           $ref: '#/components/schemas/Timestamp'
         serverTime:
           $ref: '#/components/schemas/Timestamp'
+        country:
+          type: string
+          pattern: ^[A-Z]{2}$
+          description: 'v0.18.231: a ticket.changed or alert.changed event of a ticket without a zone has zoneId null and
+            the optional country (the ticket''s, else supportDesk.fallbackCountry); it also reaches the admins with a zone
+            in that country who have the type''s permission. Every other event with zoneId null reaches only ''*'' admins,
+            as before.'
     AdminLiveEventPage:
       type: object
       required:
@@ -55571,7 +55861,7 @@ components:
         degrees, flies up, blurs and fades; the next one rises from behind); side dots on the right. Auto-advance every autoAdvanceSeconds
         (default 10) for ONE round only, then it stops on the first card; any touch stops the auto-advance. Default order
         and buttons: safety (Säkerhet -> Safety Kit), payment (Så funkar det -> the existing pay-in-car info), places (Sparade
-        platser -> Saved places), game (Spela -> Movera Park).'
+        platser -> Saved places), game (Spela -> Movera Race).'
       required:
       - id
       properties:
@@ -55666,7 +55956,7 @@ components:
           description: 0 = no auto-advance; else 3-60 (one round, then it stops on the first card).
         gameOn:
           type: boolean
-          description: Movera Park game card shown.
+          description: Movera Race game card shown.
           default: true
         popupImage:
           oneOf:
@@ -56168,7 +56458,8 @@ components:
         biometric_token_reused (see lostAnswer). On any of these the app deletes its token and asks for SMS. The session it
         opens is marked as opened by biometrics; the sign-in is audited (biometric.sign_in), as is a reused token (biometric.token_reused).
         Listed in the refresh routes (no bearer, own rate limit). Every refusal is audited (biometric.sign_in_refused); so
-        are the person''s own switch-off (biometric.turned_off), a sign-out (biometric.signed_out) and a new phone (biometric.new_phone).'
+        are the person''s own switch-off (biometric.turned_off), a sign-out (biometric.signed_out) and a new phone (biometric.new_phone).
+        v0.18.231: a blocked rider with limitedSession true: riderModeration.limitedSession.'
       required:
       - deviceId
       - biometricToken
@@ -56184,6 +56475,15 @@ components:
           description: 'Opaque; single use. The biometric token is `bt_` + 32 random bytes (base64url). The server keeps only
             its SHA-256. One active token per app, person and deviceId: a new enrol on the same deviceId replaces the old
             one. It is single use: every POST /auth/biometric/refresh answers a new one.'
+        limitedSession:
+          type: boolean
+          description: 'v0.18.231 (contract.json#riderModeration.limitedSession): POST /auth/otp/verify, POST /auth/provider
+            and POST /auth/biometric/refresh take the optional limitedSession true. With it a blocked rider gets 200 and tokens
+            with limited true. Without it, or false (older apps): 403 account_suspended, as before (auth.signInErrors.account_suspended).
+            The code, the tries, the limits and the closed-account check are the same and come first. A limited sign-in changes
+            nothing on the account: it links no Apple / Google identity (a linkToken is not used up) and enrols no biometrics.
+            For a rider who is not blocked, and for a driver, the field changes nothing and limited is absent.'
+          default: false
       additionalProperties: false
     BiometricSignInTokens:
       type: object
@@ -56243,6 +56543,10 @@ components:
             revokes the device, ends EVERY session it opened (auth_sessions records the device that opened each one; Fable
             round 2 B1) and answers 401 unauthenticated, reason biometric_token_reused (audited). After a lost answer the
             app asks for SMS once. Superseded hashes are kept historyDays (90) days, then deleted (housekeeping).'
+        limited:
+          type: boolean
+          description: 'v0.18.231 (contract.json#riderModeration.limitedSession): rider only, true = this session is limited
+            now: support and account status only.'
     BiometricRevokeRequest:
       type: object
       description: 'v0.18.195 (job 0.18.189, contract.json#biometricSignIn): Bearer (an ended session is fine). Body { deviceId
@@ -58479,13 +58783,15 @@ components:
         bandColour:
           type: string
           pattern: ^#[0-9A-Fa-f]{6}$
-          description: 'Per promotion (form step 6), band default BLACK, price tag default BLUE #2563EB (owner decisions :232-233);
-            the text colour is black or white, whichever gives at least 4.5:1, computed in admin and in the app.'
+          description: 'Per promotion (form step 6), band default BLACK, price tag default GREEN #347F54 (v0.18.231, owner
+            2026-12-22; was BLUE #2563EB, owner decisions :232-233). The default counts only when a promotion is CREATED without
+            a colour: a promotion that exists keeps its own, also when an edit sends none; the text colour is black or white,
+            whichever gives at least 4.5:1, computed in admin and in the app.'
           default: '#000000'
         tagColour:
           type: string
           pattern: ^#[0-9A-Fa-f]{6}$
-          default: '#2563EB'
+          default: '#347F54'
         showOnHome:
           type: boolean
           default: false
@@ -59096,8 +59402,10 @@ components:
           $ref: '#/components/schemas/Timestamp'
         look:
           type: object
-          description: 'Per promotion (form step 6), band default BLACK, price tag default BLUE #2563EB (owner decisions :232-233);
-            the text colour is black or white, whichever gives at least 4.5:1, computed in admin and in the app.'
+          description: 'Per promotion (form step 6), band default BLACK, price tag default GREEN #347F54 (v0.18.231, owner
+            2026-12-22; was BLUE #2563EB, owner decisions :232-233). The default counts only when a promotion is CREATED without
+            a colour: a promotion that exists keeps its own, also when an edit sends none; the text colour is black or white,
+            whichever gives at least 4.5:1, computed in admin and in the app.'
           required:
           - bandColour
           - tagColour
@@ -63547,4 +63855,87 @@ components:
           oneOf:
           - type: string
           - type: 'null'
+      additionalProperties: false
+    SupportAutoMessage:
+      type: object
+      description: 'v0.18.231 (contract.json#supportDesk.autoMessages): At most 30 messages per country; id 1-40 characters
+        A-Z a-z 0-9 _ - and unique; text 1-1000 characters in each of sv, fr and en (all three needed); minutes 1-10080, needed
+        for support_silent and person_silent and refused on the others. Wrong: 400 invalid_request, reason auto_message_invalid,
+        details name the message id.'
+      required:
+      - id
+      - when
+      - 'on'
+      - text
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,40}$
+          description: 'The five standard messages (defaults) have their `when` as their id: person_wrote, support_took, support_silent,
+            person_silent, finished. These five ids belong to them only: a message with one of these ids has the same word
+            as its `when`, and a message the admin adds has another id, whatever its `when`. The admin page tells standard
+            from added messages by this. Otherwise 400 invalid_request, reason auto_message_invalid.'
+        when:
+          type: string
+          enum:
+          - person_wrote
+          - support_took
+          - support_silent
+          - person_silent
+          - finished
+          description: 'person_wrote: Beginning. Once per ticket, right after the person''s FIRST message. support_took: Beginning.
+            Once per ticket and staff member, at his first claim or his first answer, whichever comes first (with an answer:
+            just before it). The same person taking it again sends nothing; a new person greets once. A ticket only GIVEN
+            to somebody (assign, or the topic''s assignTo) sends nothing until he answers or claims. support_silent: During.
+            The person''s message has waited `minutes` or more with no answer from a staff member (clock = SupportTicket.waitingSince).
+            At most once per silence for each message in the list; a new silence starts when a staff member has answered and
+            the person writes again. person_silent: During. The ticket waits for the person (status pending), the last message
+            that is not automatic is a staff member''s, and it is `minutes` or older. At most once per silence for each message
+            in the list; a new silence starts when the person has written and a staff member has answered again. finished:
+            End. Once per finish (POST /admin/tickets/{ticketId}/finish); a reopened ticket can be finished again.'
+        'on':
+          type: boolean
+          description: 'Default false: off until an admin switches it on.'
+          default: false
+        minutes:
+          type: integer
+          minimum: 1
+          maximum: 10080
+          description: Needed for support_silent and person_silent; refused on the others.
+        text:
+          type: object
+          description: '{name} in a text = the first name set in Team of the staff member who took or finished the chat. Allowed
+            only for support_took and finished; on another `when` the save is 400 invalid_request, reason auto_message_name_not_allowed.
+            If he has no first name, a message with {name} is not sent. Never a last name or an e-mail.'
+          required:
+          - sv
+          - fr
+          - en
+          properties:
+            sv:
+              type: string
+              minLength: 1
+              maxLength: 1000
+            fr:
+              type: string
+              minLength: 1
+              maxLength: 1000
+            en:
+              type: string
+              minLength: 1
+              maxLength: 1000
+          additionalProperties: false
+      additionalProperties: false
+    TicketFinishCommand:
+      type: object
+      description: 'v0.18.231 (contract.json#supportDesk.finish): POST /admin/tickets/{ticketId}/finish { text? } (support.reply)
+        -> SupportTicket: ends the conversation. With text (1-5000) it is sent first as an ordinary answer. Then the `finished`
+        automatic messages that are on. The status becomes resolved, solvedBy / solvedAt are set and the claim ends, as with
+        solve. One push for all of it; when nothing was sent (no text, no finished message on) there is no push.'
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 5000
+          description: Sent first, as an ordinary answer.
       additionalProperties: false
