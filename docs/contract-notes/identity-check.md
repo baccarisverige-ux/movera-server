@@ -57,6 +57,32 @@ Every POST and PUT takes an `Idempotency-Key`. Staff answer a waiting scan with 
 - No attestation, or a bad one: straight to support, at the first try.
 - Audit actions: `identity.setting`, `identity.photo_to_review`. Id prefix `idv_`.
 
+## The sign-up row of info_session: needed → waiting for Movera → approved or rejected
+
+Words only: the server code for this row (`src/drivers/reminders.ts`) is NOT built yet, it needs the version number below.
+Same pattern as `fleet_no_car` (`fleetNeedsCar.since`): an app that does not know the new line never gets it.
+
+New words:
+
+- `DriverReminder.kind`: add `info_session_needed`. Level `blocks_online`, `status` `needed` (this shown state exists
+  already in `documentStatus`), `scope` `driver`, `documentType` `info_session`, `fix.target` `info_session` (exists; the app
+  opens the scan).
+- `driverOnboarding.identityCheck.since`: the contract version that brings these words. The line is sent only when
+  `X-Contract-Version` is at least this.
+- `driverOnboarding.reminders.texts.info_session_needed`: the app's words in sv / fr / en (wait for the approved design).
+
+Which line `GET /driver/reminders` sends, first match:
+
+| Situation | Line |
+| --- | --- |
+| info_session approved | no line (as today) |
+| info_session rejected | `document_rejected` with the note (as today); for info_session its `fix.target` becomes `info_session` instead of `document`, only for apps from `since` with the switch on |
+| the switch is off, or the app is older than `since` | `info_session_waiting`, `waiting_for_movera` (as today, from the start) |
+| a scan waits for a person (`scan_ready`, `three_failures`, `no_attestation`) | `info_session_waiting`, `waiting_for_movera` (as today) |
+| otherwise: no scan yet, or a failed try with tries left | `info_session_needed`, `needed` (NEW) |
+
+`account_not_active` ("everything is sent") is not sent while `info_session_needed` is. No stored document status changes.
+
 ## Not here yet
 
 - The real judge, and the real check of the attestation token: the stand-in accepts any token and never looks at a frame.
