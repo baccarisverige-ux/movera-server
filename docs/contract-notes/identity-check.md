@@ -126,9 +126,9 @@ The field is JSON text, at most 16 KB, one of:
 order the parts are sent. iPhone: these 32 bytes are `clientDataHash`. Android (classic request): their base64url text, without `=`, is the `nonce`.
 
 **Rules for the app**
-- The iPhone key is made once per installation and used for the attestation only once. After any `200` answer to a scan sent with
-  `attestation`, the key is kept and the next scan sends an `assertion`. After `identity_no_answer`, send the same text again.
-- After `sent_to_support` for a scan sent with an `assertion`, or a reinstall: make a new key next time (at most 5 in 30 days).
+- The iPhone key is made once per installation and Apple vouches for it once. After `ready` or `retry` the server knows the
+  key: the next scan sends an `assertion`. After `sent_to_support`: make a new key next time (at most 5 in 30 days).
+- After `identity_no_answer`, send the same text again.
 - A phone that cannot make a proof (web, no support) leaves the field out: a person decides.
 
 **What the server does**: checks the proof before the judge. Not good = `sent_to_support`, reason `no_attestation`, the judge is not
