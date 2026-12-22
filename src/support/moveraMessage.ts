@@ -7,6 +7,7 @@ import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { scheduleTimer, type TimerHandler } from "../jobs/timers.js";
 import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications/noticeLanguage.js";
+import { cutReason } from "../notifications/refundDriverNotice.js";
 import { notify } from "../notifications/service.js";
 import * as desk from "./desk.js";
 
@@ -36,7 +37,7 @@ export async function moveraNotice(ex: Executor, ticket: Ticket, text: string, t
     subjectId: ticket.driver_id,
     kind: "movera_message",
     title: title ?? MS.defaultTitle[lang],
-    body: text.length > 300 ? `${text.slice(0, 299)}…` : text,
+    body: cutReason(text, 300) === text ? text : cutReason(text, 299),
     deepLink: `movera-driver://support/${ticket.ticket_id}`,
     bell: true,
     // The standard title in every language; a title or text a person at Movera wrote stays as written.

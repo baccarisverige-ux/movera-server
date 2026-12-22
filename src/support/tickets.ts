@@ -214,6 +214,8 @@ export async function writeOwnTicket(trx: Trx, who: Who, ticketId: string, text:
   await trx.insertInto("ticket_messages").values({ message_id: newId("tmg", now.getTime()), ticket_id: ticketId, sender: who.actor, admin_id: null, text, at: now }).execute();
   await trx.updateTable("support_tickets").set({ status: "open", updated_at: now, last_message_at: now }).where("ticket_id", "=", ticketId).execute();
   await desk.refreshWaiting(trx, ticketId);
+  // Plan job 19: the alert sweep at once, as for a new ticket (who is alerted does not change).
+  await pokeAlerts(trx, now);
   return ownTicket(trx, who, ticketId);
 }
 

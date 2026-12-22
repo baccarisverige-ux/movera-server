@@ -1,5 +1,6 @@
 import { contract } from "../contract/contract.js";
 import { createSign } from "node:crypto";
+import { fitPush } from "./size.js";
 
 /**
  * Firebase Cloud Messaging HTTP v1 (contract v0.18.3 §28, owner decision R7). The server signs in to Google with the
@@ -123,6 +124,10 @@ export class FcmSender implements PushSender {
 
   /** The FCM v1 message. Web gets data only (the service worker shows it and opens deepLink on tap). */
   static body(message: PushMessage) {
+    return fitPush(message, (m) => FcmSender.build(m)); // never over 4,096 bytes
+  }
+
+  private static build(message: PushMessage) {
     const data = { ...message.data, title: message.title, body: message.body };
     const ttl = message.ttlSeconds;
     if (message.platform === "web") return { message: { token: message.token, data, webpush: { headers: { Urgency: "high", ...(ttl ? { TTL: String(ttl) } : {}) } } } };
