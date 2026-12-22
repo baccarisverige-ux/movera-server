@@ -218,13 +218,13 @@ describe("the half line goes when the route is long again (K, 2026-12-22)", () =
 describe("F18: a change back to a longer route takes the old half line off (K, contract.json#onTrip.routeChange.price)", () => {
   const SHORTER = { distance: 200, duration: 30 };
   const NEARER = { address: "Very near the pickup", lat: 59.3328, lng: 18.0651 };
-  type Leg = { to: Json; leg: { distance: number; duration: number } };
+  type Leg = { to: Json; leg: { distance: number; duration: number }; stops?: Json[] };
   const TO_SHORT: Leg = { to: NEAR, leg: SHORT };
   const TO_SHORTER: Leg = { to: NEARER, leg: SHORTER };
   const TO_LONG: Leg = { to: PLACES.medborgar, leg: LONG };
 
   /** Booked long to Medborgarplatsen, the route changes in `legs` while the driver comes, then the ride to its end. */
-  async function path(method: Method, raise: number, legs: Leg[], waiting: boolean) {
+  async function path(method: Method, raise: number, legs: Leg[], waiting: boolean, inCar: Leg[] = []) {
     F.reset();
     await driver.moveTo(PLACES.nearSergels);
     osrm.set(LONG);
@@ -239,20 +239,24 @@ describe("F18: a change back to a longer route takes the old half line off (K, c
     await sim.tick();
     expect((await driver.accept((await driver.offerFor(id))!)).status).toBe(200);
     const steps: number[] = [];
-    for (const { to, leg } of legs) {
+    let dropoffNow: Json = PLACES.medborgar;
+    const changeTo = async ({ to, leg, stops }: Leg) => {
+      dropoffNow = to;
       osrm.set(leg);
-      const asked = await rider.post(`/trips/${id}/route-quote`, { expectedVersion: await version(id), dropoff: to, stops: [] });
+      const asked = await rider.post(`/trips/${id}/route-quote`, { expectedVersion: await version(id), dropoff: to, stops: stops ?? [] });
       expect(asked.status, JSON.stringify(asked.body)).toBe(201);
       expect((await rider.send("PATCH", `/trips/${id}`, { expectedVersion: await version(id), routeQuoteId: asked.body["routeQuoteId"] })).status).toBe(200);
       const c = (await driver.trip(id))["routeChange"] as Json | undefined;
       if (c?.["status"] === "pending") expect((await driver.command(id, "route-change/accept", { changeId: c["changeId"] })).status).toBe(200);
       steps.push(Number((await row(id)).fare_minor));
-    }
+    };
+    for (const leg of legs) await changeTo(leg);
     await drive(driver, id, "arrived");
     if (waiting) await sim.advance(9 * 60);
     await drive(driver, id, "in_trip");
+    for (const leg of inCar) await changeTo(leg);
     await sim.advance(60);
-    await driver.moveTo(PLACES.medborgar);
+    await driver.moveTo(dropoffNow as { lat: number; lng: number });
     const done = await driver.command(id, "complete");
     expect(done.status, JSON.stringify(done.body)).toBe(200);
     await cardSweep(sim.db, sim.clock.now);
@@ -277,21 +281,42 @@ describe("F18: a change back to a longer route takes the old half line off (K, c
     expect((await rider.post("/rider/cards", { paymentMethodId: `pm_card__${rider.id}`, consent: true })).status).toBe(201);
   }
 
+  describe.each(["cash", "card"] as const)("%s: a stop added after the half line", (method) => {
+    it.each([
+      ["still under half: the line fills the gap only", { distance: 2000, duration: 300 }],
+      ["over half: no line", { distance: 8000, duration: 1080 }],
+    ] as const)("%s", async (_name, leg) => {
+      // The same route with the stop, booked plainly: its own price, no half rule.
+      osrm.set(leg);
+      const quote = (await rider.post("/quotes", { pickup: PLACES.sergels, dropoff: NEAR, stops: [ODENPLAN], categoryIds: ["economy"] })).body["quotes"][0] as Json;
+      const own = Number((quote["total"] as Json)["amountMinor"]);
+      const moved = await path(method, 0, [TO_SHORT, { to: NEAR, leg, stops: [ODENPLAN] }], false);
+      console.log(`F19 ${method} stop ${_name}:`, JSON.stringify({ own, moved }));
+      const half = Math.ceil(21_700 / 2);
+      expect(moved.steps).toEqual([half, Math.max(half, own)]);
+      expect(moved.end.half).toBe(Math.max(0, half - own));
+      expect(moved.end.fare, "the end price is the last route-change price").toBe(Math.max(half, own));
+      expect(moved.end.paid).toBe(moved.end.fare);
+    });
+  });
+
   describe.each(["cash", "card"] as const)("%s", (method) => {
     describe.each([0, RAISE])("raise %i", (raise) => {
       it.each([
-        ["long, short, long", [TO_SHORT, TO_LONG], false],
-        ["long, short, shorter, long", [TO_SHORT, TO_SHORTER, TO_LONG], false],
-        ["long, short, long, then paid waiting", [TO_SHORT, TO_LONG], true],
-      ] as const)("%s: the price and the driver's pay of the long ride as booked", async (_name, legs, waiting) => {
+        ["long, short, long", [TO_SHORT, TO_LONG], false, []],
+        ["long, short, shorter, long", [TO_SHORT, TO_SHORTER, TO_LONG], false, []],
+        ["long, short, long, then paid waiting", [TO_SHORT, TO_LONG], true, []],
+        ["long, short, paid waiting, then long again in the car", [TO_SHORT], true, [TO_LONG]],
+      ] as const)("%s: the price and the driver's pay of the long ride as booked", async (_name, legs, waiting, inCar: readonly Leg[] = []) => {
         const plain = await path(method, raise, [], waiting);
         await fresh();
-        const moved = await path(method, raise, [...legs], waiting);
+        const moved = await path(method, raise, [...legs], waiting, [...inCar]);
         console.log(`F18 ${method} raise ${raise} ${_name}:`, JSON.stringify({ plain, moved }));
         // On the short routes the half line holds (never below half of booked + raise).
         const half = Math.ceil((21_700 + raise) / 2);
         for (const fare of moved.steps.slice(0, -1)) expect(fare, "setup: the half rule on the short routes").toBe(half);
-        expect(moved.steps.at(-1), "back on the long route: the booked price").toBe(21_700 + raise);
+        // Back on the long route: the booked price (with the waiting already charged when the change is in the car).
+        expect(moved.steps.at(-1), "back on the long route").toBe(inCar.length > 0 ? plain.end.fare : 21_700 + raise);
         expect(moved.end).toEqual({ ...plain.end, half: 0 });
         expect(moved.end.paid).toBe(moved.end.fare);
       });
