@@ -232,7 +232,7 @@ describe("together, never twice", () => {
     const r = await ride("card", true);
     const held = 10_000;
     const payoutId = `pyt_share_${r.tripId.slice(-8)}`;
-    await sim.db.insertInto("payouts").values({ payout_id: payoutId, driver_id: driver.id, zone_id: "Z001", currency: "SEK", amount_minor: held, lines: JSON.stringify([]), trip_count: 1, source: "manual", status: "paid", period_start: sim.clock.now, period_end: sim.clock.now, created_at: sim.clock.now } as never).execute();
+    await sim.db.insertInto("payouts").values({ payout_id: payoutId, driver_id: driver.id, zone_id: "Z001", currency: "SEK", amount_minor: held, lines: JSON.stringify([]), trip_count: 1, source: "manual", status: "paid", period_start: new Date("2026-10-12T00:00:00Z"), period_end: new Date("2026-10-13T00:00:00Z"), created_at: sim.clock.now } as never).execute();
     await sim.db.insertInto("card_transfer_items").values({ payout_id: payoutId, trip_id: r.tripId, driver_id: driver.id, currency: "SEK", amount_minor: held, held: true, hold_reason: "unsettled", created_at: sim.clock.now } as never).execute();
     const before = await payout(r.tripId);
     await lose(r, r.paid);

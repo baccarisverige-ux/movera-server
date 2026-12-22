@@ -24,7 +24,7 @@ import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { TERMINAL, isTripStatus } from "../rules/transitions.js";
 import { applyCommand, expectVersion, touchTrip } from "../trips/commands.js";
-import { cappedChangeOf, debtPaidEnd, driverTotalOf, tripProjection } from "../trips/projection.js";
+import { cappedChangeOf, driverTotalOf, tripProjection } from "../trips/projection.js";
 import { backToDispatch, completeTrip, credit, fareWithWaiting, markNoShow, refreshOutstanding, releaseDriver } from "../trips/ride.js";
 import { FREE_END_COLUMNS } from "../trips/ride/money.js";
 import { PAY_TEXT, payChangeMaxOf } from "../trips/finish.js";
