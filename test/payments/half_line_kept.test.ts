@@ -166,3 +166,51 @@ describe("the 'never below half' line stays, the waiting comes on top", () => {
     });
   });
 });
+
+describe("the half line goes when the route is long again (K, 2026-12-22)", () => {
+  /** Booked long, changed to the cheap route (half line), then back to the same long route; `waiting` at the pickup. */
+  async function longShortLong(waiting: boolean, back: boolean) {
+    await driver.moveTo(PLACES.nearSergels);
+    osrm.set(LONG);
+    const quote = (await rider.post("/quotes", { pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], categoryIds: ["economy"] })).body["quotes"][0] as Json;
+    const booked = await rider.post("/trips", { quoteId: quote["quoteId"], categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", paymentMethod: "cash" });
+    expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+    const id = booked.body["tripId"] as string;
+    await sim.tick();
+    expect((await driver.accept((await driver.offerFor(id))!)).status).toBe(200);
+    const change = async (to: Json, leg: { distance: number; duration: number }) => {
+      osrm.set(leg);
+      const asked = await rider.post(`/trips/${id}/route-quote`, { expectedVersion: await version(id), dropoff: to, stops: [] });
+      expect(asked.status, JSON.stringify(asked.body)).toBe(201);
+      expect((await rider.send("PATCH", `/trips/${id}`, { expectedVersion: await version(id), routeQuoteId: asked.body["routeQuoteId"] })).status).toBe(200);
+      const c = (await driver.trip(id))["routeChange"] as Json | undefined;
+      if (c?.["status"] === "pending") expect((await driver.command(id, "route-change/accept", { changeId: c["changeId"] })).status).toBe(200);
+    };
+    if (back) {
+      await change(NEAR, SHORT);
+      await change(PLACES.medborgar, LONG);
+    }
+    await drive(driver, id, "arrived");
+    if (waiting) await sim.advance(9 * 60);
+    await drive(driver, id, "in_trip");
+    const t = await row(id);
+    const lines = t.fare_lines as Line[];
+    expect(lines.reduce((s, l) => s + Number(l.amount.amountMinor), 0), "the lines add up to the price").toBe(Number(t.fare_minor));
+    return { fare: Number(t.fare_minor), driver: Number(t.driver_earnings_minor), waiting: minor(lines.map((l) => `${l.code}=${Number(l.amount.amountMinor)}`), "waiting") };
+  }
+
+  it("long, short, long again and paid waiting: the price of the long ride with the waiting, no half line on top", async () => {
+    const plain = await longShortLong(true, false);
+    expect(plain.waiting, "setup: the waiting is charged").toBeGreaterThan(0);
+    await sim.stop();
+    await osrm.close();
+    osrm = await fakeOsrm(LONG);
+    sim = await Sim.start({ osrmUrl: osrm.url, stripe: F.api });
+    rider = await sim.rider(0);
+    driver = await sim.driver(1, PLACES.nearSergels);
+    owner = await sim.owner();
+    const moved = await longShortLong(true, true);
+    console.log("F18 long-short-long + waiting:", JSON.stringify({ plain, moved }));
+    expect(moved).toEqual(plain);
+  });
+});

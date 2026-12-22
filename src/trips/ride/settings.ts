@@ -291,24 +291,32 @@ export const floorLines = (trip: Pick<TripRow, "fare_lines">): FareLine[] => ((t
 export async function fareWithWaiting(ex: Executor, trip: TripRow, chargedSeconds: number, now?: Date): Promise<Fare> {
   const doc = await pricingOf(ex, trip);
   const owed = outstandingLine(trip);
-  const fare = priceFare(doc, {
+  const input = (charged: number, stops: number[]) => ({
     categoryId: trip.category_id,
     km: (trip.distance_meters ?? 0) / 1000,
     minutes: (trip.duration_seconds ?? 0) / 60,
     kind: trip.kind,
     surgeMultiplier: Number(trip.surge_multiplier),
-    waitingChargedSeconds: chargedSeconds,
+    waitingChargedSeconds: charged,
     // v0.18.8: the effective per-minute price of the rule applied at arrive.
     ...((trip.waiting as Waiting | null)?.perMin ? { waitingPerMin: (trip.waiting as Waiting).perMin! } : {}),
     // v0.7.1 (§3.8): from the driver's arrived-at-stop to leaving-stop, no free minutes.
-    stopWaitSeconds: stopWaitSeconds(trip, now ?? new Date()),
+    stopWaitSeconds: stops,
     // The fixed route and the airport zones of the booking are priced again at the end.
     ...extrasOf(trip.price_extras),
     ...(owed ? { outstandingFee: owed.amount, ...(owed.sourceTripId ? { outstandingSourceTripId: owed.sourceTripId } : {}) } : {}),
   });
+  const stops = stopWaitSeconds(trip, now ?? new Date());
+  const fare = priceFare(doc, input(chargedSeconds, stops));
   const raised = raisedMinor(trip);
-  const kept = floorLines(trip);
-  const floor = kept.reduce((sum, l) => sum + Number(l.amount.amountMinor), 0);
+  // The half line is kept only as far as the half rule still needs it, on the price WITHOUT the waiting (the waiting
+  // comes on top): a route that is long again (long, short, long) needs none of it (K 2026-12-22). Never above the line
+  // the route change set; a trip without the line is priced as before.
+  const set = floorLines(trip).reduce((sum, l) => sum + Number(l.amount.amountMinor), 0);
+  const half = Math.ceil((Number(trip.booked_fare_minor) + raised) / 2);
+  const noWaiting = set > 0 ? priceFare(doc, input(0, stops.map(() => 0))).total.amountMinor + raised : 0;
+  const floor = set > 0 ? Math.min(set, Math.max(0, half - noWaiting)) : 0;
+  const kept: FareLine[] = floor > 0 ? [{ code: "adjustment", amount: { amountMinor: floor, currency: trip.currency } }] : [];
   const plus = (m: Fare["total"], add: number) => ({ ...m, amountMinor: m.amountMinor + add });
   // The kept line sits before app_fee, where the route change put it.
   const at = fare.fareLines.findIndex((l) => l.code === "app_fee");
