@@ -5,7 +5,7 @@ import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { insertDriver } from "../support/seed.js";
 import { call, signIn, testWorld } from "../support/world.js";
-import { MOVERA_SEND, moveraNotice, moveraSendHandler } from "../../src/support/moveraMessage.js";
+import { MOVERA_SEND, moveraSendHandler } from "../../src/support/moveraMessage.js";
 
 /**
  * v0.18.202 job 4 step 3 (contract.json#driverNoticeGroups.moveraSend; Fable 2026-12-05): Movera messages to drivers are
@@ -56,14 +56,6 @@ describe("single send", () => {
     expect(res.json().ticketId).toBe(first[0].ticketId);
     const n = (await notices(driver.id)).filter((r) => r.kind === "movera_message");
     expect(n.at(-1)!.title).toBe("Meddelande från Movera");
-  });
-  it.each([["emoji", "😀"], ["family emoji", "👨‍👩‍👧‍👦"], ["flag", "🇹🇳"], ["separate accent", "e\u0301"], ["Arabic", "م"], ["plain", "a"]])("a long text (%s) is cut at 300 characters, never inside one; exactly 300 stay whole", async (_name, letter) => {
-    const other = await insertDriver(database.db);
-    const body = async () => (await notices(other)).at(-1)!.body;
-    await moveraNotice(database.db, { ticket_id: "tkt_cut", driver_id: other, zone_id: null }, letter.repeat(301), undefined, clock.now);
-    expect(await body()).toBe(`${letter.repeat(299)}…`);
-    await moveraNotice(database.db, { ticket_id: "tkt_cut", driver_id: other, zone_id: null }, letter.repeat(300), undefined, new Date(clock.now.getTime() + 1000));
-    expect(await body()).toBe(letter.repeat(300));
   });
   it("owner 2026-12-05: bulk and all need drivers.broadcast; support.reply alone gets 403 there but may send one", async () => {
     const s = await adminSession(app, database.db, "support", { now: clock.now });

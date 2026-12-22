@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import "../../src/app.js"; // the modules in the order the server loads them (moveraMessage.ts alone meets an older import circle)
 import { noticeDocumentReview, noticeVehicleReview } from "../../src/drivers/reviewNotices.js";
 import { noticeDriverRefund } from "../../src/notifications/refundDriverNotice.js";
 import { listNotifications, notify } from "../../src/notifications/service.js";
 import { PushDispatcher } from "../../src/push/dispatcher.js";
 import { FcmSender, type PushMessage } from "../../src/push/fcm.js";
+import { moveraNotice } from "../../src/support/moveraMessage.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { insertDriver, insertRider, insertTrip } from "../support/seed.js";
 
@@ -86,6 +88,7 @@ describe("typed notes, from the review to the phone (database)", () => {
   });
   beforeEach(async () => {
     sent.length = 0;
+    await database.db.updateTable("notifications").set({ pushed_at: now }).where("pushed_at", "is", null).execute(); // each test sees its own push only
     driverId = await insertDriver(database.db);
     await database.db.updateTable("drivers").set({ language: "fr", country: "SE", zone_ids: ["Z001"] }).where("driver_id", "=", driverId).execute();
     await database.db.insertInto("push_devices").values({ token: `tok_${driverId}`, actor: "driver", subject_id: driverId, session_id: null, provider: "fcm", platform: "ios", app_version: null, locale: null, updated_at: now }).execute();
@@ -129,6 +132,17 @@ describe("typed notes, from the review to the phone (database)", () => {
     expectFits(push);
     expectCleanCut(built(push).data["body"]!, (await bell()).body);
   });
+
+  for (const [name, letter] of Object.entries(NOTES)) {
+    it(`a long message from Movera (${name}) is cut at 300 characters, never inside one; exactly 300 stay whole`, async () => {
+      const written = async (text: string) => {
+        await moveraNotice(database.db, { ticket_id: "tkt_size", driver_id: driverId, zone_id: null }, text, undefined, now);
+        return (await listNotifications(database.db, { audience: "driver", subjectId: driverId }, { limit: 5 })).items.map((n) => n.body);
+      };
+      expect(await written(letter.repeat(301))).toEqual([`${letter.repeat(299)}…`]);
+      expect(await written(letter.repeat(300))).toContain(letter.repeat(300));
+    });
+  }
 
   it("only a typed note is cut at 300: another long text goes as far as the limit lets it", async () => {
     await notify(database.db, { audience: "driver", subjectId: driverId, kind: "review_warning", title: "T", body: "b".repeat(500) }, now);
