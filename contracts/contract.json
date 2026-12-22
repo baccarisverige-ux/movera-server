@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.245",
+  "version": "0.18.246",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -2270,7 +2270,32 @@
       "appLink": "the SMS to a number without an account ends with the app's install link (deploy setting)",
       "privacy": "v0.18.5 (owner G2-D5.5 \"Name after he accepts (Recommended)\"): an owner_invite shows the owner only the phone number (\"Invitation sent to +46 70…\") until the driver accepts: no driverId or driverName in the owner's view, and a decline notice names the number, not the person.",
       "homeReminder": "v0.18.5 (owner G2-D5.6 \"Show invitation (Recommended)\"): a pending owner_invite for a driver account is a Home reminder line kind fleet_invitation (level waiting) \"<Fleet> invited you\" with invitationId, fleetName and actions accept_invitation / decline_invitation (POST /driver/fleet/invitations/{invitationId}/accept | decline).",
-      "oneCountry": "v0.18.109 (server BQ-FLEETCUR, owner 2026-11-15 \"What u mean fleet can earn in two currencies!\", Rules decisions/session-2026-11-06.md:1322): a fleet works in ONE country and earns in ONE currency. A driver joins only a fleet of his own country (his country, else his first zone's). Otherwise 409 conflict with reason fleet_other_country, on POST /driver/fleet/join (and fleetJoin on POST /driver/onboarding), POST /driver/fleet/invite (a number with an account), POST /driver/fleet/invitations/{invitationId}/accept and POST /admin/fleets/{fleetId}/invitations/{invitationId}/accept. POST /driver/onboarding is 409 fleet_other_country too when a fleet member changes his country away from his fleet's, or a fleet owner changes it while his fleet has other drivers."
+      "oneCountry": "v0.18.109 (server BQ-FLEETCUR, owner 2026-11-15 \"What u mean fleet can earn in two currencies!\", Rules decisions/session-2026-11-06.md:1322): a fleet works in ONE country and earns in ONE currency. A driver joins only a fleet of his own country (his country, else his first zone's). Otherwise 409 conflict with reason fleet_other_country, on POST /driver/fleet/join (and fleetJoin on POST /driver/onboarding), POST /driver/fleet/invite (a number with an account), POST /driver/fleet/invitations/{invitationId}/accept and POST /admin/fleets/{fleetId}/invitations/{invitationId}/accept. POST /driver/onboarding is 409 fleet_other_country too when a fleet member changes his country away from his fleet's, or a fleet owner changes it while his fleet has other drivers. v0.18.246: POST /driver/fleet/invite no longer answers fleet_other_country (see privacyInvite); the accept calls still do.",
+      "privacyInvite": "v0.18.246 (Fable 3): POST /driver/fleet/invite answers every number with the same 201 FleetInvitation (pending, phone, expiresAt). It never tells whether the number has an account, is a fleet account, is in another fleet or of another country: the reasons fleet_account, already_in_fleet (another fleet) and fleet_other_country are not answered on this call. Still answered: own_phone, invite_pending, already_in_fleet for a member of the caller's own fleet, fleet_not_approved. An invitation that cannot be accepted runs out by itself. FleetInvitation.cannotAccept (fleet_account | other_fleet | other_country) is for admins only.",
+      "cannotAcceptTexts": {
+        "note": "v0.18.246 (Fable 3): the admin's line on an invitation with cannotAccept, on the fleet page. Never sent to the owner.",
+        "fleet_account": {
+          "en": "Cannot be accepted: fleet owner's account",
+          "sv": "Kan inte accepteras: konto för en flottägare",
+          "fr": "Ne peut pas être acceptée : compte d'un propriétaire de flotte"
+        },
+        "other_fleet": {
+          "en": "Cannot be accepted: driver is in another fleet",
+          "sv": "Kan inte accepteras: föraren är i en annan flotta",
+          "fr": "Ne peut pas être acceptée : le chauffeur est dans une autre flotte"
+        },
+        "other_country": {
+          "en": "Cannot be accepted: driver of another country",
+          "sv": "Kan inte accepteras: föraren hör till ett annat land",
+          "fr": "Ne peut pas être acceptée : le chauffeur est d'un autre pays"
+        }
+      },
+      "invitedText": {
+        "note": "v0.18.246 (Fable 3): the owner reads this after every invite, unless the app already has its own success text. {days} = expiresDays.",
+        "en": "Invitation sent to {number}. It stays open for {days} days.",
+        "sv": "Inbjudan skickad till {number}. Den gäller i {days} dagar.",
+        "fr": "Invitation envoyée au {number}. Elle reste valable {days} jours."
+      }
     },
     "settings": {
       "note": "v0.18.0 (owner decisions of 2026-10-29, driver group 2 \"Onboarding\", items 1, 3, 10, 11 and the note check \"Use admin's settings (Recommended)\"): the admin's Drivers › Onboarding and Vehicles › Rules settings are one config document per country, onboarding (configDocs.rules, configDocs.countryOnly), saved and published with GET/PUT /admin/config/onboarding?country and POST /admin/config/onboarding/publish { country } (settings.edit / settings.publish), the same draft / publish / version rule as the other documents. Until a country has one published, the server and the apps use defaults[country] (the admin's own defaults). Publishing changes at once: the documents each new and existing account needs (Driver.requiredDocuments, requiredFleetDocuments, Vehicle.requiredDocuments), the expiry warnings, the sign-up reminders and the car rules. Tunisia stays present but closed (no documents). v0.18.0 (owner item 14: \"First answer , and admin can change text and add or delete documents so must add on contract and server and admin ! Also same for Sweden\"): per country the admin also creates new document types (customTypes), changes the name and help text of any type (texts), sets which expire (expiringTypes), and adds or removes types in each list.",
@@ -4294,6 +4319,10 @@
           "fr": "Je suis au point de prise en charge.",
           "en": "I've arrived at the pickup point."
         }
+      },
+      "awayPush": {
+        "driver": false,
+        "rider": false
       }
     },
     "emergencyNumbers": {
@@ -6510,7 +6539,7 @@
     "appStorage": {
       "note": "v0.18.5 (owner 2026-10-30: \"Never store messages between rider or driver in driver app or rider app !!!!!!' Only admin panel inside the ride details\"): the chat between rider and driver lives only during the trip.",
       "noBellNotice": "The server writes no stored notification (GET /notifications) for a chat message, so no bell line carries a message. Notices kind trip_message already stored are deleted (server migration).",
-      "liveAlert": "While the trip is open the other side learns of a message only through the trip stream (event kind message); the app may show a short 'New message' alert and play a sound, without the text and without keeping it.",
+      "liveAlert": "While the trip is open the other side learns of a message only through the trip stream (event kind message); the app may show a short 'New message' alert and play a sound, without the text and without keeping it. v0.18.246: with chat.awayPush on, a push with only the sender's first name is allowed while the reader's app is away.",
       "afterTrip": "Once the trip is terminal, GET /trips/{tripId}/messages answers { items: [], nextCursor: null, closed: true } to the rider and the driver, and their trip events (GET /trips/{tripId}/events and the stream) carry no message text. The apps clear the chat when the trip ends and keep no copy.",
       "admin": "Admins with support.reply keep the full chat in the trip details (GET /trips/{tripId}/messages as admin), within chat.retentionDays.",
       "texts": {
@@ -6535,7 +6564,8 @@
         "autoTranslate": "v0.18.64 §85 (owner 2026-11-11): true: each message from the other side arrives already translated into the reader's own app language (the app asks POST /trips/{tripId}/messages/translate with auto true as the message arrives); \"See original\" under it shows the text as written and a second tap shows the translation again. false: messages show as written and the reader taps \"Translate to <language>\" (as in v0.18.56). Works only with translation true (translation false hides both). Default true.",
         "quickRepliesOn": "Quick-reply chips in the chat and on the sheet card. Default true.",
         "quickReplies": "Lists per side: driver (chips the driver sees) and rider (chips the rider sees), each at most 8 items { id (snake_case, unique in the list), text { sv, fr, en } (1–60 characters each) }. Default: configDefaults.chat.quickReplies.",
-        "autoArrived": "{ on, text { sv, fr, en } (1–200 characters) }: see chat.autoArrived. Default on with configDefaults.chat.autoArrived.text."
+        "autoArrived": "{ on, text { sv, fr, en } (1–200 characters) }: see chat.autoArrived. Default on with configDefaults.chat.autoArrived.text.",
+        "awayPush": "v0.18.246: { driver, rider }: a push for a new chat message while that reader's app is closed (chat.awayPush). Default false for both. The admin shows the two switches only when the server knows the field. A server that knows the setting but has no code for it yet refuses a value that is not off (400 invalid_document), so no switch stands on without doing anything."
       },
       "ranges": {
         "keepDays": [
@@ -6654,6 +6684,79 @@
       },
       "apps": "Rule 0 order: contract -> server (Message.lang, auto flag, same-language answer, per-language cache, migration 0097, autoTranslate setting with default) -> admin (Chat settings switch) -> driver app and rider app (translated by default, See original toggle, quiet fallback to the original).",
       "adminView": "v0.18.66 §87 (owner 2026-11-11 'Original + translation'; replaces 'The admin's own view of a trip chat shows messages as written' of v0.18.64 §85): GET /trips/{tripId}/messages answered to an admin (support.reply + the trip's zone) carries Message.translations [MessageTranslation { to, text }]: every translation the server already keeps for that message (trip_message_translations, chat.autoTranslate.cache), oldest first, [] when none. Read-only: an admin read never asks the provider and never makes a new translation; the admin has no translate button. Rider and driver answers never carry translations (they keep using POST /trips/{tripId}/messages/translate). Admin › Trip details › Chat shows the text as written first and, under it, each kept translation in smaller grey text with its language: 'Translation (EN)' (sv 'Översättning (EN)', fr 'Traduction (EN)'). No migration (the cache table is 0097)."
+    },
+    "awayPush": {
+      "note": "v0.18.246 (Fable 3, owner 2026-12-22): a push for a new message in the ride chat while the reader's app is closed or the phone is locked. Two switches, CountryRules.chat.awayPush { driver, rider } (the reader's side), both false by default (configDefaults.chat.awayPush). The apps get no new call and no new field.",
+      "to": "The other side of the ride: the driver for a message from the rider (also the automatic \"on my way\", chat.onTheWay), the rider for a message from the driver (not the automatic \"arrived\", chat.autoArrived: the arrival push says it already); each of them for a message that support writes in the ride chat.",
+      "when": "Only while the ride is going and has this driver, never after its end; only when the reader has no open trip stream for this ride (as inAppCalls.push), so an open app gets the stream's alert and no push; at most one push per ride and reader every perRideSeconds; not sent later than notLaterThanMinutes after the message.",
+      "perRideSeconds": 30,
+      "notLaterThanMinutes": 10,
+      "kind": "trip_message",
+      "data": "{ tripId }",
+      "deepLink": {
+        "rider": "movera://trips/{tripId}",
+        "driver": "movera-driver://trips/{tripId}"
+      },
+      "privacy": "Only the sender's first name, never the message text, in the title, the body or the data. Push only: never in GET /notifications, and an app keeps no line for this kind in any list of its own.",
+      "consent": "Always sent when the switch is on, whatever Rider.consents.rideUpdates says, like an incoming call. The phone's own permission still rules.",
+      "tap": "Opens the ride with the chat. An app that is in front shows nothing for this kind.",
+      "switchOn": "The driver side after the server is live; the rider side only after the rider app that keeps no line for this kind is out.",
+      "texts": {
+        "note": "In the reader's language. title: {name} = the sender's first name; titleNoName when none is saved (by reader); titleSupport for a message from support (both readers).",
+        "title": {
+          "en": "New message from {name}",
+          "sv": "Nytt meddelande från {name}",
+          "fr": "{name} vous a envoyé un message"
+        },
+        "titleNoName": {
+          "driver": {
+            "en": "New message from your rider",
+            "sv": "Nytt meddelande från din resenär",
+            "fr": "Votre passager vous a envoyé un message"
+          },
+          "rider": {
+            "en": "New message from your driver",
+            "sv": "Nytt meddelande från din förare",
+            "fr": "Votre chauffeur vous a envoyé un message"
+          }
+        },
+        "titleSupport": {
+          "en": "New message from Movera support",
+          "sv": "Nytt meddelande från Movera support",
+          "fr": "L'assistance Movera vous a envoyé un message"
+        },
+        "body": {
+          "driver": {
+            "en": "Open Movera Driver to read it.",
+            "sv": "Öppna Movera Driver för att läsa det.",
+            "fr": "Ouvrez Movera Driver pour le lire."
+          },
+          "rider": {
+            "en": "Open Movera to read it.",
+            "sv": "Öppna Movera för att läsa det.",
+            "fr": "Ouvrez Movera pour le lire."
+          }
+        }
+      },
+      "adminTexts": {
+        "driver": {
+          "en": "Notify the driver of a new chat message when the app is closed",
+          "sv": "Avisera föraren om nytt chattmeddelande när appen är stängd",
+          "fr": "Prévenir le chauffeur d'un nouveau message quand l'application est fermée"
+        },
+        "rider": {
+          "en": "Notify the rider of a new chat message when the app is closed",
+          "sv": "Avisera resenären om nytt chattmeddelande när appen är stängd",
+          "fr": "Prévenir le passager d'un nouveau message quand l'application est fermée"
+        },
+        "help": {
+          "en": "Only the first name is shown, never the message.",
+          "sv": "Bara förnamnet visas, aldrig meddelandet.",
+          "fr": "Seul le prénom est affiché, jamais le message."
+        }
+      },
+      "notBuilt": "A server that knows the setting but has no code for it yet refuses a value that is not off (400 invalid_document), so no switch stands on without doing anything.",
+      "web": "Web (rider and driver web apps): one notice per ride AND kind: a chat notice replaces only an older chat notice of the same ride, never a Ride Check, a call or another notice of that ride."
     }
   },
   "tripPath": {
@@ -8679,7 +8782,7 @@
       "en": "Your driver"
     },
     "bell": "v0.18.14: also kept in the rider's Notifications list (bell true), shown in his current language.",
-    "consent": "Owner 2026-11-02 (driver-g13) and 2026-11-09 (START-HERE Q36-Q39, v0.18.53 §75): Rider.consents.rideUpdates false stops ONLY 'driver_found' and 'driver_arriving'. ALWAYS sent, whatever the switch: 'driver_arrived', 'driver_changed' (a new driver), 'trip_cancelled', 'no_driver_found', 'trip_failed'; also the booked-ride kinds reservation_no_driver and reservation_no_driver_found (bookLater.push), and the support answer (support.answerPush). The server applies this in ONE place, the push dispatcher (the row is always stored for the bell)."
+    "consent": "Owner 2026-11-02 (driver-g13) and 2026-11-09 (START-HERE Q36-Q39, v0.18.53 §75): Rider.consents.rideUpdates false stops ONLY 'driver_found' and 'driver_arriving'. ALWAYS sent, whatever the switch: 'driver_arrived', 'driver_changed' (a new driver), 'trip_cancelled', 'no_driver_found', 'trip_failed'; also the booked-ride kinds reservation_no_driver and reservation_no_driver_found (bookLater.push), and the support answer (support.answerPush). The server applies this in ONE place, the push dispatcher (the row is always stored for the bell). v0.18.246: kind trip_message (chat.awayPush) is always sent too when its switch is on."
   },
   "fleetShareRemoved": "v0.18.13 (owner G10-1 'Movera dont care about what fleet owner take from drivers … if there is any % u delete that'): PricingDocument.fleetCommissionPct is removed (schema, defaults, fixtures). For a fleet driver Movera pays the whole driver earnings to the fleet owner (Driver.payoutTo fleet); the owner settles with his drivers outside Movera. A document that still carries the key is accepted and the key ignored.",
   "fleetPayoutWhole": {
@@ -9144,7 +9247,8 @@
     },
     "ownerQuestions": [
       "LOW 13: the driver give-back reason 'Vehicle issue · does not count' contradicts 'every give-back counts in the cancel rate' (left as it is)."
-    ]
+    ],
+    "sameAgain": "v0.18.246 (Fable 1): The same later ride booked again within 2 minutes answers with the first ride, it does not make a second one. Until the server job is live only the same Idempotency-Key with the same body answers with the first ride."
   },
   "dispatchDriverFacts": {
     "note": "v0.18.21 (owner 2026-11-04, BASE 'real driver facts'): the admin Dispatch page reads each online driver's dispatch facts from the server instead of making them up. GET /admin/zones/{zoneId}/driver-facts (trips.read; the zone must be in the admin's scope, else 403 zone_out_of_scope). Builds on v0.18.19; additive; X-Api-Version stays 0.5. Numbered after v0.18.20 (server alerts) so the two jobs do not share a number.",
@@ -9397,7 +9501,7 @@
       "kinds": "kind home and kind work: one each; saving a new home (or work) replaces the old one and keeps its placeId. kind other: as many as maxPlaces allows, each with its own placeId. type is the app's finer word for an other place (gym, mall, school, airport, family, restaurant, other); the app picks the icon and label from it.",
       "place": "SavedPlaceAddress { address (required, 1-512), lat?, lng? }: places saved on phones before v0.18.26 have only the address text, so the position is optional.",
       "maxPlaces": "Admin setting per country, per person: countryLimits.savedPlacesPerPerson (default 50, 1-500).",
-      "tooMany": "409 conflict, reason too_many_places, past the country's savedPlacesPerPerson (home and work count).",
+      "tooMany": "409 conflict, reason too_many_places, past the country's savedPlacesPerPerson (home and work count). v0.18.246: the refusal carries the country's limit as a detail, details [\"max=<n>\"] (as pickup_move_too_far carries maxMeters=<n>); without it (an older server) the app says it without a number.",
       "import": "One-time upload of the places a phone kept before v0.18.26. Applied only the first time for this rider (the server remembers it); later calls change nothing and answer the server's list. Items follow the POST rules (home / work replace, others added); items past maxPlaces are dropped. The app calls it once after sign-in, then reads GET /rider/places and from then on the server's list is the one shown.",
       "app": "Rider app: Home and Saved places read the server's list; add, edit and delete call the routes above; the phone keeps a copy only to show something while offline. Sign-out clears the phone copy (the server keeps the places).",
       "preferredCategory": {
@@ -9458,7 +9562,7 @@
       "routes": "GET /driver/emergency-contacts -> EmergencyContactList; PUT /driver/emergency-contacts EmergencyContactListUpdate -> EmergencyContactList (the whole list each time).",
       "item": "EmergencyContact { name 1-80, phone (digits, optional leading +, 3-15 digits), relation? 0-40 }. 112 is built into the app and never stored.",
       "maxContacts": "Admin setting per country, per person: countryLimits.emergencyContactsPerPerson (default 10, 1-50).",
-      "tooMany": "400 invalid_request, reason too_many_contacts, past the country's emergencyContactsPerPerson.",
+      "tooMany": "400 invalid_request, reason too_many_contacts, past the country's emergencyContactsPerPerson. v0.18.246: the refusal carries the country's limit as a detail, details [\"max=<n>\"] (as pickup_move_too_far carries maxMeters=<n>); without it (an older server) the app says it without a number.",
       "updatedAt": "null until saved once on the server; the app then uploads its phone list once (one-time upload).",
       "app": "Driver app: Emergency contacts reads and saves through these routes."
     },
@@ -12161,7 +12265,7 @@
     "window": "From accept until the rider is on board (pickup): statuses accepted, driver_to_pickup, arrived (contract.json#tripStatus.driverAssigned minus riderOnboard and terminal). The apps stop sending at pickup, ride end or cancel; the server refuses after (409 live_location_not_active) and relays nothing after pickup.",
     "relay": "The server relays each accepted send to the other side's open GET /trips/{tripId}/events stream (only one opened with ?live=true) as an SSE frame 'event: live_location' with no id: LiveLocationEvent { tripId, side, sharing, lat?, lng?, accuracyM?, at }. The relay uses its own NOTIFY channel (not the trip event channel), so no stream re-reads the trip log. A stream without ?live=true never gets the frame (apps built before v0.18.144).",
     "privacy": "Positions are never stored: no table, no trip event, no log line with a position; only passed on to the open streams of the other side of that trip. Nothing to delete at ride end (GDPR: no history). At pickup, ride end or cancel the server keeps nothing to delete; each app drops the other side's last point from memory. The share switch's consent text (texts.privacyNote) needs the owner's OK and the legal check (Rules plan/legal-drafts-SE).",
-    "send": "The apps send at most every sendEverySeconds, and only while the ride screen is open and the switch is on; a switch turned off sends sharing false once. The other side treats a dot older than 3 x sendEverySeconds as gone. At pickup (rider on board) the server answers 409 live_location_not_active, so no final sharing:false frame follows: each app drops the other side's dot on that status change itself (the driver app when the trip leaves the to-pickup / arrived steps; the rider app shows no driver dot from these frames).",
+    "send": "The apps send at most every sendEverySeconds, and only while the ride screen is open and the switch is on; a switch turned off sends sharing false once. v0.18.246 (owner 2026-12-22): when the rider's location stops (no point for 3 x sendEverySeconds, also when the rider switches sharing off on purpose), the driver's pin of the rider turns grey and KEEPS the last known place until the pickup, the ride's end or a new point. It is kept only in the app's memory. The rider's side: a driver's dot older than 3 x sendEverySeconds counts as gone, as before. At pickup (rider on board) the server answers 409 live_location_not_active, so no final sharing:false frame follows: each app drops the other side's dot on that status change itself (the driver app when the trip leaves the to-pickup / arrived steps; the rider app shows no driver dot from these frames).",
     "driverSide": "The rider already sees the driver from the trip's location events; this does not change. The driver's 'Share my location' switch is OPT-IN like the rider's (starts off; the driver taps it): it sends his own phone's live point the same way. The app learns whether the zone allows sharing from one PUT { sharing: false } when the trip screen opens (200 = allowed, 409 live_location_off = hidden; 429 / 5xx / no answer = asked again later).",
     "texts": {
       "adjustPickupTitle": {
@@ -16368,7 +16472,7 @@
     },
     "cardRefundFailed": "v0.18.245 (job 13, Fable 1): a card refund that Stripe or the bank refused (cardRefund.state failed) becomes the rider's to choose: that part's row has destination null and choices again (SE wallet, swish, bank; FR wallet, bank), and she picks once with the existing POST /rider/refunds/{refundId}/destination (a second time: 409 conflict, reason destination_chosen). It is never sent to the card again. When only a part failed, that part is a row of its own and the part that arrived stays destination card; together they are the refund. The refunded sum of the ride does not change, and the admin keeps the alert. The waiting row's amount is the failed part only; a part that lowered what was owed never becomes the rider's to choose. Example: before, ONE row: 80, destination card, cardRefund { amount 50 }. After the failure, TWO rows: 30, destination card, cardRefund not_charged; and a new row: 50, destination null, choices, cardRefund failed. A failed row has no cardRefund.amount. One credit note. Push and bell row: cardRefundFailedPush.",
     "payoutPause": "v0.18.245 (company stop): DriverPayoutAccount.payoutPause { reason }, optional, on GET /driver/payout-account: why the driver's payouts are paused; left out when they are not. reason: left_company = the driver left a company while money earned there was waiting (also when an admin had paused them before); admin = paused by hand (payoutHold). The admin's own words are never sent. A reason the app does not know: paused, with its general text. DriverPayoutAccount.nextPayoutAt is the real next date or null, never a made-up one: null while payouts are paused (payoutPause or bankHold), while no account is active and for a company's driver who is not its owner. That driver gets no payoutPause: Driver.payoutTo is fleet. heldBalance is the waiting sum also while payouts are paused with an active account (0 before). Words: payoutPauseTexts.",
-    "companyPaidByHand": "v0.18.245 (company stop): a payout of a driver paused for left_company (payoutPause) may be closed by hand with a reason, also with an active account; no payout notice is sent for it. POST /admin/payouts/{payoutId}/paid with reason (5-500 characters, how the company was paid); without it 400 invalid_request, reason reason_required, details [\"company\"] (so the admin page asks how the company was paid). The audit names the company. A transfer that was made, or a send that may still run: 409 conflict, reason paid_by_card_transfer, as before; a claim that only waits is closed in the same step, so it is never sent later. A payout of 0 or less is closed as before, without a reason. A driver who is still a member: 409 payout_goes_to_company, as before. Create payout (POST /admin/payouts) for a driver paused for left_company ends at the moment the driver left and starts no earlier than the moment the driver joined that company (when that time is known) (409 conflict, reason nothing_for_company, when nothing in the range is from before it); Mark as paid for a payout that reaches past that moment: 409 conflict, reason holds_own_money.",
+    "companyPaidByHand": "v0.18.245 (company stop): a payout of a driver paused for left_company (payoutPause) may be closed by hand with a reason, also with an active account; no payout notice is sent for it. POST /admin/payouts/{payoutId}/paid with reason (5-500 characters, how the company was paid); without it 400 invalid_request, reason reason_required, details [\"company\"] (so the admin page asks how the company was paid). The audit names the company. A transfer that was made, or a send that may still run: 409 conflict, reason paid_by_card_transfer, as before; a claim that only waits is closed in the same step, so it is never sent later. A payout of 0 or less is closed as before, without a reason. A driver who is still a member: 409 payout_goes_to_company, as before. Create payout (POST /admin/payouts) for a driver paused for left_company ends at the moment the driver left (409 conflict, reason nothing_for_company, when nothing in the range is from before it); Mark as paid for a payout that reaches past that moment: 409 conflict, reason holds_own_money.",
     "cardRefundFailedPush": {
       "note": "v0.18.245 (Fable 3, final): sent once to the rider when a card refund failed, as a push and a row in the bell. {amount} = the failed part (moneyDisplay). Kind refund and link as every refund notice: one tap opens the choice for this refund. tripId is the trip of the NEW waiting row, and that row exists before the push is sent.",
       "title": {
@@ -18295,5 +18399,14 @@
     "cardPayments.cardTestingLimits.counts": "What counts as one refused attempt (for the rider, whatever method or card): a Stripe setup_intent.setup_failed event of a SetupIntent whose metadata names the rider (once per Stripe event id, a repeated event counts once); POST /rider/cards naming a payment method that is not on her Stripe customer (400 card_not_found); a card hold refused by the bank (402 payment_declined) at POST /trips, at a payment switch (PATCH /trips/{tripId}), at a route change extra hold and at a same-card re-confirm; an adopted 3-D Secure hold (pi_) that does not match (402 payment_declined); and a refusal by the server's own wallet check (400 payment_method_not_available, walletBinding).",
     "cardPayments.cardTestingLimits.notCounted": "Not counted: a bank check asked (3-D Secure, 402 payment_action_required); Stripe not answering (an outage, a timeout, HTTP 5xx: 503 payments_unavailable); a renewal of a hold made by the server while the rider is not in the app (holdRenewal); 400 card_not_found at booking for a saved card that is no longer saved (no Stripe call is made); anything of pay in car or the wallet.",
     "dispatchReoffer.texts.fr.combine": "Comment ils se combinent : « Demander au plus » est la limite stricte et gagne toujours. Un « Non » ci-dessus arrête après la première fois. « D'autres chauffeurs d'abord » et l'attente doivent TOUS LES DEUX être remplis avant le retour."
+  },
+  "textsBefore0_18_246": {
+    "note": "v0.18.246 (Rule 21): the old texts, by their path, word for word. Not in force.",
+    "chat.appStorage.liveAlert": "While the trip is open the other side learns of a message only through the trip stream (event kind message); the app may show a short 'New message' alert and play a sound, without the text and without keeping it.",
+    "riderTripPush.consent": "Owner 2026-11-02 (driver-g13) and 2026-11-09 (START-HERE Q36-Q39, v0.18.53 §75): Rider.consents.rideUpdates false stops ONLY 'driver_found' and 'driver_arriving'. ALWAYS sent, whatever the switch: 'driver_arrived', 'driver_changed' (a new driver), 'trip_cancelled', 'no_driver_found', 'trip_failed'; also the booked-ride kinds reservation_no_driver and reservation_no_driver_found (bookLater.push), and the support answer (support.answerPush). The server applies this in ONE place, the push dispatcher (the row is always stored for the bell).",
+    "driverOnboarding.fleetInvitations.oneCountry": "v0.18.109 (server BQ-FLEETCUR, owner 2026-11-15 \"What u mean fleet can earn in two currencies!\", Rules decisions/session-2026-11-06.md:1322): a fleet works in ONE country and earns in ONE currency. A driver joins only a fleet of his own country (his country, else his first zone's). Otherwise 409 conflict with reason fleet_other_country, on POST /driver/fleet/join (and fleetJoin on POST /driver/onboarding), POST /driver/fleet/invite (a number with an account), POST /driver/fleet/invitations/{invitationId}/accept and POST /admin/fleets/{fleetId}/invitations/{invitationId}/accept. POST /driver/onboarding is 409 fleet_other_country too when a fleet member changes his country away from his fleet's, or a fleet owner changes it while his fleet has other drivers.",
+    "liveLocation.send": "The apps send at most every sendEverySeconds, and only while the ride screen is open and the switch is on; a switch turned off sends sharing false once. The other side treats a dot older than 3 x sendEverySeconds as gone. At pickup (rider on board) the server answers 409 live_location_not_active, so no final sharing:false frame follows: each app drops the other side's dot on that status change itself (the driver app when the trip leaves the to-pickup / arrived steps; the rider app shows no driver dot from these frames).",
+    "phoneDataToServer.riderPlaces.tooMany": "409 conflict, reason too_many_places, past the country's savedPlacesPerPerson (home and work count).",
+    "phoneDataToServer.driverEmergencyContacts.tooMany": "400 invalid_request, reason too_many_contacts, past the country's emergencyContactsPerPerson."
   }
 }
