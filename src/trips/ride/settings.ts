@@ -272,11 +272,18 @@ export async function bookedNoShowFee(ex: Executor, trip: TripRow, normal: Money
   return { amountMinor: Math.max(0, fee.amountMinor), currency: trip.currency };
 }
 
-/** The fare with the quote's route and the waiting so far (§3.5 "Quote and fare"). */
+/** The rider's raises on the trip's price (contract.json#dispatch.raisePrice): lines the pricing itself knows nothing of. */
+export const raiseLines = (trip: Pick<TripRow, "fare_lines">): FareLine[] => ((trip.fare_lines as FareLine[] | null) ?? []).filter((l) => l.code === "rider_raise");
+export const raisedMinor = (trip: Pick<TripRow, "fare_lines">): number => raiseLines(trip).reduce((sum, l) => sum + Number(l.amount.amountMinor), 0);
+
+/**
+ * The fare with the quote's route and the waiting so far (§3.5 "Quote and fare"), plus the raises the trip carries: the
+ * whole raise is the driver's, as when it was made.
+ */
 export async function fareWithWaiting(ex: Executor, trip: TripRow, chargedSeconds: number, now?: Date): Promise<Fare> {
   const doc = await pricingOf(ex, trip);
   const owed = outstandingLine(trip);
-  return priceFare(doc, {
+  const fare = priceFare(doc, {
     categoryId: trip.category_id,
     km: (trip.distance_meters ?? 0) / 1000,
     minutes: (trip.duration_seconds ?? 0) / 60,
@@ -291,6 +298,9 @@ export async function fareWithWaiting(ex: Executor, trip: TripRow, chargedSecond
     ...extrasOf(trip.price_extras),
     ...(owed ? { outstandingFee: owed.amount, ...(owed.sourceTripId ? { outstandingSourceTripId: owed.sourceTripId } : {}) } : {}),
   });
+  const raised = raisedMinor(trip);
+  const plus = (m: Fare["total"]) => ({ ...m, amountMinor: m.amountMinor + raised });
+  return { ...fare, total: plus(fare.total), driverEarnings: plus(fare.driverEarnings), fareLines: [...fare.fareLines, ...raiseLines(trip)] };
 }
 
 /** Km driven on board: the driver's trace since boarding, else the straight line from the pickup × 1.25. */
