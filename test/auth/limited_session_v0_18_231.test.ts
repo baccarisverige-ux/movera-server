@@ -43,6 +43,13 @@ async function smsSignIn(phone: string, extra: Json = {}, headers: Record<string
   expect(c.status, JSON.stringify(c.body)).toBe(200);
   return post("/auth/otp/verify", { phone, sessionId: c.body["sessionId"], code: TEST_CODE, ...extra }, headers);
 }
+/** Turns Face ID on for a phone of the rider: its token. */
+async function enrol(deviceId: string): Promise<string> {
+  await rider.get("/rider/profile");
+  const made = await rider.post("/auth/biometric/enroll", { deviceId, platform: "ios", kind: "face" });
+  expect(made.status, JSON.stringify(made.body)).toBe(201);
+  return made.body["biometricToken"] as string;
+}
 const noTickets = async () => {
   await sql`DELETE FROM ticket_messages USING support_tickets t WHERE t.ticket_id = ticket_messages.ticket_id AND t.rider_id = ${rider.id}`.execute(sim.db);
   await sim.db.deleteFrom("support_tickets").where("rider_id", "=", rider.id).execute();
@@ -124,14 +131,12 @@ describe("sign-in with limitedSession", () => {
     expect([res.status, res.body["limited"]]).toEqual([200, true]);
   });
 
-  it("Face ID: limited tokens; the SMS sign-in of a blocked rider ends no other phone's Face ID; enrolling is refused", async () => {
+  it("Face ID: limited tokens; enrolling is refused; no other phone's Face ID is ended by it", async () => {
     const deviceId = `dev_${randomBytes(12).toString("hex")}`;
     const made = await rider.post("/auth/biometric/enroll", { deviceId, platform: "ios", kind: "face" });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     await moderate("banned");
     expect(answer(await post("/auth/biometric/refresh", { deviceId, biometricToken: made.body["biometricToken"] }))).toEqual(REFUSED);
-    const sms = await smsSignIn(rider.login, { limitedSession: true });
-    expect(sms.status).toBe(200);
     const res = await post("/auth/biometric/refresh", { deviceId, biometricToken: made.body["biometricToken"], limitedSession: true });
     expect([res.status, res.body["limited"], typeof res.body["biometricToken"]]).toEqual([200, true, "string"]);
     expect(answer(await sim.request("POST", "/auth/biometric/enroll", res.body["accessToken"], { deviceId, platform: "ios", kind: "face" }))).toEqual(REFUSED);
@@ -139,6 +144,27 @@ describe("sign-in with limitedSession", () => {
     const back = await post("/auth/biometric/refresh", { deviceId, biometricToken: res.body["biometricToken"], limitedSession: true });
     expect(back.status).toBe(200);
     expect(back.body).not.toHaveProperty("limited");
+  });
+
+  it("a stolen phone: the SMS or Google sign-in of a blocked rider ends the other phones' Face ID like any sign-in; this phone's stays", async () => {
+    const phone = () => `dev_${randomBytes(12).toString("hex")}`;
+    const live = async () => (await sim.db.selectFrom("biometric_devices").select("device_id").where("subject_id", "=", rider.id).where("revoked_at", "is", null).execute()).map((r) => r.device_id);
+    await sim.db.deleteFrom("biometric_devices").where("subject_id", "=", rider.id).execute();
+    for (const by of ["sms", "google"] as const) {
+      const [mine, stolen] = [phone(), phone()];
+      const token = (await enrol(mine)) && (await enrol(stolen));
+      expect((await live()).sort()).toEqual([mine, stolen].sort());
+      await moderate("paused");
+      const headers = { "x-movera-device": mine };
+      const res = by === "sms" ? await smsSignIn(rider.login, { limitedSession: true }, headers) : await post("/auth/provider", { provider: "google", idToken: "g-limited", app: "rider", limitedSession: true }, headers);
+      expect([res.status, res.body["limited"]], by).toEqual([200, true]);
+      expect(await live(), by).toEqual([mine]);
+      // Also after the block ends.
+      await moderate("none");
+      expect((await post("/auth/biometric/refresh", { deviceId: stolen, biometricToken: token, limitedSession: true })).status, by).toBe(401);
+      await sim.db.deleteFrom("biometric_devices").where("subject_id", "=", rider.id).execute();
+      await sim.advance(61);
+    }
   });
 });
 
@@ -195,13 +221,13 @@ describe("the server decides, on every request", () => {
 });
 
 describe("his open streams", () => {
-  it("end when he is blocked, also on a session blocked on another copy; other people's stay open", async () => {
+  it.each(["paused", "banned"] as const)("end at once when he is %s, also on a session blocked on another copy; other people's stay open", async (level) => {
     // Like the app: a token older than 15 minutes is refreshed first.
     for (const who of [rider, other]) await who.get("/rider/profile");
     const mine = await sim.stream("/rider/config/stream?zoneId=Z001", rider.token);
     const theirs = await sim.stream("/rider/config/stream?zoneId=Z001", other.token);
     expect([mine.status, theirs.status]).toEqual([200, 200]);
-    await moderate("banned");
+    await moderate(level);
     expect(await until(() => mine.ended, 5000)).toBe(true);
     expect(theirs.ended).toBe(false);
     theirs.close();
@@ -303,6 +329,19 @@ describe("the ride he is in", () => {
     await live.reach("completed");
     expect(await until(() => live.ended, 5000)).toBe(true);
     expect(answer(await rider.get(`/trips/${tripId}`))).toEqual(REFUSED);
+    // SAFETY: far from the destination, the driver has just ended the ride: SOS and the ride check still work.
+    await sim.advance(60);
+    const at = sim.clock.now.toISOString();
+    const sos = await rider.post(`/rider/trips/${tripId}/sos`, { at });
+    expect(sos.status, JSON.stringify(sos.body)).toBe(200);
+    expect(answer(await rider.post(`/rider/trips/${tripId}/ride-check`, {}))).not.toEqual(REFUSED);
+    // Their own ride only, and only as long as for any rider: the route's own time rule answers.
+    await sql`UPDATE trips SET rider_id = ${other.id} WHERE trip_id = ${tripId}`.execute(sim.db);
+    expect(answer(await rider.post(`/rider/trips/${tripId}/sos`, { at }))).toEqual(REFUSED);
+    await sql`UPDATE trips SET rider_id = ${rider.id} WHERE trip_id = ${tripId}`.execute(sim.db);
+    await sim.advance(86_400);
+    const late = await rider.post(`/rider/trips/${tripId}/sos`, { at: sim.clock.now.toISOString() });
+    expect([late.status, late.body["code"]]).toEqual([409, "invalid_transition"]);
     // No ride is going: 204, never 403.
     expect((await rider.get("/rider/trips/active")).status).toBe(204);
   });
