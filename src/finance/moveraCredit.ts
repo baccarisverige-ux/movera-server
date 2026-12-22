@@ -4,6 +4,7 @@ import { liveDocument, standardKey } from "../config/service.js";
 import type { Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { newId } from "../ids.js";
+import { isCardMethod } from "../payments/cardZone.js";
 import { zoneCountry } from "../notifications/noticeLanguage.js";
 import { pairTripsOf, weeklyCapOf } from "./moveraCreditCap.js";
 
@@ -165,6 +166,12 @@ export async function creditAtEnd(ex: Executor, trip: TripRow, fareMinor: number
  * credit at its start keeps its lines untouched (the switch OFF: today's trip exactly).
  */
 export async function creditEndSet(ex: Executor, trip: TripRow, fareMinor: number, walletMinor: number, fareLinesIn: unknown, now: Date, commissionMinor?: number): Promise<{ moveraCredit: number; set: { movera_credit_minor: number; fare_lines?: string } }> {
+  // A ride moved to card (payments/cardPays.ts): no credit, but its discount line keeps the same order and ceiling (the
+  // wallet first, never above Movera's commission), so the receipt shows exactly what the card did not pay.
+  if (isCardMethod(trip.payment_method)) {
+    const lines = lowerMoveraLines(fareLinesIn ?? trip.fare_lines, Math.max(0, Math.min(fareMinor - walletMinor, commissionCapOf(commissionMinor ?? trip.commission_minor))));
+    return { moveraCredit: 0, set: { movera_credit_minor: 0, ...(lines ? { fare_lines: JSON.stringify(lines) } : {}) } };
+  }
   const fixedNow = trip.movera_credit_minor === null || trip.movera_credit_minor === undefined;
   const started = trip.payment_method !== "cash" ? 0 : fixedNow ? await fixMoveraCredit(ex, trip, now) : Number(trip.movera_credit_minor);
   const moveraCredit = trip.payment_method !== "cash" ? 0 : Math.max(0, Math.min(started, fareMinor - walletMinor, commissionCapOf(commissionMinor ?? trip.commission_minor)));

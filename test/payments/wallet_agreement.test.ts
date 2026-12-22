@@ -160,12 +160,12 @@ describe("erase", () => {
 });
 
 describe("the rest at the end of a wallet ride (settleTrip) needs the agreement too", () => {
-  /** An ended Apple Pay ride: hold 100, fare 200, so 100 is left to charge off-session. */
+  /** An ended Apple Pay ride: hold 1000, fare 2000, so 1000 is left to charge off-session. */
   async function endedWalletRide(): Promise<string> {
     const tripId = (await rider.book()).tripId;
     const pm = `pm_apple__${rider.id}`;
-    const pi = (await fake.card.hold({ amountMinor: 100, currency: "SEK", customerId: `cus_${rider.id}`, paymentMethodId: pm, metadata: { purpose: "ride_fare", tripId }, idempotencyKey: `wa:${tripId}` })).id;
-    await db().updateTable("trips").set({ status: "completed", ended_at: sim.clock.now, payment_method: "apple_pay", payment_status: "captured", fare_minor: 200, wallet_applied_minor: 0, payment_method_id: pm, payment_intent_id: pi, hold_amount_minor: 100, hold_expires_at: new Date(sim.clock.now.getTime() + 3 * 86_400_000), card_state: "held" }).where("trip_id", "=", tripId).execute();
+    const pi = (await fake.card.hold({ amountMinor: 1000, currency: "SEK", customerId: `cus_${rider.id}`, paymentMethodId: pm, metadata: { purpose: "ride_fare", tripId }, idempotencyKey: `wa:${tripId}` })).id;
+    await db().updateTable("trips").set({ status: "completed", ended_at: sim.clock.now, payment_method: "apple_pay", payment_status: "captured", fare_minor: 2000, wallet_applied_minor: 0, payment_method_id: pm, payment_intent_id: pi, hold_amount_minor: 1000, hold_expires_at: new Date(sim.clock.now.getTime() + 3 * 86_400_000), card_state: "held" }).where("trip_id", "=", tripId).execute();
     fake.reset();
     return tripId;
   }
@@ -177,7 +177,7 @@ describe("the rest at the end of a wallet ride (settleTrip) needs the agreement 
     await cardSweep(db(), sim.clock.now);
     expect(await charges(tripId)).toEqual([]);
     expect((await db().selectFrom("trips").select("card_state").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).card_state).toBe("debt");
-    expect(await db().selectFrom("rider_card_debts").select(["amount_minor"]).where("trip_id", "=", tripId).execute()).toEqual([{ amount_minor: "100" }]);
+    expect(await db().selectFrom("rider_card_debts").select(["amount_minor"]).where("trip_id", "=", tripId).execute()).toEqual([{ amount_minor: "1000" }]);
   });
 
   it("with an agreement (any version): the rest is charged as before", async () => {
@@ -185,7 +185,7 @@ describe("the rest at the end of a wallet ride (settleTrip) needs the agreement 
     await db().insertInto("wallet_agreements").values({ rider_id: rider.id, wallet_type: "apple_pay", text_version: 1, text_hash: "c".repeat(64), language: "sv", accepted_at: sim.clock.now, last_accepted_at: sim.clock.now, first_trip_id: null }).execute();
     const tripId = await endedWalletRide();
     await cardSweep(db(), sim.clock.now);
-    expect((await charges(tripId)).map((c) => c.op_key)).toEqual([`ride_extra:${tripId}:100`]);
+    expect((await charges(tripId)).map((c) => c.op_key)).toEqual([`ride_extra:${tripId}:1000`]);
   });
 });
 
