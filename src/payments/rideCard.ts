@@ -776,11 +776,45 @@ export const HELD_LATE_MS = 60 * 60 * 1000;
 export const HELD_LATE_TITLE = "A ride's card payment is not finished";
 
 /**
- * F22 (L-INVOICE-HELD-FOREVER), the card job's check that needs no Stripe, so it runs while Stripe is off or silent:
+ * F22 (L-INVOICE-HELD-FOREVER), the card job's checks that need no Stripe, so they run while Stripe is off or silent:
+ *   5A: a paid card ride with nothing held whose card part was not charged in its NO_HOLD_CHARGE_MS (it ended after the
+ *       rule was deployed): at the edge its card part less refunds becomes an open card debt (openDebt: one per trip, the
+ *       debt retry charges it). Never while a charge of the ride is pending (it may still be taken), never when the ride
+ *       has a debt in any state (paid, waived, written off), never over a refund.
  *   4A: one alert per ride whose card is still held HELD_LATE_MS after its end (key card_held_late:<trip>, so never twice);
  *       solved by the job itself once the ride is no longer held.
  */
 async function lateCardChecks(db: Db, now: Date, limit: number): Promise<void> {
+  const from = await noHoldFrom(db);
+  if (from !== null) {
+    const edge = new Date(now.getTime() - NO_HOLD_CHARGE_MS);
+    const past = await db
+      .selectFrom("trips")
+      .select("trip_id")
+      .where("payment_method", "in", [...CARD_METHODS])
+      .where("card_state", "is", null)
+      .where("payment_intent_id", "is", null)
+      .where((eb) => eb.or([eb("status", "=", "completed"), eb("payment_status", "in", ["captured", "partially_refunded", "refunded"])]))
+      .where("ended_at", ">", from)
+      .where("ended_at", "<", edge)
+      .where(sql<boolean>`trips.fare_minor - coalesce(trips.wallet_applied_minor, 0) - coalesce(trips.refunded_minor, 0) > 0`)
+      .where(sql<boolean>`NOT EXISTS (SELECT 1 FROM rider_card_debts d WHERE d.trip_id = trips.trip_id)`)
+      .where(sql<boolean>`NOT EXISTS (SELECT 1 FROM card_ops o WHERE o.ref_id = trips.trip_id AND o.kind = 'charge' AND o.status IN ('pending', 'done'))`)
+      .orderBy("ended_at")
+      .limit(limit)
+      .execute();
+    for (const { trip_id } of past) {
+      await db.transaction().execute(async (trx) => {
+        // Under the trip lock, everything read again (a refund or a late charge may have won).
+        const trip = await trx.selectFrom("trips").select([...HELD_COLUMNS, "payment_method", "card_state"]).where("trip_id", "=", trip_id).forUpdate().executeTakeFirst();
+        if (!trip || !isCardMethod(trip.payment_method) || trip.card_state || trip.payment_intent_id || !paidEnd(trip)) return;
+        if (await trx.selectFrom("rider_card_debts").select("debt_id").where("trip_id", "=", trip_id).executeTakeFirst()) return;
+        if (await trx.selectFrom("card_ops").select("op_key").where("ref_id", "=", trip_id).where("kind", "=", "charge").where("status", "in", ["pending", "done"]).executeTakeFirst()) return;
+        const due = cardPays(trip) - Number(trip.refunded_minor ?? 0);
+        if (due > 0) await openDebt(trx, trip as HeldTrip, due, now);
+      });
+    }
+  }
   const late = await db
     .selectFrom("trips")
     .select(["trip_id", "zone_id"])
@@ -806,7 +840,7 @@ export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settle
   const card = cardFlows();
   const out = { settled: 0, renewed: 0, retried: 0, refunded: 0 };
   if (!card) {
-    // F22: needs no Stripe; runs while Stripe is off too.
+    // F22: these two need no Stripe; they run while Stripe is off too.
     await lateCardChecks(db, now, limit);
     return out;
   }
