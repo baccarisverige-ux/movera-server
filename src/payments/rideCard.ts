@@ -4,6 +4,7 @@ import type { Db, Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
+import { moneyText, type CurrencyCode } from "../rules/money.js";
 import { CARD_METHODS, cardSettingsOf, holdAmountOf, isCardMethod } from "./cardZone.js";
 import { cardPays, NO_HOLD_CHARGE_MS, noHoldFrom, paidEnd, settlesWithoutHold } from "./cardPays.js";
 import { CardDeclined, StripeRefused, STRIPE_CURRENCIES, chargeable, type CardIntent, type StripeApi, type StripeCardApi } from "./stripe.js";
@@ -787,12 +788,45 @@ export const HELD_LATE_MS = 60 * 60 * 1000;
 /** F22 4A (ANSWERS-F 18:57): the alert's title (sv "En resas kortbetalning är inte klar", fr "Le paiement par carte d'une course n'est pas terminé"). */
 export const HELD_LATE_TITLE = "A ride's card payment is not finished";
 
+/** F22 5D (ANSWERS-F 19:52): the alert's title (sv "En resas kortdel drogs aldrig", fr "La part carte d'une course n'a jamais été débitée"). */
+export const NEVER_CHARGED_TITLE = "The card part of a ride was never charged";
+/** F22 5D: the key of that alert; the invoice of the ride waits until an admin has solved it (cardOnReceipt.ts). */
+export const neverChargedKey = (tripId: string) => `card_part_never_charged:${tripId}`;
+
 /**
- * F22 (L-INVOICE-HELD-FOREVER), the card job's check that needs no Stripe, so it runs while Stripe is off or silent:
+ * F22 (L-INVOICE-HELD-FOREVER), the card job's checks that need no Stripe, so they run while Stripe is off or silent:
  *   4A: one alert per ride whose card is still held HELD_LATE_MS after its end (key card_held_late:<trip>, so never twice);
  *       solved by the job itself once the ride is no longer held.
+ *   5D: the 7-day rule stays (NO_HOLD_CHARGE_MS: never charged late, no debt). A paid card ride with nothing held that
+ *       ended after the rule was deployed and whose card part never came in gets, past its 7 days, ONE alert (key
+ *       card_part_never_charged:<trip>, detail = the trip id and the amount). Not when a charge of the ride was taken or is
+ *       still out, nor when it has a card debt, nor when refunds cover the card part.
  */
 async function lateCardChecks(db: Db, now: Date, limit: number): Promise<void> {
+  const from = await noHoldFrom(db);
+  if (from !== null) {
+    const never = await db
+      .selectFrom("trips")
+      .select([...HELD_COLUMNS, "payment_method", "card_state"])
+      .where("payment_method", "in", [...CARD_METHODS])
+      .where("card_state", "is", null)
+      .where("payment_intent_id", "is", null)
+      .where((eb) => eb.or([eb("status", "=", "completed"), eb("payment_status", "in", ["captured", "partially_refunded", "refunded"])]))
+      .where("ended_at", ">", from)
+      .where("ended_at", "<", new Date(now.getTime() - NO_HOLD_CHARGE_MS))
+      .where(sql<boolean>`trips.fare_minor - coalesce(trips.wallet_applied_minor, 0) - coalesce(trips.refunded_minor, 0) > 0`)
+      .where(sql<boolean>`NOT EXISTS (SELECT 1 FROM card_alerts a WHERE a.alert_key = 'card_part_never_charged:' || trips.trip_id)`)
+      .where(sql<boolean>`NOT EXISTS (SELECT 1 FROM rider_card_debts d WHERE d.trip_id = trips.trip_id)`)
+      .where(sql<boolean>`NOT EXISTS (SELECT 1 FROM card_ops o WHERE o.ref_id = trips.trip_id AND o.kind = 'charge' AND o.status <> 'declined')`)
+      .orderBy("ended_at")
+      .limit(limit)
+      .execute();
+    for (const t of never) {
+      const part = cardPays(t) - Number(t.refunded_minor ?? 0);
+      if (!isCardMethod(t.payment_method) || !paidEnd(t) || part <= 0) continue;
+      await alertOnce(db, neverChargedKey(t.trip_id), { zoneId: t.zone_id, tripId: t.trip_id, title: NEVER_CHARGED_TITLE, detail: `${t.trip_id} · ${moneyText({ amountMinor: part, currency: t.currency as CurrencyCode })}` }, now);
+    }
+  }
   const late = await db
     .selectFrom("trips")
     .select(["trip_id", "zone_id"])
