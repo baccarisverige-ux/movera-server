@@ -45,7 +45,7 @@ import { assertAdminTripScope, type MessageWho } from "./messages.js";
 import { refuseOldApp, type AppClient } from "../config/appUpdate.js";
 import { checkPriceChange } from "../quotes/priceChangeAsk.js";
 import { normaliseGuestName } from "./guestName.js";
-import { sameBookedRide, samePlace } from "./sameBooked.js";
+import { sameBookedRide, samePlace, wantsAnotherCar } from "./sameBooked.js";
 import { guardSellerSnapshot } from "../finance/invoices.js";
 
 /** Trip requests, reads and the rider's cancel (contract §3, §7). */
@@ -124,7 +124,7 @@ export async function prepareBookingHold(db: Db, riderId: string, request: unkno
   if ((quote as { upgrade_for_trip_id?: string | null }).upgrade_for_trip_id) return undefined;
   if (body.kind !== "live" && body.kind !== "scheduled") return undefined;
   // A later ride sent again after a lost answer: createTrip answers the first one, so nothing is held a second time.
-  if (await sameBookedRide(db, riderId, quote.scheduled_at, body, now)) return undefined;
+  if (!wantsAnotherCar(request) && (await sameBookedRide(db, riderId, quote.scheduled_at, body, now))) return undefined;
   const debt = await riderDebt(db, riderId, quote.currency);
   const rules = await bookingRulesFor(db, quote.zone_id, body.kind, String(body.categoryId ?? quote.category_id), await quotedPricing(db, quote), debt > 0 ? true : body.walletFirst);
   const wallet = rules.walletFirst ? await walletCovers(db, riderId, quote.currency, Number(quote.total_minor)) : 0;
@@ -165,7 +165,7 @@ export async function dropUnusedBookingHold(db: Db, placed: PlacedHold | null | 
   if (!taken) await cancelHoldQuietly(placed.intentId);
 }
 
-export async function createTrip(trx: Trx, riderId: string, request: unknown, options: { paymentMethods: readonly string[]; now: Date; app?: AppClient | null; placedHold?: PlacedHold | null; /** v0.18.226 cardTestingLimits: the pool, for the card attempt count (never this transaction). */ pool: Db }): Promise<TripRow> {
+export async function createTrip(trx: Trx, riderId: string, request: unknown, options: { paymentMethods: readonly string[]; now: Date; /** The answer is a ride booked before, not a new one. */ onAlreadyBooked?: () => void; app?: AppClient | null; placedHold?: PlacedHold | null; /** v0.18.226 cardTestingLimits: the pool, for the card attempt count (never this transaction). */ pool: Db }): Promise<TripRow> {
   // v0.18.10 (contract.json#finish.paymentMethods.booking): a method that does not exist (wallet, unknown) gets its clear
   // reason, not a schema error. (google_pay is a method again since v0.18.223, cardPayments.googlePay.)
   const asked = (request as { paymentMethod?: unknown } | null)?.paymentMethod;
@@ -176,6 +176,14 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   const guest = normaliseGuestName(guestAsked ? (request as Record<string, unknown>)["guestName"] : undefined);
   if (!guest.ok) throw badRequest("The guest's name is not valid. Use 2-40 letters; spaces, hyphens and apostrophes are allowed.", "invalid_guest_name");
   if (guestAsked) request = { ...(request as Record<string, unknown>), guestName: guest.value };
+  // anotherCar (L-LATER-DOUBLE): "one more car" for the same time and place. Taken out first, so a contract copy that does
+  // not know it yet does not refuse the booking.
+  const anotherCar = wantsAnotherCar(request);
+  if (request !== null && typeof request === "object" && "anotherCar" in request) {
+    const { anotherCar: value, ...rest } = request as Record<string, unknown>;
+    if (typeof value !== "boolean") throw badRequest("The trip request is not valid: anotherCar must be true or false.", "invalid_body");
+    request = rest;
+  }
   const problem = schemaProblem("CreateTripRequest", request);
   if (problem !== null) throw badRequest(`The trip request is not valid: ${problem}.`, "invalid_body");
   const body = request as CreateTrip;
@@ -189,10 +197,13 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   if ((quote as { upgrade_for_trip_id?: string | null }).upgrade_for_trip_id) throw new ApiError("not_found", "No such quote.", { reason: "quote_not_found" });
   // A later ride sent again after a lost answer is answered with the ride already booked. The rider row is locked first
   // (lock order quotes → riders, as below), so two at the same moment are one ride too.
-  if (body.kind === "scheduled" && quote.kind === "scheduled") {
+  if (body.kind === "scheduled" && quote.kind === "scheduled" && !anotherCar) {
     await trx.selectFrom("riders").select("rider_id").where("rider_id", "=", riderId).forUpdate().executeTakeFirst();
     const first = await sameBookedRide(trx, riderId, quote.scheduled_at, body, now);
-    if (first) return first;
+    if (first) {
+      options.onAlreadyBooked?.();
+      return first;
+    }
   }
   if (quote.used_at !== null) throw new ApiError("conflict", "This price was already used for a ride.", { reason: "quote_used" });
   if (quote.expires_at.getTime() <= now.getTime()) throw new ApiError("conflict", "This price expired. Ask for a new one.", { reason: "quote_expired" });

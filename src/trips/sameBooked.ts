@@ -9,6 +9,9 @@ export const samePlace = (a: Place, b: Place) => Math.abs(a.lat - b.lat) < 1e-7 
 /** A later ride sent again within this time is the one already booked. */
 export const SAME_BOOKED_MS = 2 * 60 * 1000;
 
+/** The rider was told "you already booked this ride" and wants one more car. */
+export const wantsAnotherCar = (request: unknown): boolean => (request as { anotherCar?: unknown } | null)?.anotherCar === true;
+
 /**
  * The later ride this rider has already booked with these very words: the app lost the answer and asks again, with a
  * new price and a new key. Same pickup time, pickup, drop-off, stops, car type and guest name, booked in the last
@@ -35,6 +38,7 @@ export async function sameBookedRide(
     .where("created_at", ">=", new Date(now.getTime() - SAME_BOOKED_MS))
     .where("status", "not in", [...TERMINAL])
     .orderBy("created_at")
+    .orderBy("trip_id")
     .execute();
   return rows.find((trip) => {
     const booked = (trip.stops as Place[] | null) ?? [];

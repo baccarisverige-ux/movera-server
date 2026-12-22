@@ -94,8 +94,10 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     const placedHold = await prepareBookingHold(deps.db, who.subjectId, request.body ?? {}, deps.paymentMethods, now());
     try {
       const result = await runIdempotent(deps.db, idem(request, who), async (trx) => {
-        const trip = await createTrip(trx, who.subjectId, request.body ?? {}, { paymentMethods: deps.paymentMethods, now: now(), app: appClientOf(request), pool: deps.db, ...(placedHold !== undefined ? { placedHold } : {}) });
-        return { status: 201, body: tripProjection(trip, "rider") };
+        let status = 201;
+        const trip = await createTrip(trx, who.subjectId, request.body ?? {}, { paymentMethods: deps.paymentMethods, now: now(), onAlreadyBooked: () => (status = 200), app: appClientOf(request), pool: deps.db, ...(placedHold !== undefined ? { placedHold } : {}) });
+        // 200 = the later ride booked a moment ago (sameBooked.ts); 201 = a new ride.
+        return { status, body: tripProjection(trip, "rider") };
       });
       return reply.status(result.status).send(result.body);
     } finally {
