@@ -13,7 +13,7 @@ import { CARD_JOB_LOCK, noteFailure, noteSuccess, notBackedOff, recordOp, stripe
 import type { StripeCardApi } from "./stripe.js";
 import "./cardSchema.js";
 import { baselineFromAccount, driverBankHoldView, driverPayable, noBankHoldSql, runningBankHold } from "./bankChange.js";
-import { companyPayoutSql, companyStopAlerts, forgetNotSent, isCompanyMember, isCompanyPayout, maybeSentSql, refuseCompanyMember, sentBefore } from "./companyStop.js";
+import { companyPayoutSql, companyStopAlerts, forgetNotSent, isCompanyMember, isCompanyPayout, maybeSentSql, payoutPauseView, refuseCompanyMember, sentBefore } from "./companyStop.js";
 
 /**
  * v0.18.223 (contract.json#cardPayments.payout + driverApp): the driver's bank for card rides is a Stripe Connect Express
@@ -28,7 +28,6 @@ import { companyPayoutSql, companyStopAlerts, forgetNotSent, isCompanyMember, is
  */
 
 export type PayoutAccountStatus = "none" | "pending" | "active";
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 async function homeOf(ex: Executor, driverId: string) {
   const row = await ex.selectFrom("drivers").select(["country"]).where("driver_id", "=", driverId).executeTakeFirst();
@@ -71,7 +70,9 @@ export async function driverPayoutAccount(trx: Executor, driverId: string, now: 
     // v0.18.226 (payoutHold.bankChange.driverApp): DriverPayoutAccount.bankHold while a bank change pause runs.
     ...(await driverBankHoldView(trx, driverId, now)),
     heldBalance: { amountMinor: paidHere ? 0 : pending + unpaid, currency },
-    nextPayoutAt: next ? next.nextPayoutAt : paidHere ? new Date(now.getTime() + WEEK_MS).toISOString() : null,
+    // Never a made-up date: null while the payouts are paused (by an admin, after leaving a company, a bank change).
+    nextPayoutAt: next?.nextPayoutAt ?? null,
+    ...(await payoutPauseView(trx, driverId)),
   };
 }
 

@@ -538,6 +538,41 @@ describe("the bank", () => {
     expect((await boss.get("/driver/payouts")).body["nextPayoutAt"]).toEqual(expect.any(String));
   });
 
+  it("paused payouts: no made-up next date, and payoutPause says why (left_company or admin), never the admin's words", async () => {
+    await account(member);
+    const view = async () => (await member.get("/driver/payout-account")).body;
+    const hold = (held: boolean, reason: string) => admin.post(`/admin/drivers/${member.id}/payout-hold`, { held, reason });
+    // Not in a company, not paused: a real date and no field.
+    await inCompany(member, null);
+    expect(await view()).toMatchObject({ nextPayoutAt: expect.any(String) });
+    expect(await view()).not.toHaveProperty("payoutPause");
+    expect((await view())["nextPayoutAt"]).toBe((await member.get("/driver/payouts")).body["nextPayoutAt"]);
+    // Paused by hand.
+    expect((await hold(true, "asked for papers, secret words")).status).toBeLessThan(300);
+    expect(await view()).toMatchObject({ status: "active", nextPayoutAt: null, payoutPause: { reason: "admin" } });
+    expect(JSON.stringify(await view())).not.toContain("secret words");
+    // Paused by hand, and then the driver leaves a company with money there: the company is the reason.
+    await inCompany(member, fleetId);
+    await pendingPayout(member, 4200);
+    expect((await member.post("/driver/fleet/leave", {})).status).toBe(200);
+    expect(await view()).toMatchObject({ nextPayoutAt: null, payoutPause: { reason: "left_company" } });
+    // Released: a date again, no field. A later pause by hand is not the company's.
+    expect((await hold(false, "decided")).status).toBeLessThan(300);
+    expect(await view()).toMatchObject({ nextPayoutAt: expect.any(String) });
+    expect(await view()).not.toHaveProperty("payoutPause");
+    sim.clock.now = later(5 * MIN);
+    expect((await hold(true, "another thing")).status).toBeLessThan(300);
+    expect((await view())["payoutPause"]).toEqual({ reason: "admin" });
+  });
+
+  it("a member: the profile says payoutTo fleet, there is no date and no payoutPause", async () => {
+    await account(member);
+    expect((await member.get("/driver/profile")).body).toMatchObject({ payoutTo: "fleet" });
+    const view = (await member.get("/driver/payout-account")).body;
+    expect(view).toMatchObject({ nextPayoutAt: null });
+    expect(view).not.toHaveProperty("payoutPause");
+  });
+
   it("a bank change pause that ends does not end the company stop", async () => {
     await account(member);
     const payoutId = await pendingPayout(member);

@@ -142,3 +142,15 @@ export async function holdLeavingMember(trx: Trx, driverId: string, now: Date): 
   };
   await trx.insertInto("card_alerts").values({ alert_key: `${ALERT}${driverId}:${driver.fleet_id}`, driver_id: driverId, trip_id: null, ...alert }).onConflict((oc) => oc.column("alert_key").doUpdateSet(alert)).execute();
 }
+
+/**
+ * DriverPayoutAccount.payoutPause: why the driver's payouts are paused; nothing when they are not. left_company = they
+ * left a company with money there during this pause (its alert is not older than the pause), else admin. Never the
+ * admin's own words.
+ */
+export async function payoutPauseView(ex: Executor, driverId: string): Promise<{ payoutPause?: { reason: "left_company" | "admin" } }> {
+  const row = (await sql<{ left: boolean }>`
+    SELECT EXISTS (SELECT 1 FROM card_alerts a WHERE a.driver_id = d.driver_id AND a.alert_key LIKE ${`${ALERT}%`} AND a.title = ${LEFT_TITLE} AND a.created_at >= d.payout_hold_at) AS left
+      FROM drivers d WHERE d.driver_id = ${driverId} AND d.payout_hold_at IS NOT NULL`.execute(ex)).rows[0];
+  return row ? { payoutPause: { reason: row.left ? "left_company" : "admin" } } : {};
+}
