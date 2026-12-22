@@ -105,3 +105,8 @@ export async function resolveAirportPlaces<T extends AirportPlace>(db: Executor,
     return { ...p, airportLabel: got.label };
   });
 }
+
+/** Only a pickup or a drop-off can be a terminal (contract.json#airportPickup.trip): a stop keeps no label and no terminal id. */
+export function plainStops<T extends AirportPlace>(stops: T[]): T[] {
+  return stops.map(({ airportLabel: _label, airportPointId: _point, ...stop }) => stop as T);
+}

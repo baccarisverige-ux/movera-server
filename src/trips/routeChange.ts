@@ -1,4 +1,4 @@
-import { resolveAirportPlaces } from "../airports/service.js";
+import { plainStops, resolveAirportPlaces } from "../airports/service.js";
 import { tripTimeRouter } from "../maps/liveTraffic.js";
 import { extraHoldForChange, neededExtra, releaseExtraHold, type PreparedExtra } from "../payments/extraHold.js";
 import { moneyText, type MoneyLike } from "../rules/money.js";
@@ -136,7 +136,7 @@ function newRoutePoints(trip: Pick<TripRow, "pickup" | "dropoff">, req: RouteQuo
  * Job 23 (contract.json#airportPickup.trip): only the server names a terminal, on a route change as on a booking. A
  * place sent again exactly where the trip has it keeps the trip's terminal (the rider app sends no airportPointId when
  * it only adds a stop), also when that airport was changed since the booking. Any other place with airportPointId must be
- * a real point (400 airport_point_invalid) and gets the server's label; a sent label alone, also on a stop, is dropped.
+ * a real point (400 airport_point_invalid) and gets the server's label; a sent label alone is dropped; a stop is never a terminal.
  */
 async function withAirportNames(ex: Executor, trip: Pick<TripRow, "pickup" | "dropoff">, req: RouteQuoteBody): Promise<RouteQuoteBody> {
   const named = async (place: Place, was: Place): Promise<Place> => {
@@ -146,7 +146,7 @@ async function withAirportNames(ex: Executor, trip: Pick<TripRow, "pickup" | "dr
   };
   return {
     ...req,
-    stops: req.stops.map(({ airportLabel: _sent, ...stop }) => stop),
+    stops: plainStops(req.stops),
     ...(req.pickup !== undefined ? { pickup: await named(req.pickup, trip.pickup as Place) } : {}),
     ...(req.dropoff !== undefined ? { dropoff: await named(req.dropoff, trip.dropoff as Place) } : {}),
   };
