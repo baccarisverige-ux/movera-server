@@ -2,9 +2,10 @@ import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { forgetLiveDocuments } from "../../src/config/service.js";
 import { PLACEHOLDER_CARD_ID } from "../../src/promotions/cards.js";
-import { setCardStripe } from "../../src/payments/rideCard.js";
+import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
+import { creditWallet, walletBalance } from "../../src/riders/wallet.js";
 import { createTrip } from "../../src/trips/service.js";
-import { fakeOsrm, PLACES, Sim, type Admin, type Json, type Res, type Rider } from "../e2e/harness.js";
+import { drive, fakeOsrm, PLACES, Sim, type Admin, type Json, type Res, type Rider } from "../e2e/harness.js";
 import { cardFake } from "../payments/cardFake.js";
 
 /**
@@ -137,6 +138,33 @@ describe("job 3: a promotion with card and Apple Pay", () => {
       expect(F.ops("hold")).toHaveLength(1);
       expect(await trips()).toEqual([{ payment_intent_id: F.holds.at(-1)!.id, card_state: "held", hold_amount_minor: String(F.ops("hold")[0]!["amountMinor"]) }]);
     });
+  });
+
+  it("the wallet covers the whole price: booked by card with no hold, and nothing is taken from the card at the end", async () => {
+    const quote = await priceOf({ paymentMethod: "card" });
+    const price = quote["total"]["amountMinor"] as number;
+    await sim.db.transaction().execute((trx) => creditWallet(trx, rider.id, { amountMinor: price, currency: "SEK" }, null, sim.clock.now, "adjustment"));
+    const driver = await sim.driver(1, PLACES.nearSergels);
+    const res = await book(quote, "card");
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const tripId = res.body["tripId"] as string;
+    const trip = () => sim.db.selectFrom("trips").select(["payment_method", "payment_intent_id", "wallet_applied_minor", "fare_minor", "status"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    expect(await trip()).toMatchObject({ payment_method: "card", payment_intent_id: null, wallet_applied_minor: String(price) });
+    await sim.tick();
+    const offer = await driver.offerFor(tripId);
+    expect((await driver.accept(offer!)).status).toBe(200);
+    await drive(driver, tripId, "in_trip");
+    await sim.advance(60);
+    await driver.moveTo(PLACES.medborgar);
+    await sim.advance(17 * 60);
+    await driver.moveTo(PLACES.medborgar);
+    const done = await driver.command(tripId, "complete");
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    await cardSweep(sim.db, sim.clock.now);
+    expect(await trip()).toMatchObject({ status: "completed", fare_minor: String(price), wallet_applied_minor: String(price) });
+    expect(await walletBalance(sim.db, rider.id, "SEK")).toBe(0);
+    expect([...F.ops("hold"), ...F.ops("capture"), ...F.ops("charge")]).toEqual([]);
+    expect(await sim.db.selectFrom("rider_card_debts").selectAll().where("trip_id", "=", tripId).execute()).toEqual([]);
   });
 });
 
