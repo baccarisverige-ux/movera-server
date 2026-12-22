@@ -132,3 +132,32 @@ describe("what may be saved", () => {
     expect(await read(Z1)).toEqual(before);
   });
 });
+
+describe("the VAT rule of the line for a longer ride", () => {
+  const V = "/admin/invoice-settings/SE";
+  const now = async () => (await call(app, "GET", V, sup)).json() as Doc;
+  const save = async (change: Doc) => {
+    const { country: _c, version, updatedAt: _u, ...values } = await now();
+    void _c; void _u;
+    return call(app, "PUT", V, sup, { ...values, ...change, expectedVersion: version, reason: "Accountant's answer" });
+  };
+  const rate = { rule: "country_rate" };
+  it("cannot be taken away while a zone of the country has the question on; fine when none has", async () => {
+    await set(Z1, { mode: "on" });
+    expect((await save({ lineRules: { base: rate }, vatRatePct: 6 })).statusCode, "it was never there: any save is fine").toBe(200);
+    expect((await save({ lineRules: { base: rate, delay: rate }, vatRatePct: 6 })).statusCode).toBe(200);
+    const before = await now();
+    for (const change of [{ lineRules: { base: rate } }, { lineRules: {} }, { vatRatePct: null }]) {
+      const res = await save(change);
+      expect([res.statusCode, res.json().code, res.json().reason], res.body).toEqual([400, "invalid_request", "invalid_request"]);
+      expect(res.json().message).toContain("VAT rule");
+    }
+    expect(await now(), "nothing saved").toEqual(before);
+    expect((await save({ lineRules: { base: rate, delay: { rule: "other_rate", pct: 25 } }, vatRatePct: null })).statusCode, "another rule is fine").toBe(200);
+    for (const mode of ["measure", "off"]) {
+      expect((await save({ lineRules: { base: rate, delay: rate }, vatRatePct: 6 })).statusCode).toBe(200);
+      await set(Z1, { mode });
+      expect((await save({ lineRules: { base: rate } })).statusCode, mode).toBe(200);
+    }
+  });
+});

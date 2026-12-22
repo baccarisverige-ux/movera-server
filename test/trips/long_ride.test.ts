@@ -449,7 +449,7 @@ describe("card rides", () => {
     const no = await answer(tripId, askId, "accept");
     F.state.holdStatus = "requires_capture";
     expect([no.status, no.body["reason"]]).toEqual([402, "payment_declined"]);
-    expect(F.holds.filter((h) => h.metadata["purpose"] === "ride_fare_extra").map((h) => h.status)).toEqual(["canceled"]);
+    expect(F.holds.filter((h) => h.metadata["purpose"] === "ride_fare_extra" && h.metadata["tripId"] === tripId).map((h) => h.status)).toEqual(["canceled"]);
   });
 
   it("a restart after the hold and before the answer was stored: the same hold is used; one given back gets a new one", async () => {
@@ -530,5 +530,77 @@ describe("streams and rights", () => {
     const next = await owner.get(`/admin/long-rides?limit=1&cursor=${page.body["nextCursor"]}`);
     expect(next.body["items"][0]["tripId"]).not.toBe(page.body["items"][0]["tripId"]);
     expect(next.body["total"]).toBe(page.body["total"]);
+  });
+
+  it("admin list: from and to both count, on the exact moment; a missing one = no limit; total = all rows", async () => {
+    const { tripId } = await asked();
+    const due = ((await row(tripId)).long_ride as Json)["askedAt"] as string;
+    const ids = async (q: string) => {
+      const r = await owner.get(`/admin/long-rides?limit=100${q}`);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return { ids: (r.body["items"] as Json[]).map((i) => i["tripId"]), total: r.body["total"] };
+    };
+    const ms = (d: number) => encodeURIComponent(new Date(Date.parse(due) + d).toISOString());
+    expect(await ids(`&from=${ms(0)}&to=${ms(0)}`)).toEqual({ ids: [tripId], total: 1 });
+    expect((await ids(`&from=${ms(1)}`)).ids).not.toContain(tripId);
+    expect((await ids(`&to=${ms(-1)}`)).ids).not.toContain(tripId);
+    const all = await ids("");
+    expect(all.ids[0], "newest first").toBe(tripId);
+    expect((await owner.get("/admin/long-rides?limit=1")).body["total"]).toBe(all.total);
+  });
+});
+
+describe("the real ETA tick", () => {
+  it("the way left on the live Google route asks her, with no map call of its own", async () => {
+    const { tripId } = await start();
+    const { etaHandler, TRIP_ETA } = await import("../../src/trips/eta.js");
+    const { TimerWorker } = await import("../../src/jobs/timers.js");
+    const { EstimateRouter, haversineKm } = await import("../../src/maps/routing.js");
+    const { encodePolyline } = await import("../../src/maps/polyline.js");
+    let calls = 0;
+    const live = new TimerWorker(sim.db, { handlers: { [TRIP_ETA]: etaHandler(new EstimateRouter(), { route: async () => { calls++; throw new Error("no call expected"); } }) }, clock: () => sim.clock.now, logger: { warn: () => undefined, error: () => undefined } });
+    const tickWith = async (minutes: number) => {
+      const at = await sim.db.selectFrom("driver_locations").selectAll().where("driver_id", "=", driver.id).executeTakeFirstOrThrow();
+      const line = encodePolyline([{ lat: Number(at.lat), lng: Number(at.lng) }, PLACES.medborgar]);
+      await sim.db.updateTable("trips").set({ eta_route: JSON.stringify({ target: "dropoff", polyline: line, meters: Math.round(haversineKm({ lat: Number(at.lat), lng: Number(at.lng) }, PLACES.medborgar) * 1000), seconds: minutes * 60, at: sim.clock.now.toISOString(), offSince: null, calls: 1 }) }).where("trip_id", "=", tripId).execute();
+      await sim.db.updateTable("timers").set({ due_at: sim.clock.now }).where("kind", "=", TRIP_ETA).where("ref_id", "=", tripId).execute();
+      await live.runDue();
+    };
+    await tickWith(PLAN + 20);
+    expect((await rider.trip(tripId))["longRide"], "20 minutes longer: not asked").toBeUndefined();
+    await tickWith(PLAN + 45);
+    expect((await rider.trip(tripId))["longRide"]).toMatchObject({ state: "open" });
+    expect(calls).toBe(0);
+  });
+});
+
+describe("the invoice of a longer ride", () => {
+  it("without the country's VAT rule for the line: only the ride that has the line gets no invoice", async () => {
+    const plain = await start();
+    await finish(plain.tripId, PLAN);
+    const { tripId, askId } = await asked();
+    expect((await answer(tripId, askId, "accept")).status).toBe(200);
+    expect((await finish(tripId, MID + 20)).status).toBe(200);
+    expect(delayOf((await row(tripId)).fare_lines)).toHaveLength(1);
+    const fleetId = (await sim.db.selectFrom("fleets").select("fleet_id").executeTakeFirstOrThrow()).fleet_id;
+    await sim.db.updateTable("fleets").set({ org_number: "556036-0793" }).where("fleet_id", "=", fleetId).execute();
+    await sim.db.updateTable("riders").set({ first_name: "Sara" }).where("rider_id", "=", rider.id).execute();
+    const { LINE_TYPES } = await import("../../src/finance/invoices.js");
+    const save = async (types: readonly string[]) => {
+      const { country: _c, version, updatedAt: _u, ...values } = (await owner.get("/admin/invoice-settings/SE")).body as Json;
+      void _c; void _u;
+      return owner.send("PUT", "/admin/invoice-settings/SE", { ...values, lineRules: Object.fromEntries(types.map((t) => [t, { rule: "country_rate" }])), vatRatePct: 6, invoiceRetentionYears: 7, platformRetentionYears: 10, expectedVersion: version, reason: "Accountant's answer" });
+    };
+    expect((await save(LINE_TYPES.filter((t) => t !== "delay"))).status).toBe(200);
+    const fv = (await owner.get(`/admin/fleets/${fleetId}`)).body["fleet"]["version"];
+    expect((await owner.send("PUT", `/admin/fleets/${fleetId}/seller-details`, { expectedVersion: fv, vatNumber: "SE556036079301", vatRegisteredFrom: "2026-01-01", reason: "Registration certificate" })).status).toBe(200);
+    const ok = await owner.get(`/admin/trips/${plain.tripId}/invoice`);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    const no = await owner.get(`/admin/trips/${tripId}/invoice`);
+    expect([no.status, no.body["reason"], no.body["details"]]).toEqual([409, "invoice_vat_rules_missing", ["delay"]]);
+    expect((await save(LINE_TYPES)).status).toBe(200);
+    const inv = await owner.get(`/admin/trips/${tripId}/invoice`);
+    expect(inv.status, JSON.stringify(inv.body)).toBe(200);
+    expect((inv.body["invoice"]["lines"] as Json[]).map((l) => l["lineType"])).toContain("delay");
   });
 });
