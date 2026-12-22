@@ -58,7 +58,7 @@ export type SessionFinished = { sessionId: string; result: IdentityResult; tries
 export type IdentitySetting = { country: string; enabled: boolean; providerConnected: boolean; updatedAt: string | null; updatedBy: string | null };
 export type IdentityReview = { sessionId: string; driverId: string; country: string | null; reason: ReviewReason; at: string };
 
-/** The tables of migrations 0220 and 0221 (kept here, not in db/schema, while the feature is behind its switch). */
+/** The tables of migrations 0220 and 0222 (kept here, not in db/schema, while the feature is behind its switch). */
 export interface IdentityTables {
   /** counter: a bigint, so the database gives it as text. */
   identity_app_keys: { key_id: string; driver_id: string; public_key: string; counter: ColumnType<string, number, number>; created_at: Date; used_at: Date };

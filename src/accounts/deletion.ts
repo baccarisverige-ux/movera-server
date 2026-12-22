@@ -265,7 +265,7 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
     await run("documents", sql`DELETE FROM documents WHERE driver_id = ${a.id}`);
     // Job 33 (migration 0220): the outcomes of his identity checks.
     await run("identity_sessions", sql`DELETE FROM identity_sessions WHERE driver_id = ${a.id}`);
-    // Migration 0221: the iPhone keys of his app.
+    // Migration 0222: the iPhone keys of his app.
     await run("identity_app_keys", sql`DELETE FROM identity_app_keys WHERE driver_id = ${a.id}`);
     // v0.18.226 (contract.json#payoutHold.bankChange.storage): bank fingerprints go; notice addresses and texts blanked.
     for (const [name, q] of BANK_ERASE_SQL(a.id)) await run(name, q);

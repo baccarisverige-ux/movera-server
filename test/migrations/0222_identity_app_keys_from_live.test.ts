@@ -7,7 +7,7 @@ import { MIGRATIONS_DIR, migrate } from "../../src/db/migrate.js";
 import { splitSql } from "../../src/db/splitSql.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 
-/** Job 33: 0221 adds one empty table on a database at everything below it, changes no other table, and runs again as a no-op. */
+/** Job 33: 0222 adds one empty table on a database at everything below it, changes no other table, and runs again as a no-op. */
 let database: TestDatabase | undefined;
 let live: string | undefined;
 afterAll(async () => {
@@ -15,18 +15,18 @@ afterAll(async () => {
   if (live) rmSync(live, { recursive: true, force: true });
 });
 
-describe("0221 on a database at everything below it", () => {
+describe("0222 on a database at everything below it", () => {
   it("adds only the one table, empty; runs again; the undo removes it", async () => {
-    const file = "0221_identity_app_keys.sql";
+    const file = "0222_identity_app_keys.sql";
     expect(execFileSync("python3", ["tools/check_migrations.py", `migrations/${file}`], { encoding: "utf8" })).toContain("0 finding(s)");
     database = await freshDatabase({ migrated: false });
-    live = mkdtempSync(join(tmpdir(), "movera-live-0221-"));
-    cpSync(MIGRATIONS_DIR, live, { recursive: true, filter: (src) => !/\/(022[1-9]|02[3-9]\d|0[3-9]\d\d)_[^/]*\.sql$/.test(src) });
+    live = mkdtempSync(join(tmpdir(), "movera-live-0222-"));
+    cpSync(MIGRATIONS_DIR, live, { recursive: true, filter: (src) => !/\/(022[2-9]|02[3-9]\d|0[3-9]\d\d)_[^/]*\.sql$/.test(src) });
     await migrate(database.pool, live);
     const columns = async () => (await database!.pool.query("SELECT table_name, column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1, 2")).rows as Array<{ table_name: string }>;
     const before = await columns();
     const text = readFileSync(join(MIGRATIONS_DIR, file), "utf8");
-    // Only 0221 itself, so a later file never changes this test. Twice: the second run changes nothing.
+    // Only 0222 itself, so a later file never changes this test. Twice: the second run changes nothing.
     for (let i = 0; i < 2; i++) for (const statement of splitSql(text)) await database.pool.query(statement);
     const after = await columns();
     expect(after.filter((c) => c.table_name !== "identity_app_keys")).toEqual(before);
