@@ -24,7 +24,7 @@ import { fixedRouter } from "../support/world.js";
  */
 
 const SECRET = "q125-streams-secret".padEnd(48, "s");
-const PHONES = ["+46701741251", "+46701741252"];
+const PHONES = ["+46701740611", "+46701740612"];
 let database: TestDatabase;
 let app: FastifyInstance;
 let hub: NotificationHub;

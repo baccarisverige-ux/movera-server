@@ -17,7 +17,7 @@ let database: TestDatabase;
 let app: FastifyInstance;
 const clock = { now: new Date("2026-11-25T15:00:00Z") };
 const advance = (seconds: number) => (clock.now = new Date(clock.now.getTime() + seconds * 1000));
-const PHONES = Array.from({ length: 6 }, (_, i) => `+467017416${String(i).padStart(2, "0")}`);
+const PHONES = Array.from({ length: 6 }, (_, i) => `+467017406${11 + i}`);
 let nextPhone = 0;
 const freshPhone = () => PHONES[nextPhone++]!;
 const mails: { to: string; text: string }[] = [];

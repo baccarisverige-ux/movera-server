@@ -52,26 +52,26 @@ describe("POST /auth/waitlist", () => {
   });
 
   it("saves a restricted number (also on production, where every number is restricted)", async () => {
-    const restricted = await app.inject({ method: "POST", url: "/api/v1/auth/otp/request", headers: { "content-type": "application/json" }, payload: { phone: "+46705550101", app: "driver" } });
+    const restricted = await app.inject({ method: "POST", url: "/api/v1/auth/otp/request", headers: { "content-type": "application/json" }, payload: { phone: "+46701740611", app: "driver" } });
     expect(restricted.json()).toMatchObject({ reason: "sign_in_restricted" });
-    const res = await join({ phone: "+46705550101", app: "driver", locale: "sv" });
+    const res = await join({ phone: "+46701740611", app: "driver", locale: "sv" });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ status: "saved", requestId: expect.any(String) });
     const prod = await join({ phone: "+33612345678", app: "rider", locale: "fr" }, freshIp(), production);
     expect(prod.statusCode).toBe(200);
-    const rows = await database.db.selectFrom("sign_in_waitlist").selectAll().where("phone", "in", ["+46705550101", "+33612345678"]).orderBy("phone").execute();
+    const rows = await database.db.selectFrom("sign_in_waitlist").selectAll().where("phone", "in", ["+46701740611", "+33612345678"]).orderBy("phone").execute();
     expect(rows.map((r) => [r.phone, r.app, r.locale, r.count])).toEqual([
       ["+33612345678", "rider", "fr", 1],
-      ["+46705550101", "driver", "sv", 1],
+      ["+46701740611", "driver", "sv", 1],
     ]);
   });
 
   it("asking again keeps one row: count and lastAt go up, firstAt stays", async () => {
-    await join({ phone: "+46705550202", app: "rider" });
+    await join({ phone: "+46701740612", app: "rider" });
     const first = clock.now.toISOString();
     advance(120);
-    await join({ phone: "+46705550202", app: "rider", locale: "en" });
-    const row = await database.db.selectFrom("sign_in_waitlist").selectAll().where("phone", "=", "+46705550202").executeTakeFirstOrThrow();
+    await join({ phone: "+46701740612", app: "rider", locale: "en" });
+    const row = await database.db.selectFrom("sign_in_waitlist").selectAll().where("phone", "=", "+46701740612").executeTakeFirstOrThrow();
     expect(row.count).toBe(2);
     expect(row.first_at.toISOString()).toBe(first);
     expect(row.last_at.toISOString()).toBe(clock.now.toISOString());
@@ -80,9 +80,9 @@ describe("POST /auth/waitlist", () => {
 
   it.each([
     [{ phone: "0701234567", app: "rider" }, "invalid_phone"],
-    [{ phone: "+46705550303" }, "invalid_body"],
-    [{ phone: "+46705550303", app: "admin" }, "invalid_body"],
-    [{ phone: "+46705550303", app: "rider", locale: "de" }, "invalid_body"],
+    [{ phone: "+46701740613" }, "invalid_body"],
+    [{ phone: "+46701740613", app: "admin" }, "invalid_body"],
+    [{ phone: "+46701740613", app: "rider", locale: "de" }, "invalid_body"],
   ])("%j is 400 %s", async (payload, reason) => {
     const res = await join(payload);
     expect(res.statusCode).toBe(400);
@@ -92,24 +92,24 @@ describe("POST /auth/waitlist", () => {
   it("is rate limited per address: 429 waitlist_too_many with Retry-After", async () => {
     const ip = freshIp();
     for (let n = 0; n < WAITLIST_PER_IP_PER_HOUR; n++) {
-      expect((await join({ phone: `+4670555${String(1000 + n)}`, app: "rider" }, ip)).statusCode).toBe(200);
+      expect((await join({ phone: `+467017406${40 + n}`, app: "rider" }, ip)).statusCode).toBe(200);
     }
     advance(600);
-    const res = await join({ phone: "+46705559999", app: "rider" }, ip);
+    const res = await join({ phone: "+46701740699", app: "rider" }, ip);
     expect(res.statusCode).toBe(429);
     expect(res.json()).toMatchObject({ code: "rate_limited", reason: "waitlist_too_many" });
     expect(res.headers["retry-after"]).toBe("3000");
-    expect((await join({ phone: "+46705559999", app: "rider" })).statusCode).toBe(200);
+    expect((await join({ phone: "+46701740699", app: "rider" })).statusCode).toBe(200);
   });
 });
 
 describe("GET /admin/waitlist", () => {
   it("lists newest first, pages with a cursor, filters by app; needs an admin", async () => {
-    await join({ phone: "+46705551111", app: "driver" });
+    await join({ phone: "+46701740631", app: "driver" });
     advance(1);
-    await join({ phone: "+46705552222", app: "rider", locale: "sv" });
+    await join({ phone: "+46701740632", app: "rider", locale: "sv" });
     advance(1);
-    await join({ phone: "+46705553333", app: "driver" });
+    await join({ phone: "+46701740633", app: "driver" });
     // v0.18.54 §76: the full number only with riders.viewSensitive (support); a viewer gets it masked.
     const admin = await adminSession(app, database.db, "support", { now: clock.now });
     const viewer = await adminSession(app, database.db, "viewer", { now: clock.now });
@@ -119,11 +119,11 @@ describe("GET /admin/waitlist", () => {
     const page = await app.inject({ method: "GET", url: "/api/v1/admin/waitlist?limit=2", headers: admin.headers });
     expect(page.statusCode).toBe(200);
     const body = page.json() as { items: { phone: string; app: string; count: number; firstAt: string; lastAt: string; locale?: string }[]; nextCursor: string | null };
-    expect(body.items.map((i) => i.phone)).toEqual(["+46705553333", "+46705552222"]);
-    expect(body.items[1]).toEqual({ phone: "+46705552222", app: "rider", locale: "sv", count: 1, firstAt: expect.any(String), lastAt: expect.any(String) });
+    expect(body.items.map((i) => i.phone)).toEqual(["+46701740633", "+46701740632"]);
+    expect(body.items[1]).toEqual({ phone: "+46701740632", app: "rider", locale: "sv", count: 1, firstAt: expect.any(String), lastAt: expect.any(String) });
     expect(body.nextCursor).not.toBeNull();
     const next = await app.inject({ method: "GET", url: `/api/v1/admin/waitlist?limit=2&cursor=${body.nextCursor}`, headers: admin.headers });
-    expect((next.json() as typeof body).items[0]!.phone).toBe("+46705551111");
+    expect((next.json() as typeof body).items[0]!.phone).toBe("+46701740631");
     const drivers = await app.inject({ method: "GET", url: "/api/v1/admin/waitlist?app=driver&limit=200", headers: admin.headers });
     expect((drivers.json() as typeof body).items.every((i) => i.app === "driver")).toBe(true);
     expect((await app.inject({ method: "GET", url: "/api/v1/admin/waitlist" })).statusCode).toBe(401);

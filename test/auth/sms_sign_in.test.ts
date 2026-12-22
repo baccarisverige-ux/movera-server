@@ -28,8 +28,12 @@ const SECRET = "sms-sign-in".padEnd(48, "s");
 let n = 0;
 let se = 0;
 let fr = 0;
-/** A new real (not test) Swedish / French mobile number each call (fiction ranges), and a new client address. */
-const realSE = () => `+467017${41000 + ++se}`;
+/** A real (not test) Swedish / French mobile number of the fiction ranges, and a new client address. Sweden has 89 left: they come round again, except those that got an account. */
+const withAccount = new Set<string>();
+const realSE = (): string => {
+  const phone = `+467017406${11 + (se++ % 89)}`;
+  return withAccount.has(phone) ? realSE() : phone;
+};
 const realFR = () => `+3363998${String(1000 + ++fr)}`;
 const address = () => `198.51.${Math.floor(++n / 250)}.${n % 250}`;
 
@@ -49,6 +53,9 @@ afterAll(async () => {
 beforeEach(async () => {
   // Each test starts a day later (all hourly and daily windows are empty) with Sweden and France on, default limit.
   advance(25 * 3600);
+  // The numbers come round again, so no message or code of an earlier test may be left.
+  await database.db.deleteFrom("sms_outbox").execute();
+  await database.db.deleteFrom("otp_sessions").execute();
   sms.sent.length = 0;
   sms.next = { accepted: true, ref: "fake-ref" };
   logLines.length = 0;
@@ -60,7 +67,11 @@ beforeEach(async () => {
 const post = (url: string, payload: unknown, remoteAddress = address(), on: FastifyInstance = app, headers: Record<string, string> = {}) =>
   on.inject({ method: "POST", url: `/api/v1${url}`, remoteAddress, headers: { "content-type": "application/json", ...headers }, payload: payload as object });
 const request = (phone: string, extra: Record<string, unknown> = {}, remoteAddress = address(), on: FastifyInstance = app) => post("/auth/otp/request", { phone, app: "rider", ...extra }, remoteAddress, on);
-const verify = (phone: string, sessionId: string, code: string, remoteAddress = address()) => post("/auth/otp/verify", { phone, sessionId, code }, remoteAddress);
+const verify = async (phone: string, sessionId: string, code: string, remoteAddress = address()) => {
+  const answer = await post("/auth/otp/verify", { phone, sessionId, code }, remoteAddress);
+  if (answer.statusCode === 200) withAccount.add(phone);
+  return answer;
+};
 const outbox = (phone: string) => database.db.selectFrom("sms_outbox").selectAll().where("phone", "=", phone).orderBy("created_at").execute();
 /** A wrong code of the same length as `code`. */
 const wrongCodeFor = (code: string) => (/^0+$/.test(code) ? code.slice(0, -1) + "1" : "0".repeat(code.length));
@@ -280,7 +291,9 @@ describe("a real number with the keys and the switch on", () => {
     advance(3700);
     sms.sent.length = 0;
     const again = await request(known);
-    const fresh = await request(realSE());
+    const unknown = realSE();
+    expect(await database.db.selectFrom("riders").select("rider_id").where("phone", "=", unknown).execute(), "really a new number").toHaveLength(0);
+    const fresh = await request(unknown);
     expect(again.statusCode).toBe(200);
     expect(fresh.statusCode).toBe(200);
     expect(Object.keys(again.json()).sort()).toEqual(Object.keys(fresh.json()).sort());

@@ -22,12 +22,12 @@ let app: FastifyInstance;
 const sms = new FakeCodeSms();
 const clock = { now: new Date("2026-12-16T15:00:00Z") };
 const advance = (seconds: number) => (clock.now = new Date(clock.now.getTime() + seconds * 1000));
-const PHONES = Array.from({ length: 24 }, (_, i) => `+467017436${String(i).padStart(2, "0")}`);
+const PHONES = Array.from({ length: 24 }, (_, i) => `+467017406${11 + i}`);
 let nextPhone = 0;
 const freshPhone = () => PHONES[nextPhone++]!;
 let se = 0;
 /** A real (not test) Swedish mobile number of the fiction range: its code goes out by the (fake) SMS company. */
-const realSE = () => `+467017${52000 + ++se}`;
+const realSE = () => `+467017406${40 + ++se}`;
 const mails: { to: string; text: string }[] = [];
 const email = { name: "fake", send: async (m: { to: string; text: string }) => (mails.push(m), { accepted: true, status: 200 }) };
 

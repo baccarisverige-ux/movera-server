@@ -279,7 +279,7 @@ describe("v0.18.226 ride invoice: fix round (Fable 2B NO-GO)", () => {
 
   it("M3: code-less fleets made in the same moment get different, stable number prefixes", async () => {
     const owners = [newId("drv"), newId("drv")];
-    for (const [i, id] of owners.entries()) await sim.db.insertInto("drivers").values({ driver_id: id, phone: `+4670999001${i}`, online_since: null, vehicle_id: null, scheduled_rides: null } as never).execute();
+    for (const [i, id] of owners.entries()) await sim.db.insertInto("drivers").values({ driver_id: id, phone: `+4670174069${i}`, online_since: null, vehicle_id: null, scheduled_rides: null } as never).execute();
     const ids = [newId("flt", sim.clock.now.getTime()), newId("flt", sim.clock.now.getTime())];
     for (const [i, id] of ids.entries()) await sim.db.insertInto("fleets").values({ fleet_id: id, owner_driver_id: owners[i]!, name: `F${i}`, org_number: "556036-0793", address: "A", country: "SE", city_id: "stockholm_lan", zone_id: "Z001", created_at: sim.clock.now, updated_at: sim.clock.now } as never).execute();
     expect(ids[0]!.slice(0, 10)).toBe(ids[1]!.slice(0, 10)); // same time part: the old fallback would have clashed

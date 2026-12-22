@@ -46,7 +46,7 @@ function call(base: string, method: string, path: string, body?: unknown, header
 }
 const json = (answer: Answer) => JSON.parse(answer.body) as Record<string, unknown>;
 let n = 0;
-const real = () => `+4670174${String(8000 + ++n)}`;
+const real = () => `+467017406${20 + ++n}`;
 
 describe.each(["staging", "production"] as const)("real HTTP sign-in with SMS codes (MOVERA_ENV=%s)", (mode) => {
   let database: TestDatabase;
@@ -213,7 +213,7 @@ describe.each([
     expect(TEST_CODE).toHaveLength(4);
     const checked = await call(base, "POST", "/api/v1/auth/otp/verify", { phone, sessionId: json(asked).sessionId, code: TEST_CODE });
     expect(checked.status, checked.body).toBe(200);
-    const refused = await call(base, "POST", "/api/v1/auth/otp/request", { phone: "+46701748999", app: "rider" });
+    const refused = await call(base, "POST", "/api/v1/auth/otp/request", { phone: "+46701740699", app: "rider" });
     expect(refused.status).toBe(403);
     expect(json(refused).reason).toBe("sign_in_restricted");
     // The key values never reach the log; a half-done paste is one warning that names the variable.
