@@ -183,11 +183,11 @@ export async function keepTripDiscount(
   now: Date,
 ): Promise<void> {
   if (set === undefined || set.fare_lines === undefined || trip.boarded_at !== null) return;
+  if (!(await hasOpenHold(trx, trip.trip_id))) return; // first: without a discount nothing of the lines is read
   const lines = withoutDiscount(set.fare_lines);
   const newBaseMinor = ridePartOf(lines);
   const mayRise = newBaseMinor !== ridePartOf(linesOf(trip.fare_lines));
   if (!mayRise && lines.length < linesOf(set.fare_lines).length) return;
-  if (!(await hasOpenHold(trx, trip.trip_id))) return;
   const line = await repriceHold(trx, { tripId: trip.trip_id, newBaseMinor, mayRise, commissionMinor: Number(set.commission_minor ?? trip.commission_minor ?? 0), now });
   set.fare_lines = JSON.stringify(line ? [...lines, line] : lines);
 }

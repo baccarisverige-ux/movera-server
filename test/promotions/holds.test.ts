@@ -6,6 +6,7 @@ import { attachTrip, checkAtBoard, countHold, releaseHold, repriceHold, sweepHol
 import { costReport, results } from "../../src/promotions/report.js";
 import { erasePromotionRows } from "../../src/promotions/erase.js";
 import type { AppliedDiscount } from "../../src/promotions/engine.js";
+import { keepTripDiscount } from "../../src/promotions/wire.js";
 import { NOW, book, endRunning, groups, promotionRow, quote, setSwitch, startedPromotion } from "./fixtures/world.js";
 
 /** v0.18.213 draft (Rules plan/PROMOTIONS-STEPS-S2.md a1 + Fable fix 5): hold at booking, count at completion, row locks. */
@@ -172,4 +173,24 @@ describe("holds", () => {
     expect(kept.rows).toEqual([{ amount_minor: q.appliedDiscount!.amountMinor.toString(), rider_id: null }]);
     expect(await promotionRow(database.db, id)).toMatchObject({ held_minor: "0" });
   });
+});
+
+it("L-KEEP-DISCOUNT-ORDER: a ride with no discount (promotions off): its hold is asked for once, nothing of its lines is read", async () => {
+  await setSwitch(database.db, "SE", false);
+  try {
+    const read: string[] = [];
+    const line = (where: string) => ({ get code() { read.push(`${where} code`); return "base"; }, get amount() { read.push(`${where} amount`); return { amountMinor: 10000, currency: "SEK" }; } });
+    const asked: string[] = [];
+    const set = { fare_lines: [line("new")], commission_minor: 2500 };
+    const written = set.fare_lines;
+    await database.db.transaction().execute((trx) => {
+      const watched = trx.withPlugin({ transformQuery: (q) => (asked.push(q.node.kind), q.node), transformResult: async (r) => r.result });
+      return keepTripDiscount(watched as typeof trx, { trip_id: "trp_no_discount", boarded_at: null, fare_lines: [line("old")], commission_minor: 2000 }, set, NOW);
+    });
+    expect(read, "read of the lines").toEqual([]);
+    expect(asked, "database reads").toHaveLength(1);
+    expect(set.fare_lines, "written as asked").toBe(written);
+  } finally {
+    await setSwitch(database.db, "SE", true);
+  }
 });
