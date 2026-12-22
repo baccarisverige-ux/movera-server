@@ -112,11 +112,11 @@ describe("10 SHOULD server", () => {
     const debtId = `cdb_tk_${owner0}`;
     const past = sim.clock.now.getTime() - 60_000;
     await db.insertInto("rider_card_debts").values({ debt_id: debtId, rider_id: rider.id, trip_id: owner0, currency: "SEK", amount_minor: 700, payment_method_id: `pm_card__${rider.id}`, retries: 3, next_retry_at: null, status: "next_payment", paid_by: `claim:trp_first:${past}`, created_at: sim.clock.now, paid_at: null }).execute();
-    await endedCardTrip(200, 300);
+    await endedCardTrip(2000, 3000);
     fake.state.chargeOutages = 1; // trip B's debt charge dies
     await sweep();
     const later = new Date(sim.clock.now.getTime() + 11 * 60_000);
-    await endedCardTrip(200, 300);
+    await endedCardTrip(2000, 3000);
     await sweep(later);
     const keys = [...new Set(fake.ops("charge").filter((c) => (c["metadata"] as Record<string, string>)["debtId"] === debtId).map((c) => c["idempotencyKey"]))];
     // v0.18.228 (debtWallet.dailyRetry / nextRide): the old dead claim had no charge behind it, so the next try uses the

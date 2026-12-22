@@ -351,3 +351,81 @@ describe("finding 10: the card part is under Stripe's smallest charge", () => {
     expect(await counted()).toBe(0);
   });
 });
+
+describe("finding 7: the end owes less than Stripe's smallest charge, or a capture is refused", () => {
+  /** An ended card ride with a hold of 114.00 that owes `due`. */
+  async function ended(due: number): Promise<{ tripId: string; intentId: string }> {
+    const { tripId } = await accepted();
+    await db().updateTable("trips").set({ status: "completed", ended_at: sim.clock.now, payment_status: "captured", fare_minor: due, fare_lines: JSON.stringify([]), wallet_applied_minor: 0 }).where("trip_id", "=", tripId).execute();
+    await db().updateTable("drivers").set({ online_status: "online" }).where("driver_id", "=", driver.id).execute();
+    return { tripId, intentId: (await row(tripId)).payment_intent_id! };
+  }
+  const holdState = (id: string) => fake.holds.find((h) => h.id === id)!.status;
+
+  it("2.00 kr due: no capture is sent, the hold is given back at once, Movera carries the 2 kr", async () => {
+    const { tripId, intentId } = await ended(200);
+    await job(4);
+    expect([fake.ops("capture").length, fake.ops("charge").length, fake.ops("cancel").length]).toEqual([0, 0, 1]);
+    expect(holdState(intentId)).toBe("canceled");
+    expect(await debts(tripId)).toEqual([{ amount_minor: "200", status: "written_off", written_off_by: "system:under_minimum" }]);
+  });
+
+  it("a refused capture: the hold is given back before the card is charged, once", async () => {
+    const { tripId, intentId } = await ended(5_000);
+    fake.state.refuseCapture = true;
+    await job(1);
+    expect(fake.calls.filter((c) => ["capture", "cancel", "charge"].includes(c.op)).map((c) => c.op)).toEqual(["capture", "cancel", "charge"]);
+    expect(holdState(intentId)).toBe("canceled");
+    expect(fake.totalPaid()).toBe(5_000);
+    expect(await row(tripId)).toMatchObject({ card_state: "captured" });
+  });
+
+  it("a capture refused because the hold is already gone at Stripe: nothing to cancel, no job that never ends", async () => {
+    const { tripId, intentId } = await ended(5_000);
+    fake.holds.find((h) => h.id === intentId)!.status = "canceled";
+    fake.state.refuseCapture = true;
+    await job(1);
+    expect(fake.ops("cancel")).toHaveLength(0);
+    expect(await db().selectFrom("trip_card_holds").select("payment_intent_id").where("trip_id", "=", tripId).where("status", "=", "to_release").execute()).toEqual([]);
+  });
+
+  it("the cancel fails once: it is tried again until the hold is gone", async () => {
+    const { intentId } = await ended(200);
+    fake.state.cancelOutages = 1;
+    await job(1);
+    expect(holdState(intentId)).toBe("canceled");
+  });
+
+  it("an extra hold: a refused capture gives it back; a last part under the minimum is not captured from it", async () => {
+    const { tripId, intentId } = await ended(11_600); // the main hold is 11 400
+    const extra = (await fake.card.hold({ amountMinor: 1_000, currency: "SEK", customerId: "c", paymentMethodId: pm, metadata: { purpose: "ride_fare_extra", tripId }, idempotencyKey: `x:${tripId}` })).id;
+    await db().insertInto("trip_card_holds").values({ payment_intent_id: extra, trip_id: tripId, change_id: "chg_1", amount_minor: 1_000, hold_expires_at: new Date(sim.clock.now.getTime() + 3 * DAY), status: "held", created_at: sim.clock.now }).execute();
+    const main = Number((await row(tripId)).hold_amount_minor);
+    await db().updateTable("trips").set({ fare_minor: main + 200 }).where("trip_id", "=", tripId).execute();
+    await job(1);
+    expect(fake.ops("capture").map((c) => [c["paymentIntentId"], c["amountMinor"]])).toEqual([[intentId, main]]);
+    expect(holdState(extra)).toBe("canceled");
+    expect(await debts(tripId)).toMatchObject([{ amount_minor: "200", status: "written_off" }]);
+  });
+
+  it("an extra hold whose capture is refused is given back, and the rest is charged", async () => {
+    const { tripId } = await ended(100);
+    const main = Number((await row(tripId)).hold_amount_minor);
+    const extra = (await fake.card.hold({ amountMinor: 2_000, currency: "SEK", customerId: "c", paymentMethodId: pm, metadata: { purpose: "ride_fare_extra", tripId }, idempotencyKey: `y:${tripId}` })).id;
+    await db().insertInto("trip_card_holds").values({ payment_intent_id: extra, trip_id: tripId, change_id: "chg_1", amount_minor: 2_000, hold_expires_at: new Date(sim.clock.now.getTime() + 3 * DAY), status: "held", created_at: sim.clock.now }).execute();
+    await db().updateTable("trips").set({ fare_minor: main + 1_500 }).where("trip_id", "=", tripId).execute();
+    const capture = fake.card.capture;
+    fake.card.capture = async (i) => {
+      if (i.paymentIntentId !== extra) return capture(i);
+      fake.calls.push({ op: "capture", ...i });
+      throw new StripeRefused("payment_intent_unexpected_state");
+    };
+    try {
+      await job(1);
+    } finally {
+      fake.card.capture = capture;
+    }
+    expect(holdState(extra)).toBe("canceled");
+    expect(fake.totalPaid()).toBe(main + 1_500);
+  });
+});

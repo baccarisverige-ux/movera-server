@@ -257,6 +257,17 @@ export async function cardHoldAtBooking(trx: Trx, trip: HoldInput & { tripId: st
   return placed.intentId;
 }
 
+/**
+ * Payment audit 7: the hold of a capture Stripe refused is given back BEFORE the card is charged another way, so the rider
+ * never has the hold and the charge at once. Already gone at Stripe (cancelled, or captured) = nothing to do. Stripe not
+ * answering = the release queue (tried again), never an error of the settlement.
+ */
+async function giveBack(db: Executor, card: StripeCardApi, tripId: string, intentId: string, amountMinor: number, until: Date, now: Date): Promise<void> {
+  const status = await card.retrieveIntent(intentId).then((i) => i.status, () => null);
+  if (status === "canceled" || status === "succeeded") return;
+  await cancelOrQueue(db, card, tripId, intentId, Math.max(1, amountMinor), until, now);
+}
+
 /** SHOULD (retry failed hold cancels): a hold of a trip whose cancel fails goes to the job's release queue (retried). */
 export async function cancelOrQueue(db: Executor, card: StripeCardApi, tripId: string, intentId: string, amountMinor: number, until: Date, now: Date): Promise<void> {
   try {
@@ -418,13 +429,16 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
   let captured = 0;
   const mainKey = `ride_capture:${trip.trip_id}`;
   const mainPlan = await plannedOp(db, mainKey);
-  const take = mainPlan ? (mainPlan.amountMinor ?? Math.min(due, hold)) : Math.min(due, hold);
+  // Payment audit 7: a capture under Stripe's smallest charge is not sent: the hold is given back and Movera carries the
+  // small part (cardDebtSmall.ts). A capture planned before this rule still goes on, and is given back if refused.
+  const worth = (amount: number) => (chargeable(amount, trip.currency) ? amount : 0);
+  const take = mainPlan ? (mainPlan.amountMinor ?? Math.min(due, hold)) : worth(Math.min(due, hold));
   if (take > 0 && intentId) {
     const op = await captureOnce(db, card, mainKey, trip.trip_id, { paymentIntentId: intentId, amountMinor: take }, now);
     if (op.status === "done") {
       captured = take;
       seen(op);
-    }
+    } else await giveBack(db, card, trip.trip_id, intentId, hold || take, trip.hold_expires_at ?? now, now);
   } else if (!holdGone && intentId) await cancelOrQueue(db, card, trip.trip_id, intentId, Number(trip.hold_amount_minor ?? 1), trip.hold_expires_at ?? now, now);
   for (const x of extras) {
     if (x.status === "captured") {
@@ -434,7 +448,7 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
     const key = `ride_capture:${trip.trip_id}:${x.payment_intent_id}`;
     const plan = await plannedOp(db, key);
     const left = due - captured;
-    if (!plan && (left <= 0 || x.hold_expires_at.getTime() <= now.getTime())) {
+    if (!plan && (worth(Math.min(left, Number(x.amount_minor))) <= 0 || x.hold_expires_at.getTime() <= now.getTime())) {
       await releaseExtra(x);
       continue;
     }
@@ -446,6 +460,7 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
       await db.updateTable("trip_card_holds").set({ status: "captured", captured_minor: amount }).where("payment_intent_id", "=", x.payment_intent_id).where("status", "=", "held").execute();
     } else {
       await db.updateTable("trip_card_holds").set({ status: "released" }).where("payment_intent_id", "=", x.payment_intent_id).where("status", "=", "held").execute();
+      await giveBack(db, card, trip.trip_id, x.payment_intent_id, Number(x.amount_minor), x.hold_expires_at, now);
     }
   }
   // Off-session charges already planned for this trip: done ones count, pending ones are sent again (same key, same
