@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { amountFor, discountLine, discountableMinor, percentOf, pickDiscount, receiptLines, type Offer, type PriceInput } from "../../src/promotions/engine.js";
+import { contract } from "../../src/contract/contract.js";
+import { amountFor, DISCOUNTABLE_LINES, discountLine, discountableMinor, percentOf, pickDiscount, receiptLines, type Offer, type PriceInput } from "../../src/promotions/engine.js";
 import { lockedAmount, runningAt, judgedAt } from "../../src/promotions/lock.js";
 import { may } from "../../src/promotions/roles.js";
 import { LOOK_DEFAULTS, languagesMissing, promotionProblem, type PromotionInput } from "../../src/promotions/admin.js";
@@ -80,6 +81,14 @@ describe("promotions engine", () => {
     expect(discountableMinor(lines.fareLines)).toBe(12000);
     expect(amountFor(offer({ id: "p", percentOff: 10 }), lines)).toEqual({ amountMinor: 1200 });
     expect(amountFor(offer({ id: "p", minFareMinor: 12001 }), lines)).toEqual({ refused: "min_fare" });
+  });
+
+  it("L-WAITING-LINES-CONTRACT: the discounted lines are the contract's list, less paid waiting (rule R9; contract 0.18.247 still names it)", () => {
+    const engine = (contract as unknown as { promotions: { engine: { discountableLines: string[] } } }).promotions.engine;
+    // On purpose: contract 0.18.248 takes these two out of its list; then this difference is empty.
+    const R9_NOT_DISCOUNTED = ["waiting", "stop_waiting"];
+    expect(engine.discountableLines.filter((code) => !DISCOUNTABLE_LINES.includes(code))).toEqual(R9_NOT_DISCOUNTED);
+    expect(DISCOUNTABLE_LINES.filter((code) => !engine.discountableLines.includes(code))).toEqual([]);
   });
 
   it("refuse_under_min_distance", () => {

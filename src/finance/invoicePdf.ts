@@ -94,9 +94,13 @@ export function paidWithText(payment: InvoiceDoc["payment"], lang: PdfLang): str
   return fill(P["paidWith"]![lang], { method });
 }
 
-/** Contract 0.18.247 texts; the same words here until the server's copy of the contract has them. */
-const PAYMENT_ON: Text3 = P["paymentOn"] ?? { sv: "Betalning per {date}", fr: "Paiement au {date}", en: "Payment on {date}" };
-const NOT_PAID_YET: Text3 = P["notPaidYet"] ?? { sv: "Inte betalt än", fr: "Pas encore payé", en: "Not paid yet" };
+/** Contract 0.18.247 texts (texts.invoice.pdf), and the same words in the code; a test keeps the two equal. */
+export const FALLBACK_TEXTS: { paymentOn: Text3; notPaidYet: Text3 } = {
+  paymentOn: { sv: "Betalning per {date}", fr: "Paiement au {date}", en: "Payment on {date}" },
+  notPaidYet: { sv: "Inte betalt än", fr: "Pas encore payé", en: "Not paid yet" },
+};
+const PAYMENT_ON: Text3 = P["paymentOn"] ?? FALLBACK_TEXTS.paymentOn;
+const NOT_PAID_YET: Text3 = P["notPaidYet"] ?? FALLBACK_TEXTS.notPaidYet;
 
 /** The payment rows as they were when the invoice was made; null = an invoice made before that was kept (one row, as then). */
 export function paymentRows(payment: InvoiceDoc["payment"], lang: PdfLang): Array<{ text: string; minor: number }> | null {

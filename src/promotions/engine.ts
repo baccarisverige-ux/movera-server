@@ -11,7 +11,7 @@ import { discountFareLine, type DiscountFareLine } from "./ports.js";
 /**
  * The ride part of the fare (contract.json#fareLines.rider). Fees, extras, tips (rider_raise) and debts are left out, and so
  * is paid waiting, at the pickup and at a stop (Fable 1's rule R9, 2026-12-22, over promotions.engine.discountableLines of
- * contract 0.18.245, which still names both).
+ * contract 0.18.247, which still names both: row L-WAITING-LINES-CONTRACT, contract 0.18.248).
  */
 export const DISCOUNTABLE_LINES: readonly string[] = ["base", "distance", "time", "stops", "surge", "minimum_adjust", "maximum_adjust", "fixed_route"];
 

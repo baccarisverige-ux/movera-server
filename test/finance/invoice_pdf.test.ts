@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { groupRows, paidWithText, pdfLang, renderInvoicePdf, type CreditDoc, type InvoiceDoc } from "../../src/finance/invoicePdf.js";
+import { contract } from "../../src/contract/contract.js";
+import { FALLBACK_TEXTS, groupRows, paidWithText, pdfLang, renderInvoicePdf, type CreditDoc, type InvoiceDoc } from "../../src/finance/invoicePdf.js";
 import { vatSplit } from "../../src/finance/invoices.js";
 import { pdfText } from "../support/pdfText.js";
 
@@ -124,6 +125,13 @@ describe("v0.18.226 invoice PDF (renderer)", () => {
     expect(open).toContain("Inte betalt än");
     expect(open).not.toContain("4242");
     expect(open).not.toContain("Betalt med saldo");
+  });
+
+  it("the contract's words for them (0.18.247) are the words in the code", () => {
+    const c = contract as unknown as { sellerDetails: { texts: { invoice: { pdf: Record<string, unknown> } } }; finish: { receipt: { texts: Record<string, unknown> } } };
+    const { paymentOn, notPaidYet } = c.sellerDetails.texts.invoice.pdf;
+    expect({ paymentOn, notPaidYet }).toEqual(FALLBACK_TEXTS);
+    expect(c.finish.receipt.texts["notPaidYet"], "the receipt says the same").toEqual(FALLBACK_TEXTS.notPaidYet);
   });
 
   it("an invoice made before this keeps its one payment row", async () => {
