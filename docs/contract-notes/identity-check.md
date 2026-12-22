@@ -25,7 +25,7 @@ Every POST and PUT takes an `Idempotency-Key`. Staff answer a waiting scan with 
 ## Schemas
 
 - `IdentityStep`: `right` | `left` | `up` | `down`
-- `IdentityResult`: `passed` | `retry` | `sent_to_support`. **`passed` = the scan is ready and waits for a person; it is NOT approved.**
+- `IdentityResult`: `ready` | `retry` | `sent_to_support`. **`ready` = the scan is ready and waits for a person; it is NOT approved.**
 - `IdentitySessionStarted`: `sessionId`, `provider`, `providerSessionId`, `steps` (`IdentityStep[4]`, random order), `expiresAt` (60 seconds), `triesLeft`
 - `IdentitySessionFinished`: `sessionId`, `result`, `triesLeft`, `profilePhoto?` (only value: `in_review`)
 - `IdentitySetting`: `country`, `enabled`, `providerConnected`, `updatedAt` (or null), `updatedBy` (or null)
@@ -40,7 +40,7 @@ Every POST and PUT takes an `Idempotency-Key`. Staff answer a waiting scan with 
 | `identity_waiting_for_review` | conflict | a scan is ready, staff have not answered |
 | `identity_sent_to_support` | conflict | sent to support, staff have not answered |
 | `identity_session_closed` | conflict | an admin answered after this check was started |
-| `identity_session_used` | conflict | the check was already used (another key) |
+| `identity_session_used` | conflict | the check was already used, or its first upload is still being judged |
 | `identity_session_expired` | conflict | more than 60 seconds; not counted as a failure |
 | `identity_session_not_found` | not_found | no such check of this driver |
 | `identity_frames_invalid` | invalid_request | not 4 to 6 small JPEGs with known names; not counted as a failure |

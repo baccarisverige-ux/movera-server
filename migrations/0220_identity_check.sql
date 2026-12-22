@@ -17,12 +17,14 @@ CREATE TABLE IF NOT EXISTS identity_sessions (
   steps               text[] NOT NULL,
   expires_at          timestamptz NOT NULL,
   -- NULL = started, no answer yet.
-  result              text CHECK (result IN ('passed', 'retry', 'sent_to_support')),
+  result              text CHECK (result IN ('ready', 'retry', 'sent_to_support')),
   -- Set when a person must look: the scan is ready, or it went to support.
   review_reason       text CHECK (review_reason IN ('scan_ready', 'three_failures', 'no_attestation')),
   -- The live face did not match the profile photo: that photo went back to review.
   photo_to_review     boolean NOT NULL DEFAULT false,
   created_at          timestamptz NOT NULL,
+  -- Set by the one upload that is sent to the judge; empty again when the judge gave no answer.
+  judging_at          timestamptz,
   finished_at         timestamptz,
   CHECK ((result IS NULL) = (finished_at IS NULL)),
   CHECK ((review_reason IS NOT NULL) = (result IS NOT NULL AND result <> 'retry'))

@@ -7,8 +7,8 @@ import type { Database } from "../db/schema.js";
  * docs/contract-notes/identity-check.md.
  */
 
-/** What POST /driver/identity/sessions/{id}/finish answers. */
-export type IdentityResult = "passed" | "retry" | "sent_to_support";
+/** What POST /driver/identity/sessions/{id}/finish answers. ready = a scan for a person to look at; it is NOT approved. */
+export type IdentityResult = "ready" | "retry" | "sent_to_support";
 
 /** The turns of the ring; the server picks the order. `front` = looking straight ahead, allowed anywhere, never asked. */
 export const STEPS = ["right", "left", "up", "down"] as const;
@@ -67,6 +67,7 @@ export interface IdentityTables {
     review_reason: ColumnType<ReviewReason | null, ReviewReason | null | undefined, ReviewReason | null>;
     photo_to_review: ColumnType<boolean, boolean | undefined, boolean>;
     created_at: Date;
+    judging_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
     finished_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   };
 }

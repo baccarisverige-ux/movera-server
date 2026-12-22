@@ -15,7 +15,7 @@ import { CHALLENGE_SECONDS, FRAMES, INFO_SESSION, MAX_FAILURES, MAX_STARTS_PER_D
 
 /**
  * "Verify your identity" (job 33 package 2). The server asks four turns in an order it picks; the phone sends a few small
- * frames within a minute; the judge says what it sees. passed = the scan is ready and a PERSON approves info_session with
+ * frames within a minute; the judge says what it sees. ready = the scan is ready and a PERSON approves info_session with
  * today's mark, beside the ID: the machine alone never approves at sign-up and never refuses a driver for good. The third
  * failure, or a phone that cannot prove it runs our app, goes to support. An admin's mark (approved or rejected) is the
  * answer to both: only what happened after it counts, and every check started before it is closed. The judge is always
@@ -91,7 +91,7 @@ async function standingOf(ex: Executor, driverId: string): Promise<Standing> {
   let q = tables(ex).selectFrom("identity_sessions").select("result").where("driver_id", "=", driverId).where("result", "is not", null);
   if (answeredAt !== null) q = q.where("finished_at", ">", answeredAt);
   const results = (await q.execute()).map((s) => s.result);
-  return { approved: info?.status === "approved", answeredAt, failures: results.filter((x) => x !== "passed").length, withSupport: results.includes("sent_to_support"), ready: results.includes("passed") };
+  return { approved: info?.status === "approved", answeredAt, failures: results.filter((x) => x !== "ready").length, withSupport: results.includes("sent_to_support"), ready: results.includes("ready") };
 }
 
 const triesLeft = (failures: number) => Math.max(0, MAX_FAILURES - failures);
@@ -192,8 +192,16 @@ type Verdict = { result: IdentityResult; reason: ReviewReason | null; photoMisma
 function verdictOf(seen: Extract<Judgement, { answered: true }> | null, asked: readonly Step[], failuresBefore: number): Verdict {
   if (seen === null || !seen.attested) return { result: "sent_to_support", reason: "no_attestation", photoMismatch: false };
   const inOrder = seen.turns.length === asked.length && seen.turns.every((turn, i) => turn === asked[i]);
-  if (inOrder && seen.live && seen.sameFace && seen.idPhoto === "match") return { result: "passed", reason: "scan_ready", photoMismatch: seen.profilePhoto === "mismatch" };
+  if (inOrder && seen.live && seen.sameFace && seen.idPhoto === "match") return { result: "ready", reason: "scan_ready", photoMismatch: seen.profilePhoto === "mismatch" };
   return failuresBefore + 1 >= MAX_FAILURES ? { result: "sent_to_support", reason: "three_failures", photoMismatch: false } : { result: "retry", reason: null, photoMismatch: false };
+}
+
+const used = () => conflict("This check was already used.", REASON.used);
+
+/** One statement, so of any number of uploads at the same moment exactly one goes to the judge. */
+async function claim(ctx: IdentityContext, sessionId: string): Promise<boolean> {
+  const row = await tables(ctx.db).updateTable("identity_sessions").set({ judging_at: ctx.now() }).where("session_id", "=", sessionId).where("result", "is", null).where("judging_at", "is", null).returning("session_id").executeTakeFirst();
+  return row !== undefined;
 }
 
 /** POST /driver/identity/sessions/{id}/finish. A check works once: only the same key hears its answer again. */
@@ -206,19 +214,30 @@ export async function finishSession(ctx: IdentityContext, call: IdempotencyReque
   const request = { ...call, body: { attestation: sent.attestation === null ? null : sha256(sent.attestation), frames: sent.frames.map((f) => ({ step: f.step, sha256: sha256(f.bytes) })) } };
   let judgement: Judgement | null = null;
   if (!(await hasStoredAnswer(ctx.db, request))) {
-    if (open.result !== null) throw conflict("This check was already used.", REASON.used);
+    if (open.result !== null) throw used();
     assertStillOpen(await standingOf(ctx.db, driverId), open.created_at);
     if (ctx.now() > open.expires_at) throw conflict("The time for this check is over. Start again.", REASON.expired);
-    if (sent.attestation !== null) judgement = await ask(ctx, provider.judge({ providerSessionId: open.provider_session_id, sessionId, steps: open.steps, frames: sent.frames, attestation: sent.attestation }));
+    if (!(await claim(ctx, sessionId))) {
+      // The first upload with this same key may have been decided a moment ago: then its answer is given again below.
+      if (!(await hasStoredAnswer(ctx.db, request))) throw used();
+    } else if (sent.attestation !== null) {
+      judgement = await ask(ctx, provider.judge({ providerSessionId: open.provider_session_id, sessionId, steps: open.steps, frames: sent.frames, attestation: sent.attestation }));
+      // Nobody judged it, so the same check may be sent again until its minute is over.
+      if (!judgement?.answered) {
+        await tables(ctx.db).updateTable("identity_sessions").set({ judging_at: null }).where("session_id", "=", sessionId).where("result", "is", null).execute();
+        throw noAnswer();
+      }
+    }
   }
   const { body } = await runIdempotent<SessionFinished>(ctx.db, request, async (trx) => {
     await lockDriver(trx, driverId);
     // Turned off while the judge was asked: nothing is decided any more.
     await driverWithCheckOn(trx, ctx.provider, driverId);
     const session = await loadSession(trx, driverId, sessionId);
-    if (session.result !== null) throw conflict("This check was already used.", REASON.used);
+    if (session.result !== null) throw used();
     const standing = await standingOf(trx, driverId);
     assertStillOpen(standing, session.created_at);
+    // Never decided without the judge (only a missing attestation needs none).
     if (sent.attestation !== null && !judgement?.answered) throw noAnswer();
     const { result, reason, photoMismatch } = verdictOf(judgement?.answered ? judgement : null, session.steps, standing.failures);
     const now = ctx.now();
