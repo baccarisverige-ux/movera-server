@@ -255,6 +255,37 @@ describe("v0.18.100 BQ-V37 (owner W1 Q66 = Q-B6): the ride-check scan runs at mo
   });
 });
 
+describe("L-OFFROUTE-SIDEWAYS (proof only, no change to the check): without a road line, a car driven sideways is not seen", () => {
+  // Norrmalm → Södermalm is about 2.1 km, almost straight north to south. WEST is about 3.4 km west of Södermalm and
+  // 3.6 km from Norrmalm: about 3 km beside the straight line, far over the 2 km limit. Without a road line the server
+  // only asks "farther from the drop-off than the start was, by more than 2 km": 3.4 - 2.1 = 1.3 km, so it never asks.
+  const WEST = { lat: 59.3143, lng: 18.0135 };
+
+  it.fails("today: two positions 3 km beside the line, minutes apart, and no off_route question (this test fails on purpose)", async () => {
+    const trip = await accepted();
+    await onBoard(trip);
+    await moveTo({ lat: 59.326, lng: 18.068 }, 20);
+    await worker.runDue();
+    await moveTo(WEST, 60);
+    await advance(30);
+    await moveTo(WEST, 60);
+    await advance(30);
+    expect((await view(trip.tripId, rider)).rideCheck).toMatchObject({ trigger: "off_route" });
+  });
+
+  it("the same drive, 5 km east and so farther from the drop-off: the question comes (the rule works straight away from it)", async () => {
+    const trip = await accepted();
+    await onBoard(trip);
+    await moveTo({ lat: 59.326, lng: 18.068 }, 20);
+    await worker.runDue();
+    await moveTo(FAR_EAST, 60);
+    await advance(30);
+    await moveTo(FAR_EAST, 60);
+    await advance(30);
+    expect((await view(trip.tripId, rider)).rideCheck).toMatchObject({ trigger: "off_route" });
+  });
+});
+
 describe("item 5: max stops, enforced by the server (default 3, per zone)", () => {
   const stop = (i: number) => ({ address: `Stop ${i}`, lat: 59.326 + i * 0.001, lng: 18.07 });
   it("Stockholm: 4 stops refused at the quote with maxStops=3; 3 are fine", async () => {
