@@ -60,55 +60,55 @@ beforeEach(async () => {
 });
 
 describe("B1 an added stop is never charged twice when the settle step runs again", () => {
-  it("due 200 (hold 100 + extra hold 60 + 40 off-session): the off-session charge fails once, the rerun pays 200, never 260", async () => {
-    const { tripId } = await endedCardTrip(200, 100, 60);
+  it("due 2000 (hold 1000 + extra hold 600 + 400 off-session): the off-session charge fails once, the rerun pays 2000, never 2600", async () => {
+    const { tripId } = await endedCardTrip(2000, 1000, 600);
     fake.state.chargeOutages = 1;
     await sweep();
     expect((await tripRow(tripId)).card_state).toBe("held"); // the run failed on the off-session charge
     await sweep(new Date(sim.clock.now.getTime() + 10 * 60_000)); // after the back-off
-    expect(fake.totalPaid()).toBe(200);
-    expect(await tripRow(tripId)).toMatchObject({ card_state: "captured", card_captured_minor: "200" });
+    expect(fake.totalPaid()).toBe(2000);
+    expect(await tripRow(tripId)).toMatchObject({ card_state: "captured", card_captured_minor: "2000" });
     // One key per amount; the planned amount is stored with it.
     const charge = await sim.database.db.selectFrom("card_ops").select(["op_key", "payload", "status"]).where("ref_id", "=", tripId).where("kind", "=", "charge").execute();
-    expect(charge).toEqual([{ op_key: `ride_extra:${tripId}:40`, payload: expect.objectContaining({ amountMinor: 40 }), status: "done" }]);
+    expect(charge).toEqual([{ op_key: `ride_extra:${tripId}:400`, payload: expect.objectContaining({ amountMinor: 400 }), status: "done" }]);
   });
 });
 
 describe("M1 refunds", () => {
-  it("two refunds never give the card back more than it paid (card 150 of a 200 fare, wallet 50)", async () => {
-    const { tripId } = await endedCardTrip(200, 300);
-    await sim.database.db.updateTable("trips").set({ wallet_applied_minor: 50 }).where("trip_id", "=", tripId).execute();
+  it("two refunds never give the card back more than it paid (card 1500 of a 2000 fare, wallet 500)", async () => {
+    const { tripId } = await endedCardTrip(2000, 3000);
+    await sim.database.db.updateTable("trips").set({ wallet_applied_minor: 500 }).where("trip_id", "=", tripId).execute();
     await sweep();
-    expect(fake.totalPaid()).toBe(150);
-    await refund(tripId, 120);
-    await refund(tripId, 80);
+    expect(fake.totalPaid()).toBe(1500);
+    await refund(tripId, 1200);
+    await refund(tripId, 800);
     await sweep();
-    expect(fake.refunds.reduce((a, r) => a + (r.amountMinor ?? 0), 0)).toBe(150);
+    expect(fake.refunds.reduce((a, r) => a + (r.amountMinor ?? 0), 0)).toBe(1500);
   });
   it("a refund is spread over the main capture, the extra hold and the off-session charge", async () => {
-    const { tripId, pi, extraPi } = await endedCardTrip(200, 100, 60);
+    const { tripId, pi, extraPi } = await endedCardTrip(2000, 1000, 600);
     await sweep();
-    const chargePi = (await sim.database.db.selectFrom("card_ops").select("stripe_id").where("op_key", "=", `ride_extra:${tripId}:40`).executeTakeFirstOrThrow()).stripe_id;
-    await refund(tripId, 200);
+    const chargePi = (await sim.database.db.selectFrom("card_ops").select("stripe_id").where("op_key", "=", `ride_extra:${tripId}:400`).executeTakeFirstOrThrow()).stripe_id;
+    await refund(tripId, 2000);
     await sweep();
     const by = Object.fromEntries(fake.refunds.map((r) => [r.paymentIntentId, r.amountMinor]));
-    expect(by).toEqual({ [pi]: 100, [extraPi!]: 60, [chargePi!]: 40 });
+    expect(by).toEqual({ [pi]: 1000, [extraPi!]: 600, [chargePi!]: 400 });
   });
-  it("a refund while the card is still held: the end captures less (fare 200, refund 50 → 150 captured, no Stripe refund)", async () => {
-    const { tripId } = await endedCardTrip(200, 300);
-    await refund(tripId, 50);
+  it("a refund while the card is still held: the end captures less (fare 2000, refund 500 → 1500 captured, no Stripe refund)", async () => {
+    const { tripId } = await endedCardTrip(2000, 3000);
+    await refund(tripId, 500);
     await sweep();
-    expect(fake.totalPaid()).toBe(150);
+    expect(fake.totalPaid()).toBe(1500);
     expect(fake.refunds).toEqual([]);
     expect((await tripRow(tripId)).card_state).toBe("captured");
   });
   it("a refund stops the card debt: the debt is waived and never charged again", async () => {
-    const { tripId } = await endedCardTrip(200, 150);
+    const { tripId } = await endedCardTrip(2000, 1500);
     fake.state.declineCharge = true;
     await sweep();
     const debt = await sim.database.db.selectFrom("rider_card_debts").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
-    expect(debt).toMatchObject({ amount_minor: "50", status: "open" });
-    await refund(tripId, 50);
+    expect(debt).toMatchObject({ amount_minor: "500", status: "open" });
+    await refund(tripId, 500);
     fake.state.declineCharge = false;
     fake.reset();
     await sweep(new Date(sim.clock.now.getTime() + 2 * 3_600_000));
@@ -117,14 +117,14 @@ describe("M1 refunds", () => {
     expect((await sim.database.db.selectFrom("rider_card_debts").select("status").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).status).toBe("waived");
   });
   it("Stripe off: the card refund is queued (never recorded as sent) and sent once Stripe is back", async () => {
-    const { tripId } = await endedCardTrip(200, 300);
+    const { tripId } = await endedCardTrip(2000, 3000);
     await sweep();
     setCardStripe(null);
-    await refund(tripId, 70);
-    expect(await sim.database.db.selectFrom("card_ops").select(["status", "payload"]).where("kind", "=", "refund").where("ref_id", "=", tripId).execute()).toEqual([{ status: "pending", payload: expect.objectContaining({ amountMinor: 70 }) }]);
+    await refund(tripId, 700);
+    expect(await sim.database.db.selectFrom("card_ops").select(["status", "payload"]).where("kind", "=", "refund").where("ref_id", "=", tripId).execute()).toEqual([{ status: "pending", payload: expect.objectContaining({ amountMinor: 700 }) }]);
     setCardStripe(fake.api);
     await sweep();
-    expect(fake.refunds).toEqual([expect.objectContaining({ amountMinor: 70 })]);
+    expect(fake.refunds).toEqual([expect.objectContaining({ amountMinor: 700 })]);
     expect((await sim.database.db.selectFrom("card_ops").select("status").where("kind", "=", "refund").where("ref_id", "=", tripId).executeTakeFirstOrThrow()).status).toBe("done");
   });
 });
@@ -158,10 +158,10 @@ describe("N1 N2 M6 disputes", () => {
     await expect(sim.database.db.updateTable("card_transfer_items").set({ forfeited_minor: 24001 }).where("payout_id", "=", payoutId).where("trip_id", "=", tripId).execute()).rejects.toThrow(/card_transfer_items_forfeit_range/);
   });
   it("M6: a dispute and a failed refund on an EXTRA hold / an off-session charge are matched to the trip", async () => {
-    const { tripId, extraPi } = await endedCardTrip(200, 100, 60);
+    const { tripId, extraPi } = await endedCardTrip(2000, 1000, 600);
     await sweep();
-    const chargePi = (await sim.database.db.selectFrom("card_ops").select("stripe_id").where("op_key", "=", `ride_extra:${tripId}:40`).executeTakeFirstOrThrow()).stripe_id!;
-    expect((await hook({ id: `evt_m6_${tripId}`, type: "charge.dispute.created", data: { object: { id: `dp_m6_${tripId}`, amount: 60, currency: "sek", reason: "fraudulent", payment_intent: extraPi, status: "needs_response" } } })).statusCode).toBe(200);
+    const chargePi = (await sim.database.db.selectFrom("card_ops").select("stripe_id").where("op_key", "=", `ride_extra:${tripId}:400`).executeTakeFirstOrThrow()).stripe_id!;
+    expect((await hook({ id: `evt_m6_${tripId}`, type: "charge.dispute.created", data: { object: { id: `dp_m6_${tripId}`, amount: 600, currency: "sek", reason: "fraudulent", payment_intent: extraPi, status: "needs_response" } } })).statusCode).toBe(200);
     expect((await sim.database.db.selectFrom("card_disputes").select("trip_id").where("dispute_id", "=", `dp_m6_${tripId}`).executeTakeFirstOrThrow()).trip_id).toBe(tripId);
     expect((await hook({ id: `evt_m6r_${tripId}`, type: "refund.failed", data: { object: { id: `re_m6_${tripId}`, payment_intent: chargePi, failure_reason: "expired_or_canceled_card" } } })).statusCode).toBe(200);
     expect((await sim.database.db.selectFrom("card_alerts").select("trip_id").where("alert_key", "=", `refund_failed:re_m6_${tripId}`).executeTakeFirstOrThrow()).trip_id).toBe(tripId);
@@ -188,10 +188,10 @@ describe("M9 restricted keys and live keys", () => {
 
 describe("SHOULD: a 400 on a capture is a refusal, not an outage", () => {
   it("the capture Stripe refuses (hold gone) is charged off-session in the same run", async () => {
-    const { tripId } = await endedCardTrip(200, 300);
+    const { tripId } = await endedCardTrip(2000, 3000);
     fake.state.refuseCapture = true;
     await sweep();
-    expect(fake.ops("charge")).toEqual([expect.objectContaining({ amountMinor: 200 })]);
+    expect(fake.ops("charge")).toEqual([expect.objectContaining({ amountMinor: 2000 })]);
     expect((await tripRow(tripId)).card_state).toBe("captured");
     expect(await sim.database.db.selectFrom("card_job_failures").selectAll().where("ref_id", "=", tripId).execute()).toEqual([]);
   });
@@ -370,7 +370,7 @@ describe("M4 business profile, M5 contract shapes, M7 texts, SHOULD Tunisia onbo
     expect(schemaProblem("SavedCardList", list.body)).toBeNull();
     const del = await rider.send("DELETE", `/rider/cards/${pm}`);
     expect(del.status).toBe(204);
-    const { tripId } = await endedCardTrip(200, 150);
+    const { tripId } = await endedCardTrip(2000, 1500);
     fake.state.declineCharge = true;
     await sweep();
     const debts = await rider.get("/rider/card-debts");
@@ -407,14 +407,14 @@ describe("M4 business profile, M5 contract shapes, M7 texts, SHOULD Tunisia onbo
 describe("M8 admin card views (Rule 0); B2 the lost-dispute text", () => {
   it("M8: GET /admin/payments/card lists debts, disputes, held shares, transfers, accounts and open alerts; an alert can be closed; the trip and the receipt show the card state", async () => {
     const { schemaProblem } = await import("../../src/contract/schemas.js");
-    const { tripId } = await endedCardTrip(200, 150);
+    const { tripId } = await endedCardTrip(2000, 1500);
     fake.state.declineCharge = true;
     await sweep();
     await hook({ id: `evt_m8_${tripId}`, type: "refund.failed", data: { object: { id: `re_m8_${tripId}`, payment_intent: (await tripRow(tripId)).payment_intent_id, failure_reason: "x" } } });
     const view = await owner.get("/admin/payments/card");
     expect(view.status, JSON.stringify(view.body)).toBe(200);
     expect(schemaProblem("CardMoneyOverview", view.body)).toBeNull();
-    expect(view.body["debts"]).toEqual(expect.arrayContaining([expect.objectContaining({ tripId, amount: sek(50), status: "open" })]));
+    expect(view.body["debts"]).toEqual(expect.arrayContaining([expect.objectContaining({ tripId, amount: sek(500), status: "open" })]));
     const alert = (view.body["alerts"] as Array<Record<string, unknown>>).find((a) => a["alertKey"] === `refund_failed:re_m8_${tripId}`);
     expect(alert).toBeTruthy();
     const closed = await owner.post(`/admin/payments/card-alerts/${encodeURIComponent(`refund_failed:re_m8_${tripId}`)}/close`, { note: "checked with Stripe" });
@@ -422,7 +422,7 @@ describe("M8 admin card views (Rule 0); B2 the lost-dispute text", () => {
     expect(closed.body["closedAt"]).toEqual(expect.any(String));
     expect(((await owner.get("/admin/payments/card")).body["alerts"] as Array<Record<string, unknown>>).some((a) => a["alertKey"] === `refund_failed:re_m8_${tripId}`)).toBe(false);
     const trip = await owner.get(`/admin/trips/${tripId}`);
-    expect(trip.body["cardPayment"]).toMatchObject({ state: "debt", captured: sek(150), debt: { amount: sek(50), status: "open" }, openDisputes: 0 });
+    expect(trip.body["cardPayment"]).toMatchObject({ state: "debt", captured: sek(1500), debt: { amount: sek(500), status: "open" }, openDisputes: 0 });
     const receipt = await owner.get(`/admin/trips/${tripId}/receipt`);
     expect(receipt.body["cardPayment"]).toMatchObject({ state: "debt" });
     expect(schemaProblem("CardPaymentState", receipt.body["cardPayment"])).toBeNull();

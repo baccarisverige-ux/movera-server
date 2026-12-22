@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { resolveAirportPlaces } from "../airports/service.js";
-import { holdAtBooking } from "../promotions/wire.js";
+import { discountAllowsMethod, holdAtBooking } from "../promotions/wire.js";
 import { maxRiderDebtOf, riderDebt } from "../riders/debt.js";
 import { writeAutoMessage } from "./messages.js";
 import { checkOpenBookedCap, checkWindow, planBookedRide } from "../reservations/service.js";
@@ -136,6 +136,9 @@ export async function prepareBookingHold(db: Db, riderId: string, request: unkno
     const expected = holdAmountOf(Math.max(0, Number(quote.total_minor) - wallet), pct);
     if (expected > shown.amountMinor || shown.currency !== quote.currency) throw holdChanged(expected);
   }
+  // Plan job 3 (B12b): the quote's promotion does not take this payment method, so the booking transaction refuses it
+  // (holdAtBooking, 409 discount_not_available): nothing is held on the card first.
+  if (!discountAllowsMethod(quote, body.paymentMethod)) return undefined;
   try {
     await checkPaymentMethod(db, quote.zone_id, body.paymentMethod, supported);
     return await placeCardHold(db, { tripId: null, quoteId: quote.quote_id, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, walletAgreement: body.walletAgreement, currency: quote.currency, amountMinor: Number(quote.total_minor) - wallet, idempotencyKey: `ride_hold:quote:${quote.quote_id}:${randomBytes(8).toString("hex")}` }, now, db);
