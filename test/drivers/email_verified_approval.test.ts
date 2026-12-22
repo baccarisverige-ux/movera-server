@@ -19,7 +19,7 @@ let database: TestDatabase;
 let app: FastifyInstance;
 let sup: Awaited<ReturnType<typeof adminSession>>;
 const clock = { now: new Date("2026-11-12T15:00:00Z") };
-const PHONES = Array.from({ length: 30 }, (_, i) => `+467017408${String(i).padStart(2, "0")}`);
+const PHONES = Array.from({ length: 30 }, (_, i) => `+467017406${11 + i}`);
 let nextPhone = 0;
 
 beforeAll(async () => {
