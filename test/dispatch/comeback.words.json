@@ -1,0 +1,8 @@
+{
+  "note": "Local copy of the words of contract 0.18.241 (DispatchDocument.reoffer), used until the contract copy carries them.",
+  "key": "reoffer",
+  "as": ["either", "exclusive", "radar"],
+  "defaults": { "afterExclusive": true, "afterRadar": true, "as": "either", "othersFirst": { "on": false, "drivers": 2 }, "waitSeconds": 0 },
+  "ranges": { "othersFirst.drivers": [1, 10], "waitSeconds": [0, 600] },
+  "keptKey": "reoffer"
+}
