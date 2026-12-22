@@ -80,7 +80,7 @@ Which line `GET /driver/reminders` sends, first match:
 | Situation | Line |
 | --- | --- |
 | info_session approved | no line (as today) |
-| info_session rejected | `document_rejected` with the note (as today); for info_session its `fix.target` becomes `info_session` instead of `document`, only for apps from `since` with the switch on |
+| info_session rejected | `document_rejected` with the note (as today); for info_session its `fix.target` becomes `info_session` instead of `document`, only for apps from `since` with the switch on. A newer scan that waits for a person wins over it (the two waiting lines below) |
 | the switch is off, or the app is older than `since` | `info_session_waiting`, `waiting_for_movera` (as today, from the start) |
 | a scan waits for a person (`scan_ready`, `three_failures`, `no_attestation`) | `info_session_checking`, no fix, for apps from 0.18.240; `info_session_waiting` for older apps (as today) |
 | otherwise: no scan yet, or a failed try with tries left | `info_session_needed`, `needed` (NEW) |
