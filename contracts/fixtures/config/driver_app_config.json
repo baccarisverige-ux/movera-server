@@ -428,13 +428,18 @@
   },
   "rideCheck": {
     "on": true,
-    "stopMinutes": 2,
+    "stopMinutes": 15,
     "offRouteKm": 2,
-    "endFarMeters": 500,
+    "endFarMeters": 5000,
     "noAnswerSeconds": 120,
     "repeatMinutes": 10,
     "noAnswerAlarm": false,
-    "scanEverySeconds": 30
+    "scanEverySeconds": 30,
+    "farCheckOn": true,
+    "stopCheckOn": true,
+    "routeCheckOn": true,
+    "longerCheckOn": false,
+    "crashCheckOn": true
   },
   "texts": {
     "byLanguage": {}
