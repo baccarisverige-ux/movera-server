@@ -4,6 +4,7 @@ import { ApiError } from "../http/errors.js";
 import { readOwnTrip } from "../trips/commands.js";
 import { claimOp, recordOp } from "./cardOps.js";
 import { holdAmountOf } from "./cardZone.js";
+import { cardPays } from "./cardPays.js";
 import { cancelHoldQuietly, cancelLogged, cardFlows, customerOf, declined, HOLD_LIFETIME_MS, holdPercentOf } from "./rideCard.js";
 import { CardDeclined, type CardIntent, type StoredIntent } from "./stripe.js";
 import "./cardSchema.js";
@@ -24,13 +25,16 @@ import { tripWalletOffSessionAllowed } from "./walletAgreement.js";
  */
 export type PreparedExtra = { intentId: string; amountMinor: number; holdEnd: Date };
 
-/** The extra card hold a route change to newTotalMinor needs on top of what is held (0 when covered or not a held card ride). */
-export async function neededExtra(ex: Executor, trip: TripRow, newTotalMinor: number, now: Date): Promise<number> {
+/** The new price of a route change: its total and its fare lines (Movera's discount line stays on them). */
+export type NewPrice = { total_minor: unknown; fare_lines: unknown };
+
+/** The extra card hold a route change to a new price needs on top of what is held (0 when covered or not a held card ride). */
+export async function neededExtra(ex: Executor, trip: TripRow, price: NewPrice, now: Date): Promise<number> {
   if (trip.card_state !== "held" || !trip.payment_intent_id) return 0;
   const extras = await ex.selectFrom("trip_card_holds").select(["amount_minor", "hold_expires_at"]).where("trip_id", "=", trip.trip_id).where("status", "=", "held").execute();
   const mainLive = trip.hold_expires_at === null || trip.hold_expires_at.getTime() > now.getTime();
   const cover = (mainLive ? Number(trip.hold_amount_minor ?? 0) : 0) + extras.filter((x) => x.hold_expires_at.getTime() > now.getTime()).reduce((sum, x) => sum + Number(x.amount_minor), 0);
-  const newDue = Math.max(0, newTotalMinor - Number(trip.wallet_applied_minor ?? 0));
+  const newDue = cardPays({ fare_minor: price.total_minor, wallet_applied_minor: trip.wallet_applied_minor, fare_lines: price.fare_lines });
   if (newDue <= cover) return 0;
   return Math.max(0, holdAmountOf(newDue, await holdPercentOf(ex, trip.zone_id)) - cover);
 }
@@ -44,9 +48,9 @@ export async function neededExtra(ex: Executor, trip: TripRow, newTotalMinor: nu
  */
 export async function prepareExtraHold(db: Db, riderId: string, tripId: string, routeQuoteId: string, now: Date, paymentIntentId?: string): Promise<PreparedExtra | null> {
   const trip = await readOwnTrip(db, tripId, { actor: "rider", subjectId: riderId });
-  const quote = await db.selectFrom("route_quotes").select(["total_minor", "used_at"]).where("route_quote_id", "=", routeQuoteId).where("trip_id", "=", tripId).executeTakeFirst();
+  const quote = await db.selectFrom("route_quotes").select(["total_minor", "fare_lines", "used_at"]).where("route_quote_id", "=", routeQuoteId).where("trip_id", "=", tripId).executeTakeFirst();
   if (!quote || quote.used_at !== null) return null; // the transaction gives the answer
-  const amount = await neededExtra(db, trip, Number(quote.total_minor), now);
+  const amount = await neededExtra(db, trip, quote, now);
   if (amount <= 0) return null;
   const card = cardFlows();
   if (!card) throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });
@@ -109,8 +113,8 @@ async function adoptExtraHold(db: Db, card: NonNullable<ReturnType<typeof cardFl
  * more than was prepared (the trip moved in between) is refused (version_mismatch: ask for a new price); one that needs
  * none leaves the prepared hold unrecorded (cancelled by dropUnusedExtraHold).
  */
-export async function extraHoldForChange(trx: Trx, trip: TripRow, newTotalMinor: number, changeId: string, now: Date, prepared: PreparedExtra | null = null): Promise<string | null> {
-  const amount = await neededExtra(trx, trip, newTotalMinor, now);
+export async function extraHoldForChange(trx: Trx, trip: TripRow, price: NewPrice, changeId: string, now: Date, prepared: PreparedExtra | null = null): Promise<string | null> {
+  const amount = await neededExtra(trx, trip, price, now);
   if (amount <= 0) return null;
   if (!prepared || prepared.amountMinor < amount) throw new ApiError("version_mismatch", "The trip changed since this price. Ask for a new one.");
   // Fable 3b (b): two requests adopting the same hold: the second finds it taken = 402 payment_declined (never a 500).

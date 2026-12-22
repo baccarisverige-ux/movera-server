@@ -123,21 +123,21 @@ describe("C1 a card refund is paid once: back to the card, never also to the wal
     expect(fake.refunds).toEqual([]);
   });
 
-  it("card ride with an open card debt 50, refund 30: a card row, the debt is lowered to 20, wallet call 409, wallet unchanged, no Stripe refund", async () => {
+  it("card ride with an open card debt 5000, refund 3000: a card row, the debt is lowered to 2000, wallet call 409, wallet unchanged, no Stripe refund", async () => {
     // v0.18.228 (debtWallet.creditPaysDebt, W3): Movera credit left by earlier tests would pay the new debt at once;
     // this test is about a refund on an OPEN debt, so the rider starts with an empty wallet.
     await sim.database.db.deleteFrom("rider_wallets").where("rider_id", "=", rider.id).execute();
-    const tripId = await heldCardTrip(200, 150);
+    const tripId = await heldCardTrip(20000, 15000);
     fake.state.declineCharge = true;
     await sweep();
-    expect(await sim.database.db.selectFrom("rider_card_debts").select(["amount_minor", "status"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow()).toEqual({ amount_minor: "50", status: "open" });
+    expect(await sim.database.db.selectFrom("rider_card_debts").select(["amount_minor", "status"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow()).toEqual({ amount_minor: "5000", status: "open" });
     fake.state.declineCharge = false;
     fake.reset();
-    expect((await refund(tripId, 30))).toMatchObject({ destination: "card", amount: sek(30) });
+    expect((await refund(tripId, 3000))).toMatchObject({ destination: "card", amount: sek(3000) });
     const rows = await refundsOf(tripId);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ destination: "card", amount: sek(30) });
-    expect(await sim.database.db.selectFrom("rider_card_debts").select(["amount_minor", "status"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow()).toEqual({ amount_minor: "20", status: "open" });
+    expect(rows[0]).toMatchObject({ destination: "card", amount: sek(3000) });
+    expect(await sim.database.db.selectFrom("rider_card_debts").select(["amount_minor", "status"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow()).toEqual({ amount_minor: "2000", status: "open" });
     const before = await walletOf(rider.id);
     expect((await rider.post(`/rider/refunds/${String(rows[0]!["refundId"])}/destination`, { method: "wallet" })).status).toBe(409);
     expect(await walletOf(rider.id)).toBe(before);

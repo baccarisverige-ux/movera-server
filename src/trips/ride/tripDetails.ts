@@ -2,6 +2,7 @@ import { sql } from "kysely";
 import type { Executor } from "../../db/db.js";
 import type { TripRow } from "../../db/tripLog.js";
 import { isCardMethod } from "../../payments/cardZone.js";
+import { cardDiscountPaid } from "../../payments/cardPays.js";
 import { readOwnTrip } from "../commands.js";
 import { isPaidEnd, tripProjection } from "../projection.js";
 import { NET_KINDS } from "./history.js";
@@ -208,7 +209,7 @@ export async function driverTripDetails(ex: Executor, driverId: string, tripId: 
   const earnings = earned - tipEntries;
   // passengerPaid: what the passenger paid for THIS ride, tip excluded: fare (promotion lines included) − Movera's credit
   // paid − refunded − the earlier fee collected for Movera (= the server's riderPaid − tip − debtCollected).
-  const passengerPaid = paid ? fare.amountMinor - creditPaid - refunded - debt : null;
+  const passengerPaid = paid ? fare.amountMinor - creditPaid - cardDiscountPaid(row) - refunded - debt : null;
   // Owner 2026-12-16 (replaces Q6's net fee): the "Movera fee" row is Movera's REAL commission on the ride, never net, never
   // negative: fare − debtCollected − driverEarnings (the stored trips.commission_minor + pickup pay + bonus: Movera's own
   // money to him is not taken off it). Refunds, pay changes and Movera's credit do not change it (as the ledger).
