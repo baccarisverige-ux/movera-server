@@ -260,7 +260,7 @@ describe("Fable 3b small notes", () => {
     const trip = await tripRow(tripId);
     await db().insertInto("trip_card_holds").values({ payment_intent_id: "pi_raced", trip_id: tripId, change_id: "chg_first", amount_minor: 100, hold_expires_at: new Date(sim.clock.now.getTime() + 86_400_000), status: "held", created_at: sim.clock.now }).execute();
     const prepared = { intentId: "pi_raced", amountMinor: 10_000_000, holdEnd: new Date(sim.clock.now.getTime() + 86_400_000) };
-    const run = db().transaction().execute((trx) => extraHoldForChange(trx, trip, 10 * Number(trip.hold_amount_minor), "chg_second", sim.clock.now, prepared));
+    const run = db().transaction().execute((trx) => extraHoldForChange(trx, trip, { total_minor: 10 * Number(trip.hold_amount_minor), fare_lines: trip.fare_lines }, "chg_second", sim.clock.now, prepared));
     await expect(run).rejects.toMatchObject({ status: 402, options: { reason: "payment_declined" } });
   });
 

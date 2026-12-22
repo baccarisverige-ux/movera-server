@@ -5,6 +5,7 @@ import type { TripRow } from "../db/tripLog.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { cardSettingsOf, holdAmountOf, isCardMethod } from "./cardZone.js";
+import { cardPays, paidEnd } from "./cardPays.js";
 import { CardDeclined, StripeRefused, STRIPE_CURRENCIES, chargeable, type CardIntent, type StripeApi, type StripeCardApi } from "./stripe.js";
 import { noteFailure, noteSuccess, notBackedOff, plannedOp, stripeOnce, type OpAnswer } from "./cardOps.js";
 import { queueCardRefund, queueRefundOn, sendQueuedRefunds } from "./cardRefund.js";
@@ -297,17 +298,16 @@ export async function cancelOrphanHolds(ex: Executor, now: Date): Promise<number
   return cancelled;
 }
 
-type HeldTrip = Pick<TripRow, "trip_id" | "rider_id" | "zone_id" | "status" | "currency" | "fare_minor" | "wallet_applied_minor" | "payment_status" | "payment_method_id" | "ended_at"> & {
+type HeldTrip = Pick<TripRow, "trip_id" | "rider_id" | "zone_id" | "status" | "currency" | "fare_minor" | "wallet_applied_minor" | "fare_lines" | "payment_status" | "payment_method_id" | "ended_at"> & {
   refunded_minor?: string | number | null;
   payment_intent_id: string | null;
   hold_amount_minor: string | null;
   hold_expires_at: Date | null;
 };
 
-const PAID_END = new Set(["captured", "partially_refunded", "refunded"]);
-/** What the card owes at the end: the fare less the wallet part on a paid end (complete, fee, early end), else 0. */
-export const cardDueOf = (trip: Pick<HeldTrip, "status" | "payment_status" | "fare_minor" | "wallet_applied_minor">): number =>
-  trip.status === "completed" || PAID_END.has(trip.payment_status ?? "") ? Math.max(0, Number(trip.fare_minor ?? 0) - Number(trip.wallet_applied_minor ?? 0)) : 0;
+/** What the card owes at the end: what the card pays of the price (cardPays) on a paid end (complete, fee, early end), else 0. */
+export const cardDueOf = (trip: Pick<HeldTrip, "status" | "payment_status" | "fare_minor" | "wallet_applied_minor" | "fare_lines">): number =>
+  paidEnd(trip) ? cardPays(trip) : 0;
 
 /**
  * contract.json#debtWallet.endOfRide (v0.18.228, W1): the card debt of a ride, tries 0 and no retry time. The one
@@ -392,7 +392,7 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
   };
   const record = (captured: number) =>
     db.transaction().execute(async (trx) => {
-      const row = await trx.selectFrom("trips").select(["card_state", "payment_intent_id", "refunded_minor", "status", "payment_status", "fare_minor", "wallet_applied_minor"]).where("trip_id", "=", trip.trip_id).forUpdate().executeTakeFirst();
+      const row = await trx.selectFrom("trips").select(["card_state", "payment_intent_id", "refunded_minor", "status", "payment_status", "fare_minor", "wallet_applied_minor", "fare_lines"]).where("trip_id", "=", trip.trip_id).forUpdate().executeTakeFirst();
       if (row?.card_state !== "held" || row.payment_intent_id !== intentId) return "skipped" as const;
       // A refund, a reversed no-show (fare 0) or any change recorded while this run was at Stripe: the due is read again
       // under the lock; what was taken above it goes back (queued, M1).
@@ -633,7 +633,7 @@ async function askRiderToConfirm(db: Db, trip: HeldTrip, now: Date): Promise<voi
   await notify(db, { audience: "rider", subjectId: trip.rider_id, kind: "card_confirm_needed", title: texts.title[lang], body: texts.body[lang], deepLink: `movera-rider://trips/${trip.trip_id}`, tripId: trip.trip_id, data: { tripId: trip.trip_id } }, now);
 }
 
-const HELD_COLUMNS = ["trip_id", "rider_id", "zone_id", "status", "currency", "fare_minor", "wallet_applied_minor", "payment_status", "payment_method_id", "ended_at", "payment_intent_id", "hold_amount_minor", "hold_expires_at", "refunded_minor"] as const;
+const HELD_COLUMNS = ["trip_id", "rider_id", "zone_id", "status", "currency", "fare_minor", "wallet_applied_minor", "fare_lines", "payment_status", "payment_method_id", "ended_at", "payment_intent_id", "hold_amount_minor", "hold_expires_at", "refunded_minor"] as const;
 
 /** One item of the sweep: its failure is logged by id, backed off (cardOps.noteFailure) and never stops the others. */
 export async function each<T>(db: Db, now: Date, items: readonly T[], id: (item: T) => string, work: (item: T) => Promise<boolean>): Promise<number> {
