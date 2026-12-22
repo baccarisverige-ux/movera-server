@@ -109,12 +109,12 @@ export async function creditTrip(trx: Trx, trip: TripRow, now: Date) {
  */
 async function finalPrice(ex: Executor, trip: TripRow, actor: "driver" | "admin", adminFare: Money | undefined, now: Date) {
   // v0.18.58 §80: the counts-as-arrived limit of the trip (airport drop-off: the larger one).
-  const near = adminFare === undefined && actor === "driver" ? await endedBeforeDropoff(ex, trip) : null;
+  const near = adminFare === undefined && actor === "driver" ? await endedBeforeDropoff(ex, trip, now) : null;
   const early = near?.early === true;
   // v0.7.1 (§3.8): the waiting at the middle stops is added, from each arrival to leaving. v0.18.10 (owner G8 Q2): also
   // when the driver ends early.
   const stopped = adminFare === undefined ? await withStopWaiting(ex, trip, now) : null;
-  let info: EndInfo = { endedEarly: false };
+  let info: EndInfo = { endedEarly: false, ...(near?.positionOld ? { positionOld: near.positionOld } : {}) };
   let money: FrozenMoney = adminFare ? scaledFare(trip, adminFare.amountMinor) : (stopped ?? {});
   if (early) {
     ({ money, info } = await earlyEndPrice(ex, trip, now, stopped));
