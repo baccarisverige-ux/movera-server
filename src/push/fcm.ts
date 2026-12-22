@@ -150,15 +150,15 @@ export class FcmSender implements PushSender {
         },
       };
     }
-    // v0.18.246 (chat.awayPush.notLaterThanMinutes): a phone that was off or without a network gets no old chat push.
-    const runsOut = ttl !== undefined && message.data["kind"] === "trip_message" ? ttl : undefined;
+    // A notice with an end time (a call, a ride check, a route change, a chat message …) runs out on the phone too, as an
+    // offer does: a phone that was off or without a network gets no notice that is over. Without one: as before.
     return {
       message: {
         token: message.token,
         notification: { title: message.title, body: message.body },
         data,
-        android: { priority: "HIGH", ...(runsOut ? { ttl: `${runsOut}s` } : {}), notification: { click_action: "FLUTTER_NOTIFICATION_CLICK" } },
-        apns: { headers: { ...APNS_HEADERS, ...(runsOut ? { "apns-expiration": String(Math.floor(Date.now() / 1000) + runsOut) } : {}) }, payload: { aps: { ...aps(message), sound: "default" } } },
+        android: { priority: "HIGH", ...(ttl ? { ttl: `${ttl}s` } : {}), notification: { click_action: "FLUTTER_NOTIFICATION_CLICK" } },
+        apns: { headers: { ...APNS_HEADERS, ...(ttl ? { "apns-expiration": String(Math.floor(Date.now() / 1000) + ttl) } : {}) }, payload: { aps: { ...aps(message), sound: "default" } } },
       },
     };
   }
