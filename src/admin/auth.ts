@@ -6,6 +6,8 @@ import { newId } from "../ids.js";
 import { signAccessToken } from "../auth/jwt.js";
 import { ACCESS_TTL_SECONDS, endAdminSessions, rotateRefresh, startSession, type ClientInfo } from "../auth/service.js";
 import { audit } from "./audit.js";
+import { pokeAlerts } from "../alerts/detector.js";
+import { freeStaffOff, lockHeldTickets } from "../support/claims.js";
 import { isAdminRole, permissionsOf, type AdminRole } from "./permissions.js";
 import { enrolledAt, enrolRequired, totpEvent, totpRequired, useRecoveryCode, verifyFreshTotp } from "./totp.js";
 
@@ -294,12 +296,15 @@ export async function createAdmin(
  */
 export async function changeAdminRole(db: Db, adminId: string, role: AdminRole, now: Date = new Date(), byAdminId: string | null = null): Promise<{ from: AdminRole; ended: number }> {
   return db.transaction().execute(async (trx) => {
+    await lockHeldTickets(trx, adminId);
     const row = await trx.selectFrom("admins").select("role").where("admin_id", "=", adminId).forUpdate().executeTakeFirst();
     if (row === undefined) throw new ApiError("not_found", "No such admin.", { reason: "admin_not_found" });
     const from = isAdminRole(row.role) ? row.role : "viewer";
     if (from === role) return { from, ended: 0 };
     await trx.updateTable("admins").set({ role, updated_at: now }).where("admin_id", "=", adminId).execute();
     const ended = await endAdminSessions(trx, adminId, now, "role_changed");
+    // v0.18.231 (contract.json#supportDesk.autoFree.staffOff): a role without support frees his chats in this same step.
+    if ((await freeStaffOff(trx, now, adminId)) > 0) await pokeAlerts(trx, now);
     if (byAdminId !== null) await audit(trx, { adminId: byAdminId, action: "admin.role", targetType: "admin", targetId: adminId, detail: { from, to: role, sessionsEnded: ended }, at: now });
     return { from, ended };
   });

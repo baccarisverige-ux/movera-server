@@ -13,6 +13,8 @@ import { DEVICE_ID, enrollBiometric, refreshWithBiometric, reportBiometricStatus
 /** contract §8: /auth/otp/request, /auth/otp/verify, /auth/provider, /auth/refresh, /auth/sign-out, /push/devices(/unregister). */
 
 const Language = z.enum(["en", "fr", "sv"]);
+// v0.18.231 (contract.json#riderModeration.limitedSession): a blocked rider asks for a support-only session.
+const LimitedSession = z.boolean().optional();
 const OtpRequestBody = z.object({
   phone: z.string(),
   app: z.enum(["rider", "driver"]),
@@ -24,8 +26,9 @@ const OtpVerifyBody = z.object({
   sessionId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
   code: z.string(),
   linkToken: z.string().min(1).optional(),
+  limitedSession: LimitedSession,
 });
-const ProviderBody = z.object({ provider: z.enum(["apple", "google"]), idToken: z.string().min(1).max(8192), app: z.enum(["rider", "driver"]), name: z.string().max(120).optional() });
+const ProviderBody = z.object({ provider: z.enum(["apple", "google"]), idToken: z.string().min(1).max(8192), app: z.enum(["rider", "driver"]), name: z.string().max(120).optional(), limitedSession: LimitedSession });
 const WaitlistBody = z.object({ phone: z.string(), app: z.enum(["rider", "driver"]), locale: Language.optional() });
 const WaitlistQuery = z.object({ cursor: z.string().max(512).optional(), limit: z.coerce.number().int().min(1).max(200).default(50), app: z.enum(["rider", "driver"]).optional() });
 const RefreshBody = z.object({ refreshToken: z.string().min(1).max(512) });
@@ -40,7 +43,7 @@ const PushUnregisterBody = z.object({ token: z.string().min(1).max(4096) });
 // v0.18.189 (contract.json#biometricSignIn).
 const DeviceId = z.string().regex(DEVICE_ID);
 const BiometricEnrollBody = z.object({ deviceId: DeviceId, platform: z.enum(["ios", "android"]), kind: z.enum(["face", "fingerprint", "iris", "unknown"]) }).strict();
-const BiometricRefreshBody = z.object({ deviceId: DeviceId, biometricToken: z.string().min(1).max(128) }).strict();
+const BiometricRefreshBody = z.object({ deviceId: DeviceId, biometricToken: z.string().min(1).max(128), limitedSession: LimitedSession }).strict();
 const BiometricRevokeBody = z.object({ deviceId: DeviceId }).strict();
 const BiometricStatusBody = z.object({ deviceId: DeviceId, platform: z.enum(["ios", "android"]), capable: z.boolean(), declined: z.boolean() }).strict();
 
@@ -62,13 +65,13 @@ export async function authRoutes(app: FastifyInstance, deps: AuthDeps): Promise<
 
   app.post(`${API_PREFIX}/auth/otp/verify`, async (request) => {
     const body = parseBody(OtpVerifyBody, request.body);
-    return verifyOtp(deps, { phone: body.phone, sessionId: body.sessionId, code: body.code, linkToken: body.linkToken }, { ...client(request), openedBy: "sms" });
+    return verifyOtp(deps, { phone: body.phone, sessionId: body.sessionId, code: body.code, linkToken: body.linkToken, limitedSession: body.limitedSession }, { ...client(request), openedBy: "sms" });
   });
 
   // v0.5.3: Apple / Google. Without the provider's client ids: 503 provider_not_configured (the apps say coming soon).
   app.post(`${API_PREFIX}/auth/provider`, async (request) => {
     const body = parseBody(ProviderBody, request.body);
-    return signInWithProvider(deps, { provider: body.provider, idToken: body.idToken, app: body.app, name: body.name }, { ...client(request), openedBy: "provider" });
+    return signInWithProvider(deps, { provider: body.provider, idToken: body.idToken, app: body.app, name: body.name, limitedSession: body.limitedSession }, { ...client(request), openedBy: "provider" });
   });
 
   // v0.15.0 §24 (owner 2026-10-29, decision 5): a number answered sign_in_restricted joins the waiting list.

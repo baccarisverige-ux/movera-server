@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_PHONES } from "../../src/auth/testPhones.js";
 import { CONTRACTS_DIR } from "../../src/contract/contract.js";
-import { SEARCHING_SHEET_DEFAULTS, searchingSheetProblem, searchingSheetSetting, validImage } from "../../src/config/searchingSheet.js";
+import { SEARCHING_SHEET_DEFAULTS, searchingSheetProblem, searchingSheetSetting, validImage, withNewGameWords } from "../../src/config/searchingSheet.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { call, signIn, testWorld } from "../support/world.js";
@@ -32,6 +32,18 @@ describe("searchingSheet unit", () => {
     expect(s.cards[0]!.on).toBe(false);
     expect(s.cards[0]!.title).toEqual({ sv: "Parkera", fr: "Movera Race", en: "Movera Race" });
     expect(s.cards[1]!.image).toBe("https://x.test/a.jpg");
+  });
+  it("v0.18.231 (job 17): the old standard words of the game card are served as the new ones; a zone's own words stay; the stored document is not changed", () => {
+    const now = SEARCHING_SHEET_DEFAULTS.cards.find((c) => c.id === "game")!;
+    expect(now.title.sv).toBe("Movera Race");
+    const stored = { searchingSheet: { gameOn: false, cards: [{ id: "game", on: false, title: { sv: "Movera Park", fr: " Movera Park ", en: "Our game" }, text: { sv: "Parkera bilen i den gröna rutan.", fr: "Garez la voiture dans la case verte.", en: "Park the car in the green spot." }, button: { sv: "Kör" } }, { id: "places", title: { sv: "Movera Park" } }] } };
+    const before = structuredClone(stored);
+    const [game, places] = searchingSheetSetting(stored).cards;
+    expect(game).toMatchObject({ on: false, title: { sv: "Movera Race", fr: "Movera Race", en: "Our game" }, text: now.text, button: { sv: "Kör" } });
+    expect(places!.title.sv).toBe("Movera Park");
+    expect(withNewGameWords(stored)).toEqual({ searchingSheet: { gameOn: false, cards: [{ ...stored.searchingSheet.cards[0], title: { sv: "Movera Race", fr: "Movera Race", en: "Our game" }, text: now.text }, stored.searchingSheet.cards[1]] } });
+    expect(stored).toEqual(before);
+    for (const odd of [{}, { searchingSheet: null }, { searchingSheet: { cards: "x" } }, { searchingSheet: { cards: [null, { id: "game" }, { id: "game", title: 5 }] } }]) expect(withNewGameWords(odd)).toEqual(odd);
   });
   it("problems: bad seconds, unknown id, twice the same id, http image, long text", () => {
     expect(searchingSheetProblem({})).toBeNull();
@@ -82,5 +94,17 @@ describe("searchingSheet routes", () => {
     expect(bad.json().reason).toBe("invalid_document");
     const good = await call(app, "PUT", "/admin/config/rider_app_config", admin.headers, { expectedVersion: draft.version, zoneId: "Z001", document: { ...draft.document, searchingSheet: { autoAdvanceSeconds: 0, gameOn: false, popupImage: "https://cdn.test/clock.jpg", cards: [] } } });
     expect(good.statusCode).toBe(200);
+  });
+  it("v0.18.231: a zone that saved the old game words: the rider app and the admin's read show the new ones, nothing stored changes", async () => {
+    const saved = { ...sample("rider_app_config"), searchingSheet: { cards: [{ id: "game", title: { sv: "Movera Park" }, text: { sv: "Parkera bilen i den gröna rutan." } }] } };
+    await database.db.updateTable("config_live").set({ document: JSON.stringify(saved) }).where("doc", "=", "rider_app_config").where("zone_id", "=", "Z001").execute();
+    await database.db.deleteFrom("config_drafts").where("doc", "=", "rider_app_config").where("zone_id", "=", "Z001").execute();
+    const rider = (await signIn(app, TEST_PHONES[1]!, "rider")).headers;
+    const config = (await call(app, "GET", "/rider/config?zoneId=Z001", rider)).json();
+    const admin = await adminSession(app, database.db, "super", { now: clock.now });
+    const read = (await call(app, "GET", "/admin/config/rider_app_config?zoneId=Z001", admin.headers)).json();
+    for (const sheet of [(config.document ?? config).searchingSheet, read.document.searchingSheet]) expect(sheet.cards[0]).toMatchObject({ id: "game", title: { sv: "Movera Race" }, text: { sv: "Väj för bilarna och ta M-mynten." } });
+    const row = await database.db.selectFrom("config_live").select("document").where("doc", "=", "rider_app_config").where("zone_id", "=", "Z001").executeTakeFirstOrThrow();
+    expect((row.document as typeof saved).searchingSheet).toEqual(saved.searchingSheet);
   });
 });

@@ -284,13 +284,16 @@ for (const c of COUNTRIES) {
       expect(await live("rider_fraud")).toHaveLength(0);
     });
 
-    it("ticket_open until someone takes it", async () => {
+    it("ticket_open until the person is answered, also while somebody has it (v0.18.231)", async () => {
       const r = await rider();
       const id = newId("tkt");
-      await db().insertInto("support_tickets").values({ ticket_id: id, opened_by: "rider", rider_id: r, driver_id: null, trip_id: null, zone_id: c.zone, country: c.country, category: "other", subject: "Help", created_at: NOW, updated_at: NOW, last_message_at: NOW } as never).execute();
+      await db().insertInto("support_tickets").values({ ticket_id: id, opened_by: "rider", rider_id: r, driver_id: null, trip_id: null, zone_id: c.zone, country: c.country, category: "other", subject: "Help", created_at: NOW, updated_at: NOW, last_message_at: NOW, waiting_since: NOW } as never).execute();
       expect(await raised("ticket_open")).toMatchObject({ level: "critical", title: "Support ticket from Lina" });
-      const adminId = (await db().selectFrom("admins").select("admin_id").executeTakeFirst())?.admin_id ?? null;
-      await db().updateTable("support_tickets").set({ status: adminId ? "open" : "resolved", assigned_admin_id: adminId }).where("ticket_id", "=", id).execute();
+      const adminId = newId("adm");
+      await db().insertInto("admins").values({ admin_id: adminId, email: `${adminId.toLowerCase()}@movera.test`, name: "x", role: "support" } as never).execute();
+      await db().updateTable("support_tickets").set({ assigned_admin_id: adminId, taken_at: NOW }).where("ticket_id", "=", id).execute();
+      expect(await raised("ticket_open")).toMatchObject({ level: "critical" });
+      await db().updateTable("support_tickets").set({ status: "pending", waiting_since: null }).where("ticket_id", "=", id).execute();
       await solved("ticket_open");
     });
 

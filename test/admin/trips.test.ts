@@ -540,9 +540,11 @@ describe("account status", () => {
     expect(back.json().accountStatus).toBe("active");
 
     const r = (await call(app, "GET", `/admin/riders?q=${riderId}`, admin)).json().items[0];
+    const quote = (await call(app, "POST", "/quotes", rider, { pickup: NORRMALM, dropoff: SODERMALM, stops: [], categoryIds: ["economy"] })).json().quotes[0];
     const blocked = await adminPost(`/riders/${riderId}/status`, { expectedVersion: r.version, status: "suspended", note: "Fraud check" });
     expect(blocked.json().status).toBe("suspended");
-    const quote = (await call(app, "POST", "/quotes", rider, { pickup: NORRMALM, dropoff: SODERMALM, stops: [], categoryIds: ["economy"] })).json().quotes[0];
+    // v0.18.231 (riderModeration.limitedSession): no price for a blocked rider either; a price from before the block books nothing.
+    expect((await call(app, "POST", "/quotes", rider, { pickup: NORRMALM, dropoff: SODERMALM, stops: [], categoryIds: ["economy"] })).json()).toMatchObject({ reason: "account_suspended" });
     const trip = await call(app, "POST", "/trips", rider, { quoteId: quote.quoteId, categoryId: "economy", pickup: NORRMALM, dropoff: SODERMALM, stops: [], kind: "live", paymentMethod: "cash" });
     expect(trip.json()).toMatchObject({ reason: "account_suspended" });
     await adminPost(`/riders/${riderId}/status`, { expectedVersion: blocked.json().version, status: "active", note: "Cleared" });
@@ -550,8 +552,9 @@ describe("account status", () => {
   });
 
   it("v0.18.39 fix job 0 (A2, G16 Q16-2): Warn → Pause → Ban with reasons; the pause ends by itself; none undoes it", async () => {
+    // v0.18.231: a blocked rider gets no price either, so the price is from before the block.
+    const quote = (await call(app, "POST", "/quotes", rider, { pickup: NORRMALM, dropoff: SODERMALM, stops: [], categoryIds: ["economy"] })).json().quotes[0];
     const book = async () => {
-      const quote = (await call(app, "POST", "/quotes", rider, { pickup: NORRMALM, dropoff: SODERMALM, stops: [], categoryIds: ["economy"] })).json().quotes[0];
       return call(app, "POST", "/trips", rider, { quoteId: quote.quoteId, categoryId: "economy", pickup: NORRMALM, dropoff: SODERMALM, stops: [], kind: "live", paymentMethod: "cash" });
     };
     let r = (await call(app, "GET", `/admin/riders?q=${riderId}`, admin)).json().items[0];

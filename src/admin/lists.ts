@@ -10,6 +10,7 @@ import { onboardingSettings } from "../drivers/onboardingSettings.js";
 export { activationBlockers };
 import { ApiError, badRequest } from "../http/errors.js";
 import { moderationColumns, type ModerationInput } from "../riders/moderation.js";
+import { riderWasBlocked } from "../auth/limitedSession.js";
 import { scheduleTimer } from "../jobs/timers.js";
 import { markSetOffline } from "../drivers/offlineReason.js";
 import { riderView } from "../riders/service.js";
@@ -311,6 +312,7 @@ export async function setRiderStatus(trx: Trx, who: Principal, riderId: string, 
   // suspended = banned with the note as reason (contract.json#riderModeration.statusCommand).
   const level = moderationColumns({ level: body.status === "active" ? "none" : "banned", reason: body.note }, now);
   await trx.updateTable("riders").set({ ...level, version: row.version + 1, updated_at: now }).where("rider_id", "=", riderId).execute();
+  if (level.status === "suspended") await riderWasBlocked(trx, riderId, now);
   await audit(trx, { adminId: who.subjectId, action: "rider.status", targetType: "rider", targetId: riderId, detail: { from: row.status, to: body.status, note: body.note }, at: now });
   return adminRiderView((await trx.selectFrom("riders").selectAll().where("rider_id", "=", riderId).executeTakeFirstOrThrow()), currency, undefined, (await riderWallets(trx, [riderId])).get(riderId), who);
 }
@@ -327,6 +329,7 @@ export async function moderateRider(trx: Trx, who: Principal, riderId: string, b
   if (row.version !== body.expectedVersion) throw new ApiError("version_mismatch", "The rider changed since you last saw them.", { projection: adminRiderView(row, currency, undefined, (await riderWallets(trx, [riderId])).get(riderId), who) });
   const columns = moderationColumns(body, now);
   await trx.updateTable("riders").set({ ...columns, version: row.version + 1, updated_at: now }).where("rider_id", "=", riderId).execute();
+  if (columns.status === "suspended") await riderWasBlocked(trx, riderId, now);
   await audit(trx, {
     adminId: who.subjectId, action: "rider.moderation", targetType: "rider", targetId: riderId,
     detail: { from: row.moderation_level, to: body.level, reason: body.reason, ...(body.pauseDays !== undefined ? { pauseDays: body.pauseDays } : {}), until: columns.moderation_until?.toISOString() ?? null }, at: now,
