@@ -3,7 +3,7 @@ import { applyPersonRules, defaultReviewRules } from "../../src/admin/reviewRule
 import type { Principal } from "../../src/auth/guard.js";
 import type { Trx } from "../../src/db/db.js";
 import type { TripRow } from "../../src/db/tripLog.js";
-import { acceptInvitation, attachInvitesToNewDriver, cancelInvitation, declineInvitation, inviteByPhone, requestJoin } from "../../src/drivers/invitations.js";
+import { acceptInvitation, adminDecideInvitation, attachInvitesToNewDriver, cancelInvitation, declineInvitation, inviteByPhone, requestJoin } from "../../src/drivers/invitations.js";
 import { leaveFleet, ownerRemoveDriver } from "../../src/drivers/onboarding.js";
 import { askCountry } from "../../src/drivers/payRequest.js";
 import { sweepDocumentExpiry, sweepSignUpReminders } from "../../src/drivers/reminders.js";
@@ -31,6 +31,7 @@ const DAY = 86_400_000;
 const LANGS = ["sv", "en"] as const;
 const admin: Principal = { actor: "admin", subjectId: "adm_words", sessionId: "ses_words", zones: ["*"], role: "super" };
 const deps = { sms: {} };
+const NAMELESS = { sv: "En förare", fr: "Un chauffeur", en: "A driver" } as const;
 const trx = <T>(work: (t: Trx) => Promise<T>) => database.db.transaction().execute(work);
 
 beforeAll(async () => {
@@ -123,6 +124,8 @@ const KINDS: Array<[name: string, kind: string, write: Write]> = [
   ["owner: a new driver joined", "fleet_invitation", asOwner(async (id, _owner, f) => { const inv = await invitation(f.id, "owner_invite", id); await trx((x) => acceptInvitation(x, deps, id, inv, now)); })],
   ["owner: the driver said no", "fleet_invitation", asOwner(async (id, _owner, f) => { const inv = await invitation(f.id, "owner_invite", id, "+46701234567"); await trx((x) => declineInvitation(x, deps, id, inv, now)); })],
   ["owner: the driver withdrew", "fleet_invitation", asOwner(async (id, _owner, f) => { const inv = await invitation(f.id, "driver_request", id); await trx((x) => cancelInvitation(x, deps, id, inv, now)); })],
+  ["Movera withdrew the invitation", "fleet_invitation", asDriver(async (id, _owner, f) => { const inv = await invitation(f.id, "owner_invite", id); await trx((x) => adminDecideInvitation(x, deps, admin as never, f.id, inv, "cancel", now)); })],
+  ["owner: Movera withdrew the request", "fleet_invitation", asOwner(async (id, _owner, f) => { const inv = await invitation(f.id, "driver_request", id); await trx((x) => adminDecideInvitation(x, deps, admin as never, f.id, inv, "cancel", now)); })],
   ["removed from the fleet", "fleet_membership", asDriver(async (id, owner, f) => { await setDriver(id, { fleet_id: f.id }); await trx((x) => ownerRemoveDriver(x, owner, id, now)); })],
   ["owner: a driver left", "fleet_membership", asOwner(async (id, _owner, f) => { await setDriver(id, { fleet_id: f.id }); await trx((x) => leaveFleet(x, id, now)); })],
 ];
@@ -182,6 +185,37 @@ describe("an invitation that waited for the account", () => {
       await setLanguage(id, language);
       expect(wordsOf(await only(id, "fleet_invitation"))).toEqual(wordsOf(await only(await invitedToday(language), "fleet_invitation")));
     }
+  });
+});
+
+describe("a driver without a first name", () => {
+  // Never the last name, the e-mail address or the phone number instead.
+  const cases: Array<[string, string, (id: string, owner: string, f: { id: string; code: string }) => Promise<unknown>]> = [
+    ["wants to join", "fleet_invitation", (id, owner, f) => trx((x) => requestJoin(x, deps, id, { code: f.code, ownerName: "Olle Test", ownerEmail: `${owner}@example.com` }, now))],
+    ["joined", "fleet_invitation", async (id, _owner, f) => { const inv = await invitation(f.id, "owner_invite", id); await trx((x) => acceptInvitation(x, deps, id, inv, now)); }],
+    ["withdrew", "fleet_invitation", async (id, _owner, f) => { const inv = await invitation(f.id, "driver_request", id); await trx((x) => cancelInvitation(x, deps, id, inv, now)); }],
+    ["was withdrawn by Movera", "fleet_invitation", async (id, _owner, f) => { const inv = await invitation(f.id, "driver_request", id); await trx((x) => adminDecideInvitation(x, deps, admin as never, f.id, inv, "cancel", now)); }],
+    ["left", "fleet_membership", async (id, _owner, f) => { await setDriver(id, { fleet_id: f.id }); await trx((x) => leaveFleet(x, id, now)); }],
+  ];
+  it.each(cases)("%s (%s): named in the owner's language", async (_name, kind, work) => {
+    const owner = await driver("fr", "Olle");
+    const f = await fleet(owner);
+    const id = await driver("en", " ", { last_name: "Lastname" });
+    await work(id, owner, f);
+    for (const language of ["sv", "fr", "en"] as const) {
+      await setLanguage(owner, language);
+      const { title, body } = await only(owner, kind);
+      expect(`${title}\n${body}`).toContain(NAMELESS[language]);
+      expect(`${title}\n${body}`).not.toMatch(/Lastname|@|\+46/);
+    }
+  });
+  it("the text message to the owner names him in the owner's language too", async () => {
+    const owner = await driver("sv", "Olle");
+    const f = await fleet(owner);
+    await cases[0]![2](await driver("en", "", { last_name: "Lastname" }), owner, f);
+    const sms = await database.db.selectFrom("sms_outbox").select("text").where("phone", "=", (await phoneOf(owner))!).executeTakeFirstOrThrow();
+    expect(sms.text).toContain(NAMELESS.sv);
+    expect(sms.text).not.toContain("Lastname");
   });
 });
 
