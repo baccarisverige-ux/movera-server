@@ -168,6 +168,30 @@ describe("support sees why an invitation cannot be accepted", () => {
   });
 });
 
+describe("an invitation nobody answered", () => {
+  it("stays in the owner's lists as expired for 30 days, the same for every kind of number; the admin and the driver see only open ones", async () => {
+    for (const kind of KINDS) await invite(phones[kind]);
+    const move = (days: number) => database.db.updateTable("fleet_invitations").set({ created_at: new Date(clock.now.getTime() - (days + 7) * 86400_000), expires_at: new Date(clock.now.getTime() - days * 86400_000) }).execute();
+    const lists = async () => [(await call(app, "GET", "/driver/fleet/invitations", owner)).json().items, (await call(app, "GET", "/driver/fleet", owner)).json().invitations] as Array<Array<Record<string, unknown>>>;
+    await move(29);
+    for (const items of await lists()) {
+      expect(items.map((i) => i["phone"]).sort()).toEqual(KINDS.map((k) => phones[k]).sort());
+      expect(new Set(items.map((i) => JSON.stringify({ ...i, invitationId: "x", phone: "x" }))).size).toBe(1);
+      expect(items[0]).toMatchObject({ status: "expired" });
+    }
+    expect(await adminInvitations()).toEqual([]);
+    expect((await call(app, "POST", "/driver/fleet/invite", owner, { phone: phones.other_country })).statusCode).toBe(201);
+    await database.db.deleteFrom("fleet_invitations").where("status", "=", "pending").where("expires_at", ">", clock.now).execute();
+    await move(31);
+    for (const items of await lists()) expect(items).toEqual([]);
+  });
+
+  it("a driver's own request that ran out is not listed: only what the owner sent", async () => {
+    await database.db.insertInto("fleet_invitations").values({ invitation_id: "inv_old_request", fleet_id: fleetId, direction: "driver_request", driver_id: ids.can_join, phone: null, expires_at: new Date(clock.now.getTime() - 86400_000), created_at: new Date(clock.now.getTime() - 8 * 86400_000), updated_at: clock.now }).execute();
+    expect((await call(app, "GET", "/driver/fleet/invitations", owner)).json().items).toEqual([]);
+  });
+});
+
 describe("20 invitations a day for one fleet", () => {
   it("the 21st is refused, the same for every kind of number; a day later it works again", async () => {
     for (let i = 0; i < 20; i++) expect((await invite(`+4673800${String(i).padStart(4, "0")}`)).statusCode).toBe(201);

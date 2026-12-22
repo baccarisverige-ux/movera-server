@@ -128,10 +128,21 @@ async function invitedDriver(ex: Executor, row: Pick<InvitationRow, "driver_id" 
   return (row.driver_id !== null ? q.where("driver_id", "=", row.driver_id) : q.where("phone", "=", row.phone!)).executeTakeFirst();
 }
 
-/** The fleet's open invitations and requests, for FleetView (owner and admins). */
+/** How long the owner still sees an invitation that ran out. */
+export const EXPIRED_SHOWN_DAYS = 30;
+
+/**
+ * The fleet's open invitations and requests, for FleetView (owner and admins). The owner also gets the invitations that
+ * ran out in the last EXPIRED_SHOWN_DAYS days, so that one never just disappears; every number the same.
+ */
 export async function fleetInvitationViews(ex: Executor, fleet: FleetRow, viewer: "owner" | "admin", now: Date) {
   const rows = (await ex.selectFrom("fleet_invitations").selectAll().where("fleet_id", "=", fleet.fleet_id).where("status", "=", "pending").where("expires_at", ">", now).orderBy("created_at").execute()) as unknown as InvitationRow[];
   const views = [];
+  if (viewer === "owner") {
+    const since = new Date(now.getTime() - EXPIRED_SHOWN_DAYS * 24 * 3600_000);
+    const expired = (await ex.selectFrom("fleet_invitations").selectAll().where("fleet_id", "=", fleet.fleet_id).where("direction", "=", "owner_invite").where("status", "in", ["pending", "expired"]).where("expires_at", "<=", now).where("expires_at", ">", since).orderBy("created_at").execute()) as unknown as InvitationRow[];
+    for (const row of expired) views.push(invitationView(row, fleet.name, undefined, "owner", now));
+  }
   for (const row of rows) views.push(await viewOf(ex, row, viewer, now));
   return views;
 }
