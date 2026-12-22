@@ -254,6 +254,7 @@ describe("moved to card: the discount is kept", () => {
 
   it("a promotion step that failed at the end is counted later by the clean-up job", async () => {
     const { tripId, discount } = await movedRide();
+    await sweep();
     const was = await promo();
     await sql`UPDATE promotion_holds SET state = 'held', settled_at = NULL WHERE trip_id = ${tripId}`.execute(sim.db);
     await sql`UPDATE promotions SET paid_minor = paid_minor - ${discount}, held_minor = held_minor + ${discount} WHERE promotion_id = ${promotionId}`.execute(sim.db);
@@ -279,7 +280,7 @@ describe("moved to card: the discount is kept", () => {
     await toCard(tripId);
     await drive(driver, tripId, "arrived");
     await sim.advance(6 * 60);
-    const res = await rider.command(tripId, "cancel", { reasonCode: "changed_plans" });
+    const res = await rider.command(tripId, "cancel", { reasonCode: "plans_changed" });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     await sweep();
     const t = await row(tripId);
