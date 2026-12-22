@@ -16158,6 +16158,16 @@
         "en": "You drive for a fleet, so your payouts go to the fleet. Ask the fleet owner about your pay. For money from before you joined, contact Movera support.",
         "sv": "Du kör för ett åkeri, så dina utbetalningar går till åkeriet. Fråga åkeriets ägare om din ersättning. Gäller det pengar från innan du gick med, kontakta Movera support.",
         "fr": "Vous conduisez pour une flotte : vos versements vont donc à la flotte. Pour votre rémunération, adressez-vous au responsable de la flotte. Pour de l'argent gagné avant votre arrivée dans la flotte, contactez l'assistance Movera."
+      },
+      "nothing_for_company": {
+        "en": "Nothing in this period was earned in the fleet: it was earned before the driver joined or after the driver left. It is the driver's own money and is paid when the pause is released.",
+        "sv": "Inget i den här perioden tjänades i flottan: det tjänades innan föraren gick med eller efter att föraren lämnade. Det är förarens egna pengar och betalas när pausen är släppt.",
+        "fr": "Rien dans cette période n'a été gagné dans la flotte : l'argent a été gagné avant l'arrivée du chauffeur ou après son départ. Il appartient au chauffeur et sera payé à la reprise des versements."
+      },
+      "holds_own_money": {
+        "en": "This payout also holds money the driver earned outside the fleet, before joining or after leaving. That part is the driver's own, so the payout cannot be closed as paid to the fleet.",
+        "sv": "Utbetalningen innehåller också pengar som föraren tjänade utanför flottan, innan föraren gick med eller efter att föraren lämnade. Den delen är förarens egen, så utbetalningen kan inte stängas som betald till flottan.",
+        "fr": "Ce versement contient aussi de l'argent que le chauffeur a gagné hors de la flotte, avant son arrivée ou après son départ. Cette part appartient au chauffeur ; le versement ne peut donc pas être clôturé comme payé à la flotte."
       }
     },
     "errorTextsRule": "Fable 2 payment review (2026-12-14): errorTexts give every payment error reason in en / sv / fr; the apps show the text of the reason in the rider's / driver's language (never the server's English message). The server's own message is the en text. v0.18.245: {wallet} in wallet_no_higher_price is the name in walletAgreement.walletNames (Apple Pay or Google Pay). payout_goes_to_company is for the driver app only (POST /driver/payout-account/onboarding-link); on Mark as paid the admin shows the server's own message.",
