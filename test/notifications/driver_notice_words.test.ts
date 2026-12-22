@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Trx } from "../../src/db/db.js";
-import { acceptInvitation, adminDecideInvitation, declineInvitation, requestJoin } from "../../src/drivers/invitations.js";
+import { acceptInvitation, adminDecideInvitation, cancelInvitation, declineInvitation, requestJoin } from "../../src/drivers/invitations.js";
 import { sweepDocumentExpiry } from "../../src/drivers/reminders.js";
 import { newId } from "../../src/ids.js";
 import { externalAccountEvent } from "../../src/payments/bankChange.js";
@@ -16,6 +16,7 @@ import { insertDriver } from "../support/seed.js";
 let database: TestDatabase;
 const now = new Date("2026-12-01T12:00:00Z");
 const DAY = 86_400_000;
+const admin = { actor: "admin", subjectId: "adm_words", sessionId: "ses_words", zones: ["*"], role: "super" } as never;
 const LANGS = ["sv", "fr", "en"] as const;
 const trx = <T>(work: (t: Trx) => Promise<T>) => database.db.transaction().execute(work);
 beforeAll(async () => {
@@ -52,14 +53,18 @@ async function words(driverId: string) {
 
 describe("a document that ends", () => {
   it.each([
-    ["sv", 5, "Körkort går ut om 5 dagar"], ["sv", -1, "Körkort har gått ut"],
-    ["fr", 5, "Permis de conduire : expire dans 5 jours"], ["fr", 1, "Permis de conduire : expire dans 1 jour"], ["fr", -1, "Permis de conduire : expiré"],
-    ["en", 5, "Driving licence expires in 5 days"], ["en", -1, "Driving licence has expired"],
-  ])("%s, %i days left: %s", async (language, days, title) => {
+    ["sv", 5, "Körkort går ut om 5 dagar", "Ladda upp ett nytt dokument i Movera Driver innan det gamla går ut."],
+    ["sv", -1, "Körkort har gått ut", "Ladda upp ett nytt dokument för att kunna köra igen."],
+    ["fr", 5, "Permis de conduire : expire dans 5 jours", "Envoyez un nouveau document dans Movera Driver avant l’expiration."],
+    ["fr", 1, "Permis de conduire : expire dans 1 jour", "Envoyez un nouveau document dans Movera Driver avant l’expiration."],
+    ["fr", -1, "Permis de conduire : expiré", "Envoyez un nouveau document pour pouvoir rouler à nouveau."],
+    ["en", 5, "Driving licence expires in 5 days", "Upload a new document in Movera Driver before the old one expires."],
+    ["en", -1, "Driving licence has expired", "Upload a new document to drive again."],
+  ])("%s, %i days left: %s", async (language, days, title, body) => {
     const id = await driver(language);
     await database.db.insertInto("documents").values({ document_id: newId("doc"), driver_id: id, owner_kind: "driver", owner_id: id, type: "driving_license", status: "approved", expires_at: new Date(now.getTime() + days * DAY), updated_at: now } as never).execute();
     await sweepDocumentExpiry(database.db, now);
-    expect((await words(id)).title).toBe(title);
+    expect(await words(id)).toMatchObject({ title, body });
   });
 });
 
@@ -87,18 +92,63 @@ describe("fleet notices", () => {
     expect((await words(f.owner)).body).toBe(body);
   });
 
-  it("an invitation saved without a number: still no name, in no language", async () => {
-    const f = await fleet("sv");
-    const id = await driver("en");
-    const inv = await invitation(f.id, "owner_invite", id);
-    await trx((x) => declineInvitation(x, { sms: {} }, id, inv, now));
-    expect(JSON.stringify(await words(f.owner))).not.toMatch(/Dana|En förare|Un chauffeur|A driver/);
+  it.each([
+    ["sv", "Den inbjudna föraren tackade nej till inbjudan.", "Movera återkallade inbjudan till den inbjudna föraren."],
+    ["fr", "Le chauffeur invité a refusé l’invitation.", "Movera a annulé l’invitation envoyée au chauffeur invité."],
+    ["en", "The invited driver declined the invitation.", "Movera withdrew the invitation to the invited driver."],
+  ])("%s: an invitation saved without a number: the invited driver, never the name", async (language, declined, withdrawn) => {
+    for (const [body, step] of [[declined, "decline"], [withdrawn, "cancel"]] as const) {
+      const f = await fleet(language);
+      const id = await driver("en");
+      const inv = await invitation(f.id, "owner_invite", id);
+      await trx((x) => (step === "decline" ? declineInvitation(x, { sms: {} }, id, inv, now) : adminDecideInvitation(x, { sms: {} }, admin, f.id, inv, "cancel", now)));
+      const row = await words(f.owner);
+      expect(row.body).toBe(body);
+      expect(JSON.stringify(row)).not.toContain("Dana");
+    }
   });
 
-  it.each([["sv", "Movera återkallade förfrågan från en förare."], ["fr", "Movera a annulé la demande d’un chauffeur."], ["en", "Movera withdrew the request from a driver."]])("%s: Movera withdrew the request of a driver without a first name, inside the sentence", async (language, body) => {
+  it.each([
+    ["sv", "Förfrågan avböjd", "Förfrågan återkallad", "Inbjudan avböjd", "Inbjudan återkallad"],
+    ["fr", "Demande refusée", "Demande annulée", "Invitation refusée", "Invitation annulée"],
+    ["en", "Request declined", "Request withdrawn", "Invitation declined", "Invitation withdrawn"],
+  ])("%s: the title says request for a driver's request, and invitation for an invitation", async (language, reqNo, reqBack, invNo, invBack) => {
+    const step = async (direction: "driver_request" | "owner_invite", by: "decline" | "cancel" | "movera", reader: "owner" | "driver") => {
+      const f = await fleet(language);
+      const id = await driver(language);
+      const inv = await invitation(f.id, direction, id, direction === "owner_invite" ? "+46701234567" : null);
+      const [sender, receiver] = direction === "driver_request" ? [id, f.owner] : [f.owner, id];
+      await trx((x) => (by === "decline" ? declineInvitation(x, { sms: {} }, receiver, inv, now) : by === "cancel" ? cancelInvitation(x, { sms: {} }, sender, inv, now) : adminDecideInvitation(x, { sms: {} }, admin, f.id, inv, "cancel", now)));
+      return (await words(reader === "owner" ? f.owner : id)).title;
+    };
+    expect([await step("driver_request", "decline", "driver"), await step("driver_request", "cancel", "owner"), await step("driver_request", "movera", "owner"), await step("driver_request", "movera", "driver")]).toEqual([reqNo, reqBack, reqBack, reqBack]);
+    expect([await step("owner_invite", "decline", "owner"), await step("owner_invite", "cancel", "driver"), await step("owner_invite", "movera", "owner"), await step("owner_invite", "movera", "driver")]).toEqual([invNo, invBack, invBack, invBack]);
+  });
+
+  it.each([["sv", "Din förfrågan till Test Taxi gäller inte längre."], ["fr", "Votre demande à Test Taxi n’est plus valable."], ["en", "Your request to Test Taxi is withdrawn."]])("%s: Movera withdrew the driver's own request, the driver reads request", async (language, body) => {
+    const f = await fleet("en");
+    const id = await driver(language);
+    const inv = await invitation(f.id, "driver_request", id);
+    await trx((x) => adminDecideInvitation(x, { sms: {} }, admin, f.id, inv, "cancel", now));
+    expect((await words(id)).body).toBe(body);
+  });
+
+  it("fr: a name never follows \"de\"", async () => {
+    const f = await fleet("fr");
+    const id = await driver("fr", { first_name: "Anna", last_name: "Lind" });
+    const asked = await invitation(f.id, "driver_request", id);
+    await trx((x) => adminDecideInvitation(x, { sms: {} }, admin, f.id, asked, "cancel", now));
+    expect((await words(f.owner)).body).toBe("Movera a annulé la demande envoyée par Anna Lind.");
+    const other = await driver("fr");
+    const invited = await invitation(f.id, "owner_invite", other, "+46701234567");
+    await trx((x) => cancelInvitation(x, { sms: {} }, f.owner, invited, now));
+    expect((await words(other)).body).toBe("L’invitation envoyée par Test Taxi n’est plus valable.");
+  });
+
+  it.each([["sv", "Movera återkallade förfrågan från en förare."], ["fr", "Movera a annulé la demande envoyée par un chauffeur."], ["en", "Movera withdrew the request from a driver."]])("%s: Movera withdrew the request of a driver without a first name, inside the sentence", async (language, body) => {
     const f = await fleet(language);
     const inv = await invitation(f.id, "driver_request", await driver("en", { first_name: " ", last_name: "Lastname" }));
-    await trx((x) => adminDecideInvitation(x, { sms: {} }, { actor: "admin", subjectId: "adm_words", sessionId: "ses_words", zones: ["*"], role: "super" } as never, f.id, inv, "cancel", now));
+    await trx((x) => adminDecideInvitation(x, { sms: {} }, admin, f.id, inv, "cancel", now));
     expect((await words(f.owner)).body).toBe(body);
   });
 });
