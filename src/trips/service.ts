@@ -26,7 +26,8 @@ import { zoneAt } from "../config/zoneLookup.js";
 import { airportExtras } from "../pricing/airport.js";
 import { circleBooking } from "../quotes/pickupLock.js";
 import { fixView } from "../drivers/service.js";
-import { haversineKm } from "../maps/routing.js";
+import { haversineKm, type Router } from "../maps/routing.js";
+import { movedLine, type MovedLine } from "./movedLine.js";
 import { estimateEta, etaForRead } from "./eta.js";
 import { walletCovers } from "./ride/money.js";
 import { withRiderPin } from "./pinSource.js";
@@ -396,7 +397,35 @@ export async function withDriverPosition(ex: Executor, trip: TripRow, projection
  */
 const PICKUP_MOVE_STATUSES: ReadonlySet<string> = new Set((contract as unknown as { pickupWaiting: { pickupMove: { allowedStatuses: string[] } } }).pickupWaiting.pickupMove.allowedStatuses);
 
-export async function movePickup(trx: Trx, riderId: string, tripId: string, body: unknown, now: Date): Promise<TripRow> {
+/** How far the new pickup is from the booked one, and the most it may be. */
+async function pickupMoveOf(ex: Executor, trip: TripRow, pickup: Place): Promise<{ booked: Place; meters: number; maxMeters: number }> {
+  const kept = (trip.booking_rules as { maxPickupMoveMeters?: number } | null)?.maxPickupMoveMeters;
+  const maxMeters = typeof kept === "number" ? kept : await pickupMoveLimitOf(ex, trip.zone_id);
+  const booked = (trip.booked_pickup ?? trip.pickup) as Place;
+  return { booked, meters: Math.round(haversineKm(booked, pickup) * 1000), maxMeters };
+}
+
+/**
+ * Before movePickup, with no transaction and no lock: the ride's road line from the new pickup. Null for a move that
+ * movePickup will refuse or has already made (it says so itself), and when there is no new road: the pickup still moves.
+ */
+export async function prepareMovedPickup(db: Db, riderId: string, tripId: string, body: unknown, now: Date, traffic: Router | undefined): Promise<MovedLine | null> {
+  if (traffic === undefined || schemaProblem("UpdateTripRequest", body) !== null) return null;
+  const { expectedVersion, pickup } = body as { expectedVersion: number; pickup?: Place };
+  if (pickup === undefined) return null;
+  try {
+    const trip = await db.selectFrom("trips").selectAll().where("trip_id", "=", tripId).where("rider_id", "=", riderId).where("version", "=", expectedVersion).executeTakeFirst();
+    if (trip === undefined || !PICKUP_MOVE_STATUSES.has(trip.status)) return null;
+    const { meters, maxMeters } = await pickupMoveOf(db, trip, pickup);
+    return meters > maxMeters ? null : await movedLine(db, trip, pickup, now, traffic);
+  } catch (error) {
+    // The line is a picture on the map: it never stops the move.
+    console.warn(JSON.stringify({ msg: "moved pickup: no new road line", tripId, error: (error as Error).message.slice(0, 200) }));
+    return null;
+  }
+}
+
+export async function movePickup(trx: Trx, riderId: string, tripId: string, body: unknown, now: Date, line: MovedLine | null = null): Promise<TripRow> {
   // Another rider's trip is 404 before anything about the body is said (route matrix, §3).
   const trip = await lockOwnTrip(trx, tripId, { actor: "rider", subjectId: riderId });
   const problem = schemaProblem("UpdateTripRequest", body);
@@ -411,10 +440,7 @@ export async function movePickup(trx: Trx, riderId: string, tripId: string, body
   if (!PICKUP_MOVE_STATUSES.has(trip.status)) {
     throw new ApiError("invalid_transition", "The driver is already there; the pickup cannot be moved.", { reason: "pickup_fixed_after_arrival", projection: tripProjection(trip, "rider") });
   }
-  const kept = (trip.booking_rules as { maxPickupMoveMeters?: number } | null)?.maxPickupMoveMeters;
-  const maxMeters = typeof kept === "number" ? kept : await pickupMoveLimitOf(trx, trip.zone_id);
-  const booked = ((trip.booked_pickup ?? trip.pickup) as Place);
-  const meters = Math.round(haversineKm(booked, update.pickup) * 1000);
+  const { booked, meters, maxMeters } = await pickupMoveOf(trx, trip, update.pickup);
   if (meters > maxMeters) {
     throw new ApiError("invalid_request", `The pickup can be moved at most ${maxMeters} m; cancel and book again for another place.`, { reason: "pickup_move_too_far", details: [`maxMeters=${maxMeters}`, `meters=${meters}`] });
   }
@@ -423,7 +449,7 @@ export async function movePickup(trx: Trx, riderId: string, tripId: string, body
   // count of Google calls (google_route_calls) stays, so its limit holds over all moves.
   await trx
     .updateTable("trips")
-    .set({ pickup: JSON.stringify(update.pickup), booked_pickup: JSON.stringify(booked), eta_route: null, eta: null, version, updated_at: now })
+    .set({ pickup: JSON.stringify(update.pickup), booked_pickup: JSON.stringify(booked), eta_route: null, eta: null, ...(line?.version === trip.version ? { route_polyline: line.polyline } : {}), version, updated_at: now })
     .where("trip_id", "=", tripId)
     .execute();
   const updated = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
