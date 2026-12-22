@@ -1,0 +1,318 @@
+import { randomBytes } from "node:crypto";
+import type { FastifyInstance } from "fastify";
+import { sql } from "kysely";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { buildApp } from "../../src/app.js";
+import type { ProviderVerifier } from "../../src/auth/provider.js";
+import { TEST_CODE } from "../../src/auth/service.js";
+import { contract } from "../../src/contract/contract.js";
+import { bookAndAccept, drive, fakeOsrm, newKey, PLACES, Sim, until, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
+import { contractOps, serverRoutes } from "../e2e/routeMatrix.js";
+
+/**
+ * Contract v0.18.231 (contract.json#riderModeration.limitedSession): a blocked rider may write to support inside the app
+ * and nothing else; the ride he is in when he is blocked is not cut off. Plan job 19, S-contract step 4.
+ */
+const RULES = (contract as unknown as { riderModeration: { limitedSession: { open: string[]; limits: { maxOpenTickets: number; messagesPerDay: number }; runningRide: { open: string[] } } } }).riderModeration.limitedSession;
+const REFUSED = [403, "account_suspended"];
+
+let sim: Sim;
+let osrm: Awaited<ReturnType<typeof fakeOsrm>>;
+let copy: FastifyInstance;
+let rider: Rider;
+let other: Rider;
+let driver: Driver;
+let owner: Admin;
+
+const google: ProviderVerifier = {
+  provider: "google",
+  verify: async (idToken) => ({ subject: idToken, email: undefined, firstName: undefined, lastName: undefined }),
+};
+const moderate = async (level: "none" | "warning" | "paused" | "banned", who: Rider = rider) => {
+  const { version } = await sim.db.selectFrom("riders").select("version").where("rider_id", "=", who.id).executeTakeFirstOrThrow();
+  const res = await owner.post(`/admin/riders/${who.id}/moderation`, { expectedVersion: version, level, reason: "Unpaid fees", ...(level === "paused" ? { pauseDays: 7 } : {}) });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+};
+const answer = (r: { status: number; body: Json }) => [r.status, r.body["reason"]];
+const post = async (path: string, body: Json, headers: Record<string, string> = {}) => {
+  const r = await copy.inject({ method: "POST", url: `/api/v1${path}`, headers, payload: body });
+  return { status: r.statusCode, body: r.body ? (r.json() as Json) : {} };
+};
+async function smsSignIn(phone: string, extra: Json = {}, headers: Record<string, string> = {}, appName = "rider") {
+  const c = await post("/auth/otp/request", { phone, app: appName });
+  expect(c.status, JSON.stringify(c.body)).toBe(200);
+  return post("/auth/otp/verify", { phone, sessionId: c.body["sessionId"], code: TEST_CODE, ...extra }, headers);
+}
+const noTickets = async () => {
+  await sql`DELETE FROM ticket_messages USING support_tickets t WHERE t.ticket_id = ticket_messages.ticket_id AND t.rider_id = ${rider.id}`.execute(sim.db);
+  await sim.db.deleteFrom("support_tickets").where("rider_id", "=", rider.id).execute();
+};
+const get = (path: string, token: string) => sim.request("GET", path, token);
+
+beforeAll(async () => {
+  osrm = await fakeOsrm({ distance: 8000, duration: 1080 });
+  sim = await Sim.start({ osrmUrl: osrm.url });
+  copy = await buildApp({ env: sim.env, logger: false, db: sim.db, clock: () => sim.clock.now, hub: sim.hub, providers: { google } });
+  rider = await sim.rider(0);
+  other = await sim.rider(1);
+  driver = await sim.driver(0);
+  owner = await sim.owner();
+});
+afterAll(async () => {
+  await copy.close();
+  await sim.stop();
+  await osrm.close();
+});
+afterEach(async () => {
+  await moderate("none");
+  await sim.advance(61);
+});
+
+describe("sign-in with limitedSession", () => {
+  it("SMS: limited tokens for a paused or banned rider; without the field 403 as before; no change for others", async () => {
+    for (const level of ["paused", "banned"] as const) {
+      await moderate(level);
+      for (const extra of [{}, { limitedSession: false }]) {
+        const old = await smsSignIn(rider.login, extra);
+        expect(answer(old)).toEqual(REFUSED);
+        expect(old.body["projection"]).toMatchObject({ level, reason: "Unpaid fees" });
+        await sim.advance(61);
+      }
+      const res = await smsSignIn(rider.login, { limitedSession: true });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body).toMatchObject({ limited: true, actor: "rider", isNewRider: false });
+      expect((await get("/support/topics", res.body["accessToken"])).status).toBe(200);
+      expect(answer(await get("/trips", res.body["accessToken"]))).toEqual(REFUSED);
+      await sim.advance(61);
+    }
+    const free = await smsSignIn(other.login, { limitedSession: true });
+    expect(free.status).toBe(200);
+    expect(free.body).not.toHaveProperty("limited");
+    const d = await smsSignIn(driver.login, { limitedSession: true }, {}, "driver");
+    expect(d.status).toBe(200);
+    expect(d.body).not.toHaveProperty("limited");
+    driver.session = { accessToken: d.body["accessToken"], refreshToken: d.body["refreshToken"] };
+    expect((await smsSignIn(other.login, { limitedSession: "yes" })).status).toBe(400);
+  });
+
+  it("a wrong code is still a wrong code, and a closed account still answers account_closed", async () => {
+    await moderate("banned");
+    expect(answer(await smsSignIn(rider.login, { limitedSession: true, code: "0000" }))).toEqual([400, "invalid_otp_code"]);
+    await sim.advance(61);
+    await sim.db.updateTable("riders").set({ deletion_requested_at: sim.clock.now }).where("rider_id", "=", rider.id).execute();
+    try {
+      expect(answer(await smsSignIn(rider.login, { limitedSession: true }))).toEqual([403, "account_closed"]);
+    } finally {
+      await sim.db.updateTable("riders").set({ deletion_requested_at: null }).where("rider_id", "=", rider.id).execute();
+    }
+  });
+
+  it("Apple / Google: a limited session for a linked blocked rider; a link token is not used up and links nothing", async () => {
+    const need = await post("/auth/provider", { provider: "google", idToken: "g-limited", app: "rider", limitedSession: true });
+    const linkToken = need.body["linkToken"] as string;
+    expect(need.body["code"]).toBe("PHONE_REQUIRED");
+    await moderate("banned");
+    const viaPhone = await smsSignIn(rider.login, { limitedSession: true, linkToken });
+    expect([viaPhone.status, viaPhone.body["limited"]]).toEqual([200, true]);
+    expect(await sim.db.selectFrom("auth_provider_links").select("subject_id").where("provider_subject", "=", "g-limited").execute()).toEqual([]);
+    await moderate("none");
+    await sim.advance(61);
+    expect((await smsSignIn(rider.login, { linkToken })).status).toBe(200);
+    await moderate("banned");
+    expect(answer(await post("/auth/provider", { provider: "google", idToken: "g-limited", app: "rider" }))).toEqual(REFUSED);
+    const res = await post("/auth/provider", { provider: "google", idToken: "g-limited", app: "rider", limitedSession: true });
+    expect([res.status, res.body["limited"]]).toEqual([200, true]);
+  });
+
+  it("Face ID: limited tokens; the SMS sign-in of a blocked rider ends no other phone's Face ID; enrolling is refused", async () => {
+    const deviceId = `dev_${randomBytes(12).toString("hex")}`;
+    const made = await rider.post("/auth/biometric/enroll", { deviceId, platform: "ios", kind: "face" });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    await moderate("banned");
+    expect(answer(await post("/auth/biometric/refresh", { deviceId, biometricToken: made.body["biometricToken"] }))).toEqual(REFUSED);
+    const sms = await smsSignIn(rider.login, { limitedSession: true });
+    expect(sms.status).toBe(200);
+    const res = await post("/auth/biometric/refresh", { deviceId, biometricToken: made.body["biometricToken"], limitedSession: true });
+    expect([res.status, res.body["limited"], typeof res.body["biometricToken"]]).toEqual([200, true, "string"]);
+    expect(answer(await sim.request("POST", "/auth/biometric/enroll", res.body["accessToken"], { deviceId, platform: "ios", kind: "face" }))).toEqual(REFUSED);
+    await moderate("none");
+    const back = await post("/auth/biometric/refresh", { deviceId, biometricToken: res.body["biometricToken"], limitedSession: true });
+    expect(back.status).toBe(200);
+    expect(back.body).not.toHaveProperty("limited");
+  });
+});
+
+describe("the server decides, on every request", () => {
+  it("the closed list: every other rider route of the server is refused before it reads anything", async () => {
+    // Read from the server and the contract, so a new route is refused until the contract opens it.
+    const ops = contractOps();
+    const open = new Set(RULES.open.map((r) => r.replace(/\{(\w+)\}/g, ":$1")));
+    await moderate("banned");
+    let refused = 0;
+    for (const route of serverRoutes(sim)) {
+      const op = ops.get(route);
+      if (op?.public || op?.optionalAuth || !(op?.actors ?? ["rider"]).includes("rider")) continue;
+      const [method, path] = route.split(" ") as [string, string];
+      if (route === "POST /auth/sign-out") continue;
+      const res = await sim.request(method, path.replace(/:\w+/g, "x1"), rider.token, {});
+      if (open.has(route)) expect(res.body["reason"], route).not.toBe("account_suspended");
+      else {
+        expect(answer(res), route).toEqual(REFUSED);
+        expect(res.body["projection"], route).toMatchObject({ level: "banned" });
+        refused += 1;
+      }
+    }
+    expect(refused).toBeGreaterThan(50);
+    expect((await get("/rider/profile", rider.token)).body).toMatchObject({ status: "suspended", moderation: { level: "banned" } });
+  });
+
+  it("blocked: the session he has is limited at once; block ended or pause over: a full one again, no new sign-in", async () => {
+    expect((await get("/trips", rider.token)).status).toBe(200);
+    await moderate("paused");
+    expect(answer(await get("/trips", rider.token))).toEqual(REFUSED);
+    const again = await sim.request("POST", "/auth/refresh", undefined, { refreshToken: rider.session.refreshToken }, { key: null });
+    expect([again.status, again.body["limited"]]).toEqual([200, true]);
+    rider.session = { accessToken: again.body["accessToken"], refreshToken: again.body["refreshToken"] };
+    // The pause is over, the hourly sweep has not run yet.
+    await sql`UPDATE riders SET moderation_until = ${sim.clock.now} WHERE rider_id = ${rider.id}`.execute(sim.db);
+    expect((await get("/trips", rider.token)).status).toBe(200);
+    await moderate("warning");
+    expect((await get("/trips", rider.token)).status).toBe(200);
+    const full = await sim.request("POST", "/auth/refresh", undefined, { refreshToken: rider.session.refreshToken }, { key: null });
+    expect(full.body).not.toHaveProperty("limited");
+    rider.session = { accessToken: full.body["accessToken"], refreshToken: full.body["refreshToken"] };
+  });
+
+  it("a block written by hand bites within 5 seconds; sign-out works", async () => {
+    const extra = (await smsSignIn(rider.login)).body["accessToken"] as string;
+    expect((await get("/trips", extra)).status).toBe(200);
+    await sim.db.updateTable("riders").set({ status: "suspended", moderation_level: "banned" }).where("rider_id", "=", rider.id).execute();
+    sim.clock.now = new Date(sim.clock.now.getTime() + 5000);
+    expect(answer(await get("/trips", extra))).toEqual(REFUSED);
+    expect((await sim.request("POST", "/auth/sign-out", extra, {})).status).toBe(204);
+    expect((await get("/support/topics", extra)).status).toBe(401);
+  });
+});
+
+describe("his open streams", () => {
+  it("end when he is blocked, also on a session blocked on another copy; other people's stay open", async () => {
+    const mine = await sim.stream("/rider/config/stream?zoneId=Z001", rider.token);
+    const theirs = await sim.stream("/rider/config/stream?zoneId=Z001", other.token);
+    expect([mine.status, theirs.status]).toEqual([200, 200]);
+    await moderate("banned");
+    expect(await until(() => mine.ended, 5000)).toBe(true);
+    expect(theirs.ended).toBe(false);
+    theirs.close();
+    const again = await sim.stream("/rider/config/stream?zoneId=Z001", rider.token);
+    expect(again.status).toBe(403);
+  });
+});
+
+describe("support while blocked", () => {
+  const open = (text: string) => rider.post("/support/tickets", { category: "help", subject: "Blocked", text });
+
+  it("at most 3 open tickets, at most 20 messages in 24 hours; not for a rider who is not blocked", async () => {
+    await noTickets();
+    await moderate("banned");
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const r = await open(`t${i}`);
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      ids.push(r.body["ticketId"]);
+    }
+    // The same ticket sent again is still the first one, not a fourth.
+    expect((await open("t0")).body["ticketId"]).toBe(ids[0]);
+    expect(answer(await open("t3"))).toEqual([409, "support_ticket_limit"]);
+    // A ticket Movera opened does not count; a solved one neither.
+    await sim.db.updateTable("support_tickets").set({ origin: "movera", opened_by: "admin", visible_to_person: true }).where("ticket_id", "=", ids[0]!).execute();
+    const third = await open("t4");
+    expect(third.status).toBe(201);
+    await sim.db.updateTable("support_tickets").set({ status: "resolved" }).where("ticket_id", "=", ids[1]!).execute();
+    expect((await open("t5")).status).toBe(201);
+
+    const id = third.body["ticketId"] as string;
+    const say = (text: string) => rider.post(`/support/tickets/${id}/messages`, { text });
+    for (let i = 5; i < 20; i += 1) expect((await say(`m${i}`)).status, `message ${i + 1}`).toBe(201);
+    const res = await sim.request("POST", `/support/tickets/${id}/messages`, rider.token, { text: "one more" }, { key: newKey() });
+    expect(answer(res)).toEqual([429, "support_message_limit"]);
+    const wait = Number(res.headers.get("retry-after"));
+    expect(wait).toBeGreaterThan(23 * 3600);
+    expect(wait).toBeLessThanOrEqual(24 * 3600);
+    // The first text of a ticket is a message too.
+    await sim.db.updateTable("support_tickets").set({ status: "resolved" }).where("rider_id", "=", rider.id).where("ticket_id", "!=", id).execute();
+    expect(answer(await open("t6"))).toEqual([429, "support_message_limit"]);
+    // One message is older than 24 hours: one more may be sent.
+    await sql`UPDATE ticket_messages SET at = at - interval '25 hours' WHERE message_id = (SELECT m.message_id FROM ticket_messages m JOIN support_tickets t USING (ticket_id) WHERE t.rider_id = ${rider.id} AND m.sender = 'rider' ORDER BY m.at LIMIT 1)`.execute(sim.db);
+    expect((await say("again")).status).toBe(201);
+    expect(answer(await say("and again"))).toEqual([429, "support_message_limit"]);
+    await moderate("none");
+    expect((await say("free again")).status).toBe(201);
+  });
+
+  it("two messages at the same moment: only one takes the last place", async () => {
+    await noTickets();
+    await moderate("banned");
+    const a = (await open("p1")).body["ticketId"] as string;
+    const b = (await open("p2")).body["ticketId"] as string;
+    for (let i = 2; i < 19; i += 1) expect((await rider.post(`/support/tickets/${a}/messages`, { text: `m${i}` })).status).toBe(201);
+    const both = await Promise.all([a, b].map((t) => rider.post(`/support/tickets/${t}/messages`, { text: "last" })));
+    expect(both.map((r) => r.status).sort()).toEqual([201, 429]);
+  });
+
+  it("support sees that he is blocked, and the answer reaches his ticket", async () => {
+    await noTickets();
+    await moderate("banned");
+    const id = (await open("why?")).body["ticketId"] as string;
+    expect((await owner.get(`/admin/tickets/${id}`)).body["person"]).toMatchObject({ blocked: true });
+    expect((await owner.post(`/admin/tickets/${id}/reply`, { text: "Because of the fees." })).status).toBe(200);
+    expect(JSON.stringify((await rider.get(`/support/tickets/${id}`)).body)).toContain("Because of the fees.");
+    expect((await rider.post("/push/devices", { token: "tok-limited-1", provider: "fcm", platform: "android" })).status).toBe(200);
+  });
+});
+
+describe("the ride he is in", () => {
+  it("keeps its stream, chat, call, PIN and SOS, for that ride only, and ends with the ride", async () => {
+    const { tripId } = await bookAndAccept(sim, rider, driver, { pickup: PLACES.sergels });
+    await drive(driver, tripId, "driver_to_pickup");
+    const live = await rider.events(tripId);
+    expect(live.status).toBe(200);
+    await moderate("banned");
+    for (const path of [`/trips/${tripId}`, `/rides/${tripId}`, `/trips/${tripId}/events`, `/trips/${tripId}/messages`]) expect((await rider.get(path)).status, path).toBe(200);
+    expect((await rider.get(`/trips/${tripId}/pin`)).body["reason"]).not.toBe("account_suspended");
+    expect((await rider.post(`/trips/${tripId}/messages`, { text: "I am here" })).status).toBe(201);
+    for (const path of [`/trips/${tripId}/call`, `/trips/${tripId}/end-early`, `/rider/trips/${tripId}/ride-check`]) expect((await rider.post(path, {})).body["reason"], path).not.toBe("account_suspended");
+    expect((await rider.post(`/rider/trips/${tripId}/sos`, { at: sim.clock.now.toISOString() })).status).toBeLessThan(300);
+    // Another route under the same ride, another ride, and a new ride stay closed.
+    expect(answer(await rider.get(`/trips/${tripId}/receipt`))).toEqual(REFUSED);
+    expect(answer(await rider.post(`/trips/${tripId}/rating`, { stars: 5 }))).toEqual(REFUSED);
+    expect(answer(await rider.get("/trips/trp_other0000000000"))).toEqual(REFUSED);
+    expect(answer(await rider.quote())).toEqual(REFUSED);
+
+    await drive(driver, tripId, "in_trip");
+    await live.reach("in_trip");
+    expect(live.ended).toBe(false);
+    await driver.moveTo(PLACES.medborgar);
+    expect((await driver.command(tripId, "complete")).status).toBe(200);
+    // The last news of the ride arrives, then the stream ends; now the ride is closed too.
+    await live.reach("completed");
+    expect(await until(() => live.ended, 5000)).toBe(true);
+    expect(answer(await rider.get(`/trips/${tripId}`))).toEqual(REFUSED);
+  });
+
+  it("a search he started goes on and can be stopped; a booked ride counts only when the driver is on the way", async () => {
+    const { tripId } = await rider.book();
+    await moderate("banned");
+    expect((await rider.get(`/trips/${tripId}`)).status).toBe(200);
+    const set = (v: Json) => sim.db.updateTable("trips").set(v as never).where("trip_id", "=", tripId).execute();
+    const before = await sim.db.selectFrom("trips").select(["kind", "status", "reservation"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    const at = new Date(sim.clock.now.getTime() + 3600_000);
+    for (const [status, held, open] of [["searching", false, false], ["accepted", true, false], ["accepted", false, true], ["driver_to_pickup", false, true], ["in_trip", false, true]] as const) {
+      await set({ kind: "scheduled", scheduled_at: at, status, reservation: JSON.stringify({ held }) });
+      expect((await rider.get(`/trips/${tripId}/messages`)).body["reason"] === "account_suspended", `${status} held ${held}`).toBe(!open);
+    }
+    await set({ kind: before.kind, scheduled_at: null, status: before.status, reservation: before.reservation === null ? null : JSON.stringify(before.reservation) });
+    const trip = (await rider.get(`/trips/${tripId}`)).body;
+    expect((await rider.post(`/trips/${tripId}/cancel`, { expectedVersion: trip["version"], reasonCode: "plans_changed" })).status).toBe(200);
+    expect(answer(await rider.get(`/trips/${tripId}`))).toEqual(REFUSED);
+  });
+});
