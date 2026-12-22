@@ -1,5 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import type { AddressInfo } from "node:net";
+import { buildApp } from "../../src/app.js";
+import { TimerWorker } from "../../src/jobs/timers.js";
+import { buildWorkerConfig } from "../../src/jobs/workerConfig.js";
 import { encodePolyline } from "../../src/maps/polyline.js";
+import { EstimateRouter } from "../../src/maps/routing.js";
 import { bookAndAccept, drive, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 
 /**
@@ -301,6 +306,72 @@ describe("the card after the ride moved on, and two checks at once", () => {
     pass(40);
     await sim.tick();
     expect(await asked(tripId)).toEqual([]);
+  });
+});
+
+describe("the server restarts while the question is open (2 minutes to answer)", () => {
+  /** The server process stops; `seconds` later a new one starts on the same database, with the live worker's handlers. */
+  const restart = async (seconds: number, whileDown?: () => Promise<void>) => {
+    await sim.app.close();
+    pass(seconds);
+    if (whileDown) await whileDown();
+    sim.app = await buildApp({ env: sim.env, logger: false, db: sim.db, clock: () => sim.clock.now, hub: sim.hub });
+    await sim.app.listen({ host: "127.0.0.1", port: 0 });
+    sim.base = `http://127.0.0.1:${(sim.app.server.address() as AddressInfo).port}/api/v1`;
+    const { handlers } = buildWorkerConfig(new EstimateRouter(), { timerLanes: 1, dispatchLanes: 1 });
+    sim.worker = new TimerWorker(sim.db, { handlers, logger: { warn: () => undefined, error: (data, message) => sim.timerErrors.push({ data, message }) }, clock: () => sim.clock.now });
+  };
+  /** The car stands until the server asks; answers the check id. */
+  const askedNow = async (tripId: string): Promise<string> => {
+    for (let i = 0; i < 110 && (await asked(tripId)).length === 0; i++) {
+      pass(10);
+      await send(fixAt(STILL));
+    }
+    expect(await asked(tripId)).toEqual(BOTH("long_stop"));
+    return (await rider.trip(tripId))["rideCheck"]["checkId"] as string;
+  };
+  const ok = (who: Rider | Driver, side: "rider" | "driver", tripId: string, checkId: string) => who.post(`/${side}/trips/${tripId}/ride-check`, { checkId, trigger: "long_stop", at: iso(), answer: "ok" });
+
+  it("holds: a short restart (20 s): the question is still there, both answer OK, no case and no second question", async () => {
+    const tripId = await onTrip();
+    const checkId = await askedNow(tripId);
+    pass(30);
+    await restart(20);
+    await sim.tick();
+    expect((await rider.trip(tripId))["rideCheck"]["checkId"]).toBe(checkId);
+    expect((await ok(rider, "rider", tripId, checkId)).status).toBe(200);
+    expect((await ok(driver, "driver", tripId, checkId)).status).toBe(200);
+    pass(180);
+    await sim.tick();
+    expect(await cases(tripId)).toBe(0);
+    expect(await asked(tripId)).toHaveLength(2);
+  });
+
+  it("holds: a short restart and nobody answers: the case opens on time, once", async () => {
+    const tripId = await onTrip();
+    await askedNow(tripId);
+    pass(30);
+    await restart(20);
+    await sim.tick();
+    expect(await cases(tripId)).toBe(0);
+    pass(75);
+    await sim.tick();
+    expect(await cases(tripId)).toBe(1);
+  });
+
+  it("RED: the server is down when both press OK and comes back after the answer time: no case", async () => {
+    const tripId = await onTrip();
+    const checkId = await askedNow(tripId);
+    pass(30);
+    await restart(150, async () => {
+      // Nobody can reach the server: the answer does not arrive.
+      await expect(ok(rider, "rider", tripId, checkId)).rejects.toThrow();
+    });
+    // The worker runs the timers that came due at once; the apps' answers arrive just after.
+    await sim.tick();
+    expect((await ok(rider, "rider", tripId, checkId)).status).toBe(200);
+    expect((await ok(driver, "driver", tripId, checkId)).status).toBe(200);
+    expect(await cases(tripId)).toBe(0);
   });
 });
 
