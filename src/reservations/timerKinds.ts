@@ -16,5 +16,7 @@ export const TIMER = {
   overdue: "resv_overdue",
   /** v0.18.39 §63 (P17): pickup + noDriverStopAfterMin with no driver → the ride ends (no fee). */
   noDriverStop: "resv_no_driver_stop",
+  /** v0.18.246: the rider hears that their booked ride was cancelled, once its card hold is gone (blockedRider.ts). */
+  blockedTell: "resv_blocked_tell",
 } as const;
 export const RESERVATION_TIMER_KINDS: string[] = Object.values(TIMER);

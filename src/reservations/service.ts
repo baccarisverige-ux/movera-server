@@ -25,6 +25,7 @@ import { TERMINAL } from "../rules/transitions.js";
 import { startSearch, stopBookedNoDriver, stopSearch } from "../dispatch/runtime.js";
 import { driverTimes, freeByTime, leaveAtOf, planOf, reservationSettings, rideTypeOf, windowError, type Plan, type ReservationSettings, type RideTypeKey } from "./plan.js";
 import { pokeAlerts } from "../alerts/detector.js";
+import { bookedNotStarted, cancelForBlockedRider, riderIsBlocked, tellBlockedRider } from "./blockedRider.js";
 import { BOOKED_LATE_REASON, takeBackDecision } from "./takeBack.js";
 
 /**
@@ -672,6 +673,8 @@ async function planTimersOnly(trx: Trx, trip: TripRow, now: Date): Promise<void>
   await scheduleTimer(trx, { kind: TIMER.overdue, refId: trip.trip_id, dueAt: trip.scheduled_at! });
   await scheduleTimer(trx, { kind: TIMER.noDriverStop, refId: trip.trip_id, dueAt: stopAt(trip.scheduled_at!, s) });
   if (plan.riderReminderAt) await scheduleTimer(trx, { kind: TIMER.riderReminder, refId: trip.trip_id, dueAt: plan.riderReminderAt });
+  // As at booking: given back before then, the ride is still searched on time; a rider who is blocked then, see blockedRider.ts.
+  if (plan.mode === "list") await scheduleTimer(trx, { kind: TIMER.dispatch, refId: trip.trip_id, dueAt: plan.dispatchAt });
 }
 
 /* ---------------------------------------------------------------- admin */
@@ -720,9 +723,12 @@ export async function reservationTimer(trx: Trx, timer: Timer): Promise<void> {
   if (!trip || trip.kind !== "scheduled" || !trip.scheduled_at) return;
   const state = stateOf(trip);
   if (!state) return;
-  const payload = (timer.payload ?? {}) as { driverId?: string };
+  const payload = (timer.payload ?? {}) as { driverId?: string; level?: string };
   const s = await settingsFor(trx, trip.zone_id);
   switch (timer.kind) {
+    case TIMER.blockedTell:
+      await tellBlockedRider(trx, trip, payload.level === "paused" ? "paused" : "blocked", now);
+      return;
     case TIMER.popup:
       if (trip.status === "requested" && s.homePopup) await sendNotice(trx, trip, s, "reservation_popup", now);
       return;
@@ -733,6 +739,13 @@ export async function reservationTimer(trx: Trx, timer: Timer): Promise<void> {
       }
       return;
     case TIMER.dispatch:
+      if (await riderIsBlocked(trx, trip, now)) {
+        // v0.18.246 (bookedRide.cancelledByBlock): no search for a blocked rider; a driver who holds the ride is told.
+        if (!(await bookedNotStarted(trx, tripId))) return;
+        await clearTimers(trx, tripId);
+        await cancelForBlockedRider(trx, trip, now);
+        return;
+      }
       if (trip.status === "requested") await startSearchNow(trx, trip, now);
       return;
     case TIMER.noDriver: {

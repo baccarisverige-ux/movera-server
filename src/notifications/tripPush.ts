@@ -37,7 +37,7 @@ const RIDER_ALWAYS_KINDS: ReadonlySet<string> = new Set([
   "call_ringing",
   // v0.18.246 (chat.awayPush.consent): a chat message, when its own switch is on.
   (contract as unknown as { chat: { awayPush: { kind: string } } }).chat.awayPush.kind,
-  ...["reservation_no_driver", "reservation_no_driver_found"].filter((k) => BOOK_LATER_KINDS.includes(k)),
+  ...["reservation_no_driver", "reservation_no_driver_found", "reservation_rider_blocked"].filter((k) => BOOK_LATER_KINDS.includes(k)),
 ]);
 
 /** True when a rider push goes even with rideUpdates false (unknown kinds: no, as before). */
@@ -53,7 +53,7 @@ const CANCELLED_NOT_BY_RIDER = new Set(["cancelled_by_driver", "cancelled_by_adm
 const HAD_DRIVER = new Set(["accepted", "driver_to_pickup", "arrived"]);
 
 /** The moment a lifecycle step is for the rider, or null (most steps are not pushed). */
-export function momentOf(before: Pick<TripRow, "status" | "driver_id">, after: Pick<TripRow, "status"> & { kind?: string }): TripMoment | null {
+export function momentOf(before: Pick<TripRow, "status" | "driver_id">, after: Pick<TripRow, "status"> & { kind?: string; cancellation?: unknown }): TripMoment | null {
   if (before.status === after.status) return null;
   // v0.18.17 (contract.json#bookLater.driver.accept): a booked ride taken from Scheduled rides sends its own message.
   if (after.status === "accepted" && before.status === "requested") return null;
@@ -62,6 +62,8 @@ export function momentOf(before: Pick<TripRow, "status" | "driver_id">, after: P
   if (after.status === "accepted") return "driver_found";
   if (after.status === "arrived") return "driver_arrived";
   if (after.status === "searching" && before.driver_id && HAD_DRIVER.has(before.status)) return "driver_changed";
+  // v0.18.246 (bookedRide.cancelledByBlock): it has its own words, sent when the card hold is gone (reservations/blockedRider.ts).
+  if ((after.cancellation as { reasonCode?: string } | null | undefined)?.reasonCode === "system_rider_blocked") return null;
   if (CANCELLED_NOT_BY_RIDER.has(after.status)) return "trip_cancelled";
   if (after.status === "expired") return "no_driver_found";
   if (after.status === "failed") return "trip_failed";
