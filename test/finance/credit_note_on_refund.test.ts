@@ -4,7 +4,8 @@ import { fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider }
 /**
  * Release 1 integration fix 1 (contract.json#sellerDetails.invoice.creditNotes): a refund done AFTER the invoice was made
  * gets its credit note in the refund's own transaction (createRefund calls the one server function), not only when the
- * invoice is next read. A refund before the invoice still makes no credit note (the invoice shows refundedBefore).
+ * invoice is next read. Job 4 (owner 2026-12-21): a refund before the invoice gets its credit note when the invoice is made,
+ * and the invoice never shows a refund.
  */
 let sim: Sim;
 let osrm: Awaited<ReturnType<typeof fakeOsrm>>;
@@ -57,7 +58,7 @@ describe("integration fix 1: the credit note is made by the refund", () => {
   const notes = () => sim.db.selectFrom("ride_credit_notes").select(["refund_id", "number"]).where("invoice_id", "in", sim.db.selectFrom("ride_invoices").select("invoice_id").where("trip_id", "=", tripId)).execute();
   const version = async () => (await admin.trip(tripId)).version;
 
-  it("a refund before the invoice: no credit note; the invoice shows it as refundedBefore", async () => {
+  it("a refund before the invoice: its credit note is made with the invoice; the invoice shows no refund", async () => {
     expect((await settings(() => ({ lineRules: Object.fromEntries(LINE_TYPES.map((t) => [t, { rule: "country_rate" }])), vatRatePct: 6, invoiceRetentionYears: 7, platformRetentionYears: 10 }))).status).toBe(200);
     const fv = (await admin.get(`/admin/fleets/${fleetId}`)).body["fleet"]["version"];
     expect((await admin.send("PUT", `/admin/fleets/${fleetId}/seller-details`, { expectedVersion: fv, vatNumber: "SE556036079301", vatRegisteredFrom: "2026-01-01", reason: "Registration certificate" })).status).toBe(200);
@@ -65,22 +66,23 @@ describe("integration fix 1: the credit note is made by the refund", () => {
     expect(before.status).toBe(201);
     const inv = await admin.get(`/admin/trips/${tripId}/invoice`);
     expect(inv.status, JSON.stringify(inv.body)).toBe(200);
-    expect(inv.body["invoice"]["refundedBeforeMinor"]).toBe(500);
-    expect(inv.body["creditNotes"]).toEqual([]);
-    expect(await notes()).toEqual([]);
+    expect(inv.body["invoice"]).not.toHaveProperty("refundedBeforeMinor");
+    expect(inv.body["creditNotes"]).toHaveLength(1);
+    expect(inv.body["creditNotes"][0]).toMatchObject({ refundId: before.body["refundId"], totals: { amountMinor: 500 } });
+    expect((await notes()).map((n) => n.refund_id)).toEqual([before.body["refundId"]]);
   });
 
   it("a refund after the invoice: its credit note exists when the refund answers, before any read; a read adds none", async () => {
     await sim.advance(60); // the test clock stands still; "after the invoice" is a later time
     const res = await admin.tripCommand(tripId, "refund", { expectedVersion: await version(), amount: { amountMinor: 1000, currency: "SEK" }, reason: "Detour after the invoice" });
     expect(res.status).toBe(201);
-    const made = await notes();
+    expect(await notes()).toHaveLength(2); // the first test's refund and this one
+    const made = (await notes()).filter((n) => n.refund_id === res.body["refundId"]);
     expect(made).toHaveLength(1);
-    expect(made[0]!.refund_id).toBe(res.body["refundId"]);
     const inv = await admin.get(`/admin/trips/${tripId}/invoice`);
-    expect(inv.body["creditNotes"]).toHaveLength(1);
-    expect(inv.body["creditNotes"][0]["number"]).toBe(made[0]!.number);
-    expect(await notes()).toHaveLength(1);
+    expect(inv.body["creditNotes"]).toHaveLength(2);
+    expect(inv.body["creditNotes"][1]["number"]).toBe(made[0]!.number);
+    expect(await notes()).toHaveLength(2);
   });
 
   it("a trip with no invoice yet: the refund makes no invoice and no credit note", async () => {

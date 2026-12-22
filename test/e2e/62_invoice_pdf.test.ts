@@ -120,7 +120,7 @@ describe("v0.18.226 invoice PDF routes", () => {
     expect(rows.some((r) => (r.detail as Json)["format"] === "pdf")).toBe(true);
   });
 
-  it("the credit note PDF (admin only): title, number, the invoice it relates to; audited; an unknown id is 404", async () => {
+  it("the credit note PDF (the admin and the rider of the ride): title, number, the invoice it relates to; audited; an unknown id is 404", async () => {
     const inv = (await rider.get(`/trips/${tripId}/invoice`)).body["invoice"];
     await sim.db.insertInto("refunds").values({ refund_id: newId("rfd"), trip_id: tripId, rider_id: rider.id, currency: "SEK", amount_minor: 1000, reason: "Detour", status: "done", created_by: "test", created_at: new Date(new Date(inv.issuedAt).getTime() + 60_000) } as never).execute();
     const cn = (await admin.get(`/admin/trips/${tripId}/invoice`)).body["creditNotes"][0];
@@ -135,8 +135,14 @@ describe("v0.18.226 invoice PDF routes", () => {
     const unknown = await raw(admin, `/admin/trips/${tripId}/credit-notes/rcn_unknown.pdf`);
     expect(unknown.status).toBe(404);
     expect(json(unknown.bytes)).toMatchObject({ reason: "credit_note_not_found" });
-    // No rider route for a credit note yet (open item: the admin sends it).
-    expect((await raw(rider, `/trips/${tripId}/credit-notes/${cn.creditNoteId}.pdf`)).status).toBe(404);
+    // Job 4 (owner 2026-12-22): the rider downloads the note of his own ride; another rider and an unknown id get 404.
+    const own = await raw(rider, `/trips/${tripId}/credit-notes/${cn.creditNoteId}.pdf`);
+    expect(own.status).toBe(200);
+    expect((await pdfText(own.bytes)).text).toContain(`Kreditfaktura ${cn.number}`);
+    expect((await raw(other, `/trips/${tripId}/credit-notes/${cn.creditNoteId}.pdf`)).status).toBe(404);
+    const wrong = await raw(rider, `/trips/${tripId}/credit-notes/rcn_unknown.pdf`);
+    expect(wrong.status).toBe(404);
+    expect(json(wrong.bytes)).toMatchObject({ reason: "credit_note_not_found" });
   });
 
   it("2C note a: a zone with an empty time zone is a 500 (no default), logged with the trip id and the zone id", async () => {
