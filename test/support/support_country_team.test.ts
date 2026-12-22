@@ -121,9 +121,11 @@ describe("a ticket without a zone: the country team", () => {
     for (const who of [owner, sweden, sweden2]) expect(await openAlert(who, id)).not.toHaveProperty("zoneId");
     const a = (await openAlert(sweden, id))!;
     expect((await france.get("/admin/alerts/book?country=SE")).status).toBe(403);
-    // Acting needs riders.block or alerts.manage (alertDesk.permissions): ops, not the support role.
+    // Acting needs riders.block or alerts.manage (alertDesk.permissions): ops, not the support role. Since v0.18.246
+    // (alertDesk.permissions.ticketOpen, M12) the support role may only TAKE it (test/alerts/support_take_ticket_open.test.ts).
     const [ops, ops2, opsFr] = [await sim.admin("ops", ["Z001"]), await sim.admin("ops", ["Z002"]), await sim.admin("ops", ["FR-PC"])];
-    expect((await act(sweden, a, "take")).body["reason"]).toBe("permission_missing");
+    expect((await act(sweden, a, "done")).body["reason"]).toBe("permission_missing");
+    expect((await act(sweden, a, "snooze", { minutes: 5 })).body["reason"]).toBe("permission_missing");
     expect((await act(opsFr, a, "take")).body["reason"]).toBe("zone_out_of_scope");
     expect((await act(ops, a, "take")).status).toBe(200);
     expect(await record(sweden2, a)).toMatchObject({ status: "taken", owner: ops.id });
