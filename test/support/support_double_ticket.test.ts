@@ -70,6 +70,21 @@ describe("the same ticket sent twice with two keys", () => {
     expect(new Set(ids).size).toBe(5);
   });
 
+  it("another topic with the same subject and text is a new ticket", async () => {
+    const first = await open(rider);
+    await sim.advance(10);
+    expect(await open(rider, { category: "other" })).not.toBe(first);
+  });
+
+  it("a safety ticket sent again is never folded into the first one", async () => {
+    const first = await open(rider, { category: "safety" });
+    await sim.advance(10);
+    const again = await open(rider, { category: "safety" });
+    expect(again).not.toBe(first);
+    const ids = await Promise.all([1, 2].map(() => open(driver, { category: "safety", tripId })));
+    expect(new Set(ids).size).toBe(2);
+  });
+
   it("a first ticket that is solved takes no messages, so the person gets a new one", async () => {
     const first = await open(rider);
     expect((await owner.post(`/admin/tickets/${first}/solve`, {})).status).toBe(200);
