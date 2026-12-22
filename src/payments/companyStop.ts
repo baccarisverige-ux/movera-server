@@ -112,7 +112,7 @@ export async function companyStopAlerts(db: Executor, now: Date): Promise<void> 
 /* ---- leaving the company ---- */
 
 const HOLD_REASON_MAX = 300;
-const RELEASE_SENDS_ALL = "Releasing the pause sends ALL waiting money to the driver, also the part earned in the company. To pay the company instead: pay it outside and close the payout with Mark as paid.";
+const RELEASE_SENDS_ALL = "Releasing the pause sends ALL waiting money to the driver, also the part earned in the company. To pay the company instead: pay it outside, then close each of those payouts with Mark as paid and a reason; the driver is not told that it was sent. Then release the pause for the rest.";
 
 /**
  * A driver leaves a company that is not theirs (or is removed), in that transaction, driver row locked, BEFORE fleet_id
@@ -144,13 +144,31 @@ export async function holdLeavingMember(trx: Trx, driverId: string, now: Date): 
 }
 
 /**
- * DriverPayoutAccount.payoutPause: why the driver's payouts are paused; nothing when they are not. left_company = they
- * left a company with money there during this pause (its alert is not older than the pause), else admin. Never the
- * admin's own words.
+ * The company a paused driver left with money there during this pause (its alert is not older than the pause), else null:
+ * the pause is an admin's own, or there is none.
  */
+export async function leftCompanyOf(ex: Executor, driverId: string): Promise<{ fleetId: string | null; name: string | null } | null> {
+  const row = (await sql<{ fleet_id: string | null; name: string | null }>`
+    SELECT f.fleet_id, f.name FROM drivers d
+      JOIN card_alerts a ON a.driver_id = d.driver_id AND a.alert_key LIKE ${`${ALERT}%`} AND a.title = ${LEFT_TITLE} AND a.created_at >= d.payout_hold_at
+      LEFT JOIN fleets f ON a.alert_key = ${ALERT} || d.driver_id || ':' || f.fleet_id
+     WHERE d.driver_id = ${driverId} ORDER BY a.created_at DESC LIMIT 1`.execute(ex)).rows[0];
+  return row ? { fleetId: row.fleet_id, name: row.name } : null;
+}
+
+/** DriverPayoutAccount.payoutPause: why the driver's payouts are paused; nothing when they are not. Never the admin's own words. */
 export async function payoutPauseView(ex: Executor, driverId: string): Promise<{ payoutPause?: { reason: "left_company" | "admin" } }> {
-  const row = (await sql<{ left: boolean }>`
-    SELECT EXISTS (SELECT 1 FROM card_alerts a WHERE a.driver_id = d.driver_id AND a.alert_key LIKE ${`${ALERT}%`} AND a.title = ${LEFT_TITLE} AND a.created_at >= d.payout_hold_at) AS left
-      FROM drivers d WHERE d.driver_id = ${driverId} AND d.payout_hold_at IS NOT NULL`.execute(ex)).rows[0];
-  return row ? { payoutPause: { reason: row.left ? "left_company" : "admin" } } : {};
+  const held = await ex.selectFrom("drivers").select("driver_id").where("driver_id", "=", driverId).where("payout_hold_at", "is not", null).executeTakeFirst();
+  return held ? { payoutPause: { reason: (await leftCompanyOf(ex, driverId)) ? "left_company" : "admin" } } : {};
+}
+
+/**
+ * Before "Mark as paid" for the company (admin/payouts.ts), with no transaction open: a claim of this payout whose answer
+ * never came is looked up at Stripe once. The card job does not do it for a paused driver, so the claim would wait for ever.
+ * No answer: it stays as it is and the payout is refused as before.
+ */
+export async function askBeforeCompanyPaid(db: Db, card: StripeCardApi | null, payoutId: string, now: Date): Promise<void> {
+  const row = await db.selectFrom("payouts").select(["driver_id", "status"]).where("payout_id", "=", payoutId).executeTakeFirst();
+  if (!card || row?.status !== "pending" || !(await leftCompanyOf(db, row.driver_id))) return;
+  await sentBefore(db, card, `card_payout:${payoutId}`, now).catch(() => null);
 }

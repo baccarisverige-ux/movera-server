@@ -404,6 +404,103 @@ describe("money earned in the company, when the driver leaves (owner 2026-10-29:
   });
 });
 
+describe("a driver who left: the company is paid outside and the payout is closed by hand", () => {
+  const WHY = "Paid the company by bank transfer";
+  const paid = (payoutId: string, body: object = { reason: WHY }) => admin.post(`/admin/payouts/${payoutId}/paid`, body);
+  const leave = async () => expect((await member.post("/driver/fleet/leave", {})).status).toBe(200);
+  const release = async () => expect((await admin.post(`/admin/drivers/${member.id}/payout-hold`, { held: false, reason: "The rest is the driver's" })).status).toBe(200);
+  const notices = async (payoutId: string) => (await db().selectFrom("notifications").select("data").where("subject_id", "=", member.id).where("kind", "=", "payout_sent").execute()).filter((r) => JSON.stringify(r.data).includes(payoutId));
+  const refused = async (payoutId: string, body: object, status: number, reason: string) => {
+    const res = await paid(payoutId, body);
+    expect([res.status, res.body["reason"]], JSON.stringify(res.body)).toEqual([status, reason]);
+    expect((await payout(payoutId)).status).toBe("pending");
+  };
+
+  it.each(["active", "none"] as const)("bank %s: without a reason refused; with one it is paid, the driver gets no notice and the audit names the company; after the release only the other one is sent", async (bank) => {
+    if (bank === "active") await account(member);
+    const toCompany = await pendingPayout(member, 5000);
+    const own = await pendingPayout(member, 3000);
+    await leave();
+    await refused(toCompany, {}, 400, "reason_required");
+    const res = await paid(toCompany);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await payout(toCompany)).toMatchObject({ status: "paid", paid_by: admin.id });
+    expect(await notices(toCompany)).toEqual([]);
+    const company = (await db().selectFrom("fleets").select("name").where("fleet_id", "=", fleetId).executeTakeFirstOrThrow()).name;
+    const line = await db().selectFrom("admin_audit").select("detail").where("action", "=", "payout.paid").where("target_id", "=", toCompany).executeTakeFirstOrThrow();
+    expect(line.detail).toMatchObject({ paidOutsideToCompany: company, fleetId, reason: WHY });
+    if (bank === "none") return;
+    await release();
+    for (const m of [1, 2]) await cardJobRun(db(), later(m * MIN));
+    expect(sent(toCompany)).toEqual([]);
+    expect(sent(own)).toHaveLength(1);
+    expect(await notices(own)).toHaveLength(1);
+  });
+
+  it("a claim that only waits is closed in the same step: never sent later", async () => {
+    await account(member);
+    await inCompany(member, null);
+    const payoutId = await pendingPayout(member);
+    fake.state.transferOutages = 1;
+    await transferRun(db(), sim.clock.now);
+    await inCompany(member, fleetId);
+    await transferRun(db(), later(10 * MIN));
+    await leave();
+    expect((await paid(payoutId)).status).toBe(200);
+    expect(await db().selectFrom("card_ops").select("status").where("op_key", "=", `card_payout:${payoutId}`).executeTakeFirstOrThrow()).toEqual({ status: "declined" });
+    await release();
+    for (const m of [20, 40]) await cardJobRun(db(), later(m * MIN));
+    expect(atStripe.size).toBe(0);
+  });
+
+  it("claimed, the answer never came, and paused before Stripe was asked: Stripe is asked now; not there = closed", async () => {
+    await account(member);
+    const payoutId = await pendingPayout(member);
+    await inCompany(member, null);
+    fake.state.transferOutages = 1;
+    await transferRun(db(), sim.clock.now);
+    await inCompany(member, fleetId);
+    await leave();
+    lookups.length = 0;
+    expect((await paid(payoutId)).status).toBe(200);
+    expect(lookups).toEqual([`card_payout:${payoutId}`]);
+  });
+
+  it("the transfer was made (its answer was lost), or is recorded, or a send may still run: 409, nothing changes", async () => {
+    await account(member);
+    await inCompany(member, null);
+    const lost = await pendingPayout(member);
+    loseAnswers = 1;
+    await transferRun(db(), sim.clock.now);
+    await inCompany(member, fleetId);
+    await leave();
+    await refused(lost, { reason: WHY }, 409, "paid_by_card_transfer");
+    const running = await pendingPayout(member);
+    await db().insertInto("card_ops").values({ op_key: `card_payout:${running}`, kind: "transfer", ref_id: running, status: "pending", stripe_id: null, result: null, payload: null, lease_until: later(4 * MIN), created_at: sim.clock.now, done_at: null }).execute();
+    lookups.length = 0;
+    await refused(running, { reason: WHY }, 409, "paid_by_card_transfer");
+    expect(lookups).toEqual([]);
+    const recorded = await pendingPayout(member);
+    await db().insertInto("card_transfers").values({ payout_id: recorded, driver_id: member.id, account_id: `acct_cs_${member.id}`, transfer_id: "tr_x", currency: "SEK", amount_minor: 5000, created_at: sim.clock.now }).execute();
+    await refused(recorded, { reason: WHY }, 409, "paid_by_card_transfer");
+  });
+
+  it("still a member, paused by hand, or not paused: as before", async () => {
+    await account(member);
+    const payoutId = await pendingPayout(member);
+    await refused(payoutId, { reason: WHY }, 409, REASON);
+    await leave();
+    await inCompany(member, fleetId);
+    await refused(payoutId, { reason: WHY }, 409, REASON);
+    await inCompany(member, null);
+    await release();
+    await refused(payoutId, { reason: WHY }, 409, "paid_by_card_transfer");
+    sim.clock.now = later(5 * MIN);
+    expect((await admin.post(`/admin/drivers/${member.id}/payout-hold`, { held: true, reason: "papers" })).status).toBe(200);
+    await refused(payoutId, { reason: WHY }, 409, "paid_by_card_transfer");
+  });
+});
+
 describe("money from before joining is the driver's own", () => {
   const DAY = 86_400_000;
   const period = async (payoutId: string) => (await db().selectFrom("payouts").select(["period_start", "period_end"]).where("payout_id", "=", payoutId).executeTakeFirstOrThrow());
@@ -501,7 +598,7 @@ describe("money from before joining is the driver's own", () => {
     expect((await payout(payoutId)).status).toBe("pending");
     const open = await alerts();
     expect(open).toMatchObject([{ solved_at: null }]);
-    expect(open[0]!.detail).toContain("Releasing the pause sends ALL waiting money to the driver, also the part earned in the company. To pay the company instead: pay it outside and close the payout with Mark as paid.");
+    expect(open[0]!.detail).toContain("Releasing the pause sends ALL waiting money to the driver, also the part earned in the company. To pay the company instead: pay it outside, then close each of those payouts with Mark as paid and a reason; the driver is not told that it was sent. Then release the pause for the rest.");
     expect(open[0]!.detail!.length).toBeLessThanOrEqual(500);
   });
 });
