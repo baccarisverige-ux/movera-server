@@ -10,6 +10,7 @@ import { creditWallet } from "./wallet.js";
 import { audit } from "../admin/audit.js";
 import { adminRiderView, riderInZones, riderWallets, zonesOf } from "../admin/lists.js";
 import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
+import { noticeTexts } from "../notifications/noticeTexts.js";
 import { COUNTRY_WALLET_CURRENCY, riderPlace } from "./place.js";
 
 /**
@@ -70,14 +71,14 @@ export async function creditRiderWallet(trx: Trx, who: Principal, riderId: strin
   await trx.updateTable("riders").set({ version: row.version + 1, updated_at: now }).where("rider_id", "=", riderId).execute();
   // v0.18.66 §87: the one notice-language rule: his language, else his place's country (TN fr; was Swedish), else en.
   const lang = pickNoticeLanguage(row.language, country);
+  const { texts, ...text } = noticeTexts(lang, (l) => ({ title: WC.riderText["pushTitle"]![l]!, body: WC.riderText["pushBody"]![l]!.replace("{amount}", amountText(body.amount, l)) }));
   const notificationId = await notify(trx, {
     audience: "rider",
     subjectId: riderId,
     kind: "wallet_credit",
-    title: WC.riderText["pushTitle"]![lang]!,
-    body: WC.riderText["pushBody"]![lang]!.replace("{amount}", amountText(body.amount, lang)),
+    ...text,
     deepLink: "movera-rider://wallet",
-    data: { entryId },
+    data: { entryId, texts },
   }, now);
   await audit(trx, { adminId: who.subjectId, action: "rider.wallet_credit", targetType: "rider", targetId: riderId, zoneId: place.zoneId, detail: { amountMinor: body.amount.amountMinor, currency, reason: body.reason, entryId, notificationId }, at: now });
   return adminRiderView(await trx.selectFrom("riders").selectAll().where("rider_id", "=", riderId).executeTakeFirstOrThrow(), currency, undefined, (await riderWallets(trx, [riderId])).get(riderId), who);

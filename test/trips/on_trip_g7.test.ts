@@ -9,7 +9,7 @@ import { seedDriver } from "../../src/drivers/service.js";
 import { readEnv } from "../../src/env.js";
 import { TimerWorker } from "../../src/jobs/timers.js";
 import { EstimateRouter } from "../../src/maps/routing.js";
-import { isLongStop, kmFromRoute, measuredFields, stoppedMinutes, RIDE_CHECK_SCAN, rideCheckScanHandler } from "../../src/safety/rideCheckServer.js";
+import { isLongStop, kmFromRoute, measuredFields, stoppedMinutes, RIDE_CHECK_SCAN, rideCheckScanHandler, STRAIGHT_LINE_SLACK_KM } from "../../src/safety/rideCheckServer.js";
 import { MAX_STOPS_DEFAULT, rideCheckSettingsOf, routeChangeSettingsOf } from "../../src/trips/onTripSettings.js";
 import { rideHandlers } from "../../src/trips/ride.js";
 import { adminSession } from "../support/admin.js";
@@ -252,6 +252,64 @@ describe("v0.18.100 BQ-V37 (owner W1 Q66 = Q-B6): the ride-check scan runs at mo
     expect(await scanTimer(trip.tripId)).toBeUndefined();
     await moveTo({ lat: 48.854, lng: 2.356 }, 1);
     expect(Number((await scanTimer(trip.tripId))!.due_at)).toBe(second + 10_000);
+  });
+});
+
+describe("D14 L-OFFROUTE-SIDEWAYS: without a road line, a car driven sideways is seen too; no false question", () => {
+  // The estimate router gives no road line, so these trips use the rule without one. Norrmalm → Södermalm is about
+  // 2.1 km, almost straight north to south; the limit is 2 km (offRouteKm) and the straight-line slack 1 km.
+  const WEST = { lat: 59.3143, lng: 18.0135 }; // 3.3 km beside the line, 3.4 km from the drop-off
+  const BEND = { lat: 59.3235, lng: 18.0235 }; // 2.5 km beside the line, at its middle
+  const NEAR_BROMMA = { lat: 59.335, lng: 17.96 }; // on the way to a stop 7 km off the line
+  const SHORT_DROP = { address: "Kungsträdgården", lat: 59.3256, lng: 18.068 }; // 0.8 km from Norrmalm
+  const BESIDE_SHORT = { lat: 59.329, lng: 18.024 }; // 2.4 km beside that short line
+
+  /** Board, one position on the way, then two positions at `at` a minute apart, each followed by the scan. */
+  async function drive(trip: { tripId: string; version: number }, at: { lat: number; lng: number }) {
+    await onBoard(trip);
+    await moveTo({ lat: 59.326, lng: 18.068 }, 20);
+    await worker.runDue();
+    await moveTo(at, 60);
+    await advance(30);
+    await moveTo(at, 60);
+    await advance(30);
+    return (await view(trip.tripId, rider)).rideCheck as { trigger?: string } | undefined;
+  }
+
+  it("the proof (was it.fails): 3.3 km beside the line but closer to the drop-off than start + 2 km: off_route is asked now", async () => {
+    expect(await drive(await accepted(), WEST)).toMatchObject({ trigger: "off_route" });
+  });
+
+  it("5 km east, farther from the drop-off: asked, as before (the old rule still counts)", async () => {
+    expect(await drive(await accepted(), FAR_EAST)).toMatchObject({ trigger: "off_route" });
+  });
+
+  it("no false question: a road that bends 2.5 km from the straight line (2.5 - 1 = 1.5 km, under 2)", async () => {
+    expect((await drive(await accepted(), BEND))?.trigger).not.toBe("off_route");
+  });
+
+  it("no false question: a stop 7 km off the straight line; the line goes through the stop, so the way to it is on it", async () => {
+    const trip = await accepted(NORRMALM, SODERMALM, [BROMMA]);
+    expect((await drive(trip, NEAR_BROMMA))?.trigger).not.toBe("off_route");
+    await moveTo(BROMMA, 60);
+    await advance(30);
+    expect((await view(trip.tripId, rider)).rideCheck?.trigger).not.toBe("off_route");
+  });
+
+  it("no false question: a car standing at the pickup", async () => {
+    expect((await drive(await accepted(), NORRMALM))?.trigger).not.toBe("off_route");
+  });
+
+  it("no false question: a short trip under 1 km, the car 2.4 km beside it (both rules under 2 km)", async () => {
+    expect((await drive(await accepted(NORRMALM, SHORT_DROP), BESIDE_SHORT))?.trigger).not.toBe("off_route");
+  });
+
+  it("the straight-line rule is the larger of the two only without a road line: the numbers", () => {
+    expect(STRAIGHT_LINE_SLACK_KM).toBe(1);
+    expect(kmFromRoute(WEST, [NORRMALM, SODERMALM])).toBeCloseTo(3.31, 1);
+    expect(kmFromRoute(BEND, [NORRMALM, SODERMALM])).toBeCloseTo(2.5, 1);
+    expect(kmFromRoute(NEAR_BROMMA, [NORRMALM, BROMMA, SODERMALM])).toBeLessThan(0.1);
+    expect(kmFromRoute(BESIDE_SHORT, [NORRMALM, SHORT_DROP])).toBeCloseTo(2.36, 1);
   });
 });
 

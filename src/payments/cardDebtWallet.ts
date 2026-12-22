@@ -6,6 +6,7 @@ import { newId } from "../ids.js";
 import { liveDocument } from "../config/service.js";
 import { notify } from "../notifications/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
+import { noticeTexts } from "../notifications/noticeTexts.js";
 import { lockRiderRow } from "../riders/debt.js";
 import { moveWallet, walletBalance } from "../riders/wallet.js";
 import { moneyText } from "../rules/money.js";
@@ -186,8 +187,8 @@ async function noticePaidByCredit(trx: Trx, riderId: string, zoneId: string | nu
   // v0.18.230 (debtWallet.erasedRider.tries): an erased rider gets no notice of any kind.
   if ((await trx.selectFrom("riders").select("erased_at").where("rider_id", "=", riderId).executeTakeFirst())?.erased_at) return;
   const lang = await noticeLanguage(trx, { actor: "rider", id: riderId }, zoneId);
-  const body = DW.texts["paidByCredit"]![lang].replace("{amount}", moneyText(amount)).replace("{date}", rideAt.toISOString().slice(0, 10));
-  await notify(trx, { audience: "rider", subjectId: riderId, kind: "card_debt_paid_by_credit", title: DW.texts["paid"]![lang].split(".")[0]!, body, deepLink: "movera-rider://wallet", tripId, data: { tripId } }, now);
+  const { texts, ...text } = noticeTexts(lang, (l) => ({ title: DW.texts["paid"]![l].split(".")[0]!, body: DW.texts["paidByCredit"]![l].replace("{amount}", moneyText(amount)).replace("{date}", rideAt.toISOString().slice(0, 10)) }));
+  await notify(trx, { audience: "rider", subjectId: riderId, kind: "card_debt_paid_by_credit", ...text, deepLink: "movera-rider://wallet", tripId, data: { tripId, texts } }, now);
 }
 
 /**

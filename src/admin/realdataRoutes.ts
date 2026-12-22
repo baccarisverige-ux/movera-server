@@ -82,6 +82,12 @@ const PersonMessageBody = z.object({ text: z.string().trim().min(1).max(5000) })
 /** v0.18.231 (contract.json#supportDesk.feedback): stars, a comment, or both. */
 const FeedbackBody = z.object({ stars: z.number().int().min(1).max(5).optional(), text: z.string().trim().min(1).max(2000).optional() }).refine((b) => b.stars !== undefined || b.text !== undefined, "stars or text is needed");
 const REASON = z.string().min(1).max(500);
+/**
+ * L-STAFF-EMPTY-ANSWER: a staff answer the person would see as empty is refused. trim() keeps the invisible
+ * zero-width characters, so they are taken out before the "is there anything" check (the text is stored as written).
+ */
+const INVISIBLE = /[\s\u180E\u200B-\u200D\u2060\uFEFF]/gu;
+const staffText = (max: number) => z.string().trim().min(1).max(max).refine((text) => text.replace(INVISIBLE, "").length > 0, "text is empty");
 const DESK_BODIES = {
   claim: z.object({}).passthrough(),
   leave: z.object({}).passthrough(),
@@ -90,7 +96,7 @@ const DESK_BODIES = {
   waiting: z.object({ waiting: z.boolean() }),
   solve: z.object({ note: z.string().max(2000).optional() }),
   // v0.18.231 (contract.json#supportDesk.finish)
-  finish: z.object({ text: z.string().trim().min(1).max(5000).optional() }).strict(),
+  finish: z.object({ text: staffText(5000).optional() }).strict(),
   reopen: z.object({ reason: REASON }),
   case: z.object({ reason: REASON }),
 } as const;
@@ -110,7 +116,7 @@ const ALERT_BODIES = {
   pass: z.object({ ...AlertBase, to: ID }),
 } as const;
 const HM = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/);
-const ReplyBody = z.object({ text: z.string().trim().min(1).max(5000), status: z.enum(["pending", "resolved", "closed"]).optional() });
+const ReplyBody = z.object({ text: staffText(5000), status: z.enum(["pending", "resolved", "closed"]).optional() });
 const RatingsQuery = { ...Page, ...When, rater: z.enum(["rider", "driver"]).optional(), hidden: Bool.optional(), maxStars: z.coerce.number().int().min(1).max(5).optional(), driverId: ID.optional(), riderId: ID.optional(), ...ZoneFilterQuery };
 const ModerationBody = z.object({ reason: z.string().min(1).max(500) });
 const RiskQuery = { ...Page, who: z.enum(["driver", "rider"]).optional(), ...ZoneFilterQuery };
