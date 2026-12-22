@@ -188,6 +188,18 @@ describe("an invitation that waited for the account", () => {
   });
 });
 
+describe("the average in a review warning the admin wrote", () => {
+  it("is the same number in every language, with that language's decimal sign", async () => {
+    const id = await driver("fr", "Dana", { rating_sum: 42, rating_count: 10 });
+    const warningText = { sv: "Betyg. Nu {average}.", fr: "Note. Maintenant {average}.", en: "Rating. Now {average}." };
+    await trx((x) => applyPersonRules(x, "driver", id, "SE", { ...defaultReviewRules("SE"), warn: { on: true, below: 4.5 }, review: { on: false, below: 1 }, minReviews: 1, warningText } as never, now));
+    for (const [language, body] of [["sv", "Betyg. Nu 4,20."], ["fr", "Note. Maintenant 4,20."], ["en", "Rating. Now 4.20."]] as const) {
+      await setLanguage(id, language);
+      expect((await only(id, "review_warning")).body).toBe(body);
+    }
+  });
+});
+
 describe("a driver without a first name", () => {
   // Never the last name, the e-mail address or the phone number instead.
   const cases: Array<[string, string, (id: string, owner: string, f: { id: string; code: string }) => Promise<unknown>]> = [
