@@ -258,10 +258,13 @@ export async function quoteRouteChange(trx: Trx, routed: RoutedQuote | null, rid
   const raises = ((trip.fare_lines as FareLine[]) ?? []).filter((l) => l.code === "rider_raise").reduce((s, l) => s + l.amount.amountMinor, 0);
   const floor = Math.ceil((Number(trip.booked_fare_minor) + raises) / 2);
   const fare = Number(trip.fare_minor);
-  const raw = fare + next.total.amountMinor - current.total.amountMinor;
+  // F18 (K, 2026-12-22): an earlier half line is not part of the current fare: it comes off before the half rule, which
+  // puts back only what the new route needs. Long, short, long again = the booked price, not the booked price + the line.
+  const oldLine = ((trip.fare_lines as FareLine[]) ?? []).filter((l) => l.code === "adjustment").reduce((s, l) => s + l.amount.amountMinor, 0);
+  const raw = fare - oldLine + next.total.amountMinor - current.total.amountMinor;
   const total = Math.max(raw, floor);
   const earnings = Math.max(0, Number(trip.driver_earnings_minor ?? 0) + next.driverEarnings.amountMinor - current.driverEarnings.amountMinor);
-  const lines = movedLines(trip, current, next, total - raw).filter((l) => !(leavesFixedPrice && l.code === "fixed_route" && l.amount.amountMinor === 0));
+  const lines = movedLines(trip, current, next, total - raw - oldLine).filter((l) => !(leavesFixedPrice && l.code === "fixed_route" && l.amount.amountMinor === 0));
   const routeQuoteId = newId("rtq", now.getTime());
   const expiresAt = new Date(now.getTime() + QUOTE_TTL_MS);
   await trx
