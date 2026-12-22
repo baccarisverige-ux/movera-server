@@ -607,7 +607,9 @@ async function refundRoom(ex: Executor, trip: TripRow, amount: Money, now: Date)
   const done = await ex.selectFrom("refunds").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), sql<string>`0`).as("n")).where("trip_id", "=", trip.trip_id).where("status", "=", "done").executeTakeFirstOrThrow();
   // Only money that really came in can go out: the card part of a ride that is never charged is not in the room.
   const neverPaid = isCardMethod(trip.payment_method) && cardNeverPaid(trip, now, await noHoldFrom(ex)) ? cardPays(trip) : 0;
-  const paid = paidByRider(trip) - neverPaid;
+  // Nor a card part that was written off (under Stripe's smallest charge, or an erased rider's debt).
+  const writtenOff = Number((await ex.selectFrom("rider_card_debts").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), sql<string>`0`).as("n")).where("trip_id", "=", trip.trip_id).where("status", "=", "written_off").executeTakeFirstOrThrow()).n);
+  const paid = paidByRider(trip) - neverPaid - writtenOff;
   const left = paid - Number(done.n) - lost;
   if (amount.amountMinor > left) throw badRequest(`At most ${moneyText({ amountMinor: Math.max(0, left), currency: trip.currency as CurrencyCode })} is left to refund.${neverPaid > 0 ? " The card was never charged for this ride." : ""}`, "refund_too_large");
   return { paid, left, inquiryOpen };

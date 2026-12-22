@@ -164,6 +164,23 @@ describe("2b: a raised offer on a card ride", () => {
     expect((await extras(id))[0]!.payment_intent_id).not.toBe(pi);
   });
 
+  it("Stripe does not answer about the waiting hold: 503, no raise, nothing new asked; Stripe does not know it any more: a new hold, the raise is saved", async () => {
+    const { id, inc, pi, before } = await asked();
+    fake.state.holdStatus = "requires_capture";
+    fake.state.retrieveOutages = 1;
+    const down = await raise(id, inc);
+    expect([down.status, down.body["reason"]]).toEqual([503, "payments_unavailable"]);
+    await unchanged(id, before);
+    expect(fake.ops("hold")).toHaveLength(1);
+    fake.holds.splice(fake.holds.findIndex((h) => h.id === pi), 1);
+    const res = await raise(id, inc);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(fake.ops("hold")).toHaveLength(2);
+    const held = await extras(id);
+    expect(held).toHaveLength(1);
+    expect(held[0]!.payment_intent_id).not.toBe(pi);
+  });
+
   it("Movera credit covered the whole price (nothing held): the raise's card part + 20 % is held first; refused = no raise; under Stripe's smallest charge: nothing is asked", async () => {
     const quote = (await rider.quote({ categoryIds: ["economy"] })).body["quotes"][0] as Json;
     const price = quote["total"]["amountMinor"] as number;

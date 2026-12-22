@@ -141,7 +141,9 @@ export async function placeCardHold(ex: Executor, trip: HoldInput, now: Date, po
       // sheet names the hold the first one made (402 payment_action_required). It must be this rider's, held, and cover
       // the hold of THIS price; it is adopted, never placed twice. v0.18.226: a refused adoption counts (source adopt).
       ctx.source = "adopt";
-      const held = await card.retrieveIntent(pmId);
+      const held = await card.retrieveIntent(pmId).catch((e: unknown) => {
+        throw e instanceof StripeRefused ? declined() : e; // Stripe does not know this payment: refused like any other wrong one
+      });
       if (held.metadata["riderId"] !== trip.riderId || held.metadata["purpose"] !== "ride_fare" || held.status !== "requires_capture" || held.amountMinor < holdMinor || held.currency !== trip.currency || !held.paymentMethodId) throw declined();
       // Fable security M3: a switch's hold (it names its trip) is adopted only for that trip.
       if (trip.bindToTrip && (!trip.tripId || held.metadata["tripId"] !== trip.tripId)) throw declined();
@@ -258,14 +260,41 @@ export async function cardHoldAtBooking(trx: Trx, trip: HoldInput & { tripId: st
 }
 
 /**
- * Payment audit 7: the hold of a capture Stripe refused is given back BEFORE the card is charged another way, so the rider
- * never has the hold and the charge at once. Already gone at Stripe (cancelled, or captured) = nothing to do. Stripe not
- * answering = the release queue (tried again), never an error of the settlement.
+ * Payment audit 7 + Fable 1 (2026-12-22): what really happened to a hold whose capture Stripe refused. The PaymentIntent is
+ * read once, before the card is charged another way. Returns what the card paid on it.
+ *   - succeeded: captured outside the server (e.g. by hand in Stripe's dashboard). Stripe's amount counts as taken and is
+ *     written on the capture step; an alert. The rest is charged as usual, more than due goes back to the card.
+ *   - canceled (or unknown to Stripe): cancelled outside the server: nothing taken, never cancelled again; an alert.
+ *   - still held: given back, so the rider never has the hold and the charge at once.
+ *   - no answer: this end stops here, nothing cancelled and nothing charged; the job tries the whole end again (each()).
+ * The step keeps `outcome`, so a later run never takes our own cancel for somebody else's.
  */
-async function giveBack(db: Executor, card: StripeCardApi, tripId: string, intentId: string, amountMinor: number, until: Date, now: Date): Promise<void> {
-  const status = await card.retrieveIntent(intentId).then((i) => i.status, () => null);
-  if (status === "canceled" || status === "succeeded") return;
-  await cancelOrQueue(db, card, tripId, intentId, Math.max(1, amountMinor), until, now);
+async function afterRefusedCapture(db: Db, card: StripeCardApi, trip: HeldTrip, key: string, hold: { intentId: string; planned: number; held: number; until: Date }, now: Date): Promise<number> {
+  const step = await db.selectFrom("card_ops").select("result").where("op_key", "=", key).executeTakeFirst();
+  const outcome = (step?.result as { outcome?: string } | null)?.outcome;
+  if (outcome === "gone") return 0;
+  const seen = await card.retrieveIntent(hold.intentId).catch((e: unknown) => {
+    if (e instanceof StripeRefused) return null; // Stripe does not know it: nothing is held or taken
+    throw e;
+  });
+  const tell = (what: string, detail: string) => alertOnce(db, `hold_outside:${hold.intentId}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: `A hold was ${what} outside the server`, detail }, now);
+  const mark = (o: string) => db.updateTable("card_ops").set({ result: JSON.stringify({ outcome: o }) }).where("op_key", "=", key).execute();
+  if (seen?.status === "succeeded") {
+    if (seen.amountReceivedMinor === undefined) throw new Error(`stripe did not say what was taken on ${hold.intentId}`);
+    const received = seen.amountReceivedMinor;
+    await tell("captured", `${trip.trip_id}: ours ${hold.planned}, at Stripe ${received} ${trip.currency}`);
+    await db.updateTable("card_ops").set({ status: "done", stripe_id: hold.intentId, payload: JSON.stringify({ paymentIntentId: hold.intentId, amountMinor: received }), result: JSON.stringify({ outcome: "captured_outside" }), done_at: now }).where("op_key", "=", key).execute();
+    return received;
+  }
+  if (seen === null || seen.status === "canceled") {
+    if (outcome !== "giving_back") await tell("cancelled", `${trip.trip_id}: ${hold.held} ${trip.currency} was held`);
+    await mark("gone");
+    return 0;
+  }
+  await mark("giving_back");
+  await cancelOrQueue(db, card, trip.trip_id, hold.intentId, Math.max(1, hold.held), hold.until, now);
+  await mark("gone");
+  return 0;
 }
 
 /** SHOULD (retry failed hold cancels): a hold of a trip whose cancel fails goes to the job's release queue (retried). */
@@ -373,7 +402,11 @@ async function captureOnce(db: Db, card: StripeCardApi, key: string, ref: string
       return { id: c.id, ok: c.status === "succeeded", result: { availableOn: c.availableOn?.toISOString() ?? null } };
     },
     async () => {
-      const i = await card.retrieveIntent(input.paymentIntentId);
+      const i = await card.retrieveIntent(input.paymentIntentId).catch((e: unknown) => {
+        if (e instanceof StripeRefused) return null; // Stripe does not know it: nothing can be captured
+        throw e;
+      });
+      if (i === null) return { id: input.paymentIntentId, ok: false };
       return i.status === "succeeded" ? { id: i.id, ok: true } : i.status === "canceled" ? { id: i.id, ok: false } : null;
     },
   );
@@ -438,7 +471,10 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
     if (op.status === "done") {
       captured = take;
       seen(op);
-    } else await giveBack(db, card, trip.trip_id, intentId, hold || take, trip.hold_expires_at ?? now, now);
+    } else {
+      captured = await afterRefusedCapture(db, card, trip, mainKey, { intentId, planned: take, held: hold || take, until: trip.hold_expires_at ?? now }, now);
+      if (captured > 0) seen({ result: {} });
+    }
   } else if (!holdGone && intentId) await cancelOrQueue(db, card, trip.trip_id, intentId, Number(trip.hold_amount_minor ?? 1), trip.hold_expires_at ?? now, now);
   for (const x of extras) {
     if (x.status === "captured") {
@@ -459,8 +495,11 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
       seen(op);
       await db.updateTable("trip_card_holds").set({ status: "captured", captured_minor: amount }).where("payment_intent_id", "=", x.payment_intent_id).where("status", "=", "held").execute();
     } else {
-      await db.updateTable("trip_card_holds").set({ status: "released" }).where("payment_intent_id", "=", x.payment_intent_id).where("status", "=", "held").execute();
-      await giveBack(db, card, trip.trip_id, x.payment_intent_id, Number(x.amount_minor), x.hold_expires_at, now);
+      const received = await afterRefusedCapture(db, card, trip, key, { intentId: x.payment_intent_id, planned: amount, held: Number(x.amount_minor), until: x.hold_expires_at }, now);
+      captured += received;
+      if (received > 0) seen({ result: {} });
+      // A cancel that failed has already put it back in the release queue (to_release): only a still held row is closed.
+      await db.updateTable("trip_card_holds").set(received > 0 ? { status: "captured", captured_minor: received } : { status: "released" }).where("payment_intent_id", "=", x.payment_intent_id).where("status", "=", "held").execute();
     }
   }
   // Off-session charges already planned for this trip: done ones count, pending ones are sent again (same key, same

@@ -7,7 +7,7 @@ import { newId } from "../ids.js";
 import { parseBody } from "../http/validate.js";
 import "./walletSchema.js";
 import { creditPaysCardDebt } from "../payments/cardDebtWallet.js";
-import { cardNeverPaid, noHoldFrom } from "../payments/cardPays.js";
+import { cardNeverPaid, cardPays, noHoldFrom } from "../payments/cardPays.js";
 import { paidOnlyWithCredit } from "../payments/creditPart.js";
 
 /**
@@ -142,7 +142,8 @@ export function riderRefundView(r: RefundRow) {
  */
 async function choicesOfTrip(ex: Executor, tripId: string, now: Date): Promise<{ country: string; onlyCredit: boolean; choices: string[] }> {
   const t = await ex.selectFrom("trips").innerJoin("zones", "zones.zone_id", "trips.zone_id").select(["zones.country", "trips.payment_method", "trips.fare_minor", "trips.fare_lines", "trips.cash_collected_minor", "trips.wallet_applied_minor", "trips.status", "trips.payment_status", "trips.ended_at", "trips.card_state", "trips.payment_intent_id"]).where("trips.trip_id", "=", tripId).executeTakeFirstOrThrow();
-  const onlyCredit = paidOnlyWithCredit(t, cardNeverPaid(t, now, await noHoldFrom(ex)));
+  const writtenOff = await ex.selectFrom("rider_card_debts").select(sql<string>`coalesce(sum(amount_minor), 0)`.as("n")).where("trip_id", "=", tripId).where("status", "=", "written_off").executeTakeFirstOrThrow();
+  const onlyCredit = paidOnlyWithCredit(t, cardNeverPaid(t, now, await noHoldFrom(ex)) ? cardPays(t) : Number(writtenOff.n));
   return { country: t.country, onlyCredit, choices: onlyCredit ? ["wallet"] : t.country === "SE" ? ["wallet", "swish", "bank"] : ["wallet", "bank"] };
 }
 

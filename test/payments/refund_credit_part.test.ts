@@ -143,6 +143,13 @@ describe("9: the part paid with Movera credit goes back as Movera credit", () =>
     const old = await cardPartToCome(2_000, 10_000);
     await sim.db.insertInto("refunds").values({ refund_id: `rfd_old_${old}`, trip_id: old, rider_id: rider.id, currency: "SEK", amount_minor: 4_000, reason: "old", status: "done", created_by: "adm_test", created_at: sim.clock.now } as never).execute();
     expect(await seen(old)).toEqual([[4_000, null, ["wallet"]]]);
+    // The same when the card part was written off (under Stripe's smallest charge): it never came in either.
+    await deployedAt(-30);
+    const small = await cardPartToCome(200, 10_000);
+    await sim.db.updateTable("trips").set({ card_state: "debt" }).where("trip_id", "=", small).execute();
+    await sim.db.insertInto("rider_card_debts").values({ debt_id: `cdb_${small}`, rider_id: rider.id, trip_id: small, currency: "SEK", amount_minor: 200, payment_method_id: null, retries: 0, next_retry_at: null, status: "written_off", created_at: sim.clock.now, paid_at: null }).execute();
+    await sim.db.insertInto("refunds").values({ refund_id: `rfd_old_${small}`, trip_id: small, rider_id: rider.id, currency: "SEK", amount_minor: 4_000, reason: "old", status: "done", created_by: "adm_test", created_at: sim.clock.now } as never).execute();
+    expect(await seen(small)).toEqual([[4_000, null, ["wallet"]]]);
   });
 
   it("a refund made before this rule and still waiting, on a ride paid only with credit: only credit can be chosen", async () => {

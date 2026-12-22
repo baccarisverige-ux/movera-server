@@ -7,7 +7,7 @@ import { claimOp, recordOp } from "./cardOps.js";
 import { holdAmountOf, isCardMethod } from "./cardZone.js";
 import { cardPays } from "./cardPays.js";
 import { cancelHoldQuietly, cancelLogged, cardFlows, customerOf, declined, HOLD_LIFETIME_MS, holdPercentOf } from "./rideCard.js";
-import { CardDeclined, chargeable, type CardIntent, type StoredIntent } from "./stripe.js";
+import { CardDeclined, chargeable, StripeRefused, type CardIntent, type StoredIntent } from "./stripe.js";
 import "./cardSchema.js";
 import { recordCardFailure } from "./cardLimits.js";
 import { tripWalletOffSessionAllowed } from "./walletAgreement.js";
@@ -138,7 +138,12 @@ async function waitingHold(db: Db, card: Card, trip: TripRow, amount: number, op
   let held: StoredIntent;
   try {
     held = await card.retrieveIntent(op.id);
-  } catch {
+  } catch (e) {
+    // Stripe does not know it (any more): nothing is held there, a new hold is asked.
+    if (e instanceof StripeRefused) {
+      await recordOp(db, op.key, { id: op.id, ok: false }, now);
+      return null;
+    }
     throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });
   }
   const fits = held.amountMinor >= amount && held.currency === trip.currency && held.paymentMethodId === trip.payment_method_id;
