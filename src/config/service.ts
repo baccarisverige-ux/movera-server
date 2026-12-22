@@ -11,6 +11,7 @@ import { livePickupEtaProblem } from "./livePickupEta.js";
 import { mapCarsProblem } from "../riders/nearbyRoads/settings.js";
 import { staleFixProblem } from "../drivers/fixAge.js";
 import { searchStopProblem } from "../dispatch/searchStop.js";
+import { reofferProblem } from "../dispatch/reoffer.js";
 import { oldPositionSecondsProblem } from "../dispatch/oldPosition.js";
 import { silentSettingsProblem } from "../drivers/silent.js";
 import { capProblem } from "../finance/moveraCreditCap.js";
@@ -227,6 +228,9 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
     // Search limit (owner 2026-12-22): searchStopAfterMin is a whole number from 5 to 120.
     const stop = searchStopProblem(document);
     if (stop !== null) throw badRequest(`The dispatch document is not valid: ${stop}.`, "invalid_document");
+    // Job 34 A1 "the offer comes back": reoffer (checked here, so the rule holds whatever contract copy the schema check reads).
+    const comeback = reofferProblem(document);
+    if (comeback !== null) throw badRequest(`The dispatch document is not valid: ${comeback}.`, "invalid_document");
   }
   // Map cars on roads (docs/contract-notes/map-cars-roads.md §4): CountryRules.mapCars is checked here (the contract copy does not carry it yet).
   if (doc === "country_rules") {
