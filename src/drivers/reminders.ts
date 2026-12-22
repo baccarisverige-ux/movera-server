@@ -2,6 +2,7 @@ import { owesState } from "./owes.js";
 import { DEBT_MODEL_SINCE } from "../riders/debt.js";
 import type { Executor } from "../db/db.js";
 import { contract } from "../contract/contract.js";
+import { noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
 import { ONBOARDING } from "./onboardingRules.js";
 import { PHOTO_TYPES, daysLeft, largestWarnDays, onboardingSettings, publishedOnboarding, requiredOf, settingsFrom, typeInfo, type OnboardingSettings } from "./onboardingSettings.js";
@@ -251,15 +252,14 @@ export async function sweepDocumentExpiry(ex: Executor, now: Date): Promise<void
       for (const d of larger) await ex.insertInto("document_notices").values({ document_id: doc.document_id, expires_at: expiresAt, warn_day: d, sent_at: now }).onConflict((c) => c.doNothing()).execute();
     }
     const language = lang(driver.language, driver.country);
-    const name = typeInfo(settings, doc.type)?.name[language] ?? doc.type;
-    const text = EXPIRY_TEXT[kind][language](name, left);
+    const { texts, ...text } = noticeTexts(language, (l) => EXPIRY_TEXT[kind][l](typeInfo(settings, doc.type)?.name[l] ?? doc.type, left));
     await notify(ex, {
       audience: "driver",
       subjectId: doc.driver_id,
       kind,
       ...text,
       deepLink: `movera-driver://documents/${doc.type}${vehicleId ? `?vehicleId=${vehicleId}` : ""}`,
-      data: { documentId: doc.document_id, type: doc.type, scope, ...(vehicleId ? { vehicleId } : {}), daysLeft: left, expiresAt: expiresAt.toISOString() },
+      data: { documentId: doc.document_id, type: doc.type, scope, ...(vehicleId ? { vehicleId } : {}), daysLeft: left, expiresAt: expiresAt.toISOString(), texts },
     }, now);
   }
   await offlineIfDocumentsExpired(ex, now);
@@ -290,7 +290,8 @@ export async function sweepSignUpReminders(ex: Executor, now: Date): Promise<voi
     if (!(await waitsOnItself(ex, d, settings))) continue;
     await ex.insertInto("sign_up_reminders").values({ driver_id: d.driver_id, sent_at: now }).execute();
     const language = lang(d.language, d.country);
-    await notify(ex, { audience: "driver", subjectId: d.driver_id, kind: SIGN_UP.kind, title: SIGN_UP.text.title[language]!, body: SIGN_UP.text.body[language]!, deepLink: "movera-driver://home" }, now);
+    const { texts, ...text } = noticeTexts(language, (l) => ({ title: SIGN_UP.text.title[l]!, body: SIGN_UP.text.body[l]! }));
+    await notify(ex, { audience: "driver", subjectId: d.driver_id, kind: SIGN_UP.kind, ...text, deepLink: "movera-driver://home", data: { texts } }, now);
   }
 }
 

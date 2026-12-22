@@ -1,5 +1,6 @@
 import type { Executor } from "../db/db.js";
 import { contract } from "../contract/contract.js";
+import { noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
 import { onboardingSettings, typeInfo } from "./onboardingSettings.js";
 import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
@@ -51,17 +52,17 @@ export async function noticeDocumentReview(
   if (driver === undefined) return;
   const settings = await onboardingSettings(ex, country ?? driver.country);
   const language = lang(driver.language, country ?? driver.country);
-  const name = typeInfo(settings, doc.type)?.name[language] ?? doc.type;
   const scope = doc.owner_kind === "vehicle" ? "vehicle" : settings.documents.fleet.includes(doc.type) && !settings.documents.driver.includes(doc.type) ? "fleet" : "driver";
   const vehicleId = doc.owner_kind === "vehicle" ? doc.owner_id : undefined;
   const kind = decision === "approved" ? "document_approved" : "document_rejected";
+  const { texts, ...text } = noticeTexts(language, (l) => words(kind, l, { name: typeInfo(settings, doc.type)?.name[l] ?? doc.type }, note));
   await notify(ex, {
     audience: "driver",
     subjectId: to,
     kind,
-    ...words(kind, language, { name }, note),
+    ...text,
     deepLink: `movera-driver://documents/${doc.type}${vehicleId ? `?vehicleId=${vehicleId}` : ""}`,
-    data: { documentId: doc.document_id, type: doc.type, scope, ...(vehicleId ? { vehicleId } : {}), decision, ...(note !== null ? { note } : {}) },
+    data: { documentId: doc.document_id, type: doc.type, scope, ...(vehicleId ? { vehicleId } : {}), decision, ...(note !== null ? { note } : {}), texts },
   }, now);
 }
 
@@ -78,12 +79,13 @@ export async function noticeVehicleReview(
   const driver = await ex.selectFrom("drivers").select(["language", "country"]).where("driver_id", "=", account.driverId).executeTakeFirst();
   if (driver === undefined) return;
   const kind = `vehicle_${decision}`;
+  const { texts, ...text } = noticeTexts(lang(driver.language, account.country ?? driver.country), (l) => words(kind, l, { plate: car.plate }, note));
   await notify(ex, {
     audience: "driver",
     subjectId: account.driverId,
     kind,
-    ...words(kind, lang(driver.language, account.country ?? driver.country), { plate: car.plate }, note),
+    ...text,
     deepLink: "movera-driver://fleet",
-    data: { vehicleId: car.vehicle_id, plate: car.plate, decision, ...(note !== null ? { note } : {}) },
+    data: { vehicleId: car.vehicle_id, plate: car.plate, decision, ...(note !== null ? { note } : {}), texts },
   }, now);
 }
