@@ -206,9 +206,12 @@ describe("car types that are never asked (v0.18.245)", () => {
     await settings("FR");
     await country("FR");
     try {
-      refusedDocument(await save({ mode: "on" }), "France");
-      await set(Z1, { mode: "measure" });
-      await set(Z1, { mode: "on", neverCategories: [] });
+      const french = (longRide: Doc) => put(sup, Z1, (d) => ({ ...d, country: "FR", longRide }));
+      refusedDocument(await french({ mode: "on" }), "France");
+      expect((await french({ mode: "measure" })).statusCode).toBe(200);
+      const saved = await french({ mode: "on", neverCategories: [] });
+      expect(saved.statusCode, saved.body).toBe(200);
+      expect((await publish(sup, Z1)).statusCode).toBeLessThan(300);
       expect(await liveMode("Z001")).toBe("on");
     } finally {
       await country("SE");
