@@ -7,15 +7,15 @@ import { MIGRATIONS_DIR, migrate } from "../../src/db/migrate.js";
 import { splitSql } from "../../src/db/splitSql.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 
-/** Contract v0.18.231: 0215 (support chat) on a database at everything below it, with tickets in every state. */
+/** Contract v0.18.231: 0216 (support chat) on a database at everything below it, with tickets in every state. */
 let database: TestDatabase;
 let live: string;
-const FILE = "0215_support_chat.sql";
+const FILE = "0216_support_chat.sql";
 
 beforeAll(async () => {
   database = await freshDatabase({ migrated: false });
-  live = mkdtempSync(join(tmpdir(), "movera-live-0215-"));
-  for (const f of readdirSync(MIGRATIONS_DIR)) if (f.endsWith(".sql") && f < "0215") copyFileSync(join(MIGRATIONS_DIR, f), join(live, f));
+  live = mkdtempSync(join(tmpdir(), "movera-live-0216-"));
+  for (const f of readdirSync(MIGRATIONS_DIR)) if (f.endsWith(".sql") && f < "0216") copyFileSync(join(MIGRATIONS_DIR, f), join(live, f));
   await migrate(database.pool, live);
 });
 afterAll(async () => {
@@ -23,7 +23,7 @@ afterAll(async () => {
   rmSync(live, { recursive: true, force: true });
 });
 
-describe("0215 on a live database", () => {
+describe("0216 on a live database", () => {
   it("locks nothing and has an undo (tools/check_migrations.py)", () => {
     expect(execFileSync("python3", ["tools/check_migrations.py", `migrations/${FILE}`], { encoding: "utf8" })).toContain("0 finding(s)");
   });

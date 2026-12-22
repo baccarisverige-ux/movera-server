@@ -7,10 +7,10 @@ import { MIGRATIONS_DIR, migrate } from "../../src/db/migrate.js";
 import { splitSql } from "../../src/db/splitSql.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 
-/** Contract v0.18.231: 0216 (country of a ticket alert) and 0217 (ticketOpenRelease, once) on a database with saved alert settings. */
+/** Contract v0.18.231: 0217 (country of a ticket alert) and 0218 (ticketOpenRelease, once) on a database with saved alert settings. */
 let database: TestDatabase;
 let live: string;
-const FILES = ["0216_support_country_team.sql", "0217_ticket_open_critical.sql"];
+const FILES = ["0217_support_country_team.sql", "0218_ticket_open_critical.sql"];
 const q = (text: string, values: unknown[] = []) => database.pool.query(text, values);
 const again = async (file: string) => {
   for (const statement of splitSql(readFileSync(join(MIGRATIONS_DIR, file), "utf8"))) await q(statement);
@@ -18,8 +18,8 @@ const again = async (file: string) => {
 
 beforeAll(async () => {
   database = await freshDatabase({ migrated: false });
-  live = mkdtempSync(join(tmpdir(), "movera-live-0216-"));
-  for (const f of readdirSync(MIGRATIONS_DIR)) if (f.endsWith(".sql") && f < "0216") copyFileSync(join(MIGRATIONS_DIR, f), join(live, f));
+  live = mkdtempSync(join(tmpdir(), "movera-live-0217-"));
+  for (const f of readdirSync(MIGRATIONS_DIR)) if (f.endsWith(".sql") && f < "0217") copyFileSync(join(MIGRATIONS_DIR, f), join(live, f));
   await migrate(database.pool, live);
   await q(`INSERT INTO admins (admin_id, email, name, role) VALUES ('adm_m16', 'm16@movera.test', 'x', 'super')`);
   for (const [country, settings] of [
@@ -43,7 +43,7 @@ afterAll(async () => {
 const books = async () => (await q(`SELECT country, rev, settings FROM admin_alert_book ORDER BY country`)).rows;
 const audits = async () => (await q(`SELECT admin_id, target_id, detail FROM admin_audit WHERE action = 'alert.settings' ORDER BY target_id`)).rows;
 
-describe("0216 and 0217 on a live database", () => {
+describe("0217 and 0218 on a live database", () => {
   it("lock nothing and have an undo (tools/check_migrations.py)", () => {
     expect(execFileSync("python3", ["tools/check_migrations.py", ...FILES.map((f) => `migrations/${f}`)], { encoding: "utf8" })).toContain("0 finding(s)");
   });

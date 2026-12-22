@@ -32,7 +32,7 @@ export interface SupportTicketsTable {
   feedback_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** v0.18.112 BQ-A04 (migration 0112): open + the first rider / driver message with no support answer after it; else NULL. */
   waiting_since: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
-  /** v0.18.231 (migration 0215, contract.json#supportDesk.adminState): when the present staff member got the ticket. */
+  /** v0.18.231 (migration 0216, contract.json#supportDesk.adminState): when the present staff member got the ticket. */
   taken_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** v0.18.231: the last time it was left: when, why (left | auto | staff_off) and by whom. */
   left_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
@@ -45,7 +45,7 @@ export interface SupportTicketsTable {
   person_read_n: ColumnType<string, string | number | undefined, string | number>;
 }
 
-/** v0.18.231 (migration 0215): which silence message a ticket has got (autoMessages.several: never one twice). */
+/** v0.18.231 (migration 0216): which silence message a ticket has got (autoMessages.several: never one twice). */
 export interface TicketAutoSentTable {
   ticket_id: string;
   key: string;
@@ -78,7 +78,7 @@ export interface AdminAlertRecordsTable {
   title: string;
   zone_id: string | null;
   since: Timestamp;
-  /** v0.18.231 (migration 0216): the country of a ticket alert without a zone. */
+  /** v0.18.231 (migration 0217): the country of a ticket alert without a zone. */
   country: ColumnType<string | null, string | null | undefined, string | null>;
   status: "new" | "taken" | "done" | "snoozed";
   owner: string | null;
@@ -131,7 +131,7 @@ export interface TicketMessagesTable {
   sender: "rider" | "driver" | "support";
   admin_id: string | null;
   text: string;
-  /** v0.18.231 (migration 0215): an automatic message's `when`; NULL = written by a person. */
+  /** v0.18.231 (migration 0216): an automatic message's `when`; NULL = written by a person. */
   auto: ColumnType<string | null, string | null | undefined, string | null>;
   at: Timestamp;
 }
