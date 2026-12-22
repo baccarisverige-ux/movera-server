@@ -533,7 +533,7 @@ export async function sendBiometricInvites(db: Db, who: Principal, country: stri
         const body = fill(texts.pushBody);
         // Fable review 2026-12-02 (S3): in the person's own language (else the country's).
         const lang = await noticeLanguage(trx, { actor: row.actor, id: row.subject_id }, `standard-${country}`);
-        await notify(trx, { audience: row.actor, subjectId: row.subject_id, kind: "biometric_invite", title: title[lang] ?? title["sv"]!, body: body[lang] ?? body["sv"]!, deepLink: row.actor === "driver" ? "movera-driver://face-id" : "movera://face-id", data: { texts: { title, body } }, bell: false }, now);
+        await notify(trx, { audience: row.actor, subjectId: row.subject_id, kind: "biometric_invite", title: title[lang] ?? title["sv"]!, body: body[lang] ?? body["sv"]!, deepLink: row.actor === "driver" ? "movera-driver://face-id" : "movera://face-id", bell: false }, now);
         n++;
       }
       return n;

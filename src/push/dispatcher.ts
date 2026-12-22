@@ -4,6 +4,7 @@ import type { Db } from "../db/db.js";
 import { riderPushAlwaysSent } from "../notifications/tripPush.js";
 import { scrubText } from "../telemetry/scrub.js";
 import type { PushSender, SendResult } from "./fcm.js";
+import { pushBody } from "./size.js";
 
 /**
  * Sends every bell notice as a push (contract v0.18.3 auth.devices.sending, owner decision R7). notify() only writes
@@ -179,7 +180,7 @@ export class PushDispatcher {
     const ttlSeconds = row.push_until === null ? undefined : Math.max(1, Math.ceil((new Date(row.push_until).getTime() - now.getTime()) / 1000));
     await Promise.all(
       devices.map(async (device) => {
-        const message = { token: device.token, platform: device.platform, app: row.audience, title: row.title, body: row.body, data, ...(sound ? { sound } : {}), ...(ttlSeconds ? { ttlSeconds } : {}) };
+        const message = { token: device.token, platform: device.platform, app: row.audience, title: row.title, body: pushBody(row), data, ...(sound ? { sound } : {}), ...(ttlSeconds ? { ttlSeconds } : {}) };
         let result: SendResult = await this.sender.send(message);
         if (result === "retry" && !this.stopped) {
           await this.sleep(this.options.retryDelayMs ?? 2000);

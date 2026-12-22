@@ -16,6 +16,7 @@ import { HOUSEKEEPING_LANE_KINDS } from "../../src/jobs/workerConfig.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { insertDriver } from "../support/seed.js";
+import { watchSlowStatements } from "../support/slowStatements.js";
 import { call, signIn, testWorld } from "../support/world.js";
 
 /**
@@ -36,9 +37,13 @@ const LINK = "https://pay.sumup.com/b2c/MOVERA1";
 const sample = (name: string) => JSON.parse(readFileSync(`${CONTRACTS_DIR}/fixtures/config/${name}.json`, "utf8"));
 let ali: { id: string; headers: Record<string, string> };
 let n = 0;
+let stopWatching: () => Promise<void> = async () => undefined;
 
 beforeAll(async () => {
   database = await freshDatabase();
+  // CI run 49947340012 (2026-12-17): the recurring job test took over 20 s and the file 154 s (3 to 8 s otherwise); not
+  // seen again. If it comes back, the log names the statement.
+  stopWatching = await watchSlowStatements(database);
   app = await testWorld(database.db, database.url, clock);
   for (const doc of ["driver_app_config", "rider_app_config"]) {
     await database.db.insertInto("config_live").values({ doc: doc as never, zone_id: "Z001", version: 1, document: JSON.stringify(sample(doc)), published_at: clock.now, published_by: null }).execute();
@@ -51,6 +56,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await app.close();
+  await stopWatching();
   await database.drop();
 });
 beforeEach(async () => {
