@@ -348,6 +348,71 @@ describe("the ride he is in", () => {
     expect((await rider.get("/rider/trips/active")).status).toBe(204);
   });
 
+  // Contract 0.18.245 (Fable 3, safety): what a rider needs DURING a ride. The list is written here on purpose: the server reads the contract.
+  const RIDE_CALLS = [
+    "POST /rider/trips/{tripId}/share", "GET /rider/trips/{tripId}/share", "DELETE /rider/trips/{tripId}/share",
+    "POST /trips/{tripId}/keep-waiting", "GET /rider/trips/{tripId}/driver-profile", "GET /rider/trips/{tripId}/driver-photo",
+    "PUT /trips/{tripId}/live-location", "POST /trips/{tripId}/on-the-way", "POST /trips/{tripId}/cancel-reason",
+    "GET /trips/{tripId}/messages/options", "POST /trips/{tripId}/messages/translate", "GET /trips/{tripId}/path",
+  ];
+  /** Money, the route and the price, and what comes after a ride. */
+  const STAYS_CLOSED = [
+    "PATCH /trips/{tripId}", "POST /trips/{tripId}/route-quote", "POST /trips/{tripId}/route-change/withdraw",
+    "POST /trips/{tripId}/raise-price", "POST /trips/{tripId}/upgrade-quote", "POST /trips/{tripId}/upgrade", "POST /trips/{tripId}/reschedule",
+    "POST /trips/{tripId}/rating", "POST /trips/{tripId}/tip", "GET /trips/{tripId}/receipt", "GET /trips/{tripId}/invoice", "GET /trips/{tripId}/invoice.pdf",
+  ];
+  const ask = async (route: string, tripId: string, body: Json = {}): Promise<{ status: number; body: Json }> => {
+    const [method, path] = route.split(" ") as [string, string];
+    if (path.endsWith("/driver-photo")) {
+      // The answer is a picture, not JSON.
+      const res = await fetch(`${sim.base}${path.replace("{tripId}", tripId)}`, { headers: { authorization: `Bearer ${rider.token}` } });
+      return { status: res.status, body: res.headers.get("content-type")?.startsWith("image/") ? {} : ((await res.json()) as Json) };
+    }
+    return sim.request(method, path.replace("{tripId}", tripId), rider.token, method === "GET" ? undefined : body);
+  };
+
+  it("0.18.245: the contract's list for a going ride is exactly the old calls and the new ones, and every one is a route of the server", () => {
+    const before = ["GET /rider/trips/active", "GET /trips/{tripId}", "GET /rides/{rideId}", "GET /trips/{tripId}/events", "GET /trips/{tripId}/pin", "GET /trips/{tripId}/messages", "POST /trips/{tripId}/messages", "POST /trips/{tripId}/call", "POST /trips/{tripId}/cancel", "POST /rides/{rideId}/cancel", "POST /trips/{tripId}/end-early", "POST /rider/trips/{tripId}/sos", "POST /rider/trips/{tripId}/ride-check"];
+    expect([...RULES.runningRide.open].sort()).toEqual([...before, ...RIDE_CALLS].sort());
+    const served = new Set(serverRoutes(sim).map((r) => r.replace(/:\w+/g, "*")));
+    for (const route of [...RIDE_CALLS, ...STAYS_CLOSED]) expect(served.has(route.replace(/\{\w+\}/g, "*")), route).toBe(true);
+  });
+
+  it("0.18.245: during the ride the new calls are open for their own ride, closed for another rider's, and closed when it has ended", async () => {
+    const { tripId } = await rider.book();
+    const { tripId: theirs } = await other.book();
+    try {
+      await sim.db.updateTable("trips").set({ driver_id: driver.id, status: "in_trip" }).where("trip_id", "=", tripId).execute();
+      await moderate("banned");
+      for (const route of RIDE_CALLS) {
+        expect(answer(await ask(route, tripId)), route).not.toEqual(REFUSED);
+        expect(answer(await ask(route, theirs)), `${route}, another rider's ride`).toEqual(REFUSED);
+      }
+      for (const route of STAYS_CLOSED) expect(answer(await ask(route, tripId)), route).toEqual(REFUSED);
+      await sim.db.updateTable("trips").set({ status: "completed", ended_at: sim.clock.now }).where("trip_id", "=", tripId).execute();
+      for (const route of [...RIDE_CALLS, ...STAYS_CLOSED]) expect(answer(await ask(route, tripId)), `${route}, the ride has ended`).toEqual(REFUSED);
+    } finally {
+      await sim.db.updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now }).where("trip_id", "in", [tripId, theirs]).execute();
+    }
+  });
+
+  it("0.18.245: a blocked rider can share the ride with someone, see the link and stop it", async () => {
+    const { tripId } = await rider.book();
+    try {
+      await sim.db.updateTable("trips").set({ driver_id: driver.id, status: "in_trip" }).where("trip_id", "=", tripId).execute();
+      await moderate("paused");
+      const made = await ask("POST /rider/trips/{tripId}/share", tripId);
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      expect(made.body["url"]).toContain("/s/");
+      const list = await ask("GET /rider/trips/{tripId}/share", tripId);
+      expect(list.status).toBe(200);
+      expect(JSON.stringify(list.body)).toContain(made.body["shareId"]);
+      expect((await ask("DELETE /rider/trips/{tripId}/share", tripId)).status).toBe(204);
+    } finally {
+      await sim.db.updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now }).where("trip_id", "=", tripId).execute();
+    }
+  });
+
   it("a search he started goes on and can be stopped; a booked ride counts only when the driver is on the way", async () => {
     const { tripId } = await rider.book();
     await moderate("banned");
