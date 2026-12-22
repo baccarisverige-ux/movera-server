@@ -5,7 +5,7 @@ import type { TripRow } from "../db/tripLog.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { cardSettingsOf, holdAmountOf, isCardMethod } from "./cardZone.js";
-import { CardDeclined, StripeRefused, STRIPE_CURRENCIES, type CardIntent, type StripeApi, type StripeCardApi } from "./stripe.js";
+import { CardDeclined, StripeRefused, STRIPE_CURRENCIES, chargeable, type CardIntent, type StripeApi, type StripeCardApi } from "./stripe.js";
 import { noteFailure, noteSuccess, notBackedOff, plannedOp, stripeOnce, type OpAnswer } from "./cardOps.js";
 import { queueCardRefund, queueRefundOn, sendQueuedRefunds } from "./cardRefund.js";
 import { alertOnce } from "./cardEvents.js";
@@ -16,6 +16,7 @@ import { notify } from "../notifications/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
 import { checkWalletAgreement, isWalletMethod, recordWalletAgreement, tripWalletOffSessionAllowed, type WalletAgreementInput, type WalletType } from "./walletAgreement.js";
 import { healCreditPaysCardDebt, payCardDebtWithCredit } from "./cardDebtWallet.js";
+import { dropSmallDebt, dropSmallDebts } from "./cardDebtSmall.js";
 import { dailyCardDebtTries } from "./cardDebtRetry.js";
 import { cleanupPayNowIntents, nextRideTakesDebts } from "./cardDebtPay.js";
 
@@ -313,11 +314,13 @@ export const cardDueOf = (trip: Pick<HeldTrip, "status" | "payment_status" | "fa
  * end-of-ride charge is not a try (no rider_card_debt_tries row); the daily job (debtWallet.dailyRetry) owns the timing.
  */
 async function openDebt(trx: Trx, trip: HeldTrip, amountMinor: number, now: Date): Promise<void> {
+  const debtId = newId("cdb", now.getTime());
   await trx
     .insertInto("rider_card_debts")
-    .values({ debt_id: newId("cdb", now.getTime()), rider_id: trip.rider_id, trip_id: trip.trip_id, currency: trip.currency, amount_minor: amountMinor, payment_method_id: trip.payment_method_id, retries: 0, next_retry_at: null, status: "open", created_at: now, paid_at: null })
+    .values({ debt_id: debtId, rider_id: trip.rider_id, trip_id: trip.trip_id, currency: trip.currency, amount_minor: amountMinor, payment_method_id: trip.payment_method_id, retries: 0, next_retry_at: null, status: "open", created_at: now, paid_at: null })
     .onConflict((oc) => oc.column("trip_id").doNothing())
     .execute();
+  await dropSmallDebt(trx, debtId, now); // owner 2026-12-22: under Stripe's smallest charge Movera carries it
 }
 
 /** The answer of an off-session charge as the outbox records it (succeeded = paid; anything else = refused). */
@@ -456,7 +459,8 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
     } else if (op.status === "declined") refused = true;
   }
   const rest = due - captured;
-  if (rest > 0 && !refused && trip.payment_method_id && (await tripWalletOffSessionAllowed(db, trip.trip_id))) {
+  // A rest under Stripe's smallest charge is never sent (cardDebtSmall.ts: Movera carries it).
+  if (chargeable(rest, trip.currency) && !refused && trip.payment_method_id && (await tripWalletOffSessionAllowed(db, trip.trip_id))) {
     const extra = await chargeOnceOp(db, card, `ride_extra:${trip.trip_id}:${rest}`, trip.trip_id, { amountMinor: rest, currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_extra", tripId: trip.trip_id } }, now);
     if (extra.status === "done") {
       captured += rest;
@@ -684,6 +688,7 @@ export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settle
     return true;
   });
   // v0.18.228 (debtWallet.dailyRetry): the daily try replaces the 1 h / 24 h / 72 h due list (retryDebt kept, unused).
+  await dropSmallDebts(db, now).catch((e: Error) => console.warn(JSON.stringify({ msg: "card job: small debts not dropped; tried again next run", error: e.message.slice(0, 200) })));
   out.retried = await dailyCardDebtTries(db, card, now, limit, each);
   await healCreditPaysCardDebt(db, now, limit); // v0.18.228 debtWallet.creditPaysDebt: heals a crash between the debt and the credit step
   await cleanupPayNowIntents(db, card, now, limit).catch((e: Error) => console.warn(JSON.stringify({ msg: "card job: pay-now cleanup failed", error: e.message.slice(0, 200) }))); // v0.18.228 debtWallet.payNow

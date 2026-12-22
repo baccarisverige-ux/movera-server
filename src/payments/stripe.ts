@@ -46,6 +46,12 @@ export type StripeStatus = "requires_payment" | "processing" | "succeeded" | "fa
 export const OPEN_STATUSES: readonly StripeStatus[] = ["requires_payment", "processing"];
 /** Stripe is used here for these currencies only (minor units 2, as Movera's); TND (3 decimals) is not. */
 export const STRIPE_CURRENCIES = new Set(["SEK", "EUR"]);
+/**
+ * Stripe's smallest charge per currency, minor units (docs.stripe.com/currencies#minimum-and-maximum-charge-amounts, read
+ * 2026-12-22). A smaller amount can never be charged on its own: it is not tried and nobody is told that it failed.
+ */
+export const STRIPE_MINIMUM_MINOR: Readonly<Record<string, number>> = { SEK: 300, EUR: 50 };
+export const chargeable = (amountMinor: number | string, currency: string): boolean => Number(amountMinor) >= (STRIPE_MINIMUM_MINOR[currency] ?? 1);
 
 export interface StripePaymentsTable {
   payment_intent_id: string;
