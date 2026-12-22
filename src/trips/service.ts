@@ -19,6 +19,7 @@ import type { Db, Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { riderBlocked, suspendedError } from "../riders/moderation.js";
+import { RIDE_GOING } from "../auth/limitedSession.js";
 import { newId } from "../ids.js";
 import { nextStatus, TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { sameExtras, asksSeatOutsideChildSeat, extrasOf } from "../rules/priceExtras.js";
@@ -543,14 +544,18 @@ const NOT_OVER = [...TERMINAL];
 /** v0.18.152 (bookedRideSeen.searchSeen): a booked trip being searched or just accepted. */
 const SEARCH_SEEN = ["searching", "offered", "accepted"] as const;
 
-/** GET /rider/trips/active: the rider's live trip that is not over (204 when none). */
-export async function activeTrip(ex: Executor, riderId: string): Promise<TripRow | undefined> {
+/**
+ * GET /rider/trips/active: the rider's live trip that is not over (204 when none). `goingOnly` (contract 0.18.235, a
+ * blocked rider): only a ride that is going, never a booked one whose driver is not on the way.
+ */
+export async function activeTrip(ex: Executor, riderId: string, goingOnly = false): Promise<TripRow | undefined> {
   const live = await ex
     .selectFrom("trips")
     .selectAll()
     .where("rider_id", "=", riderId)
     .where("kind", "=", "live")
     .where("status", "not in", NOT_OVER)
+    .$if(goingOnly, (q) => q.where(RIDE_GOING))
     .orderBy("created_at", "desc")
     .executeTakeFirst();
   // v0.18.32 (contract.json#bookedRideSeen.liveWins, owner Q1 "Live ride + banner"): a live trip stays on screen.
@@ -571,6 +576,7 @@ export async function activeTrip(ex: Executor, riderId: string): Promise<TripRow
         eb.and([eb("status", "in", SEARCH_SEEN), sql<boolean>`NOT ${LIST_HELD}`]),
       ]),
     )
+    .$if(goingOnly, (q) => q.where(RIDE_GOING))
     .orderBy("scheduled_at", "asc")
     .executeTakeFirst();
 }

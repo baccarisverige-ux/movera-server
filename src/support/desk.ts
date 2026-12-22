@@ -7,7 +7,7 @@ import { audit } from "../admin/audit.js";
 import { lockTrip } from "../db/tripLog.js";
 import { openIncident, openOf } from "../safety/incidents.js";
 import { isAdminRole, permissionsOf } from "../admin/permissions.js";
-import { AUTO_DEFAULTS, checkAutoMessages, type AutoMessage } from "./autoList.js";
+import { AUTO_DEFAULTS, checkAutoMessages, type AutoMessage, SILENCES } from "./autoList.js";
 import { CLAIM_OVER, givenTo, leftBy, SUPPORT_FALLBACK_COUNTRY } from "./claims.js";
 import { riderBlocked } from "../riders/moderation.js";
 
@@ -69,10 +69,26 @@ export async function settingsOf(ex: Executor, country: string | null): Promise<
   return row ? merged(c, row.doc, row.rev, row.updated_at, row.updated_by) : defaultSettings(c);
 }
 
+/**
+ * Since when a silence message is on with these minutes, by its id: it is sent only for a silence that began after that,
+ * so switching one on never writes to every old ticket at once. Kept on the server only (no answer carries it).
+ */
+type AutoSince = Record<string, string>;
+function silenceSince(list: readonly AutoMessage[], before: readonly AutoMessage[], since: AutoSince, now: Date): AutoSince {
+  const old = new Map(before.map((m) => [m.id, m]));
+  return Object.fromEntries(
+    list.filter((m) => m.on && SILENCES.includes(m.when)).map((m) => {
+      const b = old.get(m.id);
+      const same = b !== undefined && b.on && b.when === m.when && b.minutes === m.minutes;
+      return [m.id, (same ? since[m.id] : undefined) ?? now.toISOString()];
+    }),
+  );
+}
+
 /** v0.18.231: the settings of every country that saved them (a country that never did has every automatic message off). */
-export async function savedSettings(ex: Executor): Promise<SupportSettings[]> {
+export async function savedSettings(ex: Executor): Promise<(SupportSettings & { autoSince: AutoSince })[]> {
   const rows = await ex.selectFrom("support_settings").selectAll().orderBy("country").execute();
-  return rows.map((row) => merged(row.country, row.doc, row.rev, row.updated_at, row.updated_by));
+  return rows.map((row) => ({ ...merged(row.country, row.doc, row.rev, row.updated_at, row.updated_by), autoSince: (row.doc as { autoSince?: AutoSince }).autoSince ?? {} }));
 }
 
 /** The country whose team, settings and time limits a ticket has: its zone's, else its own, else the fallback. */
@@ -147,12 +163,13 @@ export async function adminPutSettings(trx: Trx, who: Principal, body: { country
   const before = await settingsOf(trx, body.country);
   const autoFreeMinutes = body.autoFreeMinutes ?? before.autoFreeMinutes;
   if (autoFreeMinutes !== before.autoFreeMinutes && who.role !== "super") throw new ApiError("forbidden", "Only a super admin can change after how long a chat is free again.", { reason: "super_admin_only" });
-  const kept = (await trx.selectFrom("support_settings").select("doc").where("country", "=", body.country).executeTakeFirstOrThrow()).doc as Partial<SupportSettings>;
+  const kept = (await trx.selectFrom("support_settings").select("doc").where("country", "=", body.country).executeTakeFirstOrThrow()).doc as Partial<SupportSettings> & { autoSince?: AutoSince };
   // Without the field the stored list is kept (an older admin tab); a country that never saved one stays on the defaults.
   const autoList = autoMessages ?? kept.autoMessages;
+  const autoSince = silenceSince(autoList ?? [], kept.autoMessages ?? [], kept.autoSince ?? {}, now);
   const replies = body.replies ?? before.replies;
   if (new Set(replies.map((r) => r.id)).size !== replies.length) throw badRequest("Every ready reply needs its own id.", "invalid_body");
-  const doc = { replies: replies.map(({ id, lang, title, text }) => ({ id, lang, title: title.trim(), text: text.trim() })), topics: body.topics.map(({ code, on, firstReplyMin, solveHours, assignTo }) => ({ code, on, firstReplyMin, solveHours, ...(assignTo ? { assignTo } : {}) })), deletionFollowUpDays: body.deletionFollowUpDays ?? before.deletionFollowUpDays, autoFreeMinutes, ...(autoList ? { autoMessages: autoList } : {}) };
+  const doc = { replies: replies.map(({ id, lang, title, text }) => ({ id, lang, title: title.trim(), text: text.trim() })), topics: body.topics.map(({ code, on, firstReplyMin, solveHours, assignTo }) => ({ code, on, firstReplyMin, solveHours, ...(assignTo ? { assignTo } : {}) })), deletionFollowUpDays: body.deletionFollowUpDays ?? before.deletionFollowUpDays, autoFreeMinutes, ...(autoList ? { autoMessages: autoList, autoSince } : {}) };
   await trx
     .insertInto("support_settings")
     .values({ country: body.country, doc: JSON.stringify(doc), updated_at: now, updated_by: who.subjectId })
@@ -187,7 +204,7 @@ export type DeskRow = {
   waiting_since?: Date | null;
   rider_id?: string | null;
   driver_id?: string | null;
-  /** v0.18.231 (migration 0215). */
+  /** v0.18.231 (migration 0216). */
   taken_at?: Date | null;
   left_at?: Date | null;
   left_reason?: string | null;

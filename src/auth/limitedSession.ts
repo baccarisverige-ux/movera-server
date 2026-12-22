@@ -20,7 +20,12 @@ export const LIMITED_SUPPORT = RULES.limits;
 /** "GET /trips/{tripId}" and Fastify's "/trips/:tripId" as one key. */
 const keyOf = (method: string, path: string) => `${method} ${path.replace(/\{\w+\}|:\w+/g, "*")}`;
 const listOf = (rows: string[]) => new Set(rows.map((r) => keyOf(r.split(" ")[0]!, r.split(" ")[1]!)));
-const OPEN = listOf(RULES.open);
+/**
+ * Contract 0.18.235: never 403 here (the rider app would keep an old copy of a ride): the ride that is going, else 204.
+ * Named here until the contract copy lists it.
+ */
+const ACTIVE_RIDE = "GET /rider/trips/active";
+const OPEN = listOf([...RULES.open, ACTIVE_RIDE]);
 const RIDE_OPEN = listOf(RULES.runningRide.open);
 const RIDE_STREAM = keyOf("GET", "/trips/{tripId}/events");
 
@@ -49,8 +54,13 @@ export function rideStreamOf(request: FastifyRequest): string | undefined {
 
 const NOT_GOING = ["draft", "quoted", ...TERMINAL];
 /**
- * Which of these rides of this rider are going now: asked for and not ended. A booked ride only when its driver is on the
+ * Is this trip (`trips` in the query) going now: asked for and not ended. A booked ride only when its driver is on the
  * way (their current trip, not one they hold for later).
+ */
+export const RIDE_GOING = sql<boolean>`(trips.status NOT IN (${sql.join(NOT_GOING)}) AND (trips.kind <> 'scheduled' OR (trips.status NOT IN ('requested', 'searching', 'offered') AND ${NOT_HELD})))`;
+
+/**
+ * Which of these rides of these riders are going now.
  */
 export async function ridesGoing(ex: Executor, rides: readonly { riderId: string; tripId: string }[]): Promise<Set<string>> {
   if (rides.length === 0) return new Set();
@@ -58,8 +68,7 @@ export async function ridesGoing(ex: Executor, rides: readonly { riderId: string
     .selectFrom("trips")
     .select(["trip_id", "rider_id"])
     .where("trip_id", "in", rides.map((r) => r.tripId))
-    .where("status", "not in", NOT_GOING as never)
-    .where(sql<boolean>`(trips.kind <> 'scheduled' OR (trips.status NOT IN ('requested', 'searching', 'offered') AND ${NOT_HELD}))`)
+    .where(RIDE_GOING)
     .execute();
   const own = new Set(rides.map((r) => `${r.riderId} ${r.tripId}`));
   return new Set(rows.filter((r) => own.has(`${r.rider_id} ${r.trip_id}`)).map((r) => r.trip_id));

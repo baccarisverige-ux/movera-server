@@ -6,7 +6,7 @@ import { AUTO_FREE, savedSettings, SUPPORT_FALLBACK_COUNTRY } from "./desk.js";
 /**
  * Contract v0.18.231 (contract.json#supportDesk.autoFree; owner 2026-12-22): a chat somebody took is free again when the
  * person wrote and got no answer for the country's minutes, counted from the later of the person's oldest unanswered
- * message and the claim. Run by the alert sweep; a ticket a request works on now waits for the next one.
+ * message and the claim. Run by the support chores; a ticket a request works on now waits for the next one.
  */
 export async function freeUnanswered(trx: Trx, now: Date): Promise<number> {
   const minutesOf = new Map((await savedSettings(trx)).map((s) => [s.country, s.autoFreeMinutes]));

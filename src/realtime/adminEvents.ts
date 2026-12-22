@@ -38,6 +38,8 @@ export function mayHearLive(who: LiveListener, row: Pick<AdminLiveRow, "type" | 
   if (!spec || !(who.perms ?? []).includes(spec.permission)) return false;
   if (who.zones.includes("*")) return true;
   if (row.zone_id !== null) return who.zones.includes(row.zone_id);
+  // v0.18.231: a Super admin hears a ticket of no country under every country filter, as their list shows it.
+  if (who.role === "super" && row.type === "ticket.changed" && !row.country) return true;
   const country = teamCountry(row);
   return country !== null && (who.countries ?? []).includes(country);
 }

@@ -9,6 +9,7 @@ import { NIGHTLY, SWEEP_IDEMPOTENCY_KEYS } from "./maintenance.js";
 import { PAYOUT_CLOSE } from "./payouts.js";
 import { LANE_LATE_LIMITS } from "./parkedKinds.js";
 import { PAY_REQUEST_SCAN } from "../drivers/payRequest.js";
+import { SUPPORT_CHORES } from "../support/chores.js";
 
 /**
  * S4 B1.28 (owner W1 Q88 "An outside check that wakes you when background jobs stop? — A) Yes"): the recurring server
@@ -35,6 +36,8 @@ export const RECURRING_JOBS: ReadonlyArray<{ kind: string; everyMs: number }> = 
   { kind: PAYOUT_CLOSE, everyMs: HOUR_MS },
   // v0.18.139: the monthly pay request scan, hourly (contract.json#driverPayRequest.job).
   { kind: PAY_REQUEST_SCAN, everyMs: HOUR_MS },
+  // v0.18.231: every 30 s, but on the housekeeping lane, where a long clean-up may run first: late after 15 minutes.
+  { kind: SUPPORT_CHORES, everyMs: 5 * 60_000 },
   // Every housekeeping job is hourly (5 s while a backlog is left).
   ...HOUSEKEEPING_KINDS.map((kind) => ({ kind, everyMs: HOUR_MS })),
   // Daily at 01:00 UTC: late after 3 days (3 × its period, like every job).

@@ -9,10 +9,13 @@ import { assertOpenToRider, LIMITED_WITHIN_MS, moderationOf, openWhileBlocked, r
 import { riderBlocked } from "../riders/moderation.js";
 
 /** Who is calling, from the access token (contract: actor and ids come from the token, never from the body). */
-export type Principal = { actor: Actor; subjectId: string; sessionId: string; zones: string[]; role?: string; perms?: string[]; preview?: true };
+export type Principal = { actor: Actor; subjectId: string; sessionId: string; zones: string[]; role?: string; perms?: string[]; preview?: true; /** v0.18.231: a blocked rider, on a route that is open to them. */ limited?: true };
 
 /** v0.18.25 (contract.json#previewSession): what a preview token may call — reads only. */
 const PREVIEW_METHODS = new Set(["GET", "HEAD"]);
+
+/** "limited": a blocked rider (contract.json#riderModeration.limitedSession). */
+type SessionState = "full" | "limited";
 
 export type GuardDeps = { db: Executor; jwtSecret: string; clock?: () => Date };
 
@@ -51,7 +54,8 @@ export async function authenticate(
     noteStreamOwner(request, { sessionId: claims.sid, actor: claims.actor, previewEndsAt: claims.exp * 1000 });
     return { actor: claims.actor, subjectId: claims.sub, sessionId: claims.sid, zones: claims.zones, preview: true };
   }
-  if (options.allowEndedSession !== true && !(await sessionActive(deps.db, request, claims, now))) {
+  const session = options.allowEndedSession === true ? "full" : await sessionActive(deps.db, request, claims, now);
+  if (session === false) {
     // v0.18.14 (one phone at a time) and v0.18.149 (admin sign-out): the phone hears why.
     const ended = await deps.db.selectFrom("auth_sessions").select("revoked_reason").where("session_id", "=", claims.sid).executeTakeFirst();
     throw new ApiError("unauthenticated", "Please sign in again.", { reason: endedReason(ended?.revoked_reason) });
@@ -68,6 +72,7 @@ export async function authenticate(
     subjectId: claims.sub,
     sessionId: claims.sid,
     zones: claims.zones,
+    ...(session === "limited" ? { limited: true as const } : {}),
     ...(claims.role !== undefined ? { role: claims.role, perms: claims.perms ?? [] } : {}),
   };
 }
@@ -80,21 +85,21 @@ export async function authenticate(
  * not blocked" is kept, for at most LIMITED_WITHIN_MS; a blocked rider is read again on every request, and refused here,
  * before any route runs, unless the route is on the closed list.
  */
-async function sessionActive(db: Executor, request: FastifyRequest, claims: { actor: Actor; sid: string; sub: string }, now: Date): Promise<boolean> {
+async function sessionActive(db: Executor, request: FastifyRequest, claims: { actor: Actor; sid: string; sub: string }, now: Date): Promise<false | SessionState> {
   const { actor, sid: sessionId } = claims;
   if (actor === "rider") return riderSessionActive(db, request, claims, now);
   const cached = sessionCache.cachesActor(actor);
-  if (cached && sessionCache.active(sessionId, now.getTime())) return true;
-  if (!cached || sessionCache.ms <= 0) return sessionIsActive(db, sessionId, now);
+  if (cached && sessionCache.active(sessionId, now.getTime())) return "full";
+  if (!cached || sessionCache.ms <= 0) return (await sessionIsActive(db, sessionId, now)) && "full";
   const row = await db.selectFrom("auth_sessions").select(["revoked_at", "expires_at"]).where("session_id", "=", sessionId).executeTakeFirst();
   const active = row !== undefined && row.revoked_at === null && row.expires_at.getTime() > now.getTime();
   if (active) sessionCache.put(sessionId, now.getTime(), row.expires_at.getTime());
-  return active;
+  return active && "full";
 }
 
-async function riderSessionActive(db: Executor, request: FastifyRequest, claims: { sid: string; sub: string }, now: Date): Promise<boolean> {
+async function riderSessionActive(db: Executor, request: FastifyRequest, claims: { sid: string; sub: string }, now: Date): Promise<false | SessionState> {
   const at = now.getTime();
-  if (sessionCache.active(claims.sid, at)) return true;
+  if (sessionCache.active(claims.sid, at)) return "full";
   const row = await db
     .selectFrom("auth_sessions as s")
     .leftJoin("riders as r", "r.rider_id", "s.subject_id")
@@ -105,10 +110,10 @@ async function riderSessionActive(db: Executor, request: FastifyRequest, claims:
   const rider = { ...row, status: row.status ?? undefined };
   if (!riderBlocked(rider, now)) {
     sessionCache.put(claims.sid, at, Math.min(row.expires_at.getTime(), at + LIMITED_WITHIN_MS));
-    return true;
+    return "full";
   }
   await assertOpenToRider(db, request, claims.sub, rider, now);
-  return true;
+  return "limited";
 }
 
 /** The ride a rider's live trip stream belongs to: it stays open for a blocked rider while that ride is going. */

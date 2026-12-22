@@ -56,7 +56,7 @@ type TicketRow = {
   feedback_at?: Date | null;
   /** v0.18.112 BQ-A04 (migration 0112, desk.refreshWaiting). */
   waiting_since?: Date | null;
-  /** v0.18.231 (migration 0215). */
+  /** v0.18.231 (migration 0216). */
   worked_by?: string[];
   taken_at?: Date | null;
   feedback_stars?: number | null;

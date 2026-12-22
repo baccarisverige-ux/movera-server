@@ -315,6 +315,8 @@ describe("the ride he is in", () => {
     const before = await sim.db.selectFrom("trips").select(["kind", "status", "reservation"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
     const at = new Date(sim.clock.now.getTime() + 3600_000);
     for (const [status, held, open] of [["searching", false, false], ["accepted", true, false], ["accepted", false, true], ["driver_to_pickup", false, true], ["in_trip", false, true]] as const) {
+      // A driver who set off leaves this step in the ride's log.
+      if (status === "driver_to_pickup") await sql`UPDATE trip_events SET projection = jsonb_set(projection, '{status}', '"driver_to_pickup"') WHERE trip_id = ${tripId}`.execute(sim.db);
       await set({ kind: "scheduled", scheduled_at: at, status, reservation: JSON.stringify({ held }) });
       expect((await rider.get(`/trips/${tripId}/messages`)).body["reason"] === "account_suspended", `${status} held ${held}`).toBe(!open);
       const active = await rider.get("/rider/trips/active");

@@ -69,7 +69,7 @@ export async function greet(trx: Trx, ticket: AutoTicket, adminId: string, now: 
   return sendAuto(trx, ticket, "support_took", now, adminId);
 }
 
-/* ---------------------------------------------------------------- silence: run by the alert sweep */
+/* ---------------------------------------------------------------- silence: run by the support chores */
 
 type Due = AutoTicket & { key: string };
 
@@ -78,7 +78,7 @@ type Due = AutoTicket & { key: string };
  * before it, for person_silent the person's last message; ticket_auto_sent keeps the keys that were sent. A ticket a
  * request works on now is skipped (the next sweep sees it), so a sweep never waits for a request.
  */
-async function due(trx: Trx, country: string, m: AutoMessage, now: Date): Promise<Due[]> {
+async function due(trx: Trx, country: string, m: AutoMessage, onSince: Date, now: Date): Promise<Due[]> {
   const since = new Date(now.getTime() - m.minutes! * 60_000);
   const support = m.when === "support_silent";
   const { rows } = await sql<Due>`
@@ -92,8 +92,8 @@ async function due(trx: Trx, country: string, m: AutoMessage, now: Date): Promis
      WHERE coalesce(z.country, s.country, ${desk.SUPPORT_FALLBACK_COUNTRY}) = ${country}
        AND s.opened_by <> 'admin' AND s.category <> ${DELETION_CATEGORY}
        AND ${support
-         ? sql`s.status = 'open' AND s.waiting_since <= ${since}`
-         : sql`s.status = 'pending' AND (SELECT l.sender = 'support' AND l.at <= ${since} FROM ticket_messages l WHERE l.ticket_id = s.ticket_id AND l.auto IS NULL ORDER BY l.n DESC LIMIT 1)`}
+         ? sql`s.status = 'open' AND s.waiting_since <= ${since} AND s.waiting_since >= ${onSince}`
+         : sql`s.status = 'pending' AND (SELECT l.sender = 'support' AND l.at <= ${since} AND l.at >= ${onSince} FROM ticket_messages l WHERE l.ticket_id = s.ticket_id AND l.auto IS NULL ORDER BY l.n DESC LIMIT 1)`}
        AND NOT EXISTS (SELECT 1 FROM ticket_auto_sent a WHERE a.ticket_id = s.ticket_id AND a.key = k.key)
      ORDER BY s.last_message_at, s.ticket_id
      LIMIT ${SILENCE_BATCH}
@@ -104,10 +104,12 @@ async function due(trx: Trx, country: string, m: AutoMessage, now: Date): Promis
 /** Sends the silence messages that are due, in every country that has one on. */
 export async function sendSilenceMessages(trx: Trx, now: Date): Promise<number> {
   let sent = 0;
-  for (const { country, autoMessages } of await desk.savedSettings(trx)) {
+  for (const { country, autoMessages, autoSince } of await desk.savedSettings(trx)) {
     for (const m of autoMessages) {
       if (!m.on || !SILENCES.includes(m.when)) continue;
-      for (const ticket of await due(trx, country, m, now)) {
+      const onSince = autoSince[m.id];
+      if (onSince === undefined) continue;
+      for (const ticket of await due(trx, country, m, new Date(onSince), now)) {
         const first = await trx.insertInto("ticket_auto_sent").values({ ticket_id: ticket.ticket_id, key: ticket.key, sent_at: now }).onConflict((oc) => oc.columns(["ticket_id", "key"]).doNothing()).returning("ticket_id").executeTakeFirst();
         if (first === undefined) continue;
         const n = await write(trx, ticket, [m], now);

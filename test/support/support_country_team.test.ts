@@ -163,7 +163,8 @@ describe("a ticket without a zone: the country team", () => {
       expect((await heard(owner)).of(type)).toEqual(["SE", "FR", "SE"]);
       expect((await heard(sweden)).of(type)).toEqual(["SE", null, "SE"]);
       expect((await heard(france)).of(type)).toEqual([null, "FR", null]);
-      expect((await heard(owner, "&country=FR")).of(type)).toEqual([null, "FR", null]);
+      // A Super admin under a filter also hears the ticket of no country (their list shows it); its alert is in the book of Sweden.
+      expect((await heard(owner, "&country=FR")).of(type)).toEqual([null, "FR", type === "ticket.changed" ? "SE" : null]);
     }
     const sys = (await heard(sweden)).items.filter((e) => e["zoneId"] === null && !["ticket.changed", "alert.changed"].includes(e["type"] as string));
     expect(sys).toEqual([]);

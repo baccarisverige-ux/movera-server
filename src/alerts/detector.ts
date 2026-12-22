@@ -10,10 +10,8 @@ import { LIVE_TRAFFIC_ALERT_WINDOW_MS, liveTrafficConfigured } from "../maps/goo
 import { liveTrafficOn } from "../maps/liveTraffic.js";
 import { googleUse, readGoogleBudget } from "../maps/googleBudget.js";
 import { serverStripeStatus, type StripeOffReason } from "../payments/stripeKeys.js";
-import { sendSilenceMessages } from "../support/autoMessages.js";
 import { settingsOf as supportSettingsOf } from "../support/desk.js";
-import { freeUnanswered } from "../support/autoFree.js";
-import { freeStaffOff, SUPPORT_FALLBACK_COUNTRY } from "../support/claims.js";
+import { SUPPORT_FALLBACK_COUNTRY } from "../support/claims.js";
 import { AlertSettings, hhmm, levelFor, METRIC_UNITS, render, rulesOf, SWEEP_MS, type Level, type Text } from "./kinds.js";
 
 /**
@@ -785,7 +783,7 @@ function solvedText(ctx: Ctx, row: LiveRow, look: Lookups): Text {
   if (row.kind === "few_drivers" || row.kind === "no_driver") return T("Enough drivers again {0}", [at(ctx.now)]);
   if (row.kind === "auto_offline") return T("Back online {0}", [at(ctx.now)]);
   if (row.kind === "doc_expiring") return T("New document approved {0}", [at(ctx.now)]);
-  if (row.kind === "ticket_open") return T("Taken or answered in Support {0}", [at(ctx.now)]);
+  if (row.kind === "ticket_open") return T("Answered in Support {0}", [at(ctx.now)]);
   if (row.kind === "deletion_follow_up") return T("Follow-up ticket solved {0}", [at(ctx.now)]);
   if (row.kind === "rule") return T("The rule no longer holds {0}", [at(ctx.now)]);
   return T("Solved by itself {0}", [at(ctx.now)]);
@@ -835,23 +833,6 @@ async function findAll(ctx: Ctx): Promise<Cause[]> {
 export const ALERT_INSERT_CHUNK = 500;
 
 /**
- * v0.18.231 (contract.json#supportDesk.autoMessages, silence; autoFree): the support chat's own 30-second work, before the causes
- * are read. In a savepoint: a fault here is logged and never stops the alerts (SOS and safety run in this same sweep).
- */
-async function supportChores(trx: Trx, now: Date): Promise<void> {
-  await sql`SAVEPOINT support_chores`.execute(trx);
-  try {
-    await freeStaffOff(trx, now);
-    await freeUnanswered(trx, now);
-    await sendSilenceMessages(trx, now);
-    await sql`RELEASE SAVEPOINT support_chores`.execute(trx);
-  } catch (error) {
-    await sql`ROLLBACK TO SAVEPOINT support_chores`.execute(trx);
-    console.error(JSON.stringify({ msg: "support chores failed", error: error instanceof Error ? error.message : String(error) }));
-  }
-}
-
-/**
  * One sweep: find every cause and make the stored alerts match. Returns what changed (for tests and logs).
  * B1.6b: scope "system" looks only at the parked-job causes and the system_health alerts (the worker runs it when it
  * parks a timer, so that alert never waits on a sweep that may itself be parked).
@@ -877,7 +858,6 @@ export async function sweepAlerts(trx: Trx, now: Date, scope: "all" | "system" =
   } else {
     await sql`SELECT pg_advisory_xact_lock(hashtext('movera_alert_sweep'))`.execute(trx);
   }
-  if (scope === "all") await supportChores(trx, now);
   const ctx = await loadCtx(trx, now);
   const causes = new Map((scope === "system" ? await systemCauses(ctx) : await findAll(ctx)).map((c) => [c.key, c]));
   let live = trx

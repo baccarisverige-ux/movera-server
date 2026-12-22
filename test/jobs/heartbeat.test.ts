@@ -15,7 +15,7 @@ import { ROUND, WITHDRAW } from "../../src/dispatch/runtime.js";
 import { PAYOUT_CLOSE, PAYOUT_DRIVER } from "../../src/jobs/payouts.js";
 import { PAY_REQUEST_SCAN } from "../../src/drivers/payRequest.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
-import { SUPPORT_CHORES } from "../../src/support/chores.js";
+import { ensureSupportChores, SUPPORT_CHORES } from "../../src/support/chores.js";
 
 /**
  * S4 B1.28 (owner W1 Q88 "An outside check that wakes you when background jobs stop? — A) Yes"): GET /healthz/jobs
@@ -43,6 +43,7 @@ beforeEach(async () => {
   await ensureMaintenanceTimers(database.db, clock.now);
   await ensurePricingTimers(database.db, clock.now);
   await ensureAlertSweep(database.db, clock.now);
+  await ensureSupportChores(database.db, clock.now);
 });
 
 async function setDue(kind: string, dueAt: Date | "infinity", extra: { attempts?: number; lastError?: string } = {}) {
