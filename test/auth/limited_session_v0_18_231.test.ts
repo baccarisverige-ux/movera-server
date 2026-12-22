@@ -82,7 +82,7 @@ describe("sign-in with limitedSession", () => {
       expect(res.status, JSON.stringify(res.body)).toBe(200);
       expect(res.body).toMatchObject({ limited: true, actor: "rider", isNewRider: false });
       expect((await get("/support/topics", res.body["accessToken"])).status).toBe(200);
-      expect(answer(await get("/trips", res.body["accessToken"]))).toEqual(REFUSED);
+      expect(answer(await get("/promotions/mine", res.body["accessToken"]))).toEqual(REFUSED);
       await sim.advance(61);
     }
     const free = await smsSignIn(other.login, { limitedSession: true });
@@ -167,17 +167,17 @@ describe("the server decides, on every request", () => {
   });
 
   it("blocked: the session he has is limited at once; block ended or pause over: a full one again, no new sign-in", async () => {
-    expect((await get("/trips", rider.token)).status).toBe(200);
+    expect((await get("/promotions/mine", rider.token)).status).toBe(200);
     await moderate("paused");
-    expect(answer(await get("/trips", rider.token))).toEqual(REFUSED);
+    expect(answer(await get("/promotions/mine", rider.token))).toEqual(REFUSED);
     const again = await sim.request("POST", "/auth/refresh", undefined, { refreshToken: rider.session.refreshToken }, { key: null });
     expect([again.status, again.body["limited"]]).toEqual([200, true]);
     rider.session = { accessToken: again.body["accessToken"], refreshToken: again.body["refreshToken"] };
     // The pause is over, the hourly sweep has not run yet.
     await sql`UPDATE riders SET moderation_until = ${sim.clock.now} WHERE rider_id = ${rider.id}`.execute(sim.db);
-    expect((await get("/trips", rider.token)).status).toBe(200);
+    expect((await get("/promotions/mine", rider.token)).status).toBe(200);
     await moderate("warning");
-    expect((await get("/trips", rider.token)).status).toBe(200);
+    expect((await get("/promotions/mine", rider.token)).status).toBe(200);
     const full = await sim.request("POST", "/auth/refresh", undefined, { refreshToken: rider.session.refreshToken }, { key: null });
     expect(full.body).not.toHaveProperty("limited");
     rider.session = { accessToken: full.body["accessToken"], refreshToken: full.body["refreshToken"] };
@@ -185,10 +185,10 @@ describe("the server decides, on every request", () => {
 
   it("a block written by hand bites within 5 seconds; sign-out works", async () => {
     const extra = (await smsSignIn(rider.login)).body["accessToken"] as string;
-    expect((await get("/trips", extra)).status).toBe(200);
+    expect((await get("/promotions/mine", extra)).status).toBe(200);
     await sim.db.updateTable("riders").set({ status: "suspended", moderation_level: "banned" }).where("rider_id", "=", rider.id).execute();
     sim.clock.now = new Date(sim.clock.now.getTime() + 5000);
-    expect(answer(await get("/trips", extra))).toEqual(REFUSED);
+    expect(answer(await get("/promotions/mine", extra))).toEqual(REFUSED);
     expect((await sim.request("POST", "/auth/sign-out", extra, {})).status).toBe(204);
     expect((await get("/support/topics", extra)).status).toBe(401);
   });
@@ -196,6 +196,8 @@ describe("the server decides, on every request", () => {
 
 describe("his open streams", () => {
   it("end when he is blocked, also on a session blocked on another copy; other people's stay open", async () => {
+    // Like the app: a token older than 15 minutes is refreshed first.
+    for (const who of [rider, other]) await who.get("/rider/profile");
     const mine = await sim.stream("/rider/config/stream?zoneId=Z001", rider.token);
     const theirs = await sim.stream("/rider/config/stream?zoneId=Z001", other.token);
     expect([mine.status, theirs.status]).toEqual([200, 200]);
@@ -272,6 +274,7 @@ describe("support while blocked", () => {
 
 describe("the ride he is in", () => {
   it("keeps its stream, chat, call, PIN and SOS, for that ride only, and ends with the ride", async () => {
+    await driver.goOnline(PLACES.nearSergels);
     const { tripId } = await bookAndAccept(sim, rider, driver, { pickup: PLACES.sergels });
     await drive(driver, tripId, "driver_to_pickup");
     const live = await rider.events(tripId);

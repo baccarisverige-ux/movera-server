@@ -9,6 +9,7 @@ import { contract } from "../contract/contract.js";
 import type { Db, Executor, Trx } from "../db/db.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { riderBlocked, suspendedError } from "../riders/moderation.js";
+import { moderationOf } from "./limitedSession.js";
 import { closedError, isClosed, reactivateDriverInWindow } from "../accounts/deletion.js";
 import { newId } from "../ids.js";
 import { signAccessToken, type Actor } from "./jwt.js";
@@ -422,13 +423,15 @@ export type AuthTokens = {
   isNewDriver?: boolean;
   /** v0.18.188 (contract.json#deletionFollowUp.reactivation): driver only, true once when this sign-in restored a deleted account. */
   reactivated?: boolean;
+  /** v0.18.231 (contract.json#riderModeration.limitedSession): rider only, true = this session is limited now. */
+  limited?: true;
 };
 
 type VerifyOutcome = { ok: true; tokens: AuthTokens } | { ok: false; error: ApiError };
 
 export async function verifyOtp(
   deps: AuthDeps,
-  input: { phone: string; sessionId: string; code: string; linkToken?: string | undefined },
+  input: { phone: string; sessionId: string; code: string; linkToken?: string | undefined; limitedSession?: boolean | undefined },
   client: ClientInfo,
 ): Promise<AuthTokens> {
   const now = deps.clock?.() ?? new Date();
@@ -470,9 +473,10 @@ export async function verifyOtp(
     await trx.updateTable("otp_sessions").set({ consumed_at: now, attempts: session.attempts + 1, verified: true }).where("session_id", "=", session.session_id).execute();
 
     const link = input.linkToken !== undefined ? await loadLinkToken(trx, input.linkToken, session.app, now) : undefined;
-    const account = await findOrCreateAccount(trx, session.app, session.phone, now);
-    if (link !== undefined) await linkProvider(trx, link, session.app, account, now);
-    const { sessionId: _sid, ...tokens } = await startSession(trx, deps, { actor: session.app, subjectId: account.id, zones: account.zones }, client, now);
+    const account = await findOrCreateAccount(trx, session.app, session.phone, now, input.limitedSession === true);
+    // v0.18.231: a limited sign-in links nothing, so the link token is still good.
+    if (link !== undefined && !account.limited) await linkProvider(trx, link, session.app, account, now);
+    const { sessionId: _sid, ...tokens } = await startSession(trx, deps, { actor: session.app, subjectId: account.id, zones: account.zones }, client, now, REFRESH_TTL_MS, account.limited);
     void _sid;
     return {
       ok: true,
@@ -481,6 +485,7 @@ export async function verifyOtp(
         actor: session.app,
         ...(session.app === "rider" ? { isNewRider: account.created } : { isNewDriver: account.created }),
         ...(account.reactivated ? { reactivated: true } : {}),
+        ...(account.limited ? { limited: true as const } : {}),
       },
     };
   });
@@ -488,7 +493,7 @@ export async function verifyOtp(
   return outcome.tokens;
 }
 
-async function findOrCreateAccount(trx: Trx, app: App, phone: string, now: Date): Promise<{ id: string; created: boolean; zones: string[]; reactivated?: boolean }> {
+async function findOrCreateAccount(trx: Trx, app: App, phone: string, now: Date, limitedOk: boolean): Promise<{ id: string; created: boolean; zones: string[]; reactivated?: boolean; limited?: boolean }> {
   if (app === "rider") {
     const inserted = await trx
       .insertInto("riders")
@@ -500,8 +505,9 @@ async function findOrCreateAccount(trx: Trx, app: App, phone: string, now: Date)
     const rider = await trx.selectFrom("riders").select(["rider_id", "status", "moderation_level", "moderation_reason", "moderation_until", "moderation_set_at", "deletion_requested_at", "erased_at"]).where("phone", "=", phone).executeTakeFirstOrThrow();
     // v0.18.134 (contract.json#accountDeletion.closeAtOnce): a closed account cannot sign in until it is erased.
     if (isClosed(rider)) throw closedError();
-    if (riderBlocked(rider, now)) throw suspendedError(rider);
-    return { id: rider.rider_id, created: false, zones: [] };
+    const limited = riderBlocked(rider, now);
+    if (limited && !limitedOk) throw suspendedError(rider);
+    return { id: rider.rider_id, created: false, zones: [], limited };
   }
   const inserted = await trx
     .insertInto("drivers")
@@ -530,7 +536,7 @@ export type PhoneRequired = { code: "PHONE_REQUIRED"; linkToken: string; name?: 
 /** POST /auth/provider: AuthTokens for a linked identity, PHONE_REQUIRED (with a link token) for a new one. */
 export async function signInWithProvider(
   deps: AuthDeps,
-  input: { provider: Provider; idToken: string; app: App; name?: string | undefined },
+  input: { provider: Provider; idToken: string; app: App; name?: string | undefined; limitedSession?: boolean | undefined },
   client: ClientInfo,
 ): Promise<AuthTokens | PhoneRequired> {
   const now = deps.clock?.() ?? new Date();
@@ -546,11 +552,11 @@ export async function signInWithProvider(
   return deps.db.transaction().execute(async (trx): Promise<AuthTokens | PhoneRequired> => {
     const link = await trx.selectFrom("auth_provider_links").selectAll().where("provider", "=", input.provider).where("provider_subject", "=", identity.subject).where("actor", "=", input.app).executeTakeFirst();
     if (link !== undefined) {
-      const account = await existingAccount(trx, input.app, link.subject_id, now);
+      const account = await existingAccount(trx, input.app, link.subject_id, now, input.limitedSession === true);
       if (account !== undefined) {
-        const { sessionId: _sid, ...tokens } = await startSession(trx, deps, { actor: input.app, subjectId: account.id, zones: account.zones }, client, now);
+        const { sessionId: _sid, ...tokens } = await startSession(trx, deps, { actor: input.app, subjectId: account.id, zones: account.zones }, client, now, REFRESH_TTL_MS, account.limited);
         void _sid;
-        return { ...tokens, actor: input.app, ...(input.app === "rider" ? { isNewRider: false } : { isNewDriver: false }), ...(account.reactivated ? { reactivated: true } : {}) };
+        return { ...tokens, actor: input.app, ...(input.app === "rider" ? { isNewRider: false } : { isNewDriver: false }), ...(account.reactivated ? { reactivated: true } : {}), ...(account.limited ? { limited: true as const } : {}) };
       }
       // The account went away; the link is stale.
       await trx.deleteFrom("auth_provider_links").where("provider", "=", input.provider).where("provider_subject", "=", identity.subject).where("actor", "=", input.app).execute();
@@ -584,13 +590,14 @@ export async function signInWithProvider(
   });
 }
 
-async function existingAccount(ex: Trx, app: App, subjectId: string, now: Date): Promise<{ id: string; zones: string[]; reactivated?: boolean } | undefined> {
+async function existingAccount(ex: Trx, app: App, subjectId: string, now: Date, limitedOk: boolean): Promise<{ id: string; zones: string[]; reactivated?: boolean; limited?: boolean } | undefined> {
   if (app === "rider") {
     const rider = await ex.selectFrom("riders").select(["rider_id", "status", "moderation_level", "moderation_reason", "moderation_until", "moderation_set_at", "deletion_requested_at", "erased_at"]).where("rider_id", "=", subjectId).executeTakeFirst();
     if (rider === undefined) return undefined;
     if (isClosed(rider)) throw closedError();
-    if (riderBlocked(rider, now)) throw suspendedError(rider);
-    return { id: rider.rider_id, zones: [] };
+    const limited = riderBlocked(rider, now);
+    if (limited && !limitedOk) throw suspendedError(rider);
+    return { id: rider.rider_id, zones: [], limited };
   }
   const driver = await ex.selectFrom("drivers").select(["driver_id", "zone_ids", "deletion_requested_at", "erased_at"]).where("driver_id", "=", subjectId).executeTakeFirst();
   if (driver === undefined) return undefined;
@@ -655,6 +662,8 @@ export async function startSession(
   client: ClientInfo,
   now: Date,
   ttlMs: number = REFRESH_TTL_MS,
+  /** v0.18.231: a limited sign-in changes nothing on the account; only a Face ID sign-in moves its own phone on. */
+  limited = false,
 ): Promise<{ accessToken: string; refreshToken: string; expiresIn: number; sessionId: string }> {
   const sessionId = newId("sid", now.getTime());
   // v0.18.14 (owner 2026-11-02 "New sign-in signs the old phone out"): a driver is signed in on one phone only. A new
@@ -664,9 +673,9 @@ export async function startSession(
   // (expired sessions included); this phone's device follows the new session.
   // Fable round 2: the header counts only when that install id is one of THIS account's devices; another account's
   // id is ignored and logged (audit biometric.device_header_mismatch).
-  const keep = subject.actor === "admin" ? undefined : await ownDeviceHeader(trx, subject.actor, subject.subjectId, client.biometricDeviceId, now);
+  const keep = subject.actor === "admin" || (limited && client.openedBy !== "biometric") ? undefined : await ownDeviceHeader(trx, subject.actor, subject.subjectId, client.biometricDeviceId, now);
   if (subject.actor === "driver") await signOutOtherPhones(trx, subject.subjectId, now, keep, client.userAgent, client.client);
-  if (subject.actor === "driver" || (subject.actor === "rider" && (client.openedBy === "sms" || client.openedBy === "provider"))) {
+  if (subject.actor === "driver" || (subject.actor === "rider" && !limited && (client.openedBy === "sms" || client.openedBy === "provider"))) {
     await revokeOtherBiometricDevices(trx, subject.actor, subject.subjectId, keep, now);
   }
   const expiresAt = new Date(now.getTime() + ttlMs);
@@ -784,6 +793,7 @@ export async function refreshTokens(deps: AuthDeps, refreshToken: string): Promi
     if (!rotated.ok) return rotated;
     const actor = rotated.actor as App;
     const zones = await currentZones(trx, actor, rotated.subjectId);
+    const limited = actor === "rider" && riderBlocked(await moderationOf(trx, rotated.subjectId), now);
     return {
       ok: true,
       tokens: {
@@ -791,6 +801,7 @@ export async function refreshTokens(deps: AuthDeps, refreshToken: string): Promi
         refreshToken: rotated.refreshToken,
         expiresIn: ACCESS_TTL_SECONDS,
         actor,
+        ...(limited ? { limited: true as const } : {}),
       },
     };
   });

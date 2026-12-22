@@ -5,6 +5,8 @@ import { verifyAccessToken, type Actor } from "./jwt.js";
 import { endAdminSessions, endedReason, REFRESH_TTL_MS, sessionIsActive } from "./service.js";
 import { noteStreamOwner } from "../realtime/sessionWatch.js";
 import { sessionCache } from "./sessionCache.js";
+import { assertOpenToRider, LIMITED_WITHIN_MS, moderationOf, openWhileBlocked, rideStreamOf } from "./limitedSession.js";
+import { riderBlocked } from "../riders/moderation.js";
 
 /** Who is calling, from the access token (contract: actor and ids come from the token, never from the body). */
 export type Principal = { actor: Actor; subjectId: string; sessionId: string; zones: string[]; role?: string; perms?: string[]; preview?: true };
@@ -49,16 +51,18 @@ export async function authenticate(
     noteStreamOwner(request, { sessionId: claims.sid, actor: claims.actor, previewEndsAt: claims.exp * 1000 });
     return { actor: claims.actor, subjectId: claims.sub, sessionId: claims.sid, zones: claims.zones, preview: true };
   }
-  if (options.allowEndedSession !== true && !(await sessionActive(deps.db, claims.actor, claims.sid, now))) {
+  if (options.allowEndedSession !== true && !(await sessionActive(deps.db, request, claims, now))) {
     // v0.18.14 (one phone at a time) and v0.18.149 (admin sign-out): the phone hears why.
     const ended = await deps.db.selectFrom("auth_sessions").select("revoked_reason").where("session_id", "=", claims.sid).executeTakeFirst();
     throw new ApiError("unauthenticated", "Please sign in again.", { reason: endedReason(ended?.revoked_reason) });
   }
+  // v0.18.231: signing out and the like also work on an ended session; the closed list counts there too.
+  if (claims.actor === "rider" && options.allowEndedSession === true && !openWhileBlocked(request)) await assertOpenToRider(deps.db, request, claims.sub, await moderationOf(deps.db, claims.sub), now);
   // Step 38 (owner Q42): an admin's rights live in the token, so a role change or a deactivation ends every session
   // of that admin at once, however the row was changed (route, CLI or hand); one select by primary key.
   if (claims.actor === "admin" && options.allowEndedSession !== true) await assertAdminUnchanged(deps.db, claims.sub, claims.role, now);
   // B1.15 (Q76): a stream opened by this request is re-checked against this session row (and admin role) while open.
-  noteStreamOwner(request, { sessionId: claims.sid, actor: claims.actor, ...(claims.role !== undefined ? { role: claims.role } : {}) });
+  noteStreamOwner(request, { sessionId: claims.sid, actor: claims.actor, ...(claims.role !== undefined ? { role: claims.role } : {}), ...rideStream(request, claims.actor, claims.sub) });
   return {
     actor: claims.actor,
     subjectId: claims.sub,
@@ -71,8 +75,14 @@ export async function authenticate(
 /**
  * S4c fix 3 (auth/sessionCache.ts): a rider / driver session read active less than SESSION_CACHE_MS ago on this copy
  * is not read again; every revoke forgets it here and on every copy (NOTIFY at commit). Admin sessions: always read.
+ *
+ * v0.18.231 (contract.json#riderModeration.limitedSession): a rider's own state comes in the same read. Only "active and
+ * not blocked" is kept, for at most LIMITED_WITHIN_MS; a blocked rider is read again on every request, and refused here,
+ * before any route runs, unless the route is on the closed list.
  */
-async function sessionActive(db: Executor, actor: Actor, sessionId: string, now: Date): Promise<boolean> {
+async function sessionActive(db: Executor, request: FastifyRequest, claims: { actor: Actor; sid: string; sub: string }, now: Date): Promise<boolean> {
+  const { actor, sid: sessionId } = claims;
+  if (actor === "rider") return riderSessionActive(db, request, claims, now);
   const cached = sessionCache.cachesActor(actor);
   if (cached && sessionCache.active(sessionId, now.getTime())) return true;
   if (!cached || sessionCache.ms <= 0) return sessionIsActive(db, sessionId, now);
@@ -80,6 +90,31 @@ async function sessionActive(db: Executor, actor: Actor, sessionId: string, now:
   const active = row !== undefined && row.revoked_at === null && row.expires_at.getTime() > now.getTime();
   if (active) sessionCache.put(sessionId, now.getTime(), row.expires_at.getTime());
   return active;
+}
+
+async function riderSessionActive(db: Executor, request: FastifyRequest, claims: { sid: string; sub: string }, now: Date): Promise<boolean> {
+  const at = now.getTime();
+  if (sessionCache.active(claims.sid, at)) return true;
+  const row = await db
+    .selectFrom("auth_sessions as s")
+    .leftJoin("riders as r", "r.rider_id", "s.subject_id")
+    .select(["s.revoked_at", "s.expires_at", "r.status", "r.moderation_level", "r.moderation_reason", "r.moderation_until", "r.moderation_set_at"])
+    .where("s.session_id", "=", claims.sid)
+    .executeTakeFirst();
+  if (row === undefined || row.revoked_at !== null || row.expires_at.getTime() <= at) return false;
+  const rider = { ...row, status: row.status ?? undefined };
+  if (!riderBlocked(rider, now)) {
+    sessionCache.put(claims.sid, at, Math.min(row.expires_at.getTime(), at + LIMITED_WITHIN_MS));
+    return true;
+  }
+  await assertOpenToRider(db, request, claims.sub, rider, now);
+  return true;
+}
+
+/** The ride a rider's live trip stream belongs to: it stays open for a blocked rider while that ride is going. */
+function rideStream(request: FastifyRequest, actor: Actor, riderId: string): { ride?: { riderId: string; tripId: string } } {
+  const tripId = actor === "rider" ? rideStreamOf(request) : undefined;
+  return tripId === undefined ? {} : { ride: { riderId, tripId } };
 }
 
 async function assertAdminUnchanged(db: Executor, adminId: string, tokenRole: string | undefined, now: Date): Promise<void> {

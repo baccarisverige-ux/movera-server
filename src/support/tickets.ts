@@ -1,3 +1,5 @@
+import { LIMITED_SUPPORT, moderationOf } from "../auth/limitedSession.js";
+import { riderBlocked } from "../riders/moderation.js";
 import { sql } from "kysely";
 import type { Principal } from "../auth/guard.js";
 import { contract } from "../contract/contract.js";
@@ -138,6 +140,34 @@ async function sameTicketJustOpened(trx: Trx, who: Who, body: { tripId?: string;
   return same?.ticket_id;
 }
 
+const DAY_MS = 24 * 3_600_000;
+/**
+ * v0.18.231 (contract.json#riderModeration.limitedSession.limits): tighter for a blocked rider, over all their phones:
+ * so many open or pending tickets (Movera's own do not count) and so many messages in 24 hours, a ticket's first text
+ * included. The lock makes two sends at the same moment wait for each other.
+ */
+async function limitedSupport(trx: Trx, who: Who, now: Date, { newTicket }: { newTicket: boolean }): Promise<void> {
+  if (who.actor !== "rider" || !riderBlocked(await moderationOf(trx, who.subjectId), now)) return;
+  await sql`SELECT pg_advisory_xact_lock(hashtext(${`support_limited:${who.subjectId}`}))`.execute(trx);
+  if (newTicket) {
+    const open = await trx.selectFrom("support_tickets").select("ticket_id").where("rider_id", "=", who.subjectId).where("opened_by", "=", "rider").where("origin", "=", "person").where("status", "in", ["open", "pending"]).limit(LIMITED_SUPPORT.maxOpenTickets).execute();
+    if (open.length >= LIMITED_SUPPORT.maxOpenTickets) throw new ApiError("conflict", "You already have open conversations with support. Write in one of them.", { reason: "support_ticket_limit" });
+  }
+  const sent = await trx
+    .selectFrom("ticket_messages as m")
+    .innerJoin("support_tickets as t", "t.ticket_id", "m.ticket_id")
+    .select("m.at")
+    .where("t.rider_id", "=", who.subjectId)
+    .where("m.sender", "=", "rider")
+    .where("m.at", ">", new Date(now.getTime() - DAY_MS))
+    .orderBy("m.at", "desc")
+    .limit(LIMITED_SUPPORT.messagesPerDay)
+    .execute();
+  const oldest = sent[LIMITED_SUPPORT.messagesPerDay - 1];
+  if (oldest === undefined) return;
+  throw new ApiError("rate_limited", "You have sent many messages today. Please wait for support's answer.", { reason: "support_message_limit", retryAfterSeconds: Math.max(1, Math.ceil((oldest.at.getTime() + DAY_MS - now.getTime()) / 1000)) });
+}
+
 /** POST /support/tickets: a rider or driver opens a ticket; the text is its first message. */
 export async function openTicket(trx: Trx, who: Who, body: { tripId?: string; category: string; subject: string; text: string }, now: Date) {
   if (!TICKET_CATEGORIES.includes(body.category)) throw badRequest(`Unknown category ${body.category}.`, "invalid_ticket_category");
@@ -156,6 +186,7 @@ export async function openTicket(trx: Trx, who: Who, body: { tripId?: string; ca
   }
   const same = await sameTicketJustOpened(trx, who, body, now);
   if (same) return ownTicket(trx, who, same, now);
+  await limitedSupport(trx, who, now, { newTicket: true });
   const country = await desk.personCountry(trx, who);
   await desk.assertTopicOn(trx, zoneId, body.category, country);
   const assignee = await desk.autoAssignee(trx, zoneId, body.category, country, (role) => (isAdminRole(role) ? permissionsOf(role) : []));
@@ -227,6 +258,7 @@ export async function writeOwnTicket(trx: Trx, who: Who, ticketId: string, text:
   if (row.status === "closed") throw new ApiError("invalid_transition", "This ticket is closed.", { reason: "ticket_closed" });
   // Owner 2026-11-02 "Can't write": a solved ticket takes no more messages; the person opens a new ticket.
   if (row.status === "resolved") throw new ApiError("invalid_transition", "This ticket is solved. Open a new ticket.", { reason: "ticket_solved" });
+  await limitedSupport(trx, who, now, { newTicket: false });
   await trx.insertInto("ticket_messages").values({ message_id: newId("tmg", now.getTime()), ticket_id: ticketId, sender: who.actor, admin_id: null, text, at: now }).execute();
   await trx.updateTable("support_tickets").set({ status: "open", updated_at: now, last_message_at: now }).where("ticket_id", "=", ticketId).execute();
   await desk.refreshWaiting(trx, ticketId);
