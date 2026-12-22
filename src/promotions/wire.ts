@@ -26,7 +26,7 @@ import { promotionsEnabled } from "./switch.js";
  *   free end  trips/commands.ts applyCommand        releaseTripDiscount (cancel, no driver, no-show: budget and ride back)
  *   clean-up  jobs/housekeeping.ts                  sweepPromotions   (safety net + promotions past their end)
  * Owner rules: Movera never pays from its own pocket (discount = min(percent, cap per ride, Movera's commission on the
- * ride), at the quote and at board here; at the paid end by Lane B's creditAtEnd); pay in the car only (Rule D); the wallet pays first, the discount after (D4: the credit is
+ * ride), at the quote and at board here; at the paid end by Lane B's creditAtEnd); pay in the car only for now (the other methods are plan job 3, O1); the wallet pays first, the discount after (D4: the credit is
  * min(discount, fare − wallet), Lane B creditAtEnd); the driver ledger is Lane B's (promotions never write it).
  */
 
@@ -79,6 +79,15 @@ export async function quoteDiscounter(
 }
 
 /**
+ * Plan job 3 (B12b): may this quote be booked with this payment method? A quote with a discount only with pay in the car
+ * for now (the credit to the driver exists only there; the other methods are O1). Read only. Asked before a card hold is placed (trips/service.ts prepareBookingHold) and again, by
+ * holdAtBooking, in the booking transaction.
+ */
+export function discountAllowsMethod(quote: object, paymentMethod: string): boolean {
+  return ((quote as { applied_discount?: AppliedDiscount | null }).applied_discount ?? null) === null || paymentMethod === "cash";
+}
+
+/**
  * At booking, before the trip row is written: holds the quote's discount (budget and the rider's rides under the
  * promotion's row lock) and returns the trip's fare lines with the discount memo line (Lane B's source). null = the quote
  * had no discount: the caller keeps the quote's lines, today's booking. A discount that can no longer be held (the
@@ -91,7 +100,7 @@ export async function holdAtBooking(
 ): Promise<string | null> {
   const applied = (input.quote as { applied_discount?: AppliedDiscount | null }).applied_discount ?? null;
   if (applied === null) return null;
-  if (input.paymentMethod !== "cash") throw NOT_AVAILABLE();
+  if (!discountAllowsMethod(input.quote, input.paymentMethod)) throw NOT_AVAILABLE();
   if (!(await promotionsOn(trx, input.quote.zone_id))) throw NOT_AVAILABLE();
   const hold = await placeHold(trx, { applied, riderId: input.riderId, quoteId: input.quote.quote_id, tripId: input.tripId, currency: input.quote.currency, expiresAt: input.quote.expires_at, now: input.now });
   if (!hold.ok) throw NOT_AVAILABLE();
