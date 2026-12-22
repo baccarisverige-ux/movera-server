@@ -83,10 +83,23 @@ Which line `GET /driver/reminders` sends, first match:
 
 `account_not_active` ("everything is sent") is not sent while `info_session_needed` is. No stored document status changes.
 
+## Prepared, OFF, no code: one frame for staff to hold beside the ID
+
+Today no frame is kept, so staff see only that a scan is ready. Wanted: one frame, kept until staff has decided, then
+deleted. Nothing of this is built, and it is not switched on before the lawyer has answered.
+
+- `driverOnboarding.identityCheck.reviewFrame`: `enabled` (per country, default false). Off = no frame is kept, as today.
+- `IdentitySetting.reviewFrame` (boolean) in the settings answer, and `reviewFrame?` in the PUT body.
+- `IdentityReview.frameUrl?`: only while a frame is kept. The file: `GET /admin/identity/reviews/{sessionId}/frame`
+  (`documents.approve`, the driver's zone; every look is written in the audit, as for documents).
+- Proposal: one `front` frame, encrypted like the document files, deleted in the same step as staff's approval or
+  rejection, and also when the account is erased or the switch is turned off.
+
+Questions for the lawyer: may we keep one frame until the decision? Who may see it? When exactly is it deleted, and what is
+the longest time if staff never answer? Does the driver's consent text have to name it?
+
 ## Not here yet
 
 - The real judge, and the real check of the attestation token: the stand-in accepts any token and never looks at a frame.
   It is never given to production.
-- A picture for staff to hold beside the ID. No frame is kept, so staff see only that a scan is ready. Keeping one frame
-  for the review needs the lawyer's answer first.
 - Score thresholds, consent, how the judge gets the ID photo and the profile photo.

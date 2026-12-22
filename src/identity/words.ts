@@ -53,7 +53,7 @@ export type SessionFinished = { sessionId: string; result: IdentityResult; tries
 export type IdentitySetting = { country: string; enabled: boolean; providerConnected: boolean; updatedAt: string | null; updatedBy: string | null };
 export type IdentityReview = { sessionId: string; driverId: string; country: string | null; reason: ReviewReason; at: string };
 
-/** The two tables of migration 0216 (kept here, not in db/schema, while the feature is behind its switch). */
+/** The two tables of migration 0220 (kept here, not in db/schema, while the feature is behind its switch). */
 export interface IdentityTables {
   identity_check_settings: { country: string; enabled: boolean; updated_at: Date; updated_by: string };
   identity_sessions: {
