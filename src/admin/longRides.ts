@@ -15,9 +15,10 @@ export async function listLongRides(ex: Executor, who: Principal, input: LongRid
   const zones = zonesOf(who);
   if (zones) q = q.where("zone_id", "in", zones.length ? zones : ["-"]);
   if (input.zoneId) q = q.where("zone_id", "=", input.zoneId);
+  // Both ends count (dueAt >= from and <= to); a missing one = no limit on that side.
   // Stored as RFC 3339 UTC with milliseconds, so the text order is the time order.
   if (input.from) q = q.where(at, ">=", iso(input.from));
-  if (input.to) q = q.where(at, "<", iso(input.to));
+  if (input.to) q = q.where(at, "<=", iso(input.to));
   if (input.mode) q = q.where(sql<string>`long_ride->>'mode'`, "=", input.mode);
   const total = Number((await q.select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirstOrThrow()).n);
   if (input.cursor) {

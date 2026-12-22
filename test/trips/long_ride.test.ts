@@ -1,4 +1,3 @@
-import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { creditWallet } from "../../src/riders/wallet.js";
@@ -6,7 +5,7 @@ import { priceFare } from "../../src/rules/fare.js";
 import { pricingOf } from "../../src/trips/ride/settings.js";
 import * as longRide from "../../src/trips/longRide.js";
 import { cardFake } from "../payments/cardFake.js";
-import { bookAndAccept, drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
+import { drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 
 /**
  * v0.18.236 (contract.json#longRide, plan job 21): the wiring, whole rides over the HTTP API with the Stripe fake. The
@@ -23,15 +22,20 @@ let driver: Driver;
 let owner: Admin;
 
 const row = (tripId: string) => sim.db.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
-const publish = (longRideDoc: Json | undefined) => sim.publish(owner, "driver_app_config", "Z001", (doc) => ({ ...doc, ...(longRideDoc ? { longRide: longRideDoc } : {}) }));
+const publish = (longRideDoc: Json | undefined) => sim.publish(owner, "driver_app_config", "Z001", (doc) => ({ ...doc, drivingLimits: { maxHoursPerDay: 0 }, ...(longRideDoc ? { longRide: longRideDoc } : {}) }));
 const on = { mode: "on" };
 async function start(pay: "cash" | "card" = "cash"): Promise<{ tripId: string; agreed: number }> {
   await sim.db.deleteFrom("earnings_entries").where("driver_id", "=", driver.id).execute(); // he never owes too much for a cash ride
-  // The rides before are a month old: he never reaches the driving-time limit (drivers/drivingTime.ts).
-  await sql`UPDATE trips SET accepted_at = accepted_at - interval '30 days', boarded_at = boarded_at - interval '30 days', started_at = started_at - interval '30 days', ended_at = ended_at - interval '30 days' WHERE driver_id = ${driver.id} AND ended_at > ${new Date(sim.clock.now.getTime() - 10 * 86_400_000)}`.execute(sim.db);
   await driver.goOnline(PLACES.nearSergels);
   await driver.moveTo(PLACES.nearSergels);
-  const { tripId } = await bookAndAccept(sim, rider, driver, pay === "card" ? ({ paymentMethod: "card", paymentMethodId: `pm_card__${rider.id}` } as never) : {});
+  const quote = (await rider.quote({ categoryIds: ["economy"] })).body["quotes"][0] as Json;
+  const booked = await rider.post("/trips", { quoteId: quote["quoteId"], categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", ...(pay === "card" ? { paymentMethod: "card", paymentMethodId: `pm_card__${rider.id}` } : { paymentMethod: "cash" }) });
+  expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+  const tripId = booked.body["tripId"] as string;
+  await sim.tick();
+  const offer = await driver.offerFor(tripId);
+  expect(offer, "setup: the driver gets the offer").toBeTruthy();
+  expect((await driver.accept(offer!)).status).toBe(200);
   await drive(driver, tripId, "in_trip");
   // The booked route came from the map (a straight-line estimate is no plan).
   await sim.db.updateTable("trips").set({ route_polyline: "_p~iF~ps|U_ulLnnqC" }).where("trip_id", "=", tripId).execute();
