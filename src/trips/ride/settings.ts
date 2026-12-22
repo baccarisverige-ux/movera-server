@@ -277,8 +277,16 @@ export const raiseLines = (trip: Pick<TripRow, "fare_lines">): FareLine[] => ((t
 export const raisedMinor = (trip: Pick<TripRow, "fare_lines">): number => raiseLines(trip).reduce((sum, l) => sum + Number(l.amount.amountMinor), 0);
 
 /**
+ * The "never below half" line of a much cheaper route (contract.json#onTrip.routeChange.price, routeChange.ts): the
+ * adjustment the route change added up to half of (booked fare + raises). The pricing knows nothing of it; it is
+ * Movera's part (the driver's pay follows the route, not the floor), and paid waiting comes on top of it (L-HALF-LINE-WAITING).
+ */
+export const floorLines = (trip: Pick<TripRow, "fare_lines">): FareLine[] => ((trip.fare_lines as FareLine[] | null) ?? []).filter((l) => l.code === "adjustment");
+
+/**
  * The fare with the quote's route and the waiting so far (§3.5 "Quote and fare"), plus the raises the trip carries: the
- * whole raise is the driver's, as when it was made.
+ * whole raise is the driver's, as when it was made. A route change's "never below half" line stays as it was set, and
+ * the waiting is paid on top of it.
  */
 export async function fareWithWaiting(ex: Executor, trip: TripRow, chargedSeconds: number, now?: Date): Promise<Fare> {
   const doc = await pricingOf(ex, trip);
@@ -299,8 +307,13 @@ export async function fareWithWaiting(ex: Executor, trip: TripRow, chargedSecond
     ...(owed ? { outstandingFee: owed.amount, ...(owed.sourceTripId ? { outstandingSourceTripId: owed.sourceTripId } : {}) } : {}),
   });
   const raised = raisedMinor(trip);
-  const plus = (m: Fare["total"]) => ({ ...m, amountMinor: m.amountMinor + raised });
-  return { ...fare, total: plus(fare.total), driverEarnings: plus(fare.driverEarnings), fareLines: [...fare.fareLines, ...raiseLines(trip)] };
+  const kept = floorLines(trip);
+  const floor = kept.reduce((sum, l) => sum + Number(l.amount.amountMinor), 0);
+  const plus = (m: Fare["total"], add: number) => ({ ...m, amountMinor: m.amountMinor + add });
+  // The kept line sits before app_fee, where the route change put it.
+  const at = fare.fareLines.findIndex((l) => l.code === "app_fee");
+  const lines = at < 0 ? [...fare.fareLines, ...kept] : [...fare.fareLines.slice(0, at), ...kept, ...fare.fareLines.slice(at)];
+  return { ...fare, total: plus(fare.total, raised + floor), driverEarnings: plus(fare.driverEarnings, raised), fareLines: [...lines, ...raiseLines(trip)] };
 }
 
 /** Km driven on board: the driver's trace since boarding, else the straight line from the pickup × 1.25. */
