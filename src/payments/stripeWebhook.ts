@@ -40,7 +40,12 @@ export async function handleStripeEvent(trx: Trx, uses: Partial<Record<StripePur
   if (event.type === "setup_intent.setup_failed") return setupFailedEvent(trx, object, event.id, now);
   // Fable security 3: ride fares and driver transfers (disputes, expired holds, failed refunds, transfer problems).
   if (await handleCardEvent(trx, event, now)) return;
-  const intentId = String(event.type.startsWith("charge.") ? object["payment_intent"] ?? "" : object["id"] ?? "");
+  await applyIntentEvent(trx, uses, event.type, object, now, log);
+}
+
+/** What Stripe says about a stripe_payments payment, recorded once: from its message, or read again by the card job (stripePaymentReread.ts). */
+export async function applyIntentEvent(trx: Trx, uses: Partial<Record<StripePurpose, StripeUse>>, type: string, object: Record<string, unknown>, now: Date, log: (msg: string, data: Record<string, unknown>) => void = (msg, data) => console.warn(JSON.stringify({ msg, ...data }))): Promise<void> {
+  const intentId = String(type.startsWith("charge.") ? object["payment_intent"] ?? "" : object["id"] ?? "");
   if (!intentId) return;
   const seen = await trx.selectFrom("stripe_payments").select(["purpose", "subject_id"]).where("payment_intent_id", "=", intentId).executeTakeFirst();
   if (!seen) return;
@@ -49,7 +54,7 @@ export async function handleStripeEvent(trx: Trx, uses: Partial<Record<StripePur
   const payment = (await trx.selectFrom("stripe_payments").selectAll().where("payment_intent_id", "=", intentId).forUpdate().executeTakeFirst()) as Payment | undefined;
   if (!payment) return;
   const sameMoney = (amount: unknown) => Number(amount) === Number(payment.amount_minor) && String(object["currency"] ?? "").toUpperCase() === payment.currency;
-  switch (event.type) {
+  switch (type) {
     case "payment_intent.succeeded": {
       if (payment.status === "succeeded" || payment.status === "refund_pending" || payment.status === "refunded") return;
       if (!sameMoney(object["amount_received"] ?? object["amount"])) {
