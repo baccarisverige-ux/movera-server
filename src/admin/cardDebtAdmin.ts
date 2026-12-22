@@ -10,6 +10,8 @@ import { parseBody } from "../http/validate.js";
 import { endPayNowCheck } from "../payments/cardDebtPay.js";
 import { liveClaim, retrySettingsOfZone, stoppedCards } from "../payments/cardDebtRetry.js";
 import { cardDebtsOf, creditPaysCardDebt } from "../payments/cardDebtWallet.js";
+import { UNDER_MINIMUM_BY } from "../payments/cardDebtSmall.js";
+import { WRITTEN_OFF_BY } from "../payments/cardDebtWriteOff.js";
 import { plannedOp } from "../payments/cardOps.js";
 import { cardFlows } from "../payments/rideCard.js";
 import { audit } from "./audit.js";
@@ -20,6 +22,7 @@ import "../payments/cardSchema.js";
  *   - GET /admin/payments/card: each debt also carries its tries (CardDebtTry[]), maxTries, stopReason, disputedReason
  *     and the rider's shown balance; negativeBalances lists the riders whose shown balance is below 0 (within the
  *     admin's zones, lowest first, 200 rows). Additive only: an older admin build reads what it read before.
+ *     v0.18.234 (erasedRider.writtenOffSums): writtenOff, what Movera wrote off per currency and reason, over all debts.
  *   - POST /admin/payments/card-debts/{tripId}/dispute { disputed, reason }: finance.edit, the trip's zone, audited.
  *   - cardDebtRetryProblem: RiderAppConfig.cardDebtRetry checked when rider_app_config is saved / published.
  */
@@ -31,7 +34,7 @@ const inZones = (who: Principal, column: string) => (who.zones.includes("*") ? s
 type Overview = { debts: Array<{ tripId: string; riderId: string; amount: { amountMinor: number; currency: string } } & Record<string, unknown>> } & Record<string, unknown>;
 
 /** Adds the v0.18.228 card debt fields to the card money overview (cardAdmin.ts cardMoneyOverview). */
-export async function withCardDebtAdmin<O extends Overview>(ex: Executor, who: Principal, overview: O): Promise<O & { negativeBalances: unknown[] }> {
+export async function withCardDebtAdmin<O extends Overview>(ex: Executor, who: Principal, overview: O): Promise<O & { negativeBalances: unknown[]; writtenOff?: unknown[] }> {
   const tripIds = overview.debts.map((d) => d.tripId);
   const rows = tripIds.length === 0 ? [] : await ex.selectFrom("rider_card_debts as d").innerJoin("trips as t", "t.trip_id", "d.trip_id").select(["d.debt_id", "d.trip_id", "d.rider_id", "d.currency", "d.stop_reason", "d.disputed_reason", "t.zone_id"]).where("d.trip_id", "in", tripIds).execute();
   const debtIds = rows.map((r) => r.debt_id);
@@ -56,7 +59,8 @@ export async function withCardDebtAdmin<O extends Overview>(ex: Executor, who: P
       shownBalance: money(shown.get(`${d.riderId}:${d.amount.currency}`) ?? 0, d.amount.currency),
     });
   }
-  return { ...overview, debts, negativeBalances: await negativeBalances(ex, who) };
+  const writtenOff = await writtenOffSums(ex, who);
+  return { ...overview, debts, negativeBalances: await negativeBalances(ex, who), ...(writtenOff.length > 0 ? { writtenOff } : {}) };
 }
 
 /** Shown balance per rider + currency: the real balance − the open + next_payment card debts (debtWallet.shownBalance). */
@@ -101,6 +105,25 @@ async function negativeBalances(ex: Executor, who: Principal) {
     shownBalance: money(Number(r.real) - Number(r.card), r.currency),
     oldestAt: new Date(r.oldest).toISOString(),
   }));
+}
+
+/**
+ * CardMoneyOverview.writtenOff: count and sum of the debts with status written_off in the admin's zones, per currency and
+ * reason, over all of them (no row limit); erased_rider = by WRITTEN_OFF_BY, under_minimum = by UNDER_MINIMUM_BY. A debt written off and paid later has status paid: not counted. Read only.
+ */
+async function writtenOffSums(ex: Executor, who: Principal) {
+  const rows = await ex
+    .selectFrom("rider_card_debts as d")
+    .innerJoin("trips as t", "t.trip_id", "d.trip_id")
+    .select(["d.currency", "d.written_off_by", sql<number>`count(*)::int`.as("n"), sql<string>`sum(d.amount_minor)`.as("sum")])
+    .where("d.status", "=", "written_off")
+    .where("d.written_off_by", "in", [WRITTEN_OFF_BY, UNDER_MINIMUM_BY])
+    .where(inZones(who, "t.zone_id"))
+    .groupBy(["d.currency", "d.written_off_by"])
+    .orderBy("d.currency")
+    .orderBy("d.written_off_by")
+    .execute();
+  return rows.map((r) => ({ currency: r.currency, reason: r.written_off_by === WRITTEN_OFF_BY ? "erased_rider" : "under_minimum", count: r.n, amount: money(r.sum, r.currency) }));
 }
 
 const notFound = () => new ApiError("not_found", "This payment was not found.", { reason: "card_debt_not_found" });
