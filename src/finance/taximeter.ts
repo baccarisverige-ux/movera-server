@@ -5,7 +5,7 @@ import type { Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { zoneCountry } from "../notifications/noticeLanguage.js";
 import { debtOf } from "../rules/commission.js";
-import { commissionCapOf, creditSetting, moveraDiscountOf } from "./moveraCredit.js";
+import { commissionCapOf, creditSetting, creditShown, moveraDiscountOf } from "./moveraCredit.js";
 
 /**
  * v0.18.209 (contract.json#moveraCredit.taximeter and .receiptNumber; owner 2026-12-11; Fable build order B):
@@ -61,7 +61,7 @@ export function taximeterOf(row: TripRow, paidEnd: boolean): Taximeter | null {
   // final: the stored credit (fixed at boarding with the weekly cap; 0 = none), wallet first, as TripProjection.moveraCredit.
   // expected: min(the Movera discount, Movera's commission on the ride, fare − the wallet part known now).
   const moveraPart = boarded
-    ? Math.max(0, Math.min(Number(row.movera_credit_minor ?? 0) || 0, fare - wallet))
+    ? Math.max(0, Math.min(creditShown(row), fare - wallet))
     : Math.max(0, Math.min(moveraDiscountOf(row.fare_lines), commissionCapOf(row.commission_minor), fare - wallet));
   return { ...splitOf(fare, debtOf(row.fare_lines), fare - wallet - moveraPart, moveraPart, boarded, row.currency), ...keyedOf(row) };
 }

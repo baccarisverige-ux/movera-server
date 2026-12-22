@@ -119,6 +119,23 @@ export async function checkAtBoard(trx: Trx, input: { tripId: string; driverId: 
   return { ok: false, refused: shared };
 }
 
+type Reprice = { newBaseMinor: number; mayRise: boolean; commissionMinor?: number | null };
+/** The ONE rule of a new ride part before boarding, for the price of a route change (repricedMinor) and for the change (repriceHold). */
+function reapplied(hold: HoldRow, p: Pick<Locked, "budget_minor" | "paid_minor" | "held_minor"> | null, input: Reprice): number {
+  const old = Number(hold.amount_minor);
+  const room = !input.mayRise ? old : Math.max(old, p === null ? 0 : Number(p.budget_minor) - Number(p.paid_minor) - Number(p.held_minor) + old);
+  // Owner rule 2026-12-11: never more than Movera's commission on the ride as it is now.
+  return withinCommission(Math.max(0, Math.min(room, lockedAmount({ percentOff: hold.percent_off, capMinor: Number(hold.cap_minor), amountMinor: old }, input.newBaseMinor))), input.commissionMinor);
+}
+
+/** Read only, no lock: what repriceHold would hold now. Null without an open hold. */
+export async function repricedMinor(ex: Executor, tripId: string, input: Reprice): Promise<number | null> {
+  const hold = (await sql<HoldRow>`SELECT * FROM promotion_holds WHERE trip_id = ${tripId} AND state = 'held'`.execute(ex)).rows[0];
+  if (!hold) return null;
+  const p = (await sql<Locked>`SELECT status, paused_reason, budget_minor, paid_minor, held_minor, rides_per_rider FROM promotions WHERE promotion_id = ${hold.source_id}`.execute(ex)).rows[0] ?? null;
+  return reapplied(hold, p, input);
+}
+
 /**
  * Route change on the way (P9): a new fare version re-applies the SAME % and cap (locked at booking) to the new ride part.
  * Called at the re-price, beside Lane B's rewrite of trips.movera_credit_minor (contract.json#moveraCredit.fixedAtStart),
@@ -126,14 +143,12 @@ export async function checkAtBoard(trx: Trx, input: { tripId: string; driverId: 
  * `mayRise` false (R9: only waiting, a raise or a fee moved, or nothing did): never above what is held.
  * Returns the new discount fare line (null: no open hold).
  */
-export async function repriceHold(trx: Trx, input: { tripId: string; newBaseMinor: number; mayRise: boolean; commissionMinor?: number | null; now: Date }): Promise<DiscountFareLine | null> {
+export async function repriceHold(trx: Trx, input: Reprice & { tripId: string; now: Date }): Promise<DiscountFareLine | null> {
   const hold = await lockHold(trx, { tripId: input.tripId });
   if (hold === null || hold.state !== "held") return null;
   const p = await lockPromotion(trx, hold.source_id);
   const old = Number(hold.amount_minor);
-  const room = !input.mayRise ? old : Math.max(old, p === null ? 0 : Number(p.budget_minor) - Number(p.paid_minor) - Number(p.held_minor) + old);
-  // Owner rule 2026-12-11: never more than Movera's commission on the ride as it is now.
-  const amountMinor = withinCommission(Math.max(0, Math.min(room, lockedAmount({ percentOff: hold.percent_off, capMinor: Number(hold.cap_minor), amountMinor: old }, input.newBaseMinor))), input.commissionMinor);
+  const amountMinor = reapplied(hold, p, input);
   await sql`UPDATE promotion_holds SET amount_minor = ${amountMinor} WHERE hold_id = ${hold.hold_id}`.execute(trx);
   await moveMoney(trx, hold.source_id, amountMinor - old, 0, input.now);
   return discountFareLine(amountMinor, hold.currency, { type: "promotion", id: hold.source_id });

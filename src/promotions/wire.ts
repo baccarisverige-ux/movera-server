@@ -6,9 +6,9 @@ import { cardDiscountPaid } from "../payments/cardPays.js";
 import { zoneCountry } from "../notifications/noticeLanguage.js";
 import { TERMINAL } from "../rules/transitions.js";
 import { canUse } from "./enrol.js";
-import { amountWith, discountableMinor, discountLine, pickDiscount, type AppliedDiscount, type Offer } from "./engine.js";
+import { amountWith, discountableMinor, withinCommission, discountLine, pickDiscount, type AppliedDiscount, type Offer } from "./engine.js";
 import { sqlGroups } from "./groupsAdapter.js";
-import { checkAtBoard, countHold, discountStillThere, openHoldOf, placeHold, releaseHold, repriceHold } from "./holds.js";
+import { checkAtBoard, countHold, discountStillThere, openHoldOf, placeHold, releaseHold, repriceHold, repricedMinor } from "./holds.js";
 import { discountFareLine } from "./ports.js";
 import { contractAtLeast } from "../drivers/reminders.js";
 import { isCardMethod } from "../payments/cardZone.js";
@@ -192,6 +192,36 @@ export async function keepTripDiscount(
   set.fare_lines = JSON.stringify(line ? [...lines, line] : lines);
 }
 
+type OpenHold = NonNullable<Awaited<ReturnType<typeof openHoldOf>>>;
+/** After boarding nothing raises the discount: what was shown or fixed, what is held, and the booked % and cap of the ride part now. */
+const afterBoarding = (hold: OpenHold, shownMinor: number, lines: readonly Line[]): number => Math.max(0, Math.min(shownMinor, hold.heldMinor, amountWith(hold, ridePartOf(lines))));
+const withLine = (lines: Line[], amountMinor: number, hold: OpenHold): Line[] => {
+  const line = discountFareLine(amountMinor, hold.currency, { type: "promotion", id: hold.sourceId });
+  return line ? [...lines, line as Line] : lines;
+};
+
+/**
+ * The fare lines of a changed route with the discount she gets on it (Fable 1's R2, R9, R16 c), worked out by the rule that
+ * the change itself (before boarding: repriceHold) or the end of the ride (after it: discountAtEnd) uses. Read only. No open
+ * discount: the lines as they are. After boarding a pay-in-car ride is never above the credit fixed at boarding, a card ride
+ * never above what is held; so a change back to the first route gives the first discount back.
+ */
+export async function routeChangeLines<L extends { code: string; amount: { amountMinor: number } }>(
+  ex: Executor,
+  trip: { trip_id: string; boarded_at: Date | null; fare_lines: unknown; payment_method: string | null; movera_credit_minor?: string | number | null },
+  newLines: readonly L[],
+  commissionMinor: number,
+): Promise<L[]> {
+  const hold = await openHoldOf(ex, trip.trip_id);
+  if (hold === null) return [...newLines];
+  const lines = withoutDiscount(newLines);
+  const newBaseMinor = ridePartOf(lines);
+  const amountMinor = trip.boarded_at === null
+    ? await repricedMinor(ex, trip.trip_id, { newBaseMinor, mayRise: newBaseMinor !== ridePartOf(linesOf(trip.fare_lines)), commissionMinor })
+    : withinCommission(afterBoarding(hold, trip.payment_method === "cash" ? Number(trip.movera_credit_minor ?? moveraDiscountOf(trip.fare_lines)) : hold.heldMinor, lines), commissionMinor);
+  return withLine(lines, amountMinor ?? 0, hold) as unknown as L[];
+}
+
 /**
  * Every paid end (Fable 1's rule R16 a): the discount is at most the booked % and cap on the ride part as it ended, at most
  * what the ride showed until now, and at most what is held in the budget. The line is put on the ending lines (an early end
@@ -202,9 +232,8 @@ export async function discountAtEnd(ex: Executor, trip: { trip_id: string; fare_
   const hold = await openHoldOf(ex, trip.trip_id);
   if (hold === null) return null;
   const lines = withoutDiscount(endingLines ?? trip.fare_lines);
-  const ceilingMinor = Math.max(0, Math.min(moveraDiscountOf(trip.fare_lines), hold.heldMinor, amountWith(hold, ridePartOf(lines))));
-  const line = discountFareLine(ceilingMinor, hold.currency, { type: "promotion", id: hold.sourceId });
-  return { fareLines: JSON.stringify(line ? [...lines, line] : lines), ceilingMinor };
+  const ceilingMinor = afterBoarding(hold, moveraDiscountOf(trip.fare_lines), lines);
+  return { fareLines: JSON.stringify(withLine(lines, ceilingMinor, hold)), ceilingMinor };
 }
 
 /** One promotions step in a savepoint: an error rolls back only the step, never the trip end (the sweep settles it later). */

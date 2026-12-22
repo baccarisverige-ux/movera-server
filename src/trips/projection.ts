@@ -13,7 +13,7 @@ import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { statusTarget } from "./etaNow.js";
 import { taximeterOf } from "../finance/taximeter.js";
 import { cardDiscountPaid } from "../payments/cardPays.js";
-import { moveraDiscountOf } from "../finance/moveraCredit.js";
+import { creditShown, moveraDiscountOf } from "../finance/moveraCredit.js";
 import { appPaymentMethodField, viewerPaymentMethod } from "../payments/appMethods.js";
 
 /**
@@ -215,8 +215,8 @@ const unpaidEndShareOf = (row: Pick<TripRow, "cancellation" | "commission_minor"
  */
 // Owner D4 (moveraCredit.order, wallet first): while the trip runs the stored credit is shown as it will be paid, never
 // above fare − wallet part, so cashToCollect + moveraCredit + walletApplied = the fare on every view.
-const creditOf = (row: Pick<TripRow, "payment_method" | "movera_credit_minor" | "fare_minor" | "wallet_applied_minor">): number =>
-  row.payment_method === "cash" ? Math.max(0, Math.min(Number(row.movera_credit_minor ?? 0), Number(row.fare_minor ?? 0) - Number(row.wallet_applied_minor ?? 0))) : 0;
+const creditOf = (row: Pick<TripRow, "payment_method" | "movera_credit_minor" | "fare_minor" | "wallet_applied_minor" | "fare_lines" | "ended_at">): number =>
+  row.payment_method === "cash" ? Math.max(0, Math.min(creditShown(row), Number(row.fare_minor ?? 0) - Number(row.wallet_applied_minor ?? 0))) : 0;
 
 /**
  * Fable 1's rule R16 d (contract 0.18.247): before boarding nothing is fixed yet, so what is to pay in the car is worked

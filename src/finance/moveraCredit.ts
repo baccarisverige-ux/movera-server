@@ -62,6 +62,15 @@ export function discountMinorOf(major: string, exponent: number): number {
 }
 
 /**
+ * The credit fixed at boarding as it is shown while the ride goes on: a cheaper route after boarding lowers the discount line
+ * (promotions/wire.ts routeChangeLines), and the end gives no more than that line. After the end: what was written.
+ */
+export const creditShown = (row: { movera_credit_minor?: string | number | null; fare_lines: unknown; ended_at: Date | null }): number => {
+  const fixed = Number(row.movera_credit_minor ?? 0) || 0;
+  return row.ended_at === null ? Math.min(fixed, moveraDiscountOf(row.fare_lines)) : fixed;
+};
+
+/**
  * Owner D6 (contract.json#moveraCredit.weeklyCap.apply): the Movera discount lines lowered so they add up to `creditMinor`
  * (the first lines keep their amount; a line left at 0 is dropped), so the rider pays the difference in the car and the
  * receipt's discount line is the credit to the minor unit. Null when nothing changes.
