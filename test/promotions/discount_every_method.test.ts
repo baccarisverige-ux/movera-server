@@ -882,5 +882,15 @@ describe("pre-check: more of each rule", () => {
     expect([minor(r["cardPart"]), minor(r["cardPaid"]), minor(r["walletPaid"])]).toEqual([100, 0, full - discount - 100]);
     expect(lineOf(r["fareLines"])).toBe(discount);
   });
+  it("R9: paid waiting at the pickup: the discount stays the booked one", async () => {
+    const { tripId, discount } = await ride("card");
+    await drive(driver, tripId, "arrived");
+    await sim.advance(9 * 60);
+    await drive(driver, tripId, "in_trip");
+    await finish(tripId);
+    await sweep();
+    const r = await receipt(tripId);
+    expect((r["fareLines"] as Json[]).some((l) => l["code"] === "waiting"), "setup: waiting was charged").toBe(true);
+    expect(lineOf(r["fareLines"])).toBe(discount);
+  });
 });
-
