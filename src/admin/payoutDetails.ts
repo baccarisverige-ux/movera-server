@@ -100,7 +100,7 @@ async function itemsOf(ex: Executor, rows: readonly PayoutDetailsRow[], viewer: 
   const taken = await ex
     .selectFrom("refunds as r")
     .innerJoin("earnings_entries as e", "e.entry_id", "r.driver_entry_id")
-    .select(["r.refund_id", "r.trip_id", "r.driver_share_minor", "r.created_at", "r.driver_entry_id", "e.payout_id", "e.amount_minor"])
+    .select(["r.refund_id", "r.trip_id", "r.driver_share_minor", "r.created_at", "r.driver_entry_id", "e.payout_id"])
     .where("e.payout_id", "in", ids)
     .where("r.driver_share_minor", ">", "0")
     .execute();
@@ -127,7 +127,7 @@ async function itemsOf(ex: Executor, rows: readonly PayoutDetailsRow[], viewer: 
   for (const d of held) push(d.held_payout_id, { adjustmentId: `dsp_${d.dispute_id}_held`, type: "dispute", label: disputeLabel(d.held_payout_id), ...trip(d.trip_id), amountMinor: -Number(d.held_kept_minor), createdAt: iso(d.created_at) });
   // The admin reads English; the driver his language (pickNoticeLanguage: own, else his country's, else en), as disputes.
   const takenLabel = (payoutId: string | null) => REFUND_TAKEN_LABEL[viewer === "admin" ? "en" : (payoutId && langOf.get(driverOf.get(payoutId)!)) || "en"];
-  for (const t of taken) push(t.payout_id, { adjustmentId: `rft_${t.refund_id}`, type: "correction", label: takenLabel(t.payout_id), ...trip(t.trip_id), amountMinor: Number(t.amount_minor), createdAt: iso(t.created_at), entryId: t.driver_entry_id! });
+  for (const t of taken) push(t.payout_id, { adjustmentId: `rft_${t.refund_id}`, type: "correction", label: takenLabel(t.payout_id), ...trip(t.trip_id), amountMinor: -Number(t.driver_share_minor), createdAt: iso(t.created_at), entryId: t.driver_entry_id! });
   for (const list of out.values()) list.sort((x, y) => x.createdAt.localeCompare(y.createdAt) || x.adjustmentId.localeCompare(y.adjustmentId));
   return out;
 }

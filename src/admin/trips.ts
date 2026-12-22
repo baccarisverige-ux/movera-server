@@ -37,7 +37,6 @@ import { syncCreditNotes } from "../finance/invoices.js";
 import { reassignHeldBooked } from "../reservations/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
 import { noticeDriverRefund } from "../notifications/refundDriverNotice.js";
-import { reverseMoveraCredit } from "../finance/moveraCredit.js";
 import { driverCarriedShare } from "../finance/driverCarried.js";
 import type { SecondFactorProof } from "./secondFactor.js";
 
@@ -631,12 +630,11 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
   const refundId = rows[0]!.id;
   // "Take from driver": the driver loses their share of the refunded money (owner decision 31).
   if (takesFromDriver(p) && trip.driver_id && paid > 0) {
-    // v0.18.242 (finance/driverCarried.ts): his share x all he carries / what she paid for the ride, one total. When that is
-    // the whole ride, Movera's credit goes back as a part of it (moveraCredit.reversal), never on top.
-    const { take: share, credit: creditBack } = await driverCarriedShare(trx, trip);
-    if (creditBack > 0) await reverseMoveraCredit(trx, trip.trip_id, "refund", now);
+    // v0.18.242 (finance/driverCarried.ts): his share x all he carries / what she paid for the ride, one
+    // adjustment. Movera's credit entry stays, whoever carries the refund.
+    const share = await driverCarriedShare(trx, trip);
     if (share > 0) {
-      const entryId = await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "adjustment", currency: trip.currency, amount: -(share - creditBack) }, now);
+      const entryId = await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "adjustment", currency: trip.currency, amount: -share }, now);
       await trx.updateTable("refunds").set({ driver_share_minor: share, driver_entry_id: entryId ?? null }).where("refund_id", "=", refundId).execute(); // v0.18.226 step 5
       // v0.18.10 (contract.json#finish.driverMoney): the driver's one number on the trip moves with it.
       await trx.updateTable("trips").set({ driver_adjustments_minor: sql`driver_adjustments_minor - ${share}`, driver_refund_taken_minor: sql`driver_refund_taken_minor + ${share}` }).where("trip_id", "=", trip.trip_id).execute();

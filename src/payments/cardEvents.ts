@@ -113,7 +113,7 @@ export async function handleCardEvent(trx: Trx, event: { type: string; api_versi
         // she paid for the ride, less what refunds and other lost disputes of this ride already took, never more than he
         // still has (Fable security M10, F1: the same money never twice; pickup pay, bonus and tip are never reached).
         const locked = await trx.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).forUpdate().executeTakeFirstOrThrow();
-        const { take: share } = await driverCarriedShare(trx, locked);
+        const share = await driverCarriedShare(trx, locked);
         // Owner 2026-12-14 (lost dispute = only the disputed amount; e.g. a 300 kr ride, 30 kr disputed): the rider gets
         // the disputed money back through Stripe; the driver loses ONLY his share of that amount. From a share held out
         // of his transfer Movera keeps up to that (forfeited_minor); the rest is released to him by the card job. What

@@ -374,9 +374,9 @@ describe("migration_0162_additive", () => {
   });
 });
 
-// v0.18.242 (moveraCredit.reversal): only money the DRIVER carries, once it covers the whole ride, takes the credit back.
-describe("v0.18.242 movera credit: a full refund the driver carries reverses the credit; one Movera carries never does", () => {
-  it.each([["Movera", false], ["the driver", true]])("carried by %s: a partial refund does not reverse; the full one only when the driver carries it", async (_who, fromDriver) => {
+// Fable 1 2026-12-22: what the driver carries is one adjustment (finance/driverCarried.ts); the credit entry stays.
+describe("v0.18.242 movera credit: a refund never takes the credit entry back", () => {
+  it.each([["Movera", false], ["the driver", true]])("carried by %s: neither a partial nor a full refund reverses it", async (_who, fromDriver) => {
     const { adminRefund } = await import("../../src/admin/trips.js");
     const SUPER = { actor: "admin", subjectId: "adm_mc", sessionId: "s_mc", zones: ["*"], role: "super", perms: [] } as never;
     await setSwitch("SE", true);
@@ -389,7 +389,7 @@ describe("v0.18.242 movera credit: a full refund the driver carries reverses the
     expect((await entries(trip.trip_id)).filter((x) => x.kind === "movera_credit").map((x) => x.amount)).toEqual([DISCOUNT]);
     const again = await database.db.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
     await database.db.transaction().execute((trx) => adminRefund(trx, SUPER, done.trip_id, { expectedVersion: again.version, amount: { amountMinor: left - 100, currency: "SEK" }, reason: "other", destination: "wallet", fromDriver } as never, NOW));
-    expect((await entries(trip.trip_id)).filter((x) => x.kind === "movera_credit").map((x) => x.amount).sort((x, y) => y - x)).toEqual(fromDriver ? [DISCOUNT, -DISCOUNT] : [DISCOUNT]);
+    expect((await entries(trip.trip_id)).filter((x) => x.kind === "movera_credit").map((x) => x.amount).sort((x, y) => y - x)).toEqual([DISCOUNT]);
   });
 });
 

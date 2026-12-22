@@ -1,6 +1,8 @@
 import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { creditWallet } from "../../src/riders/wallet.js";
+import { countDay } from "../../src/admin/kpis.js";
+import { reverseMoveraCredit } from "../../src/finance/moveraCredit.js";
 import { payoutLines } from "../../src/admin/payouts.js";
 import { handleCardEvent } from "../../src/payments/cardEvents.js";
 import { forgetLiveDocuments } from "../../src/config/service.js";
@@ -10,7 +12,7 @@ import { bookAndAccept, drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, t
 import { cardFake } from "../payments/cardFake.js";
 
 /**
- * v0.18.242 (contract.json#moveraCredit.reversal, src/finance/driverCarried.ts): EVERYTHING a refund or a lost card dispute
+ * v0.18.242 (contract.json#finish.refund.driverShare, src/finance/driverCarried.ts): EVERYTHING a refund or a lost card dispute
  * takes from the driver, as one total: the change of his payout for the ride, by the server's own payout sum (adjustments
  * AND movera_credit entries). From the driver = his share x that money / what she paid; Movera carries it = nothing.
  * Red before: 10 of the first 28 (Movera's credit was taken on top, or the share was worked out on the full price).
@@ -109,6 +111,11 @@ async function measure(name: string, r: { tripId: string }, right: number, act: 
   expect(split["riderPaid"]["amountMinor"], `${name}: "Paid by the rider"`).toBe(cash + tip - Number(t.refunded_minor));
   expect(split["driverTotal"]["amountMinor"], `${name}: the driver's one number`).toBe(Number(t.driver_earnings_minor) + Number(t.pickup_pay_minor ?? 0) + Number(t.driver_bonus_minor ?? 0) + tip - right);
   expect(split["movera"]["amountMinor"], `${name}: "Movera keeps"`).toBe(split["riderPaid"]["amountMinor"] - split["driverTotal"]["amountMinor"] - debt);
+}
+async function measureTotal(r: { tripId: string }, right: number, act: () => Promise<void>) {
+  const a = await payout(r.tripId);
+  await act();
+  expect(a.total - (await payout(r.tripId)).total).toBe(right);
 }
 
 for (const how of ["car", "card"] as const) {
@@ -244,5 +251,40 @@ describe("together, never twice", () => {
     const res = await refund(r.tripId, 1, "driver_fault");
     expect(res.body["reason"], "the lost money is off the refund room").toBe("refund_too_large");
     expect((await payout(r.tripId)).total).toBe(after.total);
+  });
+
+  /** Every place that shows the driver's money, and the day numbers of the ride's zone. */
+  async function shown(tripId: string) {
+    const item = ((await driver.get("/driver/trips?limit=5")).body["items"] as Array<Record<string, unknown>>).find((x) => x["tripId"] === tripId)!;
+    const week = ((await driver.get("/driver/earnings?period=week")).body["periods"] as Array<Record<string, { amountMinor: number }>>).at(-1)!;
+    const year = await owner.get(`/admin/finance/driver-income?year=${sim.clock.now.getUTCFullYear()}`);
+    expect(year.status, JSON.stringify(year.body)).toBe(200);
+    const income = (year.body["items"] as Array<Record<string, { amountMinor: number }>>).reduce((s, x) => ({ net: s.net + x["netEarnings"]!.amountMinor, cash: s.cash + x["cashCollectedByDriver"]!.amountMinor }), { net: 0, cash: 0 });
+    const zone = await sim.db.selectFrom("zones").selectAll().where("zone_id", "=", "Z001").executeTakeFirstOrThrow();
+    const day = await countDay(sim.db, zone as never, new Intl.DateTimeFormat("sv-SE", { timeZone: zone.time_zone }).format((await row(tripId)).ended_at!));
+    return { list: (item["earned"] as { amountMinor: number }).amountMinor, page: (await driver.get(`/driver/trips/${tripId}/details`)).body["summary"]["earnings"]["amountMinor"] as number, weekNet: week["net"]!.amountMinor, weekCash: week["cashCollected"]!.amountMinor, yearNet: income.net, yearCash: income.cash, dayPromotion: day.promotionCost, dayMovera: day.moveraEarnings };
+  }
+
+  it("in the car, he carries all of it: one adjustment, the credit stays, and every page agrees", async () => {
+    const r = await ride("car", true);
+    const credit = (await payout(r.tripId)).credit;
+    const pickup = Number((await row(r.tripId)).pickup_pay_minor ?? 0);
+    const a = await shown(r.tripId);
+    await back(r.tripId, r.paid);
+    const b = await shown(r.tripId);
+    expect((await payout(r.tripId))).toMatchObject({ adjustment: -r.share, credit });
+    expect([b.list, b.page], "earned on the ride: only his pickup pay is left").toEqual([pickup, pickup]);
+    expect([a.weekNet - b.weekNet, a.yearNet - b.yearNet], "the week and the year fall by his share").toEqual([r.share, r.share]);
+    expect([b.weekCash, b.yearCash], "the cash he took does not change").toEqual([a.weekCash, a.yearCash]);
+    expect(b.dayPromotion, "the promotion still cost Movera the discount").toBe(a.dayPromotion);
+    expect(a.dayMovera - b.dayMovera, "the day: the refund less what he carries").toBe(r.paid - r.share);
+  });
+
+  it("a reversal an older server wrote counts as taken", async () => {
+    const r = await ride("car", true);
+    await measureTotal(r, r.share, async () => {
+      await sim.db.transaction().execute((trx) => reverseMoveraCredit(trx, r.tripId, "refund", sim.clock.now));
+      await back(r.tripId, r.paid);
+    });
   });
 });

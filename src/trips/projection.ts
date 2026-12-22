@@ -472,8 +472,7 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
     // Checker (1): the parts always add up to what the rider paid. Movera is the rest after the driver's one number (which
     // holds the tip, pay changes and refunds taken from him) and the old fee; a refund Movera pays lowers Movera's part.
     // v0.18.209 (contract.json#moveraCredit.rule): on a paid end Movera paid its credit, not the rider (until reversed).
-    // v0.18.242: also after a reversal: the rider never paid that part; the reversal is inside the driver's number.
-    const creditPaid = row.ended_at !== null ? moveraCredit : 0;
+    const creditPaid = row.ended_at !== null && !row.movera_credit_reversed_at ? moveraCredit : 0;
     // A ride moved to card with a discount: the card did not pay that part (payments/cardPays.ts).
     const riderPaid = Number(row.fare_minor) - creditPaid - cardDiscountPaid(row) + tip - refunded;
     const driverPart = row.driver_id ? driverTotalOf(row) : 0;
