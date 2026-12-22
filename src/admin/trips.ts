@@ -1,3 +1,4 @@
+import type { FareLine } from "../rules/fare.js";
 import { exponentOf, moneyText, type CurrencyCode } from "../rules/money.js";
 import { queueTripRefund } from "../payments/rideCard.js";
 import { cardNeverPaid, cardPays, noHoldFrom, paidByRider, settlesWithoutHold } from "../payments/cardPays.js";
@@ -519,14 +520,17 @@ async function adjustTrip(trx: Trx, p: AdjustPayload, now: Date): Promise<Record
       if (!trip.waiting) throw new ApiError("invalid_transition", "The driver has not arrived yet.", { reason: "no_waiting", projection: tripProjection(trip, "admin") });
       const fare = await fareWithWaiting(trx, trip, p.waitingSeconds);
       const pickupPay = Number(trip.pickup_pay_minor ?? 0);
+      // Row L-WAIT-EDIT-DROPS-DISCOUNT: the waiting is priced again, the rider's discount line (booked or fixed at boarding,
+      // on the ride part only) stays as it is: the waiting never moves it.
+      const lines = [...fare.fareLines, ...((trip.fare_lines as FareLine[] | null) ?? []).filter((l) => l.code === "discount")];
       Object.assign(set, {
         waiting: JSON.stringify({ ...(trip.waiting as object), chargedSeconds: p.waitingSeconds }),
         fare_minor: fare.total.amountMinor,
-        fare_lines: JSON.stringify(fare.fareLines),
+        fare_lines: JSON.stringify(lines),
         driver_earnings_minor: fare.driverEarnings.amountMinor,
-        commission_minor: commissionOf(fare.total.amountMinor, fare.fareLines, fare.driverEarnings.amountMinor, pickupPay, Number(trip.driver_bonus_minor ?? 0)),
+        commission_minor: commissionOf(fare.total.amountMinor, lines, fare.driverEarnings.amountMinor, pickupPay, Number(trip.driver_bonus_minor ?? 0)),
       });
-      row = { ...trip, fare_minor: String(fare.total.amountMinor), fare_lines: fare.fareLines, driver_earnings_minor: String(fare.driverEarnings.amountMinor) };
+      row = { ...trip, fare_minor: String(fare.total.amountMinor), fare_lines: lines, driver_earnings_minor: String(fare.driverEarnings.amountMinor) };
     }
     // S5 J6 (owner Q-M7, Q-S5-8, S07 M8 "32 DT, keep change"): only the driver's pay moves, as its own change on the trip
     // (driverAdjustments). The fare, its lines and the commission stay; every later re-price sets driver_earnings_minor

@@ -174,3 +174,27 @@ describe("#466 three together: a discount, an old half line and paid waiting", (
     expect(-sum(r["fareLines"] as Json[], (c) => c === "discount"), "the receipt's discount line is the end's").toBe(end.discount);
   });
 });
+
+/** Row L-WAIT-EDIT-DROPS-DISCOUNT (ANSWERS-F 20:13): an admin who changes the waiting keeps the rider's discount. */
+describe("an admin changes the waiting: the discount stays", () => {
+  it.each(["cash", "card"])("%s: arrived, 9 min waiting, on board; the admin sets the waiting to 2 min; the discount line and what she pays keep it", async (method) => {
+    const { tripId } = await ride(method);
+    await drive(driver, tripId, "arrived");
+    await sim.advance(9 * 60);
+    await drive(driver, tripId, "in_trip");
+    const before = await step("on board", tripId);
+    expect(before.discount, "setup: the discount is on the ride").toBeGreaterThan(0);
+    const adj = await owner.post(`/admin/trips/${tripId}/adjust`, { expectedVersion: (await owner.trip(tripId))["version"], waitingSeconds: 120, reason: "Rider was late" });
+    expect(adj.status, JSON.stringify(adj.body)).toBe(200);
+    const after = await step("after the admin's change", tripId);
+    console.log(`WAITEDIT ${method}:`, JSON.stringify({ before, after }));
+    expect(after.total, "setup: the waiting changed the price").toBeLessThan(before.total);
+    expect(after.discount, "the discount line stays").toBe(before.discount);
+    expect(after.notDiscount, "the lines add up").toBe(after.total);
+    await finish(tripId);
+    if (method === "card") await sweep();
+    const end = await step("end", tripId);
+    const paid = method === "card" ? F.totalPaid() : Number((await sim.db.selectFrom("trips").select("cash_collected_minor").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).cash_collected_minor);
+    expect(paid, "she pays the price less her discount").toBe(end.total - before.discount);
+  });
+});
