@@ -422,6 +422,7 @@ describe("a driver who left: the company is paid outside and the payout is close
     const own = await pendingPayout(member, 3000);
     await leave();
     await refused(toCompany, {}, 400, "reason_required");
+    expect((await paid(toCompany, {})).body["details"]).toEqual(["company"]);
     const res = await paid(toCompany);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(await payout(toCompany)).toMatchObject({ status: "paid", paid_by: admin.id });
@@ -598,7 +599,7 @@ describe("money from before joining is the driver's own", () => {
     expect((await payout(payoutId)).status).toBe("pending");
     const open = await alerts();
     expect(open).toMatchObject([{ solved_at: null }]);
-    expect(open[0]!.detail).toContain("Releasing the pause sends ALL waiting money to the driver, also the part earned in the company. To pay the company instead: pay it outside, then close each of those payouts with Mark as paid and a reason; the driver is not told that it was sent. Then release the pause for the rest.");
+    expect(open[0]!.detail).toContain("Releasing the pause sends ALL waiting money to the driver, also the part earned in the company. To pay the company instead: first press Create payout for this driver, so that the money not yet in a payout becomes one (it also takes what the driver earned after leaving); pay the company outside; close those payouts with Mark as paid and a reason; the driver is not told that it was sent. Then release the pause for the rest.");
     expect(open[0]!.detail!.length).toBeLessThanOrEqual(500);
   });
 });

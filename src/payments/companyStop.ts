@@ -112,7 +112,7 @@ export async function companyStopAlerts(db: Executor, now: Date): Promise<void> 
 /* ---- leaving the company ---- */
 
 const HOLD_REASON_MAX = 300;
-const RELEASE_SENDS_ALL = "Releasing the pause sends ALL waiting money to the driver, also the part earned in the company. To pay the company instead: pay it outside, then close each of those payouts with Mark as paid and a reason; the driver is not told that it was sent. Then release the pause for the rest.";
+const RELEASE_SENDS_ALL = "Releasing the pause sends ALL waiting money to the driver, also the part earned in the company. To pay the company instead: first press Create payout for this driver, so that the money not yet in a payout becomes one (it also takes what the driver earned after leaving); pay the company outside; close those payouts with Mark as paid and a reason; the driver is not told that it was sent. Then release the pause for the rest.";
 
 /**
  * A driver leaves a company that is not theirs (or is removed), in that transaction, driver row locked, BEFORE fleet_id

@@ -562,8 +562,9 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   if (bankHold && body.confirmBankHold !== true) throw new ApiError("conflict", "This driver changed bank account recently and payouts are paused. Confirm to mark it paid anyway.", { reason: "bank_hold_active", details: [`until:${bankHold.until.toISOString()}`, `newLast4:${bankHold.new_last4}`, ...(bankHold.old_last4 ? [`oldLast4:${bankHold.old_last4}`] : [])] });
   // Company stop (Fable 1): their payouts are paused because they left a company with money there. An admin who paid the
   // company outside closes the payout by hand, with a reason, also when the driver's Stripe account is active.
+  // details ["company"]: the admin page asks how the company was paid, not about a transfer Stripe refused.
   const outside = Number(row.amount_minor) > 0 ? await leftCompanyOf(trx, row.driver_id) : null;
-  if (outside && !body.reason) throw badRequest("This driver left a company with money earned there: write how the company was paid.", "reason_required");
+  if (outside && !body.reason) throw new ApiError("invalid_request", "This driver left a company with money earned there: write how the company was paid.", { reason: "reason_required", details: ["company"] });
   const closedTransfer = await closeRefusedTransfer(trx, who, payoutId, body.reason, now, outside !== null);
   if (!closedTransfer && (await cardPaysPayout(trx, payoutId, outside ? null : row.driver_id))) throw new ApiError("conflict", "This payout is paid by card transfer (Stripe Connect).", { reason: "paid_by_card_transfer" });
   await trx.updateTable("payouts").set({ status: "paid", paid_at: now, paid_by: who.subjectId, ...(body.note ? { note: body.note } : {}) }).where("payout_id", "=", payoutId).execute();
