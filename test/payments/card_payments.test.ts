@@ -136,6 +136,9 @@ const sweep = () => cardSweep(sim.database.db, sim.clock.now);
 const endAll = () => sim.database.db.updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now }).where("ended_at", "is", null).execute();
 const tripRow = (tripId: string) => sim.database.db.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
 
+/** Test drivers 1 and 2 are members of the test company, whose own payouts wait (company_payout_stop.test.ts): out of it. */
+const noCompany = (d: { id: string }) => sim.database.db.updateTable("drivers").set({ fleet_id: null }).where("driver_id", "=", d.id).execute();
+
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake });
   rider = await sim.rider(0);
@@ -568,6 +571,7 @@ describe("Fable fixes 2026-12-14", () => {
     const db = sim.database.db;
     const { makePayouts } = await import("../../src/admin/payouts.js");
     const other = await sim.driver(1, null);
+    await noCompany(other);
     await db.insertInto("driver_payout_accounts").values({ driver_id: other.id, account_id: `acct_${other.id}`, status: "active", created_at: sim.clock.now, updated_at: sim.clock.now }).execute();
     const t1 = (await rider.book()).tripId;
     await endAll();
@@ -861,6 +865,7 @@ describe("deep audit C1 / H3 / H2: outbox, no Stripe call under a lock, one item
   it("(H2) a transfer lists its rides; a ride with an open dispute is held out, sent when won, kept by Movera when lost", async () => {
     const db = sim.database.db;
     const d = await sim.driver(2, null);
+    await noCompany(d);
     await db.insertInto("driver_payout_accounts").values({ driver_id: d.id, account_id: `acct_${d.id}`, status: "active", created_at: sim.clock.now, updated_at: sim.clock.now }).execute();
     const trips: string[] = [];
     for (let i = 0; i < 3; i++) {
@@ -933,6 +938,7 @@ describe("Fable GO notes: back-off of a failing item; drivers paid only from set
   it("(4) a card ride whose money is not yet available is held out of the transfer and sent once settled", async () => {
     const db = sim.database.db;
     const d = await sim.driver(1, null);
+    await noCompany(d);
     await db.insertInto("driver_payout_accounts").values({ driver_id: d.id, account_id: `acct_${d.id}`, status: "active", created_at: sim.clock.now, updated_at: sim.clock.now }).onConflict((oc) => oc.column("driver_id").doUpdateSet({ status: "active" })).execute();
     const settled = (await rider.book()).tripId;
     await endAll();
@@ -1220,6 +1226,7 @@ describe("owner 2026-12-14: a lost dispute takes ONLY the driver's share of the 
     const db = sim.database.db;
     const { handleCardEvent } = await import("../../src/payments/cardEvents.js");
     const d = await sim.driver(2, null);
+    await noCompany(d);
     await db.insertInto("driver_payout_accounts").values({ driver_id: d.id, account_id: `acct_${d.id}`, status: "active", created_at: sim.clock.now, updated_at: sim.clock.now }).onConflict((oc) => oc.column("driver_id").doUpdateSet({ status: "active" })).execute();
     await endAll();
     const tripId = (await rider.book()).tripId;
