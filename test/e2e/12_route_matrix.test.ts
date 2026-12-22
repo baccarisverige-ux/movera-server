@@ -19,6 +19,9 @@ import { contractOps as contractOpsOf, serverRoutes, type Op } from "./routeMatr
  * refund routes are in openapi.yaml now, so nothing is left here.
  */
 const EXTRA: Record<string, Op> = {
+  // Plan job 13: card refunds the card could not take. Remove these two when the contract copy has them.
+  "GET /admin/refunds/card-failed": { actors: ["admin"], permission: "finance.read" },
+  "POST /admin/refunds/card-failed/:failureId/let-rider-choose": { actors: ["admin"], permission: "payments.refund" },
   // Map cars on roads (owner 2026-12-10): the per-country settings API; its contract draft is
   // docs/contract-notes/map-cars-roads.md §5 (the contracts repo has its own queue).
   "GET /admin/maps/cars-on-roads": { actors: ["admin"], permission: "settings.read" },
