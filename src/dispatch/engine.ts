@@ -122,9 +122,11 @@ export type Candidate = {
   bookedNext?: boolean;
   /** v0.18.219 (contract.json#oldPositionOffers.oldPosition): his position counts only by the re-send rule (measured more than 300 s ago). */
   oldPosition?: boolean;
+  /** Job 34 A3 (radarLimit.ts): he has as many open Radar offers as he may have now: no more Radar (Exclusive as before). */
+  radarFull?: boolean;
 };
 
-export type Ranked = { id: string; km: number; score: number; fav: boolean; near: boolean; riding: boolean; out: boolean; neighbour?: boolean; bookedNext?: boolean; oldPosition?: boolean };
+export type Ranked = { id: string; km: number; score: number; fav: boolean; near: boolean; riding: boolean; out: boolean; neighbour?: boolean; bookedNext?: boolean; oldPosition?: boolean; radarFull?: boolean };
 
 /** v0.18.9: a mode's own search steps (radar.steps / exclusive.steps), else the shared radius.steps. */
 export function stepsOf(doc: DispatchDoc, mode: Mode): number[] {
@@ -194,7 +196,7 @@ export function rank(doc: DispatchDoc, candidates: Candidate[], categoryId: stri
       if (w && r !== null && r !== undefined) score += halfUp((w / wsum) * 100 * Math.max(0, Math.min(1, r)));
     }
     const out = (!!f && !near && !d.bookedNext) || !(d.categoryIds ?? [categoryId]).includes(categoryId) || km > maxKm || (maxEta > 0 && eta > maxEta);
-    return { id: d.driverId, km, score, fav: fav && !!weights.get("favourite"), near, riding: !!f, out, ...(d.neighbour ? { neighbour: true } : {}), ...(d.bookedNext ? { bookedNext: true } : {}), ...(d.oldPosition && !f ? { oldPosition: true } : {}) };
+    return { id: d.driverId, km, score, fav: fav && !!weights.get("favourite"), near, riding: !!f, out, ...(d.neighbour ? { neighbour: true } : {}), ...(d.bookedNext ? { bookedNext: true } : {}), ...(d.oldPosition && !f ? { oldPosition: true } : {}), ...(d.radarFull ? { radarFull: true } : {}) };
   });
   // v0.18.219 (contract.json#oldPositionOffers.ranking): an old-position driver stands after the fresh drivers at a similar distance.
   return demoteOldPositions(rows.sort((a, b) => b.score - a.score || a.km - b.km || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
@@ -203,7 +205,7 @@ export function rank(doc: DispatchDoc, candidates: Candidate[], categoryId: stri
 function inRange(doc: DispatchDoc, ranked: Ranked[], mode: Mode, km: number, step = Number.MAX_SAFE_INTEGER): Ranked[] {
   const n = doc.neighbours;
   const neighboursFrom = n?.on ? Math.max(1, n.afterStep ?? stepCount(doc)) - 1 : Number.MAX_SAFE_INTEGER;
-  return ranked.filter((r) => !r.out && r.km <= km && (!r.neighbour || step >= neighboursFrom) && (!r.riding || (mode === "exclusive" && (r.bookedNext === true || (doc.finishing.exclusive && doc.exclusiveWhileDriving.on)))));
+  return ranked.filter((r) => !r.out && r.km <= km && !(mode === "radar" && r.radarFull) && (!r.neighbour || step >= neighboursFrom) && (!r.riding || (mode === "exclusive" && (r.bookedNext === true || (doc.finishing.exclusive && doc.exclusiveWhileDriving.on)))));
 }
 
 /** Where a search is in its steps (stored per trip by the runtime). */
