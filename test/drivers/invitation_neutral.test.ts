@@ -167,6 +167,25 @@ describe("support sees why an invitation cannot be accepted", () => {
       expect((await call(app, "POST", `/admin/fleets/${fleetId}/invitations/${invitationId}/accept`, admin.headers)).json().reason, kind).toBe(reason);
     }
   });
+
+  it("an invitation saved unlinked whose driver could join now: the admin is not told the number has no account", async () => {
+    // Saved unlinked (another country, nobody told); then his country is set to this fleet's: nothing is in the way any more.
+    const { invitationId } = (await invite(phones.other_country)).json();
+    await database.db.updateTable("drivers").set({ country: "SE", zone_ids: ["Z001"] }).where("driver_id", "=", ids.other_country).execute();
+    try {
+      const res = await call(app, "POST", `/admin/fleets/${fleetId}/invitations/${invitationId}/accept`, admin.headers);
+      expect(res.statusCode, res.body).toBe(409);
+      expect(res.json()).toMatchObject({ code: "conflict", reason: "invitation_not_linked", message: "This invitation can no longer be accepted: it was sent when the driver could not join this fleet. The fleet's owner must invite the driver again." });
+      expect(res.body).not.toContain("no account");
+      // Nothing changed: still pending, no driver linked, nothing told.
+      expect(await database.db.selectFrom("fleet_invitations").select(["status", "driver_id"]).where("invitation_id", "=", invitationId).executeTakeFirstOrThrow()).toEqual({ status: "pending", driver_id: null });
+      expect(await noticesOf(ids.other_country)).toEqual([]);
+      // The fleet's owner reads the same row as for any number.
+      for (const path of ["/driver/fleet/invitations", "/driver/fleet"]) expect((await call(app, "GET", path, owner)).body).not.toContain("invitation_not_linked");
+    } finally {
+      await database.db.updateTable("drivers").set({ country: "FR", zone_ids: [] }).where("driver_id", "=", ids.other_country).execute();
+    }
+  });
 });
 
 describe("an invitation nobody answered", () => {

@@ -479,6 +479,10 @@ export async function adminDecideInvitation(trx: Trx, deps: InviteDeps, who: Adm
       if (why === "other_fleet") throw new ApiError("conflict", "The driver is already in a fleet.", { reason: "already_in_fleet" });
       if (why === "other_country") throw new ApiError("conflict", "A driver can join only a fleet of his own country.", { reason: "fleet_other_country" });
       if (why === "joined_other_fleet_since") throw new ApiError("conflict", "This invitation can no longer be accepted: the driver joined another fleet after it was sent. The fleet's owner must invite the driver again.", { reason: "joined_other_fleet_since" });
+      // Saved unlinked because the person could not join when it was sent (nobody was told); now nothing is in the way,
+      // but the account is not the invitation's. 'No account yet' is said only for a number without one
+      // (fleetInvitations.joinedOtherFleetSince.rule). Admins only: the owner's answers stay the same for every number.
+      if ((await invitedDriver(trx, row)) !== undefined) throw new ApiError("conflict", "This invitation can no longer be accepted: it was sent when the driver could not join this fleet. The fleet's owner must invite the driver again.", { reason: "invitation_not_linked" });
     }
     if (row.driver_id === null) throw new ApiError("invalid_transition", "That number has no account yet.", { reason: "driver_not_signed_up" });
     await link(trx, deps, row, await loadDriver(trx, row.driver_id, true), fleet, who.subjectId, now);
