@@ -50,14 +50,20 @@ export async function requestNightly(ex: Executor, now: Date, settings: Settings
 
 /** Ends a run: membership from the hits, the wait list, the counts. */
 async function finish(ex: Executor, g: GroupRow, now: Date): Promise<void> {
+  // Both big steps here must not depend on the table statistics: right after a refresh they do not know a new group yet,
+  // Postgres takes it for one row and compares every rider with every rider (10,000 riders: more than a minute).
+  // OFFSET 0 keeps this a look-up by key for each rider instead of a join of the two lists.
   await sql`DELETE FROM rider_group_members m WHERE m.group_id = ${g.group_id}
-    AND NOT EXISTS (SELECT 1 FROM rider_group_recount_hits h WHERE h.group_id = m.group_id AND h.rider_id = m.rider_id)`.execute(ex);
+    AND NOT EXISTS (SELECT 1 FROM rider_group_recount_hits h WHERE h.group_id = m.group_id AND h.rider_id = m.rider_id OFFSET 0)`.execute(ex);
   await sql`INSERT INTO rider_group_members (group_id, rider_id, state, first_matched_at)
     SELECT h.group_id, h.rider_id, 'waiting', ${now} FROM rider_group_recount_hits h WHERE h.group_id = ${g.group_id}
     ON CONFLICT (group_id, rider_id) DO NOTHING`.execute(ex);
-  await sql`UPDATE rider_group_members m SET state = CASE WHEN ${g.max_riders}::int IS NULL OR o.n <= ${g.max_riders}::int THEN 'member' ELSE 'waiting' END
-    FROM (SELECT rider_id, row_number() OVER (ORDER BY first_matched_at, rider_id) AS n FROM rider_group_members WHERE group_id = ${g.group_id}) o
-    WHERE m.group_id = ${g.group_id} AND m.rider_id = o.rider_id`.execute(ex);
+  // The first maxRiders by (first_matched_at, rider_id) are members: everyone before the first rider without a place (no
+  // such rider = all fit). That one row is looked up once.
+  await sql`UPDATE rider_group_members m SET state = CASE WHEN ${g.max_riders}::int IS NOT NULL AND (m.first_matched_at, m.rider_id) >=
+      (SELECT o.first_matched_at, o.rider_id FROM rider_group_members o WHERE o.group_id = ${g.group_id} ORDER BY o.first_matched_at, o.rider_id OFFSET ${g.max_riders}::int LIMIT 1)
+      THEN 'waiting' ELSE 'member' END
+    WHERE m.group_id = ${g.group_id}`.execute(ex);
   await sql`DELETE FROM rider_group_recount_hits WHERE group_id = ${g.group_id}`.execute(ex);
   await sql`UPDATE rider_groups SET
       members = (SELECT count(*) FROM rider_group_members WHERE group_id = ${g.group_id} AND state = 'member'),
