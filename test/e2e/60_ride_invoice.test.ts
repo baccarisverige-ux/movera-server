@@ -386,7 +386,7 @@ describe("v0.18.226 ride invoice: only with pickup and a price above 0 (owner 20
   });
 
   it("contract 0.18.247: a ride paid in the car with a credit part: two amounts", async () => {
-    const id = await crafted({ boarded_at: new Date(sim.clock.now.getTime() - 600_000), fare_minor: 10000, fare_lines: JSON.stringify([line("base", 10000)]), wallet_applied_minor: 4000, cash_collected_minor: 6000 });
+    const id = await crafted({ boarded_at: new Date(sim.clock.now.getTime() - 600_000), fare_minor: 10000, fare_lines: JSON.stringify([line("base", 10000)]), payment_method: "cash", wallet_applied_minor: 4000, cash_collected_minor: 6000 });
     const payment = (await invoiceOf(rider, id)).body.invoice.payment;
     expect(payment).toMatchObject({ method: "cash", balanceMinor: 4000, inCarMinor: 6000, chargedMinor: 10000 });
     expect(payment.cardPaidMinor).toBeUndefined();
