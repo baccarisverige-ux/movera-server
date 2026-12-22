@@ -180,3 +180,38 @@ describe("the VAT rule of the line for a longer ride", () => {
     await set(Z1, { mode: "measure" });
   });
 });
+
+describe("car types that are never asked (v0.18.245)", () => {
+  const country = (c: string) => database.db.updateTable("zones").set({ country: c }).where("zone_id", "=", "Z001").execute();
+  const settings = (c: string) => database.db.insertInto("invoice_settings").values({ country: c, vat_rate_pct: 10, line_rules: JSON.stringify({ delay: { rule: "country_rate" } }), version: 1 } as never).onConflict((o) => o.column("country").doNothing()).execute();
+  const refusedDocument = (res: { statusCode: number; json: () => Doc; body: string }, word: string) => {
+    expect([res.statusCode, res.json()["code"], res.json()["reason"]], res.body).toEqual([400, "invalid_request", "invalid_document"]);
+    expect(String(res.json()["message"])).toContain(word);
+  };
+  const save = (longRide: Doc) => put(sup, Z1, (d) => ({ ...d, longRide }));
+
+  it("an unknown car type is refused in every mode, a known one is saved; no zone but a French one needs the list", async () => {
+    await settings("SE");
+    await set(Z1, { mode: "off" });
+    const before = await read(Z1);
+    for (const mode of ["off", "measure", "on"]) refusedDocument(await save({ mode, neverCategories: ["economy", "no_such_type"] }), "does not exist");
+    expect(await read(Z1), "nothing saved").toEqual(before);
+    await set(Z1, { mode: "on", neverCategories: ["economy"] });
+    await set(Z1, { mode: "on" });
+    expect(await liveMode("Z001")).toBe("on");
+  });
+
+  it("a French zone: on is refused until the list is filled in, empty on purpose is fine; measure needs none", async () => {
+    await set(Z1, { mode: "off" });
+    await settings("FR");
+    await country("FR");
+    try {
+      refusedDocument(await save({ mode: "on" }), "France");
+      await set(Z1, { mode: "measure" });
+      await set(Z1, { mode: "on", neverCategories: [] });
+      expect(await liveMode("Z001")).toBe("on");
+    } finally {
+      await country("SE");
+    }
+  });
+});

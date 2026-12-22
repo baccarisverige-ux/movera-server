@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { contract } from "../contract/contract.js";
 import type { ConfigDoc } from "../db/schema.js";
 import type { Trx } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
@@ -11,6 +12,8 @@ import { ApiError } from "../http/errors.js";
  */
 type Doc = Record<string, unknown>;
 const KEY = "longRide";
+/** The refusals in the admin panel's own English words (contract.json#longRide.adminTexts). */
+const WORDS = (contract as unknown as { longRide: { adminTexts: Record<"superAdminOnly" | "vatRuleMissing" | "neverCategoriesMissing" | "neverCategoryUnknown", { en: string }> } }).longRide.adminTexts;
 
 const sorted = (v: unknown): unknown => (v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).sort().map((k) => [k, sorted((v as Doc)[k])]) : v);
 const valueIn = (document: unknown): string | undefined => {
@@ -27,7 +30,7 @@ export async function liveOf(trx: Trx, doc: ConfigDoc, key: string, standard: st
 /** 403 super_admin_only when `next` holds another longRide than `now` and the admin is not a super admin. */
 export function checkLongRideAdmin(doc: ConfigDoc, now: unknown, next: unknown, role: string | undefined): void {
   if (doc !== "driver_app_config" || role === "super" || valueIn(now) === valueIn(next)) return;
-  throw new ApiError("forbidden", "Only a super admin can change the setting for a much longer ride.", { reason: "super_admin_only" });
+  throw new ApiError("forbidden", WORDS.superAdminOnly.en, { reason: "super_admin_only" });
 }
 
 /** A zone's first own document that leaves longRide out takes the standard's, so it never falls back to off unseen. */
@@ -54,15 +57,14 @@ export async function checkLongRideOn(trx: Trx, country: string, document: unkno
   const never = own?.["neverCategories"];
   if (Array.isArray(never) && never.length > 0) {
     const known = (await trx.selectFrom("categories").select("category_id").where("category_id", "in", never.map(String)).execute()).map((c) => c.category_id);
-    const unknown = never.map(String).filter((c) => !known.includes(c));
-    if (unknown.length > 0) throw new ApiError("invalid_request", `There is no car type ${unknown.join(", ")}. Choose from the list of car types.`, { reason: "invalid_document" });
+    if (never.some((c) => !known.includes(String(c)))) throw new ApiError("invalid_request", WORDS.neverCategoryUnknown.en, { reason: "invalid_document" });
   }
   if (own?.["mode"] !== "on") return;
-  if (country === "FR" && !Array.isArray(never)) throw new ApiError("invalid_request", "In France, first say which car types are never asked about a much longer ride (taxis). An empty list is allowed.", { reason: "invalid_document" });
+  if (country === "FR" && !Array.isArray(never)) throw new ApiError("invalid_request", WORDS.neverCategoriesMissing.en, { reason: "invalid_document" });
   await lockInvoiceSettings(trx, country); // a save of the invoice settings at the same moment waits, or is seen
   const row = await trx.selectFrom("invoice_settings").select(["vat_rate_pct", "line_rules"]).where("country", "=", country).executeTakeFirst();
   if (row && hasDelayRule({ vatRatePct: row.vat_rate_pct === null ? null : Number(row.vat_rate_pct), lineRules: (row.line_rules ?? {}) as VatSettings["lineRules"] })) return;
-  throw new ApiError("invalid_request", 'Set the VAT rule for the line "Longer ride" in the invoice settings of this country first. Without it these rides get no invoice.', { reason: "invalid_document" });
+  throw new ApiError("invalid_request", WORDS.vatRuleMissing.en, { reason: "invalid_document" });
 }
 
 /**
