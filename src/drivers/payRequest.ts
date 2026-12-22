@@ -5,6 +5,7 @@ import type { Executor } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
 import type { TimerHandler } from "../jobs/timers.js";
 import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
+import { noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
 import { moneyShown } from "../rules/money.js";
 import { owedByDriver } from "./owes.js";
@@ -128,7 +129,8 @@ export async function askCountry(ex: Executor, country: string, now: Date): Prom
       .executeTakeFirst();
     if (made === undefined) continue; // another copy asked him in the meantime
     const lang = await noticeLanguage(ex, { actor: "driver", id: row.driver_id, language: row.language });
-    await notify(ex, { audience: "driver", subjectId: row.driver_id, kind: PAY_MOVERA_NOTICE.kind, ...payMoveraText(lang, owed), deepLink: PAY_MOVERA_NOTICE.deepLink, data: { month: local.month, amountMinor: owed.amountMinor, currency: owed.currency } }, now);
+    const { texts, ...text } = noticeTexts(lang, (l) => payMoveraText(l, owed));
+    await notify(ex, { audience: "driver", subjectId: row.driver_id, kind: PAY_MOVERA_NOTICE.kind, ...text, deepLink: PAY_MOVERA_NOTICE.deepLink, data: { month: local.month, amountMinor: owed.amountMinor, currency: owed.currency, texts } }, now);
   }
   return rows.rows.length > PAY_REQUEST_BATCH;
 }

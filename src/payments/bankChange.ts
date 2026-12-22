@@ -12,6 +12,7 @@ import { runIdempotent } from "../http/idempotency.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
 import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
+import { noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
 import type { SmsProvider } from "../sms/sms.js";
 import type { CodeSmsSender } from "../sms/elks.js";
@@ -187,7 +188,7 @@ async function queueBankNotices(trx: Trx, driverId: string, holdId: string, last
   const lang = await noticeLanguage(trx, { actor: "driver", id: driverId, language: driver.language });
   const at = await localUntil(trx, driverId, until);
   const body = (l: Lang) => BC.noticeTexts.body[l].replace("{last4}", last4).replace("{until}", at);
-  await notify(trx, { audience: "driver", subjectId: driverId, kind: BANK_NOTICE_KIND, title: BC.noticeTexts.title[lang], body: body(lang), deepLink: "movera-driver://wallet", data: { until: until.toISOString(), newLast4: last4 } }, now);
+  await notify(trx, { audience: "driver", subjectId: driverId, kind: BANK_NOTICE_KIND, title: BC.noticeTexts.title[lang], body: body(lang), deepLink: "movera-driver://wallet", data: { until: until.toISOString(), newLast4: last4, texts: noticeTexts(lang, (l) => ({ title: BC.noticeTexts.title[l], body: body(l) })).texts } }, now);
   if (driver.phone) await trx.insertInto("bank_change_notices").values({ hold_id: holdId, driver_id: driverId, channel: "sms", to_address: driver.phone, text: body(lang), created_at: now }).execute();
   if (driver.email && driver.email_verified_at) await trx.insertInto("bank_change_notices").values({ hold_id: holdId, driver_id: driverId, channel: "email", to_address: driver.email, subject: BC.noticeTexts.title[lang], text: body(lang), created_at: now }).execute();
 }
