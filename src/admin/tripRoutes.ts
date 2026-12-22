@@ -96,7 +96,7 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     const leg = riderLegRoute(trip);
     const roads = { ...(trip.route_polyline ? { routePolyline: trip.route_polyline } : {}), ...(leg ? { legRoute: leg } : {}) };
     // Fable 2 M8: the trip's card state (hold, captured, refunds queued / sent, card debt, open disputes).
-    const cardPayment = await cardPaymentOf(deps.db, trip);
+    const cardPayment = await cardPaymentOf(deps.db, trip, now());
     return { ...(await withDriverPosition(deps.db, trip, tripProjection(trip, "admin", { now: now(), leg: true }), now())), ...roads, ...(radarZoneSend ? { radarZoneSend } : {}), ...(cardPayment ? { cardPayment } : {}) };
   });
   app.get(`${API_PREFIX}/admin/trips/:tripId/offers`, async (request) => {
@@ -211,7 +211,7 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     const who = await authenticateAdmin(request, guard, "trips.read");
     const receipt = await adminReceipt(deps.db, who, tripParam(request));
     // Fable 2 M8: the receipt shows the card state too (admin only).
-    const cardPayment = await cardPaymentOf(deps.db, await adminTrip(deps.db, who, tripParam(request)));
+    const cardPayment = await cardPaymentOf(deps.db, await adminTrip(deps.db, who, tripParam(request)), now());
     return cardPayment ? { ...receipt, cardPayment } : receipt;
   });
   tool("receipt/resend", "trips.intervene", z.object({ reason: z.string().trim().min(1).max(1000) }), 200, (trx, who, id, body) => resendReceipt(trx, who, id, body, now()));
