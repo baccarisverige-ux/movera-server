@@ -281,6 +281,18 @@ describe("F18: a change back to a longer route takes the old half line off (K, c
     expect((await rider.post("/rider/cards", { paymentMethodId: `pm_card__${rider.id}`, consent: true })).status).toBe(201);
   }
 
+  describe.each(["cash", "card"] as const)("%s: a route change AFTER paid waiting (K, gap the same on main; red until ANSWERS-F says build)", (method) => {
+    // Expected to fail until the repair is built (it.fails): flip to it( when ANSWERS-F says build.
+    it.fails.each([0, RAISE])("raise %i: L-ROUTE-AFTER-WAITING (proposed name): the same short route again in the car keeps the waiting and Movera's part (expected to fail)", async (raise) => {
+      const once = await path(method, raise, [TO_SHORT], true);
+      await fresh();
+      const again = await path(method, raise, [TO_SHORT], true, [TO_SHORT]);
+      console.log(`F21 ${method} raise ${raise}:`, JSON.stringify({ once: once.end, again }));
+      expect(again.steps.at(-1), "the same route again: the price with the waiting, unchanged").toBe(once.end.fare);
+      expect(again.end, "fare, driver's pay, paid and line as without the second change").toEqual(once.end);
+    });
+  });
+
   describe.each(["cash", "card"] as const)("%s: a stop added after the half line", (method) => {
     it.each([
       ["still under half: the line fills the gap only", { distance: 2000, duration: 300 }],
