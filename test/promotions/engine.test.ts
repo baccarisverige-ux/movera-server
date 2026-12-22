@@ -83,11 +83,10 @@ describe("promotions engine", () => {
     expect(amountFor(offer({ id: "p", minFareMinor: 12001 }), lines)).toEqual({ refused: "min_fare" });
   });
 
-  it("L-WAITING-LINES-CONTRACT: the discounted lines are the contract's list, less paid waiting (rule R9; contract 0.18.247 still names it)", () => {
+  it("L-WAITING-LINES-CONTRACT: the discounted lines are exactly the contract's list, without paid waiting (rule R9; contract 0.18.248)", () => {
     const engine = (contract as unknown as { promotions: { engine: { discountableLines: string[] } } }).promotions.engine;
-    // On purpose: contract 0.18.248 takes these two out of its list; then this difference is empty.
-    const R9_NOT_DISCOUNTED = ["waiting", "stop_waiting"];
-    expect(engine.discountableLines.filter((code) => !DISCOUNTABLE_LINES.includes(code))).toEqual(R9_NOT_DISCOUNTED);
+    expect(engine.discountableLines.filter((code) => !DISCOUNTABLE_LINES.includes(code))).toEqual([]);
+    for (const waiting of ["waiting", "stop_waiting"]) expect(DISCOUNTABLE_LINES).not.toContain(waiting);
     expect(DISCOUNTABLE_LINES.filter((code) => !engine.discountableLines.includes(code))).toEqual([]);
   });
 

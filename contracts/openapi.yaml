@@ -1,11 +1,11 @@
-# Movera API v0.18.247 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.250 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.247
+  version: 0.18.250
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.247 in this folder; this file must agree with them.
+    v0.18.250 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.247
+  version: 0.18.250
   source: contract.json
 paths:
   /auth/otp/request:
@@ -4709,9 +4709,11 @@ paths:
         (fleet_account | other_fleet | other_country | joined_other_fleet_since) is for admins only. v0.18.246: at most 20
         invitations per fleet in 24 hours (the last 24 hours, POST /driver/fleet/invite); above it 429 rate_limited, reason
         fleet_invite_limit, details ["max=<n>"] and retryAfterSeconds = seconds until the next invitation is allowed. The
-        app shows the server''s number. v0.18.246 (Fable 3): an expired invitation stays in the owner''s lists for 30 days,
-        with status expired. An invitation that ended because the driver joined another fleet stays waiting for the owner
-        until its normal end and is then expired; only an admin sees the reason (FleetInvitation.cannotAccept).'
+        app shows the server''s number. v0.18.248 (F17b): the error body has no retryAfterSeconds field; the seconds are the
+        Retry-After header of the 429 (exposed to the browser by CORS). Wherever this contract says an error comes "with retryAfterSeconds"
+        and the server answers so, it means this header; the apps read the header first. v0.18.246 (Fable 3): an expired invitation
+        stays in the owner''s lists for 30 days, with status expired. An invitation that ended because the driver joined another
+        fleet stays waiting for the owner until its normal end and is then expired; only an admin sees the reason (FleetInvitation.cannotAccept).'
       tags:
       - Driver · Fleet
       x-actor:
@@ -29302,16 +29304,18 @@ paths:
         is no driver or fleet-owner invoice route -> RideInvoiceView { invoice RideInvoice, creditNotes [CreditNote] }. The
         first read makes the invoice (audit invoice.create, adminId when an admin made it); every admin read is audited (invoice.download).
         Errors 409 invalid_transition with reason no_invoice_for_trip, invoice_vat_rules_missing (Error.details = what is
-        missing), invoice_seller_vat_unknown. The data has no texts; the PDF: sellerDetails.invoice.pdf. Owner 2026-12-16
-        (replaces the earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set,
-        else trips.started_at set: the rider was in the car — so a ride ended early or cancelled by the driver with the rider
-        on board counts) AND whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive price
-        paid 100 % by a Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when a cancel
-        or no-show fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is then the
-        driver''s fleet; a driver in no fleet at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition,
-        reason no_invoice_for_trip. The seller snapshot is still written for every paid or fee end (record), with pickedUp.
-        Also none when no line is left after the country''s line rules (every line ''not on invoice''): 409 no_invoice_for_trip,
-        no number used (Fable 2C n1). Reasons: no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown,
+        missing), invoice_seller_vat_unknown. The data has no texts; the PDF: sellerDetails.invoice.pdf. v0.18.248: also 409
+        invalid_transition, reason receipt_not_ready, while the card part of the ride is not charged yet (the receipt is not
+        ready); the admin panel''s invoice panel says "The card is not charged yet. Try again in a few minutes." for it. Owner
+        2026-12-16 (replaces the earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at
+        set, else trips.started_at set: the rider was in the car — so a ride ended early or cancelled by the driver with the
+        rider on board counts) AND whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive
+        price paid 100 % by a Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when
+        a cancel or no-show fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is
+        then the driver''s fleet; a driver in no fleet at the end (old account) gives no invoice either. Such trips answer
+        409 invalid_transition, reason no_invoice_for_trip. The seller snapshot is still written for every paid or fee end
+        (record), with pickedUp. Also none when no line is left after the country''s line rules (every line ''not on invoice''):
+        409 no_invoice_for_trip, no number used (Fable 2C n1). Reasons: no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown,
         invoice_seller_details_missing, country_unknown, reason_required, version_mismatch.'
       tags:
       - Rider · Booking
@@ -29354,16 +29358,18 @@ paths:
         is no driver or fleet-owner invoice route -> RideInvoiceView { invoice RideInvoice, creditNotes [CreditNote] }. The
         first read makes the invoice (audit invoice.create, adminId when an admin made it); every admin read is audited (invoice.download).
         Errors 409 invalid_transition with reason no_invoice_for_trip, invoice_vat_rules_missing (Error.details = what is
-        missing), invoice_seller_vat_unknown. The data has no texts; the PDF: sellerDetails.invoice.pdf. Owner 2026-12-16
-        (replaces the earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set,
-        else trips.started_at set: the rider was in the car — so a ride ended early or cancelled by the driver with the rider
-        on board counts) AND whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive price
-        paid 100 % by a Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when a cancel
-        or no-show fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is then the
-        driver''s fleet; a driver in no fleet at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition,
-        reason no_invoice_for_trip. The seller snapshot is still written for every paid or fee end (record), with pickedUp.
-        Also none when no line is left after the country''s line rules (every line ''not on invoice''): 409 no_invoice_for_trip,
-        no number used (Fable 2C n1). Reasons: no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown,
+        missing), invoice_seller_vat_unknown. The data has no texts; the PDF: sellerDetails.invoice.pdf. v0.18.248: also 409
+        invalid_transition, reason receipt_not_ready, while the card part of the ride is not charged yet (the receipt is not
+        ready); the admin panel''s invoice panel says "The card is not charged yet. Try again in a few minutes." for it. Owner
+        2026-12-16 (replaces the earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at
+        set, else trips.started_at set: the rider was in the car — so a ride ended early or cancelled by the driver with the
+        rider on board counts) AND whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive
+        price paid 100 % by a Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when
+        a cancel or no-show fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is
+        then the driver''s fleet; a driver in no fleet at the end (old account) gives no invoice either. Such trips answer
+        409 invalid_transition, reason no_invoice_for_trip. The seller snapshot is still written for every paid or fee end
+        (record), with pickedUp. Also none when no line is left after the country''s line rules (every line ''not on invoice''):
+        409 no_invoice_for_trip, no number used (Fable 2C n1). Reasons: no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown,
         invoice_seller_details_missing, country_unknown, reason_required, version_mismatch.'
       tags:
       - Admin · Trips
@@ -29417,16 +29423,17 @@ paths:
         invoice_seller_details_missing). The credit note PDF: GET /trips/{tripId}/credit-notes/{creditNoteId}.pdf (v0.18.238;
         rider, own trip; another rider''s trip: 404 trip_not_found) and GET /admin/trips/{tripId}/credit-notes/{creditNoteId}.pdf
         (trips.read, audited creditnote.download); on both a credit note id that is not one of this trip''s: 404 credit_note_not_found.
-        ?lang other than sv, fr or en: 400. 200 answers: Content-Type application/pdf; Content-Disposition attachment; filename="<number>.pdf"
-        (the invoice or credit note NUMBER only; no rider or company name); Cache-Control private, no-store. Owner 2026-12-16
-        (replaces the earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set,
-        else trips.started_at set: the rider was in the car — so a ride ended early or cancelled by the driver with the rider
-        on board counts) AND whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive price
-        paid 100 % by a Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when a cancel
-        or no-show fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is then the
-        driver''s fleet; a driver in no fleet at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition,
-        reason no_invoice_for_trip. The seller snapshot is still written for every paid or fee end (record), with pickedUp.
-        Also none when no line is left after the country''s line rules (every line ''not on invoice''): 409 no_invoice_for_trip,
+        ?lang other than sv, fr or en: 400. v0.18.248: also 409 receipt_not_ready while the card part is not charged yet (sellerDetails.invoice.routes).
+        200 answers: Content-Type application/pdf; Content-Disposition attachment; filename="<number>.pdf" (the invoice or
+        credit note NUMBER only; no rider or company name); Cache-Control private, no-store. Owner 2026-12-16 (replaces the
+        earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set, else trips.started_at
+        set: the rider was in the car — so a ride ended early or cancelled by the driver with the rider on board counts) AND
+        whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive price paid 100 % by a
+        Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when a cancel or no-show
+        fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is then the driver''s fleet;
+        a driver in no fleet at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition, reason
+        no_invoice_for_trip. The seller snapshot is still written for every paid or fee end (record), with pickedUp. Also
+        none when no line is left after the country''s line rules (every line ''not on invoice''): 409 no_invoice_for_trip,
         no number used (Fable 2C n1). Reasons: no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown,
         invoice_seller_details_missing, country_unknown, reason_required, version_mismatch.'
       tags:
@@ -29493,16 +29500,17 @@ paths:
         invoice_seller_details_missing). The credit note PDF: GET /trips/{tripId}/credit-notes/{creditNoteId}.pdf (v0.18.238;
         rider, own trip; another rider''s trip: 404 trip_not_found) and GET /admin/trips/{tripId}/credit-notes/{creditNoteId}.pdf
         (trips.read, audited creditnote.download); on both a credit note id that is not one of this trip''s: 404 credit_note_not_found.
-        ?lang other than sv, fr or en: 400. 200 answers: Content-Type application/pdf; Content-Disposition attachment; filename="<number>.pdf"
-        (the invoice or credit note NUMBER only; no rider or company name); Cache-Control private, no-store. Owner 2026-12-16
-        (replaces the earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set,
-        else trips.started_at set: the rider was in the car — so a ride ended early or cancelled by the driver with the rider
-        on board counts) AND whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive price
-        paid 100 % by a Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when a cancel
-        or no-show fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is then the
-        driver''s fleet; a driver in no fleet at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition,
-        reason no_invoice_for_trip. The seller snapshot is still written for every paid or fee end (record), with pickedUp.
-        Also none when no line is left after the country''s line rules (every line ''not on invoice''): 409 no_invoice_for_trip,
+        ?lang other than sv, fr or en: 400. v0.18.248: also 409 receipt_not_ready while the card part is not charged yet (sellerDetails.invoice.routes).
+        200 answers: Content-Type application/pdf; Content-Disposition attachment; filename="<number>.pdf" (the invoice or
+        credit note NUMBER only; no rider or company name); Cache-Control private, no-store. Owner 2026-12-16 (replaces the
+        earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set, else trips.started_at
+        set: the rider was in the car — so a ride ended early or cancelled by the driver with the rider on board counts) AND
+        whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive price paid 100 % by a
+        Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when a cancel or no-show
+        fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is then the driver''s fleet;
+        a driver in no fleet at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition, reason
+        no_invoice_for_trip. The seller snapshot is still written for every paid or fee end (record), with pickedUp. Also
+        none when no line is left after the country''s line rules (every line ''not on invoice''): 409 no_invoice_for_trip,
         no number used (Fable 2C n1). Reasons: no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown,
         invoice_seller_details_missing, country_unknown, reason_required, version_mismatch.'
       tags:
@@ -29570,16 +29578,17 @@ paths:
         invoice_seller_details_missing). The credit note PDF: GET /trips/{tripId}/credit-notes/{creditNoteId}.pdf (v0.18.238;
         rider, own trip; another rider''s trip: 404 trip_not_found) and GET /admin/trips/{tripId}/credit-notes/{creditNoteId}.pdf
         (trips.read, audited creditnote.download); on both a credit note id that is not one of this trip''s: 404 credit_note_not_found.
-        ?lang other than sv, fr or en: 400. 200 answers: Content-Type application/pdf; Content-Disposition attachment; filename="<number>.pdf"
-        (the invoice or credit note NUMBER only; no rider or company name); Cache-Control private, no-store. Owner 2026-12-16
-        (replaces the earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set,
-        else trips.started_at set: the rider was in the car — so a ride ended early or cancelled by the driver with the rider
-        on board counts) AND whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive price
-        paid 100 % by a Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when a cancel
-        or no-show fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is then the
-        driver''s fleet; a driver in no fleet at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition,
-        reason no_invoice_for_trip. The seller snapshot is still written for every paid or fee end (record), with pickedUp.
-        Also none when no line is left after the country''s line rules (every line ''not on invoice''): 409 no_invoice_for_trip,
+        ?lang other than sv, fr or en: 400. v0.18.248: also 409 receipt_not_ready while the card part is not charged yet (sellerDetails.invoice.routes).
+        200 answers: Content-Type application/pdf; Content-Disposition attachment; filename="<number>.pdf" (the invoice or
+        credit note NUMBER only; no rider or company name); Cache-Control private, no-store. Owner 2026-12-16 (replaces the
+        earlier fee rule): an invoice exists ONLY for a ride where the PICKUP HAPPENED (trips.boarded_at set, else trips.started_at
+        set: the rider was in the car — so a ride ended early or cancelled by the driver with the rider on board counts) AND
+        whose own price is above 0 (the invoice lines add up to more than 0; a ride with a positive price paid 100 % by a
+        Movera promotion keeps its invoice). No invoice for a ride cancelled before pickup, also when a cancel or no-show
+        fee was charged, whoever keeps it (receipt only), and none when the price is 0. The seller is then the driver''s fleet;
+        a driver in no fleet at the end (old account) gives no invoice either. Such trips answer 409 invalid_transition, reason
+        no_invoice_for_trip. The seller snapshot is still written for every paid or fee end (record), with pickedUp. Also
+        none when no line is left after the country''s line rules (every line ''not on invoice''): 409 no_invoice_for_trip,
         no number used (Fable 2C n1). Reasons: no_invoice_for_trip, invoice_vat_rules_missing, invoice_seller_vat_unknown,
         invoice_seller_details_missing, country_unknown, reason_required, version_mismatch.'
       tags:
@@ -30992,8 +31001,9 @@ paths:
         credit note PDF: GET /trips/{tripId}/credit-notes/{creditNoteId}.pdf (v0.18.238; rider, own trip; another rider''s
         trip: 404 trip_not_found) and GET /admin/trips/{tripId}/credit-notes/{creditNoteId}.pdf (trips.read, audited creditnote.download);
         on both a credit note id that is not one of this trip''s: 404 credit_note_not_found. ?lang other than sv, fr or en:
-        400. 200 answers: Content-Type application/pdf; Content-Disposition attachment; filename="<number>.pdf" (the invoice
-        or credit note NUMBER only; no rider or company name); Cache-Control private, no-store.'
+        400. v0.18.248: also 409 receipt_not_ready while the card part is not charged yet (sellerDetails.invoice.routes).
+        200 answers: Content-Type application/pdf; Content-Disposition attachment; filename="<number>.pdf" (the invoice or
+        credit note NUMBER only; no rider or company name); Cache-Control private, no-store.'
       tags:
       - Rider · Booking
       x-actor:
@@ -50224,7 +50234,10 @@ components:
         fare + (price of the new route − price of the current route), both priced with the trip''s own pricing document, surge
         and car type (distance, time, stop fee, app fee, minimum); never below half of (booked fare + raises); difference
         = total − current fare (may be negative). The driver''s new earnings = current earnings + (his share of the new route
-        − his share of the current route); raises stay. Cash: the difference is only shown.'
+        − his share of the current route); raises stay. Cash: the difference is only shown. v0.18.248 (F18, owner 2026-12-22):
+        an earlier half line is not part of the current fare: before the half rule the server takes the trip''s earlier half
+        line (the adjustment line that holds the half) off the current fare, so going back to the same route gives that route''s
+        price (long, short, long again = the long ride booked plainly); paid waiting stays on top of the half.'
       required:
       - changeId
       - status
@@ -64092,7 +64105,9 @@ components:
         is no driver or fleet-owner invoice route -> RideInvoiceView { invoice RideInvoice, creditNotes [CreditNote] }. The
         first read makes the invoice (audit invoice.create, adminId when an admin made it); every admin read is audited (invoice.download).
         Errors 409 invalid_transition with reason no_invoice_for_trip, invoice_vat_rules_missing (Error.details = what is
-        missing), invoice_seller_vat_unknown. The data has no texts; the PDF: sellerDetails.invoice.pdf.'
+        missing), invoice_seller_vat_unknown. The data has no texts; the PDF: sellerDetails.invoice.pdf. v0.18.248: also 409
+        invalid_transition, reason receipt_not_ready, while the card part of the ride is not charged yet (the receipt is not
+        ready); the admin panel''s invoice panel says "The card is not charged yet. Try again in a few minutes." for it.'
       required:
       - invoice
       - creditNotes
