@@ -1,3 +1,4 @@
+import { plainStops, resolveAirportPlaces } from "../airports/service.js";
 import { tripTimeRouter } from "../maps/liveTraffic.js";
 import { extraHoldForChange, neededExtra, releaseExtraHold, type PreparedExtra } from "../payments/extraHold.js";
 import { moneyText, type MoneyLike } from "../rules/money.js";
@@ -29,7 +30,7 @@ import { noticeLanguage } from "../notifications/noticeLanguage.js";
  * Per-zone admin switches DriverAppConfig.routeChange { on, driverCanRefuse, answerSeconds }, read live.
  */
 
-type Place = { address?: string; lat: number; lng: number };
+type Place = { address?: string; lat: number; lng: number; airportPointId?: string; airportLabel?: string };
 type Money = { amountMinor: number; currency: string };
 export type RouteChange = {
   changeId: string;
@@ -132,6 +133,26 @@ function newRoutePoints(trip: Pick<TripRow, "pickup" | "dropoff">, req: RouteQuo
 }
 
 /**
+ * Job 23 (contract.json#airportPickup.trip): only the server names a terminal, on a route change as on a booking. A
+ * place sent again exactly where the trip has it keeps the trip's terminal (the rider app sends no airportPointId when
+ * it only adds a stop), also when that airport was changed since the booking. Any other place with airportPointId must be
+ * a real point (400 airport_point_invalid) and gets the server's label; a sent label alone is dropped; a stop is never a terminal.
+ */
+async function withAirportNames(ex: Executor, trip: Pick<TripRow, "pickup" | "dropoff">, req: RouteQuoteBody): Promise<RouteQuoteBody> {
+  const named = async (place: Place, was: Place): Promise<Place> => {
+    const same = place.lat === was.lat && place.lng === was.lng && (place.airportPointId ?? was.airportPointId) === was.airportPointId;
+    if (!same || was.airportPointId === undefined || was.airportLabel === undefined) return (await resolveAirportPlaces(ex, [place]))[0]!;
+    return { ...place, airportPointId: was.airportPointId, airportLabel: was.airportLabel };
+  };
+  return {
+    ...req,
+    stops: plainStops(req.stops),
+    ...(req.pickup !== undefined ? { pickup: await named(req.pickup, trip.pickup as Place) } : {}),
+    ...(req.dropoff !== undefined ? { dropoff: await named(req.dropoff, trip.dropoff as Place) } : {}),
+  };
+}
+
+/**
  * S7 0.17 (owner W2 Q120 part 3): the road of a route-change price is asked BEFORE the transaction, with no lock held.
  * It used to be asked inside it, after `lockOwnTrip`: the trip row stayed locked for as long as OSRM took (up to its
  * 2.5 s timeout), and with it every GPS write, driver step and timer of that trip.
@@ -204,7 +225,7 @@ export async function quoteRouteChange(trx: Trx, routed: RoutedQuote | null, rid
   const trip = await lockOwnTrip(trx, tripId, { actor: "rider", subjectId: riderId });
   const problem = schemaProblem("RouteQuoteRequest", body);
   if (problem !== null) throw badRequest(`The request is not valid: ${problem}.`, "invalid_body");
-  const req = body as RouteQuoteBody;
+  let req = body as RouteQuoteBody;
   // v0.18.143: a new pickup is priced only while the trip is searched (any place); after accept it moves by PATCH { pickup }.
   if (req.pickup !== undefined && !whileSearching(trip)) throw badRequest("Move the pickup with PATCH /trips/{tripId} { pickup }.", "invalid_body");
   expectVersion(trip, req.expectedVersion, "rider");
@@ -223,6 +244,7 @@ export async function quoteRouteChange(trx: Trx, routed: RoutedQuote | null, rid
     const was = oldStops[visit.stopIndex];
     if (!kept || !was || haversineKm(kept, was) > SAME_STOP_KM) throw badRequest("A stop you already reached cannot be changed or removed.", "visited_stop_changed");
   }
+  req = await withAirportNames(trx, trip, req);
   const dropoff = req.dropoff ?? (trip.dropoff as Place);
   // 0.17: the road was asked before this transaction. It counts only for exactly the points of the trip as it is now,
   // under the lock; otherwise the caller reads and routes again (quoteOutsideLock). Never a road call here.

@@ -288,7 +288,7 @@ for (const c of COUNTRIES) {
       const r = await rider();
       const id = newId("tkt");
       await db().insertInto("support_tickets").values({ ticket_id: id, opened_by: "rider", rider_id: r, driver_id: null, trip_id: null, zone_id: c.zone, country: c.country, category: "other", subject: "Help", created_at: NOW, updated_at: NOW, last_message_at: NOW } as never).execute();
-      expect(await raised("ticket_open")).toMatchObject({ level: "info", title: "Support ticket from Lina" });
+      expect(await raised("ticket_open")).toMatchObject({ level: "critical", title: "Support ticket from Lina" });
       const adminId = (await db().selectFrom("admins").select("admin_id").executeTakeFirst())?.admin_id ?? null;
       await db().updateTable("support_tickets").set({ status: adminId ? "open" : "resolved", assigned_admin_id: adminId }).where("ticket_id", "=", id).execute();
       await solved("ticket_open");

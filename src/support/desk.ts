@@ -144,6 +144,8 @@ export function firstNameOf(name: string | null | undefined): string | undefined
 export type DeskRow = {
   ticket_id: string;
   zone_id: string | null;
+  /** The ticket's own country (its zone's, else the person's when it was opened). */
+  country?: string | null;
   category: string;
   status: string;
   created_at: Date;
@@ -160,14 +162,16 @@ export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Da
   const zoneIds = [...new Set(rows.map((r) => r.zone_id).filter((z): z is string => Boolean(z)))];
   const zones = zoneIds.length ? await ex.selectFrom("zones").select(["zone_id", "country"]).where("zone_id", "in", zoneIds).execute() : [];
   const countryOf = new Map(zones.map((z) => [z.zone_id, z.country as string | null]));
+  // Plan job 19: a ticket without a zone has its own country's time limits.
+  const limitsCountry = (r: DeskRow) => (r.zone_id ? countryOf.get(r.zone_id) : null) ?? r.country ?? "SE";
   const settings = new Map<string, SupportSettings>();
-  for (const c of new Set(rows.map((r) => (r.zone_id ? countryOf.get(r.zone_id) : null) ?? "SE"))) settings.set(c, await settingsOf(ex, c));
+  for (const c of new Set(rows.map(limitsCountry))) settings.set(c, await settingsOf(ex, c));
   const adminIds = [...new Set(rows.map((r) => r.assigned_admin_id).filter((a): a is string => Boolean(a)))];
   const admins = adminIds.length ? await ex.selectFrom("admins").select(["admin_id", "first_name as name"]).where("admin_id", "in", adminIds).execute() : [];
   const nameOf = new Map(admins.map((a) => [a.admin_id, a.name]));
   const out = new Map<string, Record<string, unknown>>();
   for (const r of rows) {
-    const s = settings.get((r.zone_id ? countryOf.get(r.zone_id) : null) ?? "SE")!;
+    const s = settings.get(limitsCountry(r))!;
     const topic = s.topics.find((t) => t.code === r.category) ?? s.topics[s.topics.length - 1]!;
     const replyDue = new Date(r.created_at.getTime() + topic.firstReplyMin * 60_000);
     const solveDue = new Date(r.created_at.getTime() + topic.solveHours * 3_600_000);

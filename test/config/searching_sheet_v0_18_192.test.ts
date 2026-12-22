@@ -30,7 +30,7 @@ describe("searchingSheet unit", () => {
     expect(s.gameOn).toBe(false);
     expect(s.cards.map((c) => c.id)).toEqual(["game", "places", "safety", "payment"]);
     expect(s.cards[0]!.on).toBe(false);
-    expect(s.cards[0]!.title).toEqual({ sv: "Parkera", fr: "Movera Park", en: "Movera Park" });
+    expect(s.cards[0]!.title).toEqual({ sv: "Parkera", fr: "Movera Race", en: "Movera Race" });
     expect(s.cards[1]!.image).toBe("https://x.test/a.jpg");
   });
   it("problems: bad seconds, unknown id, twice the same id, http image, long text", () => {

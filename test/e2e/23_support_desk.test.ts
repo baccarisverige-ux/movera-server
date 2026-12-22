@@ -41,8 +41,10 @@ async function putSettings(who: Admin, body: Json) {
   return who.put("/admin/support/settings", { ...body, expectedRev: current.body["rev"] });
 }
 
+/** Plan job 19: every ticket its own text; the same one within 60 seconds gives the first ticket back. */
+let nr = 0;
 const open = async (body: Json = {}) => {
-  const res = await rider.post("/support/tickets", { tripId, category: "ride_dispute", subject: "Charged too much", text: "Long way.", ...body });
+  const res = await rider.post("/support/tickets", { tripId, category: "ride_dispute", subject: "Charged too much", text: `Long way ${++nr}.`, ...body });
   expect(res.status).toBe(201);
   return res.body["ticketId"] as string;
 };
@@ -346,7 +348,7 @@ describe("B1.33: a zone-less ticket can be assigned and auto-sorted to its count
   });
   const zoneLess = async (phone: string, category = "help") => {
     await sim.db.updateTable("riders").set({ phone }).where("rider_id", "=", person.id).execute();
-    const res = await person.post("/support/tickets", { category, subject: "Hej", text: "Hej" });
+    const res = await person.post("/support/tickets", { category, subject: "Hej", text: `Hej ${++nr}` });
     expect(res.status).toBe(201);
     expect(res.body["zoneId"]).toBeUndefined();
     return res.body["ticketId"] as string;

@@ -67,7 +67,7 @@ const RefundsQuery = { ...Page, ...TotalQuery, ...When, status: many(z.enum(["pe
 const TicketStatus = z.enum(["open", "pending", "resolved", "closed"]);
 const TicketsQuery = { ...Page, ...TotalQuery, status: many(TicketStatus), priority: z.enum(["low", "normal", "high", "urgent"]).optional(), tripId: ID.optional(), riderId: ID.optional(), driverId: ID.optional(), q: z.string().max(200).optional(), assignedTo: z.union([z.literal("me"), z.literal("none"), ID]).optional(), origin: z.enum(["person", "movera"]).optional(), ...ZoneFilterQuery };
 const OwnTicketsQuery = z.object({ ...Page, status: TicketStatus.optional() });
-const TicketBody = z.object({ tripId: ID.optional(), category: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/), subject: z.string().min(1).max(200), text: z.string().min(1).max(5000) });
+const TicketBody = z.object({ tripId: ID.optional(), category: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/), subject: z.string().trim().min(1).max(200), text: z.string().trim().min(1).max(5000) });
 /** v0.18.30 (contract.json#smallFixes.ticketReasons): a bad category or subject / text gets its own reason. */
 function ticketBody(raw: unknown): z.infer<typeof TicketBody> {
   const parsed = TicketBody.safeParse(raw ?? {});
@@ -78,7 +78,7 @@ function ticketBody(raw: unknown): z.infer<typeof TicketBody> {
   throw badRequest(`${field}: ${issue.message}`, reason);
 }
 /* v0.18.15 support desk (contract.json#supportDesk) */
-const PersonMessageBody = z.object({ text: z.string().min(1).max(5000) });
+const PersonMessageBody = z.object({ text: z.string().trim().min(1).max(5000) });
 const REASON = z.string().min(1).max(500);
 const DESK_BODIES = {
   claim: z.object({}).passthrough(),
@@ -106,7 +106,7 @@ const ALERT_BODIES = {
   pass: z.object({ ...AlertBase, to: ID }),
 } as const;
 const HM = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/);
-const ReplyBody = z.object({ text: z.string().min(1).max(5000), status: z.enum(["pending", "resolved", "closed"]).optional() });
+const ReplyBody = z.object({ text: z.string().trim().min(1).max(5000), status: z.enum(["pending", "resolved", "closed"]).optional() });
 const RatingsQuery = { ...Page, ...When, rater: z.enum(["rider", "driver"]).optional(), hidden: Bool.optional(), maxStars: z.coerce.number().int().min(1).max(5).optional(), driverId: ID.optional(), riderId: ID.optional(), ...ZoneFilterQuery };
 const ModerationBody = z.object({ reason: z.string().min(1).max(500) });
 const RiskQuery = { ...Page, who: z.enum(["driver", "rider"]).optional(), ...ZoneFilterQuery };

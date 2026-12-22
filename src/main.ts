@@ -18,6 +18,7 @@ import { NIGHTLY, SWEEP_IDEMPOTENCY_KEYS, ensureMaintenanceTimers } from "./jobs
 import { HOUSEKEEPING_KINDS } from "./jobs/housekeeping.js";
 import { PAYOUT_CLOSE, PAYOUT_DRIVER } from "./jobs/payouts.js";
 import { PAY_REQUEST_SCAN } from "./drivers/payRequest.js";
+import { endEndlessSearches } from "./dispatch/runtime/endlessSearches.js";
 import { freezePaidPayoutSummaries } from "./admin/payoutSummary.js";
 import { NO_FIX_OFFLINE, NO_FIX_SWEEP } from "./drivers/presence.js";
 import { TIMER_DUE_CHANNEL, TimerWorker, rearmParkedRecurringTimers, restartParkedOnce, wakeTimersOn } from "./jobs/timers.js";
@@ -129,6 +130,11 @@ if (db !== undefined) {
   void freezePaidPayoutSummaries(db)
     .then((frozen) => (frozen > 0 ? app.log.info({ frozen }, "paid payout summaries frozen") : undefined))
     .catch((err: unknown) => app.log.error({ err }, "freezing paid payout summaries failed (served live until the next start)"));
+  // Search limit (owner 2026-12-22): searches an older version started with no end get one. In the background, safe on
+  // several copies; the worker below ends the ones already past it.
+  void endEndlessSearches(db, new Date())
+    .then((given) => (given > 0 ? app.log.info({ given }, "searches without an end got one") : undefined))
+    .catch((err: unknown) => app.log.error({ err }, "giving old searches an end failed (each one's next round ends it, and the next start tries again)"));
   await ensureMaintenanceTimers(db);
   // v0.18.223 (contract.json#cardPayments): the card job, only while this server has Stripe card flows.
   await ensureCardSweepTimer(db);

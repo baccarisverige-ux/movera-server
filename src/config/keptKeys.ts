@@ -15,6 +15,7 @@ export const KEPT_KEYS: Partial<Record<ConfigDoc, readonly string[]>> = {
   // /admin/maps/cars-on-roads), so a whole-document save from another screen that leaves it out must not reset the
   // kill switch or the limits. Listed here until the contract copy's configDocs.keptKeys.country_rules carries it.
   country_rules: [...new Set([...(listed["country_rules"] as string[]), "mapCars"])],
+  // v0.18.232 (contract.json#dispatch.searchStop): the dispatch list carries searchStopAfterMin.
   dispatch: listed["dispatch"] as string[],
   // v0.18.220 (contract.json#silentWhileOnline.settings): the two silence settings are kept keys. Listed here until the
   // contract copy's configDocs.keptKeys.driver_app_config carries them.
