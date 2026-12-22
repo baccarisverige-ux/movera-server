@@ -227,7 +227,7 @@ describe("the trip chat", () => {
     expect(bad.json()).toMatchObject({ code: "invalid_request", reason: "invalid_cursor" });
   });
 
-  it("M8 the chat closes at drop-off: the rider and the driver get 409 chat_closed at once and read no history (v0.18.5 G9); support reads and may still write", async () => {
+  it("M8 the chat closes at drop-off: the rider and the driver get 409 chat_closed at once and read no history (v0.18.5 G9); support reads, and cannot write either (v0.18.231)", async () => {
     const { tripId, version } = await accepted();
     expect((await send(tripId, rider, "I'm at the main door")).statusCode).toBe(201);
     let v = version;
@@ -248,7 +248,8 @@ describe("the trip chat", () => {
     const admin = await adminSession(app, database.db, "support", { now: clock.now });
     // v0.18.56 §78 (chat.autoArrived): arrive also wrote the automatic message (Swedish zone, rider without a language).
     expect((await list(tripId, admin.headers)).items.map((m: { text: string }) => m.text)).toEqual(["I'm at the main door", "Jag är framme vid upphämtningsplatsen."]);
-    expect((await send(tripId, admin.headers, "Movera here: we found your umbrella.")).statusCode).toBe(201);
+    const closed = await send(tripId, admin.headers, "Movera here: we found your umbrella.");
+    expect([closed.statusCode, closed.json().reason]).toEqual([409, "chat_closed"]);
     // v0.18.38 §62 (owner G15): calls stay open 60 min after drop-off (in-app), the chat does not.
     const callAfter = await call(app, "POST", `/trips/${tripId}/call`, rider, {});
     expect(callAfter.statusCode).toBe(200);

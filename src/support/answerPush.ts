@@ -18,6 +18,8 @@ type Spec = { kind: string; deepLink: { rider: string; driver: string }; texts: 
 
 export const SUPPORT_ANSWER_PUSH: Spec = (contract as unknown as { support: { answerPush: Spec } }).support.answerPush;
 
+const STAFF_TITLE: Texts = (contract as unknown as { driverNoticeGroups: { moveraSend: { defaultTitle: Texts } } }).driverNoticeGroups.moveraSend.defaultTitle;
+
 type Ticket = { ticket_id: string; opened_by: "rider" | "driver" | "admin"; visible_to_person?: boolean | null; rider_id: string | null; driver_id: string | null; zone_id: string | null; country?: string | null };
 
 type Person = { audience: "rider" | "driver"; subjectId: string };
@@ -41,6 +43,22 @@ export async function answerLanguage(ex: Executor, ticket: Pick<Ticket, "rider_i
   if (!person) return null;
   return ownLanguage(person.language)
     ?? pickNoticeLanguage(null, (await zoneCountry(ex, ticket.zone_id)) ?? ticket.country ?? (await personCountry(ex, to.audience, to.subjectId)));
+}
+
+/** v0.18.231 (contract.json#chat.adminMessage.push): a staff member's own message to a rider: the notice shows its start. */
+export async function pushStaffMessage(ex: Executor, ticket: Ticket, text: string, now: Date): Promise<void> {
+  const language = await answerLanguage(ex, ticket);
+  if (!ticket.rider_id || language === null) return;
+  await notify(ex, {
+    audience: "rider",
+    subjectId: ticket.rider_id,
+    kind: SUPPORT_ANSWER_PUSH.kind,
+    title: STAFF_TITLE[language],
+    body: text.length > 300 ? `${text.slice(0, 299)}…` : text,
+    deepLink: SUPPORT_ANSWER_PUSH.deepLink.rider.replace("{ticketId}", ticket.ticket_id),
+    bell: true,
+    data: { ticketId: ticket.ticket_id },
+  }, now);
 }
 
 /** Writes the notice inside the command's transaction (the dispatcher sends it after commit). Returns the notice id, or null when nobody is told. */

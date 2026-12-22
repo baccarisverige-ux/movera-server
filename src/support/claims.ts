@@ -8,7 +8,8 @@ import type { Trx } from "../db/db.js";
  * Contract v0.18.231 (contract.json#supportDesk.adminState, autoFree.staffOff; owner 2026-12-22): who has a ticket,
  * since when, and who left it. Every place that gives, frees or ends a claim uses these fields.
  */
-const FALLBACK_COUNTRY = (contract as unknown as { configDefaults: { supportFallbackCountry: string } }).configDefaults.supportFallbackCountry;
+/** v0.18.231 (contract.json#supportDesk.fallbackCountry): whose a ticket with no zone and no country is. */
+export const SUPPORT_FALLBACK_COUNTRY: string = (contract as unknown as { configDefaults: { supportFallbackCountry: string } }).configDefaults.supportFallbackCountry;
 /** The roles whose staff may work on tickets. */
 const SUPPORT_ROLES: readonly string[] = ADMIN_ROLES.filter((role) => permissionsOf(role).includes("support.reply"));
 
@@ -53,7 +54,7 @@ export async function freeStaffOff(trx: Trx, now: Date, adminId?: string): Promi
      WHERE t.status IN ('open', 'pending') ${adminId === undefined ? sql`` : sql`AND a.admin_id = ${adminId}`}
        AND NOT (a.active AND a.role = ANY(${SUPPORT_ROLES}::text[])
          AND (a.zone_ids IS NULL OR '*' = ANY(a.zone_ids) OR (t.zone_id IS NOT NULL AND t.zone_id = ANY(a.zone_ids))
-           OR (t.zone_id IS NULL AND EXISTS (SELECT 1 FROM zones z WHERE z.country = coalesce(t.country, ${FALLBACK_COUNTRY}) AND z.zone_id = ANY(a.zone_ids)))))
+           OR (t.zone_id IS NULL AND EXISTS (SELECT 1 FROM zones z WHERE z.country = coalesce(t.country, ${SUPPORT_FALLBACK_COUNTRY}) AND z.zone_id = ANY(a.zone_ids)))))
      ORDER BY t.ticket_id
        FOR UPDATE OF t SKIP LOCKED`.execute(trx);
   for (const t of rows) await freeBySystem(trx, t, "staff_off", now);

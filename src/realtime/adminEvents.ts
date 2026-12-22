@@ -8,6 +8,7 @@ import type { Executor } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { narrowToZones, parseQuery, ZoneFilterQuery } from "../admin/zoneFilter.js";
+import { SUPPORT_FALLBACK_COUNTRY } from "../support/claims.js";
 import type { NotificationHub } from "./hub.js";
 import { SettledCursor } from "./settled.js";
 import { openEventStream, wantsEventStream } from "./sse.js";
@@ -23,17 +24,27 @@ export const ADMIN_EVENTS_CHANNEL = "movera_admin_events";
 type LiveSpec = { path: string; permission: string; retentionHours: number; replayMax: number; types: Record<string, { permission: string }>; limits: { maxStreamsPerAdmin: number; maxStreamsTotal: number } };
 export const LIVE = (contract as unknown as { adminLiveEvents: LiveSpec }).adminLiveEvents;
 
-export type AdminLiveRow = { sequence: string; type: string; entity_id: string; zone_id: string | null; occurred_at: Date };
+export type AdminLiveRow = { sequence: string; type: string; entity_id: string; zone_id: string | null; country?: string | null; occurred_at: Date };
+/** `countries`: where the admin has a zone (v0.18.231, for the events of a ticket without a zone). */
+export type LiveListener = Principal & { countries?: readonly string[] };
 
-/** Zone scope (zone null only for all-zone admins) and the type's own permission. */
-export function mayHearLive(who: Principal, row: Pick<AdminLiveRow, "type" | "zone_id">): boolean {
+/** v0.18.231 (adminLiveEvents.noZoneTickets): the country whose team an event without a zone also reaches. */
+const teamCountry = (row: Pick<AdminLiveRow, "type" | "zone_id" | "country">): string | null =>
+  row.zone_id !== null ? null : (row.country ?? (row.type === "ticket.changed" ? SUPPORT_FALLBACK_COUNTRY : null));
+
+/** Zone scope (zone null: all-zone admins, and the country team of a ticket) and the type's own permission. */
+export function mayHearLive(who: LiveListener, row: Pick<AdminLiveRow, "type" | "zone_id" | "country">): boolean {
   const spec = LIVE.types[row.type];
   if (!spec || !(who.perms ?? []).includes(spec.permission)) return false;
-  return who.zones.includes("*") || (row.zone_id !== null && who.zones.includes(row.zone_id));
+  if (who.zones.includes("*")) return true;
+  if (row.zone_id !== null) return who.zones.includes(row.zone_id);
+  const country = teamCountry(row);
+  return country !== null && (who.countries ?? []).includes(country);
 }
 
 export function liveEventOf(row: AdminLiveRow, serverTime: Date) {
-  return { sequence: Number(row.sequence), type: row.type, entityId: row.entity_id, zoneId: row.zone_id, occurredAt: row.occurred_at.toISOString(), serverTime: serverTime.toISOString() };
+  const country = teamCountry(row);
+  return { sequence: Number(row.sequence), type: row.type, entityId: row.entity_id, zoneId: row.zone_id, ...(country ? { country } : {}), occurredAt: row.occurred_at.toISOString(), serverTime: serverTime.toISOString() };
 }
 
 async function rowsAfter(ex: Executor, after: number, limit: number): Promise<AdminLiveRow[]> {
@@ -84,7 +95,7 @@ export async function pruneAdminLiveEvents(ex: Executor, now: Date, batch: numbe
   return dropped;
 }
 
-type Subscriber = { who: Principal; last: number; own?: SettledCursor; catchingUp: boolean; send: (row: AdminLiveRow) => void; cursor: (sequence: number) => void; close: () => void; closing?: true };
+type Subscriber = { who: LiveListener; last: number; own?: SettledCursor; catchingUp: boolean; send: (row: AdminLiveRow) => void; cursor: (sequence: number) => void; close: () => void; closing?: true };
 const LIVE_SEQUENCE = "admin_live_events_sequence_seq";
 
 /**
@@ -241,7 +252,9 @@ export async function adminEventRoutes(app: FastifyInstance, deps: GuardDeps & {
   app.get(`${API_PREFIX}${LIVE.path}`, async (request, reply) => {
     const signedIn = await authenticateAdmin(request, deps, LIVE.permission);
     const query = parseQuery(Query, request.query);
-    const who = await narrowToZones(deps.db, signedIn, query);
+    const narrowed = await narrowToZones(deps.db, signedIn, query);
+    const countries = narrowed.zones.includes("*") || narrowed.zones.length === 0 ? [] : (await deps.db.selectFrom("zones").select("country").distinct().where("zone_id", "in", narrowed.zones).execute()).map((z) => z.country);
+    const who: LiveListener = { ...narrowed, countries };
     const lastEventId = request.headers["last-event-id"];
     const headerCursor = typeof lastEventId === "string" && /^\d+$/.test(lastEventId) ? Number(lastEventId) : undefined;
     const hasCursor = query.after !== undefined || headerCursor !== undefined;

@@ -7,6 +7,7 @@ import type { Executor, Trx } from "../db/db.js";
 import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { DRIVER_ASSIGNED } from "../rules/transitions.js";
+import { pushStaffMessage } from "../support/answerPush.js";
 import * as desk from "../support/desk.js";
 import { ticketView } from "../support/tickets.js";
 
@@ -52,8 +53,8 @@ export async function adminChats(ex: Executor, who: Principal, input: ZoneFilter
 
 /**
  * v0.18.56 §78 (chat.adminMessage, owner g9 Q5): POST /admin/{drivers|riders}/{id}/message { text } → 201 SupportTicket
- * in the person's Support inbox (openedBy admin, topic help, visible to the person). Audited without the text. No
- * push yet (G13, IN-OTHER.1).
+ * in the person's Support inbox (openedBy admin, topic help, visible to the person). Audited without the text.
+ * v0.18.231 (chat.adminMessage.push): one notice and a push with the text.
  */
 export async function adminMessagePerson(trx: Trx, who: Principal, actor: "rider" | "driver", personId: string, body: unknown, now: Date) {
   let zoneIds: string[];
@@ -96,6 +97,7 @@ export async function adminMessagePerson(trx: Trx, who: Principal, actor: "rider
     created_at: now, updated_at: now, last_message_at: now,
   }).returningAll().executeTakeFirstOrThrow();
   await trx.insertInto("ticket_messages").values({ message_id: newId("tmg", now.getTime()), ticket_id: ticketId, sender: "support", admin_id: who.subjectId, text, at: now }).execute();
+  await pushStaffMessage(trx, row, text, now);
   await audit(trx, { adminId: who.subjectId, action: `${actor}.message`, targetType: actor, targetId: personId, zoneId, detail: { ticketId }, at: now });
   const messages = await trx.selectFrom("ticket_messages").leftJoin("admins", "admins.admin_id", "ticket_messages.admin_id")
     .select(["ticket_messages.message_id", "ticket_messages.sender", "ticket_messages.text", "ticket_messages.at", "admins.first_name as admin_first", "admins.name as admin_name"])

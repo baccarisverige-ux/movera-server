@@ -53,8 +53,8 @@ describe("a driver who is not approved", () => {
     const id = opened.body["ticketId"] as string;
     await sim.db.transaction().execute((trx) => sweepAlerts(trx, sim.clock.now));
     expect(await alerts(owner, id)).toHaveLength(1);
-    // A ticket without a zone alerts the country team only with the support contract (S-contract, alerts).
-    if (zone) expect(await alerts(sweden, id)).toHaveLength(1);
+    // v0.18.231 (alertDesk.noZoneTickets): also without a zone.
+    expect(await alerts(sweden, id)).toHaveLength(1);
     expect(ids((await sweden.get("/admin/tickets")).body)).toContain(id);
     expect(ids((await france.get("/admin/tickets")).body)).not.toContain(id);
     expect((await sweden.post(`/admin/tickets/${id}/reply`, { text: "Your licence." })).status).toBe(200);

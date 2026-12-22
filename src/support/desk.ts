@@ -8,7 +8,7 @@ import { lockTrip } from "../db/tripLog.js";
 import { openIncident, openOf } from "../safety/incidents.js";
 import { isAdminRole, permissionsOf } from "../admin/permissions.js";
 import { AUTO_DEFAULTS, checkAutoMessages, type AutoMessage } from "./autoList.js";
-import { CLAIM_OVER, givenTo, leftBy } from "./claims.js";
+import { CLAIM_OVER, givenTo, leftBy, SUPPORT_FALLBACK_COUNTRY } from "./claims.js";
 import { riderBlocked } from "../riders/moderation.js";
 
 /**
@@ -26,8 +26,7 @@ const DESK = (contract as unknown as {
   supportDesk: { settings: { countries: string[]; defaults: { replies: ReadyReply[]; topics: TopicSetting[]; deletionFollowUpDays: number } }; caseIncidentKind: string; autoFree: { minutes: { default: number; min: number; max: number } } };
 }).supportDesk;
 export const SUPPORT_COUNTRIES: readonly string[] = DESK.settings.countries;
-/** v0.18.231 (contract.json#supportDesk.fallbackCountry): whose a ticket with no zone and no country is. */
-export const SUPPORT_FALLBACK_COUNTRY: string = (contract as unknown as { configDefaults: { supportFallbackCountry: string } }).configDefaults.supportFallbackCountry;
+export { SUPPORT_FALLBACK_COUNTRY };
 const DELETION_CATEGORY: string = (contract as unknown as { deletionFollowUp: { category: string } }).deletionFollowUp.category;
 const CATEGORIES: readonly string[] = (contract as unknown as { support: { categories: string[] } }).support.categories;
 
@@ -90,14 +89,14 @@ export async function countryOfZone(ex: Executor, zoneId: string | null): Promis
 /**
  * contract.json#supportDesk.countryTeam (owner 2026-11-03, Q93 / v0.18.79): does an admin with these zones (null = all
  * zones) cover a ticket? A zone ticket: all zones or that zone. A zone-less ticket: all zones, else a zone in the
- * ticket's country; without a country only all zones. One rule for the list check, one ticket, assign and auto-sort.
+ * ticket's country, without one in the fallback country (v0.18.231). One rule for the list check, one ticket, assign and auto-sort.
  */
 export async function coversTicket(ex: Executor, adminZones: readonly string[] | null, zoneId: string | null, country: string | null): Promise<boolean> {
   const zones = adminZones ?? ["*"];
   if (zones.includes("*")) return true;
   if (zoneId !== null) return zones.includes(zoneId);
-  if (!country || zones.length === 0) return false;
-  return (await ex.selectFrom("zones").select("zone_id").where("country", "=", country).where("zone_id", "in", [...zones]).executeTakeFirst()) !== undefined;
+  if (zones.length === 0) return false;
+  return (await ex.selectFrom("zones").select("zone_id").where("country", "=", country ?? SUPPORT_FALLBACK_COUNTRY).where("zone_id", "in", [...zones]).executeTakeFirst()) !== undefined;
 }
 
 /** Super admin, or an admin with at least one zone in that country. */

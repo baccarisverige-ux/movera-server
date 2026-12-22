@@ -253,13 +253,15 @@ async function inScope(ex: Executor, who: Principal, zoneId: string | null, coun
 export async function adminTickets(ex: Executor, who: Principal, input: { cursor?: string; limit: number; status?: string[]; priority?: string; tripId?: string; riderId?: string; driverId?: string; q?: string; assignedTo?: string; total?: boolean; origin?: "person" | "movera" }, now: Date = new Date()) {
   let q = ex.selectFrom("support_tickets").selectAll();
   if (input.origin) q = q.where("origin", "=", input.origin);
-  // v0.18.15: me | none | an admin id (a claim never runs out by itself, owner "Never").
+  // v0.18.15: me | none | an admin id.
   if (input.assignedTo === "none") q = q.where("assigned_admin_id", "is", null);
   else if (input.assignedTo) q = q.where("assigned_admin_id", "=", input.assignedTo === "me" ? who.subjectId : input.assignedTo);
   if (!who.zones.includes("*")) {
     // Owner 2026-11-03: zone-less tickets of the countries the admin has zones in.
     const countries = who.zones.length ? [...new Set((await ex.selectFrom("zones").select("country").where("zone_id", "in", who.zones).execute()).map((z) => z.country).filter((c): c is string => Boolean(c)))] : [];
-    q = q.where((eb) => eb.or([eb("zone_id", "in", who.zones.length ? who.zones : ["-"]), eb.and([eb("zone_id", "is", null), eb("country", "in", countries.length ? countries : ["-"])])]));
+    q = q.where((eb) => eb.or([eb("zone_id", "in", who.zones.length ? who.zones : ["-"]), eb.and([eb("zone_id", "is", null), eb(sql<string>`coalesce(country, ${desk.SUPPORT_FALLBACK_COUNTRY})`, "in", countries.length ? countries : ["-"])]),
+      // v0.18.231 (supportDesk.fallbackCountry): a Super admin sees a ticket of no country under every country filter.
+      ...(who.role === "super" ? [eb.and([eb("zone_id", "is", null), eb("country", "is", null)])] : [])]));
   }
   if (input.status?.length) q = q.where("status", "in", input.status as TicketRow["status"][]);
   if (input.priority) q = q.where("priority", "=", input.priority as TicketRow["priority"]);

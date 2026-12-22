@@ -101,7 +101,7 @@ describe("ticket_open: a person waits for an answer", () => {
     expect((await act(owner, first, "done")).status).toBe(200);
     await sweep();
     expect(await openAlert(owner, id)).toBeUndefined();
-    await sim.db.updateTable("admin_alerts_live").set({ updated_at: new Date(sim.clock.now.getTime() - 5000) }).where("alert_id", "=", first["alertId"] as string).execute();
+    sim.clock.now = new Date(sim.clock.now.getTime() + 5000);
     await sweden.post(`/admin/tickets/${id}/reply`, { text: "Which ride?" });
     await rider.post(`/support/tickets/${id}/messages`, { text: "This one." });
     await sweep();
@@ -120,13 +120,16 @@ describe("a ticket without a zone: the country team", () => {
     for (const who of [owner, sweden, sweden2]) expect(await openAlert(who, id)).not.toHaveProperty("zoneId");
     const a = (await openAlert(sweden, id))!;
     expect((await france.get("/admin/alerts/book?country=SE")).status).toBe(403);
-    expect((await act(france, a, "take")).body["reason"]).toBe("zone_out_of_scope");
-    expect((await act(sweden, a, "take")).status).toBe(200);
-    expect(await record(sweden2, a)).toMatchObject({ status: "taken", owner: sweden.id });
-    expect((await act(sweden, a, "pass", { to: france.id })).body["reason"]).toBe("assignee_not_allowed");
-    expect((await act(sweden, a, "pass", { to: sweden2.id })).status).toBe(200);
-    expect((await act(sweden2, a, "snooze", { minutes: 5 })).status).toBe(200);
-    expect((await act(sweden2, a, "done")).status).toBe(200);
+    // Acting needs riders.block or alerts.manage (alertDesk.permissions): ops, not the support role.
+    const [ops, ops2, opsFr] = [await sim.admin("ops", ["Z001"]), await sim.admin("ops", ["Z002"]), await sim.admin("ops", ["FR-PC"])];
+    expect((await act(sweden, a, "take")).body["reason"]).toBe("permission_missing");
+    expect((await act(opsFr, a, "take")).body["reason"]).toBe("zone_out_of_scope");
+    expect((await act(ops, a, "take")).status).toBe(200);
+    expect(await record(sweden2, a)).toMatchObject({ status: "taken", owner: ops.id });
+    expect((await act(ops, a, "pass", { to: opsFr.id })).body["reason"]).toBe("assignee_not_allowed");
+    expect((await act(ops, a, "pass", { to: ops2.id })).status).toBe(200);
+    expect((await act(ops2, a, "snooze", { minutes: 5 })).status).toBe(200);
+    expect((await act(ops2, a, "done")).status).toBe(200);
     expect(((await sweden.get("/admin/alerts/history?country=SE")).body["items"] as Json[]).map((r) => r["alertId"])).toContain(a["alertId"]);
     expect(((await france.get("/admin/alerts/history?country=FR")).body["items"] as Json[]).map((r) => r["alertId"])).not.toContain(a["alertId"]);
   });

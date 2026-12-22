@@ -44,12 +44,9 @@ const messageView = (row: MessageRow): Message => ({
   ...(row.lang ? { lang: row.lang } : {}),
 });
 
-/** Open while a driver is on the trip, closed at drop-off (contract.json#chat.window). Support may still write after it. */
-export function chatOpen(trip: Pick<TripRow, "driver_id" | "status">, actor: MessageWho["actor"]): boolean {
-  if (trip.driver_id === null) return false;
-  const status = trip.status as TripStatus;
-  if (DRIVER_ASSIGNED.has(status)) return true;
-  return actor === "admin" && TERMINAL.has(status);
+/** Open while a driver is on the trip, closed at drop-off (contract.json#chat.window). v0.18.231: closed for support too (nobody could read it). */
+export function chatOpen(trip: Pick<TripRow, "driver_id" | "status">): boolean {
+  return trip.driver_id !== null && DRIVER_ASSIGNED.has(trip.status as TripStatus);
 }
 
 /** An admin needs support.reply (to read too) and the trip's zone in their zones; a Super admin ("*") has all. */
@@ -82,7 +79,7 @@ export async function sendMessage(trx: Trx, who: MessageWho, tripId: string, bod
   if (quickReplyId === undefined && typed.trim() === "") throw badRequest("The message is empty.", "invalid_body");
   const trip = await lockOwnTrip(trx, tripId, who);
   assertSupportScope(who, trip);
-  if (!chatOpen(trip, who.actor)) {
+  if (!chatOpen(trip)) {
     throw new ApiError("invalid_transition", "You can write while a driver is on the trip; the chat closes at drop-off.", { reason: "chat_closed", projection: tripProjection(trip, who.actor) });
   }
   const settings = await chatSettingsFor(trx, trip.zone_id);

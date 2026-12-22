@@ -78,6 +78,8 @@ export interface AdminAlertRecordsTable {
   title: string;
   zone_id: string | null;
   since: Timestamp;
+  /** v0.18.231 (migration 0216): the country of a ticket alert without a zone. */
+  country: ColumnType<string | null, string | null | undefined, string | null>;
   status: "new" | "taken" | "done" | "snoozed";
   owner: string | null;
   snooze_until: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
