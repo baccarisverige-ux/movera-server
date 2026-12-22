@@ -285,7 +285,9 @@ export async function alertCommand(trx: Trx, who: Principal, alertId: string, in
   const kind = row.kind;
   if (!coversAlert(who, row, row.country !== null ? await countriesOf(trx, who) : [])) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
   // v0.18.246 (contract.json#alertDesk.permissions.ticketOpen, order M12): support.reply may TAKE a ticket_open alert, take only.
-  const supportTakes = command.verb === "take" && kind === "ticket_open" && has(who, "support.reply");
+  // K's rights order: only an alert the server found itself as ticket_open (liveAlertRow), never the kind a call says or
+  // a record a call made; a refusal writes nothing (the transaction rolls back).
+  const supportTakes = command.verb === "take" && found?.kind === "ticket_open" && kind === "ticket_open" && has(who, "support.reply");
   if (!supportTakes && !mayAct(who.perms ?? [], kind)) throw new ApiError("forbidden", "You may not act on this kind of alert.", { reason: "permission_missing" });
   const at = now.toISOString();
   const me = who.subjectId;

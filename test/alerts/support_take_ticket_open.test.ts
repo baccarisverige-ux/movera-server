@@ -11,6 +11,7 @@ let sim: Sim;
 let osrm: Awaited<ReturnType<typeof fakeOsrm>>;
 let driver: Driver;
 let agent: Admin;
+let owner: Admin;
 
 const write = async (): Promise<string> => {
   const res = await driver.post("/support/tickets", { category: "help", subject: "Help", text: "I need help." });
@@ -32,7 +33,7 @@ beforeAll(async () => {
   osrm = await fakeOsrm({ distance: 8000, duration: 1080 });
   sim = await Sim.start({ osrmUrl: osrm.url });
   driver = await sim.driver(1);
-  await sim.owner();
+  owner = await sim.owner();
   agent = await sim.admin("support", ["Z001"]);
 });
 afterAll(async () => {
@@ -46,12 +47,31 @@ beforeEach(async () => {
 describe("M12: the support role takes a ticket_open alert, take only", () => {
   it("a support admin takes a ticket_open alert: 200; solving or snoozing it: 403 permission_missing", async () => {
     const a = await alertOf(await write());
-    const taken = await agent.post(`/admin/alerts/${a["id"]}/take`, bodyOf(a));
+    expect(a["alertId"], "the server's own alert id").toMatch(/\S/);
+    const taken = await agent.post(`/admin/alerts/${a["alertId"]}/take`, bodyOf(a));
     expect(taken.status, JSON.stringify(taken.body)).toBe(200);
-    const done = await agent.post(`/admin/alerts/${a["id"]}/done`, bodyOf(a));
+    expect((await sim.db.selectFrom("admin_alert_records").select(["kind", "owner"]).where("alert_id", "=", a["alertId"]).executeTakeFirstOrThrow())).toEqual({ kind: "ticket_open", owner: agent.id });
+    const done = await agent.post(`/admin/alerts/${a["alertId"]}/done`, bodyOf(a));
     expect([done.status, done.body["reason"]]).toEqual([403, "permission_missing"]);
-    const snooze = await agent.post(`/admin/alerts/${a["id"]}/snooze`, { ...bodyOf(a), minutes: 15 });
+    const snooze = await agent.post(`/admin/alerts/${a["alertId"]}/snooze`, { ...bodyOf(a), minutes: 15 });
     expect([snooze.status, snooze.body["reason"]]).toEqual([403, "permission_missing"]);
+  });
+
+  it("K's rights fault: support may not make another alert ticket_open by saying so in the call; nothing is written; the owner still takes it", async () => {
+    const at = sim.clock.now.toISOString();
+    for (const id of ["long_wait:Z001", "few_drivers:Z001", "payment_failed:trip_x", "made-up.42"]) {
+      const res = await agent.post(`/admin/alerts/${id}/take`, { kind: "ticket_open", level: "critical", title: "x", since: at, zoneId: "Z001" });
+      expect([res.status, res.body["reason"]], id).toEqual([403, "permission_missing"]);
+      expect(await sim.db.selectFrom("admin_alert_records").select("alert_id").where("alert_id", "=", id).execute(), id).toEqual([]);
+    }
+    const taken = await owner.post("/admin/alerts/long_wait:Z001/take", { kind: "long_wait", level: "important", title: "x", since: at, zoneId: "Z001" });
+    expect(taken.status, JSON.stringify(taken.body)).toBe(200);
+  });
+
+  it("H: support may not pass a ticket_open alert on: 403 permission_missing", async () => {
+    const a = await alertOf(await write());
+    const res = await agent.post(`/admin/alerts/${a["alertId"]}/pass`, { ...bodyOf(a), to: agent.id });
+    expect([res.status, res.body["reason"]]).toEqual([403, "permission_missing"]);
   });
 
   it("another kind, taken by a support admin: 403 permission_missing, as before", async () => {
