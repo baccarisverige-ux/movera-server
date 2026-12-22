@@ -345,6 +345,7 @@ export async function creditNotes(trx: Trx, invoice: { invoice_id: string; trip_
   const done = await trx.selectFrom("ride_credit_notes").select("refund_id").where("invoice_id", "=", invoice.invoice_id).execute();
   const have = new Set(done.map((d) => d.refund_id));
   const refunds = await trx.selectFrom("refunds").select(["refund_id", "amount_minor", "created_at"]).where("trip_id", "=", invoice.trip_id).where("status", "=", "done")
+    .where("split_of", "is", null) // plan job 13: the same money as its first row, which has the credit note
     .where("created_at", ">", invoice.issued_at).orderBy("created_at").orderBy("refund_id").execute();
   const invoiceTotal = invoice.data.lines.reduce((s, l) => s + l.amountMinor, 0);
   const credited = await trx.selectFrom("ride_credit_notes").select("data").where("invoice_id", "=", invoice.invoice_id).execute();

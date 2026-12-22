@@ -1,8 +1,10 @@
+import type { FareLine } from "../rules/fare.js";
 import { exponentOf, moneyText, type CurrencyCode } from "../rules/money.js";
 import { queueTripRefund } from "../payments/rideCard.js";
 import { cardNeverPaid, cardPays, noHoldFrom, paidByRider, settlesWithoutHold } from "../payments/cardPays.js";
 import { isCardMethod } from "../payments/cardZone.js";
 import { creditPartOf } from "../payments/creditPart.js";
+import { cardRefundStates, refuseIfPaidTwice } from "../payments/cardRefundOutcome.js";
 import { tripTerms } from "../trips/ride.js";
 import { notify } from "../notifications/service.js";
 import { sql } from "kysely";
@@ -519,14 +521,17 @@ async function adjustTrip(trx: Trx, p: AdjustPayload, now: Date): Promise<Record
       if (!trip.waiting) throw new ApiError("invalid_transition", "The driver has not arrived yet.", { reason: "no_waiting", projection: tripProjection(trip, "admin") });
       const fare = await fareWithWaiting(trx, trip, p.waitingSeconds);
       const pickupPay = Number(trip.pickup_pay_minor ?? 0);
+      // Row L-WAIT-EDIT-DROPS-DISCOUNT: the waiting is priced again, the rider's discount line (booked or fixed at boarding,
+      // on the ride part only) stays as it is: the waiting never moves it.
+      const lines = [...fare.fareLines, ...((trip.fare_lines as FareLine[] | null) ?? []).filter((l) => l.code === "discount")];
       Object.assign(set, {
         waiting: JSON.stringify({ ...(trip.waiting as object), chargedSeconds: p.waitingSeconds }),
         fare_minor: fare.total.amountMinor,
-        fare_lines: JSON.stringify(fare.fareLines),
+        fare_lines: JSON.stringify(lines),
         driver_earnings_minor: fare.driverEarnings.amountMinor,
-        commission_minor: commissionOf(fare.total.amountMinor, fare.fareLines, fare.driverEarnings.amountMinor, pickupPay, Number(trip.driver_bonus_minor ?? 0)),
+        commission_minor: commissionOf(fare.total.amountMinor, lines, fare.driverEarnings.amountMinor, pickupPay, Number(trip.driver_bonus_minor ?? 0)),
       });
-      row = { ...trip, fare_minor: String(fare.total.amountMinor), fare_lines: fare.fareLines, driver_earnings_minor: String(fare.driverEarnings.amountMinor) };
+      row = { ...trip, fare_minor: String(fare.total.amountMinor), fare_lines: lines, driver_earnings_minor: String(fare.driverEarnings.amountMinor) };
     }
     // S5 J6 (owner Q-M7, Q-S5-8, S07 M8 "32 DT, keep change"): only the driver's pay moves, as its own change on the trip
     // (driverAdjustments). The fare, its lines and the commission stay; every later re-price sets driver_earnings_minor
@@ -627,15 +632,16 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
   // transaction, and its row is written with destination card (no rider choice), so the same money can never also go to
   // the wallet / Swish / bank. The credit part (payments/creditPart.ts) is a row with destination wallet, put on her credit
   // here and now. Only the rest (paid in the car) is a row with destination null that the rider chooses for.
-  const cardPart = await cardPartOfRefund(trx, trip, p.amount.amountMinor, now);
+  const cardRow = newId("rfd", now.getTime()); // plan job 13: its Stripe refunds name it
+  const cardPart = await cardPartOfRefund(trx, trip, p.amount.amountMinor, now, cardRow);
   const creditPart = await creditPartOf(trx, trip, p.amount.amountMinor - cardPart);
   const chosenPart = p.amount.amountMinor - cardPart - creditPart;
   const rows: Array<{ id: string; amount: number; destination: "card" | "wallet" | null }> = [];
-  if (cardPart > 0) rows.push({ id: newId("rfd", now.getTime()), amount: cardPart, destination: "card" });
+  if (cardPart > 0) rows.push({ id: cardRow, amount: cardPart, destination: "card" });
   if (chosenPart > 0) rows.push({ id: newId("rfd", now.getTime()), amount: chosenPart, destination: null });
   if (creditPart > 0) rows.push({ id: newId("rfd", now.getTime()), amount: creditPart, destination: "wallet" });
   for (const r of rows) {
-    await trx.insertInto("refunds").values({ refund_id: r.id, trip_id: trip.trip_id, rider_id: trip.rider_id, currency: trip.currency, amount_minor: r.amount, reason: p.reason, status: "done", approval_id: null, from_driver: takesFromDriver(p), reason_code: p.reasonCode ?? null, destination: r.destination, payout_to: null, payout_status: null, created_by: createdBy, created_at: now }).execute();
+    await trx.insertInto("refunds").values({ refund_id: r.id, trip_id: trip.trip_id, rider_id: trip.rider_id, currency: trip.currency, amount_minor: r.amount, reason: p.reason, status: "done", approval_id: null, from_driver: takesFromDriver(p), reason_code: p.reasonCode ?? null, destination: r.destination, payout_to: null, payout_status: null, created_by: createdBy, created_at: now, card_tracked: r.destination === "card" }).execute();
   }
   if (creditPart > 0) await creditWallet(trx, trip.rider_id, { amountMinor: creditPart, currency: trip.currency }, trip.trip_id, now);
   // The admin's answer (and the driver notice) name the card row when there is one.
@@ -665,7 +671,8 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
   const row = await trx.selectFrom("refunds").selectAll().where("refund_id", "=", refundId).executeTakeFirstOrThrow();
   // Deep fix 2026-11-02 (g7-g9 P2-M5): the rider hears about it (bell + push, his language).
   await noticeRefund(trx, trip, p.amount, now);
-  return refundView(row);
+  const cardRefund = (await cardRefundStates(trx, [row])).get(refundId);
+  return { ...refundView(row), ...(cardRefund ? { cardRefund } : {}) };
 }
 
 /**
@@ -676,12 +683,12 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
  * ride captures less (settleTrip reads refunded_minor), so the card part is what the card still has to pay. A pay-in-car
  * or wallet ride has no card part (0).
  */
-async function cardPartOfRefund(trx: Trx, trip: TripRow, amountMinor: number, now: Date): Promise<number> {
+async function cardPartOfRefund(trx: Trx, trip: TripRow, amountMinor: number, now: Date, refundId: string): Promise<number> {
   // Payment audit 6: a ride with nothing held whose card part the card job has not taken yet: as a held one.
   const toCome = settlesWithoutHold(trip, now, await noHoldFrom(trx));
   if (!toCome && (!trip.card_state || trip.card_state === "released")) return 0;
   if (toCome || trip.card_state === "held") return Math.min(amountMinor, Math.max(0, cardPays(trip) - Number(trip.refunded_minor ?? 0)));
-  const { debtCut, queued } = await queueTripRefund(trx, trip, amountMinor, now);
+  const { debtCut, queued } = await queueTripRefund(trx, trip, amountMinor, now, refundId);
   return debtCut + queued;
 }
 
@@ -739,6 +746,7 @@ async function setRefundPaid(trx: Trx, refundId: string, paidBy: string, now: Da
   const r = await trx.selectFrom("refunds").selectAll().where("refund_id", "=", refundId).forUpdate().executeTakeFirst();
   if (!r) throw new ApiError("not_found", "No such refund.", { reason: "refund_not_found" });
   if (r.payout_status !== "pending") throw new ApiError("conflict", r.payout_status === "paid" ? "This refund is already paid." : "The rider has not chosen Swish or a bank account.", { reason: r.payout_status === "paid" ? "already_paid" : "no_payout" });
+  await refuseIfPaidTwice(trx, refundId);
   await trx.updateTable("refunds").set({ payout_status: "paid", paid_at: now, paid_by: paidBy }).where("refund_id", "=", refundId).execute();
   return refundView((await trx.selectFrom("refunds").selectAll().where("refund_id", "=", refundId).executeTakeFirstOrThrow()));
 }
