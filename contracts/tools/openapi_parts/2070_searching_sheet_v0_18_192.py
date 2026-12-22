@@ -18,7 +18,7 @@ S["SearchingSheetCard"] = obj(OrderedDict([
 ]), ["id"], _V192 + _SS["stack"], addl=False)
 S["SearchingSheetSettings"] = obj(OrderedDict([
     ("autoAdvanceSeconds", i("0 = no auto-advance; else 3-60 (one round, then it stops on the first card).", minimum=0, maximum=60, default=_SD["autoAdvanceSeconds"])),
-    ("gameOn", {**b("Movera Park game card shown."), "default": _SD["gameOn"]}),
+    ("gameOn", {**b("Movera Race game card shown."), "default": _SD["gameOn"]}),
     ("popupImage", _IMG),
     ("cards", arr(ref("SearchingSheetCard"), maxItems=4)),
 ]), (), _V192 + _SS["setting"] + " " + _SS["server"], addl=False)

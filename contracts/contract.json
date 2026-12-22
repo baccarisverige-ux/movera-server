@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.230",
+  "version": "0.18.233",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -1414,7 +1414,8 @@
       ],
       "dispatch": [
         "radar.reaskAfterSeconds",
-        "exclusive.reaskAfterSeconds"
+        "exclusive.reaskAfterSeconds",
+        "searchStopAfterMin"
       ],
       "pricing": [
         "pickupLock"
@@ -1641,7 +1642,24 @@
       },
       "note": "v0.18.11: optional DispatchDocument.neighbours { on, zoneIds, afterStep }. on: from search step afterStep (1-based, missing = the last step) free drivers whose zones include one of zoneIds are candidates too (same ranking, same distance limits). Off / missing = only drivers of the pickup zone (as before). Only zones of the same country and currency as the pickup zone lend drivers; other listed zones are ignored (a Swedish zone never borrows French drivers)."
     },
-    "searchEndWithdraws": "v0.18.14: when the search ends with no driver (expire), its open offers are closed as withdrawn (not expired): they never count as missed for auto offline."
+    "searchEndWithdraws": "v0.18.14: when the search ends with no driver (expire), its open offers are closed as withdrawn (not expired): they never count as missed for auto offline.",
+    "searchStop": {
+      "since": "0.18.232",
+      "note": "v0.18.232 (owner 2026-12-22): a ride NOW that no driver has accepted ends by itself. Replaces 'a live search never ends' (v0.18.39 §63, kept as noDriverNearby.liveNoEndBefore).",
+      "setting": "DispatchDocument.searchStopAfterMin, per zone (Admin › Dispatch; its own, else its country standard, else the default): a whole number of minutes. Outside the range: 400 invalid_request, reason invalid_document. A kept key (configDocs.keptKeys.dispatch): a save that leaves it out, from an older admin, keeps the stored value.",
+      "default": 15,
+      "min": 5,
+      "max": 120,
+      "rule": "A live ride (kind live) in searching or offered ends by itself searchStopAfterMin minutes after its search started, with the app open or closed.",
+      "end": "System expire: status expired, ended_by_command expire, endedAt set, no fee. TripProjection.searchStep { kind no_driver_found }. Open offers are withdrawn; the card hold, the wallet part and the promotion part are released. The rider gets ONE push, riderTripPush no_driver_found. The ride can be asked again as a new booking.",
+      "accept": "An accept and this end at the same moment: the trip row lock decides, exactly one of them happens. A ride that is accepted never ends by this.",
+      "clock": "A NEW search starts the time again: the driver cancelled, the price was raised, the route was changed, or an upgrade. Keep waiting (keep-waiting, answer wait) does not. A search keeps the number it started with: a changed setting counts for the next search. A search started before this version uses 15 minutes from its start.",
+      "noRules": "A zone with no published dispatch rules: 10 minutes, the same end (endedAt, no_driver_found, one push).",
+      "nearbyStep": "When noDriverNearby.afterSec is not below searchStopAfterMin, the step is never shown; the admin warns.",
+      "booked": "Booked rides are unchanged (bookLater, noDriverNearby.bookedStop).",
+      "texts": "The rider app shows riderTripPush.texts.no_driver_found (title and body) for a live ride. noDriverNearby.texts.no_driver_found speaks of a booked ride and stays for that one.",
+      "server": "A durable timer in the database, handled with the trip row locked, so it fires once with several server copies and after a restart."
+    }
   },
   "maps": {
     "note": "v0.5.1 (CONTRACT.md §10), owner decision 4: address search through the server (Google Places / Geocoding), routes and arrival times from Movera's own OSRM. All of them are read-only POSTs or GETs: no Idempotency-Key.",
@@ -3976,13 +3994,18 @@
     "stopFreeWaitMin": 0,
     "rideCheck": {
       "on": true,
-      "stopMinutes": 2,
+      "stopMinutes": 15,
       "offRouteKm": 2,
-      "endFarMeters": 500,
+      "endFarMeters": 5000,
       "noAnswerSeconds": 120,
       "repeatMinutes": 10,
       "noAnswerAlarm": false,
-      "scanEverySeconds": 30
+      "scanEverySeconds": 30,
+      "farCheckOn": true,
+      "stopCheckOn": true,
+      "routeCheckOn": true,
+      "longerCheckOn": false,
+      "crashCheckOn": true
     },
     "routeChange": {
       "on": true,
@@ -4374,14 +4397,14 @@
           "on": true,
           "image": null,
           "title": {
-            "sv": "Movera Park",
-            "fr": "Movera Park",
-            "en": "Movera Park"
+            "sv": "Movera Race",
+            "fr": "Movera Race",
+            "en": "Movera Race"
           },
           "text": {
-            "sv": "Parkera bilen i den gröna rutan.",
-            "fr": "Garez la voiture dans la case verte.",
-            "en": "Park the car in the green spot."
+            "sv": "Väj för bilarna och ta M-mynten.",
+            "fr": "Évitez les voitures et attrapez les pièces M.",
+            "en": "Dodge the cars and take the M coins."
           },
           "button": {
             "sv": "Spela",
@@ -4489,7 +4512,8 @@
       "enabled": true,
       "triesPerDay": 1,
       "maxTries": 8
-    }
+    },
+    "supportFallbackCountry": "SE"
   },
   "realtime": {
     "envelope": [
@@ -5061,18 +5085,22 @@
   "supportDesk": {
     "note": "v0.18.15 (build-all A1, owner 2026-11-02 decisions/other-support-promos.md QO-1/QO-2/QO-4/QO-5 + rule 16): the support desk works on the server. Riders and drivers keep writing on their ticket chat-style; Admin › Support claims, assigns, changes the topic, marks waiting / solved, reopens and opens a safety case from a ticket; the topics and time limits are an admin setting per country (SE, FR, TN-ready) with the defaults below. Additive: older apps keep working.",
     "personReply": "POST /support/tickets/{ticketId}/messages { text } (rider / driver, own ticket only, else 404) -> 201 SupportTicket with messages. The status becomes open (the desk sees a new answer). Owner 2026-11-02 'Can't write': a solved (resolved) or closed ticket takes no more messages -> 409 invalid_transition, reason ticket_solved (resolved) or ticket_closed (closed); the apps show a note and a 'New ticket' button.",
-    "feedback": "Owner 2026-11-02 'Not rating only comment suggestions': no stars after a solved ticket. POST /support/tickets/{ticketId}/feedback { text } (rider / driver, own ticket, 1-2000 chars) -> 201 SupportTicket with feedback { text, at }: only on a solved or closed ticket (else 409 invalid_transition, reason ticket_not_solved), once (else 409, reason feedback_given). Optional for the person; admin views show it.",
+    "feedback": "v0.18.231 (owner 2026-12-22, replaces 'no stars' of 2026-11-02): the person rates a finished conversation: POST /support/tickets/{ticketId}/feedback { stars 1-5, text? } (rider / driver, own ticket; text 1-2000 characters, optional) -> 201 SupportTicket with feedback { stars?, text, at }. The older form { text } without stars stays accepted; at least one of the two is needed (else 400 invalid_body). feedback.text is always sent, an empty string when the person gave only stars, so older admins keep working. Only on a solved or closed ticket (else 409 invalid_transition, reason ticket_not_solved), once for stars and text together (else 409, reason feedback_given). Optional for the person; admin views show it.",
+    "feedbackBefore": "Replaced in v0.18.231 (kept, Rule 21): Owner 2026-11-02 'Not rating only comment suggestions': no stars after a solved ticket. POST /support/tickets/{ticketId}/feedback { text } (rider / driver, own ticket, 1-2000 chars) -> 201 SupportTicket with feedback { text, at }: only on a solved or closed ticket (else 409 invalid_transition, reason ticket_not_solved), once (else 409, reason feedback_given). Optional for the person; admin views show it.",
     "supportName": "Owner QO-2 'Agent first name': on the person's own views (GET /support/tickets/{ticketId}, POST .../messages) a support message carries supportName = the answering admin's first name (first word of the admin's name; never an e-mail, never the last name; absent when the name is empty or looks like an e-mail) and adminName = the same first name (older apps). The apps show '<supportName> · Movera Support', or 'Movera Support' without it. Admin views keep the full adminName.",
     "topics": "GET /support/topics (rider / driver) -> SupportTopics { country, topics: [code] }: the ticket topics that are on for the caller's country (the zone of the last trip or the driver's first zone, else the driver's country, else — owner 2026-11-02 — the phone prefix: +46 SE, +33 FR, +216 TN), in the contract order; both apps show the same list (owner QO-4). POST /support/tickets with a topic that is off -> 400 invalid_request, reason topic_off. Labels are the apps' own (sv / fr / en) per code.",
     "adminCommands": {
-      "claim": "POST /admin/tickets/{ticketId}/claim {} -> SupportTicket: assignedTo = the caller. Owner 2026-11-02 'Never': a claim never runs out by itself; it stays until the ticket is solved or handed over (assign). Another admin's claim -> 409 conflict, reason ticket_claimed, except for a Super admin, who takes it over (owner 2026-11-03, audited ticket.takeover); a solved or closed ticket -> 409 invalid_transition, reason ticket_not_open. Audited ticket.claim.",
-      "leave": "POST /admin/tickets/{ticketId}/leave {} -> SupportTicket: owner 2026-11-02 'Leave ticket': the admin who works on the ticket gives it back; assignedTo is cleared and the ticket waits in the queue for any admin. Only that admin (else 409 conflict, reason ticket_not_yours). No automatic timeout. Audited ticket.leave.",
+      "claim": "POST /admin/tickets/{ticketId}/claim {} -> SupportTicket: assignedTo = the caller. v0.18.231: a claim ends when the ticket is solved, finished, left or handed over (assign), or by itself (supportDesk.autoFree). Another admin's claim -> 409 conflict, reason ticket_claimed, except for a Super admin, who takes it over (owner 2026-11-03, audited ticket.takeover); a solved or closed ticket -> 409 invalid_transition, reason ticket_not_open. Audited ticket.claim.",
+      "claimBefore": "Replaced in v0.18.231 (kept, Rule 21): POST /admin/tickets/{ticketId}/claim {} -> SupportTicket: assignedTo = the caller. Owner 2026-11-02 'Never': a claim never runs out by itself; it stays until the ticket is solved or handed over (assign). Another admin's claim -> 409 conflict, reason ticket_claimed, except for a Super admin, who takes it over (owner 2026-11-03, audited ticket.takeover); a solved or closed ticket -> 409 invalid_transition, reason ticket_not_open. Audited ticket.claim.",
+      "leave": "POST /admin/tickets/{ticketId}/leave {} -> SupportTicket: owner 2026-11-02 'Leave ticket': the admin who works on the ticket gives it back; assignedTo is cleared and the ticket waits in the queue for any admin. Only that admin (else 409 conflict, reason ticket_not_yours). The ticket then shows notFinished (supportDesk.adminState) and the alert check runs at once. Automatic: supportDesk.autoFree. Audited ticket.leave.",
+      "leaveBefore": "Replaced in v0.18.231 (kept, Rule 21): POST /admin/tickets/{ticketId}/leave {} -> SupportTicket: owner 2026-11-02 'Leave ticket': the admin who works on the ticket gives it back; assignedTo is cleared and the ticket waits in the queue for any admin. Only that admin (else 409 conflict, reason ticket_not_yours). No automatic timeout. Audited ticket.leave.",
       "assign": "POST /admin/tickets/{ticketId}/assign { adminId | null, reason } -> SupportTicket: hands the ticket to an active admin who has support.reply and covers the ticket (its zone; a ticket without a zone: a zone in the ticket's country, or all zones — the countryTeam rule) (else 400 invalid_request, reason assignee_not_allowed); null = nobody. Audited ticket.assign.",
       "topic": "POST /admin/tickets/{ticketId}/topic { category } -> SupportTicket (any contract topic; the ticket's time limits follow it). Audited ticket.topic.",
       "waiting": "POST /admin/tickets/{ticketId}/waiting { waiting } -> SupportTicket: true = pending (waiting for the person), false = open. Closed or solved -> 409 invalid_transition, reason ticket_not_open. Audited ticket.waiting.",
       "solve": "POST /admin/tickets/{ticketId}/solve { note? } -> SupportTicket: status resolved, solvedBy / solvedAt; the note is private (never sent to the app). Closed -> 409 ticket_closed. Audited ticket.solve.",
       "reopen": "POST /admin/tickets/{ticketId}/reopen { reason } -> SupportTicket: resolved or closed -> open; solvedBy / solvedAt cleared. Already open or pending -> 409 invalid_transition, reason ticket_not_solved. Audited ticket.reopen.",
-      "case": "POST /admin/tickets/{ticketId}/case { reason } -> SupportTicket with incidentId: opens a support_case incident on the ticket's trip for the safety team (Incidents; severity medium, no alarm; the safety team changes the level). A ticket without trip -> 409 invalid_transition, reason ticket_without_trip; one open support_case per trip (the open one is linked). Audited ticket.case."
+      "case": "POST /admin/tickets/{ticketId}/case { reason } -> SupportTicket with incidentId: opens a support_case incident on the ticket's trip for the safety team (Incidents; severity medium, no alarm; the safety team changes the level). A ticket without trip -> 409 invalid_transition, reason ticket_without_trip; one open support_case per trip (the open one is linked). Audited ticket.case.",
+      "finish": "v0.18.231: supportDesk.finish."
     },
     "adminView": "Admin views of SupportTicket add assignedTo { adminId, name }, solvedBy, solvedAt, incidentId, firstReplyAt, firstReplyDueAt and solveDueAt (created + the topic's firstReplyMin / solveHours of the ticket's country), late { reply, solve }. GET /admin/tickets?assignedTo=me|none|<adminId>.",
     "settings": {
@@ -5138,8 +5166,9 @@
     },
     "caseIncidentKind": "support_case",
     "next": "Rider and driver apps: reply box on the ticket, '<first name> · Movera Support', topics from GET /support/topics.",
-    "claimedOnly": "Owner 2026-11-02 'Never' + 'Leave ticket', 2026-11-03: on a claimed ticket only the claiming admin acts (reply, assign, topic, waiting, solve, reopen, case); others get 409 conflict, reason ticket_not_yours. He gives it back with leave. A Super admin (role super) can take it over with claim (audited ticket.takeover with the previous admin); nobody else. Solving (solve, or an answer with status resolved) ends the claim (owner 'until solved or handed over'), so any support admin of the ticket's country can reopen it.",
-    "countryTeam": "Owner 2026-11-03: a ticket without zone belongs to its country (the person's phone prefix: +46 SE, +33 FR, +216 TN, else the driver's country); the support admins with a zone in that country see and answer it (list and one ticket), get it assigned (assign) and auto-sorted to them (settings.autoSort), Super admins too (v0.18.79, owner Q93 'A) Yes'). Before: Super admins only (contract v0.13.0 §22).",
+    "claimedOnly": "Owner 2026-11-02 'Leave ticket', 2026-11-03; v0.18.231: on a claimed ticket only the claiming admin acts (reply, assign, topic, waiting, solve, finish, reopen, case); others get 409 conflict, reason ticket_not_yours. He gives it back with leave, or it becomes free by itself (supportDesk.autoFree). A Super admin (role super) can take it over with claim (audited ticket.takeover with the previous admin). Solving (solve, finish, or an answer with status resolved) ends the claim, so any support admin of the ticket's country can reopen it.",
+    "claimedOnlyBefore": "Replaced in v0.18.231 (kept, Rule 21): Owner 2026-11-02 'Never' + 'Leave ticket', 2026-11-03: on a claimed ticket only the claiming admin acts (reply, assign, topic, waiting, solve, reopen, case); others get 409 conflict, reason ticket_not_yours. He gives it back with leave. A Super admin (role super) can take it over with claim (audited ticket.takeover with the previous admin); nobody else. Solving (solve, or an answer with status resolved) ends the claim (owner 'until solved or handed over'), so any support admin of the ticket's country can reopen it.",
+    "countryTeam": "Owner 2026-11-03: a ticket without zone belongs to its country (the person's phone prefix: +46 SE, +33 FR, +216 TN, else the driver's country); the support admins with a zone in that country see and answer it (list and one ticket), get it assigned (assign) and auto-sorted to them (settings.autoSort), Super admins too (v0.18.79, owner Q93 'A) Yes'). Before: Super admins only (contract v0.13.0 §22). v0.18.231: a ticket with neither a zone nor a country: supportDesk.fallbackCountry.",
     "inboxOrder": {
       "rule": "v0.18.112 (BQ-A04, owner item 109 \"Yes, pages + oldest first (Rec.)\", Rules decisions/session-2026-11-06.md:1116): GET /admin/tickets lists the oldest-waiting ticket first. Order: first the waiting tickets (waitingSince set), waitingSince oldest first, ties by ticketId; then every other ticket, updatedAt newest first, ties by ticketId (the order before v0.18.112). The filters (status, priority, assignedTo, q, zones, ...) and total work as before. GET /support/tickets (the rider's or driver's own list) keeps newest change first. v0.18.118 (A04 supervisor SF-A2, Rules audits/impact/a04-s13-v21-supervisor.md; server branch claude/rules-email-key-browserstack-f5y0p3-a04s-r2 a961de3 src/support/tickets.ts:229, :234): the ticketId tie-break follows each part's direction: ascending in the first part (waitingSince oldest first), descending in the second (updatedAt newest first).",
       "waitingSince": "SupportTicket.waitingSince (admin views only: GET /admin/tickets, GET /admin/tickets/{ticketId} and the command answers): while the ticket is open, the time of the first rider or driver message that has no support answer after it; absent when the ticket is not open (pending, resolved, closed) or support answered last (a case an admin opened, a reopened ticket support answered last). It starts again when the person writes or the ticket becomes open (reopen, waiting false) with a message still not answered.",
@@ -5147,6 +5176,135 @@
       "admin": "Admin › Support shows the tickets in the server's order (no sort in the panel) with 'Load more' while nextCursor is set, and 'Waiting since <time>' on a waiting ticket.",
       "apps": "Rider and driver apps: no change (their own list GET /support/tickets keeps its order; they never read GET /admin/tickets).",
       "compatibility": "Additive: one new optional field (waitingSince) and a new order of GET /admin/tickets; no new query key; X-Api-Version stays 0.5. Server migration 0112 (support_tickets.waiting_since, a partial index built CONCURRENTLY, Rule 46)."
+    },
+    "autoMessages": {
+      "since": "0.18.231",
+      "note": "v0.18.231 (job 19, owner 2026-12-22): automatic messages in the support chat, a LIST the admin writes, adds, changes, removes and saves per country (SupportSettings.autoMessages; Admin › Support › Settings › Automatic messages). Each: { id, when, on, minutes?, text { sv, fr, en } }. They ship OFF in every country (on false); a Super admin or an admin with settings.edit switches each one on. The default texts below are approved by the owner in sv, fr and en (2026-12-22).",
+      "when": [
+        "person_wrote",
+        "support_took",
+        "support_silent",
+        "person_silent",
+        "finished"
+      ],
+      "whenRules": {
+        "person_wrote": "Beginning. Once per ticket, right after the person's FIRST message.",
+        "support_took": "Beginning. Once per ticket and staff member, at his first claim or his first answer, whichever comes first (with an answer: just before it). The same person taking it again sends nothing; a new person greets once. A ticket only GIVEN to somebody (assign, or the topic's assignTo) sends nothing until he answers or claims.",
+        "support_silent": "During. The person's message has waited `minutes` or more with no answer from a staff member (clock = SupportTicket.waitingSince). At most once per silence for each message in the list; a new silence starts when a staff member has answered and the person writes again.",
+        "person_silent": "During. The ticket waits for the person (status pending), the last message that is not automatic is a staff member's, and it is `minutes` or older. At most once per silence for each message in the list; a new silence starts when the person has written and a staff member has answered again.",
+        "finished": "End. Once per finish (POST /admin/tickets/{ticketId}/finish); a reopened ticket can be finished again."
+      },
+      "never": "Never on an account_deletion ticket. person_wrote, support_silent and person_silent never on a ticket opened by Movera (openedBy admin). Never on a solved or closed ticket, except `finished` itself.",
+      "several": "Several messages with the same `when` are allowed; those that are on are sent in list order. A repeated request (same Idempotency-Key), two servers or two sweeps at once never send one twice: the server keeps what it has sent per ticket.",
+      "language": "The person's language by the one notice-language rule (his language, else the ticket country's, else en).",
+      "name": "{name} in a text = the first name set in Team of the staff member who took or finished the chat. Allowed only for support_took and finished; on another `when` the save is 400 invalid_request, reason auto_message_name_not_allowed. If he has no first name, a message with {name} is not sent. Never a last name or an e-mail.",
+      "message": "An automatic message is a ticket message from support with TicketMessage.auto = its `when`. It has no adminName and no supportName (the apps show 'Movera Support'), except support_took, which carries the first name. Older apps show it as an ordinary support message.",
+      "notAnAnswer": "An automatic message is never an answer: it does not set firstReplyAt, does not clear waitingSince or unreadForAdmin, does not change the status, does not solve the alert and does not stop the clock of supportDesk.autoFree.",
+      "push": "support_took, person_silent and finished push the person (kind support_reply, support.answerPush); together with a staff member's answer in the same request there is ONE push. person_wrote and support_silent never push.",
+      "ids": "The five standard messages (defaults) have their `when` as their id: person_wrote, support_took, support_silent, person_silent, finished. These five ids belong to them only: a message with one of these ids has the same word as its `when`, and a message the admin adds has another id, whatever its `when`. The admin page tells standard from added messages by this. Otherwise 400 invalid_request, reason auto_message_invalid.",
+      "limits": "At most 30 messages per country; id 1-40 characters A-Z a-z 0-9 _ - and unique; text 1-1000 characters in each of sv, fr and en (all three needed); minutes 1-10080, needed for support_silent and person_silent and refused on the others. Wrong: 400 invalid_request, reason auto_message_invalid, details name the message id.",
+      "save": "PUT /admin/support/settings (settings.edit) with autoMessages saves the whole list; without it the stored list is kept (an older admin tab). Never saved = the defaults below. A default message the admin removed stays removed.",
+      "defaults": [
+        {
+          "id": "person_wrote",
+          "when": "person_wrote",
+          "on": false,
+          "text": {
+            "sv": "Tack för ditt meddelande. Vi har tagit emot det och svarar dig här så snart vi kan.",
+            "fr": "Merci pour votre message. Nous l'avons bien reçu et nous vous répondrons ici dès que possible.",
+            "en": "Thank you for your message. We have received it and will answer you here as soon as we can."
+          }
+        },
+        {
+          "id": "support_took",
+          "when": "support_took",
+          "on": false,
+          "text": {
+            "sv": "Hej, jag är {name} från Movera Support. Jag hjälper dig med det här.",
+            "fr": "Bonjour, je suis {name} du support Movera. Je vais vous aider.",
+            "en": "Hi, I am {name} from Movera Support. I will help you with this."
+          }
+        },
+        {
+          "id": "support_silent",
+          "when": "support_silent",
+          "on": false,
+          "minutes": 10,
+          "text": {
+            "sv": "Tack för att du väntar. Vi arbetar fortfarande med din fråga.",
+            "fr": "Merci de votre patience. Nous travaillons toujours sur votre question.",
+            "en": "Thank you for waiting. We are still working on your question."
+          }
+        },
+        {
+          "id": "person_silent",
+          "when": "person_silent",
+          "on": false,
+          "minutes": 1440,
+          "text": {
+            "sv": "Behöver du fortfarande hjälp? Skriv till oss här.",
+            "fr": "Avez-vous encore besoin d'aide ? Écrivez-nous ici.",
+            "en": "Do you still need help? Just write to us here."
+          }
+        },
+        {
+          "id": "finished",
+          "when": "finished",
+          "on": false,
+          "text": {
+            "sv": "Din konversation är nu avslutad. Tack för att du kontaktade Movera. Om du behöver mer hjälp är du välkommen att skriva till oss igen.",
+            "fr": "Votre conversation est maintenant terminée. Merci d'avoir contacté Movera. Si vous avez encore besoin d'aide, n'hésitez pas à nous écrire à nouveau.",
+            "en": "Your conversation is now finished. Thank you for contacting Movera. If you need more help, you are welcome to write to us again."
+          }
+        }
+      ]
+    },
+    "autoFree": {
+      "since": "0.18.231",
+      "note": "v0.18.231 (job 19, owner 2026-12-22), replaces the \"Never\" of 2026-11-02: a chat somebody took becomes free by itself when the person wrote and the staff member who has it has not answered for SupportSettings.autoFreeMinutes.",
+      "minutes": {
+        "default": 60,
+        "min": 10,
+        "max": 1440
+      },
+      "clock": "The LATER of SupportTicket.waitingSince (the person's OLDEST message with no staff answer after it) and SupportTicket.takenAt (when the present staff member got the chat), so whoever takes a chat always has the full time. An automatic message is never an answer.",
+      "rule": "Ticket open, assigned, waitingSince set, and now >= (the later of waitingSince and takenAt) + autoFreeMinutes: assignedTo is cleared, notFinished true, leftAt = now, leftReason auto, leftBy = the staff member who had it. Checked by the alert sweep (every 30 s); at most once per claim. A ticket waiting for the person (status pending) is never freed.",
+      "staffOff": "A staff account that is switched off, loses support.reply, or no longer covers the ticket (its zone, or its country for a ticket without a zone) frees all its open and pending tickets at once, in the same transaction: leftReason staff_off, else as above.",
+      "after": "The team is alerted by the ticket_open rule. Nothing is sent to the rider or driver. Audited ticket.auto_free { before, reason, minutes } with adminId null (the system). The staff member can take it again (claim), or anybody else in the team.",
+      "setting": "SupportSettings.autoFreeMinutes per country. ONLY a Super admin changes it: a PUT with another value than the stored one from anybody else is 403 forbidden, reason super_admin_only, and nothing is saved; without the field, or with the stored value, the other settings save as today. The admin shows it read-only to the others."
+    },
+    "fallbackCountry": {
+      "since": "0.18.231",
+      "note": "v0.18.231 (job 19, owner 2026-12-22): a ticket with no zone and no country (foreign number, no ride) belongs to the support team of ONE country, configDefaults.supportFallbackCountry (SE). The server reads the value from here, in one place, never a fixed word in the code.",
+      "rule": "For the ticket list and one ticket, assign, autoSort, topics, time limits, automatic messages, autoFree, the alert and the live event, such a ticket counts as a ticket of the fallback country without a zone (countryTeam). SupportTicket shows no country for it. A Super admin sees it under every country filter of GET /admin/tickets."
+    },
+    "finish": {
+      "since": "0.18.231",
+      "route": "POST /admin/tickets/{ticketId}/finish { text? } (support.reply) -> SupportTicket: ends the conversation. With text (1-5000) it is sent first as an ordinary answer. Then the `finished` automatic messages that are on. The status becomes resolved, solvedBy / solvedAt are set and the claim ends, as with solve. One push for all of it; when nothing was sent (no text, no finished message on) there is no push.",
+      "errors": "Another admin's ticket: 409 conflict, reason ticket_not_yours. Closed: 409 invalid_transition, reason ticket_closed. Already solved: 409 invalid_transition, reason ticket_not_open. Audited ticket.finish (never the text).",
+      "solve": "POST .../solve stays (private note, no message to the person) for older admins; the new admin uses finish."
+    },
+    "adminState": {
+      "since": "0.18.231",
+      "note": "v0.18.231 (job 19, owner 2026-12-22): new optional fields of SupportTicket, admin views only.",
+      "person": "person { firstName?, blocked? }: the rider's or driver's first name (never a last name, phone or e-mail; absent without one or after the account was erased). riderId / driverId open the person's page. person.blocked true: a rider who is paused or banned now (riderModeration), so staff know that he writes from a limited session; absent otherwise, and for a driver.",
+      "notFinished": "notFinished true: somebody worked on this ticket and left it, or it was freed (autoFree), and it is not solved, closed or taken again. The list and the chat show 'Not finished', so that somebody picks it up.",
+      "left": "leftAt, leftReason (left = the staff member left it | auto | staff_off) and leftBy { adminId, name? (first name) }: the last time it was left; sent while notFinished is true. claim and assign to a person clear them. leave sets them and runs the alert check at once.",
+      "takenAt": "takenAt: when the present staff member got the ticket (claim, take-over, assign to him, the topic's assignTo when the ticket was opened, or his first answer on a free ticket if that takes it); sent only while the ticket is assigned. A new person = a new takenAt; the same person claiming his own ticket again does not move it. A claim after the ticket was left or freed sets a new takenAt, also by the same person.",
+      "workedBefore": "workedBefore [first name]: the staff members who took or answered this ticket before, oldest first, each once, without the one who has it now."
+    },
+    "personUnread": {
+      "since": "0.18.231",
+      "rule": "SupportTicket.unread (the person's own views: GET /support/tickets and GET /support/tickets/{ticketId}): true when support wrote after the person last opened the ticket. GET /support/tickets/{ticketId} by the person marks it read (as moveraSend.readOnOpen) and answers unread false; writing on it does too. The automatic person_wrote message never makes a ticket unread. Tickets from before v0.18.231 start as read."
+    },
+    "releaseConditions": {
+      "since": "0.18.231",
+      "note": "The server release waits for these tests in BOTH apps at the main of that day. Red = no release.",
+      "tests": [
+        "A ticket, a ticket list and a ticket message with fields the app does not know (auto, unread, feedback.stars) are read as before.",
+        "A support message with no adminName and no supportName (an automatic message) shows 'Movera Support'.",
+        "Any call answered 403 account_suspended leads to the blocked screen (rider: paused / blocked; driver: Suspended) once: no loop of calls, of screens or of new sign-ins."
+      ]
     }
   },
   "alertDesk": {
@@ -5326,8 +5484,8 @@
           "rule": "Cancel % of a rider with 5 or more rides in the last 30 days."
         },
         "ticket_open": {
-          "level": "info",
-          "rule": "A support ticket still open with nobody assigned. Solved when an admin takes or answers it."
+          "level": "critical",
+          "rule": "v0.18.231 (owner 2026-12-22): a person's message waits for an answer: the ticket is open and SupportTicket.waitingSince is set, with nobody assigned OR with somebody assigned, also on a ticket Movera opened once the person has answered it. An automatic message is not an answer. The detail names the staff member who has it (first name). Solved when a staff member answers, or the ticket is solved, finished, closed or waits for the person. One alert per ticket; a new wait after an alert marked done is a new alert. Checked at once when the person writes and when a ticket is left or freed."
         },
         "system_health": {
           "level": "important",
@@ -5436,6 +5594,12 @@
         "system": "alerts.manage",
         "rules": "alerts.manage"
       }
+    },
+    "ticketOpenBefore": "Replaced in v0.18.231 (kept, Rule 21): level info. A support ticket still open with nobody assigned. Solved when an admin takes or answers it.",
+    "noZoneTickets": "v0.18.231: a ticket_open or deletion_follow_up alert of a ticket WITHOUT a zone is seen and acted on by the admins with a zone in the ticket's country (supportDesk.countryTeam; no country: supportDesk.fallbackCountry) and by Super admins. This replaces, for these two kinds only, 'an alert without zone only for a Super admin' in alertDesk.book, take, pass, done and snooze. LiveAlert and AlertRecord carry no zoneId for it. Levels already saved: alertDesk.ticketOpenRelease.",
+    "ticketOpenRelease": {
+      "step": "v0.18.231: with the server release, ONCE: in every country whose alert settings are saved, kinds.ticket_open.level becomes critical (nothing else in the document changes; rev + 1), with one audit row alert.settings per country, adminId null, detail { reason: 'release 0.18.231', before, after }. Running it again changes nothing. After that staff with alerts.manage can change the level as before.",
+      "check": "RELEASE CHECK, by a person in the admin, for every country: the level of 'Support ticket waiting' is Critical and the sound of Critical is on."
     }
   },
   "incidentDesk": {
@@ -6203,7 +6367,8 @@
     "adminPermission": "support.reply",
     "adminScope": "An admin reads (GET) and writes (POST) /trips/{tripId}/messages only with support.reply and only for a trip in one of the admin's zones (super admin: all). Without the permission: 403 forbidden; outside the zones: 403 forbidden, reason zone_out_of_scope.",
     "openStatuses": "tripStatus.driverAssigned",
-    "window": "The chat is open from driver assignment until drop-off. When the trip is terminal (tripStatus.terminal) a POST from the rider or the driver is 409 invalid_transition, reason chat_closed; there is no grace period after the trip (the earlier 1 hour is removed). v0.18.5: after the trip the rider and the driver read no history (chat.appStorage.afterTrip); admins read it while the messages are kept. Support (admin) may still write on a closed trip.",
+    "window": "The chat is open from driver assignment until drop-off. When the trip is terminal (tripStatus.terminal) a POST from the rider or the driver is 409 invalid_transition, reason chat_closed; there is no grace period after the trip (the earlier 1 hour is removed). v0.18.5: after the trip the rider and the driver read no history (chat.appStorage.afterTrip); admins read it while the messages are kept. v0.18.231: support (admin) cannot write on a closed trip either: 409 invalid_transition, reason chat_closed (nobody could read it, chat.appStorage.afterTrip); support writes to the person with POST /admin/riders/{riderId}/message or /admin/drivers/{driverId}/message.",
+    "windowBefore": "Replaced in v0.18.231 (kept, Rule 21): The chat is open from driver assignment until drop-off. When the trip is terminal (tripStatus.terminal) a POST from the rider or the driver is 409 invalid_transition, reason chat_closed; there is no grace period after the trip (the earlier 1 hour is removed). v0.18.5: after the trip the rider and the driver read no history (chat.appStorage.afterTrip); admins read it while the messages are kept. Support (admin) may still write on a closed trip.",
     "retentionDays": 90,
     "retention": "A daily server job deletes trip chat messages older than 90 days. Messages of a trip that has a safety incident (SOS, driver_silent or any incident linked to the trip) are kept with the case and are deleted only with the case.",
     "fleetChat": "None: there is no fleet owner to driver chat.",
@@ -6326,7 +6491,8 @@
     "adminMessage": {
       "note": "v0.18.56 §78 (G9 part 2, owner Q79–Q85 2026-11-10): admin \"Message\" on a driver or rider page (G9-2.12, owner g9 Q5).",
       "route": "POST /admin/drivers/{driverId}/message and POST /admin/riders/{riderId}/message { text (1–2000) } (support.reply; the person must have a zone in the admin's zones, Super admin: all, else 403 forbidden, reason zone_out_of_scope) → 201 SupportTicket: the server opens a support ticket for that person (openedBy admin, topic help, the text as its first message from support, zoneId = the person's first zone), which the person sees in the app's Support inbox (GET /support/tickets) and answers there. Audited driver.message / rider.message { ticketId } (never the text).",
-      "push": "No push in this version: the push half is IN-OTHER.1, the first job of G13. The person sees the message on the next open of Support."
+      "push": "v0.18.231 (owner 2026-12-22): a message to a RIDER writes one notice and a push at once: kind support_reply, bell true, title driverNoticeGroups.moveraSend.defaultTitle ('Message from Movera') in his language, body = the text (a push shows the start of it), deepLink movera://support/{ticketId}, data { ticketId }. A service message, sent even with Rider.consents.rideUpdates false. A message to a DRIVER: driverNoticeGroups.moveraSend, unchanged.",
+      "pushBefore": "Replaced in v0.18.231 (kept, Rule 21): No push in this version: the push half is IN-OTHER.1, the first job of G13. The person sees the message on the next open of Support."
     },
     "retentionV0_18_56": "v0.18.56 §78: chat.retentionDays (90) and the fixed 90 days in chat.retention are replaced by CountryRules.chat.keepDays (default 90, configDefaults.chat.keepDays); the daily purge reads the setting of the trip zone's country. The safety-case rule is unchanged.",
     "onTheWay": {
@@ -6607,7 +6773,7 @@
     "locationSend": {
       "note": "v0.18.117 (owner Sitting W2, Rules decisions/session-2026-11-06.md: Q113 'Yes, skip repeats (Rec.)', server main af019a4 src/drivers/service.ts storeFixes; Q114 'Yes, stop storing (Rec.)', server branch claude/rules-email-key-browserstack-f5y0p3-q114 8857f2e src/drivers/routes.ts; merged to server main as ed918f9a, PR #265, 2026-11-17; v0.18.118 correction). POST /driver/location; wording only, no API shape change.",
       "newFix": "On a trip, a batch writes one location event (kind=location, the batch's newest fix) only when that fix is new: measured after the driver's stored fix, or the first one. The same fix sent again (same measuredAt) is still taken and refreshes the driver's last-seen time (lastFixAt), but writes no location event. A batch older than the stored fix only fills the trip trace: no location event, the stored position is kept.",
-      "rideCheckScan": "On a trip, every batch with at least one fix taken books the server's ride-check scan (onTrip.rideCheck, at most once per scanEverySeconds), also the same fix sent again and an older batch, so standing fixes that arrive late are looked at for a long stop. v0.18.118 (contract chain supervisor 2026-11-16 SF2, Rules audits/impact/contract-chain-supervisor-2026-11-16.md; server src/safety/rideCheckServer.ts ONBOARD): \"On a trip\" = with the rider on board (rider_onboard, in_trip or approaching_dropoff, onTrip.rideCheck.detection.when); in other statuses no scan is booked. The time the same fix keeps being sent counts as standing time for long_stop, unless the fix said the car was moving (onTrip.rideCheck.detection.long_stop).",
+      "rideCheckScan": "On a trip, every batch with at least one fix taken books the server's ride-check scan (onTrip.rideCheck, at most once per scanEverySeconds), also the same fix sent again and an older batch, so standing fixes that arrive late are looked at for a long stop. v0.18.118 (contract chain supervisor 2026-11-16 SF2, Rules audits/impact/contract-chain-supervisor-2026-11-16.md; server src/safety/rideCheckServer.ts ONBOARD): \"On a trip\" = with the rider on board (rider_onboard, in_trip or approaching_dropoff, onTrip.rideCheck.detection.when); in other statuses no scan is booked. The time the same fix keeps being sent counts as standing time for long_stop, unless the fix said the car was moving (onTrip.rideCheck.detection.long_stop). v0.18.233: with the rider on board, a send whose only position is a repeated one that is too old to be stored books the scan too (it is used only for the long stop).",
       "idempotencyKey": "The Idempotency-Key header is checked as on every mutation (missing or not 16-128 characters: 400) but is never stored: a repeat with the same key runs again; it is never replayed and never 409, also with another body. A resent batch is safe: a fix that is not new writes no location event and the trip trace keeps one row per fix time."
     },
     "offlineHold": {
@@ -7397,13 +7563,18 @@
         "where": "DriverAppConfig.rideCheck (Admin › Safety › Ride check, per zone, live: the server reads the zone's live driver document at each check). GET /rider/config serves the same object as RiderAppConfig.rideCheck (copied from the zone's driver document), so both apps show the same numbers.",
         "fields": {
           "on": "true = the server starts ride checks in this zone (default true). false = no server checks; the apps also stop their own checks.",
-          "stopMinutes": "Long stop: the car stood still (every fix within 50 m) this many minutes with the rider on board (default 2; 1–30). v0.18.118 (owner 2026-11-16 \"Keep, note at setting (Rec.)\"): A stop seen only as one repeated fix is found only when stopMinutes is below about 10 (a fix can be sent again for at most 10 minutes after it was measured; detection.long_stop).",
+          "stopMinutes": "Long stop: the car stood still (every fix within 50 m) this many minutes with the rider on board (default 15; 1–30). A repeated position of a standing car counts too (detection.long_stop).",
           "offRouteKm": "Off route: the car is farther than this from the trip's route (default 2; 0.5–20). Owner decision 2 (2026-10-29): 2 km.",
-          "endFarMeters": "Unexpected end: the driver ended the trip (complete, or cancel with the rider on board) farther than this from the drop-off (default 500; 100–5000).",
+          "endFarMeters": "Unexpected end: the driver ended the trip (complete, or cancel with the rider on board) farther than this from the drop-off (default 5000; 100–20000).",
           "noAnswerSeconds": "Nobody answered within this many seconds → the safety team is alerted (an open ride_check incident) (default 120; 30–600). Also used for the apps' own checks.",
           "repeatMinutes": "The same reason does not ask again within this many minutes of the trip (default 10; 1–120).",
           "noAnswerAlarm": "true = a no-answer case also rings the admin alarm and escalates like an SOS; false (default, as v0.12.0) = it shows in the safety list without sound.",
-          "scanEverySeconds": "v0.18.100 (BQ-V37, owner W1 Q66 \"Yes\" = Q-B6): the server looks at a trip's GPS for a ride check at most once every this many seconds (default 30; 10–60, owner 2026-11-15: at most 60 s). Per zone, like the other ride-check settings. Server only: the apps ignore it (their own checks keep their own timing)."
+          "scanEverySeconds": "v0.18.100 (BQ-V37, owner W1 Q66 \"Yes\" = Q-B6): the server looks at a trip's GPS for a ride check at most once every this many seconds (default 30; 10–60, owner 2026-11-15: at most 60 s). Per zone, like the other ride-check settings. Server only: the apps ignore it (their own checks keep their own timing).",
+          "farCheckOn": "Ended far from the destination (dropped_far): true = asked (default true); false = neither the server nor the apps ask for this reason.",
+          "stopCheckOn": "Long stop (long_stop): true = asked (default true); false = neither the server nor the apps ask for this reason.",
+          "routeCheckOn": "Off route (off_route): true = asked (default true); false = neither the server nor the apps ask for this reason.",
+          "longerCheckOn": "Trip takes longer than expected (the apps' own check, reported as off_route): true = asked; false (default) = not asked. It is the traffic jam alarm, so it is off; the check stays in the apps' code.",
+          "crashCheckOn": "crashCheckOn: whether an app that can notice a possible crash may ask for this reason (default true, as before). It promises no detection: at 0.18.233 no app build notices a crash reliably (rider: GPS speed only; driver: no sensor). Until a later version says otherwise, the admin shows this row as 'Not active yet' and no app, store or info text promises a crash check."
         },
         "ranges": {
           "stopMinutes": [
@@ -7416,7 +7587,7 @@
           ],
           "endFarMeters": [
             100,
-            5000
+            20000
           ],
           "noAnswerSeconds": [
             30,
@@ -7431,23 +7602,35 @@
             60
           ]
         },
-        "invalid": "A missing field or one outside its range reads as the default."
+        "invalid": "A missing field or one outside its range reads as the default.",
+        "before0_18_233": {
+          "note": "Replaced in v0.18.233 (kept, Rule 21): defaults 2 minutes and 500 m, endFarMeters 100–5000.",
+          "stopMinutes": "Long stop: the car stood still (every fix within 50 m) this many minutes with the rider on board (default 2; 1–30). v0.18.118 (owner 2026-11-16 \"Keep, note at setting (Rec.)\"): A stop seen only as one repeated fix is found only when stopMinutes is below about 10 (a fix can be sent again for at most 10 minutes after it was measured; detection.long_stop).",
+          "endFarMeters": "Unexpected end: the driver ended the trip (complete, or cancel with the rider on board) farther than this from the drop-off (default 500; 100–5000)."
+        },
+        "switches": "v0.18.233: the five row switches farCheckOn, stopCheckOn, routeCheckOn, longerCheckOn and crashCheckOn are optional; missing = the default. `on` false stops every reason. The server and both apps read them from the zone, like the numbers: an app never uses its own number or switch when the zone sends one. farOn, stopOn, routeOn, crashOn and longerOn are not read. (The admin saved them in published zones while nothing used them, so an old saved value can never switch a check on or off silently.)",
+        "save": "v0.18.233: PUT of the driver document with a rideCheck number outside settings.ranges: 400 invalid_request, reason invalid_document. A number already stored outside its range still reads as the default.",
+        "savedZones": "v0.18.233: a zone that has its own saved numbers keeps them (no automatic change). No zone above 20 minutes for stopMinutes before the driver app build that keeps sending the repeated position is the lowest allowed build."
       },
       "detection": {
         "when": "From every POST /driver/location batch while the trip is rider_onboard, in_trip or approaching_dropoff (a server job, a few seconds later), and at the driver's complete / cancel.",
         "cadence": "v0.18.100 (BQ-V37, owner W1 Q66 \"Yes\" = Q-B6 \"at most every 30 s per trip instead of after every GPS batch\"): one scan per trip at most every scanEverySeconds (DriverAppConfig.rideCheck.scanEverySeconds of the trip's zone, default 30). A GPS batch that comes sooner books the scan for the end of that time instead of now (the newest fixes are read then); a pending scan keeps its due time (never later). The first scan of a trip is not delayed. An admin change applies from the trip's next scan. The trigger rules, repeatMinutes, the complete / cancel check (dropped_far) and the apps are unchanged.",
-        "long_stop": "The trip boarded at least stopMinutes ago and every fix (accuracy ≤ 50 m) of the last stopMinutes is within 50 m of the newest one, the fixes cover the whole stopMinutes, the car is not at a middle stop the driver arrived at (tap or auto, v0.18.108) and is not away from (v0.18.108 round 2 (C9b supervisor M1, M2, S1, S2, Rules audits/impact/c9b-middle-stops-supervisor.md): an open stop — arrivedAt, no leftAt — counts as \"at the stop\" only while stops[i].away is absent; while he is away from it the long-stop check runs), and not within 300 m of the drop-off. v0.18.118 (S7 SF-2; owner 2026-11-15 \"Yes, detect it (Rec.)\" and 2026-11-16 \"Skip if car was moving\" + \"Keep, note at setting (Rec.)\", Rules decisions/session-2026-11-06.md; Rules audits/impact/longstop-frozen-fix.md Round 2 and longstop-frozen-fix-supervisor.md SF-R2-3; server branch claude/rules-email-key-browserstack-f5y0p3-longstop ea0cd91 src/safety/rideCheckServer.ts sameFixRun, detect): A fix the phone sends again unchanged (same measuredAt and place: a frozen GPS, or a phone that has no new position) counts as the car still being at that place for as long as the phone keeps sending it: from its last send before the first scan that saw it to its last send, on the server's clock. A gap of up to 2 x scanEverySeconds between two sends is counted; a longer one starts the count again. The repeated fix needs accuracy ≤ 50 m like every fix, and the same guards hold (boarded stopMinutes ago, not at a middle stop, not within 300 m of the drop-off). It is skipped if the fix said the car was moving (moving true, or speedMps ≥ 1) (owner 2026-11-16: a GPS frozen in a tunnel is not a stop; a car that stops right after the freeze is then not found by this check). Found up to scanEverySeconds later than a normal long stop. A fix can be sent again for at most 10 minutes after it was measured, so a stop seen only as one repeated fix is found only when stopMinutes is below about 10.",
+        "long_stop": "The trip boarded at least stopMinutes ago and every fix (accuracy ≤ 50 m) of the last stopMinutes is within 50 m of the newest one, the fixes cover the whole stopMinutes, the car is not at a middle stop the driver arrived at (tap or auto, v0.18.108) and is not away from (v0.18.108 round 2 (C9b supervisor M1, M2, S1, S2, Rules audits/impact/c9b-middle-stops-supervisor.md): an open stop — arrivedAt, no leftAt — counts as \"at the stop\" only while stops[i].away is absent; while he is away from it the long-stop check runs), and not within 300 m of the drop-off or of a stop the car has not left (a middle stop without leftAt, also when nobody tapped arrived; v0.18.233). v0.18.118 (S7 SF-2; owner 2026-11-15 \"Yes, detect it (Rec.)\" and 2026-11-16 \"Skip if car was moving\" + \"Keep, note at setting (Rec.)\", Rules decisions/session-2026-11-06.md; Rules audits/impact/longstop-frozen-fix.md Round 2 and longstop-frozen-fix-supervisor.md SF-R2-3; server branch claude/rules-email-key-browserstack-f5y0p3-longstop ea0cd91 src/safety/rideCheckServer.ts sameFixRun, detect): A fix the phone sends again unchanged (same measuredAt and place: a frozen GPS, or a phone that has no new position) counts as the car still being at that place for as long as the phone keeps sending it: from its last send before the first scan that saw it to its last send, on the server's clock. A gap of up to 2 x scanEverySeconds between two sends is counted; a longer one starts the count again. The repeated fix needs accuracy ≤ 50 m like every fix, and the same guards hold (boarded stopMinutes ago, not at a middle stop, not within 300 m of the drop-off or of a stop the car has not left). It is skipped if the fix said the car was moving (moving true, or speedMps ≥ 1) (owner 2026-11-16: a GPS frozen in a tunnel is not a stop; a car that stops right after the freeze is then not found by this check). Found up to scanEverySeconds later than a normal long stop. v0.18.233: While the rider is on board, a repeated position of a standing car counts for as long as the phone keeps sending it, also when it is too old to be stored. This never keeps a driver online and never counts for dispatch. A position that says the car was moving is not standing time.",
+        "long_stopBefore0_18_233": "Replaced in v0.18.233 (kept, Rule 21): The trip boarded at least stopMinutes ago and every fix (accuracy ≤ 50 m) of the last stopMinutes is within 50 m of the newest one, the fixes cover the whole stopMinutes, the car is not at a middle stop the driver arrived at (tap or auto, v0.18.108) and is not away from (v0.18.108 round 2 (C9b supervisor M1, M2, S1, S2, Rules audits/impact/c9b-middle-stops-supervisor.md): an open stop — arrivedAt, no leftAt — counts as \"at the stop\" only while stops[i].away is absent; while he is away from it the long-stop check runs), and not within 300 m of the drop-off. v0.18.118 (S7 SF-2; owner 2026-11-15 \"Yes, detect it (Rec.)\" and 2026-11-16 \"Skip if car was moving\" + \"Keep, note at setting (Rec.)\", Rules decisions/session-2026-11-06.md; Rules audits/impact/longstop-frozen-fix.md Round 2 and longstop-frozen-fix-supervisor.md SF-R2-3; server branch claude/rules-email-key-browserstack-f5y0p3-longstop ea0cd91 src/safety/rideCheckServer.ts sameFixRun, detect): A fix the phone sends again unchanged (same measuredAt and place: a frozen GPS, or a phone that has no new position) counts as the car still being at that place for as long as the phone keeps sending it: from its last send before the first scan that saw it to its last send, on the server's clock. A gap of up to 2 x scanEverySeconds between two sends is counted; a longer one starts the count again. The repeated fix needs accuracy ≤ 50 m like every fix, and the same guards hold (boarded stopMinutes ago, not at a middle stop, not within 300 m of the drop-off). It is skipped if the fix said the car was moving (moving true, or speedMps ≥ 1) (owner 2026-11-16: a GPS frozen in a tunnel is not a stop; a car that stops right after the freeze is then not found by this check). Found up to scanEverySeconds later than a normal long stop. A fix can be sent again for at most 10 minutes after it was measured, so a stop seen only as one repeated fix is found only when stopMinutes is below about 10.",
         "long_stopBefore0_18_108": "The trip boarded at least stopMinutes ago and every fix (accuracy ≤ 50 m) of the last stopMinutes is within 50 m of the newest one, the fixes cover the whole stopMinutes, the car is not at a middle stop the driver tapped arrived at, and not within 300 m of the drop-off.",
-        "off_route": "The newest fix (accuracy ≤ 50 m) is farther than offRouteKm from the trip's route: the server's road route pickup → stops → drop-off (kept on the trip, made again after a route change), straight lines between those points when the road route has no shape. v0.18.118 (S7 SF-2 SF-4, same sources as long_stop): A fix that is still being sent again unchanged (standing, as in long_stop) is the newest fix for this check also when the trip has no other fix in the last stopMinutes + 2 minutes.",
-        "dropped_far": "Unexpected end: the driver completes or cancels with the rider on board farther than endFarMeters from the drop-off (the driver's latest fix). The trip still ends; the rider may answer up to safety.rideCheck.completedWithinMinutes (30) after it.",
+        "off_route": "v0.18.233: Measured against the trip's stored road line (trips.route_polyline: pickup, stops, drop-off). After a route change the new line is stored, and it starts where the car was. The car is off the route when two positions in a row, at least 10 s apart and each with accuracy ≤ 50 m, are farther than offRouteKm from the line; one position alone never asks. No stored line: ask when two positions in a row (the same rule) are farther from the drop-off than the pickup, or the farthest stop, was (after a route change: than the car was at the change), by more than offRouteKm. Never measured against a straight line between the points.",
+        "off_routeBefore0_18_233": "Replaced in v0.18.233 (kept, Rule 21): The newest fix (accuracy ≤ 50 m) is farther than offRouteKm from the trip's route: the server's road route pickup → stops → drop-off (kept on the trip, made again after a route change), straight lines between those points when the road route has no shape. v0.18.118 (S7 SF-2 SF-4, same sources as long_stop): A fix that is still being sent again unchanged (standing, as in long_stop) is the newest fix for this check also when the trip has no other fix in the last stopMinutes + 2 minutes.",
+        "dropped_far": "v0.18.233: Unexpected end: the driver completes or cancels with the rider on board. Use the driver's last position with accuracy up to 50 m. Ask when it is farther from the drop-off than endFarMeters plus 1 km for each minute of its age (its age when the trip ended). No good position = the server does not ask. The trip still ends; the rider may answer up to safety.rideCheck.completedWithinMinutes (30) after it.",
+        "dropped_farBefore0_18_233": "Replaced in v0.18.233 (kept, Rule 21): Unexpected end: the driver completes or cancels with the rider on board farther than endFarMeters from the drop-off (the driver's latest fix). The trip still ends; the rider may answer up to safety.rideCheck.completedWithinMinutes (30) after it.",
         "possible_crash": "Stays with the apps (phone sensors); the apps report it as before.",
-        "once": "One open server check per trip at a time; the same trigger again only after repeatMinutes."
+        "once": "One open server check per trip at a time; the same trigger again only after repeatMinutes. v0.18.233: A side that answered OK to the same reason within repeatMinutes, also in the app's own card, is not asked again. An OK from one side never closes the other side's question.",
+        "onceBefore0_18_233": "Replaced in v0.18.233 (kept, Rule 21): One open server check per trip at a time; the same trigger again only after repeatMinutes."
       },
       "ask": {
         "projection": "TripProjection.rideCheck { checkId, trigger, askedAt, answerBy, answers { rider?, driver? }, alertedAt? } on the rider's, the driver's and the admin's view (every viewer). checkId starts with srv_. Sent as a trip_projection event without a version change; also on every GET /trips/{tripId}.",
         "apps": "Both apps open the same 'Is everything OK?' card (texts below) when rideCheck has a checkId they have not answered and their own side has no answer, and answer with the existing POST /{rider|driver}/trips/{tripId}/ride-check { checkId, trigger, at, answer } (contract §22). A shown report is not needed (the server already counts the card as shown at askedAt).",
         "answers": "ok on one side does not close the other side: each side answers for itself. need_help (either side) opens the ride_check incident with the alarm at once (§22). Each answer updates rideCheck.answers (trip_projection event, no version change).",
-        "noAnswer": "A side with no answer at answerBy (askedAt + noAnswerSeconds): the server opens (or joins) the trip's ride_check incident, raisedBy system, rideCheck.answer no_answer, alarm = noAnswerAlarm, and sets rideCheck.alertedAt."
+        "noAnswer": "A side with no answer at answerBy (askedAt + noAnswerSeconds): the server opens (or joins) the trip's ride_check incident, raisedBy system, rideCheck.answer no_answer, alarm = noAnswerAlarm, and sets rideCheck.alertedAt. v0.18.233: unchanged by a car that drives on or a ride that ends: silence is still the signal. An OK from one side never closes the other side's question."
       },
       "adminList": {
         "endpoint": "GET /admin/ride-checks?zoneId=&tripId=&trigger=&answer=&origin=&from=&to=&cursor=&limit= (incidents.read; the admin's zones)",
@@ -7471,17 +7654,17 @@
           "fr": "J'ai besoin d'aide"
         },
         "long_stop": {
-          "en": "The car has been standing still for a while.",
-          "sv": "Bilen har stått still en stund.",
-          "fr": "La voiture est à l'arrêt depuis un moment."
+          "en": "The car has stopped for a long time.",
+          "sv": "Bilen har stått still länge.",
+          "fr": "La voiture est arrêtée depuis longtemps."
         },
         "off_route": {
-          "en": "The car is far from the planned route.",
-          "sv": "Bilen är långt från den planerade vägen.",
-          "fr": "La voiture est loin de l'itinéraire prévu."
+          "en": "The car has left the route.",
+          "sv": "Bilen har lämnat rutten.",
+          "fr": "La voiture a quitté l'itinéraire."
         },
         "dropped_far": {
-          "en": "The trip ended far from the destination.",
+          "en": "The ride ended far from the destination.",
           "sv": "Resan avslutades långt från destinationen.",
           "fr": "La course s'est terminée loin de la destination."
         },
@@ -7501,8 +7684,33 @@
           "fr": "Movera demande au passager et au chauffeur « Tout va bien ? » quand la voiture s'arrête trop longtemps, quitte l'itinéraire ou que la course se termine loin de la destination. Sans réponse à temps, l'équipe sécurité est alertée."
         }
       },
+      "textsRider": {
+        "note": "v0.18.233: the rider's own words where they differ from texts (rider app card and the rider's push); every other text is texts.",
+        "dropped_far": {
+          "fr": "Le trajet s'est terminé loin de la destination."
+        }
+      },
+      "textsRule": "v0.18.233 (owner approved sv and fr): the title asks the question (texts.title), the line under it gives the reason, the same in the card and in the push. No number (minutes, metres, km, percent) in any ride check reason, push or info text in the apps; the emergency number 112 is the only digit. A server question never shows a setting as if it was measured.",
+      "textsBefore0_18_233": {
+        "note": "Replaced in v0.18.233 (kept, Rule 21): the three reason lines.",
+        "long_stop": {
+          "en": "The car has been standing still for a while.",
+          "sv": "Bilen har stått still en stund.",
+          "fr": "La voiture est à l'arrêt depuis un moment."
+        },
+        "off_route": {
+          "en": "The car is far from the planned route.",
+          "sv": "Bilen är långt från den planerade vägen.",
+          "fr": "La voiture est loin de l'itinéraire prévu."
+        },
+        "dropped_far": {
+          "en": "The trip ended far from the destination.",
+          "sv": "Resan avslutades långt från destinationen.",
+          "fr": "La course s'est terminée loin de la destination."
+        }
+      },
       "push": {
-        "rule": "Owner rule 16 (2026-11-01, G7 open question 3): every server ride check is ALSO sent as a push to the rider and the driver (safety), so a phone in the background or locked still asks; the app card shows as before when the app is open. Push only (not a bell notice), sent even when the rider turned ride-update notifications off (safety), not sent after answerBy, never to a side that already answered. Title = texts.title, body = texts.<trigger>, in the person's language, else the trip's country language (SE sv, FR fr), else English.",
+        "rule": "Owner rule 16 (2026-11-01, G7 open question 3): every server ride check is ALSO sent as a push to the rider and the driver (safety), so a phone in the background or locked still asks; the app card shows as before when the app is open. Push only (not a bell notice), sent even when the rider turned ride-update notifications off (safety), not sent after answerBy, never to a side that already answered. Title = texts.title, body = texts.<trigger> (the rider: textsRider.<trigger> first, v0.18.233), in the person's language, else the trip's country language (SE sv, FR fr), else English.",
         "kind": "ride_check",
         "deepLink": {
           "rider": "movera-rider://trips/{tripId}",
@@ -8972,7 +9180,8 @@
     "apps": "Rider and driver apps: no change (they use their own trip / offer / config streams). RULE 0 check only.",
     "replayMax": 500,
     "replayNote": "v0.18.47 proven cause: on staging every new admin stream (page open, sign-in, reload) replayed the last 24 h, 5571 events in 5 s, and the panel reloaded lists for each: the database pool filled (20/20, 204 waiting) and the server shed requests with 503.",
-    "rule33": "The cursor and the stream start are database sequences of the one admin_live_events table, so a Last-Event-ID from one server copy is valid on every copy; each copy LISTENs once and reads the newest sequence from the database when a stream opens; no shared in-memory state."
+    "rule33": "The cursor and the stream start are database sequences of the one admin_live_events table, so a Last-Event-ID from one server copy is valid on every copy; each copy LISTENs once and reads the newest sequence from the database when a stream opens; no shared in-memory state.",
+    "noZoneTickets": "v0.18.231: a ticket.changed or alert.changed event of a ticket without a zone has zoneId null and the optional country (the ticket's, else supportDesk.fallbackCountry); it also reaches the admins with a zone in that country who have the type's permission. Every other event with zoneId null reaches only '*' admins, as before."
   },
   "rateLimit": {
     "version": "0.18.24",
@@ -9212,7 +9421,51 @@
         "en": "Sign out"
       }
     },
-    "statusCommand": "POST /admin/riders/{riderId}/status stays: active = level none, suspended = level banned with the note as reason."
+    "statusCommand": "POST /admin/riders/{riderId}/status stays: active = level none, suspended = level banned with the note as reason.",
+    "limitedSession": {
+      "since": "0.18.231",
+      "note": "v0.18.231 (owner 2026-12-22 \"Yes, he can do that\"): a BLOCKED rider (level paused or banned, Rider.status suspended) may write to support inside the app, and nothing else. NOT for a closed, deleted or erased account (403 account_closed, as before, everywhere).",
+      "signIn": "POST /auth/otp/verify, POST /auth/provider and POST /auth/biometric/refresh take the optional limitedSession true. With it a blocked rider gets 200 and tokens with limited true. Without it, or false (older apps): 403 account_suspended, as before (auth.signInErrors.account_suspended). The code, the tries, the limits and the closed-account check are the same and come first. A limited sign-in changes nothing on the account: it links no Apple / Google identity (a linkToken is not used up) and enrols no biometrics. For a rider who is not blocked, and for a driver, the field changes nothing and limited is absent.",
+      "decidedByServer": "The server never trusts the token's `limited` value. On every request the server looks at the rider as he is NOW. A session he already had becomes limited when he is blocked, on every server copy within 5 seconds, and his open streams end, except the live stream of a ride that is going (runningRide). When the block ends (undone, or the pause is over) the same session is a full one again, with no new sign-in.",
+      "open": [
+        "GET /rider/profile",
+        "GET /support/topics",
+        "GET /support/tickets",
+        "POST /support/tickets",
+        "GET /support/tickets/{ticketId}",
+        "POST /support/tickets/{ticketId}/messages",
+        "POST /support/tickets/{ticketId}/feedback",
+        "POST /push/devices",
+        "POST /push/devices/unregister",
+        "POST /auth/refresh",
+        "POST /auth/sign-out"
+      ],
+      "openNote": "A closed list, checked in one place before any route runs: a route that is not named here, also every new one, is refused. Routes that need no sign-in are not touched. GET /rider/profile is the account status (Rider.status, Rider.moderation). The push routes are open only so that support's answer reaches the phone. The app's Idempotency-Key and all write limits count as usual. His tickets and messages are his own only, as before.",
+      "refused": "Every other call with the rider's token: 403 forbidden, reason account_suspended, projection = Rider.moderation (the existing answer). So no price, booking, ride, chat with a driver, card, payment, wallet, promotion, saved place, profile change or notification list.",
+      "limits": {
+        "maxOpenTickets": 3,
+        "messagesPerDay": 20,
+        "rule": "Tighter than for others, counted by the server per rider while he is blocked, over all his phones: at most maxOpenTickets open or pending tickets (one more: 409 conflict, reason support_ticket_limit) and at most messagesPerDay messages in the last 24 hours, the first text of a ticket included (one more: 429 rate_limited, reason support_message_limit, with Retry-After). The usual write limits count too. Tickets Movera opened do not count."
+      },
+      "runningRide": {
+        "rule": "SAFETY: a ride that is going when the rider is blocked is not cut off. While it has not ended, exactly the calls in `open` stay open, for THAT ride only (its id in the path), and its live stream (GET /trips/{tripId}/events) stays open and ends with the ride; when it has ended they are refused too. No new ride and no change of route, price or payment. A booked ride whose driver is not on the way yet is not a ride that is going. A closed list of exact method + path: a route that is not named here is refused, also another route under /trips/{tripId}.",
+        "open": [
+          "GET /trips/{tripId}",
+          "GET /rides/{rideId}",
+          "GET /trips/{tripId}/events",
+          "GET /trips/{tripId}/pin",
+          "GET /trips/{tripId}/messages",
+          "POST /trips/{tripId}/messages",
+          "POST /trips/{tripId}/call",
+          "POST /trips/{tripId}/cancel",
+          "POST /rides/{rideId}/cancel",
+          "POST /trips/{tripId}/end-early",
+          "POST /rider/trips/{tripId}/sos",
+          "POST /rider/trips/{tripId}/ride-check"
+        ]
+      },
+      "app": "The rider app shows the paused / blocked screen (riderText) with 'Contact support', which opens the support pages, and 'Sign out'."
+    }
   },
   "payoutHold": {
     "note": "v0.18.29 A2 (owner build-spec Q4 2026-11-02: 'can pause any one payment from his profile'): POST /admin/drivers/{driverId}/payout-hold { held, reason } (finance.edit, Idempotency-Key, audit payout.hold / payout.release) pauses or releases that driver's payouts from the driver's profile. While held no scheduled payout is made for him; his earnings stay unpaid. On release the next run pays every ended period he missed. Driver.payoutHold { reason, at, by } on the admin view (absent = not held). The driver app is not told the reason.",
@@ -9820,12 +10073,13 @@
     "note": "v0.18.39 §63 (fix job N2 + P17 + far rider, fix plan A2 / A11-FR 'Proof: far rider', owner N2 answer 2026-11-05 \"'No driver nearby' after 5 min\" (admin setting per zone, search continues until the rider cancels) and P17 answers \"15 min after pickup past\" + admin alert \"Yes\", boss supervisor night answers (afterSec 300, farReachKm 12), Rules decisions/driver-g15.md). Builds on v0.18.38 main. Additive; X-Api-Version stays 0.5; no server migration. Driver app: no change.",
     "message": "DispatchDocument.noDriverNearby { on (default true), afterSec (default 300, 60-1800), message (default 'No driver nearby right now. We keep searching for you.') }, per zone (Admin › Dispatch). A live ride still without a driver afterSec seconds after its search started shows the rider TripProjection.searchStep { kind no_driver_nearby, message } ONCE (one search step, id nd, fired once per search). The search keeps going. Booked rides never get it (they have P17).",
     "riderAnswer": "The rider app shows the message with two buttons: Keep waiting (POST /trips/{tripId}/keep-waiting { answer: wait }: nothing else changes, the search goes on) and Cancel free (answer stop: the normal rider cancel, free because no driver has accepted). keep-waiting accepts searchStep.kind keep_waiting or no_driver_nearby, once per step for wait; v0.18.191: stop is always the free cancel while searching or offered (contract.json#cancelFreeAnyTime.keepWaitingStop). No answer: the search goes on.",
-    "liveNoEnd": "Owner N2 'search keeps going until the rider cancels': a LIVE ride's search has no end time any more. radius.maxWaitMin and the busy step no longer end it (busy is shown as a message only, never after no_driver_nearby; keep_waiting is not shown after no_driver_nearby, which already asks). The trip leaves the search only when a driver accepts, the rider cancels, or an admin acts. A zone with no published dispatch rules still ends after 10 min (nobody can be dispatched). Supersedes, for live rides, the 'search end' and 'busy: the search ends' rules of contract.json#dispatch.rules.",
+    "liveNoEnd": "v0.18.232: a LIVE ride's search ends by itself after DispatchDocument.searchStopAfterMin minutes (default 15, contract.json#dispatch.searchStop). Until then it goes on: radius.maxWaitMin and the busy step do not end it (busy is shown as a message only, never after no_driver_nearby; keep_waiting is not shown after no_driver_nearby, which already asks). Before that the trip leaves the search only when a driver accepts, the rider cancels, or an admin acts. A zone with no published dispatch rules still ends after 10 min (nobody can be dispatched). For live rides this replaces the 'search end' and 'busy: the search ends' rules of contract.json#dispatch.rules.",
+    "liveNoEndBefore": "Replaced in v0.18.232 (kept, Rule 21): Owner N2 'search keeps going until the rider cancels': a LIVE ride's search has no end time any more. radius.maxWaitMin and the busy step no longer end it (busy is shown as a message only, never after no_driver_nearby; keep_waiting is not shown after no_driver_nearby, which already asks). The trip leaves the search only when a driver accepts, the rider cancels, or an admin acts. A zone with no published dispatch rules still ends after 10 min (nobody can be dispatched). Supersedes, for live rides, the 'search end' and 'busy: the search ends' rules of contract.json#dispatch.rules.",
     "farReach": "DispatchDocument.limits.farReachKm (default 12, > 0 and <= 50, road km like every step, roadFactor 1.25), per zone (Admin › Dispatch). Used only once the steps are used up (repeat rounds) and NOBODY NEW is inside the widest step: no free driver in reach, or every one in reach already declined or let an offer of this trip run out. Then the search adds ONE extra step at farReachKm (radius.steps, radar.steps and exclusive.steps each get farReachKm as their widest value; limits.maxPickupKm does not cap it; maxPickupEtaMin still does) and its repeat rounds go on at that reach until the end of the search. farReachKm at or below the widest step (or limits.maxPickupKm) = off. Neighbour zones are unchanged (neighbours.on).",
     "reaskLimit": "Stop re-asking one busy driver forever: DispatchDocument.reaskLimit (default 2, 1-5, per zone, Admin › Dispatch; boss 1 for the owner 2026-11-05): a driver who declined or let run out that many offers of this trip in this search (Radar or Exclusive) is not asked again in this search; withdrawn offers do not count; a new search (driver cancel, rider raise) starts the count again. Owner decisions 23 / Q1 (a decliner may see the trip again) still hold: once more, not forever.",
     "bookedStop": "P17 (owner 'Q-P17 15 min after pickup past'): a booked ride with no driver (requested, searching or offered) noDriverStopAfterMin minutes after its pickup time (DriverAppConfig.reservations.noDriverStopAfterMin, default 15, 1-240, per zone, Admin › Dispatch › Book later) is ended by the server: open offers withdrawn, system expire (status expired, ended_by_command expire), TripProjection.reservation.noDriverFound true, searchStep { kind no_driver_found, message 'No driver was found for your booked ride. You pay nothing.' }. No fee. Nothing is charged at booking today: the server takes cash only (server src/trips/finish.ts SERVER_PAYMENT_METHODS = [cash]; POST /trips refuses card with payment_method_coming_soon), and a wallet part is only reserved until boarding, so there is nothing to refund. When card payments start, the free-cancel refund of contract.json#bookLater.card applies to this end too. The rider gets push reservation_no_driver_found. Replaces 'the ride never expires by itself' of contract.json#bookLater.noDriver (BL-Q7) after noDriverStopAfterMin.",
     "alerts": "Admin alerts (group dispatch, level important): no_driver_nearby at the same moment the rider is shown no_driver_nearby (solved when a driver takes it or the ride ends); booked_no_driver_ended when P17 ends a booked ride (shown 24 h, or until done). Admin › Trips: a searching live trip whose searchStep.kind is no_driver_nearby carries the mark 'No driver in reach'.",
-    "admin": "Admin › Dispatch (per zone): 'Ask one driver at most (offers)' (reaskLimit, 1-5, default 2); 'No driver nearby' on/off, 'after (min)' (afterSec / 60, 1-30) and the message; 'Far reach (km)' (limits.farReachKm). Admin › Dispatch › Book later: 'Stop a booked ride with no driver after pickup + (min)' (noDriverStopAfterMin). The 'Max wait' and 'busy' rows say they end booked rides' search rounds only (live rides keep searching).",
+    "admin": "Admin › Dispatch (per zone): 'Ask one driver at most (offers)' (reaskLimit, 1-5, default 2); 'No driver nearby' on/off, 'after (min)' (afterSec / 60, 1-30) and the message; 'Far reach (km)' (limits.farReachKm). Admin › Dispatch › Book later: 'Stop a booked ride with no driver after pickup + (min)' (noDriverStopAfterMin). The 'Max wait' and 'busy' rows say they end booked rides' search rounds only (for live rides: 'End a search with no driver after (min)', searchStopAfterMin, 5-120, default 15).",
     "driver": "Driver app: no change. A far offer already shows its long pickup distance (pickupMeters) and pickup pay.",
     "serverSafety": "Rule 33 (several server copies): the no_driver_nearby step and the P17 stop are durable timers in the database (search_step nd, resv_no_driver_stop), handled with the trip row locked (NOWAIT for dispatch timers); fired steps and the far state (SearchState.far) live in the searches row under that lock; the decline / run-out count is read from the offers table. No server copy keeps any of it in memory.",
     "texts": {
@@ -12972,7 +13226,7 @@
     "historyDays": 90,
     "lostAnswer": "Fable review 2026-12-02 (S2): the previous token is never accepted again. Its hash is kept after the rotation; presenting it (a lost answer, a copy or a replay) revokes the device, ends EVERY session it opened (auth_sessions records the device that opened each one; Fable round 2 B1) and answers 401 unauthenticated, reason biometric_token_reused (audited). After a lost answer the app asks for SMS once. Superseded hashes are kept historyDays (90) days, then deleted (housekeeping).",
     "enroll": "Bearer of the person's own active session (rider or driver). Body { deviceId, platform ios | android, kind face | fingerprint | iris | unknown }. 201 { deviceId, biometricToken, createdAt }. 403 forbidden reason biometric_disabled when the person's country has it off. Fable review 2026-12-02 (S5): at most devicesMax active devices per person: enrolling one more revokes the least recently used. Audited (biometric.enroll). The device is tied to this session: lastSmsAt is the SMS sign-in that started the chain of sessions on this phone. 403 forbidden reason biometric_revoked when Movera revoked one of the person's phones (adminRevokeHolds) after this session began: an SMS sign-in first. Decision 2026-12-02 (Fable review S5): no time window after a fresh sign-in (it would stop the choice screen for people already signed in, askSignedIn / invitePush); instead every enrol needs the system biometric scan at enrol time: iOS asks Face ID / Touch ID before the call, Android asks the system BiometricPrompt (strong biometrics) before the call too; sealing with the public key then needs no scan. A cancelled or failed scan enrols nothing. Together with devicesMax.",
-    "refresh": "No bearer. Body { deviceId, biometricToken }. 200 AuthTokens + biometricToken: a NEW session (the same as an SMS sign-in, including the driver's one-phone rule) and the next biometric token. The account checks of POST /auth/otp/verify run first: a closed account, a blocked or suspended rider is refused the same way; a suspended driver signs in and sees his Suspended screen, as with SMS. Refused with 401 unauthenticated and a reason: biometric_unknown (no such token), biometric_revoked (revoked, or the session it last opened was ended by a sign-out (except the person's own sign-out while keepAfterSignOut is on, owner 2026-12-03), an admin, a new phone for a driver, a phone or e-mail change or a reused refresh token; an expired session is fine), biometric_expired (the country's maxAgeDays since lastSmsAt passed), biometric_disabled (the country has it off), biometric_token_reused (see lostAnswer). On any of these the app deletes its token and asks for SMS. The session it opens is marked as opened by biometrics; the sign-in is audited (biometric.sign_in), as is a reused token (biometric.token_reused). Listed in the refresh routes (no bearer, own rate limit). Every refusal is audited (biometric.sign_in_refused); so are the person's own switch-off (biometric.turned_off), a sign-out (biometric.signed_out) and a new phone (biometric.new_phone).",
+    "refresh": "No bearer. Body { deviceId, biometricToken }. 200 AuthTokens + biometricToken: a NEW session (the same as an SMS sign-in, including the driver's one-phone rule) and the next biometric token. The account checks of POST /auth/otp/verify run first: a closed account, a blocked or suspended rider is refused the same way; a suspended driver signs in and sees his Suspended screen, as with SMS. Refused with 401 unauthenticated and a reason: biometric_unknown (no such token), biometric_revoked (revoked, or the session it last opened was ended by a sign-out (except the person's own sign-out while keepAfterSignOut is on, owner 2026-12-03), an admin, a new phone for a driver, a phone or e-mail change or a reused refresh token; an expired session is fine), biometric_expired (the country's maxAgeDays since lastSmsAt passed), biometric_disabled (the country has it off), biometric_token_reused (see lostAnswer). On any of these the app deletes its token and asks for SMS. The session it opens is marked as opened by biometrics; the sign-in is audited (biometric.sign_in), as is a reused token (biometric.token_reused). Listed in the refresh routes (no bearer, own rate limit). Every refusal is audited (biometric.sign_in_refused); so are the person's own switch-off (biometric.turned_off), a sign-out (biometric.signed_out) and a new phone (biometric.new_phone). v0.18.231: a blocked rider with limitedSession true: riderModeration.limitedSession.",
     "revoke": "Bearer (an ended session is fine). Body { deviceId }. 204, also when nothing was active. The app calls it when the person turns the switch off.",
     "revokedWhen": [
       "the person turns \"Logga in med Face ID\" off (POST /auth/biometric/revoke)",
@@ -13565,8 +13819,9 @@
     "sheet": "Rider app, searching state: top \"Söker förare\" + the server subtitle + a GREEN progress line (#16A34A). NO radar scan animation and no small map picture at the top of ANY rider sheet (searching and every later state: driver on the way, on trip). \"Snabbare upphämtning\" (the upgrade offer) is never a card in the sheet: popup only. The round buttons row (Add stop / Saved places / Safety) is removed; the Safety Kit button stays on the map.",
     "raise": "\"Höj ditt bud · <price>\": one small row, CLOSED by default, shown only while the existing raise-price step is active (as before). A tap opens the zone's raise steps as chips (default +20/+40/+60 kr) and a black \"Höj\" button = POST /trips/{tripId}/raise-price as before (same limits and refusals).",
     "addressCard": "Directly under the raise row: label = the category name, a small \"+ Stopp\" chip next to it (the existing add-stop flow), title \"Möt vid <pickup>\", line \"Betala i bilen · <price>\", a round ••• button on the right (the existing ride menu, which holds Cancel). No separate \"Avboka resan\" button at the bottom; the \"Ingen förare i närheten\" card (Avboka gratis / Fortsätt vänta) stays as before, only when that step fires.",
-    "stack": "The cards are an iPhone-style Smart Stack: ONE card in place (about 340 x 360, picture top about 190, a dark coloured band with title, text and a white pill button), the next card visible slightly behind; vertical swipe changes the card with a 3D tilt (the outgoing card tilts back about 40 degrees, flies up, blurs and fades; the next one rises from behind); side dots on the right. Auto-advance every autoAdvanceSeconds (default 10) for ONE round only, then it stops on the first card; any touch stops the auto-advance. Default order and buttons: safety (Säkerhet -> Safety Kit), payment (Så funkar det -> the existing pay-in-car info), places (Sparade platser -> Saved places), game (Spela -> Movera Park).",
-    "game": "Movera Park: a tap-to-stop parking game opened from the game card (local only, silent, no server call, no score stored): the car glides toward the green spot, a tap stops it, the score is by distance (\"Perfekt!\" when on the spot), a 3-2-1 start hint, the score top right; it closes by itself when a driver accepts. gameOn false = the game card is not shown.",
+    "stack": "The cards are an iPhone-style Smart Stack: ONE card in place (about 340 x 360, picture top about 190, a dark coloured band with title, text and a white pill button), the next card visible slightly behind; vertical swipe changes the card with a 3D tilt (the outgoing card tilts back about 40 degrees, flies up, blurs and fades; the next one rises from behind); side dots on the right. Auto-advance every autoAdvanceSeconds (default 10) for ONE round only, then it stops on the first card; any touch stops the auto-advance. Default order and buttons: safety (Säkerhet -> Safety Kit), payment (Så funkar det -> the existing pay-in-car info), places (Sparade platser -> Saved places), game (Spela -> Movera Race).",
+    "game": "v0.18.231 (job 17, owner 2026-12-22): Movera Race: the driving game opened from the game card (local only, silent, no server call, no score stored): dodge the cars and take the M coins; it closes by itself when a driver accepts. gameOn false = the game card is not shown.",
+    "gameBefore": "Replaced in v0.18.231 (kept, Rule 21): Movera Park: a tap-to-stop parking game opened from the game card (local only, silent, no server call, no score stored): the car glides toward the green spot, a tap stops it, the score is by distance (\"Perfekt!\" when on the spot), a 3-2-1 start hint, the score top right; it closes by itself when a driver accepts. gameOn false = the game card is not shown.",
     "popup": "The upgrade popup (contract.json#cancelFreeAnyTime.popup; behaviour unchanged: the sheet slides down while it shows, once per trip, DispatchDocument.upgradePopup seconds and sound) gets the approved popup-clock look: background = the clock picture with a light white fade top-left, no coloured border, a thin light edge and a strong soft shadow, black text, blue bolt, blue \"Byt\" button, timer pill and a blue progress line, close X. searchingSheet.popupImage replaces the picture (null = the app's built-in clock picture).",
     "setting": "Per zone in the zone's rider document (rider_app_config; its own, else its country standard): searchingSheet { autoAdvanceSeconds (integer 0 or 3-60; 0 = no auto-advance; default 10, one round), gameOn (boolean, default true), popupImage (image or null), cards (array, the order shown; each id at most once of safety | payment | places | game; a missing id is added at the end with its defaults): { id, on (boolean), image (image or null = the built-in picture), title, text, button ({ sv, fr, en }; each 1-80 / 1-160 / 1-30 characters; a missing language = the default text) } }. Defaults: configDefaults.searchingSheet. Saved and published like every rider document field (settings.edit / settings.publish).",
     "image": "An image is either an https URL (at most 2,048 characters) or an uploaded picture as a data URL \"data:image/jpeg|png|webp;base64,...\" of at most 150,000 characters (the admin compresses an upload before saving; five pictures must fit in the 1 MB save body). Anything else is refused on save (400 invalid_document). The app shows the built-in picture while a remote one loads or when it fails.",
@@ -14059,7 +14314,7 @@
     "moveraSend": {
       "note": "Job 4 step 3 (Fable 2026-12-05): Movera messages to drivers, built on support tickets (moveraMessage).",
       "permission": "support.reply",
-      "single": "POST /admin/drivers/{driverId}/message { text, title? } now opens the ticket with origin movera (openedBy admin, visible to the driver). If the driver already has an open or pending movera ticket the message is added to it instead (one open Movera ticket per driver); a solved or closed one stays closed and a new ticket is opened. Each message writes one notice kind movera_message (group messages, important true, bell true, push after commit), title = title or the default 'Message from Movera' text in his language, body = the text, deepLink movera-driver://support/{ticketId}, data { ticketId }. POST /admin/riders/{riderId}/message is unchanged (origin person rules do not apply to riders; rider tickets keep support_reply).",
+      "single": "POST /admin/drivers/{driverId}/message { text, title? } now opens the ticket with origin movera (openedBy admin, visible to the driver). If the driver already has an open or pending movera ticket the message is added to it instead (one open Movera ticket per driver); a solved or closed one stays closed and a new ticket is opened. Each message writes one notice kind movera_message (group messages, important true, bell true, push after commit), title = title or the default 'Message from Movera' text in his language, body = the text, deepLink movera-driver://support/{ticketId}, data { ticketId }. POST /admin/riders/{riderId}/message is unchanged (origin person rules do not apply to riders; rider tickets keep support_reply). v0.18.231: it now writes a notice and a push, see chat.adminMessage.push.",
       "bulk": "POST /admin/drivers/messages { driverIds (1-500) | all: true, title (1-80), body (1-2000) } with the required Idempotency-Key (permission drivers.broadcast, owner 2026-12-05; support.reply alone -> 403) -> 202 { sendId, queued, sentBy, sentAt }: one send record (who, when, how many queued) and the same as a single send for each driver, in the background. The same Idempotency-Key with the same body replays the first answer and sends nothing again. Drivers outside the admin's zones are 403 zone_out_of_scope (driverIds) or left out (all). Audited driver.message_bulk { sendId, queued } (never the text).",
       "bulkMaxIds": 500,
       "batchSize": 200,
@@ -14734,9 +14989,9 @@
     "enrolment": "A rider is enrolled when first qualifying while the promotion runs (everyone, a member of its group, or picked) and stays enrolled until it ends or the rides per rider are used, even after leaving the group. With maxRiders full a qualifying rider waits; waiting riders enter in the order they first matched (group member-since) on Recount. Only enrolled riders get the discount and see the cards. A rider on the waiting list of a promotion that has not ended is not enrolled in any other promotion meanwhile (he waits there).",
     "look": {
       "bandColour": "#000000",
-      "tagColour": "#2563EB",
+      "tagColour": "#347F54",
       "textContrastMin": 4.5,
-      "note": "Per promotion (form step 6), band default BLACK, price tag default BLUE #2563EB (owner decisions :232-233); the text colour is black or white, whichever gives at least 4.5:1, computed in admin and in the app."
+      "note": "Per promotion (form step 6), band default BLACK, price tag default GREEN #347F54 (v0.18.231, owner 2026-12-22; was BLUE #2563EB, owner decisions :232-233). The default counts only when a promotion is CREATED without a colour: a promotion that exists keeps its own, also when an edit sends none; the text colour is black or white, whichever gives at least 4.5:1, computed in admin and in the app."
     },
     "designs": "Step 8 Home: \"Show on Home\" on/off and each design on/off; a design stores ONLY the media id of the Home cards upload (pictures / videos, 3-language description; the HOMECARDS job owns the upload, resize, re-encode and location strip). No own upload. The Home card takes the Plan-ahead slot only while a promotion is on for that rider.",
     "texts": {
@@ -15575,6 +15830,19 @@
       "en": "A card refund goes back to the card; nothing to choose.",
       "sv": "En kortåterbetalning går tillbaka till kortet; du behöver inte välja något.",
       "fr": "Un remboursement par carte revient sur la carte ; rien à choisir."
+    },
+    "refundDestinationCardRow": {
+      "note": "v0.18.231 (job 13, owner 2026-12-22): the row under Movera credit in Wallet & Payments for a refund that goes back to the card: title with {amount} (the refund, moneyDisplay), then the grey days line. Information only. Texts approved by the owner in sv, fr and en (2026-12-22). refundDestinationCardTexts stays for the older screen.",
+      "title": {
+        "sv": "{amount} har återbetalats till ditt kort.",
+        "fr": "{amount} remboursés sur votre carte.",
+        "en": "{amount} refunded to your card."
+      },
+      "days": {
+        "sv": "Det kan ta 5–10 dagar.",
+        "fr": "Cela peut prendre 5 à 10 jours.",
+        "en": "It can take 5–10 days."
+      }
     },
     "refundsBefore": "Replaced in v0.18.223 (Fable 2 M1; kept, Rule 21): Admin only (existing refund flow); the rider's card is refunded by Movera. The driver's share is taken back only when the admin ticks 'Take from driver': it is then a line on his next weekly payout (subtracted from the transfer); with no later payout it becomes a drivers.owes debt. Never a Stripe transfer reversal.",
     "disputes": "Disputes follow disputeHold: while a dispute is open the driver's share of that ride is held out of his weekly transfer; (lost: see below); a won dispute takes nothing and the held share is sent once the dispute closes and the money is settled. Lost dispute (owner, server #396 at 09524136): When Movera loses a dispute the rider gets the disputed amount back through Stripe, and the driver loses ONLY his share of that amount (disputed amount × his earnings ÷ fare), never the whole ride. If his share of that ride is still held back for the dispute, Movera keeps only that amount from it and the rest is paid to him; anything not covered by a held share is one 'Other' line (an adjustment) on his next weekly payout (drivers.owes when none comes), recorded with its reason (card_dispute_lost) and the trip, so the driver Wallet can show it. Example: a 300 kr ride, 30 kr disputed and lost, his share 80 %: 24 kr is taken, nothing else. Disputes, failed refunds, reversed or failed transfers and a low Stripe balance raise a payment_failed alert for the admin.",
