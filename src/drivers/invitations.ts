@@ -289,7 +289,7 @@ async function underDailyLimit(trx: Trx, fleetId: string, now: Date): Promise<vo
   const rows = await trx.selectFrom("fleet_invitations").select("created_at").where("fleet_id", "=", fleetId).where("direction", "=", "owner_invite").where("created_at", ">", new Date(now.getTime() - DAY)).orderBy("created_at", "desc").limit(INVITES_PER_DAY).execute();
   if (rows.length < INVITES_PER_DAY) return;
   const free = rows[INVITES_PER_DAY - 1]!.created_at.getTime() + DAY - now.getTime();
-  throw new ApiError("rate_limited", `A fleet can send ${INVITES_PER_DAY} invitations in 24 hours. Try again later.`, { reason: "fleet_invite_limit", retryAfterSeconds: Math.max(1, Math.ceil(free / 1000)) });
+  throw new ApiError("rate_limited", `This fleet has sent ${INVITES_PER_DAY} invitations in the last 24 hours. Try again later.`, { reason: "fleet_invite_limit", details: [`max=${INVITES_PER_DAY}`], retryAfterSeconds: Math.max(1, Math.ceil(free / 1000)) });
 }
 
 /** A number that was invited before it had an account: the invites become the new driver's the moment he signs up. */
@@ -358,7 +358,18 @@ async function decide(trx: Trx, row: InvitationRow, status: "accepted" | "declin
   await trx.updateTable("fleet_invitations").set({ status, decided_at: now, decided_by: by, version: row.version + 1, updated_at: now }).where("invitation_id", "=", row.invitation_id).execute();
 }
 
-/** Links the driver to the fleet: the invitation is accepted and every other pending one of his is closed. */
+/**
+ * The driver is in a fleet now (joined it, or started an own one). The driver's requests to other fleets are closed. An
+ * invitation another owner sent only lets go of the driver: nothing in the app any more, nobody can accept it, support
+ * finds the reason by the number, and for that owner it waits and runs out like every other (a row that disappeared
+ * early would tell). So nothing the owner reads changes here, the version neither. A row without a number is closed.
+ */
+export async function closeOtherInvitations(trx: Trx, driverId: string, fleetId: string, now: Date): Promise<void> {
+  await trx.updateTable("fleet_invitations").set({ driver_id: null, updated_at: now }).where("driver_id", "=", driverId).where("status", "=", "pending").where("direction", "=", "owner_invite").where("phone", "is not", null).where("fleet_id", "<>", fleetId).execute();
+  await trx.updateTable("fleet_invitations").set((eb) => ({ status: "cancelled", decided_at: now, decided_by: "system", updated_at: now, version: eb("version", "+", 1) })).where("driver_id", "=", driverId).where("status", "=", "pending").execute();
+}
+
+/** Links the driver to the fleet: the invitation is accepted and closeOtherInvitations does the rest. */
 async function link(trx: Trx, deps: InviteDeps, row: InvitationRow, driver: DriverRow, fleet: FleetRow, by: string, now: Date): Promise<void> {
   void deps;
   if (driver.fleet_id !== null) throw new ApiError("conflict", "The driver is already in a fleet.", { reason: "already_in_fleet" });
@@ -372,13 +383,7 @@ async function link(trx: Trx, deps: InviteDeps, row: InvitationRow, driver: Driv
   const active = await trx.selectFrom("trips").select("trip_id").where("driver_id", "=", driver.driver_id).where("status", "in", [...DRIVER_ASSIGNED]).where(NOT_HELD).executeTakeFirst();
   if (active) throw new ApiError("invalid_transition", "The driver is on a trip; try after it.", { reason: "on_trip" });
   await decide(trx, row, "accepted", by, now);
-  await trx
-    .updateTable("fleet_invitations")
-    .set({ status: "cancelled", decided_at: now, decided_by: "system", updated_at: now })
-    .where("driver_id", "=", driver.driver_id)
-    .where("status", "=", "pending")
-    .where("invitation_id", "<>", row.invitation_id)
-    .execute();
+  await closeOtherInvitations(trx, driver.driver_id, fleet.fleet_id, now);
   await trx.updateTable("drivers").set({ fleet_id: fleet.fleet_id, fleet_linked_at: now, version: driver.version + 1, updated_at: now }).where("driver_id", "=", driver.driver_id).execute();
   const owner = await loadDriver(trx, fleet.owner_driver_id);
   await notify(trx, { audience: "driver", subjectId: driver.driver_id, kind: KIND, title: words("accepted_title", language(driver), ""), body: words("accepted_body", language(driver), fleet.name), deepLink: "movera-driver://fleet", data: { invitationId: row.invitation_id, status: "accepted" } }, now);

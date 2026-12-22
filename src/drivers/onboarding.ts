@@ -16,7 +16,7 @@ import { maskFleetView, maskInvitationView } from "../admin/masking.js";
 import { ONBOARDING, COUNTRY_CURRENCY, COUNTRY_TIME_ZONE, ageAt, cityOf, makeFleetCode, normalizeFleetCode } from "./onboardingRules.js";
 import { driverView, loadDriver, releaseCar, rulesBrokenBy, vehicleFullView, type DriverRow, type VehicleRow } from "./service.js";
 import { coversFleet, loadFleet, ownedFleet, type Admin, type FleetRow } from "./fleets.js";
-import { cancelFleetInvitations, fleetInvitationViews, requestJoin, type InviteDeps } from "./invitations.js";
+import { cancelFleetInvitations, closeOtherInvitations, fleetInvitationViews, requestJoin, type InviteDeps } from "./invitations.js";
 import { notify } from "../notifications/service.js";
 import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 import { onboardingSettings, onboardingSettingsOf, signUpFieldsOf, type OnboardingSettings } from "./onboardingSettings.js";
@@ -459,8 +459,8 @@ export async function startOwnCompany(trx: Trx, driverId: string, body: unknown,
     .execute();
   // v0.18.145: set offline here without the withdraw job: he leaves the airport line now (the line is told).
   if (online) await leaveIfGone(trx, driverId, now);
-  // Requests to join other fleets are his no more.
-  await trx.updateTable("fleet_invitations").set((eb) => ({ status: "cancelled", decided_at: now, decided_by: "system", updated_at: now, version: eb("version", "+", 1) })).where("driver_id", "=", driverId).where("status", "=", "pending").execute();
+  // Requests to join other fleets are his no more; other owners' invitations run out unseen.
+  await closeOtherInvitations(trx, driverId, fleetId, now);
   return driverView(trx, await loadDriver(trx, driverId), "driver", now);
 }
 
