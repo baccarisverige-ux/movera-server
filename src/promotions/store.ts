@@ -59,6 +59,7 @@ export const promotionOffer = (r: PromotionRow): Offer => ({
   startsAt: r.starts_at,
   endsAt: r.ends_at,
   createdAt: r.created_at,
+  roomMinor: Number(r.budget_minor) - Number(r.paid_minor) - Number(r.held_minor),
 });
 
 

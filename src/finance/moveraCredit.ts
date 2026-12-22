@@ -152,11 +152,11 @@ export async function fixMoveraCredit(ex: Executor, trip: StartTrip, now: Date =
  * to collect is never below 0; the part of the discount that no longer fits is not credited and not kept. The stored
  * credit is the one fixed at the start (a trip that never passed boarding is fixed now). 0 on a trip not paid in the car.
  */
-export async function creditAtEnd(ex: Executor, trip: TripRow, fareMinor: number, walletMinor: number, now: Date = new Date(), commissionMinor?: number): Promise<number> {
+export async function creditAtEnd(ex: Executor, trip: TripRow, fareMinor: number, walletMinor: number, now: Date = new Date(), commissionMinor?: number, ceilingMinor: number | null = null): Promise<number> {
   if (trip.payment_method !== "cash") return 0;
   const stored = trip.movera_credit_minor === null || trip.movera_credit_minor === undefined ? await fixMoveraCredit(ex, trip, now) : Number(trip.movera_credit_minor);
   // commissionCap: never above Movera's commission of the final price (an early end may lower it).
-  return Math.max(0, Math.min(stored, fareMinor - walletMinor, commissionCapOf(commissionMinor ?? trip.commission_minor)));
+  return Math.max(0, Math.min(stored, ceilingMinor ?? stored, fareMinor - walletMinor, commissionCapOf(commissionMinor ?? trip.commission_minor)));
 }
 
 /**
@@ -164,8 +164,9 @@ export async function creditAtEnd(ex: Executor, trip: TripRow, fareMinor: number
  * that has a credit switch ON (the wallet-first order or the weekly cap lowered it), the lines with the discount lowered
  * to it (contract.json#moveraCredit.views: the receipt's discount line = the entry to the minor unit). A trip without a
  * credit at its start keeps its lines untouched (the switch OFF: today's trip exactly).
+ * `ceilingMinor`: a promotion's discount on the ride as it ended (promotions/wire.ts discountAtEnd); its line always follows.
  */
-export async function creditEndSet(ex: Executor, trip: TripRow, fareMinor: number, walletMinor: number, fareLinesIn: unknown, now: Date, commissionMinor?: number): Promise<{ moveraCredit: number; set: { movera_credit_minor: number; fare_lines?: string } }> {
+export async function creditEndSet(ex: Executor, trip: TripRow, fareMinor: number, walletMinor: number, fareLinesIn: unknown, now: Date, commissionMinor?: number, ceilingMinor: number | null = null): Promise<{ moveraCredit: number; set: { movera_credit_minor: number; fare_lines?: string } }> {
   // A ride moved to card (payments/cardPays.ts): no credit, but its discount line keeps the same order and ceiling (the
   // wallet first, never above Movera's commission), so the receipt shows exactly what the card did not pay.
   if (isCardMethod(trip.payment_method)) {
@@ -174,8 +175,8 @@ export async function creditEndSet(ex: Executor, trip: TripRow, fareMinor: numbe
   }
   const fixedNow = trip.movera_credit_minor === null || trip.movera_credit_minor === undefined;
   const started = trip.payment_method !== "cash" ? 0 : fixedNow ? await fixMoveraCredit(ex, trip, now) : Number(trip.movera_credit_minor);
-  const moveraCredit = trip.payment_method !== "cash" ? 0 : Math.max(0, Math.min(started, fareMinor - walletMinor, commissionCapOf(commissionMinor ?? trip.commission_minor)));
-  const lowered = started > 0 || (fixedNow && trip.payment_method === "cash" && (await moveraCreditOn(ex, trip.zone_id))) ? lowerMoveraLines(fareLinesIn ?? trip.fare_lines, moveraCredit) : null;
+  const moveraCredit = trip.payment_method !== "cash" ? 0 : Math.max(0, Math.min(started, ceilingMinor ?? started, fareMinor - walletMinor, commissionCapOf(commissionMinor ?? trip.commission_minor)));
+  const lowered = ceilingMinor !== null || started > 0 || (fixedNow && trip.payment_method === "cash" && (await moveraCreditOn(ex, trip.zone_id))) ? lowerMoveraLines(fareLinesIn ?? trip.fare_lines, moveraCredit) : null;
   return { moveraCredit, set: { movera_credit_minor: moveraCredit, ...(lowered ? { fare_lines: JSON.stringify(lowered) } : {}) } };
 }
 

@@ -1,14 +1,17 @@
 import { sql } from "kysely";
 import type { Executor, Trx } from "../db/db.js";
-import { moveraCreditOn } from "../finance/moveraCredit.js";
+import { moveraCreditOn, moveraDiscountOf } from "../finance/moveraCredit.js";
 import { ApiError } from "../http/errors.js";
 import { cardDiscountPaid } from "../payments/cardPays.js";
 import { zoneCountry } from "../notifications/noticeLanguage.js";
 import { TERMINAL } from "../rules/transitions.js";
 import { canUse } from "./enrol.js";
-import { discountableMinor, discountLine, pickDiscount, type AppliedDiscount, type Offer } from "./engine.js";
+import { amountWith, discountableMinor, discountLine, pickDiscount, type AppliedDiscount, type Offer } from "./engine.js";
 import { sqlGroups } from "./groupsAdapter.js";
-import { checkAtBoard, countHold, placeHold, releaseHold, repriceHold } from "./holds.js";
+import { checkAtBoard, countHold, discountStillThere, openHoldOf, placeHold, releaseHold, repriceHold } from "./holds.js";
+import { discountFareLine } from "./ports.js";
+import { contractAtLeast } from "../drivers/reminders.js";
+import { isCardMethod } from "../payments/cardZone.js";
 import { judgedAt } from "./lock.js";
 import { freeUsedUpSlots, handOver } from "./handover.js";
 import { releaseSlots } from "./slots.js";
@@ -26,7 +29,7 @@ import { promotionsEnabled } from "./switch.js";
  *   free end  trips/commands.ts applyCommand        releaseTripDiscount (cancel, no driver, no-show: budget and ride back)
  *   clean-up  jobs/housekeeping.ts                  sweepPromotions   (safety net + promotions past their end)
  * Owner rules: Movera never pays from its own pocket (discount = min(percent, cap per ride, Movera's commission on the
- * ride), at the quote and at board here; at the paid end by Lane B's creditAtEnd); pay in the car only for now (the other methods are plan job 3, O1); the wallet pays first, the discount after (D4: the credit is
+ * ride), at the quote and at board here; at the paid end by Lane B's creditAtEnd); every method the zone offers (plan job 3, contract 0.18.247; a card app from DISCOUNT_ANY_METHOD_SINCE on); the wallet pays first, the discount after (D4: the credit is
  * min(discount, fare − wallet), Lane B creditAtEnd); the driver ledger is Lane B's (promotions never write it).
  */
 
@@ -52,15 +55,23 @@ export async function promotionsOn(ex: Executor, zoneId: string | null): Promise
 export type QuoteDiscounter = (quote: { quoteId: string; categoryId: string; fareLines: ReadonlyArray<Line>; distanceMeters: number; commissionMinor: number }) => Promise<QuoteDiscountView | null>;
 
 /**
- * The discount of each price of one POST /quotes, or null when there is nothing to give (switch off, another payment
- * method, no running promotion the rider can use): then createQuotes does nothing more and the answer is today's.
+ * Plan job 3 (Fable 1's rule R1 / R14, contract 0.18.247): the discount works with pay in the car and with every card
+ * method. An app of an older contract does not show a card price with a discount, so it gets one only for pay in the car.
+ */
+export const DISCOUNT_ANY_METHOD_SINCE = "0.18.247";
+const methodTakesDiscount = (paymentMethod: string, contractVersion: unknown): boolean =>
+  paymentMethod === "cash" || (isCardMethod(paymentMethod) && contractAtLeast(contractVersion, DISCOUNT_ANY_METHOD_SINCE));
+
+/**
+ * The discount of each price of one POST /quotes, or null when there is nothing to give (switch off, a payment
+ * method that takes none, no running promotion the rider can use): then createQuotes does nothing more and the answer is today's.
  * The rider is enrolled on this first qualifying look (enrol.ts); a booked ride is judged at its pickup time.
  */
 export async function quoteDiscounter(
   trx: Trx,
-  input: { riderId: string; zoneId: string; currency: string; paymentMethod: string | null | undefined; pickupAt: Date | null; now: Date },
+  input: { riderId: string; zoneId: string; currency: string; paymentMethod: string | null | undefined; pickupAt: Date | null; now: Date; contractVersion?: unknown },
 ): Promise<QuoteDiscounter | null> {
-  if (input.paymentMethod != null && input.paymentMethod !== "cash") return null;
+  if (input.paymentMethod != null && !methodTakesDiscount(input.paymentMethod, input.contractVersion)) return null;
   if (!(await promotionsOn(trx, input.zoneId))) return null;
   const country = (await zoneCountry(trx, input.zoneId))!;
   const at = judgedAt(input.pickupAt, input.now);
@@ -78,29 +89,37 @@ export async function quoteDiscounter(
   };
 }
 
+const appliedOf = (quote: object): AppliedDiscount | null => (quote as { applied_discount?: AppliedDiscount | null }).applied_discount ?? null;
+/** The discount a quote carries, in minor units (0 = none). */
+export const quoteDiscountMinor = (quote: object): number => appliedOf(quote)?.amountMinor ?? 0;
+
 /**
- * Plan job 3 (B12b): may this quote be booked with this payment method? A quote with a discount only with pay in the car
- * for now (the credit to the driver exists only there; the other methods are O1). Read only. Asked before a card hold is placed (trips/service.ts prepareBookingHold) and again, by
- * holdAtBooking, in the booking transaction.
+ * May this quote be booked with this payment method by this app (R14)? Read only. Asked before a card hold is placed
+ * (trips/service.ts prepareBookingHold) and again, by holdAtBooking, in the booking transaction.
  */
-export function discountAllowsMethod(quote: object, paymentMethod: string): boolean {
-  return ((quote as { applied_discount?: AppliedDiscount | null }).applied_discount ?? null) === null || paymentMethod === "cash";
+export const discountAllowsMethod = (quote: object, paymentMethod: string, contractVersion: unknown): boolean =>
+  appliedOf(quote) === null || methodTakesDiscount(paymentMethod, contractVersion);
+
+/** Read only, before a card hold is placed for the lower price: can the quote's discount still be held? True without one. */
+export async function discountCanBeHeld(ex: Executor, quote: { zone_id: string }, riderId: string): Promise<boolean> {
+  const applied = appliedOf(quote);
+  return applied === null || ((await promotionsOn(ex, quote.zone_id)) && (await discountStillThere(ex, applied, riderId)));
 }
 
 /**
  * At booking, before the trip row is written: holds the quote's discount (budget and the rider's rides under the
  * promotion's row lock) and returns the trip's fare lines with the discount memo line (Lane B's source). null = the quote
  * had no discount: the caller keeps the quote's lines, today's booking. A discount that can no longer be held (the
- * promotion ended or paused, the budget or the rider's rides are used, a switch went off, not pay-in-car) refuses the
+ * promotion ended or paused, the budget or the rider's rides are used, a switch went off, an app that may not) refuses the
  * booking with 409 discount_not_available, so the rider never books at a price he was not shown: the app asks a new quote.
  */
 export async function holdAtBooking(
   trx: Trx,
-  input: { quote: { quote_id: string; zone_id: string; currency: string; expires_at: Date; fare_lines: unknown }; tripId: string; riderId: string; paymentMethod: string; now: Date },
+  input: { quote: { quote_id: string; zone_id: string; currency: string; expires_at: Date; fare_lines: unknown }; tripId: string; riderId: string; paymentMethod: string; now: Date; contractVersion?: unknown },
 ): Promise<string | null> {
-  const applied = (input.quote as { applied_discount?: AppliedDiscount | null }).applied_discount ?? null;
+  const applied = appliedOf(input.quote);
   if (applied === null) return null;
-  if (!discountAllowsMethod(input.quote, input.paymentMethod)) throw NOT_AVAILABLE();
+  if (!discountAllowsMethod(input.quote, input.paymentMethod, input.contractVersion)) throw NOT_AVAILABLE();
   if (!(await promotionsOn(trx, input.quote.zone_id))) throw NOT_AVAILABLE();
   const hold = await placeHold(trx, { applied, riderId: input.riderId, quoteId: input.quote.quote_id, tripId: input.tripId, currency: input.quote.currency, expiresAt: input.quote.expires_at, now: input.now });
   if (!hold.ok) throw NOT_AVAILABLE();
@@ -166,6 +185,22 @@ export async function keepTripDiscount(
   const base = discountableMinor(lines.map((l) => ({ code: l.code, amountMinor: l.amount.amountMinor })));
   const line = await repriceHold(trx, { tripId: trip.trip_id, newBaseMinor: base, commissionMinor: Number(set.commission_minor ?? trip.commission_minor ?? 0), now });
   if (line !== null) set.fare_lines = JSON.stringify([...lines, line]);
+}
+
+/**
+ * Every paid end (Fable 1's rule R16 a): the discount is at most the booked % and cap on the ride part as it ended, at most
+ * what the ride showed until now, and at most what is held in the budget. The line is put on the ending lines (an early end
+ * rebuilds them without it), for every method; the wallet and Movera's commission then lower it (creditEndSet), and what
+ * is cut goes back to the budget (settleTripDiscount). Null = no open discount: today's end.
+ */
+export async function discountAtEnd(ex: Executor, trip: { trip_id: string; fare_lines: unknown }, endingLines: unknown): Promise<{ fareLines: string; ceilingMinor: number } | null> {
+  const hold = await openHoldOf(ex, trip.trip_id);
+  if (hold === null) return null;
+  const lines = withoutDiscount(endingLines ?? trip.fare_lines);
+  const base = discountableMinor(lines.map((l) => ({ code: l.code, amountMinor: Number(l.amount.amountMinor) })));
+  const ceilingMinor = Math.max(0, Math.min(moveraDiscountOf(trip.fare_lines), hold.heldMinor, amountWith(hold, base)));
+  const line = discountFareLine(ceilingMinor, hold.currency, { type: "promotion", id: hold.sourceId });
+  return { fareLines: JSON.stringify(line ? [...lines, line] : lines), ceilingMinor };
 }
 
 /** One promotions step in a savepoint: an error rolls back only the step, never the trip end (the sweep settles it later). */

@@ -194,7 +194,7 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
   const batchId = newId("qbt", now.getTime());
   // 2026-12-14 (contract.json#pickupLock.circle): every quote of the answer carries the radius of its circle.
   const lockMeters = await quotePickupLockMeters(trx, zone.zoneId, pricing.scope ?? zone.zoneId, pricing.document);
-  const discounter = await quoteDiscounter(trx, { riderId, zoneId: zone.zoneId, currency: pricing.document.currency, paymentMethod: body.paymentMethod, pickupAt: kind === "scheduled" ? new Date(body.scheduledAt!) : null, now });
+  const discounter = await quoteDiscounter(trx, { riderId, zoneId: zone.zoneId, currency: pricing.document.currency, paymentMethod: body.paymentMethod, pickupAt: kind === "scheduled" ? new Date(body.scheduledAt!) : null, now, contractVersion: options.contractVersion });
   for (const categoryId of wanted) {
     const category = pricing.document.categories[categoryId];
     if (category === undefined || !category.enabled) {
@@ -282,9 +282,9 @@ export async function createQuotes(trx: Trx, deps: { router: Router }, riderId: 
   if (body.lockFromQuoteId !== undefined) await applyPickupLock(trx, body, riderId, zone, extras, quotes, now);
   const warning = await samePointWarning(trx, zone.zoneId, body);
   // Fable research M1 (contract.json#cardPayments.holdShown): in a zone with card on, each quote names the amount a card
-  // booking holds (price + the hold %, rounded up), shown above the confirm button. Prices and cash quotes are unchanged.
+  // booking holds (price less the discount + the hold %, rounded up), shown above the confirm button. Prices and cash quotes are unchanged.
   const holdPct = await shownHoldPercentOf(trx, zone.zoneId);
-  if (holdPct !== null) for (const q of quotes) q.cardHold = { amount: { amountMinor: holdAmountOf(q.total.amountMinor, holdPct), currency: q.total.currency } };
+  if (holdPct !== null) for (const q of quotes) q.cardHold = { amount: { amountMinor: holdAmountOf(Math.max(0, q.total.amountMinor - (q.appliedDiscount?.amount.amountMinor ?? 0)), holdPct), currency: q.total.currency } };
   return { quotes, zoneId: zone.zoneId, serverTime: now.toISOString(), ...(warning ? { warnings: [warning] } : {}) };
 }
 

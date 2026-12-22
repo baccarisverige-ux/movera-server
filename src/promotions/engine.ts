@@ -25,6 +25,8 @@ export type Offer = {
   startsAt: Date;
   endsAt: Date;
   createdAt: Date;
+  /** What is left of the promotion's budget now (budget − paid − held); absent = not limited here. */
+  roomMinor?: number;
 };
 
 /**
@@ -67,7 +69,7 @@ export function amountFor(offer: Offer, price: PriceInput): { amountMinor: numbe
   const base = discountableMinor(price.fareLines);
   if (base < offer.minFareMinor) return { refused: "min_fare" };
   if (price.distanceMeters < offer.minDistanceMeters) return { refused: "min_distance" };
-  const amountMinor = withinCommission(amountWith(offer, base), price.commissionMinor);
+  const amountMinor = Math.min(withinCommission(amountWith(offer, base), price.commissionMinor), Math.max(0, offer.roomMinor ?? Number.MAX_SAFE_INTEGER));
   return amountMinor > 0 ? { amountMinor } : { refused: "nothing_to_discount" };
 }
 

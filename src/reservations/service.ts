@@ -1,3 +1,4 @@
+import { keepTripDiscount } from "../promotions/wire.js";
 import { blockedDriversFor } from "../blockedPairs/service.js";
 import { overOwesLimit } from "../drivers/owes.js";
 import { NOT_HELD } from "./view.js";
@@ -618,6 +619,8 @@ export async function rescheduleTrip(trx: Trx, riderId: string, tripId: string, 
   await trx.updateTable("quotes").set({ used_at: now }).where("quote_id", "=", quote.quote_id).execute();
   if (trip.status === "accepted" && trip.driver_id) {
     // Owner BL-Q6: the driver who holds it is asked "Keep it at the new time?"; it stays his until he says No or the time runs out.
+    // The held discount stays on the new price's lines, as in every other change of a ride (contract 0.18.247, R16 d).
+    await keepTripDiscount(trx, trip, money, now);
     await trx.updateTable("trips").set({ ...money, version: trip.version + 1, updated_at: now }).where("trip_id", "=", tripId).execute();
     let changed = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
     const plan = planOf(now, changed.scheduled_at!, s);
