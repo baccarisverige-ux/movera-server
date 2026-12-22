@@ -291,6 +291,58 @@ describe("the setting of the zone (DispatchDocument.searchStopAfterMin)", () => 
   });
 });
 
+describe("'No driver nearby' and the limit (contract.json#dispatch.searchStop.nearbyStep)", () => {
+  afterEach(() => setDispatch({ searchStopAfterMin: 15, noDriverNearby: { on: true, afterSec: 300, message: "No driver nearby." } }));
+  /** The kinds of every search step the rider's app was sent for this ride, in order. */
+  const shown = async (tripId: string) => (await sim.db.selectFrom("trip_events").select("projection").where("trip_id", "=", tripId).orderBy("sequence").execute())
+    .map((e) => ((e.projection as Json | null)?.["searchStep"] as Json | undefined)?.["kind"]).filter((k) => k !== undefined);
+
+  for (const [minutes, name] of [[10, "at the same moment as the limit"], [12, "after the limit"]] as const) {
+    it(`set ${name}: the step is never shown, the ride ends at the limit`, async () => {
+      await setDispatch({ searchStopAfterMin: 10, noDriverNearby: { on: true, afterSec: minutes * 60, message: "No driver nearby." } });
+      const { tripId } = await rider.book();
+      await sim.advance(10 * 60 - 5);
+      expect(await status(tripId)).toMatch(OPEN);
+      await sim.advance(3 * 60);
+      expect(await status(tripId)).toBe("expired");
+      expect(await shown(tripId)).not.toContain("no_driver_nearby");
+      expect((await rider.trip(tripId)).searchStep).toMatchObject({ kind: "no_driver_found" });
+    });
+  }
+
+  it("set before the limit: the step is shown, then the ride ends", async () => {
+    await setDispatch({ searchStopAfterMin: 10, noDriverNearby: { on: true, afterSec: 9 * 60, message: "No driver nearby." } });
+    const { tripId } = await rider.book();
+    await sim.advance(9 * 60 + 5);
+    expect(await shown(tripId)).toContain("no_driver_nearby");
+    await sim.advance(60);
+    expect(await status(tripId)).toBe("expired");
+  });
+});
+
+describe("a zone with no published dispatch rules (contract.json#dispatch.searchStop.noRules)", () => {
+  it("10 minutes, the same end: end time, no_driver_found, one push", async () => {
+    const live = await sim.db.selectFrom("config_live").selectAll().where("doc", "=", "dispatch").execute();
+    await sim.db.deleteFrom("config_live").where("doc", "=", "dispatch").execute();
+    forgetLiveDocuments();
+    try {
+      const { tripId } = await rider.book();
+      await sim.advance(10 * 60 - 10);
+      expect(await status(tripId)).toMatch(OPEN);
+      await sim.advance(60);
+      const trip = await row(tripId);
+      expect(trip.status).toBe("expired");
+      expect(trip.ended_at).not.toBeNull();
+      expect((await rider.trip(tripId)).searchStep).toMatchObject({ kind: "no_driver_found" });
+      const moments = (await sim.db.selectFrom("notifications").select("data").where("trip_id", "=", tripId).where("audience", "=", "rider").execute()).map((n) => (n.data as Json | null)?.["moment"]);
+      expect(moments.filter((m) => m === "no_driver_found")).toHaveLength(1);
+    } finally {
+      await sim.db.insertInto("config_live").values(live.map((r) => ({ ...r, document: JSON.stringify(r.document) }))).execute();
+      forgetLiveDocuments();
+    }
+  });
+});
+
 describe("the setting is kept (an admin page of before this version leaves it out)", () => {
   it("a save without the field keeps the stored number", async () => {
     await setDispatch({ searchStopAfterMin: 45 });
