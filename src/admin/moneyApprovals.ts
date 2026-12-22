@@ -10,7 +10,7 @@ import { createPayoutAdjustment, type PayoutAdjustmentBody } from "./payoutDetai
 import { approvePayoutRun, createPayout, makePayouts } from "./payouts.js";
 import type { SecondFactorProof } from "./secondFactor.js";
 import { adminDriverBonus, adminReverseNoShow } from "./trips.js";
-import { endAtLeaving } from "../payments/companyStop.js";
+import { insideCompany } from "../payments/companyStop.js";
 
 /**
  * v0.18.226 P1 step 4 Part B (contract.json#adminApproval.partB; owner 2026-12-17 Q-A / Q-B1 / Q-B2): the second
@@ -132,8 +132,7 @@ registerApprovalHandler(WALLET_CREDIT_ACTION, async (trx, payload, approvedBy, r
 /* ---- (6) a payout made by hand: per driver, rolling 24 h; zone = the driver's zone; payout_changed at approval */
 type PayoutCreateBody = { driverId: string; from: string; to: string; note?: string };
 export async function payoutPreview(trx: Trx, body: PayoutCreateBody, now: Date): Promise<Array<{ amountMinor: number; currency: string }>> {
-  const from = new Date(body.from);
-  const to = await endAtLeaving(trx, body.driverId, from, new Date(body.to));
+  const { from, to } = await insideCompany(trx, body.driverId, new Date(body.from), new Date(body.to));
   return dryRun(trx, async () => (await makePayouts(trx, { driverId: body.driverId, from, to, source: "manual", by: null }, now)).map((p) => ({ amountMinor: Number(p.amount_minor), currency: p.currency })).sort((a, b) => a.currency.localeCompare(b.currency)));
 }
 export async function payoutCreateGated(trx: Trx, who: Principal, body: PayoutCreateBody & Gate, now: Date) {
