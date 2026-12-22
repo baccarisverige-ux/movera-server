@@ -49,7 +49,22 @@ export async function connectPayoutFailed(trx: Executor, event: { account?: stri
   await alertOnce(trx, `payout_failed:${String(o["id"] ?? "")}`, { driverId: account?.driver_id ?? null, title: "A driver's bank payout failed", detail: `${event.account ?? ""} · ${String(o["failure_code"] ?? o["failure_message"] ?? "")}` }, now);
 }
 
-export async function handleCardEvent(trx: Trx, event: { type: string; data: { object: Obj } }, now: Date): Promise<boolean> {
+/**
+ * B1 (PROD 2026-12-21): the part of a ride charge that was only held and released, never a refund. Before Stripe's API
+ * version 2025-03-31.basil a cancelled hold and the not captured part of a hold are inside the charge's amount_refunded
+ * (docs.stripe.com/changelog/basil/2025-03-31/remove-refund-from-partial-capture-and-payment-cancellation-flow); from that
+ * version on they are not. Any doubt (no / newer version, a missing amount, captured without an amount) = 0, so the alert
+ * is raised, never hidden. amount_captured is null after a cancel.
+ */
+const RELEASE_NOT_REFUND_SINCE = "2025-03-31";
+export function releasedInRefunded(apiVersion: unknown, charge: Obj): number {
+  if (typeof apiVersion !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(apiVersion) || apiVersion.slice(0, 10) >= RELEASE_NOT_REFUND_SINCE) return 0;
+  const amount = charge["amount"];
+  const captured = charge["amount_captured"] === null && charge["captured"] !== true ? 0 : charge["amount_captured"];
+  return typeof amount === "number" && typeof captured === "number" ? Math.max(0, amount - captured) : 0;
+}
+
+export async function handleCardEvent(trx: Trx, event: { type: string; api_version?: unknown; data: { object: Obj } }, now: Date): Promise<boolean> {
   const o = event.data?.object ?? {};
   switch (event.type) {
     case "charge.dispute.created":
@@ -174,7 +189,8 @@ export async function handleCardEvent(trx: Trx, event: { type: string; data: { o
       const ours = await trx.selectFrom("card_ops").select(["payload"]).where("kind", "=", "refund").where("ref_id", "=", trip.trip_id).where("status", "in", ["pending", "done"]).execute();
       const known = ours.reduce((sum, r) => sum + ((r.payload as { paymentIntentId?: string; amountMinor?: number } | null)?.paymentIntentId === intentId ? Number((r.payload as { amountMinor?: number }).amountMinor ?? 0) : 0), 0);
       const refunded = Number(o["amount_refunded"] ?? 0);
-      if (refunded > known) await alertOnce(trx, `refund_outside:${String(o["id"])}:${refunded}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: "A card refund was made outside Movera", detail: `${intentId} · ${refunded} refunded at Stripe, ${known} by Movera` }, now);
+      const released = releasedInRefunded(event.api_version, o);
+      if (refunded - released > known) await alertOnce(trx, `refund_outside:${String(o["id"])}:${refunded}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: "A card refund was made outside Movera", detail: `${intentId} · ${refunded} refunded at Stripe, ${released} of it a released hold, ${known} by Movera` }, now);
       return true;
     }
     case "transfer.reversed":

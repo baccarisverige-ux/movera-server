@@ -4,6 +4,7 @@ import { alertOnce } from "./cardEvents.js";
 import { notBackedOff, stripeOnce } from "./cardOps.js";
 import type { StripeApi } from "./stripe.js";
 import "./cardSchema.js";
+import { dropSmallDebt } from "./cardDebtSmall.js";
 
 /**
  * Fable 2 M1 (contract.json#cardPayments.refunds): the card part of a refund.
@@ -105,6 +106,7 @@ export async function queueTripRefund(trx: Trx, trip: { trip_id: string; payment
       .set(rest > 0 ? { amount_minor: rest } : { status: "waived", next_retry_at: null, paid_at: now, paid_by: "refund" })
       .where("debt_id", "=", debt.debt_id)
       .execute();
+    if (rest > 0) await dropSmallDebt(trx, debt.debt_id, now); // a rest too small to charge: Movera carries it
   }
   const queued = left > 0 ? await queueCardRefund(trx, trip.trip_id, left, now) : 0;
   return { debtCut, queued };

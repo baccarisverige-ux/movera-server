@@ -4,6 +4,7 @@ import { ApiError } from "../http/errors.js";
 import { readOwnTrip } from "../trips/commands.js";
 import { claimOp, recordOp } from "./cardOps.js";
 import { holdAmountOf } from "./cardZone.js";
+import { cardPays } from "./cardPays.js";
 import { cancelHoldQuietly, cancelLogged, cardFlows, customerOf, declined, HOLD_LIFETIME_MS, holdPercentOf } from "./rideCard.js";
 import { CardDeclined, type CardIntent, type StoredIntent } from "./stripe.js";
 import "./cardSchema.js";
@@ -25,7 +26,7 @@ import { longRideRoom } from "../trips/longRideState.js";
  */
 export type PreparedExtra = { intentId: string; amountMinor: number; holdEnd: Date };
 
-/** The new price of a route change: its total and its fare lines. */
+/** The new price of a route change: its total and its fare lines (Movera's discount line stays on them). */
 export type NewPrice = { total_minor: unknown; fare_lines: unknown };
 
 /** The extra card hold a route change to a new price needs on top of what is held (0 when covered or not a held card ride). */
@@ -35,7 +36,7 @@ export async function neededExtra(ex: Executor, trip: TripRow, price: NewPrice, 
   const mainLive = trip.hold_expires_at === null || trip.hold_expires_at.getTime() > now.getTime();
   const cover = (mainLive ? Number(trip.hold_amount_minor ?? 0) : 0) + extras.filter((x) => x.hold_expires_at.getTime() > now.getTime()).reduce((sum, x) => sum + Number(x.amount_minor), 0);
   // v0.18.236 (longRide): an accepted higher limit is held on top of the price, also after a later route change.
-  const newDue = Math.max(0, Number(price.total_minor) - Number(trip.wallet_applied_minor ?? 0)) + longRideRoom(trip);
+  const newDue = cardPays({ fare_minor: Number(price.total_minor) + longRideRoom(trip), wallet_applied_minor: trip.wallet_applied_minor, fare_lines: price.fare_lines });
   if (newDue <= cover) return 0;
   return Math.max(0, holdAmountOf(newDue, await holdPercentOf(ex, trip.zone_id)) - cover);
 }
@@ -49,9 +50,9 @@ export async function neededExtra(ex: Executor, trip: TripRow, price: NewPrice, 
  */
 export async function prepareExtraHold(db: Db, riderId: string, tripId: string, routeQuoteId: string, now: Date, paymentIntentId?: string): Promise<PreparedExtra | null> {
   const trip = await readOwnTrip(db, tripId, { actor: "rider", subjectId: riderId });
-  const quote = await db.selectFrom("route_quotes").select(["total_minor", "used_at"]).where("route_quote_id", "=", routeQuoteId).where("trip_id", "=", tripId).executeTakeFirst();
+  const quote = await db.selectFrom("route_quotes").select(["total_minor", "fare_lines", "used_at"]).where("route_quote_id", "=", routeQuoteId).where("trip_id", "=", tripId).executeTakeFirst();
   if (!quote || quote.used_at !== null) return null; // the transaction gives the answer
-  const amount = await neededExtra(db, trip, { total_minor: quote.total_minor, fare_lines: null }, now);
+  const amount = await neededExtra(db, trip, quote, now);
   if (amount <= 0) return null;
   const card = cardFlows();
   if (!card) throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });

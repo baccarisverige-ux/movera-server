@@ -59,85 +59,85 @@ beforeEach(async () => {
 
 describe("W1: above the hold, ONE off-session charge of the full rest", () => {
   it("(1) the Stripe fake sees exactly one charge of the full rest, never a smaller amount, also after 3 reruns", async () => {
-    const tripId = await endedCardTrip(200, 150);
+    const tripId = await endedCardTrip(2000, 1500);
     fake.state.declineCharge = true;
     await sweep();
     for (let i = 0; i < 3; i++) await sweep(new Date(sim.clock.now.getTime() + (i + 1) * 60_000));
-    expect(charges()).toEqual([{ amountMinor: 50, key: `ride_extra:${tripId}:50` }]);
-    expect(fake.ops("capture").map((c) => c["amountMinor"])).toEqual([150]);
+    expect(charges()).toEqual([{ amountMinor: 500, key: `ride_extra:${tripId}:500` }]);
+    expect(fake.ops("capture").map((c) => c["amountMinor"])).toEqual([1500]);
   });
   it("(1b) a charge lost in an outage is sent again under the SAME key and amount, never a smaller one", async () => {
-    const tripId = await endedCardTrip(200, 150);
+    const tripId = await endedCardTrip(2000, 1500);
     fake.state.chargeOutages = 1;
     fake.state.declineCharge = true;
     await sweep();
     for (let i = 0; i < 3; i++) await sweep(new Date(sim.clock.now.getTime() + (i + 1) * 3_600_000));
-    expect(new Set(charges().map((c) => JSON.stringify(c)))).toEqual(new Set([JSON.stringify({ amountMinor: 50, key: `ride_extra:${tripId}:50` })]));
-    expect((await debtOf(tripId))?.amount_minor).toBe("50");
+    expect(new Set(charges().map((c) => JSON.stringify(c)))).toEqual(new Set([JSON.stringify({ amountMinor: 500, key: `ride_extra:${tripId}:500` })]));
+    expect((await debtOf(tripId))?.amount_minor).toBe("500");
   });
   it("(2) refused: debt = due − captured, tries 0, no try row (W1 not counted), no 1 h retry time", async () => {
-    const tripId = await endedCardTrip(200, 150);
+    const tripId = await endedCardTrip(2000, 1500);
     fake.state.declineCharge = true;
     await sweep();
     const debt = (await debtOf(tripId))!;
-    expect(debt).toMatchObject({ amount_minor: "50", status: "open", retries: 0, next_retry_at: null, last_try_at: null, stop_reason: null });
+    expect(debt).toMatchObject({ amount_minor: "500", status: "open", retries: 0, next_retry_at: null, last_try_at: null, stop_reason: null });
     expect(await triesOf(debt.debt_id)).toBe(0);
-    expect((await rider.get("/rider/card-debts")).body["debts"]).toEqual(expect.arrayContaining([expect.objectContaining({ tripId, amount: sek(50), status: "open", nextRetryAt: null })]));
+    expect((await rider.get("/rider/card-debts")).body["debts"]).toEqual(expect.arrayContaining([expect.objectContaining({ tripId, amount: sek(500), status: "open", nextRetryAt: null })]));
   });
   it("(2b) the charge goes through: no debt", async () => {
-    const tripId = await endedCardTrip(200, 150);
+    const tripId = await endedCardTrip(2000, 1500);
     await sweep();
-    expect(charges()).toEqual([{ amountMinor: 50, key: `ride_extra:${tripId}:50` }]);
+    expect(charges()).toEqual([{ amountMinor: 500, key: `ride_extra:${tripId}:500` }]);
     expect(await debtOf(tripId)).toBeUndefined();
-    expect(fake.totalPaid()).toBe(200);
+    expect(fake.totalPaid()).toBe(2000);
   });
   it("(3) the hold is gone: one charge of the whole due; refused = the whole due is the debt", async () => {
-    const tripId = await endedCardTrip(200, 250);
+    const tripId = await endedCardTrip(2000, 2500);
     await db().updateTable("trips").set({ hold_expires_at: sim.clock.now }).where("trip_id", "=", tripId).execute();
     fake.state.declineCharge = true;
     await sweep();
     expect(fake.ops("capture")).toEqual([]);
-    expect(charges()).toEqual([{ amountMinor: 200, key: `ride_extra:${tripId}:200` }]);
-    expect((await debtOf(tripId))).toMatchObject({ amount_minor: "200", status: "open", next_retry_at: null });
+    expect(charges()).toEqual([{ amountMinor: 2000, key: `ride_extra:${tripId}:2000` }]);
+    expect((await debtOf(tripId))).toMatchObject({ amount_minor: "2000", status: "open", next_retry_at: null });
   });
   it("(3b) Stripe refuses the capture: one charge of the whole due; refused = the whole due is the debt", async () => {
-    const tripId = await endedCardTrip(200, 250);
+    const tripId = await endedCardTrip(2000, 2500);
     fake.state.refuseCapture = true;
     fake.state.declineCharge = true;
     await sweep();
-    expect(charges()).toEqual([{ amountMinor: 200, key: `ride_extra:${tripId}:200` }]);
-    expect((await debtOf(tripId))).toMatchObject({ amount_minor: "200", status: "open" });
+    expect(charges()).toEqual([{ amountMinor: 2000, key: `ride_extra:${tripId}:2000` }]);
+    expect((await debtOf(tripId))).toMatchObject({ amount_minor: "2000", status: "open" });
   });
 });
 
 describe("(4) a refund lowers the card debt first", () => {
   it("part of the debt: lowered, still open, nothing back to the card", async () => {
-    const tripId = await endedCardTrip(200, 150);
+    const tripId = await endedCardTrip(2000, 1500);
     fake.state.declineCharge = true;
     await sweep();
-    await refund(tripId, 20);
+    await refund(tripId, 200);
     fake.reset();
     await sweep();
-    expect((await debtOf(tripId))).toMatchObject({ amount_minor: "30", status: "open" });
+    expect((await debtOf(tripId))).toMatchObject({ amount_minor: "300", status: "open" });
     expect(fake.refunds).toEqual([]);
   });
   it("covers it: waived, the rest goes back to the card", async () => {
-    const tripId = await endedCardTrip(200, 150);
+    const tripId = await endedCardTrip(2000, 1500);
     fake.state.declineCharge = true;
     await sweep();
-    await refund(tripId, 80);
+    await refund(tripId, 800);
     fake.reset();
     await sweep();
     expect((await debtOf(tripId))).toMatchObject({ status: "waived" });
-    expect(fake.refunds.map((r) => r.amountMinor)).toEqual([30]);
+    expect(fake.refunds.map((r) => r.amountMinor)).toEqual([300]);
   });
   it("a disputed debt is lowered too (debtWallet.refund) and stays disputed", async () => {
-    const tripId = await endedCardTrip(200, 150);
+    const tripId = await endedCardTrip(2000, 1500);
     fake.state.declineCharge = true;
     await sweep();
     await db().updateTable("rider_card_debts").set({ status: "disputed", disputed_reason: "rider objects", disputed_at: sim.clock.now, disputed_by: "adm_test" }).where("trip_id", "=", tripId).execute();
-    await refund(tripId, 20);
-    expect((await debtOf(tripId))).toMatchObject({ amount_minor: "30", status: "disputed" });
+    await refund(tripId, 200);
+    expect((await debtOf(tripId))).toMatchObject({ amount_minor: "300", status: "disputed" });
   });
 });
 

@@ -1,5 +1,7 @@
 import { exponentOf, moneyText, type CurrencyCode } from "../rules/money.js";
 import { queueTripRefund } from "../payments/rideCard.js";
+import { cardPays } from "../payments/cardPays.js";
+import { isCardMethod } from "../payments/cardZone.js";
 import { tripTerms } from "../trips/ride.js";
 import { notify } from "../notifications/service.js";
 import { sql } from "kysely";
@@ -587,9 +589,11 @@ export function refundView(r: { refund_id: string; trip_id: string; currency: st
 
 /**
  * What the rider paid on a paid trip end: on a pay-in-car trip the cash taken + the wallet part; on a card / in-app trip
- * the whole fare (the card paid fare − wallet, BQ-M25: no cash is booked there). An old row without counted cash: the fare.
+ * the whole fare (the card paid fare − wallet, BQ-M25: no cash is booked there), less Movera's discount on a ride moved to
+ * card (cardPays: the card never paid that part). An old row without counted cash: the fare.
  */
-export function paidByRider(trip: Pick<TripRow, "payment_method" | "fare_minor" | "cash_collected_minor" | "wallet_applied_minor">): number {
+export function paidByRider(trip: Pick<TripRow, "payment_method" | "fare_minor" | "fare_lines" | "cash_collected_minor" | "wallet_applied_minor">): number {
+  if (isCardMethod(trip.payment_method)) return Number(trip.wallet_applied_minor ?? 0) + cardPays(trip);
   if (trip.payment_method !== "cash" || trip.cash_collected_minor === null) return Number(trip.fare_minor);
   return Number(trip.cash_collected_minor) + Number(trip.wallet_applied_minor ?? 0);
 }
@@ -679,7 +683,7 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
  */
 async function cardPartOfRefund(trx: Trx, trip: TripRow, amountMinor: number, now: Date): Promise<number> {
   if (!trip.payment_intent_id || !trip.card_state || trip.card_state === "released") return 0;
-  if (trip.card_state === "held") return Math.min(amountMinor, Math.max(0, Number(trip.fare_minor ?? 0) - Number(trip.wallet_applied_minor ?? 0) - Number(trip.refunded_minor ?? 0)));
+  if (trip.card_state === "held") return Math.min(amountMinor, Math.max(0, cardPays(trip) - Number(trip.refunded_minor ?? 0)));
   const { debtCut, queued } = await queueTripRefund(trx, trip, amountMinor, now);
   return debtCut + queued;
 }
