@@ -66,6 +66,9 @@ export interface StripePaymentsTable {
   overpaid_minor: ColumnType<string, number | undefined, number>;
   amount_mismatch: ColumnType<boolean, boolean | undefined, boolean>;
   refund_id: string | null;
+  /** 0224: when the card job last read it again at Stripe; read_final = Stripe's last word (stripePaymentReread.ts). */
+  last_read_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  read_final: ColumnType<boolean, boolean | undefined, boolean>;
   created_at: Date;
   paid_at: Date | null;
   refunded_at: Date | null;
