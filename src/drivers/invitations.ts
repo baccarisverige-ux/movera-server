@@ -104,12 +104,18 @@ export function invitationView(row: InvitationRow, fleetName: string, driver: { 
 async function viewOf(ex: Executor, row: InvitationRow, viewer: "driver" | "owner" | "admin", now: Date) {
   const fleet = await ex.selectFrom("fleets").select(["fleet_id", "name", "country"]).where("fleet_id", "=", row.fleet_id).executeTakeFirstOrThrow();
   const driver = row.driver_id ? await ex.selectFrom("drivers").select(["first_name", "last_name"]).where("driver_id", "=", row.driver_id).executeTakeFirst() : undefined;
-  const why = viewer === "admin" && row.status === "pending" && row.direction === "owner_invite" ? await cannotAcceptOf(ex, await invitedDriver(ex, row), fleet) : undefined;
+  const why = viewer === "admin" && row.status === "pending" && row.direction === "owner_invite" ? await whyOf(ex, row, fleet) : undefined;
   return invitationView(row, fleet.name, driver, viewer, now, why);
 }
 
 /** Why the invited person cannot accept as things are now; undefined = nothing is in the way, or no account yet. */
-export type CannotAccept = "fleet_account" | "other_fleet" | "other_country";
+export type CannotAccept = "fleet_account" | "other_fleet" | "other_country" | "joined_other_fleet_since";
+
+/**
+ * decided_by of an owner's invitation that still waits for its end but is closed inside: the driver joined or started
+ * another fleet after it (closeOtherInvitations). Read only for admins (whyOf); no view sends decided_by.
+ */
+const CLOSED_INSIDE = "joined_other_fleet";
 type Invited = { driver_id: string; account_type: string | null; fleet_id: string | null };
 
 async function cannotAcceptOf(ex: Executor, driver: Invited | undefined, fleet: { fleet_id: string; country: string }): Promise<CannotAccept | undefined> {
@@ -119,6 +125,11 @@ async function cannotAcceptOf(ex: Executor, driver: Invited | undefined, fleet: 
   // No country picked yet: the person can still pick this fleet's.
   const country = await personCountry(ex, "driver", driver.driver_id);
   return country !== null && country !== fleet.country ? "other_country" : undefined;
+}
+
+/** The same for an invitation: what is in the way now, else that it was closed inside (also after that fleet was left). */
+async function whyOf(ex: Executor, row: InvitationRow, fleet: { fleet_id: string; country: string }): Promise<CannotAccept | undefined> {
+  return (await cannotAcceptOf(ex, await invitedDriver(ex, row), fleet)) ?? (row.decided_by === CLOSED_INSIDE ? "joined_other_fleet_since" : undefined);
 }
 
 /** The account behind an owner's invitation: linked to it, or found by the invited number. */
@@ -294,7 +305,7 @@ async function underDailyLimit(trx: Trx, fleetId: string, now: Date): Promise<vo
 
 /** A number that was invited before it had an account: the invites become the new driver's the moment he signs up. */
 export async function attachInvitesToNewDriver(trx: Trx, driverId: string, phone: string, now: Date): Promise<void> {
-  const rows = (await trx.selectFrom("fleet_invitations").selectAll().where("phone", "=", phone).where("driver_id", "is", null).where("status", "=", "pending").where("expires_at", ">", now).execute()) as unknown as InvitationRow[];
+  const rows = (await trx.selectFrom("fleet_invitations").selectAll().where("phone", "=", phone).where("driver_id", "is", null).where("decided_by", "is", null).where("status", "=", "pending").where("expires_at", ">", now).execute()) as unknown as InvitationRow[];
   for (const row of rows) {
     await trx.updateTable("fleet_invitations").set({ driver_id: driverId, updated_at: now }).where("invitation_id", "=", row.invitation_id).execute();
     const fleet = await trx.selectFrom("fleets").select(["name", "country"]).where("fleet_id", "=", row.fleet_id).executeTakeFirstOrThrow();
@@ -365,7 +376,7 @@ async function decide(trx: Trx, row: InvitationRow, status: "accepted" | "declin
  * early would tell). So nothing the owner reads changes here, the version neither. A row without a number is closed.
  */
 export async function closeOtherInvitations(trx: Trx, driverId: string, fleetId: string, now: Date): Promise<void> {
-  await trx.updateTable("fleet_invitations").set({ driver_id: null, updated_at: now }).where("driver_id", "=", driverId).where("status", "=", "pending").where("direction", "=", "owner_invite").where("phone", "is not", null).where("fleet_id", "<>", fleetId).execute();
+  await trx.updateTable("fleet_invitations").set({ driver_id: null, decided_by: CLOSED_INSIDE, updated_at: now }).where("driver_id", "=", driverId).where("status", "=", "pending").where("direction", "=", "owner_invite").where("phone", "is not", null).where("fleet_id", "<>", fleetId).execute();
   await trx.updateTable("fleet_invitations").set((eb) => ({ status: "cancelled", decided_at: now, decided_by: "system", updated_at: now, version: eb("version", "+", 1) })).where("driver_id", "=", driverId).where("status", "=", "pending").execute();
 }
 
@@ -454,10 +465,11 @@ export async function adminDecideInvitation(trx: Trx, deps: InviteDeps, who: Adm
   await mustBePending(trx, row, now, asAdmin(trx, who, now));
   if (action === "accept") {
     if (row.driver_id === null) {
-      const why = await cannotAcceptOf(trx, await invitedDriver(trx, row), fleet);
+      const why = await whyOf(trx, row, fleet);
       if (why === "fleet_account") throw new ApiError("conflict", "A fleet account cannot join another fleet.", { reason: "fleet_account" });
       if (why === "other_fleet") throw new ApiError("conflict", "The driver is already in a fleet.", { reason: "already_in_fleet" });
       if (why === "other_country") throw new ApiError("conflict", "A driver can join only a fleet of his own country.", { reason: "fleet_other_country" });
+      if (why === "joined_other_fleet_since") throw new ApiError("conflict", "This invitation can no longer be accepted: the driver joined another fleet after it was sent. The fleet's owner must invite the driver again.", { reason: "joined_other_fleet_since" });
     }
     if (row.driver_id === null) throw new ApiError("invalid_transition", "That number has no account yet.", { reason: "driver_not_signed_up" });
     await link(trx, deps, row, await loadDriver(trx, row.driver_id, true), fleet, who.subjectId, now);
