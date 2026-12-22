@@ -21,13 +21,12 @@ export const LIMITED_SUPPORT = RULES.limits;
 const keyOf = (method: string, path: string) => `${method} ${path.replace(/\{\w+\}|:\w+/g, "*")}`;
 const listOf = (rows: string[]) => new Set(rows.map((r) => keyOf(r.split(" ")[0]!, r.split(" ")[1]!)));
 /**
- * Contract 0.18.235: never 403 here (the rider app would keep an old copy of a ride): the ride that is going, else 204.
- * The contract lists it with the ride's routes, but it has no ride id in its path, so it is opened here.
+ * A ride route without a ride id (GET /rider/trips/active, runningRide.active) is never refused: it gives the ride that
+ * is going, else 204. With a 403 the rider app would keep an old copy of a ride.
  */
-const ACTIVE_RIDE = "GET /rider/trips/active";
-const OPEN = listOf([...RULES.open, ACTIVE_RIDE]);
+const OPEN = listOf([...RULES.open, ...RULES.runningRide.open.filter((route) => !route.includes("{"))]);
 const RIDE_OPEN = listOf(RULES.runningRide.open);
-/** SAFETY: open for every ride of their own, also when it has just ended (left far from the destination): the route's own time rule decides, as for any rider. */
+/** SAFETY (0.18.239 runningRide.afterEnd): open for every ride of their own, also when it has just ended (left far from the destination): the route's own time rule decides, as for any rider. */
 const SAFETY_OPEN = listOf(["POST /rider/trips/{tripId}/sos", "POST /rider/trips/{tripId}/ride-check"]);
 const RIDE_STREAM = keyOf("GET", "/trips/{tripId}/events");
 

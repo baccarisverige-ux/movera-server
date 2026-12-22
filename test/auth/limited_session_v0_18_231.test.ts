@@ -172,7 +172,7 @@ describe("the server decides, on every request", () => {
   it("the closed list: every other rider route of the server is refused before it reads anything", async () => {
     // Read from the server and the contract, so a new route is refused until the contract opens it.
     const ops = contractOps();
-    const open = new Set([...RULES.open, "GET /rider/trips/active"].map((r) => r.replace(/\{(\w+)\}/g, ":$1")));
+    const open = new Set([...RULES.open, ...RULES.runningRide.open.filter((r) => !r.includes("{"))].map((r) => r.replace(/\{(\w+)\}/g, ":$1")));
     await rider.get("/rider/profile"); // a token older than 15 minutes is refreshed first, like the app
     await moderate("banned");
     let refused = 0;
@@ -189,6 +189,7 @@ describe("the server decides, on every request", () => {
         refused += 1;
       }
     }
+    expect(open.has("GET /rider/trips/active")).toBe(true);
     expect(refused).toBeGreaterThan(50);
     expect((await get("/rider/profile", rider.token)).body).toMatchObject({ status: "suspended", moderation: { level: "banned" } });
   });
