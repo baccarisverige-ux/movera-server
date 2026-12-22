@@ -37,6 +37,7 @@ import { withBusyLabel } from "./busyLabel.js";
 import { attachOfferFeed, offerHead } from "../dispatch/offerFeed.js";
 import { COUNTRY_ONLY_DOCS, CONFIG_DOCS, EDIT_PERMISSION, PUBLISH_PERMISSION, countryOfKey, getDraft, getZone, liveDocument, publishDraft, putDraft, useStandard, withLivePricing } from "./service.js";
 import { servedPickupLock } from "../quotes/pickupLock.js";
+import { withoutLongRide } from "../trips/longRide.js";
 import { contractAtLeast } from "../drivers/reminders.js";
 import { APP_METHODS_SINCE, appPaymentMethodsStatus } from "../payments/appMethods.js";
 
@@ -157,6 +158,8 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     // v0.18.101 §92 (contract.json#sosContactsSms.driverConfig): the switch of the zone's country and whether SMS can go.
     // v0.18.122 L20 stream (contract.json#driverOneStream.server): the driver app always gets realtime.oneStream (missing = false).
     if (doc === "driver_app_config") document = withOneStream(document);
+    // v0.18.236 (contract.json#longRide.settings.where): the long-ride setting is the server's own, never sent to an app.
+    if (doc === "driver_app_config") document = withoutLongRide(document);
     if (doc === "driver_app_config") document = { ...document, sosContactsSms: await sosSmsDriverConfig(deps.db, zone.country, deps.smsConnected === true) };
     // v0.18.158 (contract.json#crashCatcher.setting): both apps always get crashReports.on (missing = on).
     document = withCrashReports(document);
@@ -257,7 +260,7 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     const idem = { actor: "admin" as const, subjectId: who.subjectId, key: keyOf(request.headers["idempotency-key"]), method: "POST", route: request.url.split("?")[0]!, body };
     const outcome = await runIdempotent(deps.db, idem, async (trx) => ({
       status: 200,
-      body: await publishDraft(trx, { doc, zoneId, expectedVersion: body.expectedVersion, ...(body.note ? { note: body.note } : {}), publishedBy: who.subjectId, approvedBy: null }, now()),
+      body: await publishDraft(trx, { doc, zoneId, expectedVersion: body.expectedVersion, ...(body.note ? { note: body.note } : {}), publishedBy: who.subjectId, approvedBy: null, role: who.role }, now()),
     }));
     return outcome.body;
   });
@@ -270,7 +273,7 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     checkZone(who, body.zoneId);
     if (COUNTRY_ONLY_DOCS.includes(doc)) throw new ApiError("invalid_request", "These settings are per country; name the country.", { reason: "scope_country_only" });
     const idem = { actor: "admin" as const, subjectId: who.subjectId, key: keyOf(request.headers["idempotency-key"]), method: "POST", route: request.url.split("?")[0]!, body };
-    const outcome = await runIdempotent(deps.db, idem, async (trx) => ({ status: 200, body: await useStandard(trx, { doc, zoneId: body.zoneId, expectedVersion: body.expectedVersion, adminId: who.subjectId }, now()) }));
+    const outcome = await runIdempotent(deps.db, idem, async (trx) => ({ status: 200, body: await useStandard(trx, { doc, zoneId: body.zoneId, expectedVersion: body.expectedVersion, adminId: who.subjectId, role: who.role }, now()) }));
     return outcome.body;
   });
 

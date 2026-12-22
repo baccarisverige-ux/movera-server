@@ -8,10 +8,12 @@ import { chargedSecondsAt } from "./ride/waitingClock.js";
 import { contract } from "../contract/contract.js";
 import { debtOf } from "../rules/commission.js";
 import { moveraCommissionOf } from "./ride/moveraCommission.js";
+import { longRideView } from "./longRideState.js";
 import { cancelPreviewOf } from "./cancelPreview.js";
 import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { statusTarget } from "./etaNow.js";
 import { taximeterOf } from "../finance/taximeter.js";
+import { cardDiscountPaid } from "../payments/cardPays.js";
 import { appPaymentMethodField, viewerPaymentMethod } from "../payments/appMethods.js";
 
 /**
@@ -352,6 +354,7 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
   // sent (the trip-start event said "there at the start time" until the next tick).
   const stored = row.driver_id ? (row.eta as { etaSeconds: number; target?: string } | null) : null;
   const eta = stored && ETA_TARGET_OF[row.status] !== undefined && stored.target === ETA_TARGET_OF[row.status] ? stored : null;
+  const longRide = longRideView(row, viewer);
   const riderSeesAssignedOnly = viewer === "rider" && row.kind === "scheduled" && row.status === "accepted" && listHeldOf(row);
   const projection: Record<string, unknown> = {
     tripId: row.trip_id,
@@ -420,6 +423,8 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
     ...(row.ride_check ? { rideCheck: row.ride_check } : {}),
     ...(row.route_change ? { routeChange: routeChangeView(row, viewer) } : {}),
     ...(viewer === "admin" && row.admin_flag ? { adminFlag: row.admin_flag } : {}),
+    // v0.18.236 (contract.json#longRide.projection): the question of a much longer ride, only in mode on.
+    ...(longRide ? { longRide } : {}),
   };
   if (row.quote_id) {
     projection["quote"] = { quoteId: row.quote_id, total: money(row.booked_fare_minor, currency), expiresAt: iso(row.quote_expires_at ?? row.created_at) };
@@ -472,7 +477,8 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
     // holds the tip, pay changes and refunds taken from him) and the old fee; a refund Movera pays lowers Movera's part.
     // v0.18.209 (contract.json#moveraCredit.rule): on a paid end Movera paid its credit, not the rider (until reversed).
     const creditPaid = row.ended_at !== null && !row.movera_credit_reversed_at ? moveraCredit : 0;
-    const riderPaid = Number(row.fare_minor) - creditPaid + tip - refunded;
+    // A ride moved to card with a discount: the card did not pay that part (payments/cardPays.ts).
+    const riderPaid = Number(row.fare_minor) - creditPaid - cardDiscountPaid(row) + tip - refunded;
     const driverPart = row.driver_id ? driverTotalOf(row) : 0;
     // v0.18.90 BQ-M21 (contract.json#moneyBase.lostDriverPaid, owner 2026-11-13 "Movera commission is how much movera
     // keep"): what Movera paid on this trip to the driver(s) who lost it is taken off what Movera keeps — on the admin

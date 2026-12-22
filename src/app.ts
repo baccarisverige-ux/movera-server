@@ -249,6 +249,10 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     const error = unreadBody?.(request) ?? thrown;
     if (error instanceof ApiError) {
       if (error.options.retryAfterSeconds !== undefined) reply.header("Retry-After", String(error.options.retryAfterSeconds));
+      // Plan job 3: why a booking was refused. Codes only: never the message, the details or the body (personal data).
+      if (request.method === "POST" && request.routeOptions.url === `${API_PREFIX}/trips`) {
+        request.log.info({ status: error.status, code: error.code, reason: error.options.reason ?? null }, "booking refused");
+      }
       return reply.status(error.status).send(error.body(request.id));
     }
     if (error.validation) {

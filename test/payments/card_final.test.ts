@@ -111,7 +111,7 @@ describe("10 SHOULD server", () => {
     await db.updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now }).where("trip_id", "=", owner0).execute();
     const debtId = `cdb_tk_${owner0}`;
     const past = sim.clock.now.getTime() - 60_000;
-    await db.insertInto("rider_card_debts").values({ debt_id: debtId, rider_id: rider.id, trip_id: owner0, currency: "SEK", amount_minor: 70, payment_method_id: `pm_card__${rider.id}`, retries: 3, next_retry_at: null, status: "next_payment", paid_by: `claim:trp_first:${past}`, created_at: sim.clock.now, paid_at: null }).execute();
+    await db.insertInto("rider_card_debts").values({ debt_id: debtId, rider_id: rider.id, trip_id: owner0, currency: "SEK", amount_minor: 700, payment_method_id: `pm_card__${rider.id}`, retries: 3, next_retry_at: null, status: "next_payment", paid_by: `claim:trp_first:${past}`, created_at: sim.clock.now, paid_at: null }).execute();
     await endedCardTrip(200, 300);
     fake.state.chargeOutages = 1; // trip B's debt charge dies
     await sweep();

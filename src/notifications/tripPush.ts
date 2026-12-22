@@ -27,7 +27,8 @@ export const RIDER_TRIP_PUSH: Spec = (contract as unknown as { riderTripPush: Sp
  * The push dispatcher applies this in ONE place (src/push/dispatcher.ts pushOne); the bell row is always stored.
  */
 export const RIDER_OPTIONAL_MOMENTS: ReadonlySet<string> = new Set<TripMoment>(["driver_found", "driver_arriving"]);
-const ALWAYS_MOMENTS: ReadonlySet<string> = new Set<TripMoment>(["driver_arrived", "driver_changed", "trip_cancelled", "no_driver_found", "trip_failed"]);
+// v0.18.236 (contract.json#longRide.push): long_ride is about money: always sent.
+const ALWAYS_MOMENTS: ReadonlySet<string> = new Set<TripMoment | "long_ride">(["driver_arrived", "driver_changed", "trip_cancelled", "no_driver_found", "trip_failed", "long_ride"]);
 const SUPPORT_ANSWER_KIND = (contract as unknown as { support: { answerPush: { kind: string } } }).support.answerPush.kind;
 const BOOK_LATER_KINDS = (contract as unknown as { bookLater: { push: { kinds: string[] } } }).bookLater.push.kinds;
 const RIDER_ALWAYS_KINDS: ReadonlySet<string> = new Set([

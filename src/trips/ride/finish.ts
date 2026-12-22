@@ -1,4 +1,5 @@
 import { settleTripDiscount } from "../../promotions/wire.js";
+import { cardDiscountPaid } from "../../payments/cardPays.js";
 import { moneyText, type CurrencyCode } from "../../rules/money.js";
 import { recordRiderRating } from "../../drivers/publicProfile.js";
 import { blockPair, dontMatchSettings } from "../../blockedPairs/service.js";
@@ -22,6 +23,7 @@ import { releaseDriver, credit, walletPart, spendWallet, priceWithDebt, settleDe
 import { walletBalance } from "../../riders/wallet.js";
 import { countTrip } from "../../bonuses/counting.js";
 import { creditAtEnd, creditEndSet, lowerMoveraLines, writeMoveraCredit } from "../../finance/moveraCredit.js";
+import { withLongRide } from "../longRide.js";
 import { previewTaximeter, receiptNumberSet } from "../../finance/taximeter.js";
 import { guardSellerSnapshot } from "../../finance/invoices.js";
 
@@ -83,7 +85,8 @@ export async function creditTrip(trx: Trx, trip: TripRow, now: Date) {
   await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "trip", currency: trip.currency, amount: earnings, gross, commission: commissionOf(fare, trip.fare_lines, earnings, pickupPay, bonus), cash: cashPart(trip, Number(trip.cash_collected_minor ?? 0) + moveraCredit) }, now);
   await writeMoveraCredit(trx, trip, moveraCredit, now);
   // v0.18.213 (contract.json#promotions.counting): the promotion counts exactly what Movera credited (0 = given back).
-  await settleTripDiscount(trx, trip.trip_id, moveraCredit, now);
+  // Moved to card (cardPays.ts): no credit entry, but the budget counts the discount the card did not pay.
+  await settleTripDiscount(trx, trip.trip_id, moveraCredit > 0 ? moveraCredit : cardDiscountPaid(trip), now);
   await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "pickup_pay", currency: trip.currency, amount: pickupPay }, now);
   // A Movera bonus on the trip is paid when the trip ends with this driver.
   await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "bonus", currency: trip.currency, amount: bonus }, now);
@@ -108,6 +111,9 @@ async function finalPrice(ex: Executor, trip: TripRow, actor: "driver" | "admin"
   let money: FrozenMoney = adminFare ? scaledFare(trip, adminFare.amountMinor) : (stopped ?? {});
   if (early) {
     ({ money, info } = await earlyEndPrice(ex, trip, now, stopped));
+  } else if (adminFare === undefined) {
+    // v0.18.236 (contract.json#longRide.price.final): the accepted price of a longer ride, only at the drop-off.
+    money = await withLongRide(ex, trip, money, now);
   }
   const fare = money.fare_minor ?? Number(trip.fare_minor);
   return { early, fare, money: { ...money, end_info: JSON.stringify(info) } as FrozenMoney, info, near };

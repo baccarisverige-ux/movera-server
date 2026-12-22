@@ -2,6 +2,8 @@ import { markRiderSeen } from "../riders/presence.js";
 import { dropUnusedSwitchHold, prepareSwitchHold, switchPaymentMethod } from "../payments/switchMethod.js";
 import { dropUnusedExtraHold, prepareExtraHold } from "../payments/extraHold.js";
 import { isCardMethod } from "../payments/cardZone.js";
+import { prepareLongRideHold } from "../payments/longRideHold.js";
+import { answerLongRide } from "./longRide.js";
 import { wantsLegacyGeometry } from "../maps/routes.js";
 import { confirmUpgrade, upgradeQuote } from "./upgrade.js";
 import { appClientOf } from "../config/appUpdate.js";
@@ -51,6 +53,7 @@ const RouteChangeAnswer = z.object({ expectedVersion: z.number().int().min(1), c
 export type TripDeps = { db: Db; router?: Router; traffic?: Router; jwtSecret: string; paymentMethods: readonly string[]; currency: string; hub?: NotificationHub; clock?: () => Date; telephony?: TelephonyProvider; nearbyCacheMs?: number; nearbyRoads?: NearbyRoads };
 
 const ID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+const LongRideAnswerBody = z.object({ askId: ID, answer: z.enum(["accept", "continue"]) });
 const CancelBody = z.object({ expectedVersion: z.number().int().min(1), reasonCode: z.string().min(1), note: z.string().max(1000).optional() });
 const ReasonBody = z.object({ reasonCode: z.string().min(1), note: z.string().max(1000).optional() });
 const ListQuery = z.object({
@@ -214,6 +217,22 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
       return result.body;
     });
   }
+
+  // v0.18.236 (contract.json#longRide.answer): the rider accepts a price up to X or continues at the agreed price.
+  app.post(`${API_PREFIX}/trips/:tripId/long-ride/answer`, async (request) => {
+    const who = await authenticate(request, guard, ["rider"]);
+    const { tripId } = parseBody(z.object({ tripId: ID }), request.params);
+    const body = parseBody(LongRideAnswerBody, request.body);
+    const asked = idem(request, who);
+    readIdempotencyKey(asked.key);
+    // A stored answer is replayed with no card call.
+    const held = (await hasStoredAnswer(deps.db, asked)) ? null : await prepareLongRideHold(deps.db, who.subjectId, tripId, body, now());
+    try {
+      return (await runIdempotent(deps.db, asked, async (trx) => ({ status: 200, body: tripProjection(await answerLongRide(trx, who.subjectId, tripId, body, held, now()), "rider", { now: now() }) }))).body;
+    } finally {
+      await dropUnusedExtraHold(deps.db, held);
+    }
+  });
 
   app.post(`${API_PREFIX}/trips/:tripId/cancel-reason`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);

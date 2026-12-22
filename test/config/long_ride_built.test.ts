@@ -7,15 +7,14 @@ import { freshDatabase, type TestDatabase } from "../support/db.js";
 import { call, testWorld } from "../support/world.js";
 
 /**
- * JOB 21 TAKES THIS FILE OUT, with src/config/longRideNotBuilt.ts: this server carries the contract with Long ride
- * (0.18.236) but not its code, so a driver_app_config with longRide.mode measure or on is refused, not stored for nothing.
+ * Turned around by plan job 21 (was long_ride_not_built.test.ts: measure and on were refused while the server had no code
+ * for Long ride). The code is here now: a zone's measure and on are saved and published; the other settings as before.
  */
 let database: TestDatabase | undefined;
 let app: FastifyInstance;
 let admin: Record<string, string>;
 const clock = { now: new Date("2026-12-22T09:00:00Z") };
 const { longRide: _none, ...driverDoc } = JSON.parse(readFileSync(`${CONTRACTS_DIR}/fixtures/config/driver_app_config.json`, "utf8")) as Record<string, unknown>;
-const SENTENCE = "Long ride is not on this server yet";
 type Doc = Record<string, unknown>;
 
 const draft = async () => (await call(app, "GET", "/admin/config/driver_app_config?zoneId=Z001", admin)).json() as { version: number; document: Doc };
@@ -35,28 +34,27 @@ beforeEach(async () => {
   app = await testWorld(database.db, database.url, clock);
   admin = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
   await database.db.insertInto("config_live").values({ doc: "driver_app_config", zone_id: "Z001", version: 1, document: JSON.stringify(driverDoc), published_at: clock.now, published_by: null }).execute();
+  await database.db.insertInto("invoice_settings").values({ country: "SE", vat_rate_pct: 6, line_rules: JSON.stringify({ delay: { rule: "country_rate" } }), version: 1 } as never).execute(); // mode on needs the VAT rule
 });
 afterAll(async () => {
   await app.close();
   await database?.drop();
 });
 
-describe("Long ride is not built on this server", () => {
-  it.each(["measure", "on"])("mode %s is refused in one plain sentence, and nothing is stored", async (mode) => {
-    const before = await draft();
-    const res = await put({ ...driverDoc, longRide: { mode, extraMinutes: 35 } });
-    expect(res.statusCode, res.body).toBe(400);
-    expect(res.json()).toMatchObject({ code: "invalid_request", reason: "invalid_document", message: expect.stringContaining(SENTENCE) });
-    expect(await draft()).toEqual(before);
+describe("Long ride is built on this server", () => {
+  it.each(["measure", "on"])("mode %s is saved and published", async (mode) => {
+    const longRide = { mode, extraMinutes: 35 };
+    const res = await put({ ...driverDoc, longRide });
+    expect(res.statusCode, res.body).toBe(200);
+    expect((await publish()).statusCode).toBe(200);
+    expect((await live()).document["longRide"]).toEqual(longRide);
   });
 
-  it("a draft that already holds it is not published", async () => {
+  it("a waiting draft that holds it is published", async () => {
     expect((await put(driverDoc)).statusCode).toBe(200);
     await database!.db.updateTable("config_drafts").set({ document: JSON.stringify({ ...driverDoc, longRide: { mode: "measure" } }) }).where("doc", "=", "driver_app_config").where("zone_id", "=", "Z001").execute();
-    const res = await publish();
-    expect(res.statusCode, res.body).toBe(400);
-    expect(res.json().message).toContain(SENTENCE);
-    expect((await live()).version).toBe(1);
+    expect((await publish()).statusCode).toBe(200);
+    expect((await live()).document["longRide"]).toEqual({ mode: "measure" });
   });
 
   it.each([["absent", {}], ["off", { longRide: { mode: "off", extraMinutes: 40 } }], ["without a mode (reads as off)", { longRide: { extraKm: 12 } }]])("long ride %s: the other settings save and publish as before", async (_name, part) => {
@@ -77,10 +75,13 @@ describe("Long ride is not built on this server", () => {
     expect((await live()).document["longRide"]).toEqual({ mode: "off", extraMinutes: 35 });
   });
 
-  it("a save that leaves the part out while the zone holds measure is refused too: the kept key would publish it again", async () => {
+  it("a save that leaves the part out keeps it (kept key); it goes only when asked", async () => {
     await holds({ mode: "measure" });
-    const res = await put(driverDoc);
-    expect([res.statusCode, res.json().message]).toEqual([400, expect.stringContaining(SENTENCE)]);
-    expect((await put(driverDoc, { removeKeys: ["longRide"] })).statusCode).toBe(200);
+    const kept = await put(driverDoc);
+    expect(kept.statusCode, kept.body).toBe(200);
+    expect(kept.json().document.longRide).toEqual({ mode: "measure" });
+    const gone = await put(driverDoc, { removeKeys: ["longRide"] });
+    expect(gone.statusCode, gone.body).toBe(200);
+    expect(gone.json().document.longRide).toBeUndefined();
   });
 });
