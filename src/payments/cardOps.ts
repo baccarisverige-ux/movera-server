@@ -151,6 +151,7 @@ export async function plannedOp(db: Executor, key: string): Promise<(OpRow & { a
 export const BACKOFF_FIRST_MS = 60_000;
 export const BACKOFF_MAX_MS = 6 * 60 * 60 * 1000;
 export const ALERT_AFTER_TRIES = 8;
+const STUCK_AGAIN_MS = 24 * 60 * 60 * 1000;
 
 export async function noteFailure(db: Db, ref: string, error: unknown, now: Date): Promise<number> {
   const message = String((error as Error)?.message ?? error).slice(0, 200);
@@ -167,12 +168,20 @@ export async function noteFailure(db: Db, ref: string, error: unknown, now: Date
     )
     .returning("tries")
     .executeTakeFirstOrThrow();
-  if (row.tries === ALERT_AFTER_TRIES) await alertOnce(db, `card_job_stuck:${ref}`, { title: "A card payment step keeps failing", detail: `${ref}: ${message}` }, now);
+  if (row.tries >= ALERT_AFTER_TRIES) {
+    const key = `card_job_stuck:${ref}`;
+    // The alert stays open until the step works (noteSuccess closes it). Closed by an admin while it still fails: open again
+    // after 24 hours. Closed by the job and failing again: open again at once.
+    await db.updateTable("card_alerts").set({ solved_at: null, solved_by: null, created_at: now, detail: `${ref}: ${message}` }).where("alert_key", "=", key).where("solved_at", "is not", null)
+      .where((eb) => eb.or([eb("solved_by", "=", "card_job"), eb("solved_at", "<=", new Date(now.getTime() - STUCK_AGAIN_MS))])).execute();
+    await alertOnce(db, key, { title: "A card payment step keeps failing", detail: `${ref}: ${message}` }, now);
+  }
   return row.tries;
 }
 
-export async function noteSuccess(db: Db, ref: string): Promise<void> {
-  await db.deleteFrom("card_job_failures").where("ref_id", "=", ref).execute();
+export async function noteSuccess(db: Db, ref: string, now: Date): Promise<void> {
+  const gone = await db.deleteFrom("card_job_failures").where("ref_id", "=", ref).returning("tries").executeTakeFirst();
+  if (gone && gone.tries >= ALERT_AFTER_TRIES) await db.updateTable("card_alerts").set({ solved_at: now, solved_by: "card_job" }).where("alert_key", "=", `card_job_stuck:${ref}`).where("solved_at", "is", null).execute();
 }
 
 /** Query filter: the item is not waiting on its back-off. `ref` is the SQL expression of the item's ref id. */

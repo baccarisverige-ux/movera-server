@@ -103,6 +103,8 @@ describe("M1 refunds", () => {
     expect((await tripRow(tripId)).card_state).toBe("captured");
   });
   it("a refund stops the card debt: the debt is waived and never charged again", async () => {
+    // The first refund test gave 500 back as Movera credit (its credit part): used up here, or it would pay this debt.
+    await sim.database.db.updateTable("rider_wallets").set({ balance_minor: 0 }).where("rider_id", "=", rider.id).execute();
     const { tripId } = await endedCardTrip(2000, 1500);
     fake.state.declineCharge = true;
     await sweep();

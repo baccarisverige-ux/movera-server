@@ -1,6 +1,8 @@
 import { exponentOf, moneyText, type CurrencyCode } from "../rules/money.js";
 import { queueTripRefund } from "../payments/rideCard.js";
-import { cardPays, paidByRider } from "../payments/cardPays.js";
+import { cardNeverPaid, cardPays, noHoldFrom, paidByRider, settlesWithoutHold } from "../payments/cardPays.js";
+import { isCardMethod } from "../payments/cardZone.js";
+import { creditPartOf } from "../payments/creditPart.js";
 import { tripTerms } from "../trips/ride.js";
 import { notify } from "../notifications/service.js";
 import { sql } from "kysely";
@@ -589,7 +591,7 @@ export function refundView(r: { refund_id: string; trip_id: string; currency: st
 export { paidByRider };
 
 /** What can still be refunded: what the rider paid (paidByRider), less the refunds already made. */
-async function refundRoom(ex: Executor, trip: TripRow, amount: Money) {
+async function refundRoom(ex: Executor, trip: TripRow, amount: Money, now: Date) {
   sameCurrency(trip, amount, "The refund");
   if (!terminal(trip.status) || !["captured", "partially_refunded"].includes(trip.payment_status ?? "")) {
     throw new ApiError("invalid_transition", "Only a paid trip can be refunded.", { reason: "not_paid", projection: tripProjection(trip, "admin") });
@@ -603,29 +605,38 @@ async function refundRoom(ex: Executor, trip: TripRow, amount: Money) {
   if (disputes.some((d) => d.closed_at === null && (d.status === "needs_response" || d.status === "under_review"))) throw new ApiError("conflict", "The bank is handling a dispute for this ride. Refund after it is decided.", { reason: "trip_disputed", projection: tripProjection(trip, "admin") });
   const lost = disputes.filter((d) => d.status === "lost").reduce((sum, d) => sum + Number(d.amount_minor), 0);
   const done = await ex.selectFrom("refunds").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), sql<string>`0`).as("n")).where("trip_id", "=", trip.trip_id).where("status", "=", "done").executeTakeFirstOrThrow();
-  const paid = paidByRider(trip);
+  // Only money that really came in can go out: the card part of a ride that is never charged is not in the room.
+  const neverPaid = isCardMethod(trip.payment_method) && cardNeverPaid(trip, now, await noHoldFrom(ex)) ? cardPays(trip) : 0;
+  // Nor a card part that was written off (under Stripe's smallest charge, or an erased rider's debt).
+  const writtenOff = Number((await ex.selectFrom("rider_card_debts").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), sql<string>`0`).as("n")).where("trip_id", "=", trip.trip_id).where("status", "=", "written_off").executeTakeFirstOrThrow()).n);
+  const paid = paidByRider(trip) - neverPaid - writtenOff;
   const left = paid - Number(done.n) - lost;
-  if (amount.amountMinor > left) throw badRequest(`At most ${moneyText({ amountMinor: Math.max(0, left), currency: trip.currency as CurrencyCode })} is left to refund.`, "refund_too_large");
+  if (amount.amountMinor > left) throw badRequest(`At most ${moneyText({ amountMinor: Math.max(0, left), currency: trip.currency as CurrencyCode })} is left to refund.${neverPaid > 0 ? " The card was never charged for this ride." : writtenOff > 0 ? " A card part was never paid and is written off." : ""}`, "refund_too_large");
   return { paid, left, inquiryOpen };
 }
 
 async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: Date, approved = false): Promise<Record<string, unknown>> {
+  await lockRiderOfTrip(trx, p.tripId); // v0.18.136 lock order: the rider before the trip (a credit part moves her balance)
   const trip = await lockTrip(trx, p.tripId);
   // Deep fix 2026-11-02 (g7-g9 M4): an approved refund reads the trip as it is at approval (a note or pay change since
   // the request moved the version); the money rules (refundRoom) are checked again on that row.
   if (!approved) expectVersion(trip, p.expectedVersion, "admin");
-  const { paid, left } = await refundRoom(trx, trip, p.amount);
+  const { paid, left } = await refundRoom(trx, trip, p.amount, now);
   // Fable security C1 (contract.json#cardPayments.refundDestinationCard): the card part is settled FIRST, in this
   // transaction, and its row is written with destination card (no rider choice), so the same money can never also go to
-  // the wallet / Swish / bank. Only the rest (e.g. the wallet part of a card ride, or a pay-in-car refund) is a row with
-  // destination null that the rider chooses for.
+  // the wallet / Swish / bank. The credit part (payments/creditPart.ts) is a row with destination wallet, put on her credit
+  // here and now. Only the rest (paid in the car) is a row with destination null that the rider chooses for.
   const cardPart = await cardPartOfRefund(trx, trip, p.amount.amountMinor, now);
-  const rows: Array<{ id: string; amount: number; destination: "card" | null }> = [];
+  const creditPart = await creditPartOf(trx, trip, p.amount.amountMinor - cardPart);
+  const chosenPart = p.amount.amountMinor - cardPart - creditPart;
+  const rows: Array<{ id: string; amount: number; destination: "card" | "wallet" | null }> = [];
   if (cardPart > 0) rows.push({ id: newId("rfd", now.getTime()), amount: cardPart, destination: "card" });
-  if (p.amount.amountMinor - cardPart > 0) rows.push({ id: newId("rfd", now.getTime()), amount: p.amount.amountMinor - cardPart, destination: null });
+  if (chosenPart > 0) rows.push({ id: newId("rfd", now.getTime()), amount: chosenPart, destination: null });
+  if (creditPart > 0) rows.push({ id: newId("rfd", now.getTime()), amount: creditPart, destination: "wallet" });
   for (const r of rows) {
     await trx.insertInto("refunds").values({ refund_id: r.id, trip_id: trip.trip_id, rider_id: trip.rider_id, currency: trip.currency, amount_minor: r.amount, reason: p.reason, status: "done", approval_id: null, from_driver: takesFromDriver(p), reason_code: p.reasonCode ?? null, destination: r.destination, payout_to: null, payout_status: null, created_by: createdBy, created_at: now }).execute();
   }
+  if (creditPart > 0) await creditWallet(trx, trip.rider_id, { amountMinor: creditPart, currency: trip.currency }, trip.trip_id, now);
   // The admin's answer (and the driver notice) name the card row when there is one.
   const refundId = rows[0]!.id;
   // "Take from driver": the driver loses their share of the refunded money (owner decision 31).
@@ -665,8 +676,10 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
  * or wallet ride has no card part (0).
  */
 async function cardPartOfRefund(trx: Trx, trip: TripRow, amountMinor: number, now: Date): Promise<number> {
-  if (!trip.payment_intent_id || !trip.card_state || trip.card_state === "released") return 0;
-  if (trip.card_state === "held") return Math.min(amountMinor, Math.max(0, cardPays(trip) - Number(trip.refunded_minor ?? 0)));
+  // Payment audit 6: a ride with nothing held whose card part the card job has not taken yet: as a held one.
+  const toCome = settlesWithoutHold(trip, now, await noHoldFrom(trx));
+  if (!toCome && (!trip.card_state || trip.card_state === "released")) return 0;
+  if (toCome || trip.card_state === "held") return Math.min(amountMinor, Math.max(0, cardPays(trip) - Number(trip.refunded_minor ?? 0)));
   const { debtCut, queued } = await queueTripRefund(trx, trip, amountMinor, now);
   return debtCut + queued;
 }
@@ -698,7 +711,7 @@ export async function adminRefund(trx: Trx, who: Principal, tripId: string, body
   const trip = await adminTrip(trx, who, tripId);
   // Checked now too, so a request that cannot work is refused at once instead of waiting for a second admin.
   expectVersion(trip, rest.expectedVersion, "admin");
-  const { inquiryOpen } = await refundRoom(trx, trip, rest.amount);
+  const { inquiryOpen } = await refundRoom(trx, trip, rest.amount, now);
   if (inquiryOpen) Object.assign(rest, { inquiryOpen: true }); // F1: in the payload, so the audit detail carries it
   const money = { amountMinor: rest.amount.amountMinor, currency: rest.amount.currency, totalMinor: await tripRefundTotal(trx, tripId, rest.amount.currency, now, rest.amount.amountMinor), aware: approvalAware === true, secondFactor };
   const ran = await runOrRequest<Record<string, unknown>>(trx, who, { action: REFUND_ACTION, targetType: "refund", targetId: tripId, zoneId: trip.zone_id, payload: { ...rest, tripId }, approvePermission: "approval.decide", money }, now);

@@ -162,7 +162,7 @@ describe("(5) contracts fixtures/card_debt_wallet.json: endOfRide and refund cas
   }
   for (const x of fx.refund) {
     it(`refund ${x.id}`, async () => {
-      const fare = Math.max(x.debt + 100, x.refund);
+      const fare = Math.max(x.debt + 1_000, x.refund);
       const tripId = await endedCardTrip(fare, fare - x.debt);
       fake.state.declineCharge = true;
       await sweep();

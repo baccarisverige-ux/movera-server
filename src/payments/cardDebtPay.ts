@@ -211,7 +211,7 @@ export async function cleanupPayNowIntents(db: Db, card: StripeCardApi, now: Dat
   for (const o of open) {
     const ended = await endPayNowCheck(db, card, { op_key: o.op_key, ref_id: o.ref_id, stripe_id: o.stripe_id! }, now);
     if (ended === "open") await noteFailure(db, o.op_key, new Error("pay-now intent not cancelled yet"), now);
-    else await noteSuccess(db, o.op_key);
+    else await noteSuccess(db, o.op_key, now);
     if (ended === "closed") closed++;
   }
   return closed;

@@ -327,7 +327,7 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
   });
   app.get(`${API_PREFIX}/rider/refunds`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
-    return riderRefunds(deps.db, who.subjectId);
+    return riderRefunds(deps.db, who.subjectId, now());
   });
   app.post(`${API_PREFIX}/rider/refunds/:refundId/destination`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);

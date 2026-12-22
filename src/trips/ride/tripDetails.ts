@@ -191,7 +191,10 @@ export async function driverTripDetails(ex: Executor, driverId: string, tripId: 
   // A refund taken from him: the admin's reason as written (he was already told it: finish.refund.driverNotice).
   const refundReasons = (
     await ex.selectFrom("refunds").select(["reason", "created_at"]).where("trip_id", "=", tripId).where("from_driver", "=", true).where("status", "=", "done").orderBy("created_at").execute()
-  ).map((r) => r.reason);
+  )
+    // One refund is up to three rows (card, paid in the car, credit), written at one moment: its reason once.
+    .filter((r, i, all) => !all.slice(0, i).some((x) => x.reason === r.reason && x.created_at.getTime() === r.created_at.getTime()))
+    .map((r) => r.reason);
 
   // ---- money (the driver view of tripProjection, or the row the projection reads)
   const lines = ((view["fareLines"] as Array<{ code: string; amount: Money }> | undefined) ?? []).map((l) => ({ code: l.code, group: lineGroupOf(l.code), amount: l.amount }));

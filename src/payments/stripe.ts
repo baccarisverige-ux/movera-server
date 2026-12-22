@@ -132,7 +132,8 @@ export function parsePayoutSchedule(raw: unknown): PayoutSchedule | null {
   if (interval === "monthly") return typeof r["monthly_anchor"] === "number" && Number.isInteger(r["monthly_anchor"]) && r["monthly_anchor"] >= 1 && r["monthly_anchor"] <= 31 ? { interval, delayDays: delay, monthlyAnchor: r["monthly_anchor"] } : null;
   return { interval, delayDays: delay };
 }
-export type StoredIntent = CardIntent & { currency: string; paymentMethodId: string | null; metadata: Record<string, string> };
+/** amountReceivedMinor: what Stripe really took on it (amount_received); absent when Stripe did not say. */
+export type StoredIntent = CardIntent & { currency: string; paymentMethodId: string | null; metadata: Record<string, string>; amountReceivedMinor?: number };
 /**
  * contract.json#cardPayments (Stripe TEST mode until the owner connects the real account). Holds are manual-capture
  * PaymentIntents; Connect Express with separate charges and transfers. A refused card throws CardDeclined.
@@ -249,8 +250,10 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     }
     return body;
   };
-  const get = async (path: string) => {
+  // known404: a read of ONE payment object. Stripe's 404 there is an answer (it does not exist), never an outage to retry.
+  const get = async (path: string, known404 = false) => {
     const { res, body } = await stripeCall(fetcher, path, { headers: { authorization: `Bearer ${secret}`, "stripe-version": STRIPE_API_VERSION } });
+    if (known404 && res.status === 404) throw new StripeRefused("resource_missing");
     if (!res.ok) throw new ApiError("unavailable", "The card payment service did not answer.", { reason: "payments_unavailable" });
     return body;
   };
@@ -276,7 +279,7 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     const availableOn = availableOnOf(pi);
     return { id: String(pi["id"]), status: String(pi["status"]), amountMinor: Number(pi["amount"]), ...(pi["client_secret"] ? { clientSecret: String(pi["client_secret"]) } : {}), ...(before ? { captureBefore: before } : {}), ...(availableOn ? { availableOn } : {}) };
   };
-  const stored = (pi: Record<string, unknown>): StoredIntent => ({ ...intent(pi), currency: String(pi["currency"] ?? "").toUpperCase(), paymentMethodId: pi["payment_method"] ? String(pi["payment_method"]) : null, metadata: (pi["metadata"] ?? {}) as Record<string, string> });
+  const stored = (pi: Record<string, unknown>): StoredIntent => ({ ...intent(pi), ...(typeof pi["amount_received"] === "number" ? { amountReceivedMinor: pi["amount_received"] } : {}), currency: String(pi["currency"] ?? "").toUpperCase(), paymentMethodId: pi["payment_method"] ? String(pi["payment_method"]) : null, metadata: (pi["metadata"] ?? {}) as Record<string, string> });
   const meta = (form: Record<string, string>, metadata: Record<string, string>) => {
     for (const [k, v] of Object.entries(metadata)) form[`metadata[${k}]`] = v;
     return form;
@@ -301,7 +304,7 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
       return { secret: String(body["secret"]) };
     },
     async paymentMethod(id) {
-      const pm = await get(`payment_methods/${encodeURIComponent(id)}`);
+      const pm = await get(`payment_methods/${encodeURIComponent(id)}`, true);
       const c = (pm["card"] ?? {}) as Record<string, unknown>;
       const type = typeof pm["type"] === "string" ? pm["type"] : undefined;
       const wallet = (c["wallet"] as Record<string, unknown> | null | undefined)?.["type"];
@@ -353,7 +356,7 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
       return Number(row?.["amount"] ?? 0);
     },
     async retrieveIntent(id) {
-      return stored(await get(`payment_intents/${encodeURIComponent(id)}`));
+      return stored(await get(`payment_intents/${encodeURIComponent(id)}`, true));
     },
     async openHolds({ createdAfter, createdBefore }) {
       // Fable money fix 2: every page (starting_after), not only the first 100.

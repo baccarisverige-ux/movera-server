@@ -105,7 +105,7 @@ async function sendSchedule(db: Db, card: StripeCardApi, op: { key: string; ref:
       async () => null,
       { alert: { driverId: op.ref, title: pause ? "Stripe refused to hold a driver's payouts (bank change)" : "Stripe refused to set a driver's payout schedule back (bank change)" } },
     );
-    await noteSuccess(db, op.key);
+    await noteSuccess(db, op.key, now);
     await db.updateTable("card_alerts").set({ solved_at: now, solved_by: "card_job" }).where("alert_key", "=", `${SCHEDULE_KIND}:${op.key}`).where("solved_at", "is", null).execute();
     return row.status === "done";
   } catch (error) {
