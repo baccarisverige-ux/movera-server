@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { payoutPreview } from "../../src/admin/moneyApprovals.js";
 import { closePeriods } from "../../src/admin/payouts.js";
 import { newId } from "../../src/ids.js";
 import { cardJobRun } from "../../src/jobs/cardSweep.js";
@@ -502,6 +503,109 @@ describe("a driver who left: the company is paid outside and the payout is close
   });
 });
 
+describe("a driver who left: Create payout stops at the moment of leaving, the rest stays the driver's (Fable 1)", () => {
+  const WHY = "Paid the company by bank transfer";
+  const HOUR = 60 * MIN;
+  let before: Date;
+  beforeEach(() => {
+    before = sim.clock.now;
+  });
+  afterEach(() => {
+    sim.clock.now = before; // the admin's sign-in of the other tests stays valid
+  });
+  const earn = async (amountMinor: number, at: Date, currency = "SEK") => {
+    const entryId = newId("ern", sim.clock.now.getTime() + ++n);
+    await db().insertInto("earnings_entries").values({ entry_id: entryId, driver_id: member.id, trip_id: null, kind: "bonus", currency, amount_minor: amountMinor, gross_minor: null, commission_minor: null, cash_minor: null, payout_id: null, at }).execute();
+    return entryId;
+  };
+  const payoutOf = async (entryId: string) => (await db().selectFrom("earnings_entries").select("payout_id").where("entry_id", "=", entryId).executeTakeFirstOrThrow()).payout_id;
+  const row = (payoutId: string) => db().selectFrom("payouts").select(["amount_minor", "period_end", "status"]).where("payout_id", "=", payoutId).executeTakeFirstOrThrow();
+  const leave = async () => expect((await member.post("/driver/fleet/leave", {})).status).toBe(200);
+  const create = (from: Date, to: Date) => admin.post("/admin/payouts", { driverId: member.id, from: from.toISOString(), to: to.toISOString() });
+  const paid = (payoutId: string) => admin.post(`/admin/payouts/${payoutId}/paid`, { reason: WHY });
+  /** Company money an hour ago, leaves now, own money an hour later; the clock stands two hours after leaving. */
+  const leftWithBoth = async () => {
+    const [start, left] = [later(-2 * HOUR), sim.clock.now];
+    const company = await earn(5000, later(-HOUR));
+    await leave();
+    sim.clock.now = later(2 * HOUR);
+    const own = await earn(3000, later(-HOUR));
+    return { start, left, company, own };
+  };
+
+  it("a range over the leaving ends at it; the later money stays in no payout; the audit keeps what was typed and used", async () => {
+    const { start, left, company, own } = await leftWithBoth();
+    const res = await create(start, sim.clock.now);
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const id = res.body["payoutId"] as string;
+    expect(await row(id)).toMatchObject({ period_end: left });
+    expect(Number((await row(id)).amount_minor)).toBe(5000);
+    expect([await payoutOf(company), await payoutOf(own)]).toEqual([id, null]);
+    const line = await db().selectFrom("admin_audit").select("detail").where("action", "=", "payout.create").where("target_id", "=", id).executeTakeFirstOrThrow();
+    expect(line.detail).toMatchObject({ from: start.toISOString(), to: sim.clock.now.toISOString(), usedTo: left.toISOString() });
+  });
+
+  it("a range from the leaving on: 409 nothing_for_company, nothing is made; the preview of a second approval has the same end", async () => {
+    const { start, left, own } = await leftWithBoth();
+    const res = await create(left, sim.clock.now);
+    expect([res.status, res.body["reason"]], JSON.stringify(res.body)).toEqual([409, "nothing_for_company"]);
+    expect(await payoutOf(own)).toBeNull();
+    // The preview decides about a second approval: it must not count the driver's own money.
+    const seen = await db().transaction().execute((trx) => payoutPreview(trx, { driverId: member.id, from: start.toISOString(), to: sim.clock.now.toISOString() }, sim.clock.now));
+    expect(seen).toEqual([{ amountMinor: 5000, currency: "SEK" }]);
+  });
+
+  it("the company is paid, the pause released: the payout step pays the later money to the driver", async () => {
+    const { start, own } = await leftWithBoth();
+    const id = (await create(start, sim.clock.now)).body["payoutId"] as string;
+    expect((await paid(id)).status).toBe(200);
+    expect((await admin.post(`/admin/drivers/${member.id}/payout-hold`, { held: false, reason: "The rest is the driver's" })).status).toBe(200);
+    sim.clock.now = later(15 * 86_400_000);
+    await db().transaction().execute((trx) => closePeriods(trx, sim.clock.now));
+    const mine = await payoutOf(own);
+    expect(mine).not.toBeNull();
+    expect(mine).not.toBe(id);
+    expect(Number((await row(mine!)).amount_minor)).toBe(3000);
+  });
+
+  it("a payout that reaches past the leaving is never closed as the company's: 409 holds_own_money", async () => {
+    const { start } = await leftWithBoth();
+    const mixed = await pendingPayout(member, 8000);
+    await db().updateTable("payouts").set({ period_start: start, period_end: sim.clock.now }).where("payout_id", "=", mixed).execute();
+    const res = await paid(mixed);
+    expect([res.status, res.body["reason"]], JSON.stringify(res.body)).toEqual([409, "holds_own_money"]);
+    expect((await payout(mixed)).status).toBe("pending");
+  });
+
+  it("leaves A, joins B and leaves B while paused: each company's payout ends at its own leaving and names that company", async () => {
+    const start = later(-2 * HOUR);
+    const [a, atA] = [await earn(5000, later(-HOUR)), sim.clock.now];
+    await leave();
+    const third = await sim.driver(2, PLACES.nearSergels);
+    const [other, otherName] = [`${fleetId}_b`, "Movera Test B AB"];
+    const first = await db().selectFrom("fleets").selectAll().where("fleet_id", "=", fleetId).executeTakeFirstOrThrow();
+    await db().insertInto("fleets").values({ ...first, fleet_id: other, name: otherName, owner_driver_id: third.id, code: null, vat_registered_from: null }).execute();
+    sim.clock.now = later(HOUR);
+    await inCompany(member, other, sim.clock.now);
+    const b = await earn(7000, later(10 * MIN));
+    sim.clock.now = later(HOUR);
+    const atB = sim.clock.now;
+    await leave();
+    sim.clock.now = later(HOUR);
+    const one = (await create(start, sim.clock.now)).body["payoutId"] as string;
+    const two = (await create(atA, sim.clock.now)).body["payoutId"] as string;
+    expect([await row(one), await row(two)]).toMatchObject([{ period_end: atA }, { period_end: atB }]);
+    expect([await payoutOf(a), await payoutOf(b)]).toEqual([one, two]);
+    expect([(await paid(one)).status, (await paid(two)).status]).toEqual([200, 200]);
+    const names = await db().selectFrom("admin_audit").select(["target_id", "detail"]).where("action", "=", "payout.paid").where("target_id", "in", [one, two]).execute();
+    expect(names.find((r) => r.target_id === one)!.detail).toMatchObject({ fleetId });
+    expect(names.find((r) => r.target_id === two)!.detail).toMatchObject({ fleetId: other, paidOutsideToCompany: otherName });
+    const across = await pendingPayout(member, 12_000);
+    await db().updateTable("payouts").set({ period_start: start, period_end: atB }).where("payout_id", "=", across).execute();
+    expect((await paid(across)).body["reason"]).toBe("holds_own_money");
+  });
+});
+
 describe("money from before joining is the driver's own", () => {
   const DAY = 86_400_000;
   const period = async (payoutId: string) => (await db().selectFrom("payouts").select(["period_start", "period_end"]).where("payout_id", "=", payoutId).executeTakeFirstOrThrow());
@@ -599,7 +703,7 @@ describe("money from before joining is the driver's own", () => {
     expect((await payout(payoutId)).status).toBe("pending");
     const open = await alerts();
     expect(open).toMatchObject([{ solved_at: null }]);
-    expect(open[0]!.detail).toContain("A release sends ALL of it to the driver. To pay the company: first press Create payout (money in no payout yet becomes one, also what was earned after leaving), pay the company outside, close those payouts with Mark as paid and a reason; the driver is not told it was sent. Then release the pause for the rest.");
+    expect(open[0]!.detail).toContain("A release sends ALL of it to the driver. To pay the company: first press Create payout (it stops when the driver left), pay the company outside, close those payouts with Mark as paid and a reason; the driver is not told. Then release the pause: what the driver earned after leaving is the driver's and comes with the normal payout.");
     // The whole text fits the 500 of an alert, also with the longest company name it shows.
     const { name } = await db().selectFrom("fleets").select("name").where("fleet_id", "=", fleetId).executeTakeFirstOrThrow();
     expect(open[0]!.detail).toContain(name);

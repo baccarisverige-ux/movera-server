@@ -112,7 +112,7 @@ export async function companyStopAlerts(db: Executor, now: Date): Promise<void> 
 /* ---- leaving the company ---- */
 
 const HOLD_REASON_MAX = 300;
-const RELEASE_SENDS_ALL = "A release sends ALL of it to the driver. To pay the company: first press Create payout (money in no payout yet becomes one, also what was earned after leaving), pay the company outside, close those payouts with Mark as paid and a reason; the driver is not told it was sent. Then release the pause for the rest.";
+const RELEASE_SENDS_ALL = "A release sends ALL of it to the driver. To pay the company: first press Create payout (it stops when the driver left), pay the company outside, close those payouts with Mark as paid and a reason; the driver is not told. Then release the pause: what the driver earned after leaving is the driver's and comes with the normal payout.";
 
 /**
  * A driver leaves a company that is not theirs (or is removed), in that transaction, driver row locked, BEFORE fleet_id
@@ -135,7 +135,7 @@ export async function holdLeavingMember(trx: Trx, driverId: string, now: Date): 
   const alert = {
     zone_id: zoneId,
     title: LEFT_TITLE,
-    detail: `The driver left the company ${driver.name.slice(0, 120)}. Its money waits; payouts are paused. ${RELEASE_SENDS_ALL}`,
+    detail: `The driver left the company ${driver.name.slice(0, 120)}. Its money waits. ${RELEASE_SENDS_ALL}`,
     created_at: now,
     solved_at: null,
     solved_by: null,
@@ -143,23 +143,47 @@ export async function holdLeavingMember(trx: Trx, driverId: string, now: Date): 
   await trx.insertInto("card_alerts").values({ alert_key: `${ALERT}${driverId}:${driver.fleet_id}`, driver_id: driverId, trip_id: null, ...alert }).onConflict((oc) => oc.column("alert_key").doUpdateSet(alert)).execute();
 }
 
+/** A company a paused driver left with money there, and when. */
+export type LeftCompany = { fleetId: string | null; name: string | null; at: Date };
+
 /**
- * The company a paused driver left with money there during this pause (its alert is not older than the pause), else null:
- * the pause is an admin's own, or there is none.
+ * The companies a paused driver left with money there during this pause (their alerts are not older than the pause), the
+ * oldest leaving first; none: the pause is an admin's own, or there is none. Each alert is written in the leaving step.
  */
-export async function leftCompanyOf(ex: Executor, driverId: string): Promise<{ fleetId: string | null; name: string | null } | null> {
-  const row = (await sql<{ fleet_id: string | null; name: string | null }>`
-    SELECT f.fleet_id, f.name FROM drivers d
+export async function leftCompaniesOf(ex: Executor, driverId: string): Promise<LeftCompany[]> {
+  const { rows } = await sql<{ fleet_id: string | null; name: string | null; at: Date }>`
+    SELECT f.fleet_id, f.name, a.created_at AS at FROM drivers d
       JOIN card_alerts a ON a.driver_id = d.driver_id AND a.alert_key LIKE ${`${ALERT}%`} AND a.title = ${LEFT_TITLE} AND a.created_at >= d.payout_hold_at
       LEFT JOIN fleets f ON a.alert_key = ${ALERT} || d.driver_id || ':' || f.fleet_id
-     WHERE d.driver_id = ${driverId} ORDER BY a.created_at DESC LIMIT 1`.execute(ex)).rows[0];
-  return row ? { fleetId: row.fleet_id, name: row.name } : null;
+     WHERE d.driver_id = ${driverId} ORDER BY a.created_at, a.alert_key`.execute(ex);
+  return rows.map((r) => ({ fleetId: r.fleet_id, name: r.name, at: new Date(r.at) }));
+}
+
+/**
+ * Fable 1 (2026-12-22): a payout made by hand for such a driver ends at the moment they left, so the company's money and
+ * the driver's own are never in one payout. Two companies: at the first leaving after `from`. Any other driver: as typed.
+ */
+export async function endAtLeaving(ex: Executor, driverId: string, from: Date, to: Date): Promise<Date> {
+  const left = await leftCompaniesOf(ex, driverId);
+  if (left.length === 0) return to;
+  const next = left.find((c) => c.at > from);
+  if (!next) throw new ApiError("conflict", "Everything in this range was earned after the driver left: it is the driver's own and is paid after the pause is released.", { reason: "nothing_for_company" });
+  return to > next.at ? next.at : to;
+}
+
+/** The company this payout of a paused driver belongs to; 409 when its period reaches past a leaving; null: no company was left. */
+export async function companyOfPayout(ex: Executor, payout: { driver_id: string; period_start: Date; period_end: Date }): Promise<LeftCompany | null> {
+  const left = await leftCompaniesOf(ex, payout.driver_id);
+  if (left.length === 0) return null;
+  const company = left.find((c) => c.at > payout.period_start);
+  if (!company || payout.period_end > company.at) throw new ApiError("conflict", "This payout also holds money the driver earned after leaving the company: it is the driver's own, so it is not closed as paid to the company.", { reason: "holds_own_money" });
+  return company;
 }
 
 /** DriverPayoutAccount.payoutPause: why the driver's payouts are paused; nothing when they are not. Never the admin's own words. */
 export async function payoutPauseView(ex: Executor, driverId: string): Promise<{ payoutPause?: { reason: "left_company" | "admin" } }> {
   const held = await ex.selectFrom("drivers").select("driver_id").where("driver_id", "=", driverId).where("payout_hold_at", "is not", null).executeTakeFirst();
-  return held ? { payoutPause: { reason: (await leftCompanyOf(ex, driverId)) ? "left_company" : "admin" } } : {};
+  return held ? { payoutPause: { reason: (await leftCompaniesOf(ex, driverId)).length > 0 ? "left_company" : "admin" } } : {};
 }
 
 /**
@@ -169,6 +193,6 @@ export async function payoutPauseView(ex: Executor, driverId: string): Promise<{
  */
 export async function askBeforeCompanyPaid(db: Db, card: StripeCardApi | null, payoutId: string, now: Date): Promise<void> {
   const row = await db.selectFrom("payouts").select(["driver_id", "status"]).where("payout_id", "=", payoutId).executeTakeFirst();
-  if (!card || row?.status !== "pending" || !(await leftCompanyOf(db, row.driver_id))) return;
+  if (!card || row?.status !== "pending" || (await leftCompaniesOf(db, row.driver_id)).length === 0) return;
   await sentBefore(db, card, `card_payout:${payoutId}`, now).catch(() => null);
 }
