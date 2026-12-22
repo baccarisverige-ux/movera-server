@@ -2,10 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { drive, fakeOsrm, PLACES, Sim, until, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 
 /**
- * Plan job 4 (B6, B7; owner 2026-12-21, bug file section E4), PROOF ONLY: every refund of an invoiced ride gets its own
- * credit note, also when it came before the invoice, and the invoice never shows a refund. The tests named RED fail on
- * b2b9b24 because creditNotes (src/finance/invoices.ts) takes only refunds with created_at > the invoice's issued_at.
- * The tests named CONTROL pass today: they show that the ride, the invoice and a later refund work in this setup.
+ * Plan job 4 (B6, B7; owner 2026-12-21 and design B 2026-12-22): a refund before the invoice gets its paper too, the invoice
+ * never shows a refund, the rider downloads the paper, and a refund and a read at the same moment never lose or double one.
+ * Red on b2b9b24 (creditNotes took only refunds with created_at > issued_at; no rider route; no shared lock).
  */
 let sim: Sim;
 let osrm: Awaited<ReturnType<typeof fakeOsrm>>;
@@ -61,7 +60,7 @@ afterAll(async () => {
 });
 
 describe("job 4: every refund gets its own credit note", () => {
-  it("CONTROL: partial refunds after the invoice each make one credit note, at once", async () => {
+  it("partial refunds after the invoice each make one credit note, at once", async () => {
     const tripId = await rideDone();
     const { invoice: inv, creditNotes } = await invoice(tripId);
     expect(creditNotes).toEqual([]);
@@ -74,7 +73,7 @@ describe("job 4: every refund gets its own credit note", () => {
     expect(amounts((await invoice(tripId)).creditNotes)).toEqual([300, 700]);
   });
 
-  it("RED: a refund before the invoice gets its credit note", async () => {
+  it("a refund before the invoice gets its credit note", async () => {
     const tripId = await rideDone();
     const refundId = await refund(tripId, 500);
     await sim.advance(60);
@@ -82,7 +81,7 @@ describe("job 4: every refund gets its own credit note", () => {
     expect(view.creditNotes.map((n) => n["refundId"])).toEqual([refundId]);
   });
 
-  it("RED: a full refund before the invoice (the ride of the real test) gets a credit note of the whole invoice", async () => {
+  it("a full refund before the invoice (the ride of the real test) gets a credit note of the whole invoice", async () => {
     const tripId = await rideDone();
     await refund(tripId, Number((await admin.trip(tripId))["fare"]["amountMinor"]));
     await sim.advance(60);
@@ -90,7 +89,7 @@ describe("job 4: every refund gets its own credit note", () => {
     expect(amounts(view.creditNotes)).toEqual([view.invoice["totals"]["amountMinor"]]);
   });
 
-  it("RED: partial refunds, two before and one after the invoice, make three credit notes", async () => {
+  it("partial refunds, two before and one after the invoice, make three credit notes", async () => {
     const tripId = await rideDone();
     await refund(tripId, 200);
     await sim.advance(60);
@@ -102,14 +101,14 @@ describe("job 4: every refund gets its own credit note", () => {
     expect(amounts((await invoice(tripId)).creditNotes)).toEqual([200, 300, 700]);
   });
 
-  it("RED (owner's new rule, invoice data, not the PDF): the invoice data has no refundedBeforeMinor", async () => {
+  it("the invoice data has no refundedBeforeMinor", async () => {
     const tripId = await rideDone();
     await refund(tripId, 500);
     await sim.advance(60);
     expect((await invoice(tripId)).invoice).not.toHaveProperty("refundedBeforeMinor");
   });
 
-  it("RED: a refund started before the invoice and saved after it gets its credit note", async () => {
+  it("a refund started before the invoice and saved after it gets its credit note", async () => {
     const tripId = await rideDone();
     const { version } = await admin.trip(tripId);
     let release = () => {};
@@ -123,7 +122,8 @@ describe("job 4: every refund gets its own credit note", () => {
       await held;
     });
     await isLocked;
-    const waiting = admin.tripCommand(tripId, "refund", { expectedVersion: version, amount: { amountMinor: 400, currency: "SEK" }, reason: "Proof refund" });
+    let reading: Promise<unknown> = Promise.resolve();
+    const refunding = admin.tripCommand(tripId, "refund", { expectedVersion: version, amount: { amountMinor: 400, currency: "SEK" }, reason: "Proof refund" });
     const blocked = async () => {
       const { rows } = await sim.database.pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%trips%'");
       return rows.length > 0;
@@ -131,12 +131,16 @@ describe("job 4: every refund gets its own credit note", () => {
     try {
       expect(await until(blocked), "setup: the refund waits for the trip row").toBe(true);
       sim.clock.now = new Date(sim.clock.now.getTime() + 60_000);
-      expect((await invoice(tripId)).creditNotes).toEqual([]);
+      // The first read of the invoice waits for the ride's row too (lockRideForInvoice), behind the refund.
+      reading = invoice(tripId);
+      reading.catch(() => undefined);
+      expect(await until(async () => (await waiting()) === 2), "setup: the invoice waits too").toBe(true);
     } finally {
       release();
       await other;
     }
-    const done = await waiting;
+    const done = await refunding;
+    await reading;
     expect(done.status, JSON.stringify(done.body)).toBe(201);
     const row = await sim.db.selectFrom("refunds").select(["status", "created_at"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
     const view = await invoice(tripId);
@@ -171,13 +175,13 @@ describe("job 4: every refund gets its own credit note", () => {
     await onceEach(tripId, [done]);
   });
 
-  it("CONTROL: the admin can download the credit note PDF", async () => {
+  it("the admin can download the credit note PDF", async () => {
     const { tripId, creditNoteId } = await noted();
     const res = await fetch(`${sim.base}/admin/trips/${tripId}/credit-notes/${creditNoteId}.pdf`, { headers: { authorization: `Bearer ${admin.token}` } });
     expect([res.status, res.headers.get("content-type")]).toEqual([200, "application/pdf"]);
   });
 
-  it("RED (B7): the rider can download the credit note PDF of his own trip", async () => {
+  it("the rider can download the credit note PDF of his own trip", async () => {
     const { tripId, creditNoteId } = await noted();
     const res = await fetch(`${sim.base}/trips/${tripId}/credit-notes/${creditNoteId}.pdf`, { headers: { authorization: `Bearer ${rider.token}` } });
     expect([res.status, res.headers.get("content-type")]).toEqual([200, "application/pdf"]);

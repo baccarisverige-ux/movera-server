@@ -315,20 +315,32 @@ async function createInvoice(trx: Trx, snap: Snapshot, trip: TripRow, by: Invoic
   return { id: invoiceId, data };
 }
 
+export type RefundForNote = { refund_id: string; amount_minor: string | number; created_at: Date; reason_code: string | null; from_driver: boolean; driver_share_minor: string | number };
+
 /**
- * Credit notes for the refunds of the ride that have none yet (sellerDetails.invoice.creditNotes): EVERY refund, also one
- * made before the invoice (owner 2026-12-21), the oldest first. The caller holds the ride's lock (lockRideForInvoice).
+ * THE ONE PLACE that decides whether a refund gets a credit note in the taxi company's name. Today: every refund (owner
+ * 2026-12-21). The accountant may answer that a refund Movera carries itself, with the driver keeping his full pay, is
+ * not a credit to the company's invoice; who carries the money is on the refund (reason_code, from_driver,
+ * driver_share_minor), so that answer is a change of this function only. Everything else reads the notes that exist.
+ */
+export function refundGetsCreditNote(_refund: RefundForNote): boolean {
+  return true;
+}
+
+/**
+ * Credit notes for the refunds of the ride that have none yet (sellerDetails.invoice.creditNotes): every refund that
+ * gets one (refundGetsCreditNote), also one made before the invoice (owner 2026-12-21), the oldest first. The caller holds the ride's lock (lockRideForInvoice).
  */
 export async function creditNotes(trx: Trx, invoice: { invoice_id: string; trip_id: string; seller_id: string; issued_at: Date; data: { number: string; issuedAt: string; lines: InvoiceLine[] } }, now: Date) {
   const done = await trx.selectFrom("ride_credit_notes").select("refund_id").where("invoice_id", "=", invoice.invoice_id).execute();
   const have = new Set(done.map((d) => d.refund_id));
-  const refunds = await trx.selectFrom("refunds").select(["refund_id", "amount_minor", "created_at"]).where("trip_id", "=", invoice.trip_id).where("status", "=", "done")
+  const refunds = await trx.selectFrom("refunds").select(["refund_id", "amount_minor", "created_at", "reason_code", "from_driver", "driver_share_minor"]).where("trip_id", "=", invoice.trip_id).where("status", "=", "done")
     .orderBy("created_at").orderBy("refund_id").execute();
   const invoiceTotal = invoice.data.lines.reduce((s, l) => s + l.amountMinor, 0);
   const credited = await trx.selectFrom("ride_credit_notes").select("data").where("invoice_id", "=", invoice.invoice_id).execute();
   let left = invoiceTotal - credited.reduce((s, c) => s + Number((c.data as { totals: { amountMinor: number } }).totals.amountMinor), 0);
   for (const r of refunds) {
-    if (have.has(r.refund_id)) continue;
+    if (have.has(r.refund_id) || !refundGetsCreditNote(r)) continue;
     // Fable 2B S1: the credit notes never add up to more than the invoice (a refund may cover the tip or lines that
     // are not on the invoice); what is above the invoice is not a credit to it.
     const amount = Math.min(Number(r.amount_minor), left);

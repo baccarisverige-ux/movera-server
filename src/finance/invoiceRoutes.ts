@@ -91,7 +91,7 @@ export async function invoiceRoutes(app: FastifyInstance, deps: { db: Db; jwtSec
       const doc = view.invoice as unknown as InvoiceDoc;
       return { invoice: doc, credit, lang: pdfLang({ lang: asked }, rider?.language, doc.country), timeZone: await timeZoneOf(trx, trip) };
     });
-    return sendPdf(reply, credit.number, await renderInvoicePdf({ kind: "credit", invoice, credit }, lang, timeZone));
+    return sendPdf(reply, credit.number, await renderInvoicePdf({ kind: "credit_note", invoice, credit }, lang, timeZone));
   });
   const adminTrip = async (request: FastifyRequest) => {
     const who = await authenticateAdmin(request, guard, "trips.read");
