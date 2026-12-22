@@ -5,6 +5,7 @@ import { liveDocument } from "../config/service.js";
 import type { Db, Executor } from "../db/db.js";
 import { notify } from "../notifications/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
+import { noticeTexts } from "../notifications/noticeTexts.js";
 import { moneyText } from "../rules/money.js";
 import { alertOnce } from "./cardEvents.js";
 import { queueRefundOn } from "./cardRefund.js";
@@ -261,8 +262,8 @@ async function noticeTry(db: Db, d: { rider_id: string; trip_id: string; currenc
   if ((await db.selectFrom("riders").select("erased_at").where("rider_id", "=", d.rider_id).executeTakeFirst())?.erased_at) return;
   const lang = await noticeLanguage(db, { actor: "rider", id: d.rider_id }, d.zone_id);
   const last4 = d.payment_method_id ? ((await db.selectFrom("rider_cards").select("last4").where("payment_method_id", "=", d.payment_method_id).executeTakeFirst())?.last4 ?? "") : "";
-  const body = D.texts[key]![lang].replace("{amount}", moneyText({ amountMinor, currency: d.currency })).replace("{date}", (d.ended_at ?? d.created_at).toISOString().slice(0, 10)).replace("{last4}", last4);
-  await notify(db, { audience: "rider", subjectId: d.rider_id, kind: NOTICE_KIND[key], title: "Movera", body, deepLink: "movera-rider://wallet", tripId: d.trip_id, data: { tripId: d.trip_id } }, now);
+  const { texts, ...text } = noticeTexts(lang, (l) => ({ title: "Movera", body: D.texts[key]![l].replace("{amount}", moneyText({ amountMinor, currency: d.currency })).replace("{date}", (d.ended_at ?? d.created_at).toISOString().slice(0, 10)).replace("{last4}", last4) }));
+  await notify(db, { audience: "rider", subjectId: d.rider_id, kind: NOTICE_KIND[key], ...text, deepLink: "movera-rider://wallet", tripId: d.trip_id, data: { tripId: d.trip_id, texts } }, now);
 }
 
 /** One daily try of one debt: resume a try already in the outbox, else check the rules and try. True when recorded. */

@@ -189,16 +189,17 @@ export async function listReminders(ex: Executor, driver: DriverLike, now: Date,
 /** v0.18.66 §87: the one notice-language rule (his language, else his country's, TN fr, else en). */
 const lang = (language: string | null | undefined, country: string | null | undefined) => pickNoticeLanguage(language, country);
 
+// French: "name : state", as the approved / rejected lines of the contract (a name can be feminine or plural).
 const EXPIRY_TEXT: Record<"document_expiring" | "document_expired", Record<"sv" | "fr" | "en", (name: string, days: number) => { title: string; body: string }>> = {
   document_expiring: {
-    sv: (name, days) => ({ title: `${name} går ut om ${days} ${days === 1 ? "dag" : "dagar"}`, body: "Ladda upp ett nytt i Movera Driver innan det går ut." }),
-    fr: (name, days) => ({ title: `${name} expire dans ${days} jour${days === 1 ? "" : "s"}`, body: "Envoyez le nouveau dans Movera Driver avant l’expiration." }),
-    en: (name, days) => ({ title: `${name} expires in ${days} day${days === 1 ? "" : "s"}`, body: "Upload the new one in Movera Driver before it expires." }),
+    sv: (name, days) => ({ title: `${name} går ut om ${days} ${days === 1 ? "dag" : "dagar"}`, body: "Ladda upp ett nytt dokument i Movera Driver innan det gamla går ut." }),
+    fr: (name, days) => ({ title: `${name} : expire dans ${days} jour${days === 1 ? "" : "s"}`, body: "Envoyez un nouveau document dans Movera Driver avant l’expiration." }),
+    en: (name, days) => ({ title: `${name} expires in ${days} day${days === 1 ? "" : "s"}`, body: "Upload a new document in Movera Driver before the old one expires." }),
   },
   document_expired: {
-    sv: (name) => ({ title: `${name} har gått ut`, body: "Ladda upp ett nytt för att kunna köra igen." }),
-    fr: (name) => ({ title: `${name} a expiré`, body: "Envoyez le nouveau pour pouvoir rouler à nouveau." }),
-    en: (name) => ({ title: `${name} has expired`, body: "Upload the new one to drive again." }),
+    sv: (name) => ({ title: `${name} har gått ut`, body: "Ladda upp ett nytt dokument för att kunna köra igen." }),
+    fr: (name) => ({ title: `${name} : expiré`, body: "Envoyez un nouveau document pour pouvoir rouler à nouveau." }),
+    en: (name) => ({ title: `${name} has expired`, body: "Upload a new document to drive again." }),
   },
 };
 

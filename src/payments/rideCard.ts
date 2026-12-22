@@ -15,6 +15,7 @@ import { adoptedMethodFits, cardAttempt, checkWalletPaymentMethod } from "./card
 import { contract } from "../contract/contract.js";
 import { notify } from "../notifications/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
+import { noticeTexts } from "../notifications/noticeTexts.js";
 import { checkWalletAgreement, isWalletMethod, recordWalletAgreement, tripWalletOffSessionAllowed, type WalletAgreementInput, type WalletType } from "./walletAgreement.js";
 import { healCreditPaysCardDebt, payCardDebtWithCredit } from "./cardDebtWallet.js";
 import { dropSmallDebt, dropSmallDebts } from "./cardDebtSmall.js";
@@ -734,9 +735,10 @@ export async function renewalRefusals(ex: Executor, tripId: string, holdEnd: Dat
 async function askRiderToConfirm(db: Db, trip: HeldTrip, now: Date): Promise<void> {
   const sent = await db.selectFrom("notifications").select("notification_id").where("subject_id", "=", trip.rider_id).where("kind", "=", "card_confirm_needed").where("trip_id", "=", trip.trip_id).executeTakeFirst();
   if (sent) return;
-  const texts = (contract as unknown as { cardPayments: { renewalConfirm: { title: Record<Lang, string>; body: Record<Lang, string> } } }).cardPayments.renewalConfirm;
+  const words = (contract as unknown as { cardPayments: { renewalConfirm: { title: Record<Lang, string>; body: Record<Lang, string> } } }).cardPayments.renewalConfirm;
   const lang = await noticeLanguage(db, { actor: "rider", id: trip.rider_id }, trip.zone_id);
-  await notify(db, { audience: "rider", subjectId: trip.rider_id, kind: "card_confirm_needed", title: texts.title[lang], body: texts.body[lang], deepLink: `movera-rider://trips/${trip.trip_id}`, tripId: trip.trip_id, data: { tripId: trip.trip_id } }, now);
+  const { texts, ...text } = noticeTexts(lang, (l) => ({ title: words.title[l], body: words.body[l] }));
+  await notify(db, { audience: "rider", subjectId: trip.rider_id, kind: "card_confirm_needed", ...text, deepLink: `movera-rider://trips/${trip.trip_id}`, tripId: trip.trip_id, data: { tripId: trip.trip_id, texts } }, now);
 }
 
 const HELD_COLUMNS = ["trip_id", "rider_id", "zone_id", "status", "currency", "fare_minor", "wallet_applied_minor", "fare_lines", "payment_status", "payment_method_id", "ended_at", "payment_intent_id", "hold_amount_minor", "hold_expires_at", "refunded_minor"] as const;

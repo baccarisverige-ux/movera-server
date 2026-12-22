@@ -82,10 +82,12 @@ describe("BQ-FLEETCUR: a driver joins only a fleet of his own country", () => {
     expect(await fleetOf(pierreId)).toBeNull();
   });
 
-  it("the Swedish owner inviting the French driver's number is 409 fleet_other_country", async () => {
+  it("the Swedish owner inviting the French driver's number gets the neutral 201; the driver is not told and not linked", async () => {
     const res = await call(app, "POST", "/driver/fleet/invite", owner, { phone: TEST_PHONES[1] });
-    expect(res.statusCode).toBe(409);
-    expect(res.json()).toMatchObject({ code: "conflict", reason: "fleet_other_country" });
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toMatchObject({ status: "pending", phone: TEST_PHONES[1] });
+    expect((await call(app, "GET", "/driver/fleet/invitations", pierre)).json().items).toEqual([]);
+    expect(await fleetOf(pierreId)).toBeNull();
   });
 
   it("an invitation made before the rule (or before he signed up) cannot be accepted by him, the owner or an admin", async () => {

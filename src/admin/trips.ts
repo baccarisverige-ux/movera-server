@@ -38,6 +38,7 @@ import { resumTripDay } from "./kpis.js";
 import { syncCreditNotes } from "../finance/invoices.js";
 import { reassignHeldBooked } from "../reservations/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
+import { noticeTexts } from "../notifications/noticeTexts.js";
 import { noticeDriverRefund } from "../notifications/refundDriverNotice.js";
 import { driverCarriedShare } from "../finance/driverCarried.js";
 import type { SecondFactorProof } from "./secondFactor.js";
@@ -690,7 +691,8 @@ export const refundNoticeBody = (amount: Money, lang: keyof typeof REFUND_TEXT):
 async function noticeRefund(trx: Trx, trip: TripRow, amount: Money, now: Date) {
   // v0.18.66 §87: the one notice-language rule (his language, else the trip country's, TN fr, else en).
   const lang = await noticeLanguage(trx, { actor: "rider", id: trip.rider_id }, trip.zone_id);
-  await notify(trx, { audience: "rider", subjectId: trip.rider_id, kind: "refund", title: REFUND_TEXT[lang].title, body: refundNoticeBody(amount, lang), deepLink: `movera://trips/${trip.trip_id}/receipt`, tripId: trip.trip_id, data: { tripId: trip.trip_id, amount } }, now);
+  const { texts, ...text } = noticeTexts(lang, (l) => ({ title: REFUND_TEXT[l].title, body: refundNoticeBody(amount, l) }));
+  await notify(trx, { audience: "rider", subjectId: trip.rider_id, kind: "refund", ...text, deepLink: `movera://trips/${trip.trip_id}/receipt`, tripId: trip.trip_id, data: { tripId: trip.trip_id, amount, texts } }, now);
 }
 
 registerApprovalHandler(REFUND_ACTION, async (trx, payload, _approvedBy, requestedBy, now) => createRefund(trx, payload as RefundPayload, requestedBy, now, true));

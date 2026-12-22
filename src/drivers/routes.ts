@@ -1,3 +1,4 @@
+import { sendSms, type SmsMessage } from "../sms/sms.js";
 import { needStripe, type StripeApi } from "../payments/stripe.js";
 import { driverStripeOn, startDriverPayment } from "./payMoveraStripe.js";
 import { geometry } from "../config/geometryCache.js";
@@ -230,7 +231,13 @@ export async function driverRoutes(app: FastifyInstance, deps: DriverDeps): Prom
     const body = request.body ?? {};
     const problem = schemaProblem("FleetInviteRequest", body);
     if (problem !== null) throw new ApiError("invalid_request", `The invitation is not valid: ${problem}.`, { reason: "invalid_body" });
-    const result = await runIdempotent(deps.db, idem(request, who.subjectId), async (trx) => ({ status: 201, body: await inviteByPhone(trx, deps.invites, who.subjectId, body as { phone: string }, now()) }));
+    let message: SmsMessage | undefined; // stays empty for a repeated request: one invitation, one SMS
+    const result = await runIdempotent(deps.db, idem(request, who.subjectId), async (trx) => {
+      message = undefined;
+      return { status: 201, body: await inviteByPhone(trx, deps.invites, who.subjectId, body as { phone: string }, now(), (m) => { message = m; }) };
+    });
+    // fleetInvitations.privacy: nobody waits for the SMS, or the time of the answer would tell which numbers get one.
+    if (message !== undefined) void sendSms(deps.db, deps.invites.sms, message, now()).catch((err: unknown) => request.log.error({ err: String(err) }, "The invitation SMS was not recorded"));
     return reply.status(result.status).send(result.body);
   });
   app.get(`${API_PREFIX}/driver/fleet/invitations`, async (request) => {
