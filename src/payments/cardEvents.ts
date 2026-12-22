@@ -2,6 +2,7 @@ import { sql } from "kysely";
 import type { Executor, Trx } from "../db/db.js";
 import { credit } from "../trips/ride/money.js";
 import "./cardSchema.js";
+import { refundReported } from "./cardRefundOutcome.js";
 
 /**
  * v0.18.223 (Fable security 3, 2026-12-14): Stripe events of ride fares and driver transfers. They are never
@@ -180,8 +181,13 @@ export async function handleCardEvent(trx: Trx, event: { type: string; data: { o
       return true;
     }
     case "refund.failed":
+    case "refund.updated":
     case "charge.refund.updated": {
-      if (event.type === "charge.refund.updated" && o["status"] !== "failed") return false;
+      // Plan job 13: the refund itself follows Stripe (sent / failed); the alert below stays for the admin.
+      const status = event.type === "refund.failed" ? "failed" : String(o["status"] ?? "");
+      const meta = (o["metadata"] ?? {}) as Record<string, unknown>;
+      const ours = await refundReported(trx, { id: str(o["id"]), status, opKey: str(meta["op"]), reason: str(o["failure_reason"]) }, now);
+      if (status !== "failed" && status !== "canceled") return ours;
       const trip = await tripOfIntent(trx, str(o["payment_intent"]));
       if (!trip) return false;
       await alertOnce(trx, `refund_failed:${String(o["id"])}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: "A card refund failed", detail: `${String(o["id"])} · ${o["failure_reason"] ?? ""}` }, now);
