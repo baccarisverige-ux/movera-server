@@ -263,6 +263,8 @@ async function eraseOne(trx: Trx, a: Due, now: Date): Promise<Record<string, num
     await run("driver_phone_data", sql`DELETE FROM driver_phone_data WHERE driver_id = ${a.id}`);
     await run("driver_locations", sql`DELETE FROM driver_locations WHERE driver_id = ${a.id}`);
     await run("documents", sql`DELETE FROM documents WHERE driver_id = ${a.id}`);
+    // Job 33 (migration 0220): the outcomes of his identity checks.
+    await run("identity_sessions", sql`DELETE FROM identity_sessions WHERE driver_id = ${a.id}`);
     // v0.18.226 (contract.json#payoutHold.bankChange.storage): bank fingerprints go; notice addresses and texts blanked.
     for (const [name, q] of BANK_ERASE_SQL(a.id)) await run(name, q);
     // v0.18.226 (contract.json#documentNumbers.erase): a one-person company loses its licence number and its history numbers.

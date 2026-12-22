@@ -34,6 +34,12 @@ const EXTRA: Record<string, Op> = {
   "GET /rider/payment-defaults": { actors: ["rider"] },
   "PUT /rider/payment-defaults": { actors: ["rider"] },
   "GET /admin/riders/:riderId/payment-defaults": { actors: ["admin"], permission: "riders.read" },
+  // Job 33 "Verify your identity" (docs/contract-notes/identity-check.md, last in the contract line): remove with its contract step.
+  "POST /driver/identity/sessions": { actors: ["driver"] },
+  "POST /driver/identity/sessions/:sessionId/finish": { actors: ["driver"] },
+  "GET /admin/identity/settings": { actors: ["admin"], permission: "settings.read" },
+  "PUT /admin/identity/settings/:country": { actors: ["admin"], permission: "settings.publish" },
+  "GET /admin/identity/reviews": { actors: ["admin"], permission: "documents.approve" },
 };
 const contractOps = () => contractOpsOf(EXTRA);
 

@@ -1,0 +1,109 @@
+# "Verify your identity": the words the contract needs (job 33, last in the contract line)
+
+The server part is built in `src/identity/`, switched off. The names live in one file, `src/identity/words.ts`.
+Nothing in `contracts/` was changed. Additive only; the API number stays.
+
+## Calls
+
+| Call | Who | Answer |
+| --- | --- | --- |
+| `POST /driver/identity/sessions` | driver | 201 `IdentitySessionStarted` |
+| `POST /driver/identity/sessions/{sessionId}/finish` | driver | 200 `IdentitySessionFinished` |
+| `GET /admin/identity/settings` | admin, `settings.read` | `{ items: IdentitySetting[] }` |
+| `PUT /admin/identity/settings/{country}` | admin, `settings.publish` | body `{ enabled }`, answer `IdentitySetting` |
+| `GET /admin/identity/reviews?cursor&limit` | admin, `documents.approve` | `{ items: IdentityReview[], nextCursor }` |
+
+Every POST and PUT takes an `Idempotency-Key`. Staff answer a waiting scan with the call that exists today,
+`POST /admin/drivers/{driverId}/documents/info_session/check` (approved, or rejected with a note = three new tries).
+
+## The finish request (multipart/form-data)
+
+- 4 to 6 file parts, JPEG, at most 200 KB each, in the order taken. The part's NAME says what it shows:
+  `front`, `right`, `left`, `up` or `down` (`IdentityFrameLabel`). `front` may be sent anywhere; the turns must be the asked ones.
+- the text field `attestation`: the app attestation token, made for this `sessionId`, at most 16 KB.
+
+## Schemas
+
+- `IdentityStep`: `right` | `left` | `up` | `down`
+- `IdentityResult`: `ready` | `retry` | `sent_to_support`. **`ready` = the scan is ready and waits for a person; it is NOT approved.**
+- `IdentitySessionStarted`: `sessionId`, `provider`, `providerSessionId`, `steps` (`IdentityStep[4]`, random order), `expiresAt` (60 seconds), `triesLeft`
+- `IdentitySessionFinished`: `sessionId`, `result`, `triesLeft`, `profilePhoto?` (only value: `in_review`)
+- `IdentitySetting`: `country`, `enabled`, `providerConnected`, `updatedAt` (or null), `updatedBy` (or null)
+- `IdentityReview`: `sessionId`, `driverId`, `country`, `reason` (`scan_ready` | `three_failures` | `no_attestation`), `at`
+
+## Error reasons
+
+| Reason | Code | When |
+| --- | --- | --- |
+| `identity_check_off` | forbidden | the switch is off (the app shows today's page) |
+| `identity_already_approved` | conflict | info_session is already approved |
+| `identity_waiting_for_review` | conflict | a scan is ready, staff have not answered |
+| `identity_sent_to_support` | conflict | sent to support, staff have not answered |
+| `identity_session_closed` | conflict | an admin answered after this check was started |
+| `identity_session_used` | conflict | the check was already used, or its first upload is still being judged |
+| `identity_session_expired` | conflict | more than 60 seconds; not counted as a failure |
+| `identity_session_not_found` | not_found | no such check of this driver |
+| `identity_frames_invalid` | invalid_request | not 4 to 6 small JPEGs with known names; not counted as a failure |
+| `identity_too_many_checks` | rate_limited | more than 10 starts in 24 hours |
+| `identity_no_answer` | unavailable (retryable) | the judge gave no answer; not counted as a failure |
+| `identity_provider_missing` | conflict | an admin turns it on while no provider is connected |
+
+For the driver app: `identity_session_used` can also come while the FIRST upload of the same check is still being judged
+(the phone sent it again too early). It then means "ask again", not a failure: send the same request with the same
+`Idempotency-Key` again after a moment, and the real answer comes. It never costs a try.
+
+## Rules and values
+
+- `driverOnboarding.identityCheck`: `enabled` (per country, default false), `maxFailures` 3, `challengeSeconds` 60,
+  `frames` { min 4, max 6, maxBytes 204800 }, `maxStartsPerDay` 10.
+- `info_session` stays kind `admin_check`: only a person approves it.
+- Counted as a failed try: wrong order or a missing turn, not live, different faces, not the face on the ID.
+- No attestation, or a bad one: straight to support, at the first try.
+- Audit actions: `identity.setting`, `identity.photo_to_review`. Id prefix `idv_`.
+
+## The sign-up row of info_session: needed → waiting for Movera → approved or rejected
+
+Words only: the server code for this row (`src/drivers/reminders.ts`) is NOT built yet, it needs the version number below.
+Same pattern as `fleet_no_car` (`fleetNeedsCar.since`): an app that does not know the new line never gets it.
+
+New words:
+
+- `DriverReminder.kind`: add `info_session_needed`. Level `blocks_online`, `status` `needed` (this shown state exists
+  already in `documentStatus`), `scope` `driver`, `documentType` `info_session`, `fix.target` `info_session` (exists; the app
+  opens the scan).
+- `driverOnboarding.identityCheck.since`: the contract version that brings these words. The line is sent only when
+  `X-Contract-Version` is at least this.
+- `driverOnboarding.reminders.texts.info_session_needed`: the app's words in sv / fr / en (wait for the approved design).
+
+Which line `GET /driver/reminders` sends, first match:
+
+| Situation | Line |
+| --- | --- |
+| info_session approved | no line (as today) |
+| info_session rejected | `document_rejected` with the note (as today); for info_session its `fix.target` becomes `info_session` instead of `document`, only for apps from `since` with the switch on |
+| the switch is off, or the app is older than `since` | `info_session_waiting`, `waiting_for_movera` (as today, from the start) |
+| a scan waits for a person (`scan_ready`, `three_failures`, `no_attestation`) | `info_session_waiting`, `waiting_for_movera` (as today) |
+| otherwise: no scan yet, or a failed try with tries left | `info_session_needed`, `needed` (NEW) |
+
+`account_not_active` ("everything is sent") is not sent while `info_session_needed` is. No stored document status changes.
+
+## Prepared, OFF, no code: one frame for staff to hold beside the ID
+
+Today no frame is kept, so staff see only that a scan is ready. Wanted: one frame, kept until staff has decided, then
+deleted. Nothing of this is built, and it is not switched on before the lawyer has answered.
+
+- `driverOnboarding.identityCheck.reviewFrame`: `enabled` (per country, default false). Off = no frame is kept, as today.
+- `IdentitySetting.reviewFrame` (boolean) in the settings answer, and `reviewFrame?` in the PUT body.
+- `IdentityReview.frameUrl?`: only while a frame is kept. The file: `GET /admin/identity/reviews/{sessionId}/frame`
+  (`documents.approve`, the driver's zone; every look is written in the audit, as for documents).
+- Proposal: one `front` frame, encrypted like the document files, deleted in the same step as staff's approval or
+  rejection, and also when the account is erased or the switch is turned off.
+
+Questions for the lawyer: may we keep one frame until the decision? Who may see it? When exactly is it deleted, and what is
+the longest time if staff never answer? Does the driver's consent text have to name it?
+
+## Not here yet
+
+- The real judge, and the real check of the attestation token: the stand-in accepts any token and never looks at a frame.
+  It is never given to production.
+- Score thresholds, consent, how the judge gets the ID photo and the profile photo.
