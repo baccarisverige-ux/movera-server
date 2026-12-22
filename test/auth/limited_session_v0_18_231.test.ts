@@ -173,6 +173,7 @@ describe("the server decides, on every request", () => {
     // Read from the server and the contract, so a new route is refused until the contract opens it.
     const ops = contractOps();
     const open = new Set([...RULES.open, "GET /rider/trips/active"].map((r) => r.replace(/\{(\w+)\}/g, ":$1")));
+    await rider.get("/rider/profile"); // a token older than 15 minutes is refreshed first, like the app
     await moderate("banned");
     let refused = 0;
     for (const route of serverRoutes(sim)) {
@@ -193,7 +194,7 @@ describe("the server decides, on every request", () => {
   });
 
   it("blocked: the session he has is limited at once; block ended or pause over: a full one again, no new sign-in", async () => {
-    expect((await get("/promotions/mine", rider.token)).status).toBe(200);
+    expect((await rider.get("/promotions/mine")).status).toBe(200);
     await moderate("paused");
     expect(answer(await get("/promotions/mine", rider.token))).toEqual(REFUSED);
     const again = await sim.request("POST", "/auth/refresh", undefined, { refreshToken: rider.session.refreshToken }, { key: null });
@@ -339,7 +340,7 @@ describe("the ride he is in", () => {
     await sql`UPDATE trips SET rider_id = ${other.id} WHERE trip_id = ${tripId}`.execute(sim.db);
     expect(answer(await rider.post(`/rider/trips/${tripId}/sos`, { at }))).toEqual(REFUSED);
     await sql`UPDATE trips SET rider_id = ${rider.id} WHERE trip_id = ${tripId}`.execute(sim.db);
-    await sim.advance(86_400);
+    await sql`UPDATE trips SET ended_at = ended_at - interval '1 day' WHERE trip_id = ${tripId}`.execute(sim.db);
     const late = await rider.post(`/rider/trips/${tripId}/sos`, { at: sim.clock.now.toISOString() });
     expect([late.status, late.body["code"]]).toEqual([409, "invalid_transition"]);
     // No ride is going: 204, never 403.

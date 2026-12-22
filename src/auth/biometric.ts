@@ -267,7 +267,7 @@ export async function refreshWithBiometric(deps: Pick<AuthDeps, "db" | "jwtSecre
       await revoke(row.id, "biometric_expired");
       return no("biometric_expired", row);
     }
-    const started = await startSession(trx, deps, { actor: row.actor, subjectId: row.subject_id, zones: person.zones }, { ...client, biometricDeviceId: row.device_id, biometricDeviceRowId: row.id, openedBy: "biometric" }, now, undefined, person.limited);
+    const started = await startSession(trx, deps, { actor: row.actor, subjectId: row.subject_id, zones: person.zones }, { ...client, biometricDeviceId: row.device_id, biometricDeviceRowId: row.id, openedBy: "biometric" }, now);
     await trx.insertInto("biometric_token_history").values({ token_sha256: row.token_sha256, device_row_id: row.id, superseded_at: now }).onConflict((oc) => oc.column("token_sha256").doNothing()).execute();
     const next = newBiometricToken();
     await trx

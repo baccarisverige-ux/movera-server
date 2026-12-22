@@ -476,7 +476,7 @@ export async function verifyOtp(
     const account = await findOrCreateAccount(trx, session.app, session.phone, now, input.limitedSession === true);
     // v0.18.231: a limited sign-in links nothing, so the link token is still good.
     if (link !== undefined && !account.limited) await linkProvider(trx, link, session.app, account, now);
-    const { sessionId: _sid, ...tokens } = await startSession(trx, deps, { actor: session.app, subjectId: account.id, zones: account.zones }, client, now, REFRESH_TTL_MS, account.limited);
+    const { sessionId: _sid, ...tokens } = await startSession(trx, deps, { actor: session.app, subjectId: account.id, zones: account.zones }, client, now);
     void _sid;
     return {
       ok: true,
@@ -554,7 +554,7 @@ export async function signInWithProvider(
     if (link !== undefined) {
       const account = await existingAccount(trx, input.app, link.subject_id, now, input.limitedSession === true);
       if (account !== undefined) {
-        const { sessionId: _sid, ...tokens } = await startSession(trx, deps, { actor: input.app, subjectId: account.id, zones: account.zones }, client, now, REFRESH_TTL_MS, account.limited);
+        const { sessionId: _sid, ...tokens } = await startSession(trx, deps, { actor: input.app, subjectId: account.id, zones: account.zones }, client, now);
         void _sid;
         return { ...tokens, actor: input.app, ...(input.app === "rider" ? { isNewRider: false } : { isNewDriver: false }), ...(account.reactivated ? { reactivated: true } : {}), ...(account.limited ? { limited: true as const } : {}) };
       }
@@ -662,8 +662,6 @@ export async function startSession(
   client: ClientInfo,
   now: Date,
   ttlMs: number = REFRESH_TTL_MS,
-  /** v0.18.231: a limited sign-in changes nothing on the account; only a Face ID sign-in moves its own phone on. */
-  limited = false,
 ): Promise<{ accessToken: string; refreshToken: string; expiresIn: number; sessionId: string }> {
   const sessionId = newId("sid", now.getTime());
   // v0.18.14 (owner 2026-11-02 "New sign-in signs the old phone out"): a driver is signed in on one phone only. A new
@@ -671,11 +669,12 @@ export async function startSession(
   // Fable review 2026-12-02 (S1) + owner 2026-11-29 "SMS again after a new phone" (contract.json#biometricSignIn.revokedWhen):
   // a driver's new sign-in, and a rider's SMS / Apple / Google sign-in, end the Face ID of every OTHER phone directly
   // (expired sessions included); this phone's device follows the new session.
+  // v0.18.231: also a blocked rider's (limited) sign-in, so a stolen phone is not signed in when the block ends.
   // Fable round 2: the header counts only when that install id is one of THIS account's devices; another account's
   // id is ignored and logged (audit biometric.device_header_mismatch).
-  const keep = subject.actor === "admin" || (limited && client.openedBy !== "biometric") ? undefined : await ownDeviceHeader(trx, subject.actor, subject.subjectId, client.biometricDeviceId, now);
+  const keep = subject.actor === "admin" ? undefined : await ownDeviceHeader(trx, subject.actor, subject.subjectId, client.biometricDeviceId, now);
   if (subject.actor === "driver") await signOutOtherPhones(trx, subject.subjectId, now, keep, client.userAgent, client.client);
-  if (subject.actor === "driver" || (subject.actor === "rider" && !limited && (client.openedBy === "sms" || client.openedBy === "provider"))) {
+  if (subject.actor === "driver" || (subject.actor === "rider" && (client.openedBy === "sms" || client.openedBy === "provider"))) {
     await revokeOtherBiometricDevices(trx, subject.actor, subject.subjectId, keep, now);
   }
   const expiresAt = new Date(now.getTime() + ttlMs);

@@ -27,6 +27,8 @@ const listOf = (rows: string[]) => new Set(rows.map((r) => keyOf(r.split(" ")[0]
 const ACTIVE_RIDE = "GET /rider/trips/active";
 const OPEN = listOf([...RULES.open, ACTIVE_RIDE]);
 const RIDE_OPEN = listOf(RULES.runningRide.open);
+/** SAFETY: open for every ride of their own, also when it has just ended (left far from the destination): the route's own time rule decides, as for any rider. */
+const SAFETY_OPEN = listOf(["POST /rider/trips/{tripId}/sos", "POST /rider/trips/{tripId}/ride-check"]);
 const RIDE_STREAM = keyOf("GET", "/trips/{tripId}/events");
 
 export const MODERATION_COLUMNS = ["status", "moderation_level", "moderation_reason", "moderation_until", "moderation_set_at"] as const;
@@ -74,10 +76,14 @@ export async function ridesGoing(ex: Executor, rides: readonly { riderId: string
   return new Set(rows.filter((r) => own.has(`${r.rider_id} ${r.trip_id}`)).map((r) => r.trip_id));
 }
 
-/** Refuses a blocked rider's request, unless its route is on the closed list or belongs to the ride they are in. */
+const ownRide = async (ex: Executor, riderId: string, tripId: string): Promise<boolean> =>
+  (await ex.selectFrom("trips").select("trip_id").where("trip_id", "=", tripId).where("rider_id", "=", riderId).executeTakeFirst()) !== undefined;
+
+/** Refuses a blocked rider's request, unless its route is on the closed list, belongs to the ride they are in, or is an SOS of their own ride. */
 export async function assertOpenToRider(ex: Executor, request: FastifyRequest, riderId: string, rider: Moderation, now: Date): Promise<void> {
   if (!riderBlocked(rider, now) || openWhileBlocked(request)) return;
   const tripId = rideOf(request);
+  if (tripId !== undefined && SAFETY_OPEN.has(routeOf(request)) && (await ownRide(ex, riderId, tripId))) return;
   if (tripId !== undefined && (await ridesGoing(ex, [{ riderId, tripId }])).has(tripId)) return;
   throw suspendedError(rider);
 }
