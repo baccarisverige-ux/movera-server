@@ -356,6 +356,8 @@ describe("status + the one-time Face ID push", () => {
     expect(first.json().sent).toBeGreaterThanOrEqual(1);
     const rows = await invites(r.sub);
     expect(rows).toEqual([{ kind: "biometric_invite", title: "Sign in with Face ID", body: "Turn on Face ID and sign in faster without an SMS code.", deep_link: "movera-driver://face-id", bell: false }]);
+    // L-PUSH-LONG-NOTE: a push-only row sends its data as strings, so "texts" reached the phone as "[object Object]".
+    expect(await database.db.selectFrom("notifications").select("data").where("subject_id", "=", r.sub).where("kind", "=", "biometric_invite").execute()).toEqual([{ data: {} }]);
     await send();
     expect((await invites(r.sub)).length).toBe(1);
     const audits = await database.db.selectFrom("admin_audit").select("action").where("action", "=", "biometric.invite_push").execute();
