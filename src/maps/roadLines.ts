@@ -38,8 +38,8 @@ type CacheEntry = { at: number; line: RoadLine };
 export class RoadLineCache {
   private readonly entries = new Map<string, CacheEntry>();
   constructor(private readonly ttlMs = CACHE_TTL_MS) {}
-  static key(tripId: string, target: string, origin: LatLng): string {
-    return `${tripId}|${target}|${origin.lat.toFixed(3)},${origin.lng.toFixed(3)}`;
+  static key(tripId: string, target: string, origin: LatLng, to: LatLng): string {
+    return `${tripId}|${target}|${origin.lat.toFixed(3)},${origin.lng.toFixed(3)}|${to.lat},${to.lng}`;
   }
   get(key: string, now: number): RoadLine | undefined {
     const hit = this.entries.get(key);
@@ -156,7 +156,7 @@ async function legRoadLine(db: Db, driverId: string, trip: TripRow, target: "pic
   if (onLine !== null && onLine.offMeters <= OFF_ROUTE_METERS) return strip(onLine);
   const fallback = async () => (onLine !== null ? strip(onLine) : straight([origin, ...asked.slice(1)]));
 
-  const key = RoadLineCache.key(trip.trip_id, target, origin);
+  const key = RoadLineCache.key(trip.trip_id, target, origin, (target === "pickup" ? trip.pickup : trip.dropoff) as LatLng);
   const hit = cache.get(key, now.getTime());
   if (hit !== undefined) return { ...hit, source: "stored" };
 
