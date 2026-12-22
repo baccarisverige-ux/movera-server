@@ -4,9 +4,10 @@ import { bookAndAccept, drive, PLACES, Sim, type Driver, type Json, type Rider }
 
 /**
  * K's money fault from the early-end proof (b5879661): "ended before the drop-off" took the driver's last stored
- * position however old it was. Now a position older than STALE_AFTER_SECONDS counts as no position: not marked early,
- * not priced again, the booked price stays (as with no position at all). trips.end_info keeps positionOld { ageSeconds,
- * distanceMeters } for the admin.
+ * position however old it was. Now a position older than STALE_AFTER_SECONDS (age from the server's received_at) counts
+ * as no position ONLY when the car could have reached the drop-off since then (distance <= the arrived limit + age x
+ * OLD_POSITION_KM_PER_MINUTE): not marked early, the booked price stays. trips.end_info keeps positionOld { ageSeconds,
+ * distanceMeters } for the admin. A far one that no car could have left behind in that time still counts (K's cheat).
  */
 let sim: Sim;
 let rider: Rider;
@@ -72,6 +73,26 @@ describe("ended before the drop-off: an old position counts as no position", () 
     expect(end.info).toMatchObject({ endedEarly: true, repriced: true });
     expect(end.fare).toBeLessThan(booked);
     expect(end.info).not.toHaveProperty("positionOld");
+  });
+
+  it("K's cheat: 5 min driven, the phone silent 3 min, ended 22 km before the drop-off: priced as driven (no car drives 22 km in 3 min)", async () => {
+    const { tripId, booked } = await ride(FAR, 5, 40);
+    passSeconds(180);
+    const end = await complete(tripId);
+    expect(end.info).toMatchObject({ endedEarly: true, repriced: true });
+    expect(end.fare).toBeLessThan(booked / 2);
+    expect(end.info).not.toHaveProperty("positionOld");
+  });
+
+  it("K's phone clock 3 min behind: a position the server got just now is not old (age from received_at), 5 km from the drop-off: priced as driven", async () => {
+    const { tripId, booked } = await ride(FAR, 0, 40);
+    passSeconds(240);
+    const at = { lat: FAR.lat, lng: FAR.lng + 5 / (111.32 * Math.cos((FAR.lat * Math.PI) / 180)) }; // 5 km east of the drop-off
+    const sent = await driver.post("/driver/location", { fixes: [{ ...at, accuracy: 5, measuredAt: new Date(sim.clock.now.getTime() - 180_000).toISOString() }] });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    const end = await complete(tripId);
+    expect(end.info).toMatchObject({ endedEarly: true, repriced: true });
+    expect(end.fare).toBeLessThan(booked / 2);
   });
 
   it("stays: a position just under the limit still counts", async () => {

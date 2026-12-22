@@ -403,6 +403,9 @@ export async function earlyEndOf(ex: Executor, trip: TripRow): Promise<EarlyEndS
  * not early). The limit is the airport one when the drop-off lies in a zone of kind airport (same lookup as
  * fees.airportDropoff), read from the trip's priced zone (kept at booking; older trips 300 / 1000).
  */
+/** K 22:31: how far a car may have driven per minute since its last position (a generous speed; the owner's number, asked). */
+export const OLD_POSITION_KM_PER_MINUTE = 2;
+
 export async function endedBeforeDropoff(
   ex: Executor,
   trip: TripRow,
@@ -412,13 +415,16 @@ export async function endedBeforeDropoff(
   const inAirport = (await zoneAt(ex, trip.dropoff as Place, { kind: "airport" })) !== null;
   const arrivedLimitMeters = inAirport ? limits.airportArrivedWithinMeters : limits.arrivedWithinMeters;
   if (!trip.driver_id) return { early: false, arrivedLimitMeters };
-  const fix = await ex.selectFrom("driver_locations").select(["lat", "lng", "measured_at"]).where("driver_id", "=", trip.driver_id).executeTakeFirst();
+  const fix = await ex.selectFrom("driver_locations").select(["lat", "lng", "received_at"]).where("driver_id", "=", trip.driver_id).executeTakeFirst();
   if (!fix) return { early: false, arrivedLimitMeters };
   const distanceToDropoffMeters = Math.round(haversineKm(fix, trip.dropoff as Place) * 1000);
-  // K's money fault (early-end proof b5879661): a position older than STALE_AFTER_SECONDS says nothing about where the
-  // car is now: it counts as no position (not early, the booked price stays). Its age and distance are kept for the admin.
-  const ageSeconds = Math.max(0, Math.round((now.getTime() - fix.measured_at.getTime()) / 1000));
-  if (ageSeconds > STALE_AFTER_SECONDS) return { early: false, arrivedLimitMeters, positionOld: { ageSeconds, distanceMeters: distanceToDropoffMeters } };
+  // K's money fault (early-end proof b5879661; K 22:31): a position older than STALE_AFTER_SECONDS (age from the server's
+  // received_at, never the phone's clock) counts as no position (not early, the booked price stays) ONLY when the car
+  // could have reached the drop-off since then: distance <= the arrived limit + age x OLD_POSITION_KM_PER_MINUTE. A far
+  // one no car could have left behind in that time still counts. Age and distance are kept for the admin.
+  const ageSeconds = Math.max(0, Math.round((now.getTime() - fix.received_at.getTime()) / 1000));
+  const reachableMeters = arrivedLimitMeters + (ageSeconds / 60) * OLD_POSITION_KM_PER_MINUTE * 1000;
+  if (ageSeconds > STALE_AFTER_SECONDS && distanceToDropoffMeters <= reachableMeters) return { early: false, arrivedLimitMeters, positionOld: { ageSeconds, distanceMeters: distanceToDropoffMeters } };
   return { early: distanceToDropoffMeters > arrivedLimitMeters, arrivedLimitMeters, distanceToDropoffMeters };
 }
 
