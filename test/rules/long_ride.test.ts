@@ -1,59 +1,162 @@
 import { describe, expect, it } from "vitest";
-import { longRideDue, longRideFinalPrice, longRideMaxPrice, type LongRideCause, type LongRideInput, type LongRideSettings } from "../../src/rules/longRide.js";
+import { longRideCause, longRideDue, longRideFinalPrice, longRideMaxPrice, trafficDelaySeconds, type LongRideInput, type LongRideSettings } from "../../src/rules/longRide.js";
 
-/** Plan job 21: the owner's rule of the long-ride message (20 min or 30 %, whichever first, or 5 km; at most +50 %). */
-const OWNER: LongRideSettings = { on: true, extraMinutes: 20, extraPercent: 30, extraKm: 5, maxRaisePercent: 50 };
-const ride = (plannedMin: number, extraMin: number, plannedKm = 20, extraKm = 0, cause: LongRideCause = "unexpected"): LongRideInput => ({
+/** Plan job 21: the owner's rule (20 min or 30 %, whichever first, or 5 km; at most +50 %) with Fable's changes 1-6. */
+const OWNER: LongRideSettings = { on: true, extraMinutes: 20, extraPercent: 30, extraKm: 5, maxRaisePercent: 50, trafficJamCounts: true };
+/** A ride planned at `plannedMin`, on its route, delayed `delayMin` by traffic; the map sends it `mapKm` longer. */
+const ride = (plannedMin: number, delayMin: number, mapKm = 0, more: Partial<LongRideInput> = {}): LongRideInput => ({
+  bookedAhead: false,
   plannedSeconds: plannedMin * 60,
-  plannedMeters: plannedKm * 1000,
-  expectedSeconds: (plannedMin + extraMin) * 60,
-  expectedMeters: (plannedKm + extraKm) * 1000,
-  cause,
+  trafficDelaySeconds: delayMin * 60,
+  mapSource: "live",
+  mapExtraMeters: mapKm * 1000,
+  mapAskedOnRoute: true,
+  offRouteSinceBoarding: false,
+  riderChangedRoute: false,
+  knownIncident: false,
+  asks: [],
+  ...more,
+});
+const LONG = ride(30, 120, 60);
+
+describe("1 the delay is the traffic ahead, not the time the ride has taken", () => {
+  const plan = { plannedSeconds: 3600, plannedMeters: 30_000 };
+  it("live time for the rest minus the planned time for that same rest", () => {
+    // Half the way left: 30 planned minutes; the map says 50.
+    expect(trafficDelaySeconds({ ...plan, metersLeft: 15_000, liveSecondsLeft: 3000 })).toBe(1200);
+  });
+  it("a slow driver on a free road adds nothing, however late he is", () => {
+    expect(trafficDelaySeconds({ ...plan, metersLeft: 15_000, liveSecondsLeft: 1800 })).toBe(0);
+    expect(longRideDue(OWNER, ride(60, 0)).due).toBe(false);
+  });
+  it("a faster road ahead is no delay; a wrong or missing number is unknown", () => {
+    expect(trafficDelaySeconds({ ...plan, metersLeft: 15_000, liveSecondsLeft: 900 })).toBe(0);
+    for (const bad of [0, -1, NaN, Infinity, undefined]) {
+      expect(trafficDelaySeconds({ ...plan, metersLeft: 15_000, liveSecondsLeft: bad as number })).toBeNull();
+      expect(trafficDelaySeconds({ ...plan, plannedMeters: bad as number, metersLeft: 15_000, liveSecondsLeft: 900 })).toBeNull();
+      expect(trafficDelaySeconds({ ...plan, metersLeft: bad as number, liveSecondsLeft: 900 })).toBeNull();
+    }
+    expect(longRideDue(OWNER, ride(30, 0, 0, { trafficDelaySeconds: null })).due).toBe(false);
+  });
 });
 
-describe("long ride: when the message is due", () => {
+describe("the limits", () => {
   it.each([
     ["40 min ride: 30 % (12 min) comes before 20 min", ride(40, 12), ["percent"]],
-    ["40 min ride, 1 s under 30 %", { ...ride(40, 12), expectedSeconds: 52 * 60 - 1 }, []],
-    ["100 min ride: 20 min comes before 30 % (30 min)", ride(100, 20), ["minutes"]],
-    ["100 min ride, 1 s under 20 min", { ...ride(100, 20), expectedSeconds: 120 * 60 - 1 }, []],
-    ["both time limits", ride(60, 25), ["minutes", "percent"]],
-    ["5 km longer, no extra time", ride(60, 0, 20, 5), ["km"]],
-    ["5 km longer but quicker than planned", ride(60, -5, 20, 5), ["km"]],
-    ["1 m under 5 km", { ...ride(60, 0, 20, 5), expectedMeters: 24_999 }, []],
-    ["all three", ride(60, 30, 20, 8), ["minutes", "percent", "km"]],
+    ["1 s under 30 %", ride(40, 0, 0, { trafficDelaySeconds: 719 }), []],
+    ["100 min ride: 20 min comes before 30 %", ride(100, 20), ["minutes"]],
+    ["1 s under 20 min", ride(100, 0, 0, { trafficDelaySeconds: 1199 }), []],
+    ["both", ride(60, 25), ["minutes", "percent"]],
+    ["5 km longer on the map", ride(60, 0, 5), ["km"]],
+    ["1 m under 5 km", ride(60, 0, 0, { mapExtraMeters: 4999 }), []],
+    ["all three", ride(60, 30, 8), ["minutes", "percent", "km"]],
     ["as planned", ride(60, 0), []],
-    ["shorter than planned", ride(60, -20, 20, -5), []],
   ])("%s", (_name, input, reasons) => {
-    expect(longRideDue(OWNER, input)).toEqual({ due: reasons.length > 0, reasons });
+    expect(longRideDue(OWNER, input)).toMatchObject({ due: reasons.length > 0, reasons });
   });
-
-  it.each(["driver_detour", "rider_change", "unknown"] as const)("never for the cause %s, however long", (cause) => {
-    expect(longRideDue(OWNER, ride(30, 120, 20, 60, cause))).toEqual({ due: false, reasons: [] });
-  });
-
-  it("switched off, or not exactly true: never", () => {
-    for (const on of [false, undefined, "true", 1]) expect(longRideDue({ ...OWNER, on } as unknown as LongRideSettings, ride(30, 120, 20, 60)).due).toBe(false);
-  });
-
   it("every number is the zone's own; null switches one limit off", () => {
     expect(longRideDue({ ...OWNER, extraMinutes: 50, extraPercent: null }, ride(100, 49)).due).toBe(false);
     expect(longRideDue({ ...OWNER, extraMinutes: 50, extraPercent: null }, ride(100, 50)).reasons).toEqual(["minutes"]);
-    expect(longRideDue({ ...OWNER, extraPercent: 12.5, extraMinutes: null }, ride(40, 5)).reasons).toEqual(["percent"]);
-    expect(longRideDue({ ...OWNER, extraKm: 2 }, ride(60, 0, 20, 2)).reasons).toEqual(["km"]);
-    expect(longRideDue({ ...OWNER, extraMinutes: null, extraPercent: null, extraKm: null }, ride(30, 120, 20, 60)).due).toBe(false);
+    expect(longRideDue({ ...OWNER, extraKm: 2 }, ride(60, 0, 2)).reasons).toEqual(["km"]);
+    expect(longRideDue({ ...OWNER, extraMinutes: null, extraPercent: null, extraKm: null }, LONG).due).toBe(false);
   });
+});
 
+describe("2 unexpected only when everything holds", () => {
+  it.each([
+    ["all holds", {}, "unexpected"],
+    ["the map gave only an estimate", { mapSource: "estimate" }, "unknown"],
+    ["the map source is missing", { mapSource: undefined }, "unknown"],
+    ["off the route once since boarding", { offRouteSinceBoarding: true }, "driver_detour"],
+    ["off the route is not known", { offRouteSinceBoarding: undefined }, "driver_detour"],
+    ["the rider changed the route", { riderChangedRoute: true }, "rider_change"],
+    ["a rider's change is not known", { riderChangedRoute: undefined }, "rider_change"],
+    ["off the route AND a jam", { offRouteSinceBoarding: true, knownIncident: true }, "driver_detour"],
+  ] as const)("%s", (_name, more, cause) => {
+    const input = { ...LONG, ...more } as LongRideInput;
+    expect(longRideCause(input)).toBe(cause);
+    expect(longRideDue(OWNER, input)).toMatchObject(cause === "unexpected" ? { due: true, why: null } : { due: false, reasons: [], why: cause });
+  });
+});
+
+describe("3 km count only from a map answer taken on the route", () => {
+  it("taken off the route, not known, or no answer: the km do not count", () => {
+    expect(longRideDue(OWNER, ride(60, 0, 40, { mapAskedOnRoute: false })).due).toBe(false);
+    expect(longRideDue(OWNER, ride(60, 0, 40, { mapAskedOnRoute: undefined as never })).due).toBe(false);
+    expect(longRideDue(OWNER, ride(60, 0, 0, { mapExtraMeters: null })).due).toBe(false);
+  });
+});
+
+describe("4 the smallest delay for the percent limit", () => {
+  it("default 10 minutes: a 10-minute ride is not asked at 3 minutes, nor at exactly 10", () => {
+    expect(longRideDue(OWNER, ride(10, 3)).due).toBe(false);
+    expect(longRideDue(OWNER, ride(10, 10)).due).toBe(false);
+    expect(longRideDue(OWNER, ride(10, 0, 0, { trafficDelaySeconds: 601 })).reasons).toEqual(["percent"]);
+  });
+  it("the zone's own number, 0 = no smallest delay; it never touches the minutes or the km limit", () => {
+    expect(longRideDue({ ...OWNER, minDelayMinutes: 0 }, ride(10, 3)).reasons).toEqual(["percent"]);
+    expect(longRideDue({ ...OWNER, minDelayMinutes: 15 }, ride(40, 14)).due).toBe(false);
+    expect(longRideDue({ ...OWNER, minDelayMinutes: 60 }, ride(100, 20)).reasons).toEqual(["minutes"]);
+    expect(longRideDue({ ...OWNER, minDelayMinutes: 60 }, ride(100, 0, 5)).reasons).toEqual(["km"]);
+  });
+});
+
+describe("5 how often it asks", () => {
+  it("default once", () => {
+    for (const answer of ["accept", "continue", null] as const) expect(longRideDue(OWNER, { ...LONG, asks: [answer] })).toMatchObject({ due: false, why: "asked_enough" });
+  });
+  it("with 2: again only after an Accept, never after Continue or no answer", () => {
+    const two = { ...OWNER, maxAsks: 2 };
+    expect(longRideDue(two, { ...LONG, asks: ["accept"] }).due).toBe(true);
+    expect(longRideDue(two, { ...LONG, asks: ["continue"] })).toMatchObject({ due: false, why: "not_accepted" });
+    expect(longRideDue(two, { ...LONG, asks: [null] })).toMatchObject({ due: false, why: "not_accepted" });
+    expect(longRideDue(two, { ...LONG, asks: ["accept", "accept"] })).toMatchObject({ due: false, why: "asked_enough" });
+    expect(longRideDue({ ...OWNER, maxAsks: 0 }, LONG)).toMatchObject({ due: false, why: "asked_enough" });
+  });
+  it("a second ask needs a higher maximum than the accepted one, still at most +50 % of the AGREED price", () => {
+    expect(longRideMaxPrice(30_000, 40_000, 50, 38_000)).toBe(40_000);
+    expect(longRideMaxPrice(30_000, 38_000, 50, 38_000)).toBeNull();
+    expect(longRideMaxPrice(30_000, 90_000, 50, 45_000)).toBeNull();
+  });
+});
+
+describe("6 rides booked ahead, the switch, wrong settings", () => {
+  it("booked ahead (or not known): never in version 1", () => {
+    expect(longRideDue(OWNER, { ...LONG, bookedAhead: true })).toMatchObject({ due: false, why: "booked_ahead" });
+    expect(longRideDue(OWNER, { ...LONG, bookedAhead: undefined as never }).due).toBe(false);
+  });
+  it("switched off, or not exactly true: never", () => {
+    for (const on of [false, undefined, "true", 1]) expect(longRideDue({ ...OWNER, on } as unknown as LongRideSettings, LONG)).toMatchObject({ due: false, why: "off" });
+  });
   it("a wrong setting or a missing plan: no message", () => {
-    for (const bad of [0, -1, NaN, Infinity, undefined]) {
-      expect(longRideDue({ ...OWNER, extraMinutes: bad } as LongRideSettings, ride(30, 120, 20, 60)).due).toBe(false);
-      expect(longRideDue(OWNER, { ...ride(30, 120, 20, 60), plannedSeconds: bad } as LongRideInput).due).toBe(false);
-      expect(longRideDue(OWNER, { ...ride(30, 120, 20, 60), expectedMeters: bad } as LongRideInput).due).toBe(false);
+    for (const bad of [-1, NaN, Infinity, "5"]) {
+      for (const key of ["extraMinutes", "extraPercent", "extraKm", "minDelayMinutes", "maxAsks"]) expect(longRideDue({ ...OWNER, [key]: bad } as LongRideSettings, LONG), `${key} ${bad}`).toMatchObject({ due: false, why: "bad_settings" });
+      expect(longRideDue(OWNER, { ...LONG, plannedSeconds: bad } as LongRideInput).due).toBe(false);
     }
   });
 });
 
-describe("long ride: the new price", () => {
+describe("the owner's open question: does a normal traffic jam count?", () => {
+  it("not answered = no message, and the result says so", () => {
+    const { trafficJamCounts: _open, ...rest } = OWNER;
+    void _open;
+    expect(longRideDue(rest as LongRideSettings, LONG)).toMatchObject({ due: false, why: "traffic_jam_not_decided" });
+    expect(longRideDue({ ...OWNER, trafficJamCounts: null }, LONG)).toMatchObject({ due: false, why: "traffic_jam_not_decided" });
+  });
+  it("no: a delay counts only with a known incident; yes: every delay counts", () => {
+    const no = { ...OWNER, trafficJamCounts: false };
+    expect(longRideDue(no, ride(60, 30)).due).toBe(false);
+    expect(longRideDue(no, ride(60, 30, 0, { knownIncident: true })).due).toBe(true);
+    expect(longRideDue(OWNER, ride(60, 30)).due).toBe(true);
+  });
+  it("no: the map's longer way may only go around a jam, so the km need the incident too", () => {
+    const no = { ...OWNER, trafficJamCounts: false };
+    expect(longRideDue(no, ride(60, 0, 8)).due).toBe(false);
+    expect(longRideDue(no, ride(60, 0, 8, { knownIncident: true })).reasons).toEqual(["km"]);
+  });
+});
+
+describe("the new price", () => {
   it.each([
     ["under the ceiling", 30_000, 38_000, 50, 38_000],
     ["at the ceiling", 30_000, 45_000, 50, 45_000],
@@ -66,17 +169,14 @@ describe("long ride: the new price", () => {
   });
   it("nothing to offer: no raise, the ceiling at 0, or a wrong number", () => {
     expect(longRideMaxPrice(30_000, 30_000, 50)).toBeNull();
-    expect(longRideMaxPrice(30_000, 20_000, 50)).toBeNull();
     expect(longRideMaxPrice(30_000, 40_000, 0)).toBeNull();
     for (const bad of [-1, 1.5, NaN, Infinity]) {
       expect(longRideMaxPrice(bad, 40_000, 50)).toBeNull();
       expect(longRideMaxPrice(30_000, bad, 50)).toBeNull();
+      expect(longRideMaxPrice(30_000, 40_000, 50, bad)).toBeNull();
     }
     expect(longRideMaxPrice(30_000, 40_000, NaN)).toBeNull();
   });
-});
-
-describe("long ride: what the rider pays", () => {
   it("no answer or Continue the ride: the agreed price, whatever the ride really cost", () => {
     expect(longRideFinalPrice(30_000, null, 45_000, 60_000)).toBe(30_000);
     expect(longRideFinalPrice(30_000, "continue", 45_000, 60_000)).toBe(30_000);
@@ -86,8 +186,6 @@ describe("long ride: what the rider pays", () => {
     expect(longRideFinalPrice(30_000, "accept", 45_000, 38_000)).toBe(38_000);
     expect(longRideFinalPrice(30_000, "accept", 45_000, 60_000)).toBe(45_000);
     expect(longRideFinalPrice(30_000, "accept", 45_000, 25_000)).toBe(30_000);
-  });
-  it("accepted but the maximum or the real price is missing or wrong: the agreed price", () => {
     expect(longRideFinalPrice(30_000, "accept", null, 38_000)).toBe(30_000);
     expect(longRideFinalPrice(30_000, "accept", 45_000, NaN)).toBe(30_000);
   });
