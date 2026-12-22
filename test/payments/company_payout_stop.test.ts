@@ -599,8 +599,11 @@ describe("money from before joining is the driver's own", () => {
     expect((await payout(payoutId)).status).toBe("pending");
     const open = await alerts();
     expect(open).toMatchObject([{ solved_at: null }]);
-    expect(open[0]!.detail).toContain("Releasing the pause sends ALL waiting money to the driver, also the part earned in the company. To pay the company instead: first press Create payout for this driver, so that the money not yet in a payout becomes one (it also takes what the driver earned after leaving); pay the company outside; close those payouts with Mark as paid and a reason; the driver is not told that it was sent. Then release the pause for the rest.");
-    expect(open[0]!.detail!.length).toBeLessThanOrEqual(500);
+    expect(open[0]!.detail).toContain("A release sends ALL of it to the driver. To pay the company: first press Create payout (money in no payout yet becomes one, also what was earned after leaving), pay the company outside, close those payouts with Mark as paid and a reason; the driver is not told it was sent. Then release the pause for the rest.");
+    // The whole text fits the 500 of an alert, also with the longest company name it shows.
+    const { name } = await db().selectFrom("fleets").select("name").where("fleet_id", "=", fleetId).executeTakeFirstOrThrow();
+    expect(open[0]!.detail).toContain(name);
+    expect(open[0]!.detail!.length - name.length + 120).toBeLessThanOrEqual(500);
   });
 });
 
