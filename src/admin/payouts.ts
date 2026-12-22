@@ -18,7 +18,7 @@ import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications
 import { moneyShown } from "../rules/money.js";
 import { payoutDetails, type PayoutDetails } from "./payoutDetails.js";
 import { runningBankHold } from "../payments/bankChange.js";
-import { refuseCompanyMember } from "../payments/companyStop.js";
+import { isCompanyMember, refuseCompanyMember } from "../payments/companyStop.js";
 
 /**
  * Payouts (contract v0.9.0 §16, contract.json#payouts, fixtures/payouts.json; owner decisions of 2026-10-27).
@@ -470,6 +470,8 @@ export async function nextPayoutOf(ex: Executor, driverId: string, now: Date): P
   if (row === undefined || row.payout_hold_at !== null) return null;
   // v0.18.226 (payoutHold.bankChange): no scheduled payout while a bank change pause runs (the app shows the pause).
   if (await runningBankHold(ex, driverId, now)) return null;
+  // Company stop: nothing is sent to a company's driver who is not its owner, so no date is promised.
+  if (await isCompanyMember(ex, driverId)) return null;
   const timeZone = row.time_zone ?? countryTimeZone(row.country) ?? SCHEDULE.countryTimeZones["SE"]!;
   const live = row.country ? await ex.selectFrom("config_live").select("document").where("doc", "=", "country_rules").where("zone_id", "=", standardKey(row.country)).executeTakeFirst() : undefined;
   const { end } = await periodOf(ex, now, timeZone, payoutScheduleOf(live?.document as { payoutSchedule?: Partial<PayoutSchedule> } | undefined));

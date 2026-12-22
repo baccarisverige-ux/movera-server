@@ -20,6 +20,7 @@ import { cancelFleetInvitations, fleetInvitationViews, requestJoin, type InviteD
 import { notify } from "../notifications/service.js";
 import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 import { onboardingSettings, onboardingSettingsOf, signUpFieldsOf, type OnboardingSettings } from "./onboardingSettings.js";
+import { holdLeavingMember } from "../payments/companyStop.js";
 import { addressMissing, isoDay, vatUnknown } from "./sellerDetails.js";
 
 export { loadFleet, ownedFleet } from "./fleets.js";
@@ -413,6 +414,8 @@ export async function recordJoinTry(ex: Executor, driverId: string, now: Date): 
 export async function unlinkFromFleet(trx: Trx, row: DriverRow, now: Date, reason: "left" | "removed_by_owner" | "removed_by_admin" | "fleet_blocked"): Promise<void> {
   const active = await trx.selectFrom("trips").select("trip_id").where("driver_id", "=", row.driver_id).where("status", "in", [...DRIVER_ASSIGNED]).where(NOT_HELD).executeTakeFirst();
   if (active) throw new ApiError("invalid_transition", "Finish the trip first.", { reason: "on_trip", projection: await driverView(trx, row, "driver", now) });
+  // Company stop (owner 2026-10-29): money earned in the company does not leave with the driver. A blocked company keeps them.
+  if (reason !== "fleet_blocked") await holdLeavingMember(trx, row.driver_id, now);
   await releaseCar(trx, row.driver_id);
   const online = ["online", "going_online"].includes(row.online_status);
   await trx
