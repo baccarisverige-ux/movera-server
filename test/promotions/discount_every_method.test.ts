@@ -425,5 +425,41 @@ describe("rules without a test before", () => {
       osrm.set({ distance: 8000, duration: 1080 });
     }
   });
+
+  it("R11: a ride booked by card: the refund room is what she paid; the discount is never refunded; the promotion's paid stays", async () => {
+    const { tripId, full, discount } = await ride("card");
+    await drive(driver, tripId, "in_trip");
+    await finish(tripId);
+    await sweep();
+    const paid = full - discount;
+    const back = async (amountMinor: number) => owner.post(`/admin/trips/${tripId}/refund`, { amount: { amountMinor, currency: "SEK" }, reason: "test refund", reasonCode: "movera_fault", expectedVersion: (await owner.trip(tripId))["version"] });
+    const tooMuch = await back(paid + 1);
+    expect([tooMuch.status, tooMuch.body["reason"]], "the discount is not refund room").toEqual([400, "refund_too_large"]);
+    const all = await back(paid);
+    expect(all.status, JSON.stringify(all.body)).toBe(201);
+    expect(await promoHold(tripId)).toMatchObject({ state: "counted", amount_minor: String(discount) });
+    expect(await credits(tripId)).toEqual([]);
+  });
+
+  it("R15: a card ride whose rider and driver share a device: no discount at boarding, the card pays the full price", async () => {
+    const { tripId, full } = await ride("card");
+    const bio = (actor: string, subject: string) => sql`INSERT INTO biometric_devices (id, actor, subject_id, device_id, platform, kind, token_sha256, last_sms_at) VALUES (${`bio_r15_${actor}`}, ${actor}, ${subject}, 'dev-r15', 'ios', 'face', ${`h_r15_${actor}`}, now())`.execute(sim.db);
+    await bio("rider", rider.id);
+    await bio("driver", driver.id);
+    try {
+      await sweep();
+      F.reset();
+      await drive(driver, tripId, "in_trip");
+      await finish(tripId);
+      await sweep();
+      const r = await receipt(tripId);
+      expect([minor(r["total"]), lineOf(r["fareLines"]) + 0, minor(r["cardPart"])]).toEqual([full, 0, full]);
+      expect(F.totalPaid()).toBe(full);
+      expect((await promoHold(tripId)).state).toBe("released");
+      expect(await credits(tripId)).toEqual([]);
+    } finally {
+      await sql`DELETE FROM biometric_devices WHERE device_id = 'dev-r15'`.execute(sim.db);
+    }
+  });
 });
 
