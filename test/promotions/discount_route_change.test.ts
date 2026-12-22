@@ -238,4 +238,72 @@ describe("a route change: the discount on the price is the one she gets", () => 
     await drive(driver, tripId, "in_trip");
     await endsAs(tripId, "cash", { total: trip["fare"], fareLines: trip["fareLines"] }, before);
   });
+
+  // Server #466 joins the discount (R9, R16) with the half line (F18) and the paid waiting on top of it (F21): all three on one ride.
+  it.each(["cash", "card"])("%s: a discount, an old half line and paid waiting together", async (method) => {
+    const TINY: Road = { distance: 400, duration: 60 };
+    type Step = { fare: number; half: number; waiting: number; driver: number; movera: number; discount: number; ridePart: number };
+    const only = (lines: unknown, code: string) => (lines as Json[]).filter((l) => l["code"] === code).reduce((n, l) => n + Number(l["amount"]["amountMinor"]), 0);
+    const look = async (tripId: string): Promise<Step> => {
+      const t = await sim.db.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+      const lines = t.fare_lines as unknown as Json[];
+      const rest = lines.filter((l) => l["code"] !== "discount").reduce((n, l) => n + Number(l["amount"]["amountMinor"]), 0);
+      expect(rest, "the lines without the discount add up to the price").toBe(Number(t.fare_minor));
+      for (const code of ["adjustment", "waiting", "discount"]) expect(lines.filter((l) => l["code"] === code).length, `at most one ${code} line`).toBeLessThanOrEqual(1);
+      return { fare: Number(t.fare_minor), half: only(lines, "adjustment"), waiting: only(lines, "waiting"), driver: Number(t.driver_earnings_minor), movera: Number(t.commission_minor), discount: lineOf(lines), ridePart: ridePart(lines) };
+    };
+    /** The same ride, with or without the promotion: every step, then its end. */
+    const whole = async (promoted: boolean) => {
+      F.reset();
+      const before = await totals();
+      await sql`UPDATE promotions SET status = ${promoted ? "running" : "paused"} WHERE promotion_id = ${promotionId}`.execute(sim.db);
+      await driver.moveTo(PLACES.nearSergels);
+      osrm.set(BOOKED);
+      const quote = await price(method);
+      expect((minor(quote["appliedDiscount"]?.["amount"]) ?? 0) > 0, "setup: the discount").toBe(promoted);
+      const res = await book(quote, method);
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      const tripId = res.body["tripId"] as string;
+      await sim.tick();
+      expect((await driver.accept((await driver.offerFor(tripId))!)).status).toBe(200);
+      const steps: Record<string, Step> = { booked: await look(tripId) };
+      const go = async (name: string, road: Road) => {
+        const shown = await change(tripId, road);
+        steps[name] = await look(tripId);
+        expect([minor(shown["total"]), lineOf(shown["fareLines"])], `${name}: the price shown is the price of the ride`).toEqual([steps[name].fare, steps[name].discount]);
+      };
+      await go("short", TINY);
+      await drive(driver, tripId, "arrived");
+      await sim.advance(9 * 60);
+      await drive(driver, tripId, "in_trip");
+      steps["waited"] = await look(tripId);
+      await go("shortAgain", TINY);
+      await go("longAgain", BOOKED);
+      await go("shortLast", TINY);
+      await sim.advance(60);
+      await driver.moveTo(PLACES.medborgar);
+      await finish(tripId, true);
+      await sweep();
+      steps["end"] = await look(tripId);
+      const r = await receipt(tripId);
+      expect([minor(r["total"]), lineOf(r["fareLines"])], "the receipt says the ride's price and discount").toEqual([steps["end"].fare, steps["end"].discount]);
+      expect(method === "cash" ? minor(r["cashPaid"]) : F.totalPaid(), "she pays the price less the discount, once").toBe(steps["end"].fare - steps["end"].discount);
+      expect(await credits(tripId), "the driver gets the discount back on a ride paid in the car").toEqual(method === "cash" && promoted ? [steps["end"].discount] : []);
+      expect(await totals(), "the budget").toEqual({ paid: before.paid + steps["end"].discount, held: before.held });
+      return steps;
+    };
+    const plain = await whole(false);
+    const promo = await whole(true);
+    console.log(`three together ${method}:`, JSON.stringify({ plain, promo }));
+    // The price rules, with no discount in sight: 21700 booked, the half 10850, 9 minutes of waiting 5400 on top.
+    expect([plain["booked"]!, plain["short"]!, plain["waited"]!, plain["shortAgain"]!, plain["longAgain"]!, plain["shortLast"]!, plain["end"]!].map((s) => s.fare)).toEqual([21_700, 10_850, 16_250, 16_250, 27_100, 16_250, 16_250]);
+    for (const [name, p] of Object.entries(promo)) {
+      const q = plain[name]!;
+      expect([p.fare, p.half, p.waiting, p.driver, p.ridePart], `${name}: price, half line, waiting and the driver's pay as without a discount`).toEqual([q.fare, q.half, q.waiting, q.driver, q.ridePart]);
+      expect(p.discount, `${name}: there is a discount`).toBeGreaterThan(0);
+      expect(p.discount, `${name}: at most 10 % of the ride part, nothing of the half line or the waiting`).toBeLessThanOrEqual(Math.floor((p.ridePart * 10 + 50) / 100));
+    }
+    expect(promo["longAgain"]!.half, "long again: no half line").toBe(0);
+    expect(promo["shortLast"], "short again after long: the same as before it").toEqual(promo["shortAgain"]);
+  });
 });
