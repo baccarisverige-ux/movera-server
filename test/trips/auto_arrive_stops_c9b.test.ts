@@ -477,7 +477,10 @@ for (const currency of ["SEK", "TND"] as const) {
       const from = clock.now.toISOString();
       for (let s = 30; s <= seconds; s += 30) await fixAfter(from, s, at);
     }
+    // The zone's own saved 2 minutes, so 3 minutes of standing is a long stop (the default is 15, v0.18.233).
+    const twoMinutes = () => publish("driver_app_config", currency === "TND" ? "TN-TC" : "Z001", driverDoc({}, { rideCheck: { ...sample("driver_app_config").rideCheck, stopMinutes: 2 } }, currency === "TND"));
     it("open stop, driver away (400 m) and still for 3 min → long_stop is asked", async () => {
+      await twoMinutes();
       const { tripId } = await start([{ ...stop }]);
       const arrived = await autoAtStop(tripId, 0, stop);
       await pairAfter(arrived.stops[0].arrivedAt, 60, north(stop, 400));
@@ -488,6 +491,7 @@ for (const currency of ["SEK", "TND"] as const) {
       expect(seen.rideCheck?.trigger).toBe("long_stop");
     });
     it("open stop, driver waiting at it (not away) for 3 min → no long_stop", async () => {
+      await twoMinutes();
       const { tripId } = await start([{ ...stop }]);
       await autoAtStop(tripId, 0, stop);
       await standStill(north(stop, 40), 180);

@@ -4,7 +4,7 @@ import { resolveCarNames } from "../carCatalogue/service.js";
 import { refuseOldApp, type AppClient } from "../config/appUpdate.js";
 import { NOT_HELD } from "../reservations/view.js";
 import { drivingTimeOf, resetOnOnline } from "./drivingTime.js";
-import { scheduleRideCheckScan } from "../safety/rideCheckServer.js";
+import { ONBOARD, sameFixKey, scheduleRideCheckScan } from "../safety/rideCheckServer.js";
 import { TERMS_REASON, termsAccepted } from "../content/routes.js";
 import { schemaProblem } from "../contract/schemas.js";
 import type { Executor, Trx } from "../db/db.js";
@@ -525,6 +525,20 @@ async function locationFacts(trx: Trx, driverId: string, lockLimitMs?: number): 
   return { driver_id: row.driver_id, zone_ids: row.zone_ids, language: row.language, online_status: row.online_status, online_since: row.online_since, account_status: row.account_status, has_open_entry: row.has_open_entry, stale_fix_minutes: staleFixMinutesOf(row.stale_fix_minutes), silent: silentSecondsOf(row.auto_offline), active: active as LocationFacts["active"] };
 }
 
+/**
+ * Ride Check times (owner order 2026-12-22, contract.json#onTrip.rideCheck.detection.long_stop): the phone of a standing
+ * car sends its last position again for as long as it has no new one. After 10 minutes (staleFixMaxMinutes with resentAt)
+ * that position is too old to be stored, so a stop of 15 minutes was never seen. The position stays dropped: received_at,
+ * the driver's online status, dispatch and the silent-driver alert are exactly as before. Only the ride-check scan is told
+ * that the phone still sends the position the server holds. A timer row only: no trip row lock on the GPS path.
+ */
+async function noteRepeatedPosition(trx: Trx, driverId: string, fixes: Fix[], active: LocationFacts["active"], now: Date): Promise<void> {
+  if (!active || !ONBOARD.has(active.status)) return;
+  const stored = await trx.selectFrom("driver_locations").select(["lat", "lng", "measured_at"]).where("driver_id", "=", driverId).executeTakeFirst();
+  if (!stored || !fixes.some((f) => Date.parse(f.measuredAt) === stored.measured_at.getTime() && f.lat === Number(stored.lat) && f.lng === Number(stored.lng))) return;
+  await scheduleRideCheckScan(trx, active, now, { key: sameFixKey(stored), at: now.toISOString() });
+}
+
 async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: string | undefined, now: Date, facts: LocationFacts): Promise<{ accepted: number; position?: { lat: number; lng: number } }> {
   // v0.18.218 (contract.json#staleFix.server): a fix the phone sent again (resentAt) from a car that stands still is kept
   // while it was measured within the country's staleFixMaxMinutes (never less than the 10 minutes of before); every other
@@ -535,7 +549,10 @@ async function storeFixes(trx: Trx, driverId: string, fixes: Fix[], _tripId: str
     .map(({ fix, at }) => ({ fix, at, staleUntil: staleUntilOf(fix, at, resentOf(fix, at, now), facts.stale_fix_minutes), resentAt: resentOf(fix, at, now) }))
     .filter(({ at, staleUntil }) => !Number.isNaN(at.getTime()) && now.getTime() - at.getTime() <= (staleUntil === null ? MAX_FIX_AGE_MS : staleMs) && at.getTime() - now.getTime() <= MAX_FIX_AHEAD_MS)
     .sort((a, b) => a.at.getTime() - b.at.getTime());
-  if (fresh.length === 0) return { accepted: 0 };
+  if (fresh.length === 0) {
+    await noteRepeatedPosition(trx, driverId, fixes, facts.active, now);
+    return { accepted: 0 };
+  }
   // S4 B1.23: the first fix stored after an outage marks it (before it is written).
   await noteFixAfterOutage(trx, now);
   const latest = fresh[fresh.length - 1]!;

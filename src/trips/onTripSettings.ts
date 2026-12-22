@@ -16,7 +16,13 @@ type OnTripContract = {
 };
 const C = contract as unknown as OnTripContract;
 
-export type RideCheckSettings = { on: boolean; stopMinutes: number; offRouteKm: number; endFarMeters: number; noAnswerSeconds: number; repeatMinutes: number; noAnswerAlarm: boolean; scanEverySeconds: number };
+export type RideCheckSettings = { on: boolean; stopMinutes: number; offRouteKm: number; endFarMeters: number; noAnswerSeconds: number; repeatMinutes: number; noAnswerAlarm: boolean; scanEverySeconds: number } & RideCheckSwitches;
+/**
+ * v0.18.233: one switch per reason, per zone. The server obeys stopCheckOn (long_stop), routeCheckOn (off_route) and farCheckOn (dropped_far); longerCheckOn and crashCheckOn belong to the apps' own checks and are only passed on.
+ * The names the admin saved before (stopOn, routeOn, farOn, longerOn, crashOn) did nothing and are NOT read: an old "off"
+ * must not switch a safety check off now.
+ */
+export type RideCheckSwitches = { stopCheckOn: boolean; routeCheckOn: boolean; farCheckOn: boolean; longerCheckOn: boolean; crashCheckOn: boolean };
 export type FixedPriceTrips = "block" | "switch_to_normal";
 export type RouteChangeSettings = { on: boolean; driverCanRefuse: boolean; answerSeconds: number; beforePickup: boolean; fixedPriceTrips: FixedPriceTrips };
 
@@ -45,7 +51,27 @@ export function rideCheckSettingsOf(driverDoc: unknown): RideCheckSettings {
     noAnswerAlarm: bool(r["noAnswerAlarm"], d.noAnswerAlarm),
     // v0.18.100 (BQ-V37, owner W1 Q66 = Q-B6): the scan runs at most once every this many seconds per trip (default 30).
     scanEverySeconds: num(r["scanEverySeconds"], RC_RANGES["scanEverySeconds"], d.scanEverySeconds),
+    stopCheckOn: bool(r["stopCheckOn"], d.stopCheckOn),
+    routeCheckOn: bool(r["routeCheckOn"], d.routeCheckOn),
+    farCheckOn: bool(r["farCheckOn"], d.farCheckOn),
+    longerCheckOn: bool(r["longerCheckOn"], d.longerCheckOn),
+    crashCheckOn: bool(r["crashCheckOn"], d.crashCheckOn),
   };
+}
+
+/**
+ * PUT / publish of a driver_app_config: why its rideCheck is not valid (null = valid or absent). A number outside its
+ * range was accepted and then silently read as the default, so the admin saw one number and the server used another.
+ */
+export function rideCheckProblem(document: unknown): string | null {
+  const r = isObj(document) ? document["rideCheck"] : undefined;
+  if (!isObj(r)) return null;
+  for (const [field, [min, max]] of Object.entries(RC_RANGES)) {
+    const v = r[field];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== "number" || !Number.isFinite(v) || v < min || v > max) return `rideCheck.${field} must be a number from ${min} to ${max}`;
+  }
+  return null;
 }
 
 export function routeChangeSettingsOf(driverDoc: unknown): RouteChangeSettings {

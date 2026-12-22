@@ -14,6 +14,14 @@ export type SearchingSheet = { autoAdvanceSeconds: number; gameOn: boolean; popu
 type Doc = Record<string, unknown>;
 
 export const SEARCHING_SHEET_DEFAULTS = (contract as unknown as { configDefaults: { searchingSheet: SearchingSheet } }).configDefaults.searchingSheet;
+/**
+ * v0.18.231 (contract.json#searchingSheet.gameBefore; job 17): the game card's standard words before Movera Race. A zone
+ * that saved them never chose them, so it is served the new standard; a zone's own words stay. Nothing stored changes.
+ */
+const OLD_GAME_WORDS: { title: Lang; text: Lang } = {
+  title: { sv: "Movera Park", fr: "Movera Park", en: "Movera Park" },
+  text: { sv: "Parkera bilen i den gröna rutan.", fr: "Garez la voiture dans la case verte.", en: "Park the car in the green spot." },
+};
 const LIMITS = { title: 80, text: 160, button: 30 } as const;
 const LANGS = ["sv", "fr", "en"] as const;
 
@@ -32,9 +40,28 @@ function langOf(raw: unknown, fallback: Lang, max: number): Lang {
   return { sv: validText(own["sv"], max) ? own["sv"] : fallback.sv, fr: validText(own["fr"], max) ? own["fr"] : fallback.fr, en: validText(own["en"], max) ? own["en"] : fallback.en };
 }
 
+/** A rider document whose game card has the new standard words where it stored the old ones; else the same document. */
+export function withNewGameWords<T>(document: T): T {
+  const sheet = isObject(document) ? document["searchingSheet"] : undefined;
+  if (!isObject(sheet) || !Array.isArray(sheet["cards"])) return document;
+  const standard = SEARCHING_SHEET_DEFAULTS.cards.find((c) => c.id === "game")!;
+  const cards = sheet["cards"].map((card: unknown) => {
+    if (!isObject(card) || card["id"] !== "game") return card;
+    const next: Doc = { ...card };
+    for (const part of ["title", "text"] as const) {
+      const words = card[part];
+      if (!isObject(words)) continue;
+      next[part] = Object.fromEntries(Object.entries(words).map(([lang, w]) => [lang, typeof w === "string" && w.trim() === OLD_GAME_WORDS[part][lang as keyof Lang] ? standard[part][lang as keyof Lang] : w]));
+    }
+    return next;
+  });
+  return { ...document, searchingSheet: { ...sheet, cards } };
+}
+
 /** The served setting: the stored one with every missing or bad value replaced by its default. */
 export function searchingSheetSetting(document: Doc | null | undefined): SearchingSheet {
-  const own = isObject(document?.["searchingSheet"]) ? (document["searchingSheet"] as Doc) : {};
+  const sheet = withNewGameWords(document)?.["searchingSheet"];
+  const own = isObject(sheet) ? sheet : {};
   const d = SEARCHING_SHEET_DEFAULTS;
   const byId = new Map(d.cards.map((c) => [c.id, c]));
   const cards: SearchingCard[] = [];

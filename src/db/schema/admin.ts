@@ -107,6 +107,8 @@ export interface AdminLiveEventsTable {
   type: string;
   entity_id: string;
   zone_id: string | null;
+  /** v0.18.231 (migration 0217): of a ticket without a zone and its alerts. */
+  country: ColumnType<string | null, string | null | undefined, string | null>;
   occurred_at: Timestamp;
 }
 

@@ -2,6 +2,7 @@ import { buildWorkerConfig, RESTART_ONCE_KINDS } from "./jobs/workerConfig.js";
 import { cacheGeometry, forgetGeometry, GEOMETRY_TTL_MS } from "./config/geometryCache.js";
 import type pg from "pg";
 import { configureReadRetry } from "./realtime/retry.js";
+import { giveOpenQuestionsTime } from "./safety/rideCheck.js";
 import { SMART_SURGE_CHECK, ensurePricingTimers } from "./pricing/surge.js";
 import { buildApp } from "./app.js";
 import { createDb, createHealthPool, createPool, poolOptionsFrom, type Db } from "./db/db.js";
@@ -17,10 +18,12 @@ import { NIGHTLY, SWEEP_IDEMPOTENCY_KEYS, ensureMaintenanceTimers } from "./jobs
 import { HOUSEKEEPING_KINDS } from "./jobs/housekeeping.js";
 import { PAYOUT_CLOSE, PAYOUT_DRIVER } from "./jobs/payouts.js";
 import { PAY_REQUEST_SCAN } from "./drivers/payRequest.js";
+import { endEndlessSearches } from "./dispatch/runtime/endlessSearches.js";
 import { freezePaidPayoutSummaries } from "./admin/payoutSummary.js";
 import { NO_FIX_OFFLINE, NO_FIX_SWEEP } from "./drivers/presence.js";
 import { TIMER_DUE_CHANNEL, TimerWorker, rearmParkedRecurringTimers, restartParkedOnce, wakeTimersOn } from "./jobs/timers.js";
 import { ALERT_SWEEP, ensureAlertSweep } from "./alerts/detector.js";
+import { ensureSupportChores, SUPPORT_CHORES } from "./support/chores.js";
 import { NotificationHub } from "./realtime/hub.js";
 import { OutageRecorder, outageCopyId } from "./realtime/outages.js";
 import { OFFER_EVENTS_CHANNEL, TRIP_EVENTS_CHANNEL } from "./db/tripLog.js";
@@ -118,20 +121,29 @@ if (db !== undefined) {
   // S05 A1: a recurring job parked after repeated failures runs again at every start (one warning each).
   // S4 0.14b: every housekeeping job (one timer per clean-up) too.
   // S4 0.14a: the payout timer too, and a driver's payout step parked after repeated failures (tried again after a fix).
-  await rearmParkedRecurringTimers(db, [SWEEP_IDEMPOTENCY_KEYS, NIGHTLY, NO_FIX_OFFLINE, NO_FIX_SWEEP, SMART_SURGE_CHECK, ALERT_SWEEP, ...HOUSEKEEPING_KINDS, PAYOUT_CLOSE, PAYOUT_DRIVER, PAY_REQUEST_SCAN], app.log);
+  await rearmParkedRecurringTimers(db, [SWEEP_IDEMPOTENCY_KEYS, NIGHTLY, NO_FIX_OFFLINE, NO_FIX_SWEEP, SMART_SURGE_CHECK, ALERT_SWEEP, ...HOUSEKEEPING_KINDS, PAYOUT_CLOSE, PAYOUT_DRIVER, PAY_REQUEST_SCAN, SUPPORT_CHORES], app.log);
   // B1.6b (owner W1 Q70): a trip or safety timer parked before restart-once existed runs once more (once in all).
   await restartParkedOnce(db, RESTART_ONCE_KINDS, app.log);
+  // Ride Check: "Is everything OK?" questions open while the server was away get a minute more for their answers.
+  await giveOpenQuestionsTime(db);
   // v0.18.95 BQ-M26 (freeze at deploy): a payout paid before migration 0109 gets its summary frozen once, now. In the
   // background (never holds the start); safe on several copies (only rows still NULL are written).
   void freezePaidPayoutSummaries(db)
     .then((frozen) => (frozen > 0 ? app.log.info({ frozen }, "paid payout summaries frozen") : undefined))
     .catch((err: unknown) => app.log.error({ err }, "freezing paid payout summaries failed (served live until the next start)"));
+  // Search limit (owner 2026-12-22): searches an older version started with no end get one. In the background, safe on
+  // several copies; the worker below ends the ones already past it.
+  void endEndlessSearches(db, new Date())
+    .then((given) => (given > 0 ? app.log.info({ given }, "searches without an end got one") : undefined))
+    .catch((err: unknown) => app.log.error({ err }, "giving old searches an end failed (each one's next round ends it, and the next start tries again)"));
   await ensureMaintenanceTimers(db);
   // v0.18.223 (contract.json#cardPayments): the card job, only while this server has Stripe card flows.
   await ensureCardSweepTimer(db);
   await ensurePricingTimers(db);
   // v0.18.23 (contract.json#alertDesk.serverDetection): the server finds the admin alerts every 30 s.
   await ensureAlertSweep(db);
+  // v0.18.231 (contract.json#supportDesk.autoFree, autoMessages): the support chat's own 30-second job.
+  await ensureSupportChores(db);
   // Test numbers exist only outside production (contract §8); production never reads them.
   if (env.MOVERA_ENV !== "production") await seedTestPhones(db, testPhonesFor(env));
   await prepareTestWeek(db, env, app.log);

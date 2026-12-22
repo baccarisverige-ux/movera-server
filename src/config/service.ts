@@ -10,13 +10,14 @@ import { busyLabelProblem } from "./busyLabel.js";
 import { livePickupEtaProblem } from "./livePickupEta.js";
 import { mapCarsProblem } from "../riders/nearbyRoads/settings.js";
 import { staleFixProblem } from "../drivers/fixAge.js";
+import { searchStopProblem } from "../dispatch/searchStop.js";
 import { oldPositionSecondsProblem } from "../dispatch/oldPosition.js";
 import { silentSettingsProblem } from "../drivers/silent.js";
 import { capProblem } from "../finance/moveraCreditCap.js";
 import { taximeterLineProblem } from "../finance/taximeterSetting.js";
 import { appUpdateProblem } from "./appUpdate.js";
 import { reservationSettings } from "../reservations/plan.js";
-import { rideCheckSettingsOf } from "../trips/onTripSettings.js";
+import { rideCheckProblem, rideCheckSettingsOf } from "../trips/onTripSettings.js";
 import { sql } from "kysely";
 import type { Executor, Trx } from "../db/db.js";
 import type { ConfigDoc } from "../db/schema.js";
@@ -33,6 +34,7 @@ import { audit } from "../admin/audit.js";
 import { contract } from "../contract/contract.js";
 import { cleaningFeeProblem, pricingProblems, sameCleaningFee } from "./pricingRules.js";
 import { KEPT_KEYS, checkRemoveKeys, withKeptKeys } from "./keptKeys.js";
+import { refuseLongRide } from "./longRideNotBuilt.js";
 import { checkPayRequestSetting } from "../drivers/payRequestSetting.js";
 import { checkRiderFeeStripeSetting } from "./riderFeeStripeSetting.js";
 import { checkAppPaymentMethods } from "../payments/appMethods.js";
@@ -218,11 +220,17 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "driver_app_config") {
     const silent = silentSettingsProblem(document);
     if (silent !== null) throw badRequest(`The driver_app_config document is not valid: ${silent}.`, "invalid_document");
+    // contract.json#onTrip.rideCheck.settings.ranges: a number outside its range is refused, never read as the default.
+    const check = rideCheckProblem(document);
+    if (check !== null) throw badRequest(`The driver_app_config document is not valid: ${check}.`, "invalid_document");
   }
   // v0.18.219 (contract.json#oldPositionOffers.setting): exclusive.oldPositionSeconds is a whole number from 5 to 30.
   if (doc === "dispatch") {
     const old = oldPositionSecondsProblem(document);
     if (old !== null) throw badRequest(`The dispatch document is not valid: ${old}.`, "invalid_document");
+    // Search limit (owner 2026-12-22): searchStopAfterMin is a whole number from 5 to 120.
+    const stop = searchStopProblem(document);
+    if (stop !== null) throw badRequest(`The dispatch document is not valid: ${stop}.`, "invalid_document");
   }
   // Map cars on roads (docs/contract-notes/map-cars-roads.md §4): CountryRules.mapCars is checked here (the contract copy does not carry it yet).
   if (doc === "country_rules") {
@@ -350,6 +358,7 @@ export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string
     input = { ...input, document: whole };
     checkDocument(input.doc, zone, input.document);
   }
+  refuseLongRide(input.doc, input.document); // Job 21 takes this out.
   // v0.18.157 (contract.json#smsSignIn.otherCountries.setting): only a super admin changes the other-countries switch
   // or limit (a save that leaves it as stored, or out, is fine for every admin with settings.edit).
   // Fails closed: a save without a role (Restore, the seed) may not change it either; Restore keeps it (KEPT_ON_RESTORE).
@@ -416,6 +425,7 @@ export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: st
   const document: Doc = { ...(current.document as Doc), version, publishedAt };
   delete document["usesStandard"];
   checkDocument(input.doc, zone, document);
+  refuseLongRide(input.doc, document); // Job 21 takes this out.
   await checkCleaningFee(trx, input.doc, input.zoneId, document);
   // v0.18.226 P1 step 8 (contract.json#cardPayments.cardNeedsTwoFactor, Fable A1-A4): card ON publishes (and restores) only while two-step sign-in is required for every admin.
   if ((input.doc === "rider_app_config" || input.doc === "driver_app_config") && cardOnIn(document) && !(await totpRequiredLocked(trx))) throw badRequest(CARD_NEEDS_TWO_FACTOR, "card_needs_two_factor");

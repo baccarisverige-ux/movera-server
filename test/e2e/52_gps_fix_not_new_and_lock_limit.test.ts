@@ -4,7 +4,6 @@ import { sql } from "kysely";
 import { TRIP_EVENTS_CHANNEL } from "../../src/db/tripLog.js";
 import { GPS_LOCK_TIMEOUT_MS } from "../../src/drivers/service.js";
 import { RIDE_CHECK_SCAN } from "../../src/safety/rideCheckServer.js";
-import { rideCheckSettingsOf } from "../../src/trips/onTripSettings.js";
 import { bookAndAccept, drive, Sim, type Driver, type Json, type Rider } from "./harness.js";
 
 /**
@@ -161,8 +160,8 @@ describe("Q113 (B3.2): no trip event or NOTIFY for a fix that is not new", () =>
   });
 
   it("R18: the car stands still, the newest fix arrives first and the standing fixes after it → long_stop is still asked", async () => {
-    const stopMinutes = rideCheckSettingsOf(undefined).stopMinutes;
-    expect(stopMinutes).toBeLessThanOrEqual(8); // the held-back fixes must still be younger than the 10 min the server takes
+    const stopMinutes = 2; // the zone's own number: the held-back fixes must still be younger than the 10 min the server takes
+    await sim.publish(await sim.owner(), "driver_app_config", "Z001", (doc) => ({ ...doc, rideCheck: { ...(doc["rideCheck"] ?? {}), stopMinutes } }));
     const tripId = await onTrip();
     const stoppedAt = sim.clock.now.getTime() + 30_000;
     // The car stops at STILL 30 s later and stands there; the phone has no connection for stopMinutes + 1 min.

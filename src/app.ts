@@ -1,7 +1,7 @@
 import { promotionRoutes } from "./promotions/routes.js";
 import { GoogleRoutesRouter, setLiveTrafficConfigured } from "./maps/googleRoutes.js";
 import { noteSilentFallback, setSilentFallbackLog } from "./maps/liveTraffic.js";
-import { configureSessionCache } from "./auth/sessionCache.js";
+import { configureSessionCache, SESSION_REVOKED_CHANNEL } from "./auth/sessionCache.js";
 import { pricingRoutes } from "./pricing/routes.js";
 import { jobsHeartbeat } from "./jobs/heartbeat.js";
 import { contentRoutes } from "./content/routes.js";
@@ -89,7 +89,7 @@ import { safetyRoutes } from "./safety/routes.js";
 import { riderGroupRoutes } from "./riders/groups/routes.js";
 import type { NotificationHub } from "./realtime/hub.js";
 import { closeAllStreams } from "./realtime/sse.js";
-import { watchStreamSessions } from "./realtime/sessionWatch.js";
+import { watchOf, watchStreamSessions } from "./realtime/sessionWatch.js";
 import { pushServicesFrom, type PushServices } from "./push/config.js";
 import { pushRoutes } from "./push/routes.js";
 import { configureReadRetry } from "./realtime/retry.js";
@@ -521,6 +521,11 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
   // S4c fix 3: the session check cache, only with a LISTEN hub (auth/sessionCache.ts).
   const stopSessionCache = configureSessionCache(env.SESSION_CACHE_MS, hub);
   app.addHook("onClose", async () => stopSessionCache());
+  // v0.18.231 (riderModeration.limitedSession): a rider was blocked, on any copy: their open streams here end now.
+  const stopBlocked = hub?.subscribe(SESSION_REVOKED_CHANNEL, (payload) => {
+    if (payload !== null && payload["limited"] === true && typeof payload["sessionId"] === "string") void watchOf(app)?.checkSession(payload["sessionId"]);
+  });
+  app.addHook("onClose", async () => stopBlocked?.());
 
   return app;
 }

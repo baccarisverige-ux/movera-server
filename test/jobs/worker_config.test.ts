@@ -15,6 +15,7 @@ import { EstimateRouter } from "../../src/maps/routing.js";
 import { TIMER } from "../../src/reservations/timerKinds.js";
 import { TRIP_ETA } from "../../src/trips/eta.js";
 import { readEnv } from "../../src/env.js";
+import { SUPPORT_CHORES } from "../../src/support/chores.js";
 
 /** S08 A1/A2: every timer kind the code schedules has a handler; trip kinds only on the trip lane. */
 function sources(dir: string): string[] {
@@ -77,7 +78,8 @@ describe("buildWorkerConfig", () => {
     // v0.18.213 (promotions wiring): + sweep_promotions (promotions past their end, held discounts nobody settled).
     // v0.18.210 (contract.json#riderGroups.recount): + rider_group_recount (bounded, nightly request off by default).
     expect(HOUSEKEEPING_KINDS).toHaveLength(19);
-    expect([...HOUSEKEEPING_LANE_KINDS].sort()).toEqual([...HOUSEKEEPING_KINDS, SWEEP_IDEMPOTENCY_KEYS, NIGHTLY, PAYOUT_CLOSE, PAYOUT_DRIVER, PAY_REQUEST_SCAN, MOVERA_SEND, CARD_SWEEP].sort());
+    expect([...HOUSEKEEPING_LANE_KINDS].sort()).toEqual([...HOUSEKEEPING_KINDS, SWEEP_IDEMPOTENCY_KEYS, NIGHTLY, PAYOUT_CLOSE, PAYOUT_DRIVER, PAY_REQUEST_SCAN, MOVERA_SEND, CARD_SWEEP, SUPPORT_CHORES].sort());
+    // v0.18.231 (supportDesk.autoFree, autoMessages): the support chat's 30-second job never shares a lane with SOS.
     // v0.18.202 (moveraSend.all): the bulk Movera message batches run on the housekeeping lane too.
     const housekeeping = lanes.filter((lane) => lane.name === "housekeeping");
     expect(housekeeping).toHaveLength(1);

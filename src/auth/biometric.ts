@@ -99,10 +99,10 @@ export function checkBiometricSignIn(zoneKind: string, document: unknown): void 
 
 /* ---------------------------------------------------------------- the person */
 
-type Person = { phone: string; zones: string[] };
+type Person = { phone: string; zones: string[]; limited?: boolean };
 
 /** The account checks of an SMS sign-in (auth/service.ts findOrCreateAccount): closed, blocked rider. Unknown: biometric_unknown. */
-async function personFor(trx: Trx, actor: App, subjectId: string, now: Date): Promise<Person> {
+async function personFor(trx: Trx, actor: App, subjectId: string, now: Date, limitedOk: boolean): Promise<Person> {
   if (actor === "rider") {
     const rider = await trx
       .selectFrom("riders")
@@ -111,8 +111,9 @@ async function personFor(trx: Trx, actor: App, subjectId: string, now: Date): Pr
       .executeTakeFirst();
     if (rider === undefined || rider.erased_at) throw refused("biometric_unknown");
     if (isClosed(rider)) throw closedError();
-    if (riderBlocked(rider, now)) throw suspendedError(rider);
-    return { phone: rider.phone, zones: [] };
+    const limited = riderBlocked(rider, now);
+    if (limited && !limitedOk) throw suspendedError(rider);
+    return { phone: rider.phone, zones: [], limited };
   }
   // A suspended driver still signs in: the driver app shows its Suspended screen (contract §6 account status), as with SMS.
   const driver = await trx.selectFrom("drivers").select(["phone", "zone_ids", "deletion_requested_at", "erased_at"]).where("driver_id", "=", subjectId).executeTakeFirst();
@@ -215,7 +216,7 @@ type Outcome = { ok: true; tokens: BiometricTokens } | { ok: false; error: ApiEr
  * POST /auth/biometric/refresh (no bearer): a new session (the same as an SMS sign-in) and the next single-use token.
  * Every refusal is final for this token: the app deletes it and asks for SMS.
  */
-export async function refreshWithBiometric(deps: Pick<AuthDeps, "db" | "jwtSecret" | "clock">, body: { deviceId: string; biometricToken: string }, client: ClientInfo): Promise<BiometricTokens> {
+export async function refreshWithBiometric(deps: Pick<AuthDeps, "db" | "jwtSecret" | "clock">, body: { deviceId: string; biometricToken: string; limitedSession?: boolean | undefined }, client: ClientInfo): Promise<BiometricTokens> {
   const now = deps.clock?.() ?? new Date();
   const hash = sha256(body.biometricToken);
   const outcome = await deps.db.transaction().execute(async (trx): Promise<Outcome> => {
@@ -256,7 +257,7 @@ export async function refreshWithBiometric(deps: Pick<AuthDeps, "db" | "jwtSecre
         return no("biometric_revoked", row);
       }
     }
-    const person = await personFor(trx, row.actor, row.subject_id, now);
+    const person = await personFor(trx, row.actor, row.subject_id, now, body.limitedSession === true);
     const setting = await biometricSettingFor(trx, countryOfPhone(person.phone));
     if (!setting.enabled) {
       await revoke(row.id, "biometric_disabled");
@@ -282,7 +283,7 @@ export async function refreshWithBiometric(deps: Pick<AuthDeps, "db" | "jwtSecre
     await audit(trx, { adminId: null, action: "biometric.sign_in", targetType: row.actor, targetId: row.subject_id, detail: { deviceId: row.device_id, sessionId: started.sessionId }, at: now });
     return {
       ok: true,
-      tokens: { accessToken: started.accessToken, refreshToken: started.refreshToken, expiresIn: started.expiresIn, actor: row.actor, biometricToken: next },
+      tokens: { accessToken: started.accessToken, refreshToken: started.refreshToken, expiresIn: started.expiresIn, actor: row.actor, biometricToken: next, ...(person.limited ? { limited: true as const } : {}) },
     };
   });
   if (!outcome.ok) throw outcome.error;
