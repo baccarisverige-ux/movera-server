@@ -743,7 +743,8 @@ async function ruleCauses(ctx: Ctx): Promise<Cause[]> {
 
 type LiveRow = { alert_id: string; cause_key: string; kind: string; country: string; zone_id: string | null; level: string; title: string; detail: string; ref: unknown; state: string; cause_live: boolean; old_since: Date | null; updated_at: Date };
 type TripFacts = { status: string; accepted_at: Date | null; updated_at: Date; ended_at: Date | null; payment_status: string | null; driver: string | null };
-type Lookups = { trips: Map<string, TripFacts>; incidents: Map<string, { status: string; resolved_at: Date | null }> };
+/** answered: the tickets whose last message that is not automatic is support's (M12: "Answered in Support" only then). */
+type Lookups = { trips: Map<string, TripFacts>; incidents: Map<string, { status: string; resolved_at: Date | null }>; answered: Set<string> };
 
 /** Checker MED 4: what every alert about to turn green needs, read in two queries (not one per alert). */
 async function lookupsFor(ctx: Ctx, rows: readonly LiveRow[]): Promise<Lookups> {
@@ -756,7 +757,13 @@ async function lookupsFor(ctx: Ctx, rows: readonly LiveRow[]): Promise<Lookups> 
           FROM trips t LEFT JOIN drivers d ON d.driver_id = t.driver_id WHERE t.trip_id = ANY(${tripIds})`.execute(ctx.ex)).rows
     : [];
   const incidents = incidentIds.length ? await ctx.ex.selectFrom("incidents").select(["incident_id", "status", "resolved_at"]).where("incident_id", "in", incidentIds).execute() : [];
-  return { trips: new Map(trips.map((r) => [r.trip_id, r])), incidents: new Map(incidents.map((r) => [r.incident_id, r])) };
+  const ticketIds = [...new Set(rows.filter((r) => r.kind === "ticket_open").flatMap((r) => { const t = ((r.ref ?? {}) as Ref).ticketId; return t ? [t] : []; }))];
+  const answered = ticketIds.length
+    ? (await sql<{ ticket_id: string; sender: string }>`
+        SELECT DISTINCT ON (m.ticket_id) m.ticket_id, m.sender FROM ticket_messages m
+         WHERE m.ticket_id = ANY(${ticketIds}) AND m.auto IS NULL ORDER BY m.ticket_id, m.n DESC`.execute(ctx.ex)).rows.filter((r) => r.sender === "support").map((r) => r.ticket_id)
+    : [];
+  return { trips: new Map(trips.map((r) => [r.trip_id, r])), incidents: new Map(incidents.map((r) => [r.incident_id, r])), answered: new Set(answered) };
 }
 
 function solvedText(ctx: Ctx, row: LiveRow, look: Lookups): Text {
@@ -783,7 +790,8 @@ function solvedText(ctx: Ctx, row: LiveRow, look: Lookups): Text {
   if (row.kind === "few_drivers" || row.kind === "no_driver") return T("Enough drivers again {0}", [at(ctx.now)]);
   if (row.kind === "auto_offline") return T("Back online {0}", [at(ctx.now)]);
   if (row.kind === "doc_expiring") return T("New document approved {0}", [at(ctx.now)]);
-  if (row.kind === "ticket_open") return T("Answered in Support {0}", [at(ctx.now)]);
+  // M12: only when support really answered (an automatic message or a ticket solved without an answer is not one).
+  if (row.kind === "ticket_open") return ref.ticketId && look.answered.has(ref.ticketId) ? T("Answered in Support {0}", [at(ctx.now)]) : T("Solved by itself {0}", [at(ctx.now)]);
   if (row.kind === "deletion_follow_up") return T("Follow-up ticket solved {0}", [at(ctx.now)]);
   if (row.kind === "rule") return T("The rule no longer holds {0}", [at(ctx.now)]);
   return T("Solved by itself {0}", [at(ctx.now)]);
