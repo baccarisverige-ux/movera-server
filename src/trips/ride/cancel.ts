@@ -14,7 +14,7 @@ import { nextStatus } from "../../rules/transitions.js";
 import { tripProjection, type EndInfo } from "../projection.js";
 import { headingSettingsFor, isFreeCancel as headingFreeCancel, NOT_HEADING_REASON, noticeTakenBack, type HeadingState } from "../headingCheck.js";
 import { type Money, type Waiting, REASONS, ONBOARD } from "./shared.js";
-import { rulesOf, waitingOf, bookedNoShowFee } from "./settings.js";
+import { rulesOf, waitingOf, bookedNoShowFee, raisedMinor } from "./settings.js";
 import { noticeTexts } from "../../notifications/noticeTexts.js";
 import { notify } from "../../notifications/service.js";
 import { contract } from "../../contract/contract.js";
@@ -204,9 +204,12 @@ export async function backToDispatch(trx: Trx, trip: TripRow, input: { command: 
   const now = input.now;
   const quote = trip.quote_id ? await trx.selectFrom("quotes").select("driver_earnings_minor").where("quote_id", "=", trip.quote_id).executeTakeFirst() : undefined;
   const booked = Number(trip.booked_fare_minor);
-  const quoted = quote ? Number(quote.driver_earnings_minor) : Number(trip.driver_earnings_minor ?? 0);
+  // The rider's raises are whole the driver's (contract.json#dispatch.raisePrice), also the next one's: left out of the share.
+  const raised = raisedMinor(trip);
+  const fare = Number(trip.fare_minor) - raised;
+  const quoted = quote ? Number(quote.driver_earnings_minor) : Number(trip.driver_earnings_minor ?? 0) - raised;
   // An admin may have changed the fare: the driver's share follows it.
-  const earnings = booked > 0 && Number(trip.fare_minor) !== booked ? Math.round((quoted * Number(trip.fare_minor)) / booked) : quoted;
+  const earnings = (booked > 0 && fare !== booked ? Math.round((quoted * fare) / booked) : quoted) + raised;
   const back = await applyCommand(trx, trip, {
     command: input.command,
     actor: input.actor,
