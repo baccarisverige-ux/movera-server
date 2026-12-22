@@ -195,7 +195,7 @@ export async function requestJoin(trx: Trx, deps: InviteDeps, driverId: string, 
   await trx.updateTable("drivers").set({ version: row.version + 1, updated_at: now }).where("driver_id", "=", driverId).execute();
   const owner = await loadDriver(trx, fleet.owner_driver_id);
   const lang = language(owner);
-  await tell(trx, { id: owner.driver_id, lang: lang }, "request_title", "request_body", (l) => [driverNameIn(l, row), fleet.name], { invitationId: created.invitation_id, direction: "driver_request" }, now, "movera-driver://fleet/invitations");
+  await tell(trx, { id: owner.driver_id, lang }, "request_title", "request_body", (l) => [driverNameIn(l, row), fleet.name], { invitationId: created.invitation_id, direction: "driver_request" }, now, "movera-driver://fleet/invitations");
   await sendSms(trx, deps.sms, { phone: owner.phone, text: fill(INVITATIONS.smsTextRequest[lang] ?? INVITATIONS.smsTextRequest.en!, { driver: driverNameIn(lang, row), fleet: fleet.name }), kind: KIND }, now);
   return viewOf(trx, created, "driver", now);
 }
@@ -227,7 +227,7 @@ export async function inviteByPhone(trx: Trx, deps: InviteDeps, ownerId: string,
   const created = await insertInvitation(trx, { fleetId: fleet.fleet_id, direction: "owner_invite", driverId: driver?.driver_id ?? null, phone: body.phone }, now);
   if (driver !== undefined) {
     const lang = language(driver);
-    await tell(trx, { id: driver.driver_id, lang: lang }, "invited_title", "invited_body", () => [fleet.name], { invitationId: created.invitation_id, direction: "owner_invite" }, now, "movera-driver://fleet/invitations");
+    await tell(trx, { id: driver.driver_id, lang }, "invited_title", "invited_body", () => [fleet.name], { invitationId: created.invitation_id, direction: "owner_invite" }, now, "movera-driver://fleet/invitations");
     await sendSms(trx, deps.sms, { phone: body.phone, text: fill(INVITATIONS.smsText[lang] ?? INVITATIONS.smsText.en!, { fleet: fleet.name }), kind: KIND }, now);
   } else {
     const lang = pickNoticeLanguage(null, fleet.country);
@@ -244,7 +244,7 @@ export async function attachInvitesToNewDriver(trx: Trx, driverId: string, phone
     await trx.updateTable("fleet_invitations").set({ driver_id: driverId, updated_at: now }).where("invitation_id", "=", row.invitation_id).execute();
     const fleet = await trx.selectFrom("fleets").select(["name", "country"]).where("fleet_id", "=", row.fleet_id).executeTakeFirstOrThrow();
     const lang = pickNoticeLanguage(null, fleet.country);
-    await tell(trx, { id: driverId, lang: lang }, "invited_title", "invited_body", () => [fleet.name], { invitationId: row.invitation_id, direction: "owner_invite" }, now, "movera-driver://fleet/invitations");
+    await tell(trx, { id: driverId, lang }, "invited_title", "invited_body", () => [fleet.name], { invitationId: row.invitation_id, direction: "owner_invite" }, now, "movera-driver://fleet/invitations");
   }
   // v0.18.162 (contract.json#driverCountryFirst.step.invited): invited by fleets of one country, he gets that country
   // (and the first fleet's zone) at once and never sees the country step.
