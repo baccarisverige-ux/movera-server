@@ -22,7 +22,7 @@ const keyOf = (method: string, path: string) => `${method} ${path.replace(/\{\w+
 const listOf = (rows: string[]) => new Set(rows.map((r) => keyOf(r.split(" ")[0]!, r.split(" ")[1]!)));
 /**
  * Contract 0.18.235: never 403 here (the rider app would keep an old copy of a ride): the ride that is going, else 204.
- * Named here until the contract copy lists it.
+ * The contract lists it with the ride's routes, but it has no ride id in its path, so it is opened here.
  */
 const ACTIVE_RIDE = "GET /rider/trips/active";
 const OPEN = listOf([...RULES.open, ACTIVE_RIDE]);
