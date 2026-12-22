@@ -40,6 +40,12 @@ export function cleaningFeeProblem(document: unknown): string | null {
   return `fees.cleaningFee: the cleaning or damage fee can be at most ${max / 100} ${currency}`;
 }
 
+/** Both pricing documents have the same cleaning fee (amount and currency). */
+export function sameCleaningFee(a: unknown, b: unknown): boolean {
+  const [x, y] = [a, b].map((document) => (document as { fees?: Record<string, unknown> }).fees?.["cleaningFee"]);
+  return isMoney(x) && isMoney(y) && x.amountMinor === y.amountMinor && x.currency === y.currency;
+}
+
 /** Every problem that stops the document from being saved or published, as "path: message". */
 export function pricingProblems(document: unknown): string[] {
   const doc = document as Doc;

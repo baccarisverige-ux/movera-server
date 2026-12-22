@@ -5,7 +5,8 @@ import { Sim, type Admin, type Json } from "./harness.js";
 
 /**
  * Job 23: the highest cleaning or damage fee, 2,000 kr in Sweden (owner 2026-12-15) and 150 EUR in France (2026-12-16
- * Q12), on save, on publish and on restore. A higher fee saved before the maximum is never changed by the server.
+ * Q12), on save, on publish and on restore. A higher fee that is already live is never changed by the server and never
+ * blocks the zone's other prices; only a new or changed fee above the maximum is refused.
  */
 let sim: Sim;
 let owner: Admin;
@@ -85,6 +86,51 @@ describe.each([
 });
 
 describe("job 23: a higher fee that is already live", () => {
+  /** Another change than the fee: a scheduled surge. The fee is sent back as it was read, like the admin does. */
+  const surgeChange = async (zoneId: string, cleaningFee?: Json) => {
+    const { version, document } = await read(zoneId);
+    const surge = { ...document["surge"], scheduled: [{ id: "s-job23", name: "Fair", multiplier: 1.4, startsAt: "2027-01-10T10:00:00Z", endsAt: "2027-01-10T12:00:00Z" }] };
+    return owner.put("/admin/config/pricing", { expectedVersion: version, zoneId, document: { ...document, surge, ...(cleaningFee ? { fees: { ...document["fees"], cleaningFee } } : {}) } });
+  };
+
+  it("live 190 EUR: a surge change is saved and published, the fee is still 190", async () => {
+    await store("config_live", "FR-PC", 19_000);
+    await store("config_drafts", "FR-PC", 19_000);
+    const saved = await surgeChange("FR-PC");
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const done = await publish("FR-PC");
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    expect(await liveFee("FR-PC")).toBe(19_000);
+    expect((await read("FR-PC")).document["surge"].scheduled).toHaveLength(1);
+  });
+
+  it("live 190 EUR: another fee above 150 is refused, higher or lower; 150 is taken, and then 190 is refused again", async () => {
+    for (const amount of [19_001, 18_999, 15_001]) expect((await save("FR-PC", money(amount, "EUR"))).status, String(amount)).toBe(400);
+    expect((await save("FR-PC", money(15_000, "EUR"))).status).toBe(200);
+    expect((await save("FR-PC", money(19_000, "EUR"))).status).toBe(200); // still the live fee: nothing was published
+    expect((await save("FR-PC", money(15_000, "EUR"))).status).toBe(200);
+    expect((await publish("FR-PC")).status).toBe(200);
+    expect((await save("FR-PC", money(19_000, "EUR"))).status).toBe(400);
+    // Restoring the version with 190 EUR is refused too.
+    const { liveVersion } = await read("FR-PC");
+    const back = await owner.post("/admin/config/pricing/restore", { zoneId: "FR-PC", version: liveVersion - 1, expectedVersion: liveVersion });
+    expect(back.status, JSON.stringify(back.body)).toBe(400);
+    expect(await liveFee("FR-PC")).toBe(15_000);
+  });
+
+  it("a zone on its country standard may keep the standard's higher fee when it gets its own prices", async () => {
+    const zone = await sim.db.selectFrom("zones").select("zone_id").where("country", "=", "FR").where("zone_id", "not in", sim.db.selectFrom("config_live").select("zone_id").where("doc", "=", "pricing")).executeTakeFirst();
+    const zoneId = zone!.zone_id;
+    const standard = await sim.db.selectFrom("config_live").select("zone_id").where("doc", "=", "pricing").where("zone_id", "like", "%FR%").where("zone_id", "not like", "FR-%").executeTakeFirstOrThrow();
+    await store("config_live", standard.zone_id, 19_000);
+    expect((await read(zoneId)).document["fees"].cleaningFee.amountMinor).toBe(19_000);
+    expect((await surgeChange(zoneId, money(19_100, "EUR"))).status).toBe(400);
+    const saved = await surgeChange(zoneId);
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await publish(zoneId)).status).toBe(200);
+    expect(await liveFee(zoneId)).toBe(19_000);
+  });
+
   it("is shown as it is, and an unrelated server rewrite (archive a car type) still works and keeps it", async () => {
     await store("config_live", "Z001", 250_000);
     await store("config_drafts", "Z001", 250_000);
