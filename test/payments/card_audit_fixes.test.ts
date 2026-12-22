@@ -299,3 +299,55 @@ describe("finding 6: Movera credit covered the whole price at booking, so nothin
     expect(fake.totalPaid()).toBe(0);
   });
 });
+
+describe("finding 10: the card part is under Stripe's smallest charge", () => {
+  const counted = async () => (await db().selectFrom("card_attempt_failures" as never).selectAll().where("rider_id" as never, "=", rider.id as never).execute()).length;
+
+  it("booked: no hold, never \"declined\", nothing counted for the card block; at the end nothing is charged and Movera carries it", async () => {
+    await give((await priceNow()) - 200);
+    const { tripId } = await accepted();
+    expect([fake.ops("hold").length, await counted(), (await row(tripId)).card_state]).toEqual([0, 0, null]);
+    await drive(driver, tripId, "in_trip");
+    await cardSweep(db(), sim.clock.now);
+    await finish(tripId);
+    await job(2);
+    expect([fake.ops("hold").length, fake.ops("charge").length]).toEqual([0, 0]);
+    expect(await debts(tripId)).toEqual([{ amount_minor: "200", status: "written_off", written_off_by: "system:under_minimum" }]);
+  });
+
+  it("a card part whose hold would reach the minimum but the part itself does not (2.80, held 3.36): no hold either", async () => {
+    await give((await priceNow()) - 280);
+    await accepted();
+    expect([fake.ops("hold").length, await counted()]).toEqual([0, 0]);
+  });
+
+  it("exactly the minimum is held as before", async () => {
+    await give((await priceNow()) - 300);
+    await accepted();
+    expect(fake.ops("hold").map((c) => c["amountMinor"])).toEqual([360]);
+  });
+
+  it("booked in the car and moved to card with such a part: no hold, not declined, not counted", async () => {
+    await give((await priceNow()) - 200);
+    const { tripId, res } = await book({ paymentMethod: "cash", paymentMethodId: undefined });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const moved = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: (await rider.trip(tripId))["version"], paymentMethod: "card", paymentMethodId: pm });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect([fake.ops("hold").length, await counted(), (await row(tripId)).payment_method]).toEqual([0, 0, "card"]);
+  });
+
+  it("a dearer route that needs an extra hold under the minimum: the change is made, nothing is declined", async () => {
+    const { tripId } = await accepted();
+    await drive(driver, tripId, "in_trip");
+    const v = (await rider.trip(tripId))["version"];
+    const quote = await rider.post(`/trips/${tripId}/route-quote`, { expectedVersion: v, dropoff: { address: "Bromma", lat: 59.3544, lng: 17.9415 }, stops: [] });
+    // At today's test prices: a ride of 3.00 held at 3.60, now 4.00: the extra hold would be 1.20.
+    await db().updateTable("trips").set({ fare_minor: 300, hold_amount_minor: 360 }).where("trip_id", "=", tripId).execute();
+    await db().updateTable("route_quotes").set({ total_minor: 400, difference_minor: 100 }).where("route_quote_id", "=", quote.body["routeQuoteId"]).execute();
+    fake.calls.length = 0;
+    const res = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, routeQuoteId: quote.body["routeQuoteId"] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(fake.ops("hold")).toEqual([]);
+    expect(await counted()).toBe(0);
+  });
+});

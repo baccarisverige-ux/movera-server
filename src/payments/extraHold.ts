@@ -6,7 +6,7 @@ import { claimOp, recordOp } from "./cardOps.js";
 import { holdAmountOf, isCardMethod } from "./cardZone.js";
 import { cardPays } from "./cardPays.js";
 import { cancelHoldQuietly, cancelLogged, cardFlows, customerOf, declined, HOLD_LIFETIME_MS, holdPercentOf } from "./rideCard.js";
-import { CardDeclined, type CardIntent, type StoredIntent } from "./stripe.js";
+import { CardDeclined, chargeable, type CardIntent, type StoredIntent } from "./stripe.js";
 import "./cardSchema.js";
 import { recordCardFailure } from "./cardLimits.js";
 import { tripWalletOffSessionAllowed } from "./walletAgreement.js";
@@ -38,7 +38,9 @@ export async function neededExtra(ex: Executor, trip: TripRow, price: NewPrice, 
   const cover = (mainLive ? Number(trip.hold_amount_minor ?? 0) : 0) + extras.filter((x) => x.hold_expires_at.getTime() > now.getTime()).reduce((sum, x) => sum + Number(x.amount_minor), 0);
   const newDue = cardPays({ fare_minor: price.total_minor, wallet_applied_minor: trip.wallet_applied_minor, fare_lines: price.fare_lines });
   if (newDue <= cover) return 0;
-  return Math.max(0, holdAmountOf(newDue, await holdPercentOf(ex, trip.zone_id)) - cover);
+  // Payment audit 10: an extra hold under Stripe's smallest charge is not placed (it would be answered "declined").
+  const extra = Math.max(0, holdAmountOf(newDue, await holdPercentOf(ex, trip.zone_id)) - cover);
+  return chargeable(extra, trip.currency) ? extra : 0;
 }
 
 /**

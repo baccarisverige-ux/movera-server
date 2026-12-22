@@ -124,6 +124,9 @@ export async function placeCardHold(ex: Executor, trip: HoldInput, now: Date, po
   if (!trip.paymentMethodId) throw badRequest("Choose a card first.", "payment_method_required");
   const holdMinor = holdAmountOf(Math.max(0, trip.amountMinor), await holdPercentOf(ex, trip.zoneId));
   if (holdMinor <= 0) return null; // the wallet pays it all: nothing to hold
+  // Payment audit 10: a card part under Stripe's smallest charge is never sent (Stripe would refuse it, and the rider would
+  // read "declined" and be counted for the card block). Nothing is held; at the end Movera carries it (cardDebtSmall.ts).
+  if (!chargeable(trip.amountMinor, trip.currency)) return null;
   // v0.18.226 (contract.json#cardPayments.cardTestingLimits; Fable step 1 M1 / M2): the attempt is reserved on the POOL
   // before any Stripe call (a blocked rider or one at the limit gets 429; a same-card re-confirm is never blocked, only
   // counted); a refusal is counted there too, never in `ex` (a booking transaction that rolls back would lose it).
@@ -242,7 +245,7 @@ export async function cardHoldAtBooking(trx: Trx, trip: HoldInput & { tripId: st
   // moved in between so it no longer covers it, the hold is placed here as before.
   if (prepared !== undefined && isCardMethod(trip.method)) {
     const need = holdAmountOf(Math.max(0, trip.amountMinor), await holdPercentOf(trx, trip.zoneId));
-    if (need <= 0) return null;
+    if (need <= 0 || !chargeable(trip.amountMinor, trip.currency)) return null;
     if (prepared && prepared.holdMinor >= need) {
       await recordCardHold(trx, trip.tripId, prepared);
       return prepared.intentId;
