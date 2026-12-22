@@ -28,7 +28,10 @@ const row = (tripId: string) => sim.db.selectFrom("trips").selectAll().where("tr
 const promoHold = async (tripId: string) => (await sql<{ state: string; amount_minor: string }>`SELECT state, amount_minor FROM promotion_holds WHERE trip_id = ${tripId}`.execute(sim.db)).rows[0]!;
 const credits = async (tripId: string) => (await sim.db.selectFrom("earnings_entries").select("amount_minor").where("trip_id", "=", tripId).where("kind", "=", "movera_credit").execute()).map((e) => Number(e.amount_minor));
 const sweep = () => cardSweep(sim.db, sim.clock.now);
-const send = (path: string, body: Json, version: string) => sim.request("POST", path, rider.token, body, { headers: { "x-contract-version": version } });
+const send = async (path: string, body: Json, version: string) => {
+  await rider.get("/rider/refunds"); // the clock runs far in these rides: a token that ended is renewed first, as the app does
+  return sim.request("POST", path, rider.token, body, { headers: { "x-contract-version": version } });
+};
 const pay = (method: string): Json =>
   method === "card" ? { paymentMethod: "card", paymentMethodId: `pm_card__${rider.id}` }
   : method === "apple_pay" ? { paymentMethod: "apple_pay", paymentMethodId: "pm_apple_pay_1", walletAgreement: { version: 1, accepted: true } }
@@ -229,6 +232,28 @@ it("a ride booked for later that a driver holds is moved to another time: the am
   expect(minor((await rider.trip(tripId))["cashToCollect"])).toBe(minor(next.quote["total"])! - lineOf(t.fare_lines));
 });
 
+it("pay in the car: the driver's ride page and his list say the cash he really took; a ride without a discount as before", async () => {
+  const pageOf = async (tripId: string) => (await driver.get(`/driver/trips/${tripId}/details`)).body;
+  const listed = async (tripId: string) => minor(((await driver.get("/driver/trips?limit=5")).body["items"] as Json[]).find((t) => t["tripId"] === tripId)?.["cashCollected"]);
+  const { tripId, full, discount } = await ride("cash");
+  await drive(driver, tripId, "in_trip");
+  await finish(tripId);
+  const page = await pageOf(tripId);
+  const amounts = JSON.stringify(page);
+  expect(minor(page["cashCollected"]) ?? minor(page["money"]?.["cashCollected"]), amounts).toBe(full - discount);
+  expect(amounts).toContain(`"passengerPaid":{"amountMinor":${full - discount},`);
+  expect(await listed(tripId)).toBe(full - discount);
+  await budget(0);
+  const plain = (await book(await price("cash"), "cash")).body["tripId"] as string;
+  await driver.moveTo(PLACES.nearSergels);
+  await sim.tick();
+  expect((await driver.accept((await driver.offerFor(plain))!)).status).toBe(200);
+  await drive(driver, plain, "in_trip");
+  await finish(plain);
+  const other = await pageOf(plain);
+  expect([minor(other["cashCollected"]) ?? minor(other["money"]?.["cashCollected"]), await listed(plain)]).toEqual([full, full]);
+});
+
 describe("switchCardHold: what a move to a card would hold", () => {
   const shown = async (tripId: string, who: Rider | Driver | Admin = rider) => minor((await who.trip(tripId))["switchCardHold"]?.["amount"]);
   const move = async (tripId: string, amountMinor: number, currency = "SEK") =>
@@ -270,5 +295,17 @@ describe("switchCardHold: what a move to a card would hold", () => {
     expect(await shown(tripId)).toBeUndefined();
     await finish(tripId);
     await sql`UPDATE rider_wallets SET balance_minor = 0 WHERE rider_id = ${rider.id}`.execute(sim.db);
+  });
+
+  it("how many changes a ride may make: the first one from pay in the car is not counted, then three more; after that the number is gone", async () => {
+    const { tripId } = await ride("cash");
+    const to = async (method: string) => {
+      const res = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: (await rider.trip(tripId))["version"], ...pay(method) });
+      return res.status === 200 ? 200 : res.body["reason"];
+    };
+    const answers = [];
+    for (const method of ["card", "apple_pay", "card", "apple_pay", "card"]) answers.push([(await shown(tripId)) !== undefined, await to(method)]);
+    expect(answers).toEqual([[true, 200], [true, 200], [true, 200], [true, 200], [false, "payment_switch_limit"]]);
+    expect(F.ops("hold")).toHaveLength(4);
   });
 });

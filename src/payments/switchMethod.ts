@@ -50,7 +50,7 @@ async function switchesOf(ex: Executor, tripId: string): Promise<number> {
   const row = await ex.selectFrom("trip_card_holds").select((eb) => eb.fn.countAll<string>().as("n")).where("trip_id", "=", tripId).where("change_id", "like", "switch:%").executeTakeFirstOrThrow();
   return Number(row.n);
 }
-const limitReached = () => new ApiError("conflict", `The payment method of a ride can be changed at most ${MAX_SWITCHES} times.`, { reason: "payment_switch_limit" });
+const limitReached = () => new ApiError("conflict", "The payment method of this ride cannot be changed again.", { reason: "payment_switch_limit" });
 
 const holdFor = (trip: TripRow, percent: number): number => (chargeable(cardPays(trip), trip.currency) ? holdAmountOf(cardPays(trip), percent) : 0);
 
