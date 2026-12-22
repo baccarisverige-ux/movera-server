@@ -28,7 +28,7 @@ export function longRideRoom(row: { long_ride?: unknown; fare_minor: string | nu
   return s?.mode === "on" && s.state === "accepted" ? Math.max(0, s.maxMinor - Number(row.fare_minor)) : 0;
 }
 
-/** TripProjection.longRide of one viewer, or null: only in mode on; the driver only after an accept; the rest admin only. */
+/** TripProjection.longRide of one viewer, or null: only in mode on; the driver only after an accept and without the reasons (the rider's words follow them); driverLeftRoute admin only. */
 export function longRideView(row: Row, viewer: "rider" | "driver" | "admin"): Record<string, unknown> | null {
   const s = longRideOf(row);
   if (s === null || s.mode !== "on") return null;
@@ -40,9 +40,9 @@ export function longRideView(row: Row, viewer: "rider" | "driver" | "admin"): Re
 export function forLongRideViewer(admin: Record<string, unknown>, viewer: "rider" | "driver" | "admin"): Record<string, unknown> | null {
   if (viewer === "admin") return admin;
   if (viewer === "driver" && admin["state"] !== "accepted") return null;
-  const { reasons: _r, driverLeftRoute: _d, ...shown } = admin;
-  void _r;
+  const { driverLeftRoute: _d, ...shown } = admin;
   void _d;
+  if (viewer === "driver") delete shown["reasons"];
   return shown;
 }
 
