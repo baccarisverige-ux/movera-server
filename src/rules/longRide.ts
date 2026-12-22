@@ -1,33 +1,29 @@
 /**
- * Plan job 21 (owner 2026-12-16 "20 m 30%", +50 % ceiling; 2026-12-22 km too, every number his own per zone): the rule
- * of the long-ride message. PURE and NOT WIRED: nothing calls it yet, no contract, no database, no clock. Every number is
- * an input (admin settings per zone later), and `on` must be exactly true.
- *
- * Every doubt means: no message and the agreed price.
+ * Plan job 21, the long-ride message. Owner 2026-12-22: "It's count by time. Or by kilometer. [...] by traffic jam, by
+ * accident, by whatever happened, by the driver get problem with his car. We don't care. We have a time. And distance."
+ * The whole ride as it looks now (so far on board + what is left) against the booked time and km, whatever the reason.
+ * PURE and NOT WIRED: nothing calls it yet, no contract, no database, no clock. Every number is an input (admin settings
+ * per zone later), and `on` must be exactly true.
  */
 
-/** Used when the zone gives no own number (Fable 2026-12-22). */
-export const LONG_RIDE_DEFAULTS = { minDelayMinutes: 10, maxAsks: 1 } as const;
+/** The owner's start values (2026-12-22): MORE than 35 minutes or MORE than 10 km. The percent limit is off. */
+export const LONG_RIDE_DEFAULTS = { extraMinutes: 35, extraPercent: null, minDelayMinutes: 10, extraKm: 10, maxRaisePercent: 50, maxAsks: 1 } as const;
 
+/** A missing number = the default above; null = that limit is not used. */
 export type LongRideSettings = {
   on: boolean;
-  /** Minutes of traffic delay; null = this limit is not used. */
-  extraMinutes: number | null;
-  /** Traffic delay in percent of the planned TIME; null = not used. */
-  extraPercent: number | null;
-  /** The percent limit counts only ABOVE this delay (short rides: 30 % of 10 minutes is 3). Missing = 10; 0 = none. */
+  /** Due when the ride is MORE than this many minutes longer. */
+  extraMinutes?: number | null;
+  /** Due when it is MORE than this percent of the planned time longer, and only above minDelayMinutes. */
+  extraPercent?: number | null;
+  /** For the percent limit only (30 % of a 10-minute ride is 3 minutes). 0 = none. */
   minDelayMinutes?: number;
-  /** Kilometres longer on the map; null = not used. */
-  extraKm: number | null;
-  /** The highest raise over the agreed price, in percent (0 = no raise). */
-  maxRaisePercent: number;
-  /** How often one ride may ask. Missing = 1. */
+  /** Due when it is MORE than this many km longer. */
+  extraKm?: number | null;
+  /** How often one ride may ask. */
   maxAsks?: number;
-  /**
-   * OPEN QUESTION for the owner: does a normal traffic jam count as "unexpected"? true = every traffic delay counts;
-   * false = only with a known incident. null or missing = not decided: NO message (why "traffic_jam_not_decided").
-   */
-  trafficJamCounts: boolean | null;
+  /** The highest raise over the agreed price, in percent (longRideMaxPrice). */
+  maxRaisePercent?: number;
 };
 
 /** "End the ride" is not an answer about the price: it goes the way of the rider's early end. null = no answer. */
@@ -36,76 +32,53 @@ export type LongRideAnswer = "accept" | "continue" | null;
 export type LongRideInput = {
   /** A ride booked ahead: never in version 1 (its planned time was asked with the traffic of the booking moment). */
   bookedAhead: boolean;
+  /** The plan the rider has now: after a new stop or destination, the UPDATED plan (it has its own price). */
   plannedSeconds: number;
-  /** trafficDelaySeconds() of a fresh live answer; null = not known. */
-  trafficDelaySeconds: number | null;
-  /** Where the map answer comes from: only "live" (live traffic) can prove anything. */
-  mapSource: "live" | "estimate";
-  /** The map's way for the rest minus the planned rest, in metres; null = no answer. */
-  mapExtraMeters: number | null;
-  /** The map was asked while the car was still ON the planned route. */
-  mapAskedOnRoute: boolean;
-  /** Any off-route event since boarding, also one that ended. */
-  offRouteSinceBoarding: boolean;
-  riderChangedRoute: boolean;
-  /** An accident or a closed road known from a source other than the driver's word. */
-  knownIncident: boolean;
+  plannedMeters: number;
+  /** So far, measured over the same way as the plan. */
+  secondsOnBoard: number;
+  metersOnBoard: number;
+  /** What is left to the drop-off. */
+  secondsLeft: number;
+  metersLeft: number;
+  /** Waiting the rider caused (at stops): it has its own price, so it is taken out of the time. */
+  riderWaitSeconds: number;
+  /** Only told, for the ride log and the admin: it blocks nothing and triggers nothing. */
+  driverLeftRoute: boolean;
   /** The answers to the asks already made on this ride, oldest first. */
   asks: readonly LongRideAnswer[];
 };
 
-export type LongRideCause = "unexpected" | "driver_detour" | "rider_change" | "unknown";
 export type LongRideReason = "minutes" | "percent" | "km";
-export type LongRideWhyNot = "off" | "bad_settings" | "traffic_jam_not_decided" | "booked_ahead" | "bad_plan" | Exclude<LongRideCause, "unexpected"> | "asked_enough" | "not_accepted" | "under_limits";
-/** why: what stopped the message, for a log; null when it is due. */
-export type LongRideResult = { due: boolean; reasons: LongRideReason[]; why: LongRideWhyNot | null };
+export type LongRideWhyNot = "off" | "bad_settings" | "booked_ahead" | "asked_enough" | "not_accepted" | "not_known" | "under_limits";
+/** reasons: every limit passed. why: what stopped the message (for a log), null when it is due. */
+export type LongRideResult = { due: boolean; reasons: LongRideReason[]; why: LongRideWhyNot | null; driverLeftRoute: boolean };
 
-const above0 = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
 const from0 = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
-const limitOk = (v: unknown): v is number | null => v === null || above0(v);
+const above0 = (v: unknown): v is number => from0(v) && v > 0;
 const amount = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
-/**
- * The delay the traffic AHEAD gives: the live time for the rest of the way minus the planned time for that same rest
- * (planned time x metres left / planned metres). Time already lost is not in it, so a slow driver on a free road adds
- * nothing. Never below 0; null when a number is missing.
- */
-export function trafficDelaySeconds(x: { plannedSeconds: number; plannedMeters: number; metersLeft: number; liveSecondsLeft: number }): number | null {
-  if (![x.plannedSeconds, x.plannedMeters, x.metersLeft, x.liveSecondsLeft].every(above0)) return null;
-  return Math.max(0, x.liveSecondsLeft - (x.plannedSeconds * x.metersLeft) / x.plannedMeters);
-}
-
-/** "unexpected" only when a live map answers, the car was never off the route and the rider changed nothing. */
-export function longRideCause(ride: Pick<LongRideInput, "mapSource" | "offRouteSinceBoarding" | "riderChangedRoute">): LongRideCause {
-  if (ride.offRouteSinceBoarding !== false) return "driver_detour"; // for the whole ride, also with a jam at the same time
-  if (ride.riderChangedRoute !== false) return "rider_change";
-  return ride.mapSource === "live" ? "unexpected" : "unknown";
-}
-
-/** Is the message due? The first limit reached is enough ("at" a limit counts). reasons names every limit reached. */
+/** Is the message due? The first limit passed is enough; exactly at a limit is not. */
 export function longRideDue(settings: LongRideSettings, ride: LongRideInput): LongRideResult {
-  const no = (why: LongRideWhyNot): LongRideResult => ({ due: false, reasons: [], why });
+  const driverLeftRoute = ride.driverLeftRoute === true;
+  const no = (why: LongRideWhyNot): LongRideResult => ({ due: false, reasons: [], why, driverLeftRoute });
   if (settings.on !== true) return no("off");
-  const minDelay = settings.minDelayMinutes === undefined ? LONG_RIDE_DEFAULTS.minDelayMinutes : settings.minDelayMinutes;
-  const maxAsks = settings.maxAsks === undefined ? LONG_RIDE_DEFAULTS.maxAsks : settings.maxAsks;
-  if (![settings.extraMinutes, settings.extraPercent, settings.extraKm].every(limitOk) || !from0(minDelay) || !amount(maxAsks)) return no("bad_settings");
-  if (typeof settings.trafficJamCounts !== "boolean") return no("traffic_jam_not_decided");
+  const { extraMinutes = LONG_RIDE_DEFAULTS.extraMinutes, extraPercent = LONG_RIDE_DEFAULTS.extraPercent, extraKm = LONG_RIDE_DEFAULTS.extraKm, minDelayMinutes = LONG_RIDE_DEFAULTS.minDelayMinutes, maxAsks = LONG_RIDE_DEFAULTS.maxAsks } = settings;
+  if (![extraMinutes, extraPercent, extraKm].every((v) => v === null || above0(v)) || !from0(minDelayMinutes) || !amount(maxAsks)) return no("bad_settings");
   if (ride.bookedAhead !== false) return no("booked_ahead");
-  if (!above0(ride.plannedSeconds)) return no("bad_plan");
-  const cause = longRideCause(ride);
-  if (cause !== "unexpected") return no(cause);
   if (ride.asks.length >= maxAsks) return no("asked_enough");
   if (ride.asks.some((answer) => answer !== "accept")) return no("not_accepted");
+  const timeKnown = above0(ride.plannedSeconds) && from0(ride.secondsOnBoard) && from0(ride.secondsLeft) && from0(ride.riderWaitSeconds);
+  const wayKnown = above0(ride.plannedMeters) && from0(ride.metersOnBoard) && from0(ride.metersLeft);
+  if (!timeKnown && !wayKnown) return no("not_known");
   const reasons: LongRideReason[] = [];
-  if (settings.trafficJamCounts || ride.knownIncident === true) {
-    const delay = ride.trafficDelaySeconds;
-    if (above0(delay)) {
-      if (settings.extraMinutes !== null && delay >= settings.extraMinutes * 60) reasons.push("minutes");
-      if (settings.extraPercent !== null && delay > minDelay * 60 && delay * 100 >= settings.extraPercent * ride.plannedSeconds) reasons.push("percent");
-    }
-    if (settings.extraKm !== null && ride.mapAskedOnRoute === true && above0(ride.mapExtraMeters) && ride.mapExtraMeters >= settings.extraKm * 1000) reasons.push("km");
+  if (timeKnown) {
+    const more = Math.max(0, ride.secondsOnBoard - ride.riderWaitSeconds) + ride.secondsLeft - ride.plannedSeconds;
+    if (extraMinutes !== null && more > extraMinutes * 60) reasons.push("minutes");
+    if (extraPercent !== null && more > minDelayMinutes * 60 && more * 100 > extraPercent * ride.plannedSeconds) reasons.push("percent");
   }
-  return reasons.length > 0 ? { due: true, reasons, why: null } : no("under_limits");
+  if (wayKnown && extraKm !== null && ride.metersOnBoard + ride.metersLeft - ride.plannedMeters > extraKm * 1000) reasons.push("km");
+  return reasons.length > 0 ? { due: true, reasons, why: null, driverLeftRoute } : no("under_limits");
 }
 
 /**
