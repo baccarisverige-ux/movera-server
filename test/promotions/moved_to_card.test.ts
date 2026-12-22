@@ -1,5 +1,5 @@
 import { sql } from "kysely";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { forgetLiveDocuments } from "../../src/config/service.js";
 import { cardSweep, renewHold, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACEHOLDER_CARD_ID } from "../../src/promotions/cards.js";
@@ -90,6 +90,12 @@ beforeAll(async () => {
   expect((await owner.post(`/admin/promotions/${promotionId}/start`, { expectedVersion: made.body["version"] })).status).toBe(200);
 });
 beforeEach(() => F.reset());
+/** A test that stopped half way leaves its ride open: ended here, so the next test's answer is its own. */
+afterEach(async () => {
+  const open = await sim.db.selectFrom("trips").select("trip_id").where("ended_at", "is", null).execute();
+  for (const t of open) await owner.post(`/admin/trips/${t.trip_id}/cancel`, { reasonCode: "admin_other", note: "test", expectedVersion: (await owner.trip(t.trip_id))["version"] });
+  osrm.set({ distance: 8000, duration: 1080 });
+});
 afterAll(async () => {
   setCardStripe(null);
   await sim.stop();
@@ -260,11 +266,25 @@ describe("moved to card: the discount is kept", () => {
     const was = await promo();
     const { tripId } = await start();
     await toCard(tripId);
-    const res = await owner.post(`/admin/trips/${tripId}/cancel`, { reasonCode: "other", note: "test", expectedVersion: (await owner.trip(tripId))["version"] });
+    const res = await owner.post(`/admin/trips/${tripId}/cancel`, { reasonCode: "admin_other", note: "test", expectedVersion: (await owner.trip(tripId))["version"] });
     expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
     await sweep();
     expect(F.totalPaid()).toBe(0);
     expect(await promoHold(tripId)).toMatchObject({ state: "released" });
     expect(await promo()).toEqual(was);
+  });
+
+  it("a late cancel after the move: the card pays the whole fee, the discount never lowers it", async () => {
+    const { tripId } = await start();
+    await toCard(tripId);
+    await drive(driver, tripId, "arrived");
+    await sim.advance(6 * 60);
+    const res = await rider.command(tripId, "cancel", { reasonCode: "changed_plans" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    await sweep();
+    const t = await row(tripId);
+    expect(Number(t.fare_minor), "setup: there is a fee").toBeGreaterThan(0);
+    expect(F.totalPaid()).toBe(Number(t.fare_minor));
+    expect(await promoHold(tripId)).toMatchObject({ state: "released" });
   });
 });
