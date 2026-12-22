@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { setCardStripe } from "../../src/payments/rideCard.js";
+import { setWalletAgreementRequired } from "../../src/payments/walletAgreement.js";
 import { PLACES, Sim, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
 
@@ -14,15 +15,18 @@ const sek = (amountMinor: number) => ({ amountMinor, currency: "SEK" });
 const row = (id: string) => sim.db.selectFrom("trips").selectAll().where("trip_id", "=", id).executeTakeFirstOrThrow();
 const extras = (id: string) => sim.db.selectFrom("trip_card_holds").select(["payment_intent_id", "amount_minor", "status"]).where("trip_id", "=", id).execute();
 
-async function booked(method: "card" | "cash"): Promise<{ id: string; price: number }> {
+async function booked(method: "card" | "cash" | "apple_pay"): Promise<{ id: string; price: number }> {
   const quote = (await rider.quote({ categoryIds: ["economy"] })).body["quotes"][0] as Json;
-  const pay = method === "card" ? { paymentMethod: "card", paymentMethodId: `pm_card__${rider.id}` } : { paymentMethod: "cash" };
+  const pay = method === "apple_pay" ? { paymentMethod: "apple_pay", paymentMethodId: "pm_apple_raise", walletAgreement: { version: 1, accepted: true } } : method === "card" ? { paymentMethod: "card", paymentMethodId: `pm_card__${rider.id}` } : { paymentMethod: "cash" };
   const res = await rider.post("/trips", { quoteId: quote["quoteId"], categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", ...pay });
   expect(res.status, JSON.stringify(res.body)).toBe(201);
   fake.calls.length = 0;
   return { id: res.body["tripId"] as string, price: quote["total"]["amountMinor"] as number };
 }
-const raise = (id: string, amountMinor: number) => rider.command(id, "raise-price", { increase: sek(amountMinor) });
+/** From an app that knows the bank's answers on a raise (contract 0.18.245); null = an app that sends no version. */
+const raise = async (id: string, amountMinor: number, version: string | null = "0.18.245") =>
+  sim.request("POST", `/trips/${id}/raise-price`, rider.token, { increase: sek(amountMinor), expectedVersion: (await rider.trip(id))["version"] }, version ? { headers: { "x-contract-version": version } } : {});
+const counted = async () => (await sim.db.selectFrom("card_attempt_failures").select("source").where("rider_id", "=", rider.id).execute()).map((f) => f.source);
 const wanted = (price: number, increase: number) => Math.ceil(((price + increase) * 120) / 100) - Math.ceil((price * 120) / 100);
 /** Nothing of the raise is on the trip. */
 async function unchanged(id: string, before: Awaited<ReturnType<typeof row>>) {
@@ -216,13 +220,67 @@ describe("2b: a raised offer on a card ride", () => {
   });
 });
 
+describe("a raised offer by app version", () => {
+  it.each(["0.18.244", null])("version %s: as before", async (version) => {
+    const { id, price } = await booked("card");
+    fake.state.declineHold = true;
+    let fare = price;
+    for (let i = 0; i < 3; i++) {
+      const inc = Math.floor(price * 0.3);
+      const res = await raise(id, inc, version);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      fare += inc;
+    }
+    expect(Number((await row(id)).fare_minor)).toBe(fare);
+    expect([fake.ops("hold"), await extras(id), await counted()]).toEqual([[], [], []]);
+  });
+  it("0.18.245: the hold comes first", async () => {
+    const { id, price } = await booked("card");
+    const before = await row(id);
+    fake.state.declineHold = true;
+    expect((await raise(id, Math.floor(price * 0.8))).body["reason"]).toBe("payment_declined");
+    expect((await row(id)).fare_minor).toBe(before.fare_minor);
+  });
+});
+
+describe("an Apple Pay ride, the agreement asked", () => {
+  beforeAll(() => setWalletAgreementRequired(true));
+  afterAll(() => setWalletAgreementRequired(null));
+  it("with her saved agreement: the rest is held on that Apple Pay, also after a bank check", async () => {
+    const { id, price } = await booked("apple_pay");
+    const inc = Math.floor(price * 0.8);
+    fake.state.holdStatus = "requires_action";
+    const ask = await raise(id, inc);
+    expect([ask.status, ask.body["reason"]]).toEqual([402, "payment_action_required"]);
+    const pi = String((ask.body["details"] as string[])[0]).replace("paymentIntentId:", "");
+    fake.state.holdStatus = "requires_capture";
+    fake.holds.find((h) => h.id === pi)!.status = "requires_capture";
+    const res = await raise(id, inc);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(fake.ops("hold").map((h) => [h["amountMinor"], h["paymentMethodId"], h["offSession"] ?? false])).toEqual([[wanted(price, inc), "pm_apple_raise", false]]);
+    expect((await extras(id)).map((x) => [x.payment_intent_id, x.status])).toEqual([[pi, "held"]]);
+  });
+  it("without one: its own word, for a raise and for a route change", async () => {
+    const { id, price } = await booked("apple_pay");
+    await sim.db.deleteFrom("wallet_agreements").where("rider_id", "=", rider.id).execute();
+    const before = await row(id);
+    const no = await raise(id, Math.floor(price * 0.8));
+    expect([no.status, no.body["reason"], no.body["message"]]).toEqual([402, "wallet_no_higher_price", "This Apple Pay ride cannot take a higher price. Choose another payment method first."]);
+    await unchanged(id, before);
+    const v = (await rider.trip(id))["version"];
+    const quote = await rider.post(`/trips/${id}/route-quote`, { expectedVersion: v, dropoff: { address: "Bromma", lat: 59.3544, lng: 17.9415 }, stops: [] });
+    const change = await rider.send("PATCH", `/trips/${id}`, { expectedVersion: v, routeQuoteId: quote.body["routeQuoteId"] });
+    expect([change.status, change.body["reason"]]).toEqual([402, "wallet_no_higher_price"]);
+    expect([fake.ops("hold"), await counted()]).toEqual([[], []]);
+  });
+});
+
 describe("finding 13: a refused extra hold of a dearer route change", () => {
   it("a bank check named with an id Stripe does not know: 402 like any wrong id, counted once; no answer from Stripe: 503, not counted", async () => {
     const { id } = await booked("card");
     const v = (await rider.trip(id))["version"];
     const quote = await rider.post(`/trips/${id}/route-quote`, { expectedVersion: v, dropoff: { address: "Bromma", lat: 59.3544, lng: 17.9415 }, stops: [] });
     expect(quote.status, JSON.stringify(quote.body)).toBe(201);
-    const counted = async () => (await sim.db.selectFrom("card_attempt_failures").select("source").where("rider_id", "=", rider.id).execute()).map((f) => f.source);
     const change = () => rider.send("PATCH", `/trips/${id}`, { expectedVersion: v, routeQuoteId: quote.body["routeQuoteId"], paymentIntentId: "pi_nobody" });
     fake.state.retrieveOutages = 1;
     const down = await change();
@@ -243,5 +301,32 @@ describe("finding 13: a refused extra hold of a dearer route change", () => {
     fake.state.declineHold = false;
     expect((await change()).status).toBe(200);
     expect(new Set(fake.ops("hold").map((h) => h["idempotencyKey"])).size).toBe(2);
+  });
+});
+
+describe("which refused extra holds are counted (cardTestingLimits)", () => {
+  async function refusedChange(id: string) {
+    const v = (await rider.trip(id))["version"];
+    const quote = await rider.post(`/trips/${id}/route-quote`, { expectedVersion: v, dropoff: { address: "Bromma", lat: 59.3544, lng: 17.9415 }, stops: [] });
+    expect(quote.status, JSON.stringify(quote.body)).toBe(201);
+    const res = await rider.send("PATCH", `/trips/${id}`, { expectedVersion: v, routeQuoteId: quote.body["routeQuoteId"] });
+    expect([res.status, res.body["reason"]]).toEqual([402, "payment_declined"]);
+  }
+  const blocks = () => sim.db.selectFrom("card_attempt_blocks").select("block_id").where("rider_id", "=", rider.id).execute();
+
+  it("the ride's card is held: route changes and raises are not counted, no block", async () => {
+    const { id, price } = await booked("card");
+    fake.state.declineHold = true;
+    for (let i = 0; i < 3; i++) await refusedChange(id);
+    for (let i = 0; i < 3; i++) expect((await raise(id, Math.floor(price * 0.8))).body["reason"]).toBe("payment_declined");
+    expect(fake.ops("hold").length, "the bank was asked each time").toBe(6);
+    expect([await counted(), await blocks()]).toEqual([[], []]);
+  });
+  it("no hold on the ride yet: counted", async () => {
+    const { id } = await booked("card");
+    await sim.db.updateTable("trips").set({ card_state: null, payment_intent_id: null, hold_amount_minor: null, hold_expires_at: null }).where("trip_id", "=", id).execute();
+    fake.state.declineHold = true;
+    await refusedChange(id);
+    expect(await counted()).toEqual(["route_change"]);
   });
 });

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { drive, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 import { STRIPE_MINIMUM_MINOR, StripeRefused } from "../../src/payments/stripe.js";
+import { insertTrip } from "../support/seed.js";
 import { cardFake } from "./cardFake.js";
 
 /**
@@ -277,6 +278,21 @@ describe("finding 6: Movera credit covered the whole price at booking, so nothin
     expect((await refund(tripId, fare - owes, "driver_fault")).status).toBe(201);
     const taken = await db().selectFrom("earnings_entries").select("amount_minor").where("trip_id", "=", tripId).where("kind", "=", "adjustment").execute();
     expect(taken.map((e) => Number(e.amount_minor))).toEqual([-Math.round((share * (fare - owes)) / fare)]);
+  });
+
+  it("only rides with a paid end are read", async () => {
+    const { tripId, owes } = await waited();
+    await finish(tripId);
+    const like = await row(tripId);
+    const extra: string[] = [];
+    for (let i = 0; i < 55; i++) {
+      const id = await insertTrip(db(), rider.id, { status: "cancelled_by_rider" });
+      extra.push(id);
+      await db().updateTable("trips").set({ zone_id: like.zone_id, payment_method: "card", payment_method_id: pm, payment_status: "pending", fare_minor: 9_500, wallet_applied_minor: 0, card_state: null, payment_intent_id: null, ended_at: new Date(like.ended_at!.getTime() - 60_000) }).where("trip_id", "=", id).execute();
+    }
+    await cardSweep(db(), sim.clock.now);
+    expect(fake.ops("charge").map((c) => c["amountMinor"])).toEqual([owes]);
+    await db().deleteFrom("trips").where("trip_id", "in", extra).execute();
   });
 
   it("no marker row: nobody is charged", async () => {

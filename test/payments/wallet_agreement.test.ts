@@ -212,7 +212,7 @@ describe("Fable W1/W2/W4 (step 6 GO conditions)", () => {
     }
   });
 
-  it("W4: a dearer route on a wallet ride without a row: the existing 402 payment_declined, no extra hold; with a row: as before", async () => {
+  it("W4: a dearer route on a wallet ride without a row: 402 wallet_no_higher_price, no extra hold; with a row: as before", async () => {
     const FAR = { address: "Bromma", lat: 59.3544, lng: 17.9415 };
     const change = async (tripId: string) => {
       const v = (await rider.get(`/trips/${tripId}`)).body["version"];
@@ -226,7 +226,7 @@ describe("Fable W1/W2/W4 (step 6 GO conditions)", () => {
     await db().deleteFrom("wallet_agreements").where("rider_id", "=", rider.id).execute();
     const before = holds();
     const refused = await change(tripId);
-    expect([refused.status, refused.body["reason"]]).toEqual([402, "payment_declined"]);
+    expect([refused.status, refused.body["reason"]]).toEqual([402, "wallet_no_higher_price"]);
     expect(holds()).toBe(before);
     expect(await db().selectFrom("trip_card_holds").select("payment_intent_id").where("trip_id", "=", tripId).execute()).toEqual([]);
     await db().insertInto("wallet_agreements").values({ rider_id: rider.id, wallet_type: "apple_pay", text_version: 1, text_hash: "d".repeat(64), language: "sv", accepted_at: sim.clock.now, last_accepted_at: sim.clock.now, first_trip_id: null }).execute();

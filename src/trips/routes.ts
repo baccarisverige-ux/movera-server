@@ -37,7 +37,7 @@ import { streamTrip } from "../realtime/streams.js";
 import { shareLiveLocation } from "./liveLocation.js";
 import { readOwnTrip } from "./commands.js";
 import { DriverCancelBody, driverCancel } from "./rideRoutes.js";
-import { activeTrip, createTrip, dropUnusedBookingHold, prepareBookingHold, getTrip, movePickup, prepareRaise, raisePrice, riderCancel, riderTrips, setCancelReason, riderOnTheWay, withDriverPosition } from "./service.js";
+import { activeTrip, createTrip, dropUnusedBookingHold, prepareBookingHold, getTrip, movePickup, asksRaiseHold, prepareRaise, raisePrice, riderCancel, riderTrips, setCancelReason, riderOnTheWay, withDriverPosition } from "./service.js";
 
 /** contract §3, §7: trips for the rider (with the deprecated /rides aliases), the rider profile, payment methods. */
 
@@ -228,9 +228,10 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     const { tripId } = parseBody(z.object({ tripId: ID }), request.params);
     const body = (request.body ?? {}) as never;
     // Payment audit 2b: the extra card hold first, with no transaction open; not recorded with the raise = cancelled at once.
-    const placed = await prepareRaise(deps.db, who.subjectId, tripId, body, now());
+    const asked = asksRaiseHold(request.headers["x-contract-version"]);
+    const placed = asked ? await prepareRaise(deps.db, who.subjectId, tripId, body, now()) : null;
     try {
-      return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await raisePrice(trx, who.subjectId, tripId, body, now(), placed), "rider") }))).body;
+      return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await raisePrice(trx, who.subjectId, tripId, body, now(), { asked, placed }), "rider") }))).body;
     } finally {
       await dropUnusedExtraHold(deps.db, placed);
     }
