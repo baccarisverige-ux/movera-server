@@ -170,8 +170,10 @@ async function adoptExtraHold(db: Db, card: Card, trip: TripRow, routeQuoteId: s
   let held: StoredIntent;
   try {
     held = await card.retrieveIntent(paymentIntentId);
-  } catch {
-    throw await refuse();
+  } catch (e) {
+    // Stripe does not know it: refused like any wrong id. No answer from Stripe: nobody's refusal, tried again.
+    if (e instanceof StripeRefused) throw await refuse();
+    throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });
   }
   const m = held.metadata;
   if (m["purpose"] !== "ride_fare_extra" || m["tripId"] !== trip.trip_id || m["riderId"] !== trip.rider_id || m["routeQuoteId"] !== routeQuoteId) throw await refuse();

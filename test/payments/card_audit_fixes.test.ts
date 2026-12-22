@@ -592,6 +592,7 @@ describe("the refund room holds only money that came in: a card part that was wr
     const refund = async (amountMinor: number) => owner.post(`/admin/trips/${tripId}/refund`, { amount: { amountMinor, currency: "SEK" }, reason: "test refund", expectedVersion: (await owner.trip(tripId))["version"] });
     const no = await refund(fare);
     expect([no.status, no.body["reason"]], JSON.stringify(no.body)).toEqual([400, "refund_too_large"]);
+    expect(no.body["message"]).toMatch(/is left to refund\. A card part was never paid and is written off\.$/);
     expect((await refund(fare - 200)).status).toBe(201);
     const back = await db().selectFrom("refunds").select(["amount_minor", "destination"]).where("trip_id", "=", tripId).execute();
     expect(back.map((r) => [Number(r.amount_minor), r.destination])).toEqual([[fare - 200, "wallet"]]); // audit 9: her credit

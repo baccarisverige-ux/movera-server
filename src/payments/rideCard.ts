@@ -737,7 +737,7 @@ export async function each<T>(db: Db, now: Date, items: readonly T[], id: (item:
   for (const item of items) {
     try {
       if (await work(item)) n++;
-      await noteSuccess(db, id(item));
+      await noteSuccess(db, id(item), now);
     } catch (error) {
       const tries = await noteFailure(db, id(item), error, now).catch(() => 0);
       console.warn(JSON.stringify({ msg: "card job: item failed; backed off", ref: id(item), tries, error: (error as Error).message.slice(0, 200) }));

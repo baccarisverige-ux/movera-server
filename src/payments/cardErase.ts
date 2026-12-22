@@ -49,7 +49,7 @@ export async function eraseStripeCustomers(db: Db, now: Date, limit = 50): Promi
         // v0.18.230: a detach that got no clear answer is done now: Stripe's customer delete detached every card with it.
         await trx.updateTable("card_ops").set({ status: "done", result: JSON.stringify({ byCustomerDelete: true }), done_at: now, lease_until: null }).where("kind", "=", "pm_detach").where("ref_id", "=", row.ref_id).where("status", "=", "pending").execute();
       });
-      await noteSuccess(db, row.op_key);
+      await noteSuccess(db, row.op_key, now);
       deleted++;
     } catch (error) {
       // Fable follow-up: a failure waits for the card job's normal back-off (card_job_failures), one item never stops the others.

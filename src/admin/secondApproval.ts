@@ -122,7 +122,7 @@ export async function sendApprovedFeeRefunds(db: Db, now: Date): Promise<number>
         await refundFeePayment(trx, stripe, who, p.riderId, p.tripId, { reason: p.reason }, now);
         await recordOp(trx, op.op_key, { id: op.op_key, ok: true }, now);
       });
-      await noteSuccess(db, op.op_key);
+      await noteSuccess(db, op.op_key, now);
       sent++;
     } catch (error) {
       if (error instanceof ApiError && (error.options.reason === "no_stripe_payment" || error.status === 409)) {

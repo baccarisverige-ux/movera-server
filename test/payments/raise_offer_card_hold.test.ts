@@ -217,6 +217,21 @@ describe("2b: a raised offer on a card ride", () => {
 });
 
 describe("finding 13: a refused extra hold of a dearer route change", () => {
+  it("a bank check named with an id Stripe does not know: 402 like any wrong id, counted once; no answer from Stripe: 503, not counted", async () => {
+    const { id } = await booked("card");
+    const v = (await rider.trip(id))["version"];
+    const quote = await rider.post(`/trips/${id}/route-quote`, { expectedVersion: v, dropoff: { address: "Bromma", lat: 59.3544, lng: 17.9415 }, stops: [] });
+    expect(quote.status, JSON.stringify(quote.body)).toBe(201);
+    const counted = async () => (await sim.db.selectFrom("card_attempt_failures").select("source").where("rider_id", "=", rider.id).execute()).map((f) => f.source);
+    const change = () => rider.send("PATCH", `/trips/${id}`, { expectedVersion: v, routeQuoteId: quote.body["routeQuoteId"], paymentIntentId: "pi_nobody" });
+    fake.state.retrieveOutages = 1;
+    const down = await change();
+    expect([down.status, down.body["reason"], await counted()]).toEqual([503, "payments_unavailable", []]);
+    const no = await change();
+    expect([no.status, no.body["reason"], await counted()]).toEqual([402, "payment_declined", ["adopt"]]);
+    expect(await extras(id)).toEqual([]);
+  });
+
   it("the same route price again asks the bank again (a new key), and the change is made", async () => {
     const { id } = await booked("card");
     const v = (await rider.trip(id))["version"];
