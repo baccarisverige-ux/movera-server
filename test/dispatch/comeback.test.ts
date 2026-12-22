@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { TEST_PHONES } from "../../src/auth/testPhones.js";
-import { CONTRACTS_DIR } from "../../src/contract/contract.js";
+import { contract, CONTRACTS_DIR } from "../../src/contract/contract.js";
 import { cacheLiveDocuments, forgetLiveDocuments } from "../../src/config/service.js";
 import { dispatchHandlers, FeedQueue, ROUND, runRound } from "../../src/dispatch/runtime.js";
 import { seedDriver } from "../../src/drivers/service.js";
@@ -16,7 +16,7 @@ let app: FastifyInstance;
 let worker: TimerWorker;
 const clock = { now: new Date("2026-10-24T12:00:00Z") };
 const sample = (name: string) => JSON.parse(readFileSync(`${CONTRACTS_DIR}/fixtures/config/${name}.json`, "utf8"));
-const words = JSON.parse(readFileSync(new URL("./comeback.words.json", import.meta.url), "utf8")) as { as: string[]; defaults: Record<string, unknown>; ranges: Record<string, number[]>; keptKey: string };
+const words = (contract as unknown as { dispatchReoffer: { asValues: string[]; defaults: Record<string, unknown>; ranges: { othersFirstDrivers: [number, number]; waitSeconds: [number, number] } } }).dispatchReoffer;
 const SPOTS = { A: { lat: 59.3335, lng: 18.0655 }, B: { lat: 59.336, lng: 18.07 }, C: { lat: 59.34, lng: 18.075 } };
 const drivers: Record<"A" | "B" | "C", { id: string; headers: Record<string, string> }> = {} as never;
 let rider: Record<string, string>;
@@ -300,8 +300,8 @@ describe("the offer comes back: from the admin's save to the driver", () => {
 
   it("wrong values are refused with 400 and nothing is saved; right ones are saved", async () => {
     const admin = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
-    const [low, high] = words.ranges["othersFirst.drivers"] as [number, number];
-    const [wLow, wHigh] = words.ranges.waitSeconds as [number, number];
+    const [low, high] = words.ranges.othersFirstDrivers;
+    const [wLow, wHigh] = words.ranges.waitSeconds;
     const bad: unknown[] = [
       null, true, "either", [],
       { afterExclusive: "no" }, { afterExclusive: null }, { afterRadar: 1 }, { as: "phone" }, { as: null },
@@ -314,7 +314,7 @@ describe("the offer comes back: from the admin's save to the driver", () => {
       expect({ reoffer, status: res.statusCode, reason: res.json().error?.details?.reason ?? res.json().reason ?? res.json().error?.reason }).toMatchObject({ reoffer, status: 400, reason: "invalid_document" });
     }
     expect((await call(app, "GET", "/admin/config/dispatch?zoneId=Z001", admin)).json().document.reoffer).toBeUndefined();
-    const good: unknown[] = [{}, words.defaults, ...words.as.map((as) => ({ as })), { othersFirst: { on: true, drivers: low } }, { othersFirst: { on: true, drivers: high } }, { waitSeconds: wLow }, { waitSeconds: wHigh }];
+    const good: unknown[] = [{}, words.defaults, ...words.asValues.map((as) => ({ as })), { othersFirst: { on: true, drivers: low } }, { othersFirst: { on: true, drivers: high } }, { waitSeconds: wLow }, { waitSeconds: wHigh }];
     for (const reoffer of good) {
       const res = await save(admin, (d) => ({ ...d, reoffer }));
       expect(res.statusCode).toBe(200);
@@ -329,8 +329,8 @@ describe("the offer comes back: from the admin's save to the driver", () => {
     const old = await save(admin, without);
     expect(old.statusCode).toBe(200);
     expect(old.json().document.reoffer).toEqual(reoffer);
-    expect(old.json().keptKeys).toContain(words.keptKey);
-    const removed = await save(admin, without, { removeKeys: [words.keptKey] });
+    expect(old.json().keptKeys).toContain("reoffer");
+    const removed = await save(admin, without, { removeKeys: ["reoffer"] });
     expect(removed.statusCode).toBe(200);
     expect(removed.json().document.reoffer).toBeUndefined();
   });

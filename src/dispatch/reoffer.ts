@@ -1,7 +1,8 @@
+import { contract } from "../contract/contract.js";
 import type { Candidate, DispatchDoc, Mode, Reoffer } from "./engine.js";
 
 /**
- * "The offer comes back" (job 34 A1, owner 2026-12-22; DispatchDocument.reoffer, contract 0.18.241). Pure: the offers of
+ * "The offer comes back" (job 34 A1, owner 2026-12-22; DispatchDocument.reoffer, contract.json#dispatchReoffer, v0.18.241). Pure: the offers of
  * this search in, who may come back and how out.
  *
  * A no = an offer of this ride he declined or let run out; one that was taken back is not a no. In this order:
@@ -17,8 +18,8 @@ import type { Candidate, DispatchDoc, Mode, Reoffer } from "./engine.js";
  * The search limit is above all of this: a round never runs after the end of the search.
  */
 export const REOFFER_KEY = "reoffer";
-export const REOFFER_AS = ["either", "exclusive", "radar"] as const;
-export const REOFFER_RANGES = { othersFirstDrivers: [1, 10], waitSeconds: [0, 600] } as const;
+const words = (contract as unknown as { dispatchReoffer: { asValues: string[]; ranges: { othersFirstDrivers: [number, number]; waitSeconds: [number, number] } } }).dispatchReoffer;
+const RANGES = words.ranges;
 
 const whole = (v: unknown, [min, max]: readonly [number, number]): v is number => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -29,15 +30,15 @@ export function reofferProblem(document: unknown): string | null {
   const r = document[REOFFER_KEY];
   if (!isObject(r)) return "reoffer must be an object";
   for (const key of ["afterExclusive", "afterRadar"]) if (key in r && typeof r[key] !== "boolean") return `reoffer.${key} must be true or false`;
-  if ("as" in r && !(REOFFER_AS as readonly unknown[]).includes(r["as"])) return `reoffer.as must be one of ${REOFFER_AS.join(", ")}`;
+  if ("as" in r && !(words.asValues as unknown[]).includes(r["as"])) return `reoffer.as must be one of ${words.asValues.join(", ")}`;
   if ("othersFirst" in r) {
     const o = r["othersFirst"];
-    const [min, max] = REOFFER_RANGES.othersFirstDrivers;
+    const [min, max] = RANGES.othersFirstDrivers;
     if (!isObject(o) || typeof o["on"] !== "boolean") return "reoffer.othersFirst.on must be true or false";
-    if (!whole(o["drivers"], REOFFER_RANGES.othersFirstDrivers)) return `reoffer.othersFirst.drivers must be a whole number from ${min} to ${max}`;
+    if (!whole(o["drivers"], RANGES.othersFirstDrivers)) return `reoffer.othersFirst.drivers must be a whole number from ${min} to ${max}`;
   }
-  const [min, max] = REOFFER_RANGES.waitSeconds;
-  if ("waitSeconds" in r && !whole(r["waitSeconds"], REOFFER_RANGES.waitSeconds)) return `reoffer.waitSeconds must be a whole number from ${min} to ${max}`;
+  const [min, max] = RANGES.waitSeconds;
+  if ("waitSeconds" in r && !whole(r["waitSeconds"], RANGES.waitSeconds)) return `reoffer.waitSeconds must be a whole number from ${min} to ${max}`;
   return null;
 }
 
@@ -52,8 +53,8 @@ export function reofferOf(doc: Pick<DispatchDoc, "reoffer">): ReofferRules | nul
     afterExclusive: r["afterExclusive"] !== false,
     afterRadar: r["afterRadar"] !== false,
     as: r["as"] === "radar" || r["as"] === "exclusive" ? r["as"] : "either",
-    othersFirst: isObject(o) && o["on"] === true && whole(o["drivers"], REOFFER_RANGES.othersFirstDrivers) ? o["drivers"] : 0,
-    waitSeconds: whole(r["waitSeconds"], REOFFER_RANGES.waitSeconds) ? r["waitSeconds"] : 0,
+    othersFirst: isObject(o) && o["on"] === true && whole(o["drivers"], RANGES.othersFirstDrivers) ? o["drivers"] : 0,
+    waitSeconds: whole(r["waitSeconds"], RANGES.waitSeconds) ? r["waitSeconds"] : 0,
   } satisfies Required<Omit<Reoffer, "othersFirst">> & { othersFirst: number };
 }
 

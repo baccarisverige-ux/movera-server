@@ -1,11 +1,12 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { contract } from "../../src/contract/contract.js";
 import { KEPT_KEYS } from "../../src/config/keptKeys.js";
-import { gateCandidates, REOFFER_AS, REOFFER_KEY, REOFFER_RANGES, reofferGate, reofferOf, type ReofferRow, type ReofferRules } from "../../src/dispatch/reoffer.js";
+import type { DispatchDoc } from "../../src/dispatch/engine.js";
+import { gateCandidates, REOFFER_KEY, reofferGate, reofferOf, type ReofferRow, type ReofferRules } from "../../src/dispatch/reoffer.js";
 
-/** Job 34 A1 "the offer comes back": the pure part, and its words against the local copy of contract 0.18.241. */
+/** Job 34 A1 "the offer comes back": the pure part, and its words from contract.json#dispatchReoffer. */
 const T0 = new Date("2026-12-22T12:00:00Z");
-const words = JSON.parse(readFileSync(new URL("./comeback.words.json", import.meta.url), "utf8"));
+const words = (contract as unknown as { dispatchReoffer: { asValues: string[]; defaults: NonNullable<DispatchDoc["reoffer"]>; ranges: { othersFirstDrivers: [number, number]; waitSeconds: [number, number] } } }).dispatchReoffer;
 const row = (driver_id: string, kind: string, status: string, agoSec: number, answerSec = 1): ReofferRow => {
   const sent = new Date(T0.getTime() - agoSec * 1000);
   return { driver_id, kind, status, sent_at: sent, answered_at: status === "open" ? null : new Date(sent.getTime() + answerSec * 1000), expires_at: new Date(sent.getTime() + 15_000) };
@@ -14,13 +15,12 @@ const rules = (more: Partial<ReofferRules> = {}): ReofferRules => ({ afterExclus
 
 describe("the offer comes back: the gate", () => {
   it("names, choices, ranges and defaults are the words of the contract", () => {
-    expect(REOFFER_KEY).toBe(words.key);
-    expect([...REOFFER_AS]).toEqual(words.as);
-    expect(REOFFER_RANGES).toEqual({ othersFirstDrivers: words.ranges["othersFirst.drivers"], waitSeconds: words.ranges.waitSeconds });
+    expect(words.asValues).toEqual(["either", "exclusive", "radar"]);
+    expect(words.ranges).toEqual({ othersFirstDrivers: [1, 10], waitSeconds: [0, 600] });
     expect(reofferOf({ reoffer: words.defaults })).toEqual(rules());
     expect(reofferOf({ reoffer: {} })).toEqual(rules());
     expect(reofferOf({})).toBeNull();
-    expect(KEPT_KEYS.dispatch).toContain(words.keptKey);
+    expect(KEPT_KEYS.dispatch).toContain(REOFFER_KEY);
     expect(KEPT_KEYS.dispatch).toContain("searchStopAfterMin");
   });
   it("an offer that ran out is a no like a decline; one taken back or still open is not", () => {
