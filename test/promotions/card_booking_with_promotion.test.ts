@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { forgetLiveDocuments } from "../../src/config/service.js";
 import { PLACEHOLDER_CARD_ID } from "../../src/promotions/cards.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
+import { createTrip } from "../../src/trips/service.js";
 import { fakeOsrm, PLACES, Sim, type Admin, type Json, type Res, type Rider } from "../e2e/harness.js";
 import { cardFake } from "../payments/cardFake.js";
 
@@ -90,6 +91,52 @@ describe("job 3: a promotion with card and Apple Pay", () => {
     expect(F.ops("hold")).toEqual([]);
     expect(F.ops("cancel")).toEqual([]);
     expect(await sim.db.selectFrom("card_attempt_failures").selectAll().execute()).toEqual([]);
+  });
+
+  it("a price with a discount and a method that is off in the zone: one answer, the same as without a discount", async () => {
+    const off = { paymentMethod: "google_pay", paymentMethodId: "pm_google_pay_1", walletAgreement: { version: 1, accepted: true } };
+    const answer = async (quote: Json) => {
+      const res = await rider.post("/trips", { quoteId: quote["quoteId"], categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", ...off });
+      const { requestId: _id, ...body } = res.body;
+      return { status: res.status, body };
+    };
+    const quote = await priceOf();
+    expect(quote["appliedDiscount"]?.["amount"]["amountMinor"], "setup: the discount is shown").toBeGreaterThan(0);
+    const discounted = await answer(quote);
+    expect(discounted).toMatchObject({ status: 400, body: { code: "invalid_request", reason: "payment_method_off" } });
+    expect(await answer(await priceOf({ paymentMethod: "card" }))).toEqual(discounted);
+    expect(F.ops("hold")).toEqual([]);
+    expect(await sim.db.selectFrom("trips").select("trip_id").where("quote_id", "=", quote["quoteId"]).execute()).toEqual([]);
+  });
+
+  describe("a card booking that reaches the transaction with no prepared hold (no discount)", () => {
+    /** createTrip as POST /trips calls it when prepareBookingHold answered undefined. */
+    const inTransaction = async () => {
+      const quote = await priceOf({ paymentMethod: "card" });
+      const request = { quoteId: quote["quoteId"], categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", ...pay("card") };
+      const run = sim.db.transaction().execute((trx) => createTrip(trx, rider.id, request, { paymentMethods: ["cash", "card", "apple_pay"], now: sim.clock.now, pool: sim.db }));
+      const trips = () => sim.db.selectFrom("trips").select(["payment_intent_id", "card_state", "hold_amount_minor"]).where("quote_id", "=", quote["quoteId"]).execute();
+      return { run, trips };
+    };
+
+    it("the hold cannot be placed (card refused, or Stripe down): nothing is booked", async () => {
+      F.state.declineHold = true;
+      const refused = await inTransaction();
+      await expect(refused.run).rejects.toMatchObject({ options: { reason: "payment_declined" } });
+      expect(await refused.trips()).toEqual([]);
+      F.reset();
+      F.state.probe = async () => { throw new Error("stripe outage"); };
+      const down = await inTransaction();
+      await expect(down.run).rejects.toThrow("stripe outage");
+      expect(await down.trips()).toEqual([]);
+    });
+
+    it("the hold can be placed: the transaction places it itself, and the ride is booked only with that hold on it", async () => {
+      const { run, trips } = await inTransaction();
+      await run;
+      expect(F.ops("hold")).toHaveLength(1);
+      expect(await trips()).toEqual([{ payment_intent_id: F.holds.at(-1)!.id, card_state: "held", hold_amount_minor: String(F.ops("hold")[0]!["amountMinor"]) }]);
+    });
   });
 });
 

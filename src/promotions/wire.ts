@@ -25,7 +25,7 @@ import { promotionsEnabled } from "./switch.js";
  *   free end  trips/commands.ts applyCommand        releaseTripDiscount (cancel, no driver, no-show: budget and ride back)
  *   clean-up  jobs/housekeeping.ts                  sweepPromotions   (safety net + promotions past their end)
  * Owner rules: Movera never pays from its own pocket (discount = min(percent, cap per ride, Movera's commission on the
- * ride), at the quote and at board here; at the paid end by Lane B's creditAtEnd); pay in the car only (Rule D); the wallet pays first, the discount after (D4: the credit is
+ * ride), at the quote and at board here; at the paid end by Lane B's creditAtEnd); pay in the car only for now (the other methods are plan job 3, O1); the wallet pays first, the discount after (D4: the credit is
  * min(discount, fare − wallet), Lane B creditAtEnd); the driver ledger is Lane B's (promotions never write it).
  */
 
@@ -79,7 +79,7 @@ export async function quoteDiscounter(
 
 /**
  * Plan job 3 (B12b): may this quote be booked with this payment method? A quote with a discount only with pay in the car
- * (Rule D). Read only. Asked before a card hold is placed (trips/service.ts prepareBookingHold) and again, by
+ * for now (the credit to the driver exists only there; the other methods are O1). Read only. Asked before a card hold is placed (trips/service.ts prepareBookingHold) and again, by
  * holdAtBooking, in the booking transaction.
  */
 export function discountAllowsMethod(quote: object, paymentMethod: string): boolean {
