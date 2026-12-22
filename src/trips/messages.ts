@@ -8,6 +8,7 @@ import { DRIVER_ASSIGNED, TERMINAL, type TripStatus } from "../rules/transitions
 import { lockOwnTrip, readOwnTrip } from "./commands.js";
 import { tripProjection } from "./projection.js";
 import type { Selectable } from "kysely";
+import { pushChatMessage } from "../chat/awayPush.js";
 import { chatSettingsFor, languageOf, ON_MY_WAY_TEXT, type ChatSettings, type Lang } from "../chat/settings.js";
 
 /**
@@ -128,7 +129,9 @@ async function writeMessage(trx: Trx, trip: TripRow, m: { from: Message["from"];
     quick_reply_id: m.quickReplyId ?? null, auto: m.auto ?? null, lang: m.lang ?? null,
   }).execute();
   // v0.18.5 (G9, owner "Never store messages between rider or driver in driver app or rider app"): no stored notice;
-  // the other side hears of it through the trip stream's message event only (contract.json#chat.appStorage).
+  // the other side hears of it through the trip stream's message event (contract.json#chat.appStorage), and with
+  // chat.awayPush on by a push without the text while the app is away.
+  await pushChatMessage(trx, trip, m, now);
   return message;
 }
 

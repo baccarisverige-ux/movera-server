@@ -26,7 +26,7 @@ const REASON_MAX = 200;
 const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" });
 
 /** At most `max` characters as people see them (an emoji, a flag or a letter with its accent is one); longer gets "…". */
-function cutReason(text: string, max: number): string {
+export function cutReason(text: string, max: number): string {
   const parts = Array.from(graphemes.segment(text), (part) => part.segment);
   return parts.length > max ? `${parts.slice(0, max).join("")}…` : text;
 }

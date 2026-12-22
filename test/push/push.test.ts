@@ -205,14 +205,14 @@ describe("push dispatcher (database)", () => {
     await device("tx-web", "driver", "drv_tx");
     let duringTransaction = -1;
     await database.db.transaction().execute(async (trx) => {
-      await notify(trx, { audience: "driver", subjectId: "drv_tx", kind: "trip_message", title: "t", body: "b" }, clock.now);
+      await notify(trx, { audience: "driver", subjectId: "drv_tx", kind: "sample_notice", title: "t", body: "b" }, clock.now);
       duringTransaction = await pusher.sweep();
     });
     expect(duringTransaction).toBe(0);
     await database.db
       .transaction()
       .execute(async (trx) => {
-        await notify(trx, { audience: "driver", subjectId: "drv_tx", kind: "trip_message", title: "rolled", body: "back" }, clock.now);
+        await notify(trx, { audience: "driver", subjectId: "drv_tx", kind: "sample_notice", title: "rolled", body: "back" }, clock.now);
         throw new Error("rollback");
       })
       .catch(() => {});
@@ -279,8 +279,8 @@ describe("push dispatcher (database)", () => {
     await database.db.insertInto("riders").values({ rider_id: "rdr_loud", phone: "+46700000902", first_name: "L", email: null, language: null }).execute();
     await device("quiet", "rider", "rdr_quiet");
     await device("loud", "rider", "rdr_loud");
-    await notify(database.db, { audience: "rider", subjectId: "rdr_quiet", kind: "trip_message", title: "t", body: "b" }, clock.now);
-    await notify(database.db, { audience: "rider", subjectId: "rdr_loud", kind: "trip_message", title: "t", body: "b" }, clock.now);
+    await notify(database.db, { audience: "rider", subjectId: "rdr_quiet", kind: "sample_notice", title: "t", body: "b" }, clock.now);
+    await notify(database.db, { audience: "rider", subjectId: "rdr_loud", kind: "sample_notice", title: "t", body: "b" }, clock.now);
     expect(await pusher.sweep()).toBe(2);
     expect(sender.sent.map((m) => m.token)).toEqual(["loud"]);
   });
@@ -294,7 +294,7 @@ describe("push dispatcher (database)", () => {
     await notify(database.db, { ...rider, kind: "trip_update", data: { tripId: "trp_1", moment: "driver_found" } }, clock.now);
     await notify(database.db, { ...rider, kind: "support_reply", data: { ticketId: "tkt_1" } }, clock.now);
     await notify(database.db, { ...rider, kind: "reservation_no_driver", data: { tripId: "trp_2" } }, clock.now);
-    await notify(database.db, { ...rider, kind: "trip_message" }, clock.now);
+    await notify(database.db, { ...rider, kind: "sample_notice" }, clock.now);
     expect(await pusher.sweep()).toBe(5);
     expect(sender.sent.map((m) => m.data["kind"]).sort()).toEqual(["reservation_no_driver", "support_reply", "trip_update"]);
     expect(sender.sent.find((m) => m.data["kind"] === "trip_update")!.data["notificationId"]).toBe((await database.db.selectFrom("notifications").select("notification_id").where("subject_id", "=", "rdr_quiet2").where(sql<boolean>`data->>'moment' = 'driver_arrived'`).executeTakeFirstOrThrow()).notification_id);
@@ -302,7 +302,7 @@ describe("push dispatcher (database)", () => {
 
   it("does not send notices older than an hour (push was off), but marks them taken", async () => {
     await device("late", "driver", "drv_d");
-    await notify(database.db, { audience: "driver", subjectId: "drv_d", kind: "trip_message", title: "old", body: "b" }, new Date(clock.now.getTime() - 2 * 3600_000));
+    await notify(database.db, { audience: "driver", subjectId: "drv_d", kind: "sample_notice", title: "old", body: "b" }, new Date(clock.now.getTime() - 2 * 3600_000));
     expect(await pusher.sweep()).toBe(1);
     expect(sender.sent).toEqual([]);
     expect(await pusher.sweep()).toBe(0);
@@ -314,9 +314,9 @@ describe("push dispatcher (database)", () => {
       kicks++;
       throw new Error("a broken listener never breaks notify");
     });
-    await notify(database.db, { audience: "driver", subjectId: "drv_e", kind: "trip_message", title: "t", body: "b" }, clock.now);
+    await notify(database.db, { audience: "driver", subjectId: "drv_e", kind: "sample_notice", title: "t", body: "b" }, clock.now);
     off();
-    await notify(database.db, { audience: "driver", subjectId: "drv_e", kind: "trip_message", title: "t", body: "b" }, clock.now);
+    await notify(database.db, { audience: "driver", subjectId: "drv_e", kind: "sample_notice", title: "t", body: "b" }, clock.now);
     expect(kicks).toBe(1);
   });
 });

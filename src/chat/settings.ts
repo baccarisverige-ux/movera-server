@@ -25,6 +25,8 @@ export type ChatSettings = {
   quickRepliesOn: boolean;
   quickReplies: { driver: QuickReply[]; rider: QuickReply[] };
   autoArrived: { on: boolean; text: Texts };
+  /** v0.18.246 (chat.awayPush): a push for a message while that reader's app is away. Default false for both. */
+  awayPush: { driver: boolean; rider: boolean };
 };
 type Range = [number, number];
 type ChatContract = {
@@ -77,6 +79,7 @@ export function chatSettingsOf(rules: unknown): ChatSettings {
   const d = CHAT_DEFAULTS;
   const qr = (raw["quickReplies"] ?? {}) as Record<string, unknown>;
   const aa = (raw["autoArrived"] ?? {}) as Record<string, unknown>;
+  const ap = (raw["awayPush"] ?? {}) as Record<string, unknown>;
   return {
     keepDays: int(raw["keepDays"], "keepDays", d.keepDays),
     maxLength: int(raw["maxLength"], "maxLength", d.maxLength),
@@ -89,6 +92,7 @@ export function chatSettingsOf(rules: unknown): ChatSettings {
     quickRepliesOn: bool(raw["quickRepliesOn"], d.quickRepliesOn),
     quickReplies: { driver: replies(qr["driver"], d.quickReplies.driver), rider: replies(qr["rider"], d.quickReplies.rider) },
     autoArrived: { on: bool(aa["on"], d.autoArrived.on), text: texts(aa["text"], 200) ?? d.autoArrived.text },
+    awayPush: { driver: bool(ap["driver"], d.awayPush.driver), rider: bool(ap["rider"], d.awayPush.rider) },
   };
 }
 

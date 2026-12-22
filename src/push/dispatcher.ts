@@ -1,6 +1,7 @@
 import { createHash, createHmac } from "node:crypto";
 import { sql } from "kysely";
 import type { Db } from "../db/db.js";
+import { CHAT_PUSH_KIND, chatPushStillDue } from "../chat/awayPush.js";
 import { riderPushAlwaysSent } from "../notifications/tripPush.js";
 import { scrubText } from "../telemetry/scrub.js";
 import type { PushSender, SendResult } from "./fcm.js";
@@ -169,6 +170,8 @@ export class PushDispatcher {
       const ringing = await this.db.selectFrom("trip_calls").select("state").where("call_id", "=", callId).executeTakeFirst();
       if (ringing?.state !== "ringing") return;
     }
+    // v0.18.246 (chat.awayPush.when): never after the ride's end, nor to a driver who left it.
+    if (row.kind === CHAT_PUSH_KIND && !(await chatPushStillDue(this.db, row.audience, row.subject_id, String(row.data?.["tripId"] ?? "")))) return;
     const devices = await this.db.selectFrom("push_devices").select(["token", "platform"]).where("actor", "=", row.audience).where("subject_id", "=", row.subject_id).where("provider", "=", "fcm").execute();
     // v0.18.6 (contract.json#driverOffers.push.data): a push-only row (the new-offer push) carries its own data too,
     // as strings, and the sound rule; bell notices keep the v0.18.3 data.

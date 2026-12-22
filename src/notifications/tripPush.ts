@@ -35,6 +35,8 @@ const RIDER_ALWAYS_KINDS: ReadonlySet<string> = new Set([
   SUPPORT_ANSWER_KIND,
   // v0.18.56 §78 (inAppCalls.push.when, owner A2): an incoming call always rings, whatever the ride-updates switch.
   "call_ringing",
+  // v0.18.246 (chat.awayPush.consent): a chat message, when its own switch is on.
+  (contract as unknown as { chat: { awayPush: { kind: string } } }).chat.awayPush.kind,
   ...["reservation_no_driver", "reservation_no_driver_found"].filter((k) => BOOK_LATER_KINDS.includes(k)),
 ]);
 
