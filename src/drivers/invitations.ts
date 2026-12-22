@@ -289,7 +289,7 @@ async function underDailyLimit(trx: Trx, fleetId: string, now: Date): Promise<vo
   const rows = await trx.selectFrom("fleet_invitations").select("created_at").where("fleet_id", "=", fleetId).where("direction", "=", "owner_invite").where("created_at", ">", new Date(now.getTime() - DAY)).orderBy("created_at", "desc").limit(INVITES_PER_DAY).execute();
   if (rows.length < INVITES_PER_DAY) return;
   const free = rows[INVITES_PER_DAY - 1]!.created_at.getTime() + DAY - now.getTime();
-  throw new ApiError("rate_limited", `A fleet can send ${INVITES_PER_DAY} invitations a day. Try again tomorrow.`, { reason: "fleet_invite_limit", retryAfterSeconds: Math.max(1, Math.ceil(free / 1000)) });
+  throw new ApiError("rate_limited", `A fleet can send ${INVITES_PER_DAY} invitations in 24 hours. Try again later.`, { reason: "fleet_invite_limit", retryAfterSeconds: Math.max(1, Math.ceil(free / 1000)) });
 }
 
 /** A number that was invited before it had an account: the invites become the new driver's the moment he signs up. */
