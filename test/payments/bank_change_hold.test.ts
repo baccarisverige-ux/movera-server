@@ -113,7 +113,7 @@ describe("bank change: what is a change", () => {
     // Stockholm (CET) on 2026-10-30: 10:00Z + 72 h = 11:00 local.
     expect(smsSent).toHaveLength(1);
     expect(smsSent[0]!.text).toContain("2222");
-    expect(smsSent[0]!.text).toContain("2026-10-30 11:00");
+    expect(smsSent[0]!.text).toContain("2026-10-30 kl. 11:00 (svensk tid)");
     expect(smsSent[0]!.text).not.toContain("1111");
     expect(mailSent).toHaveLength(1);
     expect((await notices()).map((x) => [x.channel, x.status, x.tries])).toEqual([["sms", "sent", 1], ["email", "sent", 1]]);

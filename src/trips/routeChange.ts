@@ -19,6 +19,7 @@ import { applyCommand, expectVersion, lockOwnTrip, ownsTrip, touchTrip } from ".
 import { checkMaxStops, maxStopsOf, routeChangeSettings, type RouteChangeSettings } from "./onTripSettings.js";
 import { routeChangeDriverTotal, tripProjection } from "./projection.js";
 import { pricingOf } from "./ride.js";
+import { waitingPartOf } from "./ride/settings.js";
 import { zoneAt } from "../config/zoneLookup.js";
 import { notify } from "../notifications/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
@@ -258,10 +259,16 @@ export async function quoteRouteChange(trx: Trx, routed: RoutedQuote | null, rid
   const raises = ((trip.fare_lines as FareLine[]) ?? []).filter((l) => l.code === "rider_raise").reduce((s, l) => s + l.amount.amountMinor, 0);
   const floor = Math.ceil((Number(trip.booked_fare_minor) + raises) / 2);
   const fare = Number(trip.fare_minor);
-  const raw = fare + next.total.amountMinor - current.total.amountMinor;
-  const total = Math.max(raw, floor);
+  // F18 (K, 2026-12-22): an earlier half line is not part of the current fare: it comes off before the half rule, which
+  // puts back only what the new route needs. Long, short, long again = the booked price, not the booked price + the line.
+  const oldLine = ((trip.fare_lines as FareLine[]) ?? []).filter((l) => l.code === "adjustment").reduce((s, l) => s + l.amount.amountMinor, 0);
+  const raw = fare - oldLine + next.total.amountMinor - current.total.amountMinor;
+  // F21 (K, 2026-12-22): the paid waiting is not route: the half rule sees the price without it, the waiting comes on top
+  // (as fareWithWaiting). Short, 9 min waiting, the same short route again = the same price.
+  const waited = waitingPartOf(doc, trip, now);
+  const total = Math.max(raw - waited, floor) + waited;
   const earnings = Math.max(0, Number(trip.driver_earnings_minor ?? 0) + next.driverEarnings.amountMinor - current.driverEarnings.amountMinor);
-  const lines = movedLines(trip, current, next, total - raw).filter((l) => !(leavesFixedPrice && l.code === "fixed_route" && l.amount.amountMinor === 0));
+  const lines = movedLines(trip, current, next, total - raw - oldLine).filter((l) => !(leavesFixedPrice && l.code === "fixed_route" && l.amount.amountMinor === 0));
   const routeQuoteId = newId("rtq", now.getTime());
   const expiresAt = new Date(now.getTime() + QUOTE_TTL_MS);
   await trx

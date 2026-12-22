@@ -105,7 +105,7 @@ describe("Movera cancels an invitation the owner sent", () => {
 describe("the owner reads that Movera withdrew it, in his language", () => {
   const SENTENCES = {
     sv: [`Movera återkallade inbjudan till ${PHONE}.`, "Movera återkallade förfrågan från Anna Lind."],
-    fr: [`Movera a annulé l’invitation envoyée au ${PHONE}.`, "Movera a annulé la demande de Anna Lind."],
+    fr: [`Movera a annulé l’invitation envoyée au ${PHONE}.`, "Movera a annulé la demande envoyée par Anna Lind."],
     en: [`Movera withdrew the invitation to ${PHONE}.`, "Movera withdrew the request from Anna Lind."],
   };
   it.each(["en", "fr", "sv"] as const)("%s: his own invitation, and a driver's request", async (language) => {
