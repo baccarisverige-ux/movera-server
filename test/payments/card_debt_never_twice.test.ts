@@ -12,6 +12,7 @@ import { cardFake } from "./cardFake.js";
  */
 const fake = cardFake();
 const realCharge = fake.card.charge.bind(fake.card);
+const found = fake.card.findIntentByOp;
 let sim: Sim;
 let rider: Rider;
 let t0: Date;
@@ -62,6 +63,7 @@ afterAll(async () => {
 beforeEach(async () => {
   fake.reset();
   fake.card.charge = realCharge;
+  fake.card.findIntentByOp = found;
   setCardStripe(fake.api);
   sim.clock.now = new Date(sim.clock.now.getTime() + H);
   t0 = sim.clock.now;
@@ -187,5 +189,112 @@ describe("1b: an erased rider's hanging Pay now no longer blocks the write-off",
     const sent = fake.ops("charge").length;
     await job(3 * DAY);
     expect([(await debtRow(debtId)).status, fake.ops("charge").length, fake.totalPaid()]).toEqual(["paid", sent, 700]);
+  });
+});
+
+describe("Fable 1: an intent that is not decided at Stripe is never recorded as declined", () => {
+  /** A Pay now whose answer was lost more than 20 hours ago: the server looks it up by its key and finds `status`. */
+  async function foundLater(status: string, kind: "pay_now" | "daily" = "pay_now") {
+    const { debtId } = await debt(rider.id);
+    const key = kind === "pay_now" ? `card_debt:${debtId}:pay:lost` : `card_debt:${debtId}:0`;
+    const payload = { amountMinor: 700, currency: "SEK", customerId: `cus_${rider.id}`, paymentMethodId: pm(rider.id), metadata: { purpose: "ride_debt", debtId, riderId: rider.id }, kind, offSession: kind !== "pay_now" };
+    await db().insertInto("card_ops").values({ op_key: key, kind: "charge", ref_id: debtId, status: "pending", stripe_id: null, result: null, payload: JSON.stringify(payload), created_at: t0, done_at: null }).execute();
+    const pi = `pi_found_${++n}`;
+    fake.holds.push({ id: pi, status, amountMinor: 700, currency: "SEK", paymentMethodId: pm(rider.id), metadata: { op: key }, clientSecret: "x" });
+    const real = fake.card.findIntentByOp;
+    fake.card.findIntentByOp = async (k) => (k === key ? { ...fake.holds.find((h) => h.id === pi)! } : real(k));
+    return { debtId, key, pi, intent: () => fake.holds.find((h) => h.id === pi)! };
+  }
+  it("processing: stays waiting, nothing new is charged; once it succeeded: paid, taken once", async () => {
+    const { debtId, intent } = await foundLater("processing");
+    for (const h of [21, 22, 26, 50]) await job(h * H);
+    expect([(await debtRow(debtId)).status, await tries(debtId), fake.ops("charge").length]).toEqual(["open", [], 0]);
+    intent().status = "succeeded";
+    for (const h of [60, 61]) await job(h * H);
+    expect([(await debtRow(debtId)).status, await tries(debtId), fake.ops("charge").length]).toEqual(["paid", ["pay_now paid"], 0]);
+  });
+  it("processing on a daily try: the same", async () => {
+    const { debtId, intent } = await foundLater("processing", "daily");
+    for (const h of [25, 26, 50]) await job(h * H);
+    expect([(await debtRow(debtId)).status, await tries(debtId), fake.ops("charge").length]).toEqual(["open", [], 0]);
+    intent().status = "succeeded";
+    for (const h of [60, 61]) await job(h * H);
+    expect([(await debtRow(debtId)).status, await tries(debtId), fake.ops("charge").length]).toEqual(["paid", ["daily paid"], 0]);
+  });
+  it("requires_action: cancelled at Stripe first, never counted as a try; only then the daily try charges", async () => {
+    const { debtId, pi, intent } = await foundLater("requires_action");
+    for (const h of [21, 22, 23]) await job(h * H);
+    expect([intent().status, fake.ops("cancel").map((c) => c["id"]), await tries(debtId)]).toEqual(["canceled", [pi], []]);
+    for (const h of [26, 27]) await job(h * H);
+    expect([(await debtRow(debtId)).status, await tries(debtId), fake.totalPaid()]).toEqual(["paid", ["daily paid"], 700]);
+  });
+  it("requires_action that cannot be cancelled: stays waiting, nothing new is charged", async () => {
+    const { debtId, intent } = await foundLater("requires_action");
+    fake.state.cancelOutages = 1000;
+    for (const h of [21, 22, 26, 50]) await job(h * H);
+    expect([intent().status, await tries(debtId), fake.ops("charge").length]).toEqual(["requires_action", [], 0]);
+  });
+  it("requires_action on a daily try: cancelled first; the cancel fails and the rider had just confirmed: paid", async () => {
+    const a = await foundLater("requires_action", "daily");
+    for (const h of [25, 26]) await job(h * H);
+    expect([a.intent().status, await tries(a.debtId)]).toEqual(["canceled", ["daily declined"]]);
+    const b = await foundLater("requires_action", "daily");
+    const cancel = fake.card.cancel;
+    fake.card.cancel = async () => {
+      b.intent().status = "succeeded";
+      throw new Error("You cannot cancel this PaymentIntent because it has a status of succeeded.");
+    };
+    for (const h of [25, 26]) await job(h * H);
+    fake.card.cancel = cancel;
+    expect([(await debtRow(b.debtId)).status, fake.ops("charge").length]).toEqual(["paid", 0]);
+  });
+  it("Stripe answers 'processing' at once: 409, then found paid; never charged again", async () => {
+    const { tripId, debtId } = await debt(rider.id);
+    fake.card.charge = async (i) => {
+      const answer = await realCharge(i);
+      fake.holds.push({ id: answer.id, status: "processing", amountMinor: 700, currency: "SEK", paymentMethodId: pm(rider.id), metadata: {}, clientSecret: "x" });
+      return { ...answer, status: "processing" };
+    };
+    const res = await payNow(tripId);
+    expect([res.status, res.body["reason"]]).toEqual([409, "card_job_running"]);
+    fake.holds.at(-1)!.status = "succeeded";
+    fake.card.charge = realCharge;
+    for (const h of [1, 2, 26]) await job(h * H);
+    expect([(await debtRow(debtId)).status, await tries(debtId), fake.totalPaid()]).toEqual(["paid", ["pay_now paid"], 700]);
+  });
+});
+
+describe("Fable 2: whatever blocks a new try is finished by the job, or a person is told", () => {
+  const stuck = async (debtId: string) => (await db().selectFrom("card_alerts").select(["alert_key", "solved_at"]).where("alert_key", "like", `card_debt_stuck:%${debtId}%`).execute()).map((a) => a.solved_at !== null);
+  const op = (debtId: string, tail: string, status: "pending" | "done", ageMs: number) => {
+    const payload = { amountMinor: 700, currency: "SEK", customerId: `cus_${rider.id}`, paymentMethodId: pm(rider.id), metadata: { purpose: "ride_debt", debtId }, kind: "daily", offSession: true };
+    return db().insertInto("card_ops").values({ op_key: `card_debt:${debtId}:${tail}`, kind: "charge", ref_id: debtId, status, stripe_id: status === "done" ? `pi_old_${++n}` : null, result: status === "done" ? "{}" : null, payload: JSON.stringify(payload), created_at: at(-ageMs), done_at: status === "done" ? at(-ageMs) : null }).execute();
+  };
+  it("a waiting charge with an old number (below the old retries) is finished under its own key, not left for ever", async () => {
+    const { debtId } = await debt(rider.id, { retries: 2 });
+    await op(debtId, "1", "pending", DAY);
+    for (const h of [1, 2, 26]) await job(h * H);
+    expect([(await debtRow(debtId)).status, [...keysOf(debtId)], fake.totalPaid()]).toEqual(["paid", [`card_debt:${debtId}:1`], 700]);
+  });
+  it("paid at Stripe 40 days ago and never recorded: recorded as paid, not charged again", async () => {
+    const { debtId } = await debt(rider.id);
+    await op(debtId, "pay:old", "done", 40 * DAY);
+    for (const h of [1, 26]) await job(h * H);
+    expect([(await debtRow(debtId)).status, fake.ops("charge").length]).toEqual(["paid", 0]);
+  });
+  it("no answer for more than a day: ONE alert, still no new charge; closed by itself once it is finished", async () => {
+    const { tripId, debtId } = await debt(rider.id);
+    loseAnswer(true, 1000);
+    await payNow(tripId);
+    fake.card.findIntentByOp = async () => {
+      throw new Error("stripe outage");
+    };
+    for (const h of [1, 12, 23]) await job(h * H);
+    expect(await stuck(debtId)).toEqual([]);
+    for (const h of [25, 40, 60]) await job(h * H);
+    expect([await stuck(debtId), fake.totalPaid(), keysOf(debtId).size]).toEqual([[false], 700, 1]);
+    fake.card.findIntentByOp = found;
+    for (const h of [80, 100, 120]) await job(h * H);
+    expect([await stuck(debtId), (await debtRow(debtId)).status, fake.totalPaid()]).toEqual([[true], "paid", 700]);
   });
 });

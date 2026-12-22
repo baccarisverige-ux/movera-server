@@ -6,9 +6,10 @@ import type { Db, Executor } from "../db/db.js";
 import { notify } from "../notifications/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
 import { moneyText } from "../rules/money.js";
+import { alertOnce } from "./cardEvents.js";
 import { queueRefundOn } from "./cardRefund.js";
 import { LEASE_MS, notBackedOff, plannedOp, stripeOnce, type OpAnswer, type OpRow } from "./cardOps.js";
-import { CardDeclined, type CardIntent, type StripeCardApi } from "./stripe.js";
+import { CardDeclined, type StripeCardApi } from "./stripe.js";
 import "./cardSchema.js";
 
 /**
@@ -138,6 +139,31 @@ export class DebtActionRequired extends Error {
     this.name = "DebtActionRequired";
   }
 }
+/** The charge is not decided at Stripe yet (processing, or a check that cannot be cancelled now): the op stays waiting. */
+export class DebtStillOpen extends Error {
+  constructor(readonly paymentIntentId: string) {
+    super(`card debt charge ${paymentIntentId} is not decided at Stripe yet`);
+    this.name = "DebtStillOpen";
+  }
+}
+/**
+ * Fable 2026-12-22: only a DECIDED intent is an answer. succeeded = paid; canceled / requires_payment_method = declined.
+ * Anything else could still take the money, so it is never recorded as declined: its id is kept on the op; a Pay now bank
+ * check is ended by cleanupPayNowIntents (DebtActionRequired), another open check is cancelled at Stripe first, and one
+ * that is processing (or cannot be cancelled) stays waiting (DebtStillOpen).
+ */
+async function decided(db: Db, card: StripeCardApi, key: string, kind: TryKind, i: { id: string; status: string }): Promise<OpAnswer> {
+  const answer = (x: { id: string; status: string }): OpAnswer | null => (x.status === "succeeded" ? { id: x.id, ok: true, result: {} } : x.status === "canceled" || x.status === "requires_payment_method" ? { id: x.id, ok: false, result: {} } : null);
+  const now = answer(i);
+  if (now) return now;
+  await db.updateTable("card_ops").set({ stripe_id: i.id }).where("op_key", "=", key).where("status", "=", "pending").execute();
+  if (i.status === "processing") throw new DebtStillOpen(i.id);
+  if (kind === "pay_now") throw new DebtActionRequired(i.id);
+  await card.cancel(i.id).catch(() => undefined);
+  const after = answer(await card.retrieveIntent(i.id));
+  if (after) return after;
+  throw new DebtStillOpen(i.id);
+}
 export async function chargeDebtTry(db: Db, card: StripeCardApi, debt: DebtRow, now: Date, opts: TryOptions = {}): Promise<{ key: string; k: number; op: OpRow }> {
   const k = await triesBefore(db, debt);
   const key = opts.key ?? keyOf(debt.debt_id, k);
@@ -153,12 +179,9 @@ export async function chargeDebtTry(db: Db, card: StripeCardApi, debt: DebtRow, 
     now,
     async (p, stripeKey) => {
       try {
-        const intent = await card.charge({ amountMinor: p.amountMinor, currency: p.currency, customerId: p.customerId, paymentMethodId: p.paymentMethodId, metadata: { ...p.metadata, op: key }, idempotencyKey: stripeKey, offSession: p.offSession !== false });
-        if (intent.status === "requires_action") {
-          await db.updateTable("card_ops").set({ stripe_id: intent.id }).where("op_key", "=", key).where("status", "=", "pending").execute();
-          throw new DebtActionRequired(intent.id);
-        }
-        return answerOf(intent);
+        // An op that already has Stripe's id (not decided last time): read it, a repeated charge only repeats the old answer.
+        const intent = planned?.stripeId ? await card.retrieveIntent(planned.stripeId) : await card.charge({ amountMinor: p.amountMinor, currency: p.currency, customerId: p.customerId, paymentMethodId: p.paymentMethodId, metadata: { ...p.metadata, op: key }, idempotencyKey: stripeKey, offSession: p.offSession !== false });
+        return await decided(db, card, key, p.kind ?? kind, intent);
       } catch (e) {
         // debtWallet.hardStop: the decline is an answer (with its codes), never an outage.
         if (e instanceof CardDeclined) return { id: "", ok: false, result: { declineCode: e.declineCode, adviceCode: e.adviceCode ?? null } };
@@ -167,12 +190,11 @@ export async function chargeDebtTry(db: Db, card: StripeCardApi, debt: DebtRow, 
     },
     async () => {
       const found = await card.findIntentByOp(key);
-      return found ? answerOf(found) : null;
+      return found ? decided(db, card, key, (planned?.payload as { kind?: TryKind } | null)?.kind ?? kind, found) : null;
     },
   );
   return { key, k, op };
 }
-const answerOf = (i: CardIntent | { id: string; status: string }): OpAnswer => ({ id: i.id, ok: i.status === "succeeded", result: {} });
 async function defaultCustomer(db: Db, card: StripeCardApi, riderId: string, now: Date): Promise<string> {
   const { customerOf } = await import("./rideCard.js");
   return customerOf(db, card, riderId, now);
@@ -269,11 +291,10 @@ export const DEBT_LEASE_MS = 10 * 60 * 1000;
 export const PAY_NOW_LEASE_MS = 30 * 60 * 1000;
 export const claimOf = (kind: TryKind, until: number, key: string) => `claim:${kind}:${until}:${key}`;
 /** A charge of a debt that may have taken money: waiting for Stripe's answer, or answered paid and not recorded yet. */
-const chargeOut = (key: string) => sql`FROM card_ops o JOIN rider_card_debts d ON d.debt_id = o.ref_id
-  WHERE o.kind = 'charge' AND o.op_key LIKE 'card_debt:%' AND o.op_key <> ${key}
-    AND (o.status = 'pending' OR (o.status = 'done'
+const isOut = sql<boolean>`(o.kind = 'charge' AND o.op_key LIKE 'card_debt:%' AND (o.status = 'pending' OR (o.status = 'done'
       AND NOT EXISTS (SELECT 1 FROM rider_card_debt_tries r WHERE r.op_key = o.op_key)
-      AND (split_part(o.op_key, ':', 3) !~ '^[0-9]+$' OR split_part(o.op_key, ':', 3)::int >= d.retries)))`;
+      AND (split_part(o.op_key, ':', 3) !~ '^[0-9]+$' OR split_part(o.op_key, ':', 3)::int >= d.retries))))`;
+const chargeOut = (key: string) => sql`FROM card_ops o JOIN rider_card_debts d ON d.debt_id = o.ref_id WHERE ${isOut} AND o.op_key <> ${key}`;
 /** The oldest other charge of the debt that is still out (see claimDebt). */
 export async function waitingCharge(db: Executor, debtId: string, key: string): Promise<{ op_key: string; stripe_id: string | null; status: string } | undefined> {
   return (await sql<{ op_key: string; stripe_id: string | null; status: string }>`SELECT o.op_key, o.stripe_id, o.status ${chargeOut(key)} AND o.ref_id = ${debtId} ORDER BY o.created_at LIMIT 1`.execute(db)).rows[0];
@@ -326,18 +347,34 @@ export async function dailyCardDebtTries(db: Db, card: StripeCardApi, now: Date,
     // Old-model keys below the old retries count were recorded by the old model; an old next-ride key only while its
     // debt is still owed; a Pay now op still pending with Stripe's id waits for its bank check (cleanupPayNowIntents);
     // one WITHOUT an id (the answer was lost) is finished here once its send lease is over, or nobody ever would.
-    .where(sql<boolean>`((split_part(o.op_key, ':', 3) ~ '^[0-9]+$' AND split_part(o.op_key, ':', 3)::int >= d.retries)
+    // Fable 2026-12-22 (one rule for the gate and the job): whatever blocks a new try of an open debt (isOut) is finished
+    // here too, also an old-numbered key and one answered paid more than 35 days ago; else that debt would be stuck for ever.
+    .where(sql<boolean>`((${isOut} AND d.status IN ('open', 'next_payment')
+        AND NOT (split_part(o.op_key, ':', 3) = 'pay' AND o.status = 'pending' AND (o.stripe_id IS NOT NULL OR o.created_at > ${new Date(now.getTime() - LEASE_MS)})))
+      OR ((o.status = 'pending' OR o.created_at >= ${new Date(now.getTime() - 35 * 24 * HOUR_MS)}) AND ((split_part(o.op_key, ':', 3) ~ '^[0-9]+$' AND split_part(o.op_key, ':', 3)::int >= d.retries)
       OR (split_part(o.op_key, ':', 3) = 'next' AND d.status IN ('open', 'next_payment'))
-      OR (split_part(o.op_key, ':', 3) = 'pay' AND (o.status <> 'pending' OR (o.stripe_id IS NULL AND o.created_at <= ${new Date(now.getTime() - LEASE_MS)})) AND coalesce(o.result->>'abandoned', 'false') <> 'true'))`)
-    // Carry-over a2: only the last 35 days are read again, plus anything still pending (of any age).
-    .where((eb) => eb.or([eb("o.status", "=", "pending"), eb("o.created_at", ">=", new Date(now.getTime() - 35 * 24 * HOUR_MS))]))
+      OR (split_part(o.op_key, ':', 3) = 'pay' AND (o.status <> 'pending' OR (o.stripe_id IS NULL AND o.created_at <= ${new Date(now.getTime() - LEASE_MS)})) AND coalesce(o.result->>'abandoned', 'false') <> 'true'))))`)
+    // Carry-over a2 (inside the rule above): declined ones only of the last 35 days, anything still pending of any age.
     // A pending op made in this very run (its send just failed) is left to the next run's back-off, never resent at once.
     .where((eb) => eb.or([eb("o.status", "<>", "pending"), eb("o.created_at", "<=", new Date(now.getTime() - 60_000))]))
     .where(({ not, exists, selectFrom }) => not(exists(selectFrom("rider_card_debt_tries as r").select("r.n").whereRef("r.op_key", "=", "o.op_key"))))
     .where(notBackedOff(sql<string>`d.debt_id`, now))
     .limit(limit)
     .execute();
-  return tried + (await each(db, now, open, (d) => d.debt_id, (d) => finishTry(db, card, d as DebtRow & { op_key: string }, now)));
+  const finished = await each(db, now, open, (d) => d.debt_id, (d) => finishTry(db, card, d as DebtRow & { op_key: string }, now));
+  await stuckCharges(db, now);
+  return tried + finished;
+}
+
+/** A charge of an open debt still out after this long needs a person: one card alert, closed by itself once it is finished. */
+export const STUCK_AFTER_MS = 24 * HOUR_MS;
+async function stuckCharges(db: Db, now: Date): Promise<void> {
+  const stuck = (await sql<{ op_key: string; debt_id: string; trip_id: string; zone_id: string | null; amount_minor: string; currency: string }>`
+    SELECT o.op_key, d.debt_id, d.trip_id, t.zone_id, d.amount_minor, d.currency FROM card_ops o JOIN rider_card_debts d ON d.debt_id = o.ref_id LEFT JOIN trips t ON t.trip_id = d.trip_id
+    WHERE ${isOut} AND d.status IN ('open', 'next_payment') AND o.created_at <= ${new Date(now.getTime() - STUCK_AFTER_MS)} ORDER BY o.created_at LIMIT 50`.execute(db)).rows;
+  for (const s of stuck) await alertOnce(db, `card_debt_stuck:${s.op_key}`, { zoneId: s.zone_id, tripId: s.trip_id, title: "A card debt charge has had no answer for more than a day: check it in Stripe", detail: `${s.op_key} · ${moneyText({ amountMinor: Number(s.amount_minor), currency: s.currency })}. The debt is not charged again until this is clear.` }, now);
+  await sql`UPDATE card_alerts a SET solved_at = ${now}, solved_by = 'system' WHERE a.solved_at IS NULL AND a.alert_key LIKE 'card_debt_stuck:%'
+    AND NOT EXISTS (SELECT 1 FROM card_ops o JOIN rider_card_debts d ON d.debt_id = o.ref_id WHERE 'card_debt_stuck:' || o.op_key = a.alert_key AND ${isOut} AND d.status IN ('open', 'next_payment'))`.execute(db);
 }
 
 /** Finishes one try left in the outbox (its stored payload, its own key) and records it. */

@@ -4,7 +4,7 @@ import { contractAtLeast } from "../drivers/reminders.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { CARD_DEBT_WALLET_SINCE, cardDebtsOf } from "./cardDebtWallet.js";
 import {
-  DEBT_LEASE_MS, DebtActionRequired, PAY_NOW_LEASE_MS, chargeDebtTry, claimDebt, finishTry, guardCounts, liveClaim, mayTry, recordDebtTry, retrySettingsOfZone, stoppedCards, waitingCharge,
+  DEBT_LEASE_MS, DebtActionRequired, DebtStillOpen, PAY_NOW_LEASE_MS, chargeDebtTry, claimDebt, finishTry, guardCounts, liveClaim, mayTry, recordDebtTry, retrySettingsOfZone, stoppedCards, waitingCharge,
   type DebtRow,
 } from "./cardDebtRetry.js";
 import { notBackedOff, noteFailure, noteSuccess, OpBusy, plannedOp, type OpRow } from "./cardOps.js";
@@ -115,7 +115,8 @@ export async function payCardDebtNow(db: Db, card: StripeCardApi, riderId: strin
       // Fable 2026-12-22 (never charged twice): an earlier charge whose answer was lost is finished first, under its own
       // key. It was paid: that is the answer. It was declined: this request starts again, with every check.
       const finished = await finishTry(db, card, { ...(d as DebtRow), op_key: out.op_key }, now).catch((e: unknown) => {
-        if (e instanceof OpBusy || e instanceof DebtActionRequired) return false;
+        if (e instanceof OpBusy || e instanceof DebtStillOpen) return false;
+        if (e instanceof DebtActionRequired) return "check" as const; // an open bank check: ended by the next round (endPayNowCheck)
         throw e;
       });
       if (!finished) throw busy();
@@ -128,7 +129,7 @@ export async function payCardDebtNow(db: Db, card: StripeCardApi, riderId: strin
     ({ op } = await chargeDebtTry(db, card, d as DebtRow, now, { kind: "pay_now", paymentMethodId: body.paymentMethodId, key }));
   } catch (e) {
     if (e instanceof DebtActionRequired) throw actionRequired(e.paymentIntentId);
-    if (e instanceof OpBusy) throw busy();
+    if (e instanceof OpBusy || e instanceof DebtStillOpen) throw busy();
     throw e;
   }
   const state = await recordDebtTry(db, d.debt_id, key, op, now);
@@ -177,6 +178,7 @@ export async function endPayNowCheck(db: Db, card: StripeCardApi, o: { op_key: s
     await recordDebtTry(db, o.ref_id, o.op_key, await succeededOp(db, o.op_key, pi.id, o.ref_id, now), now);
     return "paid";
   }
+  if (pi?.status === "processing") return "open"; // Stripe is taking the money now: wait for its decision
   if (pi?.status !== "canceled") {
     try {
       await card.cancel(o.stripe_id);
