@@ -220,8 +220,8 @@ describe("W3: Movera credit pays the card debt", () => {
   it("when the debt is made (settle): a real balance pays it at once; notice paidByCredit", async () => {
     await rawCredit(5_000);
     const tripId = (await rider.book()).tripId;
-    const pi = (await fake.card.hold({ amountMinor: 150, currency: "SEK", customerId: `cus_${rider.id}`, paymentMethodId: `pm_card__${rider.id}`, metadata: { purpose: "ride_fare", tripId }, idempotencyKey: `t:${tripId}` })).id;
-    await db().updateTable("trips").set({ status: "completed", ended_at: sim.clock.now, payment_method: "card", payment_status: "captured", fare_minor: 3_150, wallet_applied_minor: 0, payment_method_id: `pm_card__${rider.id}`, payment_intent_id: pi, hold_amount_minor: 150, hold_expires_at: new Date(sim.clock.now.getTime() + 86_400_000), card_state: "held" }).where("trip_id", "=", tripId).execute();
+    const pi = (await fake.card.hold({ amountMinor: 1_500, currency: "SEK", customerId: `cus_${rider.id}`, paymentMethodId: `pm_card__${rider.id}`, metadata: { purpose: "ride_fare", tripId }, idempotencyKey: `t:${tripId}` })).id;
+    await db().updateTable("trips").set({ status: "completed", ended_at: sim.clock.now, payment_method: "card", payment_status: "captured", fare_minor: 4_500, wallet_applied_minor: 0, payment_method_id: `pm_card__${rider.id}`, payment_intent_id: pi, hold_amount_minor: 1_500, hold_expires_at: new Date(sim.clock.now.getTime() + 86_400_000), card_state: "held" }).where("trip_id", "=", tripId).execute();
     fake.state.declineCharge = true;
     await cardSweep(db(), sim.clock.now);
     expect(await debtRow(tripId)).toMatchObject({ status: "paid", paid_by: "credit", amount_minor: "3000" });

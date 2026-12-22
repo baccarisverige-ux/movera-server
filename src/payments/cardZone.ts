@@ -14,6 +14,17 @@ export const CASH_ONLY_COUNTRIES: readonly string[] = CP.cashOnlyCountries;
 export const CARD_DEFAULTS = CP.defaults;
 export const isCardMethod = (method: string | null | undefined): boolean => CARD_METHODS.includes(method ?? "");
 
+/**
+ * Fable 1, 2026-12-22 (contract.json#cardPayments.laterRides): a ride booked for later takes no card, Apple Pay or Google
+ * Pay until the repairs of its hold are live. To open it: this one value to true. A ride that already has one of
+ * them (`has`) keeps its rules: the same card again, or a change to another one.
+ */
+let laterRideCards = false;
+/** Tests only: the rules of a later ride already booked with a card are still tested. */
+export const setLaterRideCards = (open: boolean): void => void (laterRideCards = open);
+export type RideAsk = { kind: string; has?: string | null };
+export const laterRideRefuses = (ride: RideAsk | undefined, method: string): boolean => !laterRideCards && ride?.kind === "scheduled" && isCardMethod(method) && !isCardMethod(ride.has);
+
 export type CardSettings = { on: boolean; holdPercent: number };
 
 /** RiderAppConfig / DriverAppConfig.cardPayments of a zone document, with the defaults; always off in a cash-only country. */

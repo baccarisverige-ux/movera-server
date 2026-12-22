@@ -11,7 +11,8 @@ import { cardFlows, cardServer, customerOf, riderCardDebts } from "./rideCard.js
 import { contract } from "../contract/contract.js";
 import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
 import "./cardSchema.js";
-import { cardAttempt, cardLimitRoutes, markRefusal } from "./cardLimits.js";
+import { StripeRefused } from "./stripe.js";
+import { cardAttempt, cardLimitRoutes, knownPaymentMethod, markRefusal } from "./cardLimits.js";
 import { bankChangeRoutes } from "./bankChange.js";
 import { ownCardDebt, payCardDebtNow, riderCardDebtsFor } from "./cardDebtPay.js";
 import { readIdempotencyKey } from "../http/idempotency.js";
@@ -110,8 +111,8 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
       await guardCardWrite(who.subjectId, request.ip);
       // Fable 2 M10: Stripe is asked first, with no transaction open; then one short write.
       const customerId = await customerOf(deps.db, card, who.subjectId, now());
-      const pm = await card.paymentMethod(paymentMethodId);
-      if (pm.customerId !== customerId) throw markRefusal(badRequest("This card was not added from this account.", "card_not_found"));
+      const pm = await knownPaymentMethod(card, paymentMethodId);
+      if (pm?.customerId !== customerId) throw markRefusal(badRequest("This card was not added from this account.", "card_not_found"));
       return pm;
     });
     const last4 = /^[0-9]{4}$/.test(pm.last4) ? pm.last4 : "0000";
@@ -165,7 +166,9 @@ export async function cardRoutes(app: FastifyInstance, deps: { db: Db; jwtSecret
     const { paymentIntentId } = request.params as { paymentIntentId: string };
     if (!/^pi_[A-Za-z0-9_]{1,120}$/.test(paymentIntentId)) throw new ApiError("not_found", "No such payment.", { reason: "payment_not_found" });
     const { card, server } = needCard();
-    const pi = await card.retrieveIntent(paymentIntentId);
+    const pi = await card.retrieveIntent(paymentIntentId).catch((e: unknown) => {
+      throw e instanceof StripeRefused ? new ApiError("not_found", "No such payment.", { reason: "payment_not_found" }) : e;
+    });
     // Fable security M3: also her own route-change hold (ride_fare_extra), whose check the app finishes the same way.
     // v0.18.228 (debtWallet.payNow): also her own Pay now charge (ride_debt) waiting for the bank check.
     if (pi.metadata["riderId"] !== who.subjectId || !["ride_fare", "ride_fare_extra", "ride_debt"].includes(pi.metadata["purpose"] ?? "") || pi.status !== "requires_action" || !pi.clientSecret) throw new ApiError("not_found", "No such payment.", { reason: "payment_not_found" });

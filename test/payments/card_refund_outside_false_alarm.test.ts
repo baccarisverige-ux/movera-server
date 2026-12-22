@@ -28,12 +28,12 @@ const HOLD = 360;
 const FARE = 300;
 
 /** A cash booking turned into an ended card ride with a hold of 3.60 (as test/payments/card_review2.test.ts). */
-async function endedCardTrip(end: "completed" | "cancelled_by_rider", holdGone = false): Promise<{ tripId: string; pi: string }> {
+async function endedCardTrip(end: "completed" | "cancelled_by_rider", holdGone = false, HOLD_ = HOLD, FARE_ = FARE): Promise<{ tripId: string; pi: string }> {
   const tripId = (await rider.book()).tripId;
-  const pi = (await fake.card.hold({ amountMinor: HOLD, currency: "SEK", customerId: `cus_${rider.id}`, paymentMethodId: `pm_card__${rider.id}`, metadata: { purpose: "ride_fare", tripId }, idempotencyKey: `b1:${tripId}` })).id;
+  const pi = (await fake.card.hold({ amountMinor: HOLD_, currency: "SEK", customerId: `cus_${rider.id}`, paymentMethodId: `pm_card__${rider.id}`, metadata: { purpose: "ride_fare", tripId }, idempotencyKey: `b1:${tripId}` })).id;
   await sim.database.db
     .updateTable("trips")
-    .set({ status: end, ended_at: sim.clock.now, payment_method: "card", payment_status: end === "completed" ? "captured" : "authorized", fare_minor: FARE, wallet_applied_minor: 0, payment_method_id: `pm_card__${rider.id}`, payment_intent_id: pi, hold_amount_minor: HOLD, hold_expires_at: new Date(sim.clock.now.getTime() + (holdGone ? -1000 : 3 * 86_400_000)), card_state: "held" })
+    .set({ status: end, ended_at: sim.clock.now, payment_method: "card", payment_status: end === "completed" ? "captured" : "authorized", fare_minor: FARE_, wallet_applied_minor: 0, payment_method_id: `pm_card__${rider.id}`, payment_intent_id: pi, hold_amount_minor: HOLD_, hold_expires_at: new Date(sim.clock.now.getTime() + (holdGone ? -1000 : 3 * 86_400_000)), card_state: "held" })
     .where("trip_id", "=", tripId)
     .execute();
   await cardSweep(sim.database.db, sim.clock.now); // the server's own card job: captures 300, or cancels the hold
@@ -47,13 +47,13 @@ async function moveraRefund(tripId: string, amountMinor: number) {
   await cardSweep(sim.database.db, sim.clock.now);
   expect(fake.refunds.at(-1)).toMatchObject({ amountMinor });
 }
-/** charge.refunded as Stripe sends it for API versions before 2025-03-31.basil (see the top of this file). */
-async function chargeRefunded(pi: string, money: { captured: number | null; refunded: number; amount?: number | undefined; /** null = the event names none */ version?: string | null }) {
+/** charge.refunded; the version is the webhook's own, as production receives it. It decides nothing (see the last block). */
+async function chargeRefunded(pi: string, money: { captured: number | null; refunded: number; amount?: number | undefined; /** null = the event names none */ version?: string | null; capturedFlag?: boolean }) {
   const amount = "amount" in money ? money.amount : HOLD;
   const body = {
     id: `evt_b1_${++n}`,
     object: "event",
-    ...(money.version === null ? {} : { api_version: money.version ?? "2024-06-20" }),
+    ...(money.version === null ? {} : { api_version: money.version ?? "2026-10-28.endive" }),
     type: "charge.refunded",
     data: {
       object: {
@@ -62,7 +62,7 @@ async function chargeRefunded(pi: string, money: { captured: number | null; refu
         ...(amount === undefined ? {} : { amount }),
         amount_captured: money.captured,
         amount_refunded: money.refunded,
-        captured: money.captured !== null,
+        captured: money.capturedFlag ?? (money.captured !== null && money.captured !== 0),
         currency: "sek",
         paid: true,
         payment_intent: pi,
@@ -75,6 +75,8 @@ async function chargeRefunded(pi: string, money: { captured: number | null; refu
   const res = await sim.app.inject({ method: "POST", url: "/api/v1/webhooks/stripe", headers: { "content-type": "application/json", "stripe-signature": header }, payload: raw });
   expect(res.statusCode, res.body).toBe(200);
 }
+/** The capture was made by hand at Stripe: Movera's own step says so (rideCard.ts afterRefusedCapture). */
+const byHand = (tripId: string) => sim.database.db.updateTable("card_ops").set({ result: JSON.stringify({ outcome: "captured_outside" }) }).where("op_key", "=", `ride_capture:${tripId}`).execute();
 const alarms = async (tripId: string) =>
   (await sim.database.db.selectFrom("card_alerts").select(["title", "detail"]).where("trip_id", "=", tripId).where("alert_key", "like", "refund_outside:%").orderBy("alert_key").execute()).map((a) => `${a.title}: ${String(a.detail).replace(/^pi_\S+ · /, "")}`);
 
@@ -162,6 +164,7 @@ describe("B1: a real refund made in Stripe's dashboard still gives the alarm", (
   });
 });
 
+/** Not captured by Movera: only then the released part may be outside amount_refunded (rule 3 of reallyRefunded). */
 describe("B1: every doubt ends in an alarm", () => {
   it.each([
     ["basil: a real refund of 50 (the 60 released are not in the number)", { captured: 300, refunded: 50, version: "2025-03-31.basil" }],
@@ -172,6 +175,7 @@ describe("B1: every doubt ends in an alarm", () => {
     ["no amount", { captured: 300, refunded: 50, amount: undefined }],
   ])("guard: %s gives an alarm", async (_name, money) => {
     const { tripId, pi } = await endedCardTrip("completed");
+    await byHand(tripId);
     await chargeRefunded(pi, money);
     expect(await alarms(tripId)).toHaveLength(1);
   });
@@ -181,7 +185,93 @@ describe("B1: every doubt ends in an alarm", () => {
     await chargeRefunded(pi, { captured: 300, refunded: 300, version: "2025-03-31.basil" });
     expect(await alarms(tripId)).toEqual([]);
   });
-  it("our Stripe version is unchanged: raising it changes what amount_refunded means (read cardEvents.ts releasedInRefunded first)", () => {
-    expect(STRIPE_API_VERSION).toBe("2024-06-20");
+  it("our Stripe version is unchanged", () => {
+    expect(STRIPE_API_VERSION, "raising STRIPE_API_VERSION changes what amount_refunded means: read cardEvents.ts rule (2) first").toBe("2024-06-20");
+  });
+});
+
+/**
+ * Measured on Stripe's TEST side with our own requests (2026-12-22). The event's api_version is the webhook's own
+ * (2026-10-28.endive); our requests use 2024-06-20. The version of the REQUEST that cancelled or captured the hold decides
+ * whether the released part is inside amount_refunded, never the version of the event:
+ *   hold cancelled by us:                                    amount 13080, captured 0,     refunded 13080
+ *   part captured by us, then 100 refunded:                  amount 13080, captured 10900, refunded 2280
+ *   part captured by us, then 5000 refunded:                 amount 13080, captured 10900, refunded 7180
+ *   part captured with 2026-10-28, then 5000 refunded:       amount 13080, captured 10900, refunded 5000
+ * "Only the rest released" (2180) is the first of the two refunds Stripe lists for the 2280 charge.
+ */
+describe("B1: the numbers decide, with the real events of Stripe's TEST side", () => {
+  const version = "2026-10-28.endive";
+  const amount = 13_080;
+  const real = (end: "completed" | "cancelled_by_rider" = "completed", fare = 10_900) => endedCardTrip(end, false, amount, fare);
+  const alarm = (refunded: number, released: number, known: number) => [`A card refund was made outside Movera: ${refunded} refunded at Stripe, ${released} of it a released hold, ${known} by Movera`];
+  const event = (pi: string, captured: number | null, refunded: number) => chargeRefunded(pi, { amount, captured, refunded, version });
+
+  it("1. cancelled by us (13080 / 0 / 13080), and 8. written the new way (13080 / 0 / 0): no alarm", async () => {
+    for (const refunded of [13_080, 0]) {
+      const { tripId, pi } = await real("cancelled_by_rider");
+      await event(pi, 0, refunded);
+      expect(await alarms(tripId), String(refunded)).toEqual([]);
+    }
+  });
+  it("2. part captured by us, only the rest released (13080 / 10900 / 2180): no alarm", async () => {
+    const { tripId, pi } = await real();
+    await event(pi, 10_900, 2_180);
+    expect(await alarms(tripId)).toEqual([]);
+  });
+  it.each([[5_000, 7_180], [100, 2_280]])("3. and 4. part captured by us, then %i refunded (13080 / 10900 / %i): by Movera no alarm, in the dashboard an alarm", async (back, refunded) => {
+    const ours = await real();
+    await moveraRefund(ours.tripId, back);
+    await event(ours.pi, 10_900, refunded);
+    expect(await alarms(ours.tripId)).toEqual([]);
+    const outside = await real();
+    await event(outside.pi, 10_900, refunded);
+    expect(await alarms(outside.tripId)).toEqual(alarm(refunded, 2_180, 0));
+  });
+  it("5. and 6. captured by hand with the new version, 5000 refunded (13080 / 10900 / 5000): by Movera no alarm, in the dashboard an alarm", async () => {
+    const ours = await real();
+    await moveraRefund(ours.tripId, 5_000);
+    await byHand(ours.tripId);
+    await event(ours.pi, 10_900, 5_000);
+    expect(await alarms(ours.tripId)).toEqual([]);
+    const outside = await real();
+    await byHand(outside.tripId);
+    await event(outside.pi, 10_900, 5_000);
+    expect(await alarms(outside.tripId)).toEqual(alarm(5_000, 0, 0));
+  });
+  it("7. more refunded than captured (13080 / 2000 / 12080): 1000 by Movera no alarm, in the dashboard an alarm", async () => {
+    const ours = await real("completed", 2_000);
+    await moveraRefund(ours.tripId, 1_000);
+    await event(ours.pi, 2_000, 12_080);
+    expect(await alarms(ours.tripId)).toEqual([]);
+    const outside = await real("completed", 2_000);
+    await event(outside.pi, 2_000, 12_080);
+    expect(await alarms(outside.tripId)).toEqual(alarm(12_080, 11_080, 0));
+  });
+  it("9. captured but without a usable amount_captured: an alarm when more is refunded than Movera sent", async () => {
+    for (const captured of [null, "10900"]) {
+      const { tripId, pi } = await real();
+      await chargeRefunded(pi, { amount, captured: captured as never, refunded: 2_180, version, capturedFlag: true });
+      expect(await alarms(tripId), String(captured)).toEqual(alarm(2_180, 0, 0));
+    }
+  });
+  it("the event comes before our own capture is written down: no alarm; another captured sum than ours: an alarm", async () => {
+    const early = await real();
+    await sim.database.db.updateTable("card_ops").set({ status: "pending", stripe_id: null }).where("op_key", "=", `ride_capture:${early.tripId}`).execute();
+    await event(early.pi, 10_900, 2_180);
+    expect(await alarms(early.tripId)).toEqual([]);
+    const other = await real();
+    await event(other.pi, 10_000, 3_080);
+    expect(await alarms(other.tripId)).toEqual(alarm(3_080, 0, 0));
+  });
+  it("an extra hold of a route change, part captured by us: no alarm", async () => {
+    const { tripId } = await real();
+    const extra = (await fake.card.hold({ amountMinor: amount, currency: "SEK", customerId: "c", paymentMethodId: `pm_card__${rider.id}`, metadata: { purpose: "ride_fare_extra", tripId }, idempotencyKey: `b1x:${tripId}` })).id;
+    await sim.database.db.insertInto("trip_card_holds").values({ payment_intent_id: extra, trip_id: tripId, change_id: "chg_b1", amount_minor: amount, hold_expires_at: new Date(sim.clock.now.getTime() + 86_400_000), status: "held", created_at: sim.clock.now } as never).execute();
+    await sim.database.db.updateTable("trips").set({ card_state: "held", fare_minor: 21_800 }).where("trip_id", "=", tripId).execute();
+    await cardSweep(sim.database.db, sim.clock.now);
+    expect(fake.ops("capture").at(-1), "setup: the extra hold is captured").toMatchObject({ paymentIntentId: extra, amountMinor: 10_900 });
+    await event(extra, 10_900, 2_180);
+    expect(await alarms(tripId)).toEqual([]);
   });
 });

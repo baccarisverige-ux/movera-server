@@ -198,6 +198,8 @@ describe("together, never twice", () => {
 
   for (const how of ["car", "card"] as const)
     it(`${how}: a wallet part counts as paid: a full refund takes his share once`, async () => {
+      const empty = () => sim.db.updateTable("rider_wallets").set({ balance_minor: 0 }).where("rider_id", "=", rider.id).execute();
+      await empty(); // the refund below gives her credit back (payment audit 9)
       await sim.db.transaction().execute((trx) => creditWallet(trx, rider.id, { amountMinor: 3_000, currency: "SEK" }, null, sim.clock.now, "adjustment"));
       await sql`UPDATE promotions SET status = 'running', paused_reason = NULL WHERE promotion_id = ${promotionId}`.execute(sim.db);
       const s = await start(true);
@@ -208,6 +210,7 @@ describe("together, never twice", () => {
       const t = await row(s.tripId);
       expect(Number(t.wallet_applied_minor), "setup").toBe(3_000);
       await measure("wallet", s, Number(t.driver_earnings_minor), () => back(s.tripId, s.full - s.discount));
+      await empty();
     });
 
   it("a tip is never touched, also by a refund and then a lost dispute", async () => {

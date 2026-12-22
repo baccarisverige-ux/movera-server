@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cancelOrphanHolds, cardSweep, ORPHAN_AFTER_MS, setCardStripe } from "../../src/payments/rideCard.js";
 import { extraHoldForChange } from "../../src/payments/extraHold.js";
 import { stripeFromEnv } from "../../src/payments/stripe.js";
-import { PLACES, Sim, type Admin, type Rider } from "../e2e/harness.js";
+import { PLACES, Sim, type Admin, type Driver, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
 
 /**
@@ -18,6 +18,7 @@ import { cardFake } from "./cardFake.js";
 const fake = cardFake();
 let sim: Sim;
 let rider: Rider;
+let driver: Driver;
 let owner: Admin;
 const FAR = { address: "Bromma", lat: 59.3544, lng: 17.9415 };
 const db = () => sim.database.db;
@@ -49,7 +50,7 @@ async function routeQuote(who: Rider, tripId: string) {
 beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
   rider = await sim.rider(0);
-  await sim.driver(0, PLACES.nearSergels);
+  driver = await sim.driver(0, PLACES.nearSergels);
   owner = await sim.owner();
   await onAll();
 });
@@ -89,7 +90,7 @@ describe("H3 / M2: a hold renewal is off-session; a booking hold is not", () => 
     expect(booking).toHaveLength(1);
     expect(booking[0]!["offSession"]).toBeUndefined();
     const ends = new Date(sim.clock.now.getTime() + 3_600_000);
-    await db().updateTable("trips").set({ hold_expires_at: ends }).where("trip_id", "=", tripId).execute();
+    await db().updateTable("trips").set({ driver_id: driver.id, hold_expires_at: ends }).where("trip_id", "=", tripId).execute();
     fake.reset();
     await cardSweep(db(), sim.clock.now);
     const renewal = fake.ops("hold");
@@ -100,7 +101,7 @@ describe("H3 / M2: a hold renewal is off-session; a booking hold is not", () => 
   it("a renewal refused for authentication_required pushes the rider to confirm in the app (once)", async () => {
     const tripId = await cardTrip();
     const ends = new Date(sim.clock.now.getTime() + 3_600_000);
-    await db().updateTable("trips").set({ hold_expires_at: ends }).where("trip_id", "=", tripId).execute();
+    await db().updateTable("trips").set({ driver_id: driver.id, hold_expires_at: ends }).where("trip_id", "=", tripId).execute();
     fake.reset();
     fake.state.declineHold = true;
     fake.state.holdDeclineCode = "authentication_required";
@@ -185,7 +186,7 @@ describe("Fable 3b: after a refused renewal the rider confirms the SAME card aga
   async function refusedRenewal(): Promise<{ tripId: string; oldPi: string; ends: Date }> {
     const tripId = await cardTrip();
     const ends = new Date(sim.clock.now.getTime() + 3_600_000);
-    await db().updateTable("trips").set({ hold_expires_at: ends }).where("trip_id", "=", tripId).execute();
+    await db().updateTable("trips").set({ driver_id: driver.id, hold_expires_at: ends }).where("trip_id", "=", tripId).execute();
     fake.reset();
     fake.state.declineHold = true;
     fake.state.holdDeclineCode = "authentication_required";
@@ -281,7 +282,7 @@ describe("Fable 3b should-fix: a declined re-confirm or switch can be tried agai
   it("re-confirm declined, then the same card again: a NEW Stripe key (try number), and it holds", async () => {
     const tripId = await cardTrip();
     const ends = new Date(sim.clock.now.getTime() + 3_600_000);
-    await db().updateTable("trips").set({ hold_expires_at: ends }).where("trip_id", "=", tripId).execute();
+    await db().updateTable("trips").set({ driver_id: driver.id, hold_expires_at: ends }).where("trip_id", "=", tripId).execute();
     fake.reset();
     fake.state.declineHold = true;
     fake.state.holdDeclineCode = "authentication_required";

@@ -83,6 +83,23 @@ describe("integration fix 1: the credit note is made by the refund", () => {
     expect(await notes()).toHaveLength(1);
   });
 
+  it("a refund that goes two ways (paid in the car and Movera credit): one credit note for each part, together the whole", async () => {
+    const id = await rideDone();
+    const t = await sim.db.selectFrom("trips").select(["fare_minor", "currency"]).where("trip_id", "=", id).executeTakeFirstOrThrow();
+    const whole = Number(t.fare_minor);
+    await sim.db.updateTable("trips").set({ wallet_applied_minor: 4_000, cash_collected_minor: whole - 4_000 }).where("trip_id", "=", id).execute();
+    expect((await admin.get(`/admin/trips/${id}/invoice`)).status).toBe(200);
+    await sim.advance(60);
+    const res = await admin.tripCommand(id, "refund", { expectedVersion: (await admin.trip(id)).version, amount: { amountMinor: whole, currency: "SEK" }, reason: "All back" });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const parts = await sim.db.selectFrom("refunds").select(["refund_id", "amount_minor", "destination"]).where("trip_id", "=", id).execute();
+    expect(parts.map((p) => [Number(p.amount_minor), p.destination]).sort()).toEqual([[whole - 4_000, null], [4_000, "wallet"]].sort());
+    const made = await sim.db.selectFrom("ride_credit_notes").select(["refund_id", "number", "data"]).where("invoice_id", "in", sim.db.selectFrom("ride_invoices").select("invoice_id").where("trip_id", "=", id)).execute();
+    expect(made.map((n) => n.refund_id).sort()).toEqual(parts.map((p) => p.refund_id).sort());
+    expect(new Set(made.map((n) => n.number)).size).toBe(2);
+    expect(made.map((n) => (n.data as { totals: { amountMinor: number } }).totals.amountMinor).sort()).toEqual(parts.map((p) => Number(p.amount_minor)).sort());
+  });
+
   it("a trip with no invoice yet: the refund makes no invoice and no credit note", async () => {
     const second = await rideDone();
     const res = await admin.tripCommand(second, "refund", { expectedVersion: (await admin.trip(second)).version, amount: { amountMinor: 300, currency: "SEK" }, reason: "Detour" });

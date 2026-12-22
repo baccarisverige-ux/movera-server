@@ -9,7 +9,8 @@ import { appendTripEvent } from "../db/tripLog.js";
 import { checkPaymentMethod } from "./finish.js";
 import { cancelHoldQuietly, cardHoldAtBooking, placeCardHold, shownHoldPercentOf, type PlacedHold } from "../payments/rideCard.js";
 import { isCardRefusal } from "../payments/cardLimits.js";
-import { holdAmountOf, isCardMethod } from "../payments/cardZone.js";
+import { holdAmountOf, isCardMethod, laterRideRefuses } from "../payments/cardZone.js";
+import { extraHoldForChange, prepareRaiseHold, type PreparedExtra } from "../payments/extraHold.js";
 import { commissionOf } from "../rules/commission.js";
 import { TERMS_REASON, termsAccepted } from "../content/routes.js";
 import { sql } from "kysely";
@@ -26,6 +27,7 @@ import { zoneAt } from "../config/zoneLookup.js";
 import { airportExtras } from "../pricing/airport.js";
 import { circleBooking } from "../quotes/pickupLock.js";
 import { fixView } from "../drivers/service.js";
+import { contractAtLeast } from "../drivers/reminders.js";
 import { haversineKm } from "../maps/routing.js";
 import { estimateEta, etaForRead } from "./eta.js";
 import { walletCovers } from "./ride/money.js";
@@ -124,6 +126,8 @@ export async function prepareBookingHold(db: Db, riderId: string, request: unkno
   if (!quote || quote.rider_id !== riderId || quote.used_at !== null || quote.expires_at.getTime() <= now.getTime()) return undefined;
   if ((quote as { upgrade_for_trip_id?: string | null }).upgrade_for_trip_id) return undefined;
   if (body.kind !== "live" && body.kind !== "scheduled") return undefined;
+  // cardPayments.laterRides: nothing is held; the transaction answers it.
+  if (laterRideRefuses({ kind: body.kind }, body.paymentMethod)) return undefined;
   const debt = await riderDebt(db, riderId, quote.currency);
   const rules = await bookingRulesFor(db, quote.zone_id, body.kind, String(body.categoryId ?? quote.category_id), await quotedPricing(db, quote), debt > 0 ? true : body.walletFirst);
   const wallet = rules.walletFirst ? await walletCovers(db, riderId, quote.currency, Number(quote.total_minor)) : 0;
@@ -217,7 +221,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   await checkMinTripLive(trx, quote.zone_id, body);
   // v0.18.10 (contract.json#finish.paymentMethods.booking): off in the zone's admin settings, coming soon (the server does
   // not take it yet) or not a method at all, each with its own reason; never a silent fail.
-  await checkPaymentMethod(trx, quote.zone_id, body.paymentMethod, options.paymentMethods, { business: (request as { rideProfile?: unknown }).rideProfile === "business" });
+  await checkPaymentMethod(trx, quote.zone_id, body.paymentMethod, options.paymentMethods, { business: (request as { rideProfile?: unknown }).rideProfile === "business", ride: { kind: body.kind } });
   // v0.18.227 BUSINESS-ALL-METHODS (contract.json#cardPayments.businessProfile, owner 2026-12-15 option A): a business
   // ride pays with every zone method, pay in car and the wallet included (checkPaymentMethod above applies as for a
   // personal one). business_profile_card_only (Fable 2 M4, cardPayments.businessProfileBefore) is not sent any more.
@@ -436,16 +440,15 @@ export async function movePickup(trx: Trx, riderId: string, tripId: string, body
 }
 
 /**
- * The rider raises their offer while the search is on (contract v0.5.5, §3.6, owner decision 25): the fare grows by the
- * increase as a `rider_raise` line and the whole raise goes to the driver (Movera's share is unchanged), so the drivers
- * see a better price, not Movera. Open offers are withdrawn and a new search starts in which the drivers who already
- * declined are asked again, since the price they said no to is gone.
+ * Fable 1, 2026-12-22: the hold before a raise is asked for an app that shows the bank's answers there (contract 0.18.245).
+ * An older app raises as before.
  */
-export async function raisePrice(trx: Trx, riderId: string, tripId: string, body: { expectedVersion: number; increase: { amountMinor: number; currency: string } }, now: Date): Promise<TripRow> {
-  const problem = schemaProblem("RaisePriceCommand", body);
-  if (problem !== null) throw badRequest(`The request is not valid: ${problem}.`, "invalid_body");
-  const trip = await lockOwnTrip(trx, tripId, { actor: "rider", subjectId: riderId });
-  expectVersion(trip, body.expectedVersion, "rider");
+export const RAISE_HOLD_SINCE = "0.18.245";
+export const asksRaiseHold = (contractVersion: unknown): boolean => contractAtLeast(contractVersion, RAISE_HOLD_SINCE);
+type RaiseBody = { expectedVersion: number; increase: { amountMinor: number; currency: string } };
+
+/** What a raise makes of the price, or why it is not allowed (contract.json#dispatch.raisePrice). */
+async function raisedPrice(ex: Executor, trip: TripRow, body: RaiseBody) {
   if (nextStatus(trip.status as never, "raise_price", "rider", trip.kind) === null) {
     throw new ApiError("invalid_transition", `A rider cannot raise the offer of a trip that is ${trip.status}.`, { projection: tripProjection(trip, "rider") });
   }
@@ -456,14 +459,48 @@ export async function raisePrice(trx: Trx, riderId: string, tripId: string, body
   const booked = Number(trip.booked_fare_minor);
   // contract.json#dispatch.raisePrice (owner decision 25; v0.18.6 G4-E4: per zone, DispatchDocument.raisePrice.maxFactor,
   // default 2): the new fare may not pass maxFactor × the quoted fare.
-  const maxFactor = await raiseMaxFactor(trx, trip.zone_id);
+  const maxFactor = await raiseMaxFactor(ex, trip.zone_id);
   if (fareMinor > booked * maxFactor) {
     throw badRequest(`The fare can be raised to at most ${maxFactor} times the quoted price.`, "raise_too_high");
   }
+  return { increase, fareMinor, lines: [...((trip.fare_lines as Array<{ code: string; amount: unknown }>) ?? []), { code: "rider_raise", amount: increase }] };
+}
+
+/**
+ * Payment audit 2b: the card step of a raise, with no transaction open. A raise that is not allowed (or a trip that moved)
+ * asks the bank nothing: the transaction gives that answer.
+ */
+export async function prepareRaise(db: Db, riderId: string, tripId: string, body: RaiseBody, now: Date): Promise<PreparedExtra | null> {
+  if (schemaProblem("RaisePriceCommand", body) !== null) return null;
+  const trip = await readOwnTrip(db, tripId, { actor: "rider", subjectId: riderId });
+  if (trip.version !== body.expectedVersion || !isCardMethod(trip.payment_method)) return null;
+  let to: Awaited<ReturnType<typeof raisedPrice>>;
+  try {
+    to = await raisedPrice(db, trip, body);
+  } catch (error) {
+    if (error instanceof ApiError) return null;
+    throw error;
+  }
+  return prepareRaiseHold(db, trip, to.fareMinor, to.lines, now);
+}
+
+/**
+ * The rider raises their offer while the search is on (contract v0.5.5, §3.6, owner decision 25): the fare grows by the
+ * increase as a `rider_raise` line and the whole raise goes to the driver (Movera's share is unchanged), so the drivers
+ * see a better price, not Movera. Open offers are withdrawn and a new search starts in which the drivers who already
+ * declined are asked again, since the price they said no to is gone.
+ */
+export async function raisePrice(trx: Trx, riderId: string, tripId: string, body: RaiseBody, now: Date, hold: { asked: boolean; placed: PreparedExtra | null } = { asked: false, placed: null }): Promise<TripRow> {
+  const problem = schemaProblem("RaisePriceCommand", body);
+  if (problem !== null) throw badRequest(`The request is not valid: ${problem}.`, "invalid_body");
+  const trip = await lockOwnTrip(trx, tripId, { actor: "rider", subjectId: riderId });
+  expectVersion(trip, body.expectedVersion, "rider");
+  const { increase, fareMinor, lines } = await raisedPrice(trx, trip, body);
+  // Payment audit 2b: a card ride's extra hold, placed before this transaction, is recorded with the raise.
+  if (hold.asked) await extraHoldForChange(trx, trip, { total_minor: fareMinor, fare_lines: lines }, `raise:${fareMinor}`, now, hold.placed);
   // The offers out there carry the old price: withdrawn, and the drivers who declined it may be asked again.
   await stopSearch(trx, trip, now);
   await trx.updateTable("searches").set({ state: sql`state - 'asked'` }).where("trip_id", "=", tripId).execute();
-  const lines = [...((trip.fare_lines as Array<{ code: string; amount: unknown }>) ?? []), { code: "rider_raise", amount: increase }];
   const raised = await applyCommand(trx, trip, {
     command: "raise_price",
     actor: "rider",

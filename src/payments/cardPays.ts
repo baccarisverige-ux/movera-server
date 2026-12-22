@@ -1,3 +1,5 @@
+import { sql } from "kysely";
+import type { Executor } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { moveraDiscountOf } from "../finance/moveraCredit.js";
 import { isCardMethod } from "./cardZone.js";
@@ -18,6 +20,28 @@ export const cardPays = (p: CardPrice): number => Math.max(0, Number(p.fare_mino
 const PAID = new Set(["captured", "partially_refunded", "refunded"]);
 /** A paid end: completed, an early end, a driver's end on board, or a fee (a fee's own lines hold no discount). */
 export const paidEnd = (trip: Pick<TripRow, "status" | "payment_status">): boolean => trip.status === "completed" || PAID.has(trip.payment_status ?? "");
+
+const NO_HOLD_MARK = "0221_no_hold_charge_from.sql";
+/** When the rule below was deployed: the moment its marker migration ran, or null when there is no such row. */
+export async function noHoldFrom(ex: Executor): Promise<Date | null> {
+  return (await sql<{ applied_at: Date }>`SELECT applied_at FROM schema_migrations WHERE name = ${NO_HOLD_MARK}`.execute(ex)).rows[0]?.applied_at ?? null;
+}
+/** How long after its end a ride that never had a hold is still charged (cardSweep); older rides are left as they are. */
+export const NO_HOLD_CHARGE_MS = 7 * 24 * 60 * 60 * 1000;
+/**
+ * Payment audit 6 (2026-12-22): a card ride with nothing held (Movera credit covered the whole price at booking) whose end
+ * the card job still settles: the card part is charged on the saved card, or becomes the card debt. Never a ride that
+ * ended before this rule was deployed (`from` = noHoldFrom; null = not known = nobody).
+ */
+export const settlesWithoutHold = (trip: Pick<TripRow, "status" | "payment_status" | "payment_method" | "ended_at"> & { card_state?: string | null; payment_intent_id?: string | null }, now: Date, from: Date | null): boolean =>
+  isCardMethod(trip.payment_method) && !trip.card_state && !trip.payment_intent_id && paidEnd(trip) && trip.ended_at !== null && from !== null && trip.ended_at.getTime() > from.getTime() && now.getTime() - trip.ended_at.getTime() <= NO_HOLD_CHARGE_MS;
+
+/**
+ * A paid card ride with nothing held that is never charged any more: it ended before the rule above was deployed, or longer
+ * ago than NO_HOLD_CHARGE_MS. Its card part never came in, so no refund may pay it out (Fable 1, 2026-12-22).
+ */
+export const cardNeverPaid = (trip: Parameters<typeof settlesWithoutHold>[0], now: Date, from: Date | null): boolean =>
+  isCardMethod(trip.payment_method) && !trip.card_state && !trip.payment_intent_id && paidEnd(trip) && trip.ended_at !== null && !settlesWithoutHold(trip, now, from);
 
 /** The discount Movera paid on a card ride that ended paid (0 on any other ride): what the promotion's budget counts. */
 export const cardDiscountPaid = (trip: Pick<TripRow, "status" | "payment_status" | "payment_method" | "fare_lines">): number =>

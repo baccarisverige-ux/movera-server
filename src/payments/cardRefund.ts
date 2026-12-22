@@ -93,7 +93,8 @@ async function insertRefundOp(trx: Executor, tripId: string, intentId: string, a
  * first, and the rest is queued back on the card pieces.
  */
 export async function queueTripRefund(trx: Trx, trip: { trip_id: string; payment_intent_id?: string | null; card_state?: string | null }, refundMinor: number, now: Date): Promise<{ debtCut: number; queued: number }> {
-  if (!trip.payment_intent_id || !trip.card_state || trip.card_state === "held" || trip.card_state === "released") return { debtCut: 0, queued: 0 };
+  // A card ride that never had a hold (payment audit 6) has no payment_intent_id: its charge is a card_ops piece.
+  if (!trip.card_state || trip.card_state === "held" || trip.card_state === "released") return { debtCut: 0, queued: 0 };
   let left = refundMinor;
   let debtCut = 0;
   const debt = await trx.selectFrom("rider_card_debts").select(["debt_id", "amount_minor"]).where("trip_id", "=", trip.trip_id).where("status", "in", ["open", "next_payment", "disputed"]).forUpdate().executeTakeFirst();

@@ -7,6 +7,8 @@ import { newId } from "../ids.js";
 import { parseBody } from "../http/validate.js";
 import "./walletSchema.js";
 import { creditPaysCardDebt } from "../payments/cardDebtWallet.js";
+import { cardNeverPaid, cardPays, noHoldFrom } from "../payments/cardPays.js";
+import { paidOnlyWithCredit } from "../payments/creditPart.js";
 
 /**
  * The rider's wallet (contract §1 "wallet": one balance per currency, used first; v0.18.28 owner Q4) and where a refund goes (owner decision 30):
@@ -134,19 +136,23 @@ export function riderRefundView(r: RefundRow) {
   };
 }
 
-async function countryOfTrip(ex: Executor, tripId: string): Promise<string> {
-  const row = await ex.selectFrom("trips").innerJoin("zones", "zones.zone_id", "trips.zone_id").select("zones.country").where("trips.trip_id", "=", tripId).executeTakeFirstOrThrow();
-  return row.country;
+/**
+ * Where the rider may let a waiting refund of this trip go. A ride paid only with Movera credit: only back to her credit
+ * (owner 2026-12-15). Since then such a refund never waits (admin/trips.ts); this is for the ones made before.
+ */
+async function choicesOfTrip(ex: Executor, tripId: string, now: Date): Promise<{ country: string; onlyCredit: boolean; choices: string[] }> {
+  const t = await ex.selectFrom("trips").innerJoin("zones", "zones.zone_id", "trips.zone_id").select(["zones.country", "trips.payment_method", "trips.fare_minor", "trips.fare_lines", "trips.cash_collected_minor", "trips.wallet_applied_minor", "trips.status", "trips.payment_status", "trips.ended_at", "trips.card_state", "trips.payment_intent_id"]).where("trips.trip_id", "=", tripId).executeTakeFirstOrThrow();
+  const writtenOff = await ex.selectFrom("rider_card_debts").select(sql<string>`coalesce(sum(amount_minor), 0)`.as("n")).where("trip_id", "=", tripId).where("status", "=", "written_off").executeTakeFirstOrThrow();
+  const onlyCredit = paidOnlyWithCredit(t, cardNeverPaid(t, now, await noHoldFrom(ex)) ? cardPays(t) : Number(writtenOff.n));
+  return { country: t.country, onlyCredit, choices: onlyCredit ? ["wallet"] : t.country === "SE" ? ["wallet", "swish", "bank"] : ["wallet", "bank"] };
 }
 
-const choicesFor = (country: string) => (country === "SE" ? ["wallet", "swish", "bank"] : ["wallet", "bank"]);
-
-export async function riderRefunds(ex: Executor, riderId: string) {
+export async function riderRefunds(ex: Executor, riderId: string, now: Date) {
   const rows = await ex.selectFrom("refunds").selectAll().where("rider_id", "=", riderId).where("status", "=", "done").orderBy("created_at", "desc").limit(100).execute();
   const items = [];
   for (const r of rows) {
     const view = riderRefundView(r);
-    if ("choices" in view) view.choices = choicesFor(await countryOfTrip(ex, r.trip_id));
+    if ("choices" in view) view.choices = (await choicesOfTrip(ex, r.trip_id, now)).choices;
     items.push(view);
   }
   return { items, nextCursor: null };
@@ -158,8 +164,9 @@ export async function chooseRefundDestination(trx: Trx, riderId: string, refundI
   const r = await trx.selectFrom("refunds").selectAll().where("refund_id", "=", refundId).forUpdate().executeTakeFirst();
   if (!r || r.rider_id !== riderId || r.status !== "done") throw new ApiError("not_found", "No such refund.", { reason: "refund_not_found" });
   if (r.destination !== null) throw new ApiError("conflict", "You already chose where this refund goes.", { reason: "destination_chosen" });
-  const country = await countryOfTrip(trx, r.trip_id);
-  if (!choicesFor(country).includes(choice.method)) throw badRequest("Swish is only available in Sweden; choose your wallet or a bank account.", "method_not_available");
+  const { country, onlyCredit, choices } = await choicesOfTrip(trx, r.trip_id, now);
+  if (onlyCredit && choice.method !== "wallet") throw badRequest("This ride was paid with Movera credit, so the refund goes back to your credit.", "method_not_available");
+  if (!choices.includes(choice.method)) throw badRequest("Swish is only available in Sweden; choose your wallet or a bank account.", "method_not_available");
   if (choice.method === "bank") {
     const swedish = "clearingNumber" in choice.bank;
     if (swedish !== (country === "SE")) throw badRequest(country === "SE" ? "Give your clearing and account number." : "Give your IBAN.", "bank_details_invalid");

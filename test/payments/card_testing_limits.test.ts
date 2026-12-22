@@ -182,7 +182,7 @@ describe("H2: refused card attempts block card methods for the rider (database c
     expect(await failures()).toEqual([{ source: "card_save" }]);
   });
 
-  it("a route change extra hold refused and a switch hold refused are counted", async () => {
+  it("a refused switch hold is counted; a refused extra hold of a ride whose card is held is not", async () => {
     const pm = await savedCard();
     const booked = await book("card", pm);
     const tripId = booked.body["tripId"] as string;
@@ -193,7 +193,7 @@ describe("H2: refused card attempts block card methods for the rider (database c
     expect(change.body["reason"]).toBe("payment_declined");
     const sw = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, paymentMethod: "google_pay", walletAgreement: { version: 1, accepted: true }, paymentMethodId: `pm_gpay_${tripId}` });
     expect(sw.body["reason"]).toBe("payment_declined");
-    expect((await failures()).map((f) => f.source).sort()).toEqual(["route_change", "switch"]);
+    expect((await failures()).map((f) => f.source).sort()).toEqual(["switch"]);
   });
 });
 

@@ -274,7 +274,7 @@ export async function releaseHeldShares(db: Db, card: StripeCardApi, now: Date, 
       }
       const done = await db.updateTable("card_transfer_items").set({ outcome: "released", release_transfer_id: transferId, released_at: now }).where("payout_id", "=", item.payout_id).where("trip_id", "=", item.trip_id).where("outcome", "is", null).executeTakeFirst();
       if (Number(done.numUpdatedRows) > 0) released++;
-      await noteSuccess(db, ref);
+      await noteSuccess(db, ref, now);
     } catch (error) {
       await noteFailure(db, ref, error, now).catch(() => 0);
       console.warn(JSON.stringify({ msg: "card release: item failed; the next run tries again", ref: key, error: (error as Error).message.slice(0, 200) }));
@@ -350,7 +350,7 @@ export async function transferRunLocked(db: Db, now: Date, limit = 50): Promise<
   for (const d of drivers) {
     try {
       sent += await transferDriver(db, card, d.driver_id, now, short);
-      await noteSuccess(db, `driver:${d.driver_id}`);
+      await noteSuccess(db, `driver:${d.driver_id}`, now);
     } catch (error) {
       await noteFailure(db, `driver:${d.driver_id}`, error, now).catch(() => 0);
       console.warn(JSON.stringify({ msg: "card transfer: driver failed; the next run tries again", ref: d.driver_id, error: (error as Error).message.slice(0, 200) }));
