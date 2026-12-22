@@ -288,10 +288,10 @@ export const floorLines = (trip: Pick<TripRow, "fare_lines">): FareLine[] => ((t
  * whole raise is the driver's, as when it was made. A route change's "never below half" line stays as it was set, and
  * the waiting is paid on top of it.
  */
-export async function fareWithWaiting(ex: Executor, trip: TripRow, chargedSeconds: number, now?: Date): Promise<Fare> {
-  const doc = await pricingOf(ex, trip);
+/** The price input of the trip's own route with the given waiting (fareWithWaiting, waitingPartOf). */
+function fareInput(trip: TripRow, charged: number, stops: number[]) {
   const owed = outstandingLine(trip);
-  const input = (charged: number, stops: number[]) => ({
+  return {
     categoryId: trip.category_id,
     km: (trip.distance_meters ?? 0) / 1000,
     minutes: (trip.duration_seconds ?? 0) / 60,
@@ -305,7 +305,23 @@ export async function fareWithWaiting(ex: Executor, trip: TripRow, chargedSecond
     // The fixed route and the airport zones of the booking are priced again at the end.
     ...extrasOf(trip.price_extras),
     ...(owed ? { outstandingFee: owed.amount, ...(owed.sourceTripId ? { outstandingSourceTripId: owed.sourceTripId } : {}) } : {}),
-  });
+  };
+}
+
+/**
+ * F21 (K, 2026-12-22): what the waiting already charged adds to the trip's price (pickup waiting and stop waits, with
+ * their app fee and rounding), the same amount fareWithWaiting puts on top of the half. 0 before any paid waiting.
+ */
+export function waitingPartOf(doc: Parameters<typeof priceFare>[0], trip: TripRow, now: Date): number {
+  const charged = (trip.waiting as Waiting | null)?.chargedSeconds ?? 0;
+  const stops = stopWaitSeconds(trip, now);
+  if (charged <= 0 && !stops.some((x) => x > 0)) return 0;
+  return Math.max(0, priceFare(doc, fareInput(trip, charged, stops)).total.amountMinor - priceFare(doc, fareInput(trip, 0, stops.map(() => 0))).total.amountMinor);
+}
+
+export async function fareWithWaiting(ex: Executor, trip: TripRow, chargedSeconds: number, now?: Date): Promise<Fare> {
+  const doc = await pricingOf(ex, trip);
+  const input = (charged: number, stops: number[]) => fareInput(trip, charged, stops);
   const stops = stopWaitSeconds(trip, now ?? new Date());
   const fare = priceFare(doc, input(chargedSeconds, stops));
   const raised = raisedMinor(trip);

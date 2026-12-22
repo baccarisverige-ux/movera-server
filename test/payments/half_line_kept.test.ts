@@ -281,6 +281,30 @@ describe("F18: a change back to a longer route takes the old half line off (K, c
     expect((await rider.post("/rider/cards", { paymentMethodId: `pm_card__${rider.id}`, consent: true })).status).toBe(201);
   }
 
+  describe.each(["cash", "card"] as const)("%s: F21, a route change AFTER paid waiting keeps the waiting on top of the half (K)", (method) => {
+    // A route between the short one and the half: its own price is under the half.
+    const TO_MIDDLE: Leg = { to: NEAR, leg: { distance: 2000, duration: 300 } };
+    it.each([0, RAISE])("raise %i: the same short route again in the car keeps the waiting and Movera's part", async (raise) => {
+      const once = await path(method, raise, [TO_SHORT], true);
+      await fresh();
+      const again = await path(method, raise, [TO_SHORT], true, [TO_SHORT]);
+      console.log(`F21 ${method} raise ${raise}:`, JSON.stringify({ once: once.end, again }));
+      expect(once.end.fare, "setup: half + 9 min waiting").toBe((raise === 0 ? 16_250 : 17_250));
+      expect(again.steps.at(-1), "the same route again: the price with the waiting, unchanged").toBe(once.end.fare);
+      expect(again.end, "fare, driver's pay, paid and line as without the second change").toEqual(once.end);
+    });
+    it.each([0, RAISE])("raise %i: a middle route (under the half) in the car: the half + the waiting", async (raise) => {
+      const once = await path(method, raise, [TO_SHORT], true);
+      await fresh();
+      const middle = await path(method, raise, [TO_SHORT], true, [TO_MIDDLE]);
+      console.log(`F21 ${method} middle raise ${raise}:`, JSON.stringify({ once: once.end, middle }));
+      expect(middle.steps.at(-1)).toBe(raise === 0 ? 16_250 : 17_250);
+      expect(middle.end.fare).toBe(middle.steps.at(-1));
+      expect(middle.end.paid).toBe(middle.end.fare);
+      expect(middle.end.driver, "the driver: the middle route's own pay, more than the short one's").toBeGreaterThan(once.end.driver);
+    });
+  });
+
   describe.each(["cash", "card"] as const)("%s: a stop added after the half line", (method) => {
     it.each([
       ["still under half: the line fills the gap only", { distance: 2000, duration: 300 }],
