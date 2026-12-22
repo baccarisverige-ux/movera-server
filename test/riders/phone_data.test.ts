@@ -90,6 +90,7 @@ describe("rider saved places on the server", () => {
     const res = await call(app, "POST", "/rider/places", riderA, { label: "One more", kind: "other", place: { address: "X" } });
     expect(res.statusCode).toBe(409);
     expect(res.json().reason).toBe("too_many_places");
+    expect(res.json().details).toEqual(["max=50"]);
   });
 
   it("applies the one-time upload of the phone's places only once", async () => {
@@ -174,11 +175,12 @@ describe("driver ride preferences and emergency contacts", () => {
     const three = Array.from({ length: 3 }, (_, i) => ({ name: `C${i}`, phone: `+4670000000${i}` }));
     const res = await call(app, "PUT", "/driver/emergency-contacts", driverB.headers, { items: three });
     expect(res.json().reason).toBe("too_many_contacts");
+    expect(res.json().details).toEqual(["max=2"]);
     expect((await call(app, "PUT", "/driver/emergency-contacts", driverB.headers, { items: three.slice(0, 2) })).statusCode).toBe(200);
     await database.db.deleteFrom("driver_phone_data").where("driver_id", "=", driverB.id).execute();
     await database.db.deleteFrom("rider_places").execute();
     await call(app, "POST", "/rider/places", riderA, { label: "A", kind: "other", place: { address: "A" } });
-    expect((await call(app, "POST", "/rider/places", riderA, { label: "B", kind: "other", place: { address: "B" } })).json().reason).toBe("too_many_places");
+    expect((await call(app, "POST", "/rider/places", riderA, { label: "B", kind: "other", place: { address: "B" } })).json()).toMatchObject({ reason: "too_many_places", details: ["max=1"] });
     await database.db.deleteFrom("config_live").where("doc", "=", "country_rules").where("zone_id", "=", "standard-SE").execute();
     await database.db.deleteFrom("rider_places").execute();
   });
@@ -205,6 +207,7 @@ describe("driver ride preferences and emergency contacts", () => {
     const tooMany = await call(app, "PUT", "/driver/emergency-contacts", driverA.headers, { items: Array.from({ length: 11 }, (_, i) => ({ name: `C${i}`, phone: `+4670000000${i}` })) });
     expect(tooMany.statusCode).toBe(400);
     expect(tooMany.json().reason).toBe("too_many_contacts");
+    expect(tooMany.json().details).toEqual(["max=10"]);
     const badPhone = await call(app, "PUT", "/driver/emergency-contacts", driverA.headers, { items: [{ name: "X", phone: "call me" }] });
     expect(badPhone.statusCode).toBe(400);
   });

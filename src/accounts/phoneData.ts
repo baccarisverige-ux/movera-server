@@ -99,7 +99,7 @@ export async function savePlace(trx: Trx, riderId: string, input: PlaceInput, no
   }
   const count = await trx.selectFrom("rider_places").select((eb) => eb.fn.countAll<string>().as("n")).where("rider_id", "=", riderId).executeTakeFirstOrThrow();
   const max = (await countryLimitsFor(trx, await riderCountry(trx, riderId))).savedPlacesPerPerson;
-  if (Number(count.n) >= max) throw new ApiError("conflict", `At most ${max} saved places per person.`, { reason: "too_many_places" });
+  if (Number(count.n) >= max) throw new ApiError("conflict", `At most ${max} saved places per person.`, { reason: "too_many_places", details: [`max=${max}`] });
   const row = await trx.insertInto("rider_places").values({ place_id: newId("plc", now.getTime()), rider_id: riderId, ...v, created_at: now, updated_at: now }).returning(PLACE_COLUMNS).executeTakeFirstOrThrow();
   return placeView(row);
 }
@@ -186,7 +186,7 @@ export async function riderContacts(ex: Executor, riderId: string) {
 
 async function cleanContacts(ex: Executor, country: string | null, items: ContactInput[], keepShareTrips = false) {
   const max = (await countryLimitsFor(ex, country)).emergencyContactsPerPerson;
-  if (items.length > max) throw badRequest(`At most ${max} emergency contacts per person.`, "too_many_contacts");
+  if (items.length > max) throw new ApiError("invalid_request", `At most ${max} emergency contacts per person.`, { reason: "too_many_contacts", details: [`max=${max}`] });
   // v0.18.116 §94: the rider's list keeps shareTrips (true / false); a driver's list never holds it.
   const clean = items.map((c) => ({ name: c.name.trim(), phone: c.phone, ...(c.relation?.trim() ? { relation: c.relation.trim() } : {}), ...(keepShareTrips && typeof c.shareTrips === "boolean" ? { shareTrips: c.shareTrips } : {}) }));
   if (clean.some((c) => c.name === "")) throw badRequest("Every contact needs a name.", "contact_incomplete");
