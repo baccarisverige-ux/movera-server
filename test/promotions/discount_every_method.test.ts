@@ -4,6 +4,8 @@ import { forgetLiveDocuments } from "../../src/config/service.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACEHOLDER_CARD_ID } from "../../src/promotions/cards.js";
 import { creditWallet } from "../../src/riders/wallet.js";
+import { promotionsEnabled } from "../../src/promotions/switch.js";
+import contract from "../../contracts/contract.json" with { type: "json" };
 import { drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Res, type Rider } from "../e2e/harness.js";
 import { cardFake } from "../payments/cardFake.js";
 
@@ -370,5 +372,27 @@ describe("rules without a test before", () => {
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect((await promoHold(tripId)).state).toBe("released");
     expect(await credits(tripId)).toEqual([]);
+  });
+
+  it("R13: a ride booked with pay in the car and moved to a card keeps its discount; the card pays the lower price, no credit to the driver", async () => {
+    const { tripId, full, discount } = await ride("cash");
+    const res = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: (await rider.trip(tripId))["version"], ...pay("card") });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(minor((await rider.trip(tripId))["cardPart"])).toBe(full - discount);
+    await sweep();
+    F.reset();
+    await drive(driver, tripId, "in_trip");
+    await finish(tripId);
+    await sweep();
+    expect(F.totalPaid()).toBe(full - discount);
+    expect(lineOf((await receipt(tripId))["fareLines"])).toBe(discount);
+    expect(await credits(tripId)).toEqual([]);
+  });
+
+  it("R17: promotions and Movera credit are off by default; a country without its own switch has them off", async () => {
+    const d = (contract as unknown as { configDefaults: { promotions: { enabled: boolean }; moveraCredit: { enabled: boolean } } }).configDefaults;
+    expect([d.promotions.enabled, d.moveraCredit.enabled]).toEqual([false, false]);
+    expect(await promotionsEnabled(sim.db, "FR")).toBe(false);
+    expect(await promotionsEnabled(sim.db, "SE"), "setup: this test file switched SE on").toBe(true);
   });
 });
