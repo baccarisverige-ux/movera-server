@@ -85,8 +85,11 @@ export async function claimRouteCall(ex: Executor, tripId: string, driverId: str
 export type RouteCallLimit = { kind: "first_of_leg"; ceiling: number } | { kind: "reroute"; reroutesPerTrip: number; ceiling: number };
 
 /** The limit for a call: the first route of a leg (no stored route for it) or a re-route, both under the ceiling. */
-export const routeCallLimit = (isReroute: boolean, roadLines: { reroutesPerTrip: number; maxCallsPerTrip: number }): RouteCallLimit =>
-  isReroute ? { kind: "reroute", reroutesPerTrip: roadLines.reroutesPerTrip, ceiling: roadLines.maxCallsPerTrip } : { kind: "first_of_leg", ceiling: roadLines.maxCallsPerTrip };
+export function routeCallLimit(isReroute: boolean, roadLines: { reroutesPerTrip: number; maxCallsPerTrip: number }, target: "pickup" | "dropoff" = "dropoff"): RouteCallLimit {
+  // Before boarding a quarter of the ceiling is kept: many pickup moves never use up the calls for the way to the drop-off.
+  const ceiling = roadLines.maxCallsPerTrip - (target === "pickup" ? Math.floor(roadLines.maxCallsPerTrip / 4) : 0);
+  return isReroute ? { kind: "reroute", reroutesPerTrip: roadLines.reroutesPerTrip, ceiling } : { kind: "first_of_leg", ceiling };
+}
 
 /**
  * Gives a claimed slot back when NO Google call was made with it (the router answered the estimate: breaker, budget,
@@ -207,7 +210,7 @@ export async function prepareEtaRoute(ex: Executor, trip: TripRow, target: "pick
       return false;
     }
   };
-  const held = tooSoon(trip.eta_route, target, now) || !(await budgetOpen()) || trip.driver_id === null || !(await claimRouteCall(ex, trip.trip_id, trip.driver_id, routeCallLimit(isReroute, settings.roadLines)));
+  const held = tooSoon(trip.eta_route, target, now) || !(await budgetOpen()) || trip.driver_id === null || !(await claimRouteCall(ex, trip.trip_id, trip.driver_id, routeCallLimit(isReroute, settings.roadLines, target)));
   if (held) {
     if (followed !== null) return { kind: "eta_route", target, basis, route: followed.route, leg: { distanceMeters: followed.remainingMeters, durationSeconds: followed.remainingSeconds, source: "google" } };
     const estimate = await new EstimateRouter().route([fix, ...via, to]);
