@@ -305,7 +305,7 @@ async function paidOnIssue(trx: Trx, trip: TripRow, lines: readonly InvoiceLine[
   const tipMinor = lines.filter((l) => l.lineType === "tip").reduce((s, l) => s + l.amountMinor, 0);
   const charged = Math.max(0, chargedMinor - tipMinor);
   const wallet = trip.payment_method === "wallet" ? charged : Math.min(charged, Number(trip.wallet_applied_minor ?? 0));
-  const card = await cardOnReceipt(trx, trip, now);
+  const card = await cardOnReceipt(trx, trip);
   return {
     asOf: now.toISOString(),
     balanceMinor: wallet + (tip?.method === "wallet" ? tipMinor : 0),

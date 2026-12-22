@@ -44,9 +44,9 @@ beforeEach(async () => {
 });
 
 describe("what the card paid, on the receipt", () => {
-  it("not charged yet: all open; charged: all paid", async () => {
+  it("not charged yet: nothing paid, nothing open; charged: all paid", async () => {
     const id = await ended(10_000, 12_000);
-    expect(await receipt(id)).toEqual([10_000, 0, 10_000]);
+    expect(await receipt(id)).toEqual([10_000, 0, undefined]);
     await sweep();
     expect(await receipt(id)).toEqual([10_000, 10_000, undefined]);
   });
