@@ -1,8 +1,10 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readEnv } from "../../src/env.js";
 import { cardJobRun } from "../../src/jobs/cardSweep.js";
-import { cancelOrphanHolds, ORPHAN_AFTER_MS, setCardStripe } from "../../src/payments/rideCard.js";
-import { stripeFromEnv } from "../../src/payments/stripe.js";
+import { ApiError } from "../../src/http/errors.js";
+import { adoptedMethodFits, checkWalletPaymentMethod } from "../../src/payments/cardLimits.js";
+import { cancelOrphanHolds, ORPHAN_AFTER_MS, placeCardHold, setCardStripe } from "../../src/payments/rideCard.js";
+import { StripeRefused, stripeFromEnv } from "../../src/payments/stripe.js";
 import { PLACES, Sim, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
 
@@ -148,6 +150,31 @@ describe("Fable step 14 follow-ups", () => {
     const c = scripted([{ status: 502, body: {} }, { status: 200, body: {} }]);
     await c.api.card!.deleteCustomer!("cus_r");
     expect(c.seen.map((s) => s.method)).toEqual(["DELETE", "DELETE"]);
+  });
+  it("the real client: a 404 on a read of one payment or card is StripeRefused resource_missing; every other failure is no answer", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const missing = { error: { type: "invalid_request_error", code: "resource_missing" } };
+    const read = (status: number, op: (card: NonNullable<ReturnType<typeof scripted>["api"]["card"]>) => Promise<unknown>) => {
+      const s = scripted([{ status, body: missing }, { status, body: missing }]);
+      return op(s.api.card!).then(() => "ok", (e: Error) => (e instanceof StripeRefused ? e.message : ((e as ApiError).options?.reason ?? "?")));
+    };
+    const gone = await read(404, (c) => c.retrieveIntent("pi_x"));
+    expect(gone).toContain("resource_missing");
+    expect(await read(404, (c) => c.paymentMethod("pm_x"))).toBe(gone);
+    for (const status of [400, 401, 403, 429, 500, 503]) expect(await read(status, (c) => c.retrieveIntent("pi_x"))).toBe("payments_unavailable");
+    // A driver's payout account keeps its old answer.
+    expect(await read(404, (c) => c.account("acct_x"))).toBe("payments_unavailable");
+  });
+  it("a payment or card Stripe does not know: a clear refusal for the rider, never 500 or 503", async () => {
+    sim.clock.now = new Date(sim.clock.now.getTime() + 2 * 60_000); // past the read limit of the test above
+    const get = await rider.get("/rider/cards/intents/pi_unknown");
+    expect([get.status, get.body["reason"]]).toEqual([404, "payment_not_found"]);
+    const save = await rider.post("/rider/cards", { paymentMethodId: "pm_missing_1", consent: true });
+    expect([save.status, save.body["reason"]]).toEqual([400, "card_not_found"]);
+    const ctx = { source: "wallet_check" as const, noCount: false };
+    await expect(checkWalletPaymentMethod(fake.card, { method: "apple_pay", paymentMethodId: "pm_missing_2", customerId: "cus_1" }, ctx)).rejects.toMatchObject({ options: { reason: "payment_method_not_available" } });
+    expect(await adoptedMethodFits(db(), fake.card, { riderId: rider.id, method: "apple_pay", paymentMethodId: "pm_missing_3" })).toBe(false);
+    await expect(placeCardHold(db(), { riderId: rider.id, zoneId: "Z001", method: "card", paymentMethodId: "pi_unknown", currency: "SEK", tripId: null, amountMinor: 10_000 }, sim.clock.now, db())).rejects.toMatchObject({ options: { reason: "payment_declined" } });
   });
   it("a 429 with Retry-After waits that long (at most a few seconds) before the one retry", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);

@@ -1,8 +1,12 @@
+import { ApiError } from "../../src/http/errors.js";
 import * as stripeModule from "../../src/payments/stripe.js";
 import { CardDeclined, stripeSignatureHeader, type CardIntent, type StripeApi, type StripeCardApi } from "../../src/payments/stripe.js";
 
 /** Stripe's HTTP 400 refusal (also usable on an older server copy without it, so the proof tests can run there). */
 const StripeRefused: new (code: string) => Error = (stripeModule as unknown as { StripeRefused?: new (code: string) => Error }).StripeRefused ?? class extends Error {};
+
+/** What the real client throws when Stripe does not answer (HTTP 5xx, 429, 401 …). */
+const noAnswer = () => new ApiError("unavailable", "The card payment service did not answer.", { reason: "payments_unavailable" });
 
 /**
  * A Stripe TEST fake for the card flows (Fable 2 payment review tests). It records every call and keeps what "Stripe"
@@ -13,7 +17,7 @@ export type Call = { op: string; [k: string]: unknown };
 
 export function cardFake() {
   const calls: Call[] = [];
-  const holds: Array<{ id: string; status: string; amountMinor: number; currency: string; paymentMethodId: string | null; metadata: Record<string, string>; clientSecret: string }> = [];
+  const holds: Array<{ id: string; status: string; amountMinor: number; currency: string; paymentMethodId: string | null; metadata: Record<string, string>; clientSecret: string; amountReceivedMinor?: number }> = [];
   const made: Array<{ key: string; id: string; status: string }> = [];
   /** The first answer per idempotency key (Stripe keeps it about 24 h and replays it). */
   const answers = new Map<string, CardIntent>();
@@ -34,6 +38,8 @@ export function cardFake() {
     chargeRequiresAction: false,
     /** v0.18.228: the next N cancels fail with an outage. */
     cancelOutages: 0,
+    /** The next N reads of a PaymentIntent fail with an outage. */
+    retrieveOutages: 0,
     /** v0.18.228: the decline code / advice code of a declined charge. */
     chargeDeclineCode: "card_declined",
     chargeAdviceCode: null as string | null,
@@ -70,7 +76,7 @@ export function cardFake() {
     // A wallet pm is on no customer unless it names one ("pm_apple__<rider>").
     // v0.18.228: pm_unattached… = a fresh Apple / Google Pay method from the pay sheet (no customer yet); pm_missing… does not exist.
     async paymentMethod(id) {
-      if (id.startsWith("pm_missing")) throw new Error("No such PaymentMethod");
+      if (id.startsWith("pm_missing")) throw new StripeRefused("resource_missing");
       const walletType = id.startsWith("pm_card") || id.includes("plain") ? undefined : /gp|google/.test(id) ? "google_pay" : /ap|apple/.test(id) ? "apple_pay" : undefined;
       const customerId = id.startsWith("pm_unattached") ? null : id.includes("__") ? `cus_${id.split("__")[1]}` : walletType ? null : `cus_${id.split("__")[1] ?? ""}`;
       // P1 step 8 (b): an id with "_mc_" is a Mastercard ending 4444 (wallet rides show a card other than the default).
@@ -82,7 +88,7 @@ export function cardFake() {
       calls.push({ op: "customer_delete", id });
       if (state.deleteOutages > 0) {
         state.deleteOutages--;
-        throw new Error("stripe outage");
+        throw noAnswer();
       }
     },
     async hold(i) {
@@ -109,7 +115,7 @@ export function cardFake() {
       calls.push({ op: "charge", ...i });
       if (state.chargeOutages > 0) {
         state.chargeOutages--;
-        throw new Error("stripe outage");
+        throw noAnswer();
       }
       // v0.18.228 (debtWallet.hardStop): the decline code and Stripe advice code of a declined charge.
       if (state.declineCharge) throw new (CardDeclined as unknown as new (code: string, advice?: string) => Error)(state.chargeDeclineCode, state.chargeAdviceCode ?? undefined);
@@ -134,12 +140,21 @@ export function cardFake() {
       // v0.18.228 (Fable step-5 FIX 2): the next N cancels fail with an outage (the intent stays as it is).
       if (state.cancelOutages > 0) {
         state.cancelOutages--;
-        throw new Error("stripe outage");
+        throw noAnswer();
       }
       const h = holds.find((x) => x.id === id);
       if (h) h.status = "canceled";
     },
-    async retrieveIntent(id) { const h = holds.find((x) => x.id === id); if (!h) throw new Error("no such intent"); return { ...h }; },
+    async retrieveIntent(id) {
+      calls.push({ op: "retrieve", id });
+      if (state.retrieveOutages > 0) {
+        state.retrieveOutages--;
+        throw noAnswer();
+      }
+      const h = holds.find((x) => x.id === id);
+      if (!h) throw new StripeRefused("resource_missing"); // like Stripe: 404
+      return { ...h };
+    },
     // Like the server's openHolds: held AND waiting for the rider's bank check (Fable 3b: an unfinished check is an orphan too).
     async openHolds() { calls.push({ op: "open_holds" }); return holds.filter((h) => h.status === "requires_capture" || h.status === "requires_action").map((h) => ({ ...h })); },
     async createAccount(i) { calls.push({ op: "account", ...i }); return { id: `acct_${i.driverId}` }; },
@@ -149,7 +164,7 @@ export function cardFake() {
       if (state.probe) await state.probe("payout_schedule");
       if (state.scheduleOutages > 0) {
         state.scheduleOutages--;
-        throw new Error("stripe outage");
+        throw noAnswer();
       }
       if (state.scheduleRefusals > 0) {
         state.scheduleRefusals--;
@@ -173,7 +188,7 @@ export function cardFake() {
       calls.push({ op: "transfer", ...i });
       if (state.transferOutages > 0) {
         state.transferOutages--;
-        throw new Error("stripe outage");
+        throw noAnswer();
       }
       // Like Stripe: a key keeps its first answer (a refusal too, about 24 h).
       if (refusedTransferKeys.has(i.idempotencyKey)) throw new StripeRefused("transfer_refused");
@@ -210,7 +225,7 @@ export function cardFake() {
     calls.length = 0;
     refunds.length = 0;
     paid.clear();
-    Object.assign(state, { scheduleOutages: 0, scheduleRefusals: 0, scheduleLostAnswers: 0, declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeRequiresAction: false, cancelOutages: 0, chargeDeclineCode: "card_declined", chargeAdviceCode: null, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
+    Object.assign(state, { scheduleOutages: 0, scheduleRefusals: 0, scheduleLostAnswers: 0, declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeRequiresAction: false, cancelOutages: 0, retrieveOutages: 0, chargeDeclineCode: "card_declined", chargeAdviceCode: null, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
     refusedTransferKeys.clear();
   };
   const totalPaid = () => [...paid.values()].reduce((a, b) => a + b, 0);

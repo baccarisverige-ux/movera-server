@@ -10,7 +10,7 @@ import { ApiError, badRequest } from "../http/errors.js";
 import { runIdempotent } from "../http/idempotency.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
-import type { StripeCardApi } from "./stripe.js";
+import { StripeRefused, type StripeCardApi } from "./stripe.js";
 
 /**
  * Fable security H2 / fix plan step 4, owner Q1 2026-12-16 (contract.json#cardPayments.cardTestingLimits and
@@ -190,11 +190,18 @@ export async function cardAttempt<T>(db: Db, riderId: string, source: CardAttemp
   }
 }
 
+/** A payment method as Stripe knows it; null = Stripe does not know it (a refusal for the rider). No answer is thrown. */
+export const knownPaymentMethod = (card: StripeCardApi, id: string) =>
+  card.paymentMethod(id).catch((e: unknown) => {
+    if (e instanceof StripeRefused) return null;
+    throw e;
+  });
+
 /** contract walletBinding: an apple_pay / google_pay pm_ must be that wallet type and not another customer's (Stripe read). */
 /** P1 step 8(b): returns the card behind the wallet (brand + last 4) from the same Stripe read, for the trip. */
 export async function checkWalletPaymentMethod(card: StripeCardApi, input: { method: string; paymentMethodId: string; customerId: string }, ctx: AttemptCtx): Promise<{ brand: string; last4: string }> {
-  const pm = await card.paymentMethod(input.paymentMethodId);
-  if (pm.walletType === input.method && (pm.customerId === null || pm.customerId === input.customerId)) return { brand: pm.brand, last4: pm.last4 };
+  const pm = await knownPaymentMethod(card, input.paymentMethodId);
+  if (pm && pm.walletType === input.method && (pm.customerId === null || pm.customerId === input.customerId)) return { brand: pm.brand, last4: pm.last4 };
   ctx.source = "wallet_check";
   throw walletRefused();
 }
@@ -205,8 +212,8 @@ export async function adoptedMethodFits(ex: Executor, card: StripeCardApi, input
     const saved = await ex.selectFrom("rider_cards").select("payment_method_id").where("payment_method_id", "=", input.paymentMethodId).where("rider_id", "=", input.riderId).where("removed_at", "is", null).executeTakeFirst();
     return saved !== undefined;
   }
-  const pm = await card.paymentMethod(input.paymentMethodId);
-  return pm.walletType === input.method;
+  const pm = await knownPaymentMethod(card, input.paymentMethodId);
+  return pm?.walletType === input.method;
 }
 
 /**
