@@ -39,4 +39,17 @@ describe("a message of only spaces", () => {
     expect(written.status).toBe(201);
     expect(written.body["messages"]).toMatchObject([{ text: "I need help." }, { text: "Line one\n\nLine two" }]);
   });
+
+  it("is refused as a staff answer; nothing is written and the person still waits; a real answer is stored trimmed", async () => {
+    const id = (await rider.post("/support/tickets", { ...ticket, text: "Is anybody there?" })).body["ticketId"] as string;
+    const admin = await sim.admin("support", ["Z001"]);
+    await sim.db.updateTable("support_tickets").set({ zone_id: "Z001" }).where("ticket_id", "=", id).execute();
+    for (const extra of [{}, { status: "resolved" }]) expect((await admin.post(`/admin/tickets/${id}/reply`, { text: BLANK, ...extra })).status).toBe(400);
+    const row = await sim.db.selectFrom("support_tickets").select(["status", "waiting_since"]).where("ticket_id", "=", id).executeTakeFirstOrThrow();
+    expect(row.status).toBe("open");
+    expect(row.waiting_since).not.toBeNull();
+    const said = await admin.post(`/admin/tickets/${id}/reply`, { text: "  Yes.\n" });
+    expect(said.status).toBe(200);
+    expect(said.body["messages"]).toMatchObject([{ text: "Is anybody there?" }, { text: "Yes." }]);
+  });
 });
