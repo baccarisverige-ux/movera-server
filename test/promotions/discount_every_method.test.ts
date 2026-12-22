@@ -395,4 +395,35 @@ describe("rules without a test before", () => {
     expect(await promotionsEnabled(sim.db, "FR")).toBe(false);
     expect(await promotionsEnabled(sim.db, "SE"), "setup: this test file switched SE on").toBe(true);
   });
+
+  it("R9: card, a dearer route change before boarding: the booked percent and cap on the new ride part; the end charges that", async () => {
+    const { tripId, discount } = await ride("card");
+    osrm.set({ distance: 16000, duration: 1800 });
+    try {
+      const v = (await rider.trip(tripId))["version"];
+      const quote = await rider.post(`/trips/${tripId}/route-quote`, { expectedVersion: v, dropoff: PLACES.medborgar, stops: [{ address: "Bromma", lat: 59.3544, lng: 17.9415 }] });
+      expect(quote.status, JSON.stringify(quote.body)).toBeLessThan(300);
+      const dearer = minor(quote.body["total"])!;
+      const changed = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, routeQuoteId: quote.body["routeQuoteId"] });
+      expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+      const asked = await driver.trip(tripId);
+      if (asked["routeChange"]?.["status"] === "pending") expect((await driver.command(tripId, "route-change/accept", { changeId: asked["routeChange"]["changeId"] })).status).toBe(200);
+      await sweep();
+      F.reset();
+      await drive(driver, tripId, "in_trip");
+      await finish(tripId);
+      await sweep();
+      const r = await receipt(tripId);
+      expect(minor(r["total"]), "the end is priced on the new route").toBe(dearer);
+      const end = lineOf(r["fareLines"]);
+      expect(end, "a longer ride part gives a larger discount").toBeGreaterThan(discount);
+      const ridePart = (r["fareLines"] as Json[]).filter((l) => ["base", "distance", "time", "stops", "waiting", "surge", "minimum_adjust"].includes(l["code"])).reduce((sum, l) => sum + Number(l["amount"]["amountMinor"]), 0);
+      expect(end).toBe(Math.min(Math.floor((ridePart * 10 + 50) / 100), 5000, Number((await row(tripId)).commission_minor)));
+      expect(F.totalPaid()).toBe(minor(r["total"])! - end);
+      expect(minor(r["cardPart"])).toBe(minor(r["total"])! - end);
+    } finally {
+      osrm.set({ distance: 8000, duration: 1080 });
+    }
+  });
 });
+
