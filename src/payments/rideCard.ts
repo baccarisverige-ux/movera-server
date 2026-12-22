@@ -430,7 +430,15 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
   const holdGone = trip.hold_expires_at !== null && trip.hold_expires_at.getTime() <= now.getTime();
   const hold = holdGone ? 0 : Number(trip.hold_amount_minor ?? 0);
   const dueOf = (refunded: number) => Math.max(0, cardDueOf(trip) - refunded);
-  const due = dueOf(Number(trip.refunded_minor ?? 0));
+  let due = dueOf(Number(trip.refunded_minor ?? 0));
+  // L-HOLD-REFUND-RACE (F14): the ride was read with no lock; a refund may have landed since. The refund is read again
+  // before each capture or charge (no lock held at Stripe), so a refund that is already there lowers what is taken. One
+  // that lands during the Stripe call itself is still taken and queued back by record() below.
+  const dueAgain = async () => {
+    const fresh = await db.selectFrom("trips").select(["status", "payment_status", "fare_minor", "wallet_applied_minor", "fare_lines", "refunded_minor"]).where("trip_id", "=", trip.trip_id).executeTakeFirst();
+    if (fresh) due = Math.min(due, Math.max(0, cardDueOf(fresh) - Number(fresh.refunded_minor ?? 0)));
+    return due;
+  };
   // Deep audit H2 (settled funds): the latest moment the ride's card money is available in Movera's balance. Unknown
   // (Stripe did not say) = SETTLE_FALLBACK_MS after now, so the driver's share is never sent before it is there.
   let availableOn: Date | null = null;
@@ -465,6 +473,7 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
   // Payment audit 7: a capture under Stripe's smallest charge is not sent: the hold is given back and Movera carries the
   // small part (cardDebtSmall.ts). A capture planned before this rule still goes on, and is given back if refused.
   const worth = (amount: number) => (chargeable(amount, trip.currency) ? amount : 0);
+  if (!mainPlan) await dueAgain();
   const take = mainPlan ? (mainPlan.amountMinor ?? Math.min(due, hold)) : worth(Math.min(due, hold));
   if (take > 0 && intentId) {
     const op = await captureOnce(db, card, mainKey, trip.trip_id, { paymentIntentId: intentId, amountMinor: take }, now);
@@ -483,6 +492,7 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
     }
     const key = `ride_capture:${trip.trip_id}:${x.payment_intent_id}`;
     const plan = await plannedOp(db, key);
+    if (!plan) await dueAgain();
     const left = due - captured;
     if (!plan && (worth(Math.min(left, Number(x.amount_minor))) <= 0 || x.hold_expires_at.getTime() <= now.getTime())) {
       await releaseExtra(x);
@@ -516,7 +526,7 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
       seen(op);
     } else if (op.status === "declined") refused = true;
   }
-  const rest = due - captured;
+  const rest = (await dueAgain()) - captured;
   // A rest under Stripe's smallest charge is never sent (cardDebtSmall.ts: Movera carries it).
   if (chargeable(rest, trip.currency) && !refused && trip.payment_method_id && (await tripWalletOffSessionAllowed(db, trip.trip_id))) {
     const extra = await chargeOnceOp(db, card, `ride_extra:${trip.trip_id}:${rest}`, trip.trip_id, { amountMinor: rest, currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_extra", tripId: trip.trip_id } }, now);
