@@ -547,7 +547,8 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   if (row.status === "paid") throw new ApiError("invalid_transition", "This payout is already paid.", { reason: "already_paid" });
   if (row.status === "pending_approval") throw new ApiError("conflict", "This payout's run is not approved yet.", { reason: "run_not_approved" });
   // Company stop (companyStop.ts): the money of a company's driver goes to the company, never marked paid to the driver.
-  await refuseCompanyMember(trx, row.driver_id, "This driver drives for a company and is not its owner: the money goes to the company, so the payout waits.");
+  // One of 0 or less sends the driver nothing (they owe Movera): closed as before.
+  if (Number(row.amount_minor) > 0) await refuseCompanyMember(trx, row.driver_id, "This driver drives for a company and is not its owner: the money goes to the company, so the payout waits.");
   // v0.18.223 (Fable 2026-12-14, 3): a payout Stripe Connect pays (a transfer made, or the driver's account active) is
   // never marked paid by hand too.
   // Fable security H1 (contract.json#cardPayments.transferRefused): a transfer Stripe refused may be closed by the
