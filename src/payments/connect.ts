@@ -69,7 +69,7 @@ export async function driverPayoutAccount(trx: Executor, driverId: string, now: 
     status,
     // v0.18.226 (payoutHold.bankChange.driverApp): DriverPayoutAccount.bankHold while a bank change pause runs.
     ...(await driverBankHoldView(trx, driverId, now)),
-    heldBalance: { amountMinor: paidHere ? 0 : pending + unpaid, currency },
+    heldBalance: { amountMinor: next ? 0 : pending + unpaid, currency }, // also the waiting sum while paused
     // Never a made-up date: null while the payouts are paused (by an admin, after leaving a company, a bank change).
     nextPayoutAt: next?.nextPayoutAt ?? null,
     ...(await payoutPauseView(trx, driverId)),

@@ -565,6 +565,18 @@ describe("the bank", () => {
     expect((await view())["payoutPause"]).toEqual({ reason: "admin" });
   });
 
+  it("paused with an active bank: heldBalance shows the waiting sum; 0 again after the release", async () => {
+    await inCompany(member, null);
+    await account(member);
+    await pendingPayout(member, 4200);
+    const held = async () => (await member.get("/driver/payout-account")).body["heldBalance"]["amountMinor"] as number;
+    expect(await held()).toBe(0);
+    expect((await admin.post(`/admin/drivers/${member.id}/payout-hold`, { held: true, reason: "papers" })).status).toBeLessThan(300);
+    expect(await held()).toBeGreaterThanOrEqual(4200);
+    expect((await admin.post(`/admin/drivers/${member.id}/payout-hold`, { held: false, reason: "done" })).status).toBeLessThan(300);
+    expect(await held()).toBe(0);
+  });
+
   it("a member: the profile says payoutTo fleet, there is no date and no payoutPause", async () => {
     await account(member);
     expect((await member.get("/driver/profile")).body).toMatchObject({ payoutTo: "fleet" });
