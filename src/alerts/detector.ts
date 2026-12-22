@@ -11,6 +11,7 @@ import { liveTrafficOn } from "../maps/liveTraffic.js";
 import { googleUse, readGoogleBudget } from "../maps/googleBudget.js";
 import { serverStripeStatus, type StripeOffReason } from "../payments/stripeKeys.js";
 import { settingsOf as supportSettingsOf } from "../support/desk.js";
+import { SUPPORT_FALLBACK_COUNTRY } from "../support/claims.js";
 import { AlertSettings, hhmm, levelFor, METRIC_UNITS, render, rulesOf, SWEEP_MS, type Level, type Text } from "./kinds.js";
 
 /**
@@ -30,7 +31,7 @@ export const ALERT_SWEEP = "alert_sweep";
 
 type Ref = { tripId?: string; driverId?: string; riderId?: string; incidentId?: string; ticketId?: string; payoutId?: string; refundId?: string; ruleId?: string; documentId?: string; vehicleId?: string };
 /** oldSince (v0.18.31, owner Q-Bj): an SOS / safety alert whose trip ended more than OLD_AFTER_MS ago — kept open, listed as old. */
-export type Cause = { key: string; kind: string; country: string; zoneId: string | null; level: Level; title: Text; detail?: Text; ref: Ref; oldSince?: Date };
+export type Cause = { key: string; kind: string; country: string; zoneId: string | null; level: Level; title: Text; detail?: Text; ref: Ref; oldSince?: Date; since?: Date };
 type Zone = { zone_id: string; country: string; time_zone: string; name: string };
 
 type Ctx = {
@@ -326,15 +327,17 @@ async function riderCauses(ctx: Ctx): Promise<Cause[]> {
     const level = k.on ? levelFor(rate, k.limits, "up") : null;
     if (level) out.push({ key: `rider_cancels:${r.rider_id}`, kind: "rider_cancels", country, zoneId: r.zone_id, level, title: T("{0} cancels {1}% of rides", [name(r.first_name, "Rider"), rate]), detail: T("{0} rides", [Number(r.rides)]), ref: { riderId: r.rider_id } });
   }
-  const tickets = await sql<{ ticket_id: string; zone_id: string | null; country: string | null; opened_by: string; rider: string | null; driver: string | null }>`
-    SELECT s.ticket_id, s.zone_id, s.country, s.opened_by, r.first_name AS rider, d.first_name AS driver
+  // v0.18.231 (alertDesk kind ticket_open): a person waits for an answer, whether somebody has the ticket or not.
+  const tickets = await sql<{ ticket_id: string; zone_id: string | null; country: string | null; driver_id: string | null; rider: string | null; driver: string | null; held_by: string | null; waiting_since: Date }>`
+    SELECT s.ticket_id, s.zone_id, s.country, s.driver_id, r.first_name AS rider, d.first_name AS driver, a.first_name AS held_by, s.waiting_since
       FROM support_tickets s LEFT JOIN riders r ON r.rider_id = s.rider_id LEFT JOIN drivers d ON d.driver_id = s.driver_id
-     WHERE s.status = 'open' AND s.assigned_admin_id IS NULL AND s.opened_by <> 'admin'`.execute(ctx.ex);
+      LEFT JOIN admins a ON a.admin_id = s.assigned_admin_id
+     WHERE s.status = 'open' AND s.waiting_since IS NOT NULL`.execute(ctx.ex);
   for (const t of tickets.rows) {
-    const country = countryOf(ctx, t.zone_id, t.country ?? "SE");
+    const country = countryOf(ctx, t.zone_id, t.country ?? SUPPORT_FALLBACK_COUNTRY);
     const k = settingsOf(ctx, country).kind("ticket_open");
-    const who = t.opened_by === "driver" ? name(t.driver, "Driver") : name(t.rider, "Rider");
-    if (k.on) out.push({ key: `ticket_open:${t.ticket_id}`, kind: "ticket_open", country, zoneId: t.zone_id, level: k.level, title: T("Support ticket from {0}", [who]), detail: T("{0} · {1}", [zoneName(ctx, t.zone_id), t.ticket_id]), ref: { ticketId: t.ticket_id } });
+    const who = t.driver_id ? name(t.driver, "Driver") : name(t.rider, "Rider");
+    if (k.on) out.push({ key: `ticket_open:${t.ticket_id}`, kind: "ticket_open", country, zoneId: t.zone_id, level: k.level, title: T("Support ticket from {0}", [who]), detail: t.held_by ? T("{0} · {1} · {2}", [zoneName(ctx, t.zone_id), t.ticket_id, t.held_by]) : T("{0} · {1}", [zoneName(ctx, t.zone_id), t.ticket_id]), ref: { ticketId: t.ticket_id }, since: t.waiting_since });
   }
   return out;
 }
@@ -679,7 +682,7 @@ async function deletionFollowUpCauses(ctx: Ctx): Promise<Cause[]> {
   const days = new Map<string, number>();
   const out: Cause[] = [];
   for (const t of rows.rows) {
-    const country = countryOf(ctx, t.zone_id, t.country ?? "SE");
+    const country = countryOf(ctx, t.zone_id, t.country ?? SUPPORT_FALLBACK_COUNTRY);
     if (!days.has(country)) days.set(country, (await supportSettingsOf(ctx.ex, country)).deletionFollowUpDays);
     const open = Math.floor((ctx.now.getTime() - t.created_at.getTime()) / DAY);
     if (ctx.now.getTime() - t.created_at.getTime() <= days.get(country)! * DAY) continue;
@@ -738,7 +741,7 @@ async function ruleCauses(ctx: Ctx): Promise<Cause[]> {
 
 /* ------------------------------------------------------------------ what happened when a cause ended (owner A2) */
 
-type LiveRow = { alert_id: string; cause_key: string; kind: string; country: string; zone_id: string | null; level: string; title: string; detail: string; ref: unknown; state: string; cause_live: boolean; old_since: Date | null };
+type LiveRow = { alert_id: string; cause_key: string; kind: string; country: string; zone_id: string | null; level: string; title: string; detail: string; ref: unknown; state: string; cause_live: boolean; old_since: Date | null; updated_at: Date };
 type TripFacts = { status: string; accepted_at: Date | null; updated_at: Date; ended_at: Date | null; payment_status: string | null; driver: string | null };
 type Lookups = { trips: Map<string, TripFacts>; incidents: Map<string, { status: string; resolved_at: Date | null }> };
 
@@ -780,7 +783,7 @@ function solvedText(ctx: Ctx, row: LiveRow, look: Lookups): Text {
   if (row.kind === "few_drivers" || row.kind === "no_driver") return T("Enough drivers again {0}", [at(ctx.now)]);
   if (row.kind === "auto_offline") return T("Back online {0}", [at(ctx.now)]);
   if (row.kind === "doc_expiring") return T("New document approved {0}", [at(ctx.now)]);
-  if (row.kind === "ticket_open") return T("Taken or answered in Support {0}", [at(ctx.now)]);
+  if (row.kind === "ticket_open") return T("Answered in Support {0}", [at(ctx.now)]);
   if (row.kind === "deletion_follow_up") return T("Follow-up ticket solved {0}", [at(ctx.now)]);
   if (row.kind === "rule") return T("The rule no longer holds {0}", [at(ctx.now)]);
   return T("Solved by itself {0}", [at(ctx.now)]);
@@ -859,7 +862,7 @@ export async function sweepAlerts(trx: Trx, now: Date, scope: "all" | "system" =
   const causes = new Map((scope === "system" ? await systemCauses(ctx) : await findAll(ctx)).map((c) => [c.key, c]));
   let live = trx
     .selectFrom("admin_alerts_live")
-    .select(["alert_id", "cause_key", "kind", "country", "zone_id", "level", "title", "detail", "ref", "state", "cause_live", "old_since"])
+    .select(["alert_id", "cause_key", "kind", "country", "zone_id", "level", "title", "detail", "ref", "state", "cause_live", "old_since", "updated_at"])
     .where((eb) => eb.or([eb("state", "!=", "closed"), eb("cause_live", "=", true)]));
   if (scope === "system") live = live.where("kind", "=", "system_health");
   const rows = (await live.execute()) as LiveRow[];
@@ -872,7 +875,8 @@ export async function sweepAlerts(trx: Trx, now: Date, scope: "all" | "system" =
     const cause = causes.get(row.cause_key);
     if (row.state === "closed") {
       // Done by an admin: no new alert while its cause is still there; once it ends, the next one is new.
-      if (cause) handled.add(row.cause_key);
+      // v0.18.231 (ticket_open): a wait that began after it was marked done is a new one, also when the first ended unseen.
+      if (cause && !(cause.since && cause.since > row.updated_at)) handled.add(row.cause_key);
       else endedClosed.push(row.alert_id);
       continue;
     }

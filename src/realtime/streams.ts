@@ -1,3 +1,4 @@
+import { streamOwnerOf, watchOf } from "./sessionWatch.js";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Db } from "../db/db.js";
 import type { ConfigDoc } from "../db/schema.js";
@@ -48,6 +49,7 @@ export async function streamTrip(
   let last = after;
   let running = false;
   let again = false;
+  let told = false;
   const retry = readRetry(() => void pump(), () => stream.closed(), () => giveUpStream(stream));
   stream.onClose(retry.stop);
 
@@ -74,6 +76,12 @@ export async function streamTrip(
           last = Number(row.sequence);
         }
         if (rows.length === 200) again = true;
+        // v0.18.231 (limitedSession.runningRide): a blocked rider's stream ends with the ride, after its last news.
+        else if (viewer === "rider" && access.hideMessage && !told) {
+          told = true;
+          const sessionId = streamOwnerOf(request)?.sessionId;
+          if (sessionId !== undefined) void watchOf(request.server)?.checkSession(sessionId);
+        }
       } while (again && !stream.closed());
       retry.ok();
     } catch (error) {

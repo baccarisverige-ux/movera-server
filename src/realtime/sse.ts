@@ -95,8 +95,8 @@ export function openEventStream(request: FastifyRequest, reply: FastifyReply, he
   const watch = watchOf(request.server);
   if (owner !== undefined && watch !== undefined) {
     closers.push(
-      watch.add(owner, () => {
-        if (!done) raw.write(`: ${SESSION_ENDED_COMMENT}\n\n`);
+      watch.add(owner, (comment = SESSION_ENDED_COMMENT) => {
+        if (!done) raw.write(`: ${comment}\n\n`);
         finish();
       }),
     );

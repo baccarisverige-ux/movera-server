@@ -186,12 +186,12 @@ S["Payout"]["description"] = (S["Payout"].get("description", "") + " v0.18.13: "
 # Refunds the server already served (audit M4): the rider's choice and the admin's Swish / bank list.
 S["RefundDestination"] = s("wallet (back to the Movera wallet at once), swish (SE only) or bank.", enum=["wallet", "swish", "bank"])
 # Fable security C1 (2026-12-15, contract.json#cardPayments.refundDestinationCard): a card refund goes back to the card.
-S["RiderRefundDestination"] = s("wallet, swish, bank (the rider's choice) or card (set by the server: the card part of a refund goes back to the card; never a choice).", enum=["wallet", "swish", "bank", "card"])
+S["RiderRefundDestination"] = s("wallet, swish, bank (the rider's choice; wallet is set by the server for the part paid with Movera credit) or card (set by the server: the card part of a refund goes back to the card; never a choice).", enum=["wallet", "swish", "bank", "card"])
 S["RiderRefund"] = obj({"refundId": ref("Id"), "tripId": ref("Id"), "amount": ref("Money"), "reason": s(), "status": ref("RefundStatus"),
-                         "destination": {"oneOf": [ref("RiderRefundDestination"), {"type": "null"}], "description": "null until the rider chooses; card = back to the card, nothing to choose (no choices)."},
+                         "destination": {"oneOf": [ref("RiderRefundDestination"), {"type": "null"}], "description": "null until the rider chooses (only for what was paid in the car); card = back to the card, nothing to choose (no choices); wallet without a choice = the part paid with Movera credit, already back in her credit (no choices)."},
                          "payoutStatus": {"oneOf": [s(enum=["pending", "paid"]), {"type": "null"}], "description": "Swish / bank only: pending until an admin marks it paid."},
                          "payoutTo": s("Masked account, e.g. Swish ••4567, Bank ••1234."), "paidAt": ref("Timestamp"), "createdAt": ref("Timestamp"),
-                         "choices": arr(ref("RefundDestination"), description="While destination is null: what the rider may choose (SE wallet, swish, bank; FR wallet, bank).")},
+                         "choices": arr(ref("RefundDestination"), description="While destination is null: what the rider may choose (SE wallet, swish, bank; FR wallet, bank). v0.18.245: an old refund that still waits on a ride paid only with credit: only wallet.")},
                         ["refundId", "tripId", "amount", "reason", "status", "destination", "payoutStatus", "createdAt"], "The rider's view of a refund done for one of his trips.")
 S["RiderRefundPage"] = obj({"items": arr(ref("RiderRefund")), "nextCursor": {"oneOf": [s(), {"type": "null"}]}}, ["items", "nextCursor"], "The newest 100; nextCursor is always null.")
 S["SwedishBankAccount"] = obj({"clearingNumber": s(pattern=r"^\d{4,5}$"), "accountNumber": s(pattern=r"^\d{6,12}$"), "holderName": s(minLength=2, maxLength=120)}, ["clearingNumber", "accountNumber", "holderName"])

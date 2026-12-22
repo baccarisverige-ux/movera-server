@@ -23,7 +23,7 @@ const KEEP_DONE_DAYS = 30;
 const MAX_DOC_BYTES = 256 * 1024;
 
 type Event = { at: string; by: string; kind: "take" | "done" | "snooze" | "pass" | "reopen"; text: string; to?: string };
-type RecordRow = { alert_id: string; kind: string; level: "critical" | "important" | "info"; title: string; zone_id: string | null; since: Date; status: "new" | "taken" | "done" | "snoozed"; owner: string | null; snooze_until: Date | null; events: unknown; updated_at: Date };
+type RecordRow = { alert_id: string; kind: string; level: "critical" | "important" | "info"; title: string; zone_id: string | null; country: string | null; since: Date; status: "new" | "taken" | "done" | "snoozed"; owner: string | null; snooze_until: Date | null; events: unknown; updated_at: Date };
 export type AlertInput = { kind: string; level: "critical" | "important" | "info"; title: string; zoneId?: string | undefined; since: string };
 
 const groupOf = (kind: string): Group | undefined => DESK.kindGroups[kind];
@@ -36,11 +36,24 @@ const mayAct = (perms: readonly string[], kind: string) => {
   const group = groupOf(kind);
   return group !== undefined && (perms.includes(DESK.permissions.act[group]) || perms.includes("alerts.manage"));
 };
-/** An alert without zone: Super admins only (as support tickets). */
-const coversZone = (who: Principal, zoneId: string | null) => (zoneId === null ? who.zones.includes("*") : adminCoversZone(who, zoneId));
+/**
+ * v0.18.231 (contract.json#alertDesk.noZoneTickets): the alerts of a ticket without a zone are its country team's (every
+ * admin with a zone in that country) and the Super admins'.
+ */
+const COUNTRY_TEAM_KINDS: readonly string[] = ["ticket_open", "deletion_follow_up"];
+type Where = { kind: string; zone_id: string | null; country: string | null };
+/** `countries`: the countries where the admin has a zone. Any other alert without a zone: Super admins only. */
+const coversAlert = (who: Principal, a: Where, countries: readonly string[]) =>
+  who.zones.includes("*") || (a.zone_id !== null ? adminCoversZone(who, a.zone_id) : a.country !== null && COUNTRY_TEAM_KINDS.includes(a.kind) && countries.includes(a.country));
 
 async function zonesOfCountry(ex: Executor, country: string): Promise<string[]> {
   return (await ex.selectFrom("zones").select("zone_id").where("country", "=", country).execute()).map((z) => z.zone_id);
+}
+
+/** The countries where the admin has a zone. */
+async function countriesOf(ex: Executor, who: Principal): Promise<string[]> {
+  if (who.zones.length === 0) return [];
+  return (await ex.selectFrom("zones").select("country").distinct().where("zone_id", "in", who.zones).execute()).map((z) => z.country);
 }
 
 /** Super admin, or an admin with at least one zone in that country. */
@@ -81,10 +94,10 @@ async function namesOf(ex: Executor): Promise<Map<string, string>> {
 }
 
 /** The records an admin may see in a country: their zones there, the groups they may read; no-zone ones for Super. */
-async function visibleRecords(ex: Executor, who: Principal, countryZones: readonly string[], q: { since?: Date; from?: Date; to?: Date; limit: number }) {
+async function visibleRecords(ex: Executor, who: Principal, country: string, countryZones: readonly string[], q: { since?: Date; from?: Date; to?: Date; limit: number }) {
   const zones = who.zones.includes("*") ? [...countryZones] : countryZones.filter((z) => who.zones.includes(z));
   let query = ex.selectFrom("admin_alert_records").selectAll().where("status", "!=", "new");
-  query = query.where((eb) => (who.zones.includes("*") ? eb.or([eb("zone_id", "in", zones.length ? zones : ["-"]), eb("zone_id", "is", null)]) : eb("zone_id", "in", zones.length ? zones : ["-"])));
+  query = query.where((eb) => (who.zones.includes("*") ? eb.or([eb("zone_id", "in", zones.length ? zones : ["-"]), eb("zone_id", "is", null)]) : eb.or([eb("zone_id", "in", zones.length ? zones : ["-"]), eb.and([eb("zone_id", "is", null), eb("country", "=", country), eb("kind", "in", [...COUNTRY_TEAM_KINDS])])])));
   if (q.since) {
     const since = q.since;
     query = query.where((eb) => eb.or([eb("status", "!=", "done"), eb("updated_at", ">=", since)]));
@@ -149,7 +162,7 @@ async function liveAlerts(ex: Executor, who: Principal, country: string): Promis
   // Solved: the newest per kind, read in index order (migration 0113: country, kind, solved_at DESC, only solved rows),
   // so the read stays small however many solved rows the table holds; then the newest SOLVED_ALERTS_CAP over all kinds.
   // MF3 (v0.18.131): both solved limits read one row more, only to know that the part was cut (alertsMore.solved).
-  const zoneOf = (alias: "o" | "a") => (all ? sql`true` : sql`${sql.ref(`${alias}.zone_id`)} = ANY(${zones}::text[])`);
+  const zoneOf = (alias: "o" | "a") => (all ? sql`true` : sql`(${sql.ref(`${alias}.zone_id`)} = ANY(${zones}::text[]) OR (${sql.ref(`${alias}.zone_id`)} IS NULL AND ${sql.ref(`${alias}.kind`)} = ANY(${[...COUNTRY_TEAM_KINDS]}::text[])))`);
   // MF3 (v0.18.131): open safety alerts have no LIMIT; open other alerts at most OPEN_OTHER_ALERTS_CAP (one more is read
   // to know that the part was cut), Critical first, then the newest since.
   const read = (
@@ -190,7 +203,7 @@ async function liveAlerts(ex: Executor, who: Principal, country: string): Promis
   const solved = solvedAll.slice(0, SOLVED_ALERTS_CAP);
   const rows = [...open, ...solved];
   const alerts = rows
-    .filter((r) => coversZone(who, r.zone_id) && maySee(who, r.kind))
+    .filter((r) => coversAlert(who, r, [country]) && maySee(who, r.kind))
     .map((r) => ({
       alertId: r.alert_id,
       causeKey: r.cause_key,
@@ -222,7 +235,7 @@ async function liveBook(ex: Executor, who: Principal, country: string) {
 export async function alertBook(ex: Executor, who: Principal, country: string, now: Date) {
   const countryZones = await assertCountry(ex, who, country);
   const book = await bookRow(ex, country);
-  const rows = await visibleRecords(ex, who, countryZones, { since: new Date(now.getTime() - KEEP_DONE_DAYS * 86_400_000), limit: 500 });
+  const rows = await visibleRecords(ex, who, country, countryZones, { since: new Date(now.getTime() - KEEP_DONE_DAYS * 86_400_000), limit: 500 });
   const quiet = await ex.selectFrom("admin_alert_quiet").selectAll().where("admin_id", "=", who.subjectId).executeTakeFirst();
   const names = await namesOf(ex);
   const mutes = Object.fromEntries(Object.entries((book.mutes ?? {}) as Record<string, { until: string; by: string }>).filter(([, m]) => Date.parse(m.until) > now.getTime()));
@@ -241,7 +254,7 @@ export async function alertBook(ex: Executor, who: Principal, country: string, n
 
 export async function alertHistory(ex: Executor, who: Principal, input: { country: string; from?: string | undefined; to?: string | undefined }) {
   const countryZones = await assertCountry(ex, who, input.country);
-  const rows = await visibleRecords(ex, who, countryZones, { ...(input.from ? { from: new Date(input.from) } : {}), ...(input.to ? { to: new Date(input.to) } : {}), limit: 5000 });
+  const rows = await visibleRecords(ex, who, input.country, countryZones, { ...(input.from ? { from: new Date(input.from) } : {}), ...(input.to ? { to: new Date(input.to) } : {}), limit: 5000 });
   const names = await namesOf(ex);
   return { items: rows.map((r) => recordView(r, names)) };
 }
@@ -259,16 +272,18 @@ export async function alertCommand(trx: Trx, who: Principal, alertId: string, in
   const found = await liveAlertRow(trx, alertId);
   if (found) input = { kind: found.kind, level: found.level, title: found.title, since: found.since.toISOString(), ...(found.zone_id ? { zoneId: found.zone_id } : {}) };
   if (INCIDENT_KINDS.includes(input.kind)) throw new ApiError("invalid_transition", "Take, pass and solve this alert in Incidents.", { reason: "alert_in_incidents" });
+  // Only the server says whose country an alert without a zone is.
+  const country = found && !found.zone_id && COUNTRY_TEAM_KINDS.includes(found.kind) ? found.country : null;
   // The row exists before anyone acts, so two admins acting at once queue on its lock (checker HIGH).
   await trx
     .insertInto("admin_alert_records")
-    .values({ alert_id: alertId, kind: input.kind, level: input.level, title: input.title, zone_id: input.zoneId ?? null, since: new Date(input.since), status: "new", owner: null, events: "[]", updated_at: now })
+    .values({ alert_id: alertId, kind: input.kind, level: input.level, title: input.title, zone_id: input.zoneId ?? null, country, since: new Date(input.since), status: "new", owner: null, events: "[]", updated_at: now })
     .onConflict((oc) => oc.column("alert_id").doNothing())
     .execute();
   const row = (await trx.selectFrom("admin_alert_records").selectAll().where("alert_id", "=", alertId).forUpdate().executeTakeFirstOrThrow()) as RecordRow;
   // The zone and kind the server stored first are the alert's; what a later call sends is not trusted.
   const kind = row.kind;
-  if (!coversZone(who, row.zone_id)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+  if (!coversAlert(who, row, row.country !== null ? await countriesOf(trx, who) : [])) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
   if (!mayAct(who.perms ?? [], kind)) throw new ApiError("forbidden", "You may not act on this kind of alert.", { reason: "permission_missing" });
   const at = now.toISOString();
   const me = who.subjectId;
@@ -296,10 +311,10 @@ export async function alertCommand(trx: Trx, who: Principal, alertId: string, in
       break;
     case "pass": {
       if (command.to === me) throw badRequest("Pick another admin.", "assignee_not_allowed");
-      const country = row.zone_id ? (await trx.selectFrom("zones").select("country").where("zone_id", "=", row.zone_id).executeTakeFirst())?.country : null;
-      const pool = country ? await colleagues(trx, await zonesOfCountry(trx, country)) : (await colleagues(trx, [])).filter((p) => p.zones.includes("*"));
+      const passCountry = row.zone_id ? (await trx.selectFrom("zones").select("country").where("zone_id", "=", row.zone_id).executeTakeFirst())?.country : row.country;
+      const pool = passCountry ? await colleagues(trx, await zonesOfCountry(trx, passCountry)) : (await colleagues(trx, [])).filter((p) => p.zones.includes("*"));
       const target = pool.find((p) => p.adminId === command.to);
-      const covers = target && (target.zones.includes("*") || (row.zone_id !== null && target.zones.includes(row.zone_id)));
+      const covers = target && (target.zones.includes("*") || (row.zone_id === null ? row.country !== null : target.zones.includes(row.zone_id)));
       if (!target || !covers || !mayAct(target.perms, kind)) throw badRequest("That admin cannot get this alert.", "assignee_not_allowed");
       next = { status: "taken", owner: command.to, snooze_until: null };
       events.push({ at, by: me, kind: "pass", text: `Passed to ${target.name ?? "Admin"}`, to: command.to });
@@ -313,8 +328,8 @@ export async function alertCommand(trx: Trx, who: Principal, alertId: string, in
     .execute();
   await audit(trx, { adminId: me, action: `alert.${command.verb}`, targetType: "alert", targetId: alertId, zoneId: row.zone_id, detail: { kind, ...(command.verb === "pass" ? { to: command.to } : {}), ...(command.verb === "snooze" ? { minutes: command.minutes } : {}) }, at: now });
   // Checker LOW: an alert without a zone answers with its own country's book (server alerts carry it).
-  const country = row.zone_id ? (await trx.selectFrom("zones").select("country").where("zone_id", "=", row.zone_id).executeTakeFirst())?.country ?? "SE" : found?.country ?? "SE";
-  return alertBook(trx, who, country, now);
+  const book = row.zone_id ? (await trx.selectFrom("zones").select("country").where("zone_id", "=", row.zone_id).executeTakeFirst())?.country ?? "SE" : row.country ?? found?.country ?? "SE";
+  return alertBook(trx, who, book, now);
 }
 
 export async function setMute(trx: Trx, who: Principal, country: string, kind: string, minutes: number | null, now: Date) {

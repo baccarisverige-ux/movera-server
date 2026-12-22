@@ -101,7 +101,7 @@ describe("scenario 5: decline, offer timeout, reassignment, no drivers, search e
     }
   });
 
-  it("with only the search end (no busy step), a live search goes on past maxWaitMin (10 min) until the rider cancels", async () => {
+  it("with only the search end (no busy step), a live search goes on past maxWaitMin (10 min) until its own limit (15 min, owner 2026-12-22) or the rider cancels", async () => {
     await sim.publish(owner, "dispatch", "Z001", (doc) => ({ ...doc, waiting: doc["waiting"].map((w: { kind: string }) => (w.kind === "busy" || w.kind === "keep_waiting" ? { ...w, on: false } : w)) }));
     await setOnline(a, false);
     await setOnline(b, false);
@@ -111,7 +111,7 @@ describe("scenario 5: decline, offer timeout, reassignment, no drivers, search e
       expect(["searching", "offered"]).toContain((await rider.trip(tripId)).status);
       await sim.advance(5 * 60);
       expect(["searching", "offered"]).toContain((await rider.trip(tripId)).status);
-      expect(await sim.db.selectFrom("timers").select("kind").where("ref_id", "=", tripId).where("kind", "=", "search_end").execute()).toEqual([]);
+      expect(await sim.db.selectFrom("timers").select("kind").where("ref_id", "=", tripId).where("kind", "=", "search_end").execute()).toEqual([{ kind: "search_end" }]);
       await rider.command(tripId, "cancel", { reasonCode: "plans_changed" });
       // A cancelled trip is not active: the rider can book again; Keep waiting on it is refused.
       expect((await rider.get("/rider/trips/active")).status).toBe(204);
@@ -123,7 +123,7 @@ describe("scenario 5: decline, offer timeout, reassignment, no drivers, search e
     }
   });
 
-  it("keep waiting on a live ride: 200, the search simply goes on (it has no end to move)", async () => {
+  it("keep waiting on a live ride: 200, the search simply goes on (its end does not move)", async () => {
     await sim.publish(owner, "dispatch", "Z001", (doc) => ({ ...doc, noDriverNearby: { on: false, afterSec: 300 }, waiting: doc["waiting"].map((w: { kind: string }) => (w.kind === "busy" ? { ...w, on: false } : { ...w, on: w.kind === "keep_waiting" || w.kind === "alert_admin" })) }));
     await setOnline(a, false);
     await setOnline(b, false);

@@ -42,22 +42,22 @@ beforeEach(async () => {
 });
 
 describe("job 19: alerts for support tickets", () => {
-  it("a driver's new ticket (with a zone) is an open alert for the zone's support admin, level info", async () => {
+  it("a driver's new ticket (with a zone) is an open alert for the zone's support admin, level critical (ticketOpenRelease)", async () => {
     const id = await write(driver);
-    expect(await alertsFor(agent, id)).toMatchObject([{ kind: "ticket_open", level: "info", zoneId: "Z001" }]);
+    expect(await alertsFor(agent, id)).toMatchObject([{ kind: "ticket_open", level: "critical", zoneId: "Z001" }]);
   });
 
-  it("the admin setting makes the same alert critical, the level that rings", async () => {
+  it("the admin setting makes the same alert info, a level that does not ring", async () => {
     const id = await write(driver);
     const set = async (kinds: Json) => {
       const { rev } = (await owner.get("/admin/alerts/book?country=SE")).body;
       expect((await owner.put("/admin/alerts/settings", { country: "SE", expectedRev: rev, settings: { kinds } })).status).toBe(200);
     };
-    await set({ ticket_open: { on: true, level: "critical" } });
+    await set({ ticket_open: { on: true, level: "info" } });
     try {
-      expect(await alertsFor(agent, id)).toMatchObject([{ kind: "ticket_open", level: "critical" }]);
+      expect(await alertsFor(agent, id)).toMatchObject([{ kind: "ticket_open", level: "info" }]);
     } finally {
-      await set({ ticket_open: { on: true, level: "info" } });
+      await set({ ticket_open: { on: true, level: "critical" } });
     }
   });
 

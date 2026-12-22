@@ -384,19 +384,21 @@ describe("B1.33: a zone-less ticket can be assigned and auto-sorted to its count
     expect((await putSettings(owner, { ...se, topics: se["topics"].map((x: Json) => (x["code"] === "lost_item" ? { ...x, assignTo: lostAgent.id } : x)) })).status).toBe(200);
     const id = await zoneLess("+46709990002", "lost_item");
     expect((await owner.get(`/admin/tickets/${id}`)).body["assignedTo"]).toMatchObject({ adminId: lostAgent.id });
-    // a ticket without a country (unknown prefix) reads the SE defaults but is not sorted to an SE-zone admin
+    // v0.18.231: a ticket without a country (unknown prefix) is Sweden's, so it is sorted by Sweden's topics too
     const noCountry = await zoneLess("+4930999001", "lost_item");
     expect((await sim.db.selectFrom("support_tickets").select("country").where("ticket_id", "=", noCountry).executeTakeFirstOrThrow()).country).toBeNull();
-    expect((await owner.get(`/admin/tickets/${noCountry}`)).body["assignedTo"]).toBeUndefined();
+    expect((await owner.get(`/admin/tickets/${noCountry}`)).body["assignedTo"]).toMatchObject({ adminId: lostAgent.id });
     await putSettings(owner, se);
   });
 
-  it("a ticket without a country can be handed only to an all-zones admin", async () => {
+  it("a ticket without a country is the Swedish team's (v0.18.231, supportDesk.fallbackCountry)", async () => {
     const id = await zoneLess("+4930999002");
     const seAgent = await sim.admin("support", ["Z001"]);
-    expect((await seAgent.get(`/admin/tickets/${id}`)).body["reason"]).toBe("zone_out_of_scope");
-    const refused = await owner.post(`/admin/tickets/${id}/assign`, { adminId: seAgent.id, reason: "x" });
-    expect(refused.body["reason"]).toBe("assignee_not_allowed");
+    const frAgent = await sim.admin("support", ["FR-PC"]);
+    expect((await frAgent.get(`/admin/tickets/${id}`)).body["reason"]).toBe("zone_out_of_scope");
+    expect((await owner.post(`/admin/tickets/${id}/assign`, { adminId: frAgent.id, reason: "x" })).body["reason"]).toBe("assignee_not_allowed");
+    expect((await owner.post(`/admin/tickets/${id}/assign`, { adminId: seAgent.id, reason: "x" })).status).toBe(200);
+    expect((await seAgent.post(`/admin/tickets/${id}/leave`, {})).status).toBe(200);
     expect((await owner.post(`/admin/tickets/${id}/assign`, { adminId: agent.id, reason: "All zones" })).body["assignedTo"]["adminId"]).toBe(agent.id);
   });
 });

@@ -17,7 +17,7 @@ import type { BiometricDevicesTable, BiometricStatusTable, BiometricTokenHistory
 import type { BonusCampaignsTable, BonusProgressTable, BonusTripsCountedTable, BonusRiderDaysTable } from "./bonuses.js";
 import type { DocumentConfirmationsTable, FleetLicenceNumberHistoryTable } from "./documentNumbers.js";
 import type { RiderFeesTable, EarningsEntriesTable, PayoutsTable, WalletEntriesTable, RefundsTable, ReceiptSequencesTable } from "./payments.js";
-import type { MoveraSendsTable, SupportTicketsTable, SupportSettingsTable, AdminAlertBookTable, AdminAlertRecordsTable, AdminAlertQuietTable, AdminIncidentSettingsTable, ReviewRulesTable, ReviewPeopleTable, TicketMessagesTable, IncidentsTable, IncidentEventsTable } from "./support.js";
+import type { MoveraSendsTable, SupportTicketsTable, TicketAutoSentTable, SupportSettingsTable, AdminAlertBookTable, AdminAlertRecordsTable, AdminAlertQuietTable, AdminIncidentSettingsTable, ReviewRulesTable, ReviewPeopleTable, TicketMessagesTable, IncidentsTable, IncidentEventsTable } from "./support.js";
 
 export interface Database {
   bonus_campaigns: BonusCampaignsTable;
@@ -136,6 +136,7 @@ export interface Database {
   support_tickets: SupportTicketsTable;
   movera_sends: MoveraSendsTable;
   ticket_messages: TicketMessagesTable;
+  ticket_auto_sent: TicketAutoSentTable;
   support_settings: SupportSettingsTable;
   admin_alert_book: AdminAlertBookTable;
   reservation_policy: ReservationPolicyTable;

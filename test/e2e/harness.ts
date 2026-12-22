@@ -1,6 +1,7 @@
 import { OsrmRouter } from "../../src/maps/routing.js";
 import type { StripeApi } from "../../src/payments/stripe.js";
 import type { CodeSmsSender } from "../../src/sms/elks.js";
+import { SESSION_REVOKED_CHANNEL } from "../../src/auth/sessionCache.js";
 import { ADMIN_EVENTS_CHANNEL } from "../../src/realtime/adminEvents.js";
 import { TEST_CODE } from "../../src/auth/service.js";
 import { DISPATCH_EVENTS_CHANNEL } from "../../src/dispatch/feed.js";
@@ -110,7 +111,7 @@ export class Sim {
     });
     sim.env = env;
     await prepareTestWeek(db, env, { info: (data, message) => sim.startLog.push({ data, message }) }, { now: sim.clock.now });
-    sim.hub = new NotificationHub(sim.database.url, [TRIP_EVENTS_CHANNEL, CONFIG_CHANNEL, OFFER_EVENTS_CHANNEL, INCIDENT_EVENTS_CHANNEL, DISPATCH_EVENTS_CHANNEL, ADMIN_EVENTS_CHANNEL]);
+    sim.hub = new NotificationHub(sim.database.url, [TRIP_EVENTS_CHANNEL, CONFIG_CHANNEL, OFFER_EVENTS_CHANNEL, INCIDENT_EVENTS_CHANNEL, DISPATCH_EVENTS_CHANNEL, ADMIN_EVENTS_CHANNEL, SESSION_REVOKED_CHANNEL]);
     await sim.hub.start();
     if (options.poolMax !== undefined) sim.serverDb = createDb(createPool(sim.database.url, options.poolMax));
     sim.app = await buildApp({ env, logger: false, db: sim.serverDb ?? db, clock: () => sim.clock.now, hub: sim.hub, ...(options.router ? { router: options.router } : options.osrmUrl ? { router: new OsrmRouter(options.osrmUrl) } : {}), ...(options.sms ? { sms: options.sms } : {}), ...(options.signInSms ? { signInSms: options.signInSms } : {}), ...(options.stripe ? { stripe: options.stripe } : {}) });

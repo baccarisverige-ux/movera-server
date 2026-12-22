@@ -747,6 +747,26 @@ export async function each<T>(db: Db, now: Date, items: readonly T[], id: (item:
 }
 
 /**
+ * L-EXTRA-HOLD-LEFT (2026-12-22): a card ride Movera credit covered has no main hold, so the settling above never sees the
+ * extra hold a raise or a dearer route placed. Once the ride has ended and the card owes nothing (no paid end, or a price
+ * the credit and refunds cover), that hold goes to the release queue; one past its bank time is only closed (settleTrip's
+ * rule). Kept: a going ride, a ride with a main hold, a paid end with a card part left, and any ride with a capture or
+ * charge that is not refused (sent without an answer, or done and not yet written on the hold). A fee of such a ride is in
+ * her wallet (chargeRiderFee), never on this hold. No charge, no capture. Old ones too, `limit` per run.
+ */
+async function releaseLeftExtras(db: Db, now: Date, limit: number): Promise<void> {
+  await sql`
+    UPDATE trip_card_holds SET status = CASE WHEN hold_expires_at > ${now} THEN 'to_release' ELSE 'released' END
+     WHERE status = 'held' AND payment_intent_id IN (
+       SELECT h.payment_intent_id FROM trip_card_holds h JOIN trips t ON t.trip_id = h.trip_id
+        WHERE h.status = 'held' AND t.ended_at IS NOT NULL AND t.card_state IS NULL AND t.payment_intent_id IS NULL
+          AND ((t.status <> 'completed' AND coalesce(t.payment_status, '') NOT IN ('captured', 'partially_refunded', 'refunded'))
+               OR t.fare_minor - coalesce(t.wallet_applied_minor, 0) - t.refunded_minor <= 0)
+          AND NOT EXISTS (SELECT 1 FROM card_ops o WHERE o.ref_id = t.trip_id AND o.kind IN ('capture', 'charge') AND o.status <> 'declined')
+        ORDER BY h.created_at LIMIT ${limit} FOR UPDATE OF h SKIP LOCKED)`.execute(db);
+}
+
+/**
  * The card sweep (one run): ended trips still held are settled, holds about to end are renewed, debts due are retried.
  * Fable deep audit C1 / H3: run with NO transaction (the timer's prepare step). Candidates are read without locks;
  * each item is its own claim (outbox row), Stripe call and short record transaction, so a failure of one item never
@@ -785,6 +805,7 @@ export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settle
     .limit(limit)
     .execute();
   out.renewed = await each(db, now, ending, (t) => t.trip_id, (trip) => renewHold(db, card, trip as HeldTrip, now));
+  await releaseLeftExtras(db, now, limit).catch((e: Error) => console.warn(JSON.stringify({ msg: "card job: left extra holds not released; tried again next run", error: e.message.slice(0, 200) })));
   // Owner rule 2026-12-14: extra holds of refused / withdrawn / expired route changes are cancelled.
   const toRelease = await db.selectFrom("trip_card_holds").select(["payment_intent_id"]).where("status", "=", "to_release").where(notBackedOff(sql<string>`trip_card_holds.payment_intent_id`, now)).orderBy("created_at").limit(limit).execute();
   await each(db, now, toRelease, (x) => x.payment_intent_id, async (x) => {
