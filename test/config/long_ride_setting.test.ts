@@ -49,6 +49,7 @@ beforeAll(async () => {
   sup = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
   config = (await adminSession(app, database.db, "config", { now: clock.now })).headers;
   await set(Z1, undefined);
+  await database.db.insertInto("invoice_settings").values({ country: "SE", vat_rate_pct: 6, line_rules: JSON.stringify({ delay: { rule: "country_rate" } }), version: 1 } as never).execute();
 });
 afterAll(async () => {
   await app.close();
@@ -144,7 +145,6 @@ describe("the VAT rule of the line for a longer ride", () => {
   const rate = { rule: "country_rate" };
   it("cannot be taken away while a zone of the country has the question on; fine when none has", async () => {
     await set(Z1, { mode: "on" });
-    expect((await save({ lineRules: { base: rate }, vatRatePct: 6 })).statusCode, "it was never there: any save is fine").toBe(200);
     expect((await save({ lineRules: { base: rate, delay: rate }, vatRatePct: 6 })).statusCode).toBe(200);
     const before = await now();
     for (const change of [{ lineRules: { base: rate } }, { lineRules: {} }, { vatRatePct: null }]) {
@@ -159,5 +159,24 @@ describe("the VAT rule of the line for a longer ride", () => {
       await set(Z1, { mode });
       expect((await save({ lineRules: { base: rate } })).statusCode, mode).toBe(200);
     }
+  });
+
+  it("mode on without it: 400 on a save, a publish of a waiting draft and a restore; measure needs none", async () => {
+    const rules = (line_rules: Doc, vat_rate_pct: number | null = 6) => database.db.updateTable("invoice_settings").set({ line_rules: JSON.stringify(line_rules), vat_rate_pct } as never).where("country", "=", "SE").execute();
+    await rules({ delay: rate });
+    const on = await set(Z1, { mode: "on" });
+    const off = await set(Z1, { mode: "off" });
+    expect((await put(sup, Z1, (d) => ({ ...d, longRide: { mode: "on" } }))).statusCode).toBe(200); // waits as a draft
+    const no = (res: { statusCode: number; json: () => Doc; body: string }) => expect([res.statusCode, res.json()["reason"], String(res.json()["message"]).includes("VAT rule")], res.body).toEqual([400, "invalid_document", true]);
+    for (const [r, pct] of [[{}, 6], [{ delay: rate }, null]] as const) {
+      await rules(r, pct);
+      no(await publish(sup, Z1));
+      no(await put(sup, Z1, (d) => ({ ...d, longRide: { mode: "on", extraMinutes: 50 } })));
+      no(await call(app, "POST", `${URL_}/restore`, sup, { ...Z1, version: on, expectedVersion: off }));
+      expect([await liveMode("Z001"), (await read(Z1)).liveVersion]).toEqual(["off", off]);
+    }
+    await database.db.deleteFrom("invoice_settings").where("country", "=", "SE").execute();
+    no(await publish(sup, Z1));
+    await set(Z1, { mode: "measure" });
   });
 });

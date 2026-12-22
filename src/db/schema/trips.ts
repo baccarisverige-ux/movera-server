@@ -125,6 +125,8 @@ export interface TripsTable {
   long_ride: ColumnType<unknown, string | null | undefined, string | null>;
   /** v0.18.236: the car was first seen off its route with the rider on board (admin only). */
   left_route_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** v0.18.236: what "longer" is measured from after a route change with the rider on board (trips/longRide.ts planOf). */
+  long_ride_plan: ColumnType<unknown, string | null | undefined, string | null>;
   /** v0.18.13 (G5-8): the latest heading-to-pickup check. */
   heading_check: ColumnType<unknown, string | null | undefined, string | null>;
   /** v0.18.17 (contract.json#bookLater): the booked ride's plan (reservations/service.ts ReservationState). */

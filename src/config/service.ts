@@ -27,7 +27,7 @@ import { arrivedDistanceProblem } from "../trips/ride/settings.js";
 import { geofenceProblem } from "../trips/ride/geofence.js";
 import { checkEmergencyNumbers } from "./emergencyNumbers.js";
 import { checkSosContactsSms } from "../safety/sosContactsSms.js";
-import { checkLongRideAdmin, liveOf, longRideOnInStandard, withStandardLongRide } from "./longRideGuard.js";
+import { checkLongRideAdmin, checkLongRideOn, liveOf, longRideOnInStandard, withStandardLongRide } from "./longRideGuard.js";
 import { checkSmsSignIn, checkSmsSignInOther, otherSettingIn } from "../auth/smsSignIn.js";
 import { biometricSettingOf, checkBiometricSignIn, revokeKeptBiometricOfCountry } from "../auth/biometric.js";
 import { registerApprovalHandler } from "../admin/approvals.js";
@@ -374,6 +374,7 @@ export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string
     const before = current.document ?? (await liveOf(trx, input.doc, input.zoneId, standardKey(zone.country)));
     if (current.document === null) input = { ...input, document: withStandardLongRide(input.doc, before, input.document, input.removeKeys ?? []) };
     checkLongRideAdmin(input.doc, before, input.document, input.role);
+    await checkLongRideOn(trx, zone.country, input.document);
   }
   // v0.8.1 §6.5: tips, raise steps and driver bonus limits come from the scope's rules (its own, else the standard).
   const rules = await liveRules(trx, input.zoneId);
@@ -436,7 +437,10 @@ export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: st
   // v0.18.226 P1 step 8 (contract.json#cardPayments.cardNeedsTwoFactor, Fable A1-A4): card ON publishes (and restores) only while two-step sign-in is required for every admin.
   if ((input.doc === "rider_app_config" || input.doc === "driver_app_config") && cardOnIn(document) && !(await totpRequiredLocked(trx))) throw badRequest(CARD_NEEDS_TWO_FACTOR, "card_needs_two_factor");
   // v0.18.236 (longRideGuard.ts): a super admin's waiting draft also goes live only by a super admin.
-  if (input.doc === "driver_app_config") checkLongRideAdmin(input.doc, await liveOf(trx, input.doc, input.zoneId, standardKey(zone.country)), document, input.role);
+  if (input.doc === "driver_app_config") {
+    checkLongRideAdmin(input.doc, await liveOf(trx, input.doc, input.zoneId, standardKey(zone.country)), document, input.role);
+    await checkLongRideOn(trx, zone.country, document);
+  }
   const json = JSON.stringify(document);
   // Fable round 1 (v0.18.199, P1): the Face ID keepAfterSignOut switch as it was live before this publish.
   const keptBefore = input.doc === "country_rules" && zone.kind === "standard" ? biometricSettingOf((await trx.selectFrom("config_live").select("document").where("doc", "=", "country_rules").where("zone_id", "=", input.zoneId).executeTakeFirst())?.document).keepAfterSignOut : false;

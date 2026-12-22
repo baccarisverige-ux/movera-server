@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import type { ConfigDoc } from "../db/schema.js";
 import type { Trx } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
@@ -40,13 +41,35 @@ export function withStandardLongRide(doc: ConfigDoc, standard: unknown, sent: un
 export const longRideOnInStandard = (doc: ConfigDoc, kind: string, document: unknown): boolean =>
   doc === "driver_app_config" && kind === "standard" && ((document as Doc | null | undefined)?.[KEY] as Doc | undefined)?.["mode"] === "on";
 
+type VatSettings = { vatRatePct: number | null; lineRules: Record<string, { rule: string }> };
+const hasDelayRule = (s: VatSettings) => { const r = s.lineRules["delay"]; return r !== undefined && (r.rule !== "country_rate" || s.vatRatePct !== null); };
+const lockInvoiceSettings = (trx: Trx, country: string) => sql`SELECT pg_advisory_xact_lock(hashtext(${`invoice_settings:${country}`}))`.execute(trx);
+
+/**
+ * The list of car types that are never asked holds known ones only. Mode "on" (saved, published or restored) needs that
+ * list in France (empty on purpose is fine) and the VAT rule everywhere: without it a ride with the line gets no invoice.
+ */
+export async function checkLongRideOn(trx: Trx, country: string, document: unknown): Promise<void> {
+  const own = (document as Doc | null | undefined)?.[KEY] as Doc | null | undefined;
+  const never = own?.["neverCategories"];
+  if (Array.isArray(never) && never.length > 0) {
+    const known = (await trx.selectFrom("categories").select("category_id").where("category_id", "in", never.map(String)).execute()).map((c) => c.category_id);
+    const unknown = never.map(String).filter((c) => !known.includes(c));
+    if (unknown.length > 0) throw new ApiError("invalid_request", `There is no car type ${unknown.join(", ")}. Choose from the list of car types.`, { reason: "invalid_document" });
+  }
+  if (own?.["mode"] !== "on") return;
+  if (country === "FR" && !Array.isArray(never)) throw new ApiError("invalid_request", "In France, first say which car types are never asked about a much longer ride (taxis). An empty list is allowed.", { reason: "invalid_document" });
+  await lockInvoiceSettings(trx, country); // a save of the invoice settings at the same moment waits, or is seen
+  const row = await trx.selectFrom("invoice_settings").select(["vat_rate_pct", "line_rules"]).where("country", "=", country).executeTakeFirst();
+  if (row && hasDelayRule({ vatRatePct: row.vat_rate_pct === null ? null : Number(row.vat_rate_pct), lineRules: (row.line_rules ?? {}) as VatSettings["lineRules"] })) return;
+  throw new ApiError("invalid_request", 'Set the VAT rule for the line "Longer ride" in the invoice settings of this country first. Without it these rides get no invoice.', { reason: "invalid_document" });
+}
+
 /**
  * v0.18.236 (contract.json#longRide.price.line): the invoice line "delay" of a longer ride needs its country's VAT rule.
  * While a zone of the country has the question on, a save of the invoice settings must not take that rule away (also not
  * the country's rate it uses). A rule that was not there before is not taken away.
  */
-type VatSettings = { vatRatePct: number | null; lineRules: Record<string, { rule: string }> };
-const hasDelayRule = (s: VatSettings) => { const r = s.lineRules["delay"]; return r !== undefined && (r.rule !== "country_rate" || s.vatRatePct !== null); };
 export async function checkDelayRuleKept(trx: Trx, country: string, now: VatSettings, next: VatSettings): Promise<void> {
   if (!hasDelayRule(now) || hasDelayRule(next)) return;
   const live = await trx.selectFrom("config_live").innerJoin("zones", "zones.zone_id", "config_live.zone_id").select(["zones.name", "config_live.document"]).where("config_live.doc", "=", "driver_app_config").where("zones.country", "=", country).orderBy("zones.zone_id").execute();

@@ -34,6 +34,7 @@ beforeEach(async () => {
   app = await testWorld(database.db, database.url, clock);
   admin = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
   await database.db.insertInto("config_live").values({ doc: "driver_app_config", zone_id: "Z001", version: 1, document: JSON.stringify(driverDoc), published_at: clock.now, published_by: null }).execute();
+  await database.db.insertInto("invoice_settings").values({ country: "SE", vat_rate_pct: 6, line_rules: JSON.stringify({ delay: { rule: "country_rate" } }), version: 1 } as never).execute(); // mode on needs the VAT rule
 });
 afterAll(async () => {
   await app.close();

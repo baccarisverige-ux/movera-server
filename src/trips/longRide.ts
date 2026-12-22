@@ -35,7 +35,7 @@ const LR = (contract as unknown as { longRide: { settings: { ranges: Record<stri
 const DEFAULTS = (contract as unknown as { configDefaults: { longRide: Settings } }).configDefaults.longRide;
 export const LONG_RIDE_REMIND = "long_ride_remind";
 
-export type Settings = Omit<Required<LongRideSettings>, "on" | "maxAsks"> & { mode: "off" | "measure" | "on"; reminderMinutes: number };
+export type Settings = Omit<Required<LongRideSettings>, "on" | "maxAsks"> & { mode: "off" | "measure" | "on"; reminderMinutes: number; neverCategories?: string[] };
 
 /** settings.save: a field left out = its default; any wrong value = off; a stored maxRaisePercent above 50 counts as 50. */
 export function longRideSettingsOf(doc: unknown): Settings {
@@ -49,7 +49,8 @@ export function longRideSettingsOf(doc: unknown): Settings {
     const v = out[k];
     return v === null ? LR.settings.nullable.includes(k) : typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
   });
-  return good ? out : { ...out, mode: "off" };
+  const list = out.neverCategories === undefined || (Array.isArray(out.neverCategories) && out.neverCategories.every((c) => typeof c === "string"));
+  return good && list ? out : { ...out, mode: "off" };
 }
 
 /** GET /driver/config without the setting: the server's own (contract.json#longRide.settings.where). */
@@ -74,26 +75,44 @@ async function pricer(ex: Executor, trip: TripRow) {
     priceFare(doc, { categoryId: trip.category_id, km, minutes, kind: trip.kind, surgeMultiplier: Number(trip.surge_multiplier), stopWaitSeconds: stops, ...extrasOf(trip.price_extras as Record<string, unknown>) });
 }
 
+type Plan = { seconds: number; meters: number | null };
+/**
+ * What "longer" is measured from: the plan of the price she has now. That plan runs from the pickup, so after a route
+ * change with the rider on board (trips.long_ride_plan) it is the ride as it stood at the first map answer after the
+ * change: what was driven before it, a way back included, is never counted. null = not known yet.
+ */
+function planOf(trip: TripRow): Plan | null {
+  const from = trip.long_ride_plan as Partial<Plan> | null;
+  if (from === null || from === undefined) return { seconds: trip.duration_seconds ?? 0, meters: trip.distance_meters ?? 0 };
+  return typeof from.seconds === "number" ? { seconds: from.seconds, meters: from.meters ?? null } : null;
+}
+
 /** What the longer way costs more than the plan of the price she has now (raises and paid waiting stay in the agreed price). */
-async function priceMore(ex: Executor, trip: TripRow, km: number | null, seconds: number): Promise<{ total: number; driver: number }> {
+async function priceMore(ex: Executor, trip: TripRow, plan: Plan, km: number | null, seconds: number): Promise<{ total: number; driver: number }> {
   const price = await pricer(ex, trip);
   const planKm = (trip.distance_meters ?? 0) / 1000;
-  const plan = price(planKm, (trip.duration_seconds ?? 0) / 60);
-  const longer = price(km ?? planKm, seconds / 60);
-  return { total: longer.total.amountMinor - plan.total.amountMinor, driver: longer.driverEarnings.amountMinor - plan.driverEarnings.amountMinor };
+  const planSeconds = trip.duration_seconds ?? 0;
+  const moreKm = km === null || plan.meters === null ? 0 : km - plan.meters / 1000;
+  const planned = price(planKm, planSeconds / 60);
+  const longer = price(Math.max(0, planKm + moreKm), Math.max(0, planSeconds + seconds - plan.seconds) / 60);
+  return { total: longer.total.amountMinor - planned.total.amountMinor, driver: longer.driverEarnings.amountMinor - planned.driverEarnings.amountMinor };
 }
 
 /** The plan came from a real road answer, not a straight-line estimate (rule.known). */
 async function planKnown(ex: Executor, trip: TripRow): Promise<boolean> {
-  if (trip.route_polyline) return true;
+  if (trip.route_polyline || trip.long_ride_plan) return true; // long_ride_plan: made from a map answer
   const change = trip.route_change as { status?: string; routeQuoteId?: string } | null;
   if (change?.status !== "accepted" || !change.routeQuoteId) return false;
   const quote = await ex.selectFrom("route_quotes").select("route_source").where("route_quote_id", "=", change.routeQuoteId).executeTakeFirst();
   return quote?.route_source === "google";
 }
 
-/** rule.never: in France a taxi category and an airport flat fare. There is no taxi mark on a category: its id or name says it. */
-async function neverHere(ex: Executor, trip: TripRow): Promise<boolean> {
+/**
+ * rule.never: the zone's own list (longRide.neverCategories), and in France a taxi category and an airport flat fare. There
+ * is no taxi mark on a category, so its id or name counts too, beside the list.
+ */
+async function neverHere(ex: Executor, trip: TripRow, never: readonly string[] | undefined): Promise<boolean> {
+  if (never?.includes(trip.category_id)) return true;
   const zone = await ex.selectFrom("zones").select("country").where("zone_id", "=", trip.zone_id).executeTakeFirst();
   if (zone?.country !== "FR") return false;
   if (extrasOf(trip.price_extras as Record<string, unknown>).fixedRouteId) return true;
@@ -125,24 +144,32 @@ async function check(trx: Trx, tripId: string, settings: Settings, left: RouteLe
   if (!ONBOARD.includes(trip.status) || trip.boarded_at === null) return;
   // Only told to the admin: it blocks nothing and triggers nothing.
   if (left.offRoute && trip.left_route_at === null) await trx.updateTable("trips").set({ left_route_at: now }).where("trip_id", "=", tripId).execute();
+  if (planOf(trip) === null && !left.offRoute && left.source === "google") {
+    const here = await soFar(trx, trip, now);
+    const start: Plan = { seconds: Math.round(Math.max(0, here.seconds - here.waited) + left.durationSeconds), meters: here.km === null ? null : Math.round(here.km * 1000 + left.distanceMeters) };
+    await trx.updateTable("trips").set({ long_ride_plan: JSON.stringify(start) }).where("trip_id", "=", tripId).execute();
+    return;
+  }
   // One question (or one count) per ride, whatever happened to it. Off the route the way left is not known: the next
   // map answer tells it. A route change that waits for the driver's answer comes first.
   if (longRideOf(trip) !== null || left.offRoute || left.source !== "google") return;
   if ((trip.route_change as { status?: string } | null)?.status === "pending" || !(await planKnown(trx, trip))) return;
+  const plan = planOf(trip);
+  if (plan === null) return;
   const done = await soFar(trx, trip, now);
   const verdict = longRideDue(
     { on: true, extraMinutes: settings.extraMinutes, extraPercent: settings.extraPercent, extraKm: settings.extraKm, minDelayMinutes: settings.minDelayMinutes, maxAsks: 1 },
     {
-      bookedAhead: trip.kind !== "live", plannedSeconds: trip.duration_seconds ?? 0, plannedMeters: trip.distance_meters ?? 0,
+      bookedAhead: trip.kind !== "live", plannedSeconds: plan.seconds, plannedMeters: plan.meters ?? NaN,
       secondsOnBoard: done.seconds, metersOnBoard: done.km === null ? NaN : done.km * 1000, secondsLeft: left.durationSeconds, metersLeft: left.distanceMeters,
       riderWaitSeconds: done.waited, driverLeftRoute: false, asks: [],
     },
   );
-  if (!verdict.due || (await neverHere(trx, trip))) return;
+  if (!verdict.due || (await neverHere(trx, trip, settings.neverCategories))) return;
   const agreed = Number(trip.fare_minor);
   const seconds = Math.max(0, done.seconds - done.waited) + left.durationSeconds;
   const km = done.km === null ? null : done.km + left.distanceMeters / 1000;
-  const max = longRideMaxPrice(agreed, Math.max(0, agreed + (await priceMore(trx, trip, km, seconds)).total), settings.maxRaisePercent);
+  const max = longRideMaxPrice(agreed, Math.max(0, agreed + (await priceMore(trx, trip, plan, km, seconds)).total), settings.maxRaisePercent);
   if (max === null) return; // nothing to offer
   if (settings.mode === "on") {
     // A blocked rider can change no price (riderModeration.limitedSession.runningRide): she is not asked what she cannot answer.
@@ -152,7 +179,7 @@ async function check(trx: Trx, tripId: string, settings: Settings, left: RouteLe
   const state: LongRideState = {
     askId: newId("lrd", now.getTime()), mode: settings.mode as "measure" | "on", ...(settings.mode === "on" ? { state: "open" as const } : {}),
     agreedMinor: agreed, maxMinor: max, askedAt: now.toISOString(), reasons: verdict.reasons,
-    extraSeconds: Math.round(seconds - (trip.duration_seconds ?? 0)), ...(km === null ? {} : { extraMeters: Math.round(km * 1000 - (trip.distance_meters ?? 0)) }),
+    extraSeconds: Math.round(seconds - plan.seconds), ...(km === null || plan.meters === null ? {} : { extraMeters: Math.round(km * 1000 - plan.meters) }),
   };
   if (settings.mode === "measure") {
     await trx.updateTable("trips").set({ long_ride: JSON.stringify(state) }).where("trip_id", "=", tripId).execute();
@@ -240,9 +267,11 @@ export async function withLongRide<M extends Priced>(ex: Executor, trip: TripRow
   if (s?.mode !== "on") return money;
   const answer: LongRideAnswer = s.state === "accepted" ? "accept" : null;
   if (answer === null) return money;
+  const plan = planOf(trip);
+  if (plan === null) return money; // no map answer since the route change: nothing is known to be longer
   const agreed = Number(trip.fare_minor);
   const done = await soFar(ex, trip, now);
-  const more = await priceMore(ex, trip, done.km, Math.max(0, done.seconds - done.waited));
+  const more = await priceMore(ex, trip, plan, done.km, Math.max(0, done.seconds - done.waited));
   const extra = longRideFinalPrice(agreed, answer, s.maxMinor, Math.max(0, agreed + more.total)) - agreed;
   if (extra <= 0) return money;
   const driverPart = Math.max(0, Math.min(extra, Math.round((more.driver * extra) / more.total)));

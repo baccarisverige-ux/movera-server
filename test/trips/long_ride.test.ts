@@ -1,5 +1,7 @@
+import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
+import { LINE_TYPES } from "../../src/finance/invoices.js";
 import { creditWallet } from "../../src/riders/wallet.js";
 import { priceFare } from "../../src/rules/fare.js";
 import { pricingOf } from "../../src/trips/ride/settings.js";
@@ -65,7 +67,7 @@ async function onBoard(tripId: string, minutes: number) {
 }
 async function finish(tripId: string, minutes: number, body: Json = {}) {
   await onBoard(tripId, minutes);
-  await driver.moveTo(PLACES.medborgar);
+  await driver.moveTo((await row(tripId)).dropoff as never);
   await sim.db.deleteFrom("trip_locations").where("trip_id", "=", tripId).execute();
   return driver.command(tripId, "complete", body);
 }
@@ -80,12 +82,20 @@ async function more(tripId: string, minutes: number) {
 const delayOf = (lines: unknown) => (lines as Json[]).filter((l) => l["code"] === "delay").map((l) => Number(l["amount"]["amountMinor"]));
 const pushes = async (tripId: string) => (await sim.db.selectFrom("notifications").select(["data", "kind"]).where("trip_id", "=", tripId).where("audience", "=", "rider").execute()).filter((n) => (n.data as Json | null)?.["moment"] === "long_ride");
 
+/** Mode on needs the country's VAT rule for the line (config/longRideGuard.ts). */
+const vatRules = async (types: readonly string[] = LINE_TYPES) => {
+  const { country: _c, version, updatedAt: _u, ...values } = (await owner.get("/admin/invoice-settings/SE")).body as Json;
+  void _c; void _u;
+  return owner.send("PUT", "/admin/invoice-settings/SE", { ...values, lineRules: Object.fromEntries(types.map((t) => [t, { rule: "country_rate" }])), vatRatePct: 6, invoiceRetentionYears: 7, platformRetentionYears: 10, expectedVersion: version, reason: "Accountant's answer" });
+};
+
 beforeAll(async () => {
   osrm = await fakeOsrm({ distance: 8000, duration: PLAN * 60 });
   sim = await Sim.start({ osrmUrl: osrm.url, stripe: F.api });
   rider = await sim.rider(0);
   driver = await sim.driver(1, PLACES.nearSergels);
   owner = await sim.owner();
+  expect((await vatRules()).status).toBe(200);
   await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card"], cardPayments: { on: true, holdPercent: 20 } }));
   expect((await rider.post("/rider/cards", { paymentMethodId: `pm_card__${rider.id}`, consent: true })).status).toBe(201);
 });
@@ -245,6 +255,34 @@ describe("when she is asked", () => {
     expect((await row(tripId)).long_ride).toBeNull();
     await check(tripId, 64, 20); // 36
     expect((await row(tripId)).long_ride).not.toBeNull();
+  });
+
+  it("a car type of the zone's list is never asked, in any country", async () => {
+    const { tripId } = await start();
+    const category = (await row(tripId)).category_id;
+    const list = (neverCategories: string[]) => sql`UPDATE config_live SET document = jsonb_set(document, '{longRide}', ${JSON.stringify({ mode: "on", neverCategories })}::jsonb) WHERE doc = 'driver_app_config' AND zone_id = 'Z001'`.execute(sim.db);
+    await list([category]);
+    await check(tripId, 60, 20);
+    expect((await row(tripId)).long_ride).toBeNull();
+    await list([]);
+    await check(tripId, 60, 20);
+    expect((await row(tripId)).long_ride).not.toBeNull();
+  });
+
+  it("the driver gets the line too, without the reasons, and the lines add up to the total", async () => {
+    const { tripId, askId } = await asked();
+    expect((await answer(tripId, askId, "accept")).status).toBe(200);
+    const done = await finish(tripId, MID + 20);
+    expect(done.status).toBe(200);
+    const extra = delayOf((await row(tripId)).fare_lines);
+    expect(extra[0]).toBeGreaterThan(0);
+    const sum = (lines: Json[]) => lines.filter((l) => !["pickup_pay", "driver_bonus"].includes(l["code"])).reduce((s, l) => s + Number(l["amount"]["amountMinor"]), 0);
+    const details = (await driver.get(`/driver/trips/${tripId}/details`)).body as Json;
+    for (const [name, fare, lines] of [["finish", done.body["fare"], done.body["fareLines"]], ["details", details["summary"]["fare"], details["summary"]["lines"]]] as const) {
+      expect(delayOf(lines), name).toEqual(extra);
+      expect(sum(lines as Json[]), name).toBe(Number(fare["amountMinor"]));
+    }
+    expect(JSON.stringify([done.body["longRide"], details])).not.toContain("reasons");
   });
 
   it("France: never a taxi or an airport flat fare", async () => {
@@ -493,6 +531,84 @@ describe("a route change", () => {
     expect((await answer(tripId, askId, "accept")).body["reason"]).toBe("long_ride_not_open");
   });
 
+  /** The new price of the ride's own plan with `more` minutes on top. */
+  async function dearer(tripId: string, more: number) {
+    const t = await row(tripId);
+    const doc = await pricingOf(sim.db, t);
+    const at = (m: number) => priceFare(doc, { categoryId: t.category_id, km: t.distance_meters! / 1000, minutes: m, kind: t.kind, surgeMultiplier: Number(t.surge_multiplier) }).total.amountMinor;
+    return at(t.duration_seconds! / 60 + more) - at(t.duration_seconds! / 60);
+  }
+
+  it("a normal drive after it: no question, whatever was driven before; a delay after it: one question, and only that delay costs", async () => {
+    const { tripId } = await start();
+    await onBoard(tripId, 40);
+    await change(tripId); // the new plan is 36 minutes from the pickup; 40 are gone already and 35 are left
+    await check(tripId, 40, 35);
+    expect((await row(tripId)).long_ride_plan).toMatchObject({ seconds: 75 * 60 });
+    await check(tripId, 74, 2);
+    expect((await row(tripId)).long_ride, "75 minutes were known at the change").toBeNull();
+    await check(tripId, 74, 37); // a jam: 111 minutes in all, 36 longer
+    await check(tripId, 75, 38);
+    const q = (await rider.trip(tripId))["longRide"] as Json;
+    expect(q).toMatchObject({ state: "open", reasons: ["minutes"] });
+    expect(await pushes(tripId)).toHaveLength(1);
+    const agreed = Number((await row(tripId)).fare_minor);
+    const max = Math.min(agreed + (await dearer(tripId, 36)), Math.floor(agreed * 1.5));
+    expect(q["maxPrice"]["amountMinor"]).toBe(max);
+    expect((await answer(tripId, q["askId"] as string, "accept")).status).toBe(200);
+    const extra = await dearer(tripId, 5);
+    expect((await finish(tripId, 80)).status).toBe(200);
+    expect(extra).toBeGreaterThan(0);
+    expect(delayOf((await row(tripId)).fare_lines)).toEqual([extra]);
+  });
+
+  it("4 km towards the old address, then the change and a normal drive: no question, no extra", async () => {
+    await publish({ mode: "on", extraKm: 5 });
+    const { tripId } = await start();
+    const t = await row(tripId);
+    const trace = async (from: number, to: number, second: number) => {
+      for (let i = from; i <= to; i++) await sim.db.insertInto("trip_locations").values({ trip_id: tripId, driver_id: driver.id, lat: 59.33 + (i / 10) / 111.195, lng: 18.06, accuracy: 5, speed_mps: 20, heading: 0, measured_at: new Date(t.boarded_at!.getTime() + (second + i - from) * 5000) } as never).execute();
+    };
+    const tick = (meters: number, seconds: number) => sim.db.transaction().execute((trx) => longRide.longRideTick(trx, tripId, { distanceMeters: meters, durationSeconds: seconds, source: "google", offRoute: false }, sim.clock.now));
+    await sim.db.deleteFrom("trip_locations").where("trip_id", "=", tripId).execute();
+    await trace(0, 40, 0);
+    sim.clock.now = new Date(t.boarded_at!.getTime() + 5 * 60_000);
+    await change(tripId); // 16 km from the pickup; from the car it is 4 km back and 16 on
+    await tick(20_000, 40 * 60);
+    expect(Math.abs(Number(((await row(tripId)).long_ride_plan as Json)["meters"]) - 24_000)).toBeLessThan(200);
+    await trace(41, 100, 60);
+    sim.clock.now = new Date(t.boarded_at!.getTime() + 11 * 60_000);
+    await tick(14_000, 34 * 60);
+    expect((await row(tripId)).long_ride).toBeNull();
+    const agreed = Number((await row(tripId)).fare_minor);
+    expect((await finish(tripId, 45)).status).toBe(200);
+    expect([Number((await row(tripId)).fare_minor), delayOf((await row(tripId)).fare_lines)]).toEqual([agreed, []]);
+  });
+
+  it("accepted before it: a normal drive after it costs the new route's price; a new delay costs only the part after it", async () => {
+    for (const late of [0, 6]) {
+      const { tripId, askId } = await asked();
+      expect((await answer(tripId, askId, "accept")).status).toBe(200);
+      await change(tripId);
+      await check(tripId, 46, 30);
+      const agreed = Number((await row(tripId)).fare_minor);
+      const extra = await dearer(tripId, late);
+      expect((await finish(tripId, 76 + late)).status).toBe(200);
+      const t = await row(tripId);
+      expect([Number(t.fare_minor), delayOf(t.fare_lines)], `${late} minutes late`).toEqual([agreed + extra, late ? [extra] : []]);
+      osrm.set({ distance: 8000, duration: PLAN * 60 });
+    }
+  });
+
+  it("no map answer since the change: not asked, and nothing extra at the end", async () => {
+    const { tripId, askId } = await asked();
+    expect((await answer(tripId, askId, "accept")).status).toBe(200);
+    await change(tripId);
+    const agreed = Number((await row(tripId)).fare_minor);
+    expect((await finish(tripId, 120)).status).toBe(200);
+    expect([Number((await row(tripId)).fare_minor), delayOf((await row(tripId)).fare_lines)]).toEqual([agreed, []]);
+  });
+
   it("after an Accept: both prices move by the same difference and the card holds cover the new limit", async () => {
     const { tripId, askId, agreed, max } = await asked("card");
     await answer(tripId, askId, "accept");
@@ -585,20 +701,15 @@ describe("the invoice of a longer ride", () => {
     const fleetId = (await sim.db.selectFrom("fleets").select("fleet_id").executeTakeFirstOrThrow()).fleet_id;
     await sim.db.updateTable("fleets").set({ org_number: "556036-0793" }).where("fleet_id", "=", fleetId).execute();
     await sim.db.updateTable("riders").set({ first_name: "Sara" }).where("rider_id", "=", rider.id).execute();
-    const { LINE_TYPES } = await import("../../src/finance/invoices.js");
-    const save = async (types: readonly string[]) => {
-      const { country: _c, version, updatedAt: _u, ...values } = (await owner.get("/admin/invoice-settings/SE")).body as Json;
-      void _c; void _u;
-      return owner.send("PUT", "/admin/invoice-settings/SE", { ...values, lineRules: Object.fromEntries(types.map((t) => [t, { rule: "country_rate" }])), vatRatePct: 6, invoiceRetentionYears: 7, platformRetentionYears: 10, expectedVersion: version, reason: "Accountant's answer" });
-    };
-    expect((await save(LINE_TYPES.filter((t) => t !== "delay"))).status).toBe(200);
+    await publish({ mode: "off" }); // switched off later: only then the rule may go
+    expect((await vatRules(LINE_TYPES.filter((t) => t !== "delay"))).status).toBe(200);
     const fv = (await owner.get(`/admin/fleets/${fleetId}`)).body["fleet"]["version"];
     expect((await owner.send("PUT", `/admin/fleets/${fleetId}/seller-details`, { expectedVersion: fv, vatNumber: "SE556036079301", vatRegisteredFrom: "2026-01-01", reason: "Registration certificate" })).status).toBe(200);
     const ok = await owner.get(`/admin/trips/${plain.tripId}/invoice`);
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     const no = await owner.get(`/admin/trips/${tripId}/invoice`);
     expect([no.status, no.body["reason"], no.body["details"]]).toEqual([409, "invoice_vat_rules_missing", ["delay"]]);
-    expect((await save(LINE_TYPES)).status).toBe(200);
+    expect((await vatRules()).status).toBe(200);
     const inv = await owner.get(`/admin/trips/${tripId}/invoice`);
     expect(inv.status, JSON.stringify(inv.body)).toBe(200);
     expect((inv.body["invoice"]["lines"] as Json[]).map((l) => l["lineType"])).toContain("delay");

@@ -7,7 +7,7 @@ import { MIGRATIONS_DIR, migrate } from "../../src/db/migrate.js";
 import { splitSql } from "../../src/db/splitSql.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
 
-/** v0.18.236 (contract.json#longRide): 0219 adds three nullable columns and one partial index on a database with rides. */
+/** v0.18.236 (contract.json#longRide): 0219 adds four nullable columns and one partial index on a database with rides. */
 let database: TestDatabase | undefined;
 let live: string | undefined;
 afterAll(async () => {
@@ -28,7 +28,7 @@ describe("0219 on a database at everything below it", () => {
       VALUES ('trp_m19', 'rdr_m19', 'stockholm', 'live', 'standard', 'completed', '{"lat":59.33,"lng":18.06,"address":"a"}', '{"lat":59.33,"lng":18.07,"address":"b"}', 'SEK', 700, 700, 'cash')`);
     const before = (await q(`SELECT * FROM trips WHERE trip_id = 'trp_m19'`)).rows[0];
     expect((await migrate(database.pool)).filter((f) => f.startsWith("0219_"))).toEqual(["0219_long_ride.sql"]);
-    expect((await q(`SELECT * FROM trips WHERE trip_id = 'trp_m19'`)).rows[0]).toEqual({ ...before, long_ride: null, left_route_at: null });
+    expect((await q(`SELECT * FROM trips WHERE trip_id = 'trp_m19'`)).rows[0]).toEqual({ ...before, long_ride: null, left_route_at: null, long_ride_plan: null });
     expect((await q(`SELECT is_nullable FROM information_schema.columns WHERE table_name = 'route_quotes' AND column_name = 'route_source'`)).rows).toEqual([{ is_nullable: "YES" }]);
     for (const statement of splitSql(readFileSync(join(MIGRATIONS_DIR, "0219_long_ride.sql"), "utf8"))) await q(statement);
     expect((await q(`SELECT indisvalid FROM pg_index WHERE indexrelid = 'trips_long_ride_idx'::regclass`)).rows).toEqual([{ indisvalid: true }]);
