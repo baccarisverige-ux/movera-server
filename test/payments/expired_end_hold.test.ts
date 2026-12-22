@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { liveDocument } from "../../src/config/service.js";
 import { MIGRATIONS_DIR } from "../../src/db/migrate.js";
 import { splitSql } from "../../src/db/splitSql.js";
+import { setLaterRideCards } from "../../src/payments/cardZone.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
@@ -94,6 +95,9 @@ describe("a ride that ends with no driver writes its end time, so the card job l
   });
 
   it("guard: a booked ride with no driver (pickup + 15 minutes) already writes it, with and without dispatch rules", async () => {
+    // A booked ride that already has a card (cardPayments.laterRides refuses a new one).
+    setLaterRideCards(true);
+    onTestFinished(() => setLaterRideCards(false));
     const at = () => new Date(sim.clock.now.getTime() + 40 * 60_000).toISOString();
     const withRules = await bookWithCard(at());
     await sim.advance(56 * 60);
