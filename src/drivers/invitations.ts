@@ -62,6 +62,8 @@ const TEXT: Record<string, Record<string, (a: string, b?: string) => string>> = 
   cancelled_title: { sv: () => "Inbjudan återkallad", fr: () => "Invitation annulée", en: () => "Invitation withdrawn" },
   cancelled_body_driver: { sv: (f) => `Inbjudan från ${f} gäller inte längre.`, fr: (f) => `L’invitation de ${f} n’est plus valable.`, en: (f) => `The invitation from ${f} is withdrawn.` },
   cancelled_body_owner: { sv: (d) => `${d} tog tillbaka sin förfrågan.`, fr: (d) => `${d} a retiré sa demande.`, en: (d) => `${d} withdrew the request.` },
+  movera_cancelled_invite: { sv: (n) => `Movera återkallade inbjudan till ${n}.`, fr: (n) => `Movera a annulé l’invitation envoyée au ${n}.`, en: (n) => `Movera withdrew the invitation to ${n}.` },
+  movera_cancelled_request: { sv: (d) => `Movera återkallade förfrågan från ${d}.`, fr: (d) => `Movera a annulé la demande de ${d}.`, en: (d) => `Movera withdrew the request from ${d}.` },
 };
 const words = (key: string, lang: string, a: string, b?: string) => (TEXT[key]![lang] ?? TEXT[key]!.en!)(a, b);
 const fill = (template: string, values: Record<string, string>) => template.replace(/\{(\w+)\}/g, (_, k: string) => values[k] ?? "");
@@ -273,6 +275,18 @@ type Project = (row: InvitationRow) => Promise<ReturnType<typeof invitationView>
 const as = (trx: Trx, viewer: "driver" | "owner", now: Date): Project => (r) => viewOf(trx, r, viewer, now);
 const asAdmin = (trx: Trx, who: Admin, now: Date): Project => async (r) => maskInvitationView(await viewOf(trx, r, "admin", now), who);
 
+/**
+ * fleetInvitations.privacy (G2-D5.5): the view of the person who asks, for the answer to a refused call: the fleet's
+ * owner or the driver. Anybody else gets a plain 403 with nothing of the invitation, open or closed.
+ */
+async function askerOf(trx: Trx, row: InvitationRow, actorId: string, refusal: { message: string; reason: string }): Promise<"driver" | "owner"> {
+  if ((await loadFleet(trx, row.fleet_id)).owner_driver_id === actorId) return "owner";
+  if (row.driver_id === actorId) return "driver";
+  throw new ApiError("forbidden", refusal.message, { reason: refusal.reason });
+}
+const NOT_RECEIVER = { message: "This invitation is not yours to answer.", reason: "not_receiver" };
+const NOT_SENDER = { message: "Only the side that sent it can cancel it.", reason: "not_sender" };
+
 async function mustBePending(trx: Trx, row: InvitationRow, now: Date, project: Project): Promise<void> {
   if (row.status === "pending" && row.expires_at.getTime() <= now.getTime()) {
     await trx.updateTable("fleet_invitations").set({ status: "expired", decided_at: row.expires_at, decided_by: "system", version: row.version + 1, updated_at: now }).where("invitation_id", "=", row.invitation_id).execute();
@@ -313,26 +327,28 @@ async function link(trx: Trx, deps: InviteDeps, row: InvitationRow, driver: Driv
 }
 
 /** Who may answer: an owner_invite is answered by the driver, a driver_request by the fleet's owner. */
-async function receiver(trx: Trx, row: InvitationRow, actorId: string, now: Date): Promise<{ driver: DriverRow; fleet: FleetRow }> {
+async function receiver(trx: Trx, row: InvitationRow, actorId: string, asker: "driver" | "owner", now: Date): Promise<{ driver: DriverRow; fleet: FleetRow }> {
   const fleet = await loadFleet(trx, row.fleet_id, true);
   const expected = row.direction === "owner_invite" ? row.driver_id : fleet.owner_driver_id;
-  if (expected !== actorId) throw new ApiError("forbidden", "This invitation is not yours to answer.", { reason: "not_receiver", projection: await viewOf(trx, row, "driver", now) });
+  if (expected !== actorId) throw new ApiError("forbidden", NOT_RECEIVER.message, { reason: NOT_RECEIVER.reason, projection: await viewOf(trx, row, asker, now) });
   if (row.driver_id === null) throw new ApiError("invalid_transition", "That number has no account yet.", { reason: "driver_not_signed_up" });
   return { driver: await loadDriver(trx, row.driver_id, true), fleet };
 }
 
 export async function acceptInvitation(trx: Trx, deps: InviteDeps, actorId: string, invitationId: string, now: Date) {
   const row = await load(trx, invitationId);
-  await mustBePending(trx, row, now, as(trx, row.direction === "owner_invite" ? "driver" : "owner", now));
-  const { driver, fleet } = await receiver(trx, row, actorId, now);
+  const asker = await askerOf(trx, row, actorId, NOT_RECEIVER);
+  await mustBePending(trx, row, now, as(trx, asker, now));
+  const { driver, fleet } = await receiver(trx, row, actorId, asker, now);
   await link(trx, deps, row, driver, fleet, actorId, now);
   return viewOf(trx, await load(trx, invitationId), row.direction === "owner_invite" ? "driver" : "owner", now);
 }
 
 export async function declineInvitation(trx: Trx, _deps: InviteDeps, actorId: string, invitationId: string, now: Date) {
   const row = await load(trx, invitationId);
-  await mustBePending(trx, row, now, as(trx, row.direction === "owner_invite" ? "driver" : "owner", now));
-  const { driver, fleet } = await receiver(trx, row, actorId, now);
+  const asker = await askerOf(trx, row, actorId, NOT_RECEIVER);
+  await mustBePending(trx, row, now, as(trx, asker, now));
+  const { driver, fleet } = await receiver(trx, row, actorId, asker, now);
   await decide(trx, row, "declined", actorId, now);
   if (row.direction === "driver_request") {
     await notify(trx, { audience: "driver", subjectId: driver.driver_id, kind: KIND, title: words("declined_title", language(driver), ""), body: words("declined_body_driver", language(driver), fleet.name), data: { invitationId, status: "declined" } }, now);
@@ -347,10 +363,10 @@ export async function declineInvitation(trx: Trx, _deps: InviteDeps, actorId: st
 /** Only the side that created it: the driver his request, the owner his invite. */
 export async function cancelInvitation(trx: Trx, _deps: InviteDeps, actorId: string, invitationId: string, now: Date) {
   const row = await load(trx, invitationId);
-  await mustBePending(trx, row, now, as(trx, row.direction === "driver_request" ? "driver" : "owner", now));
+  await mustBePending(trx, row, now, as(trx, await askerOf(trx, row, actorId, NOT_SENDER), now));
   const fleet = await loadFleet(trx, row.fleet_id);
   const creator = row.direction === "driver_request" ? row.driver_id : fleet.owner_driver_id;
-  if (creator !== actorId) throw new ApiError("forbidden", "Only the side that sent it can cancel it.", { reason: "not_sender" });
+  if (creator !== actorId) throw new ApiError("forbidden", NOT_SENDER.message, { reason: NOT_SENDER.reason });
   await decide(trx, row, "cancelled", actorId, now);
   if (row.direction === "driver_request") {
     const owner = await loadDriver(trx, fleet.owner_driver_id);
@@ -382,8 +398,9 @@ export async function adminDecideInvitation(trx: Trx, deps: InviteDeps, who: Adm
       await notify(trx, { audience: "driver", subjectId: driver.driver_id, kind: KIND, title: words("cancelled_title", language(driver), ""), body: words("cancelled_body_driver", language(driver), fleet.name), data: { invitationId, status: "cancelled" } }, now);
     }
     const owner = await loadDriver(trx, fleet.owner_driver_id);
-    const named = row.driver_id ? fullName(await loadDriver(trx, row.driver_id)) : (row.phone ?? "");
-    await notify(trx, { audience: "driver", subjectId: owner.driver_id, kind: KIND, title: words("cancelled_title", language(owner), ""), body: words("cancelled_body_owner", language(owner), named), data: { invitationId, status: "cancelled" } }, now);
+    // fleetInvitations.privacy (G2-D5.5): his own invitation shows the owner the number, never the name.
+    const [text, about] = row.direction === "owner_invite" ? ["movera_cancelled_invite", row.phone ?? ""] : ["movera_cancelled_request", fullName(await loadDriver(trx, row.driver_id!))];
+    await notify(trx, { audience: "driver", subjectId: owner.driver_id, kind: KIND, title: words("cancelled_title", language(owner), ""), body: words(text!, language(owner), about!), data: { invitationId, status: "cancelled" } }, now);
   }
   await audit(trx, { adminId: who.subjectId, action: `fleet.invitation.${action}`, targetType: "fleet", targetId: fleetId, zoneId: fleet.zone_id, detail: { invitationId, direction: row.direction, driverId: row.driver_id }, at: now });
   return maskInvitationView(await viewOf(trx, await load(trx, invitationId), "admin", now), who);
