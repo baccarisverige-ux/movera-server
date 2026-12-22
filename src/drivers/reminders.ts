@@ -95,7 +95,9 @@ function documentLines(required: string[], docs: DocRow[], scope: Scope, setting
     const fix = type === INFO.type && identity !== null ? { target: INFO.type } : { target: "document", documentType: type, scope, ...(vehicleId ? { vehicleId } : {}) };
     const base = { scope, documentType: type, ...(vehicleId ? { vehicleId } : {}), ...(doc ? { documentId: doc.document_id } : {}) };
     const kind = typeInfo(settings, type)?.kind;
-    if (kind === "admin_check" && doc?.status !== "approved" && doc?.status !== "rejected") {
+    // A scan made after the rejection waits for a person: that is where he stands now.
+    const newScanWaits = type === INFO.type && (identity === "checking" || identity === "waiting");
+    if (kind === "admin_check" && doc?.status !== "approved" && (doc?.status !== "rejected" || newScanWaits)) {
       // The info session has its "How to book" page; an admin_check type of the admin's own only waits (item 14).
       if (type === INFO.type && identity === "needed") out.push({ kind: "info_session_needed", level: "blocks_online", ...base, status: "needed", fix });
       else if (type === INFO.type && identity === "checking") out.push({ kind: "info_session_checking", level: "waiting", ...base, status: INFO.status });
@@ -307,14 +309,12 @@ export async function sweepSignUpReminders(ex: Executor, now: Date): Promise<voi
     const last = await ex.selectFrom("sign_up_reminders").select("sent_at").where("driver_id", "=", d.driver_id).orderBy("sent_at", "desc").executeTakeFirst();
     const from = last?.sent_at ?? d.created_at!;
     if (now.getTime() - from.getTime() < settings.signUpReminders.everyDays * 86_400_000) continue;
-    // v0.18.243 (signUpReminders.note): with the identity check on, a scan he still has to do is a missing step; while a
-    // scan waits for a person Movera is the one to act, so there is no reminder.
+    // v0.18.243 (signUpReminders.note): with the identity check on, a scan he still has to do (also after a rejection) is a
+    // missing step; one that waits for a person is not. His other papers count as always.
     let scanMissing = false;
     if (requiredOf(settings, "driver").includes(INFO.type) && typeInfo(settings, INFO.type)?.kind === "admin_check" && (await switchedOn(ex, d.country))) {
       const standing = await standingOf(ex, d.driver_id);
-      if (!standing.approved && waitsForPerson(standing)) continue;
-      const rejected = standing.answeredAt !== null && !standing.approved;
-      scanMissing = !standing.approved && !rejected;
+      scanMissing = !standing.approved && !waitsForPerson(standing);
     }
     if (!scanMissing && !(await waitsOnItself(ex, d, settings))) continue;
     await ex.insertInto("sign_up_reminders").values({ driver_id: d.driver_id, sent_at: now }).execute();
