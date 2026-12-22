@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
+import { closeFailedRefund } from "../../src/payments/cardRefundOutcome.js";
 
 /**
  * Release 1 integration fix 1 (contract.json#sellerDetails.invoice.creditNotes): a refund done AFTER the invoice was made
@@ -98,6 +99,24 @@ describe("integration fix 1: the credit note is made by the refund", () => {
     expect(made.map((n) => n.refund_id).sort()).toEqual(parts.map((p) => p.refund_id).sort());
     expect(new Set(made.map((n) => n.number)).size).toBe(2);
     expect(made.map((n) => (n.data as { totals: { amountMinor: number } }).totals.amountMinor).sort()).toEqual(parts.map((p) => Number(p.amount_minor)).sort());
+  });
+
+  it("a card refund whose card part fails is split in two rows: still ONE credit note, for the whole refund", async () => {
+    const id = await rideDone();
+    await sim.db.updateTable("trips").set({ payment_method: "card", card_state: "captured", payment_intent_id: `pi_cn_${id}`, cash_collected_minor: null }).where("trip_id", "=", id).execute();
+    await sim.db.insertInto("card_ops").values({ op_key: `ride_capture:${id}`, kind: "capture", ref_id: id, status: "done", stripe_id: `pi_cn_${id}`, result: null, payload: JSON.stringify({ paymentIntentId: `pi_cn_${id}`, amountMinor: 10_000 }), created_at: sim.clock.now, done_at: sim.clock.now }).execute();
+    await sim.db.insertInto("rider_card_debts").values({ debt_id: `cdb_cn_${id}`, rider_id: rider.id, trip_id: id, currency: "SEK", amount_minor: 3_000, payment_method_id: null, retries: 0, next_retry_at: null, status: "open", created_at: sim.clock.now, paid_at: null }).execute();
+    expect((await admin.get(`/admin/trips/${id}/invoice`)).status).toBe(200);
+    await sim.advance(60);
+    const res = await admin.tripCommand(id, "refund", { expectedVersion: (await admin.trip(id)).version, amount: { amountMinor: 8_000, currency: "SEK" }, reason: "Detour" });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const op = await sim.db.selectFrom("card_ops").select("op_key").where("ref_id", "=", id).where("kind", "=", "refund").executeTakeFirstOrThrow();
+    await sim.db.transaction().execute((trx) => closeFailedRefund(trx, op.op_key, "expired_or_canceled_card", sim.clock.now));
+    expect((await sim.db.selectFrom("refunds").select("amount_minor").where("trip_id", "=", id).execute()).map((r) => Number(r.amount_minor)).sort()).toEqual([3_000, 5_000]);
+    await sim.advance(60);
+    expect((await admin.get(`/admin/trips/${id}/invoice`)).status, "a later read makes the missing notes").toBe(200);
+    const made = await sim.db.selectFrom("ride_credit_notes").select("data").where("invoice_id", "in", sim.db.selectFrom("ride_invoices").select("invoice_id").where("trip_id", "=", id)).execute();
+    expect(made.map((n) => (n.data as { totals: { amountMinor: number } }).totals.amountMinor)).toEqual([8_000]);
   });
 
   it("a trip with no invoice yet: the refund makes no invoice and no credit note", async () => {

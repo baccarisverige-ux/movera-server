@@ -89,6 +89,9 @@ export interface RefundsTable {
   paid_by: string | null;
   created_by: string;
   created_at: Timestamp;
+  /** Migration 0223 (plan job 13): its Stripe refunds name it; the part of another refund the card could not take. */
+  card_tracked: Generated<boolean>;
+  split_of: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 /** v0.18.209 (contract.json#moveraCredit.receiptNumber; migration 0170): the running receipt number per country and year. */

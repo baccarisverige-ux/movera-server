@@ -1,0 +1,196 @@
+import { sql } from "kysely";
+import { audit } from "../admin/audit.js";
+import { adminCoversZone, type Principal } from "../auth/guard.js";
+import type { Db, Executor, Trx } from "../db/db.js";
+import { ApiError } from "../http/errors.js";
+import { newId } from "../ids.js";
+import { noticeLanguage } from "../notifications/noticeLanguage.js";
+import { notify } from "../notifications/service.js";
+import { moneyText, type CurrencyCode } from "../rules/money.js";
+import { alertOnce } from "./cardEvents.js";
+import { StripeRefused, type StripeApi } from "./stripe.js";
+import "./cardSchema.js";
+
+/**
+ * Plan job 13 (Fable 1, 2026-12-22): what really happened to a card refund. Each Stripe refund (card_ops kind refund) names
+ * its refund row (payload refundId).
+ *   - The rider is told on_its_way / sent / failed / not_charged (RiderRefund.cardRefund); nothing for a refund made before.
+ *   - A FINAL no (Stripe says failed or canceled, or refused the request; never pending, never no answer) closes that
+ *     Stripe refund for good and makes its money hers to choose again: Movera credit, Swish or bank. The same money, once.
+ *   - Stripe says succeeded after all: still waiting for her choice = back to sent; already chosen = a loud alert, nothing by
+ *     itself; and "Mark as paid" is refused (markRefundPaid).
+ */
+type Payload = { paymentIntentId?: string; amountMinor?: number; refundId?: string };
+type Result = { stripeStatus?: string; succeededAt?: string; closed?: boolean; reason?: string | null; closedAt?: string; paidTwice?: boolean };
+type OpRow = { op_key: string; ref_id: string; status: "pending" | "done" | "declined"; stripe_id: string | null; payload: Payload; result: Result; created_at: Date; done_at: Date | null };
+const COLUMNS = ["op_key", "ref_id", "status", "stripe_id", "payload", "result", "created_at", "done_at"] as const;
+const asOp = (r: Record<string, unknown>) => ({ ...r, payload: r["payload"] ?? {}, result: r["result"] ?? {} }) as unknown as OpRow;
+const FINAL_NO = ["failed", "canceled"];
+
+export type CardRefund = { state: "on_its_way" | "sent" | "failed" | "not_charged"; sentAt?: string; amount?: { amountMinor: number; currency: string } };
+/** RiderRefund.cardRefund / Refund.cardRefund of these refund rows; a row that is not in the map: not known (or no card part). */
+export async function cardRefundStates(ex: Executor, rows: ReadonlyArray<{ refund_id: string; card_tracked?: boolean; amount_minor: string | number; currency: string }>): Promise<Map<string, CardRefund>> {
+  const out = new Map<string, CardRefund>();
+  const tracked = rows.filter((r) => r.card_tracked);
+  const ids = tracked.map((r) => r.refund_id);
+  if (ids.length === 0) return out;
+  const ops = (await ex.selectFrom("card_ops").select([...COLUMNS]).where("kind", "=", "refund").where(sql<string>`payload->>'refundId'`, "in", ids).execute()).map(asOp);
+  for (const r of tracked) {
+    const id = r.refund_id;
+    const mine = ops.filter((o) => o.payload.refundId === id);
+    // Less than the row: a part first lowered her open card debt. Then the app names what really goes to the card.
+    const toCard = mine.reduce((sum, o) => sum + Number(o.payload.amountMinor ?? 0), 0);
+    const part = toCard < Number(r.amount_minor) ? { amount: { amountMinor: toCard, currency: r.currency } } : {};
+    if (mine.length === 0) out.set(id, { state: "not_charged" });
+    else if (mine.some((o) => o.status === "declined")) out.set(id, { state: "failed" });
+    else if (mine.every((o) => o.status === "done" && (o.result.stripeStatus ?? "succeeded") === "succeeded")) {
+      const sentAt = mine.map((o) => o.result.succeededAt ?? o.done_at!.toISOString()).sort().at(-1)!;
+      out.set(id, { state: "sent", sentAt, ...part });
+    } else out.set(id, { state: "on_its_way", ...part });
+  }
+  return out;
+}
+
+const TEXT = {
+  en: { title: "Your card could not take the refund", body: "We could not give {amount} back to your card. Choose in Wallet where it should go." },
+  sv: { title: "Ditt kort kunde inte ta emot återbetalningen", body: "Vi kunde inte betala tillbaka {amount} till ditt kort. Välj i Plånbok vart pengarna ska gå." },
+  fr: { title: "Votre carte n'a pas accepté le remboursement", body: "Nous n'avons pas pu rembourser {amount} sur votre carte. Choisissez dans Portefeuille où envoyer l'argent." },
+} as const;
+
+/**
+ * The flip: this Stripe refund is over for good (never sent again, by the job or by an admin) and its money is hers to
+ * choose. A refund that went over two card payments: only the part that failed gets its own row. False = nothing to do.
+ */
+export async function closeFailedRefund(trx: Trx, opKey: string, reason: string | null, now: Date): Promise<boolean> {
+  const found = await trx.selectFrom("card_ops").select([...COLUMNS]).where("op_key", "=", opKey).where("kind", "=", "refund").forUpdate().executeTakeFirst();
+  const op = found ? asOp(found) : undefined;
+  if (!op || op.result.closed) return false;
+  const amount = Number(op.payload.amountMinor ?? 0);
+  const row = op.payload.refundId ? await trx.selectFrom("refunds").selectAll().where("refund_id", "=", op.payload.refundId).forUpdate().executeTakeFirst() : undefined;
+  const result: Result = { closed: true, reason, closedAt: now.toISOString() };
+  let payload = op.payload;
+  if (row && row.destination === "card" && amount > 0 && amount <= Number(row.amount_minor)) {
+    if (amount === Number(row.amount_minor)) await trx.updateTable("refunds").set({ destination: null, card_tracked: true }).where("refund_id", "=", row.refund_id).execute();
+    else {
+      const id = newId("rfd", now.getTime());
+      await trx.updateTable("refunds").set({ amount_minor: Number(row.amount_minor) - amount }).where("refund_id", "=", row.refund_id).execute();
+      // The driver's share stays on the first row; from_driver goes with the money, so what he carries keeps its sum.
+      await trx.insertInto("refunds").values({ refund_id: id, trip_id: row.trip_id, rider_id: row.rider_id, currency: row.currency, amount_minor: amount, reason: row.reason, status: "done", approval_id: null, from_driver: row.from_driver, reason_code: row.reason_code, destination: null, payout_to: null, payout_status: null, created_by: row.created_by, created_at: row.created_at, card_tracked: true, split_of: row.refund_id }).execute();
+      payload = { ...payload, refundId: id };
+    }
+  }
+  await trx.updateTable("card_ops").set({ status: "declined", done_at: now, result: JSON.stringify(result), payload: JSON.stringify(payload) }).where("op_key", "=", opKey).execute();
+  if (!row || row.destination !== "card") return true;
+  const trip = await trx.selectFrom("trips").select("zone_id").where("trip_id", "=", row.trip_id).executeTakeFirst();
+  const rider = await trx.selectFrom("riders").select("erased_at").where("rider_id", "=", row.rider_id).executeTakeFirst();
+  if (rider?.erased_at) return true;
+  const lang = await noticeLanguage(trx, { actor: "rider", id: row.rider_id }, trip?.zone_id ?? null);
+  await notify(trx, { audience: "rider", subjectId: row.rider_id, kind: "refund", title: TEXT[lang].title, body: TEXT[lang].body.replace("{amount}", moneyText({ amountMinor: amount, currency: row.currency as CurrencyCode })), deepLink: `movera://trips/${row.trip_id}/receipt`, tripId: row.trip_id, data: { tripId: row.trip_id, amount: { amountMinor: amount, currency: row.currency } } }, now);
+  return true;
+}
+
+/** What Stripe says about one refund (its own event, or asked). Returns false when it is not one of our card refunds. */
+export async function refundReported(trx: Trx, refund: { id: string | null; status: string; opKey?: string | null; reason?: string | null }, now: Date): Promise<boolean> {
+  // By the key it carries, else by Stripe's id (a refund sent before it carried one).
+  const by = (column: "op_key" | "stripe_id", value: string | null | undefined) =>
+    value ? trx.selectFrom("card_ops").select([...COLUMNS]).where("kind", "=", "refund").where(column, "=", value).forUpdate().executeTakeFirst() : undefined;
+  const found = (await by("op_key", refund.opKey)) ?? (await by("stripe_id", refund.id));
+  if (!found) return false;
+  const op = asOp(found);
+  if (FINAL_NO.includes(refund.status)) {
+    await closeFailedRefund(trx, op.op_key, refund.reason ?? null, now);
+    return true;
+  }
+  if (refund.status !== "succeeded" || (op.status === "done" && op.result.stripeStatus === "succeeded")) return true;
+  const sent = { status: "done" as const, stripe_id: refund.id ?? op.stripe_id, done_at: op.done_at ?? now, result: JSON.stringify({ stripeStatus: "succeeded", succeededAt: now.toISOString() } satisfies Result) };
+  if (op.result.closed) {
+    if (op.result.paidTwice) return true;
+    const row = op.payload.refundId ? await trx.selectFrom("refunds").selectAll().where("refund_id", "=", op.payload.refundId).forUpdate().executeTakeFirst() : undefined;
+    if (row && row.destination !== null) {
+      const zone = (await trx.selectFrom("trips").select("zone_id").where("trip_id", "=", row.trip_id).executeTakeFirst())?.zone_id ?? null;
+      await trx.updateTable("card_ops").set({ result: JSON.stringify({ ...op.result, paidTwice: true }) }).where("op_key", "=", op.op_key).execute();
+      await alertOnce(trx, `refund_paid_twice:${row.refund_id}`, { zoneId: zone, tripId: row.trip_id, title: "A refund was paid twice: the card took it after all", detail: `${row.refund_id} · ${moneyText({ amountMinor: Number(row.amount_minor), currency: row.currency as CurrencyCode })} · also ${row.destination}${row.payout_status === "pending" ? ", not sent yet: do not send it" : ""}` }, now);
+      return true;
+    }
+    if (row) await trx.updateTable("refunds").set({ destination: "card" }).where("refund_id", "=", row.refund_id).execute();
+  }
+  await trx.updateTable("card_ops").set(sent).where("op_key", "=", op.op_key).execute();
+  return true;
+}
+
+const sentAfterAll = () => new ApiError("conflict", "The card got this refund after all. Do not send it.", { reason: "card_refund_sent" });
+/** Asks Stripe once more about a closed refund (no transaction open). Succeeded, or still open, = 409 card_refund_sent. */
+async function askStripe(db: Db, server: StripeApi | null, op: OpRow, now: Date): Promise<void> {
+  if (op.result.paidTwice) throw sentAfterAll();
+  const unavailable = () => new ApiError("unavailable", "Stripe did not answer. Try again in a moment.", { reason: "payments_unavailable" });
+  if (!server?.refundStatus) throw unavailable();
+  let seen: { id: string; status?: string } | null;
+  try {
+    seen = op.stripe_id ? await server.refundStatus(op.stripe_id) : ((await server.findRefundByOp?.(op.payload.paymentIntentId ?? "", op.op_key)) ?? null);
+  } catch (e) {
+    if (!(e instanceof StripeRefused)) throw unavailable();
+    seen = null; // Stripe does not know it: nothing was given back
+  }
+  if (seen === null || FINAL_NO.includes(seen.status ?? "")) return;
+  await db.transaction().execute((trx) => refundReported(trx, { id: seen.id, status: seen.status ?? "pending", opKey: op.op_key }, now));
+  throw sentAfterAll();
+}
+/** Before an admin marks a refund as paid: when it was a card refund that failed, the card must really not have it. */
+export async function checkCardRefundNotSent(db: Db, server: StripeApi | null, refundId: string, now: Date): Promise<void> {
+  const ops = (await db.selectFrom("card_ops").select([...COLUMNS]).where("kind", "=", "refund").where(sql<string>`payload->>'refundId'`, "=", refundId).execute()).map(asOp);
+  for (const op of ops) if (op.result.closed) await askStripe(db, server, op, now);
+}
+/** The same from what is written down (an approval that runs later, in its transaction). */
+export async function refuseIfPaidTwice(ex: Executor, refundId: string): Promise<void> {
+  const twice = await ex.selectFrom("card_ops").select("op_key").where("kind", "=", "refund").where(sql<string>`payload->>'refundId'`, "=", refundId).where(sql<boolean>`result->>'paidTwice' = 'true'`).executeTakeFirst();
+  if (twice) throw sentAfterAll();
+}
+
+/* ---- card refunds that failed before this (no link to their row): a list, and one button per row */
+async function oldFailed(ex: Executor, only?: string) {
+  const rows = await sql<Record<string, unknown> & { zone_id: string; rider_id: string; currency: string; first_name: string | null }>`
+    SELECT o.op_key, o.ref_id, o.status, o.stripe_id, o.payload, o.result, o.created_at, o.done_at, t.zone_id, t.rider_id, t.currency, r.first_name
+      FROM card_ops o JOIN trips t ON t.trip_id = o.ref_id LEFT JOIN riders r ON r.rider_id = t.rider_id
+     WHERE o.kind = 'refund' AND o.payload->>'refundId' IS NULL AND coalesce(o.result->>'closed', 'false') <> 'true'
+       AND (o.status = 'declined' OR EXISTS (SELECT 1 FROM card_alerts a WHERE a.alert_key = 'refund_failed:' || o.stripe_id))
+       AND (${only ?? null}::text IS NULL OR o.op_key = ${only ?? null})
+     ORDER BY o.created_at DESC LIMIT 200`.execute(ex);
+  return rows.rows.map((r) => ({ op: asOp(r), zoneId: r.zone_id, riderId: r.rider_id, currency: r.currency, riderName: r.first_name }));
+}
+/** The refund row that money belongs to: the same amount first, else the smallest card row that holds it. */
+const rowFor = (ex: Executor, tripId: string, amount: number) =>
+  ex.selectFrom("refunds").select("refund_id").where("trip_id", "=", tripId).where("destination", "=", "card").where("status", "=", "done").where("card_tracked", "=", false).where("amount_minor", ">=", String(amount)).orderBy("amount_minor").orderBy("created_at").executeTakeFirst();
+
+/** GET /admin/refunds/card-failed. */
+export async function failedCardRefunds(ex: Executor, who: Principal) {
+  const items = [];
+  for (const f of await oldFailed(ex)) {
+    if (!adminCoversZone(who, f.zoneId)) continue;
+    const amountMinor = Number(f.op.payload.amountMinor ?? 0);
+    const row = await rowFor(ex, f.op.ref_id, amountMinor);
+    items.push({ failureId: f.op.op_key, tripId: f.op.ref_id, riderId: f.riderId, ...(f.riderName ? { riderName: f.riderName } : {}), amount: { amountMinor, currency: f.currency }, createdAt: f.op.created_at.toISOString(), canLetChoose: row !== undefined });
+  }
+  return { items };
+}
+/** POST /admin/refunds/card-failed/{failureId}/let-rider-choose: the same flip, by hand. */
+export async function letRiderChoose(db: Db, server: StripeApi | null, who: Principal, failureId: string, reason: string, now: Date): Promise<(trx: Trx) => Promise<Record<string, unknown>>> {
+  const gone = () => new ApiError("not_found", "No such failed card refund.", { reason: "card_refund_failure_not_found" });
+  const before = (await oldFailed(db, failureId))[0];
+  if (before) {
+    if (!adminCoversZone(who, before.zoneId)) throw new ApiError("forbidden", "This trip is outside your zones.", { reason: "zone_out_of_scope" });
+    await askStripe(db, server, before.op, now);
+  }
+  return async (trx) => {
+    await trx.selectFrom("card_ops").select("op_key").where("op_key", "=", failureId).forUpdate().executeTakeFirst();
+    const f = (await oldFailed(trx, failureId))[0];
+    if (!f || !before) throw gone();
+    const amountMinor = Number(f.op.payload.amountMinor ?? 0);
+    const row = await rowFor(trx, f.op.ref_id, amountMinor);
+    if (!row) throw new ApiError("conflict", "There is no card refund of this amount left to change.", { reason: "no_card_refund" });
+    await trx.updateTable("card_ops").set({ payload: JSON.stringify({ ...f.op.payload, refundId: row.refund_id }) }).where("op_key", "=", failureId).execute();
+    await closeFailedRefund(trx, failureId, "let_rider_choose", now);
+    await trx.updateTable("card_alerts").set({ solved_at: now, solved_by: who.subjectId }).where("alert_key", "in", [`refund_failed:${f.op.stripe_id ?? ""}`, `refund_refused:${failureId}`]).where("solved_at", "is", null).execute();
+    await audit(trx, { adminId: who.subjectId, action: "refund.let_rider_choose", targetType: "trip", targetId: f.op.ref_id, zoneId: f.zoneId, detail: { failureId, amountMinor, currency: f.currency, reason }, at: now });
+    return { failureId, tripId: f.op.ref_id, amount: { amountMinor, currency: f.currency }, letChooseAt: now.toISOString() };
+  };
+}

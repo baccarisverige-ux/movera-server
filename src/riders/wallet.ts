@@ -9,6 +9,7 @@ import "./walletSchema.js";
 import { creditPaysCardDebt } from "../payments/cardDebtWallet.js";
 import { cardNeverPaid, cardPays, noHoldFrom } from "../payments/cardPays.js";
 import { paidOnlyWithCredit } from "../payments/creditPart.js";
+import { cardRefundStates } from "../payments/cardRefundOutcome.js";
 
 /**
  * The rider's wallet (contract §1 "wallet": one balance per currency, used first; v0.18.28 owner Q4) and where a refund goes (owner decision 30):
@@ -149,9 +150,11 @@ async function choicesOfTrip(ex: Executor, tripId: string, now: Date): Promise<{
 
 export async function riderRefunds(ex: Executor, riderId: string, now: Date) {
   const rows = await ex.selectFrom("refunds").selectAll().where("rider_id", "=", riderId).where("status", "=", "done").orderBy("created_at", "desc").limit(100).execute();
+  const card = await cardRefundStates(ex, rows);
   const items = [];
   for (const r of rows) {
-    const view = riderRefundView(r);
+    const cardRefund = card.get(r.refund_id);
+    const view = { ...riderRefundView(r), ...(cardRefund ? { cardRefund } : {}) };
     if ("choices" in view) view.choices = (await choicesOfTrip(ex, r.trip_id, now)).choices;
     items.push(view);
   }
@@ -179,7 +182,8 @@ export async function chooseRefundDestination(trx: Trx, riderId: string, refundI
     await trx.updateTable("refunds").set({ destination: choice.method, payout_to: JSON.stringify(payoutTo), payout_status: "pending" }).where("refund_id", "=", refundId).execute();
   }
   const row = await trx.selectFrom("refunds").selectAll().where("refund_id", "=", refundId).executeTakeFirstOrThrow();
-  return riderRefundView(row);
+  const cardRefund = (await cardRefundStates(trx, [row])).get(refundId);
+  return { ...riderRefundView(row), ...(cardRefund ? { cardRefund } : {}) };
 }
 
 /** The admin's list of refunds to pay by hand (Swish / bank), with the full account so they can send it. */
