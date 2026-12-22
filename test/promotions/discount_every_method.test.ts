@@ -5,6 +5,7 @@ import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACEHOLDER_CARD_ID } from "../../src/promotions/cards.js";
 import { creditWallet } from "../../src/riders/wallet.js";
 import { promotionsEnabled } from "../../src/promotions/switch.js";
+import { handleCardEvent } from "../../src/payments/cardEvents.js";
 import { weekCreditUsed } from "../../src/finance/moveraCredit.js";
 import contract from "../../contracts/contract.json" with { type: "json" };
 import { drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Res, type Rider } from "../e2e/harness.js";
@@ -506,6 +507,37 @@ describe("rules without a test before", () => {
     } finally {
       await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, cardPayments: { on: true, holdPercent: 20 } }));
     }
+  });
+
+  it("R10: a ride booked by card: the receipt line, the invoice's paid by promotion and the promotion's paid are one number", async () => {
+    const { tripId, full, discount } = await ride("card");
+    await drive(driver, tripId, "in_trip");
+    await finish(tripId);
+    await sweep();
+    const snap = await sim.db.selectFrom("trip_seller_snapshots").select("payment").where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    const payment = snap.payment as { paidByPromotionMinor: number; method: string };
+    expect([payment.paidByPromotionMinor, payment.method]).toEqual([discount, "card"]);
+    const r = await receipt(tripId);
+    expect([lineOf(r["fareLines"]), minor(r["cardPaid"])]).toEqual([discount, full - discount]);
+    expect(await promoHold(tripId)).toMatchObject({ state: "counted", amount_minor: String(discount) });
+  });
+
+  it("R12: a ride booked by card, a lost dispute of half what the card paid: the driver loses his share of that half once; the discount is not part of it", async () => {
+    const { tripId, full, discount } = await ride("card");
+    await drive(driver, tripId, "in_trip");
+    await finish(tripId);
+    await sweep();
+    const t = await row(tripId);
+    const paid = full - discount;
+    expect(Number(t.card_captured_minor ?? paid)).toBe(paid);
+    const earned = Number(t.driver_earnings_minor);
+    const half = Math.floor(paid / 2);
+    const dispute = { id: `dp_r12_${tripId}`, amount: half, currency: "sek", payment_intent: t.payment_intent_id };
+    await sim.db.transaction().execute((trx) => handleCardEvent(trx, { type: "charge.dispute.created", data: { object: { ...dispute, status: "needs_response" } } }, sim.clock.now));
+    await sim.db.transaction().execute((trx) => handleCardEvent(trx, { type: "charge.dispute.closed", data: { object: { ...dispute, status: "lost" } } }, sim.clock.now));
+    const taken = -(await sim.db.selectFrom("earnings_entries").select("amount_minor").where("trip_id", "=", tripId).where("kind", "=", "adjustment").execute()).reduce((sum, e) => sum + Number(e.amount_minor), 0);
+    expect(Math.abs(taken - (earned * half) / paid), "his share × what went back ÷ what she paid").toBeLessThanOrEqual(1);
+    expect(await promoHold(tripId)).toMatchObject({ state: "counted", amount_minor: String(discount) });
   });
 });
 
