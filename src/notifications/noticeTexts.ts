@@ -23,11 +23,11 @@ export function driverNameIn(lang: Lang, driver: { first_name: string; last_name
 
 const FROM: Record<Lang, { named: (name: string) => string; nameless: string }> = {
   sv: { named: (name) => `från ${name}`, nameless: "från en förare" },
-  fr: { named: (name) => `de ${name}`, nameless: "d’un chauffeur" },
+  fr: { named: (name) => `envoyée par ${name}`, nameless: "envoyée par un chauffeur" },
   en: { named: (name) => `from ${name}`, nameless: "from a driver" },
 };
 
-/** "from <driver>" inside a sentence: the nameless driver in small letters, and French "d’un" (never "de Un"). */
+/** A request "from <driver>" inside a sentence: the nameless driver in small letters. French "envoyée par": a name never follows "de" (de / d’). */
 export function fromDriverIn(lang: Lang, driver: { first_name: string; last_name: string }): string {
   return driver.first_name.trim() ? FROM[lang].named(driverNameIn(lang, driver)) : FROM[lang].nameless;
 }

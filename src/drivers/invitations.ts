@@ -58,12 +58,16 @@ const TEXT: Record<string, Record<Lang, (a: string, b?: string) => string>> = {
   joined_title: { sv: () => "Ny förare i åkeriet", fr: () => "Nouveau chauffeur", en: () => "New driver in the fleet" },
   joined_body: { sv: (d) => `${d} är nu med i ditt åkeri.`, fr: (d) => `${d} fait maintenant partie de votre flotte.`, en: (d) => `${d} is now in your fleet.` },
   declined_title: { sv: () => "Inbjudan avböjd", fr: () => "Invitation refusée", en: () => "Invitation declined" },
+  request_declined_title: { sv: () => "Förfrågan avböjd", fr: () => "Demande refusée", en: () => "Request declined" },
   declined_body_driver: { sv: (f) => `${f} tackade nej till din förfrågan.`, fr: (f) => `${f} a refusé votre demande.`, en: (f) => `${f} declined your request.` },
-  declined_body_owner: { sv: (d) => `${d} tackade nej till inbjudan.`, fr: (d) => `${d} a refusé l’invitation.`, en: (d) => `${d} declined the invitation.` },
+  declined_body_owner: { sv: (n) => `${n || "Den inbjudna föraren"} tackade nej till inbjudan.`, fr: (n) => `${n || "Le chauffeur invité"} a refusé l’invitation.`, en: (n) => `${n || "The invited driver"} declined the invitation.` },
   cancelled_title: { sv: () => "Inbjudan återkallad", fr: () => "Invitation annulée", en: () => "Invitation withdrawn" },
-  cancelled_body_driver: { sv: (f) => `Inbjudan från ${f} gäller inte längre.`, fr: (f) => `L’invitation de ${f} n’est plus valable.`, en: (f) => `The invitation from ${f} is withdrawn.` },
+  request_cancelled_title: { sv: () => "Förfrågan återkallad", fr: () => "Demande annulée", en: () => "Request withdrawn" },
+  cancelled_body_driver: { sv: (f) => `Inbjudan från ${f} gäller inte längre.`, fr: (f) => `L’invitation envoyée par ${f} n’est plus valable.`, en: (f) => `The invitation from ${f} is withdrawn.` },
   cancelled_body_owner: { sv: (d) => `${d} tog tillbaka sin förfrågan.`, fr: (d) => `${d} a retiré sa demande.`, en: (d) => `${d} withdrew the request.` },
-  movera_cancelled_invite: { sv: (n) => `Movera återkallade inbjudan till ${n}.`, fr: (n) => `Movera a annulé l’invitation envoyée au ${n}.`, en: (n) => `Movera withdrew the invitation to ${n}.` },
+  movera_cancelled_own_request: { sv: (f) => `Din förfrågan till ${f} gäller inte längre.`, fr: (f) => `Votre demande à ${f} n’est plus valable.`, en: (f) => `Your request to ${f} is withdrawn.` },
+  // The number the owner invited; a row without one (none is made today) says "the invited driver", never the name.
+  movera_cancelled_invite: { sv: (n) => `Movera återkallade inbjudan till ${n || "den inbjudna föraren"}.`, fr: (n) => `Movera a annulé l’invitation envoyée au ${n || "chauffeur invité"}.`, en: (n) => `Movera withdrew the invitation to ${n || "the invited driver"}.` },
   movera_cancelled_request: { sv: (d) => `Movera återkallade förfrågan ${d}.`, fr: (d) => `Movera a annulé la demande ${d}.`, en: (d) => `Movera withdrew the request ${d}.` },
 };
 const words = (key: string, lang: Lang, a: string, b?: string) => TEXT[key]![lang](a, b);
@@ -357,7 +361,7 @@ export async function declineInvitation(trx: Trx, _deps: InviteDeps, actorId: st
   const { driver, fleet } = await receiver(trx, row, actorId, asker, now);
   await decide(trx, row, "declined", actorId, now);
   if (row.direction === "driver_request") {
-    await tell(trx, { id: driver.driver_id, lang: language(driver) }, "declined_title", "declined_body_driver", () => [fleet.name], { invitationId, status: "declined" }, now);
+    await tell(trx, { id: driver.driver_id, lang: language(driver) }, "request_declined_title", "declined_body_driver", () => [fleet.name], { invitationId, status: "declined" }, now);
   } else {
     const owner = await loadDriver(trx, fleet.owner_driver_id);
     // v0.18.5 (G2-D5.5): the owner never learns the name of a driver who declined; only the number he invited.
@@ -377,7 +381,7 @@ export async function cancelInvitation(trx: Trx, _deps: InviteDeps, actorId: str
   if (row.direction === "driver_request") {
     const owner = await loadDriver(trx, fleet.owner_driver_id);
     const driver = await loadDriver(trx, row.driver_id!);
-    await tell(trx, { id: owner.driver_id, lang: language(owner) }, "cancelled_title", "cancelled_body_owner", (l) => [driverNameIn(l, driver)], { invitationId, status: "cancelled" }, now);
+    await tell(trx, { id: owner.driver_id, lang: language(owner) }, "request_cancelled_title", "cancelled_body_owner", (l) => [driverNameIn(l, driver)], { invitationId, status: "cancelled" }, now);
   } else if (row.driver_id) {
     const driver = await loadDriver(trx, row.driver_id);
     await tell(trx, { id: driver.driver_id, lang: language(driver) }, "cancelled_title", "cancelled_body_driver", () => [fleet.name], { invitationId, status: "cancelled" }, now);
@@ -401,7 +405,8 @@ export async function adminDecideInvitation(trx: Trx, deps: InviteDeps, who: Adm
     await decide(trx, row, "cancelled", who.subjectId, now);
     if (row.driver_id) {
       const driver = await loadDriver(trx, row.driver_id);
-      await tell(trx, { id: driver.driver_id, lang: language(driver) }, "cancelled_title", "cancelled_body_driver", () => [fleet.name], { invitationId, status: "cancelled" }, now);
+      const own = row.direction === "driver_request";
+      await tell(trx, { id: driver.driver_id, lang: language(driver) }, own ? "request_cancelled_title" : "cancelled_title", own ? "movera_cancelled_own_request" : "cancelled_body_driver", () => [fleet.name], { invitationId, status: "cancelled" }, now);
     }
     const owner = await loadDriver(trx, fleet.owner_driver_id);
     // fleetInvitations.privacy (G2-D5.5): his own invitation shows the owner the number, never the name.
@@ -409,7 +414,7 @@ export async function adminDecideInvitation(trx: Trx, deps: InviteDeps, who: Adm
       await tell(trx, { id: owner.driver_id, lang: language(owner) }, "cancelled_title", "movera_cancelled_invite", () => [row.phone ?? ""], { invitationId, status: "cancelled" }, now);
     } else {
       const asked = await loadDriver(trx, row.driver_id!);
-      await tell(trx, { id: owner.driver_id, lang: language(owner) }, "cancelled_title", "movera_cancelled_request", (l) => [fromDriverIn(l, asked)], { invitationId, status: "cancelled" }, now);
+      await tell(trx, { id: owner.driver_id, lang: language(owner) }, "request_cancelled_title", "movera_cancelled_request", (l) => [fromDriverIn(l, asked)], { invitationId, status: "cancelled" }, now);
     }
   }
   await audit(trx, { adminId: who.subjectId, action: `fleet.invitation.${action}`, targetType: "fleet", targetId: fleetId, zoneId: fleet.zone_id, detail: { invitationId, direction: row.direction, driverId: row.driver_id }, at: now });
