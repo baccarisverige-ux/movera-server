@@ -8,8 +8,12 @@ import { discountFareLine, type DiscountFareLine } from "./ports.js";
  * only on the listed ride types, and never on tips or fees: the percent is taken of the ride part of the fare only.
  */
 
-/** The ride part of the fare (contract.json#fareLines.rider). Fees, extras, tips (rider_raise) and debts are left out. */
-export const DISCOUNTABLE_LINES: readonly string[] = ["base", "distance", "time", "stops", "waiting", "stop_waiting", "surge", "minimum_adjust", "maximum_adjust", "fixed_route"];
+/**
+ * The ride part of the fare (contract.json#fareLines.rider). Fees, extras, tips (rider_raise) and debts are left out, and so
+ * is paid waiting, at the pickup and at a stop (Fable 1's rule R9, 2026-12-22, over promotions.engine.discountableLines of
+ * contract 0.18.247, which still names both: row L-WAITING-LINES-CONTRACT, contract 0.18.248).
+ */
+export const DISCOUNTABLE_LINES: readonly string[] = ["base", "distance", "time", "stops", "surge", "minimum_adjust", "maximum_adjust", "fixed_route"];
 
 export type DiscountSource = "promotion" | "invite";
 
@@ -25,6 +29,8 @@ export type Offer = {
   startsAt: Date;
   endsAt: Date;
   createdAt: Date;
+  /** What is left of the promotion's budget now (budget − paid − held); absent = not limited here. */
+  roomMinor?: number;
 };
 
 /**
@@ -67,7 +73,7 @@ export function amountFor(offer: Offer, price: PriceInput): { amountMinor: numbe
   const base = discountableMinor(price.fareLines);
   if (base < offer.minFareMinor) return { refused: "min_fare" };
   if (price.distanceMeters < offer.minDistanceMeters) return { refused: "min_distance" };
-  const amountMinor = withinCommission(amountWith(offer, base), price.commissionMinor);
+  const amountMinor = Math.min(withinCommission(amountWith(offer, base), price.commissionMinor), Math.max(0, offer.roomMinor ?? Number.MAX_SAFE_INTEGER));
   return amountMinor > 0 ? { amountMinor } : { refused: "nothing_to_discount" };
 }
 

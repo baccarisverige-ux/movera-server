@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { groupRows, paidWithText, pdfLang, renderInvoicePdf, type CreditDoc, type InvoiceDoc } from "../../src/finance/invoicePdf.js";
+import { contract } from "../../src/contract/contract.js";
+import { FALLBACK_TEXTS, groupRows, paidWithText, pdfLang, renderInvoicePdf, type CreditDoc, type InvoiceDoc } from "../../src/finance/invoicePdf.js";
 import { vatSplit } from "../../src/finance/invoices.js";
 import { pdfText } from "../support/pdfText.js";
 
@@ -113,5 +114,29 @@ describe("v0.18.226 invoice PDF (renderer)", () => {
     expect(pdfLang({}, null, "FR")).toBe("fr");
     expect(pdfLang({}, null, "TN")).toBe("fr");
     expect(pdfLang({}, null, "DE")).toBe("en");
+  });
+
+  it("how it was paid, on the invoice's date: balance, card, not paid yet; lines of 0 are left out", async () => {
+    const d = doc({ payment: { method: "card", brand: "visa", last4: "4242", paidByPromotionMinor: 0, chargedMinor: 23100, asOf: "2026-12-16T13:40:00.000Z", balanceMinor: 8000, inCarMinor: 0, cardPaidMinor: 10000, cardOpenMinor: 5100 } });
+    const { text } = await render(d);
+    for (const want of ["Paiement au 16/12/2026", "Payé avec le solde", "80,00 €", "Payé avec VISA •••• 4242", "100,00 €", "Pas encore payé", "51,00 €"]) expect(text, want).toContain(want);
+    expect(text).not.toContain("Payé à bord");
+    const open = (await render({ ...d, payment: { ...d.payment, balanceMinor: 0, cardPaidMinor: 0, cardOpenMinor: 23100 } }, "sv")).text;
+    expect(open).toContain("Inte betalt än");
+    expect(open).not.toContain("4242");
+    expect(open).not.toContain("Betalt med saldo");
+  });
+
+  it("the contract's words for them (0.18.247) are the words in the code", () => {
+    const c = contract as unknown as { sellerDetails: { texts: { invoice: { pdf: Record<string, unknown> } } }; finish: { receipt: { texts: Record<string, unknown> } } };
+    const { paymentOn, notPaidYet } = c.sellerDetails.texts.invoice.pdf;
+    expect({ paymentOn, notPaidYet }).toEqual(FALLBACK_TEXTS);
+    expect(c.finish.receipt.texts["notPaidYet"], "the receipt says the same").toEqual(FALLBACK_TEXTS.notPaidYet);
+  });
+
+  it("an invoice made before this keeps its one payment row", async () => {
+    const { text } = await render(doc());
+    expect(text).toContain("Payé avec VISA •••• 4242");
+    expect(text).not.toContain("Paiement au");
   });
 });

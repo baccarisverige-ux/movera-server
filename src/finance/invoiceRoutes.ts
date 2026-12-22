@@ -109,7 +109,7 @@ export async function invoiceRoutes(app: FastifyInstance, deps: { db: Db; jwtSec
   // Fable admin plan C: whether the trip has an invoice, or would get one — read-only, not audited, uses no number.
   app.get(`${API_PREFIX}/admin/trips/:tripId/invoice/status`, async (request) => {
     const { trip } = await adminTrip(request);
-    return invoiceStatus(deps.db, trip);
+    return invoiceStatus(deps.db, trip, now());
   });
 
   const countryOf = (request: FastifyRequest) => knownInvoiceCountry(parseBody(z.object({ country: z.string().regex(/^[A-Z]{2}$/) }), request.params).country);

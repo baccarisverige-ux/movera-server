@@ -21,7 +21,7 @@ export type InvoiceDoc = {
   seller: { name: string; orgNumber: string; address: string; vatRegistered: boolean; vatNumber?: string; licenceNumber?: string };
   vehicle?: { plate: string }; route: { pickup?: string; dropoff?: string; startedAt?: string; endedAt: string };
   distanceMeters?: number; durationSeconds?: number; recipient: { name?: string; guestName?: string };
-  lines: Line[]; totals: Totals; payment: { method: string; brand?: string; last4?: string; paidByPromotionMinor: number; chargedMinor: number };
+  lines: Line[]; totals: Totals; payment: { method: string; brand?: string; last4?: string; paidByPromotionMinor: number; chargedMinor: number; asOf?: string; balanceMinor?: number; inCarMinor?: number; cardPaidMinor?: number; cardOpenMinor?: number };
   exemptText?: Text3; onBehalfText?: Text3;
 };
 export type CreditDoc = { number: string; issuedAt: string; invoiceNumber: string; invoiceIssuedAt: string; lines: Line[]; totals: { exMinor: number; vatMinor: number; amountMinor: number } };
@@ -92,6 +92,26 @@ export function paidWithText(payment: InvoiceDoc["payment"], lang: PdfLang): str
   // P1 step 8(b) B2: a card shows "VISA •••• 4242"; Apple Pay / Google Pay show "Apple Pay · VISA •••• 4242" (old rows: the name).
   const method = digits ? (payment.method === "card" ? digits : `${named} · ${digits}`) : named;
   return fill(P["paidWith"]![lang], { method });
+}
+
+/** Contract 0.18.247 texts (texts.invoice.pdf), and the same words in the code; a test keeps the two equal. */
+export const FALLBACK_TEXTS: { paymentOn: Text3; notPaidYet: Text3 } = {
+  paymentOn: { sv: "Betalning per {date}", fr: "Paiement au {date}", en: "Payment on {date}" },
+  notPaidYet: { sv: "Inte betalt än", fr: "Pas encore payé", en: "Not paid yet" },
+};
+const PAYMENT_ON: Text3 = P["paymentOn"] ?? FALLBACK_TEXTS.paymentOn;
+const NOT_PAID_YET: Text3 = P["notPaidYet"] ?? FALLBACK_TEXTS.notPaidYet;
+
+/** The payment rows as they were when the invoice was made; null = an invoice made before that was kept (one row, as then). */
+export function paymentRows(payment: InvoiceDoc["payment"], lang: PdfLang): Array<{ text: string; minor: number }> | null {
+  if (!payment.asOf) return null;
+  const rows = [
+    { text: paidWithText({ ...payment, method: "wallet" }, lang), minor: payment.balanceMinor ?? 0 },
+    { text: paidWithText({ ...payment, method: "cash" }, lang), minor: payment.inCarMinor ?? 0 },
+    { text: paidWithText(payment, lang), minor: payment.cardPaidMinor ?? 0 },
+    { text: NOT_PAID_YET[lang], minor: payment.cardOpenMinor ?? 0 },
+  ];
+  return rows.filter((r) => r.minor > 0);
 }
 
 const CHARSETS = new WeakMap<PDFFont, Set<number>>();
@@ -280,10 +300,19 @@ export async function renderInvoicePdf(input: Render, lang: PdfLang, timeZone: s
       w.text(m(-inv.payment.paidByPromotionMinor), RIGHT - 9, SIZE.body, { align: "right", color: GREEN });
       w.y -= SIZE.body * (LEAD - 1) + 3;
     }
-    w.y -= SIZE.body;
-    w.text(paidWithText(inv.payment, lang), RIGHT - 9 - w.width(m(inv.payment.chargedMinor), SIZE.body, w.f.semi) - 10, SIZE.body, { font: w.f.semi, align: "right" });
-    w.text(m(inv.payment.chargedMinor), RIGHT - 9, SIZE.body, { font: w.f.semi, align: "right" });
-    w.y -= SIZE.body * (LEAD - 1);
+    const rows = paymentRows(inv.payment, lang);
+    if (rows && rows.length > 0) {
+      w.y -= SIZE.body;
+      w.text(fill(PAYMENT_ON[lang], { date: day(inv.payment.asOf!, lang, timeZone) }), RIGHT - 9, SIZE.body, { align: "right", color: GREY });
+      w.y -= SIZE.body * (LEAD - 1) + 3;
+    }
+    for (const r of rows ?? [{ text: paidWithText(inv.payment, lang), minor: inv.payment.chargedMinor }]) {
+      if (rows && !w.room(SIZE.body * LEAD)) w.newPage();
+      w.y -= SIZE.body;
+      w.text(r.text, RIGHT - 9 - w.width(m(r.minor), SIZE.body, w.f.semi) - 10, SIZE.body, { font: w.f.semi, align: "right" });
+      w.text(m(r.minor), RIGHT - 9, SIZE.body, { font: w.f.semi, align: "right" });
+      w.y -= SIZE.body * (LEAD - 1);
+    }
   }
 
   // The exempt sentence in the body; the on-behalf sentence at the foot of the last page.

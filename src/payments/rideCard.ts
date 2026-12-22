@@ -97,6 +97,10 @@ export async function shownHoldPercentOf(ex: Executor, zoneId: string): Promise<
   return settings.on ? settings.holdPercent : null;
 }
 
+/** contract.json#cardPayments.holdShown: 409 card_hold_changed, details exactly cardHold:<amountMinor> (the real hold). */
+export const holdChanged = (expectedMinor: number) =>
+  new ApiError("conflict", "The amount held on your card changed. Check it and confirm again.", { reason: "card_hold_changed", details: [`cardHold:${expectedMinor}`] });
+
 /** A hold placed at Stripe and not yet recorded on the trip (Fable 2 M10: placed with no transaction open where it can). */
 /**
  * P1 step 8(b) (Fable B7): the card behind a hold as stored on the trip: the brand in lower case as Stripe gives it
@@ -778,6 +782,32 @@ async function releaseLeftExtras(db: Db, now: Date, limit: number): Promise<void
         ORDER BY h.created_at LIMIT ${limit} FOR UPDATE OF h SKIP LOCKED)`.execute(db);
 }
 
+/** F22 4A: a ride whose card is still held this long after its end gets ONE alert. */
+export const HELD_LATE_MS = 60 * 60 * 1000;
+/** F22 4A (ANSWERS-F 18:57): the alert's title (sv "En resas kortbetalning är inte klar", fr "Le paiement par carte d'une course n'est pas terminé"). */
+export const HELD_LATE_TITLE = "A ride's card payment is not finished";
+
+/**
+ * F22 (L-INVOICE-HELD-FOREVER), the card job's check that needs no Stripe, so it runs while Stripe is off or silent:
+ *   4A: one alert per ride whose card is still held HELD_LATE_MS after its end (key card_held_late:<trip>, so never twice);
+ *       solved by the job itself once the ride is no longer held.
+ */
+async function lateCardChecks(db: Db, now: Date, limit: number): Promise<void> {
+  const late = await db
+    .selectFrom("trips")
+    .select(["trip_id", "zone_id"])
+    .where("card_state", "=", "held")
+    .where("ended_at", "is not", null)
+    .where("ended_at", "<", new Date(now.getTime() - HELD_LATE_MS))
+    .where(sql<boolean>`NOT EXISTS (SELECT 1 FROM card_alerts a WHERE a.alert_key = 'card_held_late:' || trips.trip_id)`)
+    .orderBy("ended_at")
+    .limit(limit)
+    .execute();
+  for (const t of late) await alertOnce(db, `card_held_late:${t.trip_id}`, { zoneId: t.zone_id, tripId: t.trip_id, title: HELD_LATE_TITLE, detail: t.trip_id }, now);
+  await sql`UPDATE card_alerts a SET solved_at = ${now}, solved_by = 'card_job' WHERE a.solved_at IS NULL AND a.alert_key LIKE 'card_held_late:%'
+    AND NOT EXISTS (SELECT 1 FROM trips t WHERE t.trip_id = a.trip_id AND t.card_state = 'held')`.execute(db);
+}
+
 /**
  * The card sweep (one run): ended trips still held are settled, holds about to end are renewed, debts due are retried.
  * Fable deep audit C1 / H3: run with NO transaction (the timer's prepare step). Candidates are read without locks;
@@ -787,7 +817,11 @@ async function releaseLeftExtras(db: Db, now: Date, limit: number): Promise<void
 export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settled: number; renewed: number; retried: number; refunded: number }> {
   const card = cardFlows();
   const out = { settled: 0, renewed: 0, retried: 0, refunded: 0 };
-  if (!card) return out;
+  if (!card) {
+    // F22: needs no Stripe; runs while Stripe is off too.
+    await lateCardChecks(db, now, limit);
+    return out;
+  }
   const ended = await db.selectFrom("trips").select(HELD_COLUMNS).where("card_state", "=", "held").where("ended_at", "is not", null).where(notBackedOff(sql<string>`trips.trip_id`, now)).orderBy("ended_at").limit(limit).execute();
   out.settled = await each(db, now, ended, (t) => t.trip_id, async (trip) => (await settleTrip(db, card, trip as HeldTrip, now)) !== "skipped");
   // Payment audit 6: ended card rides that never had a hold (Movera credit covered the price at booking) and whose card
@@ -795,6 +829,7 @@ export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settle
   const from = await noHoldFrom(db); // only rides that ended after this rule was deployed; not known = none
   const bare = from === null ? [] : await db.selectFrom("trips").select([...HELD_COLUMNS, "payment_method", "card_state"]).where((eb) => eb.or([eb("status", "=", "completed"), eb("payment_status", "in", ["captured", "partially_refunded", "refunded"])])).where("card_state", "is", null).where("payment_intent_id", "is", null).where("payment_method", "in", [...CARD_METHODS]).where("ended_at", ">", new Date(Math.max(from.getTime(), now.getTime() - NO_HOLD_CHARGE_MS))).where(sql<boolean>`fare_minor - coalesce(wallet_applied_minor, 0) - refunded_minor > 0`).where(notBackedOff(sql<string>`trips.trip_id`, now)).orderBy("ended_at").limit(limit).execute();
   out.settled += await each(db, now, bare.filter((t) => settlesWithoutHold(t, now, from)), (t) => t.trip_id, async (trip) => (await settleTrip(db, card, trip as HeldTrip, now)) !== "skipped");
+  await lateCardChecks(db, now, limit);
   // The same ride while it is going, once it has a driver: the card part is held as soon as there is one.
   await holdMissing(db, card, now, limit);
   // A live ride: a new hold a day before its hold ends. A booked ride: ONE new hold about a day before pickup, only when

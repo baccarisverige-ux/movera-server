@@ -13,6 +13,7 @@ import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { statusTarget } from "./etaNow.js";
 import { taximeterOf } from "../finance/taximeter.js";
 import { cardDiscountPaid } from "../payments/cardPays.js";
+import { creditShown, moveraDiscountOf } from "../finance/moveraCredit.js";
 import { appPaymentMethodField, viewerPaymentMethod } from "../payments/appMethods.js";
 
 /**
@@ -92,7 +93,7 @@ export function hideDriverMoney(projection: Record<string, unknown>): Record<str
   for (const key of ["driverTotal", "earningsBreakdown", "driverAdjustments", "driverRefundTaken", "debtCollected", "moneySplit", "moveraKeepsNow"]) delete out[key];
   // v0.18.89 §90 (priceDisplay.tripCashToCollect): the rider's view is unchanged — the cash part only once the wallet paid part.
   // v0.18.209 (moveraCredit.weeklyCap.apply): kept with a Movera credit, so the rider sees what he pays in the car.
-  if (out["walletApplied"] === undefined && out["moveraCredit"] === undefined) delete out["cashToCollect"];
+  if (out["walletApplied"] === undefined && out["moveraCredit"] === undefined && moveraDiscountOf(out["fareLines"]) <= 0) delete out["cashToCollect"];
   // v0.18.92 (moneyBase.lostDriverPaid.tripField): another driver's money, admin only.
   delete out["lostDriverPaid"];
   // v0.18.226 P1c (driverTripDetails.moveraCommission): Movera's commission is driver and admin only.
@@ -129,6 +130,8 @@ export function hidePinFromDriver(out: Record<string, unknown>): Record<string, 
   hideReversalDetails(rest);
   // v0.18.89 §90 (priceDisplay.cancelPreview): the rider's cancel fee preview is the rider's and the admin's.
   delete rest["cancelPreview"];
+  // What is held on the rider's card is the rider's and the admin's (contract.json#cardPayments.holdShown).
+  delete rest["cardHold"];
   // v0.18.92: the lost-driver payment is admin only; the driver's moveraKeepsNow only on a paid end (the stored admin
   // projection of an unpaid end carries the admin's row number).
   delete rest["lostDriverPaid"];
@@ -212,8 +215,17 @@ const unpaidEndShareOf = (row: Pick<TripRow, "cancellation" | "commission_minor"
  */
 // Owner D4 (moveraCredit.order, wallet first): while the trip runs the stored credit is shown as it will be paid, never
 // above fare − wallet part, so cashToCollect + moveraCredit + walletApplied = the fare on every view.
-const creditOf = (row: Pick<TripRow, "payment_method" | "movera_credit_minor" | "fare_minor" | "wallet_applied_minor">): number =>
-  row.payment_method === "cash" ? Math.max(0, Math.min(Number(row.movera_credit_minor ?? 0), Number(row.fare_minor ?? 0) - Number(row.wallet_applied_minor ?? 0))) : 0;
+const creditOf = (row: Pick<TripRow, "payment_method" | "movera_credit_minor" | "fare_minor" | "wallet_applied_minor" | "fare_lines" | "ended_at">): number =>
+  row.payment_method === "cash" ? Math.max(0, Math.min(creditShown(row), Number(row.fare_minor ?? 0) - Number(row.wallet_applied_minor ?? 0))) : 0;
+
+/**
+ * Fable 1's rule R16 d (contract 0.18.247): before boarding nothing is fixed yet, so what is to pay in the car is worked
+ * out with the discount as booked; from boarding on with the credit fixed there.
+ */
+const paidByMoveraNow = (row: Pick<TripRow, "payment_method" | "movera_credit_minor" | "fare_minor" | "wallet_applied_minor" | "fare_lines" | "ended_at">): number => {
+  if (row.payment_method !== "cash" || row.ended_at !== null || (row.movera_credit_minor !== null && row.movera_credit_minor !== undefined)) return creditOf(row);
+  return Math.max(0, Math.min(moveraDiscountOf(row.fare_lines), Number(row.fare_minor ?? 0) - Number(row.wallet_applied_minor ?? 0)));
+};
 
 /** An ended trip with a fare the driver collected or the rider paid (complete, the rider's early end, a driver cancel on board). */
 const FINISH_COMMANDS = new Set(["complete", "end_early"]);
@@ -536,15 +548,15 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
   if (wallet > 0) {
     projection["walletApplied"] = money(wallet, currency);
     // v0.18.99 BQ-M25b (contract.json#priceDisplay.nonCashZero): 0 on a trip not paid in the car.
-    projection["cashToCollect"] = money(row.payment_method === "cash" ? Math.max(0, Number(row.fare_minor) - wallet - creditOf(row)) : 0, currency);
+    projection["cashToCollect"] = money(row.payment_method === "cash" ? Math.max(0, Number(row.fare_minor) - wallet - paidByMoveraNow(row)) : 0, currency);
   }
   // v0.18.209 (contract.json#moveraCredit.weeklyCap.apply, "the rider's trip view shows the price before the trip is
   // completed"): with a Movera credit every viewer gets the cash to collect, so no app subtracts it itself.
-  if (wallet <= 0 && creditOf(row) > 0) projection["cashToCollect"] = money(Math.max(0, Number(row.fare_minor) - creditOf(row)), currency);
+  if (wallet <= 0 && paidByMoveraNow(row) > 0) projection["cashToCollect"] = money(Math.max(0, Number(row.fare_minor) - paidByMoveraNow(row)), currency);
   // v0.18.89 §90 (contract.json#priceDisplay.tripCashToCollect): the driver and the admin get it on every pay-in-car trip
   // from accept, also when the wallet paid nothing (fare − walletApplied); the rider's view is unchanged.
   if (viewer !== "rider" && row.payment_method === "cash" && row.driver_id && row.accepted_at) {
-    projection["cashToCollect"] = money(Math.max(0, Number(row.fare_minor) - wallet - creditOf(row)), currency);
+    projection["cashToCollect"] = money(Math.max(0, Number(row.fare_minor) - wallet - paidByMoveraNow(row)), currency);
   }
   // The rider's latest waiting step, while searching or offered, and the busy message on an expired trip (§3.6).
   if (viewer !== "driver" && row.search_step && ["searching", "offered", "expired"].includes(row.status)) projection["searchStep"] = row.search_step;

@@ -4,6 +4,8 @@ import { extraHoldForChange, neededExtra, releaseExtraHold, type PreparedExtra }
 import { moneyText, type MoneyLike } from "../rules/money.js";
 import { schemaProblem } from "../contract/schemas.js";
 import { commissionOf } from "../rules/commission.js";
+import { moveraDiscountOf } from "../finance/moveraCredit.js";
+import { routeChangeLines } from "../promotions/wire.js";
 import type { Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { ApiError, badRequest } from "../http/errors.js";
@@ -125,6 +127,8 @@ function movedLines(trip: TripRow, from: Fare, to: Fare, floorAdd: number): Fare
 }
 
 const money = (amountMinor: number, currency: string): Money => ({ amountMinor, currency });
+/** Movera's commission on the trip at a new route's price. */
+const commissionAfter = (trip: TripRow, total: number, lines: unknown, earnings: number): number => commissionOf(total, lines, earnings, Number(trip.pickup_pay_minor ?? 0), Number(trip.driver_bonus_minor ?? 0));
 
 type RouteQuoteBody = { expectedVersion: number; dropoff?: Place; stops: Place[]; pickup?: Place };
 
@@ -268,7 +272,8 @@ export async function quoteRouteChange(trx: Trx, routed: RoutedQuote | null, rid
   const waited = waitingPartOf(doc, trip, now);
   const total = Math.max(raw - waited, floor) + waited;
   const earnings = Math.max(0, Number(trip.driver_earnings_minor ?? 0) + next.driverEarnings.amountMinor - current.driverEarnings.amountMinor);
-  const lines = movedLines(trip, current, next, total - raw - oldLine).filter((l) => !(leavesFixedPrice && l.code === "fixed_route" && l.amount.amountMinor === 0));
+  const moved = movedLines(trip, current, next, total - raw - oldLine).filter((l) => !(leavesFixedPrice && l.code === "fixed_route" && l.amount.amountMinor === 0));
+  const lines = await routeChangeLines(trx, trip, moved, commissionAfter(trip, total, moved, earnings));
   const routeQuoteId = newId("rtq", now.getTime());
   const expiresAt = new Date(now.getTime() + QUOTE_TTL_MS);
   await trx
@@ -318,6 +323,7 @@ async function applyChange(trx: Trx, trip: TripRow, change: RouteChange, answere
   const earnings = Number(quote.driver_earnings_minor);
   const extras = { ...((trip.price_extras as Record<string, unknown> | null) ?? {}) };
   if (quote.leaves_fixed_price) delete extras["fixedRouteId"];
+  const commission = commissionAfter(trip, total, quote.fare_lines, earnings);
   return touchTrip(trx, trip, {
     ...(quote.leaves_fixed_price ? { price_extras: JSON.stringify(extras) } : {}),
     dropoff: JSON.stringify(quote.dropoff),
@@ -325,9 +331,10 @@ async function applyChange(trx: Trx, trip: TripRow, change: RouteChange, answere
     fare_minor: total,
     // Deep fix 2026-11-02 (g7-g9 H1): an early end after this change is capped by the new price, not the old booked one.
     route_delta_minor: Number(trip.route_delta_minor ?? 0) + Number(quote.difference_minor),
-    fare_lines: JSON.stringify(quote.fare_lines),
+    // The discount as it is now: she may have boarded since the price (before boarding touchTrip holds it, keepTripDiscount).
+    fare_lines: JSON.stringify(await routeChangeLines(trx, trip, quote.fare_lines as FareLine[], commission)),
     driver_earnings_minor: earnings,
-    commission_minor: commissionOf(total, quote.fare_lines, earnings, Number(trip.pickup_pay_minor ?? 0), Number(trip.driver_bonus_minor ?? 0)),
+    commission_minor: commission,
     distance_meters: quote.distance_meters,
     duration_seconds: quote.duration_seconds,
     // v0.18.163: the new route has no stored polyline; the next ETA tick asks Google once (trips/etaRoute.ts).
@@ -353,6 +360,9 @@ export async function requestRouteChange(trx: Trx, riderId: string, tripId: stri
   if (fareThen !== Number(trip.fare_minor) || changeNow !== quote.base_change_id) {
     throw new ApiError("version_mismatch", "The trip changed since this price. Ask for a new one.", { projection: tripProjection(trip, "rider") });
   }
+  // Never a smaller discount than she was shown (the promotion's budget is used, or she boarded since): a new price first.
+  const linesNow = await routeChangeLines(trx, trip, quote.fare_lines as FareLine[], commissionAfter(trip, Number(quote.total_minor), quote.fare_lines, Number(quote.driver_earnings_minor)));
+  if (moveraDiscountOf(linesNow) < moveraDiscountOf(quote.fare_lines)) throw new ApiError("version_mismatch", "The trip changed since this price. Ask for a new one.", { projection: tripProjection(trip, "rider") });
   // v0.18.143: a price with a new pickup was made while searching; once a driver accepted it is stale (ask again).
   if (quote.pickup !== null && !whileSearching(trip)) throw new ApiError("version_mismatch", "The trip changed since this price. Ask for a new one.", { projection: tripProjection(trip, "rider") });
   const settings = await routeChangeSettings(trx, trip.zone_id);
@@ -414,7 +424,7 @@ async function applyWhileSearching(trx: Trx, trip: TripRow, quote: { route_quote
       route_delta_minor: Number(trip.route_delta_minor ?? 0) + Number(quote.difference_minor),
       fare_lines: JSON.stringify(quote.fare_lines),
       driver_earnings_minor: earnings,
-      commission_minor: commissionOf(total, quote.fare_lines, earnings, Number(trip.pickup_pay_minor ?? 0), Number(trip.driver_bonus_minor ?? 0)),
+      commission_minor: commissionAfter(trip, total, quote.fare_lines, earnings),
       distance_meters: quote.distance_meters,
       duration_seconds: quote.duration_seconds,
       // v0.18.163: the new route has no stored polyline; the next ETA tick asks Google once (trips/etaRoute.ts).

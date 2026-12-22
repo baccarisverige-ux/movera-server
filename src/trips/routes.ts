@@ -43,7 +43,7 @@ import { activeTrip, createTrip, dropUnusedBookingHold, prepareBookingHold, getT
 
 const NearbyQuery = z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) });
 
-const SwitchMethodBody = z.object({ expectedVersion: z.number().int().min(1), paymentMethod: z.string().max(40), paymentMethodId: z.string().max(200).optional(), walletAgreement: z.object({ version: z.number().int().min(1), accepted: z.boolean() }).optional() });
+const SwitchMethodBody = z.object({ expectedVersion: z.number().int().min(1), paymentMethod: z.string().max(40), paymentMethodId: z.string().max(200).optional(), walletAgreement: z.object({ version: z.number().int().min(1), accepted: z.boolean() }).optional(), cardHoldShown: z.object({ amountMinor: z.number().int().min(0), currency: z.string().length(3) }).optional() });
 // Fable security M3: paymentIntentId = the extra hold whose bank check the app finished (402 payment_action_required).
 const RouteChangeBody = z.object({ expectedVersion: z.number().int().min(1), routeQuoteId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), paymentIntentId: z.string().regex(/^pi_[A-Za-z0-9_]{1,120}$/).optional() });
 const RouteChangeAnswer = z.object({ expectedVersion: z.number().int().min(1), changeId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
@@ -91,10 +91,10 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     const who = await authenticate(request, guard, ["rider"]);
     // Fable final review (M10): a card booking's hold is placed here, before the transaction (no row lock while Stripe
     // answers); the transaction records it; a hold no trip took is cancelled at once.
-    const placedHold = await prepareBookingHold(deps.db, who.subjectId, request.body ?? {}, deps.paymentMethods, now());
+    const placedHold = await prepareBookingHold(deps.db, who.subjectId, request.body ?? {}, deps.paymentMethods, now(), request.headers["x-contract-version"]);
     try {
       const result = await runIdempotent(deps.db, idem(request, who), async (trx) => {
-        const trip = await createTrip(trx, who.subjectId, request.body ?? {}, { paymentMethods: deps.paymentMethods, now: now(), app: appClientOf(request), pool: deps.db, ...(placedHold !== undefined ? { placedHold } : {}) });
+        const trip = await createTrip(trx, who.subjectId, request.body ?? {}, { paymentMethods: deps.paymentMethods, now: now(), app: appClientOf(request), contractVersion: request.headers["x-contract-version"], pool: deps.db, ...(placedHold !== undefined ? { placedHold } : {}) });
         return { status: 201, body: tripProjection(trip, "rider") };
       });
       return reply.status(result.status).send(result.body);
