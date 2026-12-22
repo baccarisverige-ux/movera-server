@@ -40,7 +40,8 @@ export async function moveraNotice(ex: Executor, ticket: Ticket, text: string, t
     body: cutReason(text, 300) === text ? text : cutReason(text, 299),
     deepLink: `movera-driver://support/${ticket.ticket_id}`,
     bell: true,
-    data: { ticketId: ticket.ticket_id },
+    // The standard title in every language; a title or text a person at Movera wrote stays as written.
+    data: { ticketId: ticket.ticket_id, ...(title === undefined ? { texts: { title: MS.defaultTitle } } : {}) },
   }, now);
 }
 

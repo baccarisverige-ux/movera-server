@@ -21,6 +21,31 @@ const SEAT_CATEGORY = "child_seat";
 
 const isMoney = (value: unknown): value is Money => value !== null && typeof value === "object" && typeof (value as Money).amountMinor === "number";
 
+/**
+ * The highest cleaning or damage fee, in minor units per pricing currency (owner 2026-12-15 Sweden 2,000 kr, 2026-12-16
+ * Q12 France 150 EUR). No maximum was decided for Tunisia, so TND has none here.
+ */
+export const CLEANING_FEE_MAX_MINOR: Readonly<Record<string, number>> = { SEK: 200_000, EUR: 15_000 };
+
+/**
+ * Why a save or publish of this pricing document is refused for its cleaning fee, else null. Kept out of
+ * pricingProblems: the server's own rewrites (a car type archived in every zone) must not stop on a higher fee that was
+ * saved before the maximum existed; that value stays as it is until an admin lowers it.
+ */
+export function cleaningFeeProblem(document: unknown): string | null {
+  const { currency, fees } = document as { currency: string; fees: Record<string, unknown> };
+  const max = CLEANING_FEE_MAX_MINOR[currency];
+  const fee = fees["cleaningFee"];
+  if (max === undefined || !isMoney(fee) || fee.amountMinor <= max) return null;
+  return `fees.cleaningFee: the cleaning or damage fee can be at most ${max / 100} ${currency}`;
+}
+
+/** Both pricing documents have the same cleaning fee (amount and currency). */
+export function sameCleaningFee(a: unknown, b: unknown): boolean {
+  const [x, y] = [a, b].map((document) => (document as { fees?: Record<string, unknown> }).fees?.["cleaningFee"]);
+  return isMoney(x) && isMoney(y) && x.amountMinor === y.amountMinor && x.currency === y.currency;
+}
+
 /** Every problem that stops the document from being saved or published, as "path: message". */
 export function pricingProblems(document: unknown): string[] {
   const doc = document as Doc;

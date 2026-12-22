@@ -15,6 +15,7 @@ import { tripProjection, type EndInfo } from "../projection.js";
 import { headingSettingsFor, isFreeCancel as headingFreeCancel, NOT_HEADING_REASON, noticeTakenBack, type HeadingState } from "../headingCheck.js";
 import { type Money, type Waiting, REASONS, ONBOARD } from "./shared.js";
 import { rulesOf, waitingOf, bookedNoShowFee } from "./settings.js";
+import { noticeTexts } from "../../notifications/noticeTexts.js";
 import { notify } from "../../notifications/service.js";
 import { contract } from "../../contract/contract.js";
 import { releaseDriver, credit, chargeRiderFee, feeSplit, feeColumns, spendWallet, priceWithDebt, settleDebt, cashPart } from "./money.js";
@@ -286,5 +287,6 @@ const QUEUED_CANCEL = (contract as unknown as { afterTestRules: { onTripOffers: 
 async function noticeQueuedCancelled(ex: Executor, driverId: string, tripId: string, now: Date): Promise<void> {
   // v0.18.66 §87: the one notice-language rule (his language, else the trip country's, TN fr, else en).
   const lang = await noticeLanguage(ex, { actor: "driver", id: driverId }, await tripZoneId(ex, tripId));
-  await notify(ex, { audience: "driver", subjectId: driverId, kind: QUEUED_CANCEL.kind, title: QUEUED_CANCEL.title[lang]!, body: QUEUED_CANCEL.body[lang]!, tripId, data: { tripId } }, now);
+  const { texts, ...text } = noticeTexts(lang, (l) => ({ title: QUEUED_CANCEL.title[l]!, body: QUEUED_CANCEL.body[l]! }));
+  await notify(ex, { audience: "driver", subjectId: driverId, kind: QUEUED_CANCEL.kind, ...text, tripId, data: { tripId, texts } }, now);
 }

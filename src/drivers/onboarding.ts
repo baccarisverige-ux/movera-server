@@ -17,6 +17,7 @@ import { ONBOARDING, COUNTRY_CURRENCY, COUNTRY_TIME_ZONE, ageAt, cityOf, makeFle
 import { driverView, loadDriver, releaseCar, rulesBrokenBy, vehicleFullView, type DriverRow, type VehicleRow } from "./service.js";
 import { coversFleet, loadFleet, ownedFleet, type Admin, type FleetRow } from "./fleets.js";
 import { cancelFleetInvitations, fleetInvitationViews, requestJoin, type InviteDeps } from "./invitations.js";
+import { driverNameIn, noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
 import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 import { onboardingSettings, onboardingSettingsOf, signUpFieldsOf, type OnboardingSettings } from "./onboardingSettings.js";
@@ -487,10 +488,12 @@ async function noticeMembership(trx: Trx, fleet: FleetRow, driver: DriverRow, ch
   const to = change === "removed" ? driver : await loadDriver(trx, fleet.owner_driver_id);
   // v0.18.66 §87: the one notice-language rule (his language, else his country's, TN fr, else en).
   const lang = pickNoticeLanguage(to.language, to.country);
-  const values: Record<string, string> = { fleet: fleet.name, driver: `${driver.first_name} ${driver.last_name}`.trim() };
-  const fill = (t: string) => t.replace(/\{(\w+)\}/g, (_, k: string) => values[k] ?? "");
-  const text = MEMBERSHIP.texts[change];
-  await notify(trx, { audience: "driver", subjectId: to.driver_id, kind: MEMBERSHIP.kind, title: fill(text.title[lang]!), body: fill(text.body[lang]!), deepLink: MEMBERSHIP.deepLink, data: { fleetId: fleet.fleet_id, driverId: driver.driver_id, change } }, now);
+  const { texts, ...text } = noticeTexts(lang, (l) => {
+    const values: Record<string, string> = { fleet: fleet.name, driver: driverNameIn(l, driver) };
+    const fill = (t: string) => t.replace(/\{(\w+)\}/g, (_, k: string) => values[k] ?? "");
+    return { title: fill(MEMBERSHIP.texts[change].title[l]!), body: fill(MEMBERSHIP.texts[change].body[l]!) };
+  });
+  await notify(trx, { audience: "driver", subjectId: to.driver_id, kind: MEMBERSHIP.kind, ...text, deepLink: MEMBERSHIP.deepLink, data: { fleetId: fleet.fleet_id, driverId: driver.driver_id, change, texts } }, now);
 }
 
 /** POST /driver/fleet/drivers/{driverId}/remove (the owner). */

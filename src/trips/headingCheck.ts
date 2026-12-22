@@ -4,8 +4,9 @@ import type { Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { DISPATCH } from "../dispatch/engine.js";
 import { haversineKm } from "../maps/routing.js";
+import { noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
-import { noticeLanguage, tripZoneId } from "../notifications/noticeLanguage.js";
+import { noticeLanguage, tripZoneId, type Lang } from "../notifications/noticeLanguage.js";
 
 /**
  * v0.18.13 (owner G5-8, decisions/driver-g5.md item 8 + notes; contract.json#pickupWaiting.headingCheck): the smart
@@ -144,7 +145,7 @@ export async function headingTick(
 }
 
 /** v0.18.66 §87: the one notice-language rule (his language, else the trip country's, TN fr, else en). */
-async function driverLang(ex: Executor, driverId: string, tripId: string): Promise<string> {
+async function driverLang(ex: Executor, driverId: string, tripId: string): Promise<Lang> {
   return noticeLanguage(ex, { actor: "driver", id: driverId }, await tripZoneId(ex, tripId));
 }
 
@@ -152,11 +153,14 @@ async function driverLang(ex: Executor, driverId: string, tripId: string): Promi
 export async function noticeNotHeading(ex: Executor, driverId: string, tripId: string, now: Date): Promise<void> {
   const n = SPEC.notHeadingNotice;
   const lang = await driverLang(ex, driverId, tripId);
-  await notify(ex, { audience: "driver", subjectId: driverId, kind: n.kind, title: n.title[lang]!, body: n.body[lang]!, deepLink: n.deepLink.replace("{tripId}", tripId), tripId, data: { tripId, reason: "not_heading_to_rider" } }, now);
+  const { texts, ...text } = noticeTexts(lang, (l) => ({ title: n.title[l]!, body: n.body[l]! }));
+  await notify(ex, { audience: "driver", subjectId: driverId, kind: n.kind, ...text, deepLink: n.deepLink.replace("{tripId}", tripId), tripId, data: { tripId, reason: "not_heading_to_rider", texts } }, now);
 }
 
 /** The driver's notice when the trip is taken back (bell + push, his language, else English). */
 export async function noticeTakenBack(ex: Executor, driverId: string, tripId: string, now: Date): Promise<void> {
   const lang = await driverLang(ex, driverId, tripId);
-  await notify(ex, { audience: "driver", subjectId: driverId, kind: SPEC.driverNotice.kind, title: SPEC.driverNotice.title[lang]!, body: SPEC.driverNotice.body[lang]!, deepLink: SPEC.driverNotice.deepLink, tripId, data: { tripId, reason: NOT_HEADING_REASON } }, now);
+  const n = SPEC.driverNotice;
+  const { texts, ...text } = noticeTexts(lang, (l) => ({ title: n.title[l]!, body: n.body[l]! }));
+  await notify(ex, { audience: "driver", subjectId: driverId, kind: n.kind, ...text, deepLink: n.deepLink, tripId, data: { tripId, reason: NOT_HEADING_REASON, texts } }, now);
 }

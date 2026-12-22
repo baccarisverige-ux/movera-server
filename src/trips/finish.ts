@@ -7,13 +7,14 @@ import { ApiError, badRequest } from "../http/errors.js";
 import { adminCoversZone, type Principal } from "../auth/guard.js";
 import { audit } from "../admin/audit.js";
 import { resumTripDay } from "../admin/kpis.js";
+import { noticeTexts } from "../notifications/noticeTexts.js";
 import { notify } from "../notifications/service.js";
 import { debtOf } from "../rules/commission.js";
 import { moneyText, type CurrencyCode } from "../rules/money.js";
 import { expectVersion, lockOwnTrip, readOwnTrip, touchTrip } from "./commands.js";
 import { debtPaidEnd, driverTotalOf, endInfoOf, tripProjection } from "./projection.js";
 import { credit } from "./ride.js";
-import { noticeLanguage } from "../notifications/noticeLanguage.js";
+import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
 import { CARD_METHODS, cardSettingsOf, isCardMethod, laterRideRefuses, type RideAsk } from "../payments/cardZone.js";
 import { APP_METHODS, appMethodServed, appSwitchesOf, isAppMethod } from "../payments/appMethods.js";
 import { tripCardShown } from "../payments/rideCard.js";
@@ -339,7 +340,7 @@ const fill = (text: string, values: Record<string, string>) => text.replace(/\{(
 // contract.json#moneyDisplay (owner 2026-11-14): the currency's own format in every language, whole amounts with decimals.
 export const amountText = (m: Money, _lang: string) => moneyText(m);
 /** v0.18.66 §87: the one notice-language rule (the person's language, else the trip country's, TN fr, else en; was sv). */
-const languageOf = (ex: Executor, table: "riders" | "drivers", id: string, zoneId: string): Promise<string> =>
+const languageOf = (ex: Executor, table: "riders" | "drivers", id: string, zoneId: string): Promise<Lang> =>
   noticeLanguage(ex, { actor: table === "riders" ? "rider" : "driver", id }, zoneId);
 
 /** POST /admin/trips/{tripId}/receipt/resend { reason }: a bell + push kind receipt to the rider, audited. */
@@ -402,15 +403,18 @@ export async function adminDriverPay(trx: Trx, who: Principal, tripId: string, b
   await audit(trx, { adminId: who.subjectId, action: "trip.driver_pay", targetType: "trip", targetId: tripId, zoneId: trip.zone_id, detail: { reason: body.reason, change: body.change, before: { amountMinor: before, currency: trip.currency }, after: { amountMinor: after, currency: trip.currency } }, at: now });
   const lang = await languageOf(trx, "drivers", trip.driver_id, trip.zone_id);
   const sign = body.change.amountMinor > 0 ? "+" : "−";
+  const { texts, ...text } = noticeTexts(lang, (l) => ({
+    title: TEXTS_MONEY["yourShare"]![l]!,
+    body: fill(TEXTS_MONEY["payChanged"]![l]!, { change: sign + amountText({ amountMinor: Math.abs(body.change.amountMinor), currency: trip.currency }, l), reason: body.reason }),
+  }));
   await notify(trx, {
     audience: "driver",
     subjectId: trip.driver_id,
     kind: "driver_pay_changed",
-    title: TEXTS_MONEY["yourShare"]![lang]!,
-    body: fill(TEXTS_MONEY["payChanged"]![lang]!, { change: sign + amountText({ amountMinor: Math.abs(body.change.amountMinor), currency: trip.currency }, lang), reason: body.reason }),
+    ...text,
     deepLink: `movera-driver://trips/${tripId}`, // v0.18.49 §71 (owner Q9): trips/{id}
     tripId,
-    data: { tripId },
+    data: { tripId, texts },
   }, now);
   return updated;
 }
