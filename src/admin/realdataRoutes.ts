@@ -106,7 +106,7 @@ const ALERT_BODIES = {
   pass: z.object({ ...AlertBase, to: ID }),
 } as const;
 const HM = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/);
-const ReplyBody = z.object({ text: z.string().min(1).max(5000), status: z.enum(["pending", "resolved", "closed"]).optional() });
+const ReplyBody = z.object({ text: z.string().trim().min(1).max(5000), status: z.enum(["pending", "resolved", "closed"]).optional() });
 const RatingsQuery = { ...Page, ...When, rater: z.enum(["rider", "driver"]).optional(), hidden: Bool.optional(), maxStars: z.coerce.number().int().min(1).max(5).optional(), driverId: ID.optional(), riderId: ID.optional(), ...ZoneFilterQuery };
 const ModerationBody = z.object({ reason: z.string().min(1).max(500) });
 const RiskQuery = { ...Page, who: z.enum(["driver", "rider"]).optional(), ...ZoneFilterQuery };
