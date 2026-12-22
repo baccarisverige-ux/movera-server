@@ -3,11 +3,11 @@ import pg from "pg";
 import { migrate } from "../../src/db/migrate.js";
 
 /**
- * Builds the template database once per test run: every migration applied to movera_test_template. Each test
+ * Builds the template database once per test run: every migration applied to the template (TEMPLATE_DB). Each test
  * file then clones it (test/support/db.ts), which takes milliseconds and keeps files from seeing each other.
  */
-/** Several test runs on one server (parallel worktrees) each set their own TEST_TEMPLATE_DB. */
-export const TEMPLATE_DB = process.env.TEST_TEMPLATE_DB ?? "movera_test_template";
+/** Several test runs on one server (parallel worktrees) get their own template by default: its name comes from the checkout's folder (M24). */
+export const TEMPLATE_DB = process.env.TEST_TEMPLATE_DB ?? `movera_test_template_${createHash("sha256").update(process.cwd()).digest("hex").slice(0, 8)}`;
 
 /**
  * Per-run prefix for the databases test files clone (test/support/db.ts). It is derived from TEMPLATE_DB, so two
