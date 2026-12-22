@@ -4,10 +4,11 @@ import { contract } from "../contract/contract.js";
  * The search limit (owner 2026-12-22: "We need to make a limit for the search so it close automatically"; it replaces N2
  * of 2026-11-05, "search keeps going until the rider cancels"): a ride "now" with no driver ends by itself this many
  * minutes after its search started. DispatchDocument.searchStopAfterMin, per zone, a whole number from 5 to 120,
- * default 15. Kept here as a small local type until the contract copy carries the field.
+ * default 15 (contract.json#dispatch.searchStop, v0.18.232).
  */
 export const SEARCH_STOP_KEY = "searchStopAfterMin";
-export const SEARCH_STOP = { min: 5, max: 120, default: 15 } as const;
+const { min, max, default: standard } = (contract as unknown as { dispatch: { searchStop: { min: number; max: number; default: number } } }).dispatch.searchStop;
+export const SEARCH_STOP = { min, max, default: standard };
 
 const valid = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= SEARCH_STOP.min && v <= SEARCH_STOP.max;
 
