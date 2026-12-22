@@ -155,7 +155,7 @@ const report = (tripId: string, who: "rider" | "driver", checkId: string, trigge
 
 describe("settings with defaults (owner rule 16, decision 2: 2 km)", () => {
   it("ride check and route change defaults; a value outside its range reads as the default", () => {
-    expect(rideCheckSettingsOf(undefined)).toEqual({ on: true, stopMinutes: 2, offRouteKm: 2, endFarMeters: 500, noAnswerSeconds: 120, repeatMinutes: 10, noAnswerAlarm: false, scanEverySeconds: 30, stopOn: true, routeOn: true, farOn: true, longerOn: false, crashOn: true });
+    expect(rideCheckSettingsOf(undefined)).toEqual({ on: true, stopMinutes: 2, offRouteKm: 2, endFarMeters: 500, noAnswerSeconds: 120, repeatMinutes: 10, noAnswerAlarm: false, scanEverySeconds: 30, stopCheckOn: true, routeCheckOn: true, farCheckOn: true, longerCheckOn: false, crashCheckOn: true });
     expect(rideCheckSettingsOf({ rideCheck: { offRouteKm: 99, stopMinutes: 5, on: "yes" } })).toMatchObject({ offRouteKm: 2, stopMinutes: 5, on: true });
     expect(routeChangeSettingsOf({ routeChange: { answerSeconds: 5, driverCanRefuse: false } })).toEqual({ on: true, driverCanRefuse: false, answerSeconds: 60, beforePickup: true, fixedPriceTrips: "block" });
     expect(MAX_STOPS_DEFAULT).toBe(3);

@@ -18,15 +18,17 @@ const C = contract as unknown as OnTripContract;
 
 export type RideCheckSettings = { on: boolean; stopMinutes: number; offRouteKm: number; endFarMeters: number; noAnswerSeconds: number; repeatMinutes: number; noAnswerAlarm: boolean; scanEverySeconds: number } & RideCheckSwitches;
 /**
- * Ride Check times (owner order 2026-12-22): one switch per reason, per zone. The server obeys stopOn (long_stop), routeOn
- * (off_route) and farOn (dropped_far); longerOn and crashOn belong to the apps' own checks and are only passed on.
+ * Ride Check times (owner order 2026-12-22): one switch per reason, per zone. The server obeys stopCheckOn (long_stop), routeCheckOn
+ * (off_route) and farCheckOn (dropped_far); longerCheckOn and crashCheckOn belong to the apps' own checks and are only passed on.
+ * The names the admin saved before (stopOn, routeOn, farOn, longerOn, crashOn) did nothing and are NOT read: an old "off"
+ * must not switch a safety check off now.
  */
-export type RideCheckSwitches = { stopOn: boolean; routeOn: boolean; farOn: boolean; longerOn: boolean; crashOn: boolean };
+export type RideCheckSwitches = { stopCheckOn: boolean; routeCheckOn: boolean; farCheckOn: boolean; longerCheckOn: boolean; crashCheckOn: boolean };
 export type FixedPriceTrips = "block" | "switch_to_normal";
 export type RouteChangeSettings = { on: boolean; driverCanRefuse: boolean; answerSeconds: number; beforePickup: boolean; fixedPriceTrips: FixedPriceTrips };
 
 /** Used for a switch the contract copy gives no default for: four on, "the trip takes longer" off. */
-const SWITCH_DEFAULTS: RideCheckSwitches = { stopOn: true, routeOn: true, farOn: true, longerOn: false, crashOn: true };
+const SWITCH_DEFAULTS: RideCheckSwitches = { stopCheckOn: true, routeCheckOn: true, farCheckOn: true, longerCheckOn: false, crashCheckOn: true };
 export const RIDE_CHECK_DEFAULTS: RideCheckSettings = { ...SWITCH_DEFAULTS, ...C.configDefaults.rideCheck };
 export const ROUTE_CHANGE_DEFAULTS: RouteChangeSettings = C.configDefaults.routeChange;
 export const MAX_STOPS_DEFAULT = C.configDefaults.maxStops;
@@ -52,11 +54,11 @@ export function rideCheckSettingsOf(driverDoc: unknown): RideCheckSettings {
     noAnswerAlarm: bool(r["noAnswerAlarm"], d.noAnswerAlarm),
     // v0.18.100 (BQ-V37, owner W1 Q66 = Q-B6): the scan runs at most once every this many seconds per trip (default 30).
     scanEverySeconds: num(r["scanEverySeconds"], RC_RANGES["scanEverySeconds"], d.scanEverySeconds),
-    stopOn: bool(r["stopOn"], d.stopOn),
-    routeOn: bool(r["routeOn"], d.routeOn),
-    farOn: bool(r["farOn"], d.farOn),
-    longerOn: bool(r["longerOn"], d.longerOn),
-    crashOn: bool(r["crashOn"], d.crashOn),
+    stopCheckOn: bool(r["stopCheckOn"], d.stopCheckOn),
+    routeCheckOn: bool(r["routeCheckOn"], d.routeCheckOn),
+    farCheckOn: bool(r["farCheckOn"], d.farCheckOn),
+    longerCheckOn: bool(r["longerCheckOn"], d.longerCheckOn),
+    crashCheckOn: bool(r["crashCheckOn"], d.crashCheckOn),
   };
 }
 

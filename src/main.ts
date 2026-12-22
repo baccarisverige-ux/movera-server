@@ -2,6 +2,7 @@ import { buildWorkerConfig, RESTART_ONCE_KINDS } from "./jobs/workerConfig.js";
 import { cacheGeometry, forgetGeometry, GEOMETRY_TTL_MS } from "./config/geometryCache.js";
 import type pg from "pg";
 import { configureReadRetry } from "./realtime/retry.js";
+import { giveOpenQuestionsTime } from "./safety/rideCheck.js";
 import { SMART_SURGE_CHECK, ensurePricingTimers } from "./pricing/surge.js";
 import { buildApp } from "./app.js";
 import { createDb, createHealthPool, createPool, poolOptionsFrom, type Db } from "./db/db.js";
@@ -121,6 +122,8 @@ if (db !== undefined) {
   await rearmParkedRecurringTimers(db, [SWEEP_IDEMPOTENCY_KEYS, NIGHTLY, NO_FIX_OFFLINE, NO_FIX_SWEEP, SMART_SURGE_CHECK, ALERT_SWEEP, ...HOUSEKEEPING_KINDS, PAYOUT_CLOSE, PAYOUT_DRIVER, PAY_REQUEST_SCAN], app.log);
   // B1.6b (owner W1 Q70): a trip or safety timer parked before restart-once existed runs once more (once in all).
   await restartParkedOnce(db, RESTART_ONCE_KINDS, app.log);
+  // Ride Check: "Is everything OK?" questions open while the server was away get a minute more for their answers.
+  await giveOpenQuestionsTime(db);
   // v0.18.95 BQ-M26 (freeze at deploy): a payout paid before migration 0109 gets its summary frozen once, now. In the
   // background (never holds the start); safe on several copies (only rows still NULL are written).
   void freezePaidPayoutSummaries(db)

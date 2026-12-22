@@ -251,10 +251,10 @@ async function roadLineOf(trx: Trx, trip: TripRow, router: Router | undefined): 
 /**
  * With no road line: how far (km) the farthest place the trip starts from or passes is from the drop-off. The car is off
  * only when it is farther from the drop-off than this, so a road that swings away from the straight line is never "off".
- * After an accepted route change the place where the car was at that moment counts too: the new drop-off can lie behind it.
+ * After an accepted route change the trip starts from where the car was at that moment, not from the old pickup.
  */
 async function farthestStartKm(trx: Trx, trip: TripRow): Promise<number> {
-  const places = [trip.pickup, ...((trip.stops as unknown[]) ?? [])].map(pointOf);
+  let start = pointOf(trip.pickup);
   const change = trip.route_change as { status?: string; answeredAt?: string } | null;
   if (change?.status === "accepted" && change.answeredAt) {
     const then = await trx
@@ -266,10 +266,10 @@ async function farthestStartKm(trx: Trx, trip: TripRow): Promise<number> {
       .orderBy("measured_at", "desc")
       .limit(1)
       .executeTakeFirst();
-    if (then) places.push(pointOf(then));
+    if (then) start = pointOf(then);
   }
   const dropoff = pointOf(trip.dropoff);
-  return Math.max(...places.map((p) => haversineKm(p, dropoff)));
+  return Math.max(...[start, ...((trip.stops as unknown[]) ?? []).map(pointOf)].map((p) => haversineKm(p, dropoff)));
 }
 
 /** The newest positions that make "two in a row": the last one at least 10 s before the newest, and all after it. */
@@ -397,10 +397,10 @@ export async function detect(trx: Trx, trip: TripRow, settings: RideCheckSetting
   const left = new Set(visits.filter((v) => v.leftAt).map((v) => v.stopIndex));
   const waitingPlaces = [...((trip.stops as unknown[]) ?? []).filter((_, index) => !left.has(index)), trip.dropoff].map(pointOf);
   const nearPlace = waitingPlaces.some((p) => haversineKm(newest, p) <= NEAR_PLACE_KM);
-  if (settings.stopOn && boardedLongEnough && !atStop && !nearPlace && isLongStop(fixes, settings.stopMinutes) && !drivingWhileFrozen(stopWindow(fixes, settings.stopMinutes) ?? [], 2 * settings.scanEverySeconds * 1000)) {
+  if (settings.stopCheckOn && boardedLongEnough && !atStop && !nearPlace && isLongStop(fixes, settings.stopMinutes) && !drivingWhileFrozen(stopWindow(fixes, settings.stopMinutes) ?? [], 2 * settings.scanEverySeconds * 1000)) {
     return { trigger: "long_stop", at, measured: Math.max(settings.stopMinutes, stoppedMinutes(fixes)) };
   }
-  if (!settings.routeOn) return null;
+  if (!settings.routeCheckOn) return null;
   const offKm = await kmOffRoute(trx, trip, settings, fixes, router);
   return offKm === null ? null : { trigger: "off_route", at, measured: offKm };
 }
@@ -443,7 +443,7 @@ async function scan(trx: Trx, timer: Timer, router: Router | undefined): Promise
 export async function askUnexpectedEnd(trx: Trx, ended: TripRow, now: Date): Promise<void> {
   if (!ended.driver_id) return;
   const settings = await rideCheckSettings(trx, ended.zone_id);
-  if (!settings.on || !settings.farOn || recentlyAsked(ended, "dropped_far", settings, now)) return;
+  if (!settings.on || !settings.farCheckOn || recentlyAsked(ended, "dropped_far", settings, now)) return;
   const stored = await trx.selectFrom("driver_locations").select(["lat", "lng", "measured_at"]).where("driver_id", "=", ended.driver_id).where("accuracy", "<=", MAX_ACCURACY_M).executeTakeFirst();
   const traced = await trx
     .selectFrom("trip_locations")

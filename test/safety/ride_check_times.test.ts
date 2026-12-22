@@ -5,6 +5,7 @@ import { TimerWorker } from "../../src/jobs/timers.js";
 import { buildWorkerConfig } from "../../src/jobs/workerConfig.js";
 import { encodePolyline } from "../../src/maps/polyline.js";
 import { EstimateRouter } from "../../src/maps/routing.js";
+import { giveOpenQuestionsTime } from "../../src/safety/rideCheck.js";
 import { bookAndAccept, drive, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 
 /**
@@ -290,6 +291,17 @@ describe("off route: false alarms", () => {
     expect(await asked(tripId)).toEqual([]);
   });
 
+  it("no road line, after a route change: farther from the new drop-off than the car was at the change, by more than 2 km", async () => {
+    // The old pickup is 7.5 km from the new drop-off, the car was 2.3 km from it at the change.
+    const tripId = await onTrip({ dropoff: { address: "Nacka", lat: 59.3326, lng: 18.2 } });
+    await sends(40, () => fixAt({ lat: 59.3326, lng: 18.16 }));
+    await sim.db.updateTable("trips").set({ route_polyline: null, eta_route: null, planned_route: null, route_change: JSON.stringify({ status: "accepted", answeredAt: iso() }) }).where("trip_id", "=", tripId).execute();
+    pass(35);
+    // Back towards the pickup: 5 km from the drop-off.
+    await sends(40, () => fixAt({ lat: 59.3326, lng: 18.112 }));
+    expect(await asked(tripId)).toEqual(BOTH("off_route"));
+  });
+
   it("after a route change the first new road line is kept; a later re-route does not move it", async () => {
     const tripId = await onTrip();
     const leg = (points: { lat: number; lng: number }[]) => JSON.stringify({ target: "dropoff", polyline: encodePolyline(points), meters: 5000, seconds: 600, at: iso(), offSince: null, calls: 1 });
@@ -452,6 +464,7 @@ describe("the server restarts while the question is open (2 minutes to answer)",
     await sim.app.close();
     pass(seconds);
     if (whileDown) await whileDown();
+    await giveOpenQuestionsTime(sim.db, sim.clock.now); // as main.ts does at every start
     sim.app = await buildApp({ env: sim.env, logger: false, db: sim.db, clock: () => sim.clock.now, hub: sim.hub });
     await sim.app.listen({ host: "127.0.0.1", port: 0 });
     sim.base = `http://127.0.0.1:${(sim.app.server.address() as AddressInfo).port}/api/v1`;
@@ -495,18 +508,50 @@ describe("the server restarts while the question is open (2 minutes to answer)",
     await sim.tick();
     expect(await cases(tripId)).toBe(1);
   });
+
+  it("the server is down when both press OK and comes back after the answer time: their answers count, no case", async () => {
+    const tripId = await onTrip();
+    const checkId = await askedNow(tripId);
+    pass(30);
+    await restart(150, async () => {
+      // Nobody can reach the server: the answer does not arrive.
+      await expect(ok(rider, "rider", tripId, checkId)).rejects.toThrow();
+    });
+    // The worker runs the timers that are due at once; the apps' answers arrive just after.
+    await sim.tick();
+    expect((await ok(rider, "rider", tripId, checkId)).status).toBe(200);
+    expect((await ok(driver, "driver", tripId, checkId)).status).toBe(200);
+    pass(70);
+    await sim.tick();
+    expect(await cases(tripId)).toBe(0);
+  });
+
+  it("down past the answer time and still nobody answers: the case opens a minute after the start, also when it starts again", async () => {
+    const tripId = await onTrip();
+    await askedNow(tripId);
+    await restart(150);
+    await sim.tick();
+    expect(await cases(tripId)).toBe(0);
+    // A second start 40 s later gives no second minute.
+    await restart(40);
+    await sim.tick();
+    expect(await cases(tripId)).toBe(0);
+    pass(21);
+    await sim.tick();
+    expect(await cases(tripId)).toBe(1);
+  });
 });
 
 describe("saved settings", () => {
-  it("the admin row 'Unexpected long stop' is switched off in the zone (stopOn), the server asks anyway", async () => {
-    await settings({ stopOn: false });
+  it("the admin row 'Unexpected long stop' is switched off in the zone (stopCheckOn), the server asks anyway", async () => {
+    await settings({ stopCheckOn: false });
     const tripId = await onTrip();
     await sends(16 * 60, () => fixAt(STILL));
-    await settings({ stopOn: true });
+    await settings({ stopCheckOn: true });
     expect(await asked(tripId)).toEqual([]);
   });
-  it("'Off the route' and 'ended far' switched off in the zone (routeOn, farOn): not asked", async () => {
-    await settings({ routeOn: false, farOn: false });
+  it("'Off the route' and 'ended far' switched off in the zone (routeCheckOn, farCheckOn): not asked", async () => {
+    await settings({ routeCheckOn: false, farCheckOn: false });
     try {
       const tripId = await onTrip();
       await sends(40, () => fixAt({ lat: DROP.lat, lng: 18.235 }));
@@ -514,13 +559,15 @@ describe("saved settings", () => {
       await sim.tick();
       expect(await asked(tripId)).toEqual([]);
     } finally {
-      await settings({ routeOn: true, farOn: true });
+      await settings({ routeCheckOn: true, farCheckOn: true });
     }
   });
   it("the five switches: four on and 'longer' off when nothing is saved; a saved value is kept", async () => {
     const { rideCheckSettingsOf } = await import("../../src/trips/onTripSettings.js");
-    expect(rideCheckSettingsOf(undefined)).toMatchObject({ stopOn: true, routeOn: true, farOn: true, longerOn: false, crashOn: true });
-    expect(rideCheckSettingsOf({ rideCheck: { stopOn: false, longerOn: true, crashOn: "no" } })).toMatchObject({ stopOn: false, longerOn: true, crashOn: true });
+    expect(rideCheckSettingsOf(undefined)).toMatchObject({ stopCheckOn: true, routeCheckOn: true, farCheckOn: true, longerCheckOn: false, crashCheckOn: true });
+    expect(rideCheckSettingsOf({ rideCheck: { stopCheckOn: false, longerCheckOn: true, crashCheckOn: "no" } })).toMatchObject({ stopCheckOn: false, longerCheckOn: true, crashCheckOn: true });
+    // The admin's old names were saved but never did anything: an old "off" switches nothing off.
+    expect(rideCheckSettingsOf({ rideCheck: { stopOn: false, routeOn: false, farOn: false, longerOn: true, crashOn: false } })).toMatchObject({ stopCheckOn: true, routeCheckOn: true, farCheckOn: true, longerCheckOn: false, crashCheckOn: true });
   });
   it("a number outside its range is refused, not read as the default", async () => {
     const { rideCheckProblem } = await import("../../src/trips/onTripSettings.js");
