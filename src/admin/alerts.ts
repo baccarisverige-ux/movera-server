@@ -36,6 +36,8 @@ const mayAct = (perms: readonly string[], kind: string) => {
   const group = groupOf(kind);
   return group !== undefined && (perms.includes(DESK.permissions.act[group]) || perms.includes("alerts.manage"));
 };
+/** v0.18.246: who answers tickets (support.reply) may take a ticket_open alert, this kind only. Done, snooze and pass stay as they are; the answer solves it. */
+const mayTakeTicket = (perms: readonly string[], kind: string, verb: AlertCommand["verb"]) => verb === "take" && kind === "ticket_open" && perms.includes("support.reply");
 /**
  * v0.18.231 (contract.json#alertDesk.noZoneTickets): the alerts of a ticket without a zone are its country team's (every
  * admin with a zone in that country) and the Super admins'.
@@ -284,7 +286,7 @@ export async function alertCommand(trx: Trx, who: Principal, alertId: string, in
   // The zone and kind the server stored first are the alert's; what a later call sends is not trusted.
   const kind = row.kind;
   if (!coversAlert(who, row, row.country !== null ? await countriesOf(trx, who) : [])) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
-  if (!mayAct(who.perms ?? [], kind)) throw new ApiError("forbidden", "You may not act on this kind of alert.", { reason: "permission_missing" });
+  if (!mayAct(who.perms ?? [], kind) && !mayTakeTicket(who.perms ?? [], kind, command.verb)) throw new ApiError("forbidden", "You may not act on this kind of alert.", { reason: "permission_missing" });
   const at = now.toISOString();
   const me = who.subjectId;
   const live = row.status === "taken" || row.status === "snoozed";

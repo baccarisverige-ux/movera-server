@@ -10,7 +10,8 @@ import { DEFAULT_CANCEL_AFTER_ARRIVED_IS_NO_SHOW, type Money, type Waiting } fro
  * prices every where"): TripProjection.cancelPreview { feeNow, kind, freeUntil?, feeAfterFree?, kindAfterFree? } for the
  * rider and the admin (never the driver). feeNow is the fee POST /trips/{tripId}/cancel charges at the projection's time —
  * the same rule (riderCancelFeeAt) with the facts kept on the trip; freeUntil is the first moment ahead at which that fee
- * changes (the free minutes end, the booked ride's grace ends, the free waiting ends → no-show), with the fee from then on.
+ * changes (the free minutes end, the booked ride's grace ends, the free waiting ends → no-show, a chained trip becomes free →
+ * feeAfterFree 0), with the fee from then on.
  * A fact the trip does not keep (no kept rules, no cancel rule, no kept no-show fee where one is needed) → absent, never a guess.
  */
 
@@ -58,13 +59,16 @@ export function cancelPreviewOf(row: TripRow, now: Date): Record<string, unknown
   }
   const waiting = row.waiting as Waiting | null;
   if (row.status === "arrived" && waiting) steps.push(Date.parse(waiting.freeUntil));
+  // L-NOSHOW-65: a chained trip is free from chain.freeCancelAt on (freeWithoutRules), so a preview made before names it.
+  const chainFree = row.chained && row.chain_free_cancel_at ? new Date(row.chain_free_cancel_at).getTime() : null;
+  if (chainFree !== null) steps.push(chainFree);
   for (const step of steps.filter((t) => t > now.getTime()).sort((a, b) => a - b)) {
     // Just after the step (a booked ride is free AT freeMin before pickup, charged right after).
     const next = feeAt(new Date(step + 1));
-    if (next === null || same(next, current)) continue;
+    if (same(next, current) || (next === null && step !== chainFree)) continue;
     out["freeUntil"] = new Date(step).toISOString();
-    out["feeAfterFree"] = next.fee;
-    out["kindAfterFree"] = next.kind;
+    out["feeAfterFree"] = next?.fee ?? zero;
+    out["kindAfterFree"] = next?.kind ?? "cancel";
     break;
   }
   return out;
