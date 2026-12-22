@@ -145,7 +145,7 @@ describe("the switch", () => {
     await on();
     const id = await started();
     const key = newKey();
-    expect((await finish(id, H, key)).json().result).toBe("passed");
+    expect((await finish(id, H, key)).json().result).toBe("ready");
     await turn(false);
     expect((await finish(id, H, key)).json()).toMatchObject({ reason: "identity_check_off" });
   });
@@ -189,11 +189,11 @@ describe("the stand-in", () => {
   });
 });
 
-describe("passed: the scan is ready, a person approves", () => {
+describe("ready: the scan is ready, a person approves", () => {
   it("does not approve info_session; staff see it as ready and approve it with today's mark", async () => {
     await on();
     await approveDriverDocuments(database.db, driverId, ["terms", "driving_license", "profile_photo", "taxi_driver_license"]);
-    expect(await run(PASS)).toEqual({ sessionId: expect.stringMatching(/^idv_/), result: "passed", triesLeft: 3 });
+    expect(await run(PASS)).toEqual({ sessionId: expect.stringMatching(/^idv_/), result: "ready", triesLeft: 3 });
     expect(await doc()).toBeUndefined();
     expect(await count("SELECT count(*) AS n FROM notifications")).toBe(0);
     expect((await activate()).json()).toMatchObject({ code: "documents_not_approved", details: ["driver:info_session"] });
@@ -263,7 +263,7 @@ describe("the challenge", () => {
     const id = await started();
     const key = newKey();
     const first = await finish(id, H, key);
-    expect(first.json().result).toBe("passed");
+    expect(first.json().result).toBe("ready");
     expect((await finish(id, H, key)).json()).toEqual(first.json());
     expect((await finish(id)).json()).toMatchObject({ code: "conflict", reason: "identity_session_used" });
     // The same key with other pictures is another request.
@@ -281,6 +281,35 @@ describe("the challenge", () => {
     expect(challenges.get(await started())).toMatchObject({ triesLeft: 2 });
   });
 
+  it("two uploads at once: the judge is asked once, also with a slow judge and with the same key", async () => {
+    await on();
+    let release = () => {};
+    const gate = new Promise<void>((done) => (release = done));
+    let asked = 0;
+    const other = await second({ ...plain, judge: async (submission) => (asked++, await gate, plain.judge(submission)) });
+    try {
+      const id = await started();
+      const key = newKey();
+      const first = finish(id, H, key, {}, other);
+      await expect.poll(() => asked).toBe(1);
+      const late = [finish(id, H, newKey(), {}, other), finish(id, H, key, {}, other)];
+      // Without the claim the late ones reach the judge and wait there with the first.
+      const early = await Promise.race([Promise.all(late), new Promise((done) => setTimeout(() => done("still at the judge"), 1500))]);
+      release();
+      expect((await first).json().result).toBe("ready");
+      await Promise.all(late);
+      expect(early).not.toBe("still at the judge");
+      for (const res of await Promise.all(late)) expect(res.json()).toMatchObject({ code: "conflict", reason: "identity_session_used" });
+      expect(asked).toBe(1);
+      // Once decided, the first key hears its answer again.
+      expect((await finish(id, H, key, {}, other)).json().result).toBe("ready");
+      expect(asked).toBe(1);
+    } finally {
+      release();
+      await other.close();
+    }
+  });
+
   it("4 to 6 small JPEG frames, else 400 and nothing counted", async () => {
     await on();
     const id = await started();
@@ -293,7 +322,7 @@ describe("the challenge", () => {
     }
     expect((await call(app, "POST", `/driver/identity/sessions/${id}/finish`, H, {})).statusCode).toBe(400);
     expect(judged).toHaveLength(0);
-    expect((await finish(id, H, newKey(), { frames: [...f, { step: "front", bytes: jpeg() }] })).json()).toMatchObject({ result: "passed", triesLeft: 3 });
+    expect((await finish(id, H, newKey(), { frames: [...f, { step: "front", bytes: jpeg() }] })).json()).toMatchObject({ result: "ready", triesLeft: 3 });
   });
 });
 
@@ -361,7 +390,7 @@ describe("not good enough", () => {
     tick();
     expect((await finish(old)).json()).toMatchObject({ code: "conflict", reason: "identity_session_closed" });
     expect(await run(FAIL)).toMatchObject({ result: "retry", triesLeft: 2 });
-    expect(await run(PASS)).toMatchObject({ result: "passed", triesLeft: 2 });
+    expect(await run(PASS)).toMatchObject({ result: "ready", triesLeft: 2 });
   });
 
   it("a late failure never undoes an approval", async () => {
@@ -387,7 +416,7 @@ describe("no answer", () => {
       expect(res.json()).toMatchObject({ code: "unavailable", retryable: true, reason: "identity_no_answer" });
     }
     says = PASS;
-    expect((await finish(id, H, key)).json()).toMatchObject({ result: "passed", triesLeft: 3 });
+    expect((await finish(id, H, key)).json()).toMatchObject({ result: "ready", triesLeft: 3 });
   });
 
   it("the provider cannot start: 503 and nothing stored", async () => {
@@ -412,6 +441,21 @@ describe("start", () => {
     expect(await count("SELECT count(*) AS n FROM identity_sessions")).toBe(1);
   });
 
+  it("the server's general write limit covers both driver calls, before the body is read", async () => {
+    await on();
+    const small = await buildApp({ env: readEnv({ MOVERA_ENV: "staging", DATABASE_URL: database.url, JWT_SECRET: WORLD_JWT_SECRET, RATE_LIMIT_WRITES_PER_USER_PER_MINUTE: "2" }), logger: false, db: database.db, clock: () => clock.now, identity: provider });
+    try {
+      const id = (await call(small, "POST", "/driver/identity/sessions", H, {})).json().sessionId;
+      await finish(id, H, newKey(), {}, small);
+      const before = judged.length;
+      expect((await finish(id, H, newKey(), {}, small)).json()).toMatchObject({ code: "rate_limited", reason: "too_many_requests" });
+      expect((await call(small, "POST", "/driver/identity/sessions", H, {})).json()).toMatchObject({ code: "rate_limited", reason: "too_many_requests" });
+      expect(judged).toHaveLength(before);
+    } finally {
+      await small.close();
+    }
+  });
+
   it("at most ten in 24 hours", async () => {
     await on();
     for (let i = 0; i < 10; i++) await started();
@@ -429,7 +473,7 @@ describe("the profile photo does not match", () => {
   it("the photo goes back to review; the scan is still ready", async () => {
     await on();
     await approveDriverDocuments(database.db, driverId, ["terms", "driving_license", "profile_photo", "taxi_driver_license"]);
-    expect(await run(MISMATCH)).toMatchObject({ result: "passed", profilePhoto: "in_review", triesLeft: 3 });
+    expect(await run(MISMATCH)).toMatchObject({ result: "ready", profilePhoto: "in_review", triesLeft: 3 });
     expect(await reviews()).toEqual([expect.objectContaining({ driverId, reason: "scan_ready" })]);
     expect(await doc("profile_photo")).toMatchObject({ status: "in_review", reviewed_by: null, reviewed_at: null, version: 2 });
     expect((await activate()).json()).toMatchObject({ code: "documents_not_approved", details: ["driver:info_session", "driver:profile_photo"] });
@@ -443,7 +487,7 @@ describe("the profile photo does not match", () => {
     await database.db.updateTable("documents").set({ status: "rejected" }).where("type", "=", "profile_photo").execute();
     expect((await run(MISMATCH)).profilePhoto).toBeUndefined();
     expect(await doc("profile_photo")).toMatchObject({ status: "rejected", version: 1 });
-    expect((await run(MISMATCH, H2)).result).toBe("passed");
+    expect((await run(MISMATCH, H2)).result).toBe("ready");
   });
 });
 
@@ -454,7 +498,7 @@ describe("privacy", () => {
     const id = await started();
     const mark = "FACE-MARK-51f0";
     const frames = good(id).map((f) => ({ ...f, bytes: Buffer.concat([jpeg(), Buffer.from(mark)]) }));
-    expect((await finish(id, H, newKey(), { frames, attestation: "token-mark-77aa" })).json().result).toBe("passed");
+    expect((await finish(id, H, newKey(), { frames, attestation: "token-mark-77aa" })).json().result).toBe("ready");
     expect(await count("SELECT count(*) AS n FROM document_files")).toBe(before);
     for (const table of ["identity_sessions", "idempotency_keys", "admin_audit", "documents"]) {
       const text = JSON.stringify((await database.pool.query(`SELECT * FROM ${table}`)).rows);
