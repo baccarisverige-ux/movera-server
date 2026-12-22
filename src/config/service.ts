@@ -31,7 +31,7 @@ import { biometricSettingOf, checkBiometricSignIn, revokeKeptBiometricOfCountry 
 import { registerApprovalHandler } from "../admin/approvals.js";
 import { audit } from "../admin/audit.js";
 import { contract } from "../contract/contract.js";
-import { pricingProblems } from "./pricingRules.js";
+import { cleaningFeeProblem, pricingProblems } from "./pricingRules.js";
 import { KEPT_KEYS, checkRemoveKeys, withKeptKeys } from "./keptKeys.js";
 import { checkPayRequestSetting } from "../drivers/payRequestSetting.js";
 import { checkRiderFeeStripeSetting } from "./riderFeeStripeSetting.js";
@@ -256,6 +256,12 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   }
 }
 
+/** Job 23: an admin's save, publish or restore never sets a cleaning fee above the country's maximum. */
+function checkCleaningFee(doc: ConfigDoc, document: unknown): void {
+  const problem = doc === "pricing" ? cleaningFeeProblem(document) : null;
+  if (problem !== null) throw badRequest(`The pricing document is not valid: ${problem}.`, "invalid_document");
+}
+
 async function liveVersion(ex: Executor, doc: ConfigDoc, zoneId: string): Promise<number> {
   const row = await ex.selectFrom("config_live").select("version").where("doc", "=", doc).where("zone_id", "=", zoneId).executeTakeFirst();
   return row?.version ?? 0;
@@ -323,6 +329,7 @@ export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string
     }
   }
   checkDocument(input.doc, zone, input.document);
+  checkCleaningFee(input.doc, input.document);
   const current = await lockDraftVersion(trx, input.doc, input.zoneId);
   if (current.version !== input.expectedVersion) {
     const projection = await getDraft(trx, input.doc, input.zoneId).catch(() => undefined);
@@ -401,6 +408,7 @@ export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: st
   const document: Doc = { ...(current.document as Doc), version, publishedAt };
   delete document["usesStandard"];
   checkDocument(input.doc, zone, document);
+  checkCleaningFee(input.doc, document);
   // v0.18.226 P1 step 8 (contract.json#cardPayments.cardNeedsTwoFactor, Fable A1-A4): card ON publishes (and restores) only while two-step sign-in is required for every admin.
   if ((input.doc === "rider_app_config" || input.doc === "driver_app_config") && cardOnIn(document) && !(await totpRequiredLocked(trx))) throw badRequest(CARD_NEEDS_TWO_FACTOR, "card_needs_two_factor");
   const json = JSON.stringify(document);
