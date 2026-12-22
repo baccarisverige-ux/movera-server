@@ -135,6 +135,23 @@ describe("the info_session line", () => {
     expect((await lines(NEW)).session[0]!.fix).toEqual(today);
   });
 
+  it("rejected and a newer scan waits for a person: the waiting line wins over the old rejection; a failed new try does not", async () => {
+    await turn(true);
+    await scan("ready", "scan_ready");
+    await mark("rejected");
+    await scan("retry", null);
+    expect((await lines(NEW)).session).toMatchObject([{ kind: "document_rejected" }]);
+    await scan("ready", "scan_ready");
+    const got = await lines(NEW);
+    expect(got.session).toEqual([{ ...CHECKING, documentId: expect.any(String) }]);
+    expect(got.kinds).not.toContain("account_not_active");
+    for (const v of MIDDLE) expect((await lines(v)).session).toEqual([{ ...WAITING, documentId: expect.any(String) }]);
+    // An app from before the scan, or the check turned off: as today.
+    for (const v of OLD) expect((await lines(v)).session).toMatchObject([{ kind: "document_rejected" }]);
+    await turn(false);
+    expect((await lines(NEW)).session).toMatchObject([{ kind: "document_rejected" }]);
+  });
+
   it("approved: no line", async () => {
     await turn(true);
     await mark("approved");
@@ -165,11 +182,21 @@ describe("'Finish your sign-up'", () => {
     await scan("retry", null);
     expect(await reminded()).toBe(1);
   });
-  it("on and a scan waits for a person: never, also with a paper missing", async () => {
+  it("on and a scan waits for a person: none when nothing else is missing; a paper missing is still the driver's to do: sent", async () => {
     await turn(true);
     await scan("ready", "scan_ready");
     expect(await reminded()).toBe(0);
     await database.db.deleteFrom("documents").where("type", "=", "driving_license").execute();
+    expect(await reminded()).toBe(1);
+  });
+  it("on and the session was rejected: sent until he scans again, then none", async () => {
+    await turn(true);
+    await scan("ready", "scan_ready");
+    await mark("rejected");
+    expect(await reminded()).toBe(1);
+    await database.db.deleteFrom("sign_up_reminders").execute();
+    await database.db.deleteFrom("notifications").execute();
+    await scan("ready", "scan_ready");
     expect(await reminded()).toBe(0);
   });
   it("on and the session is approved: none; a paper missing: sent, as today", async () => {
