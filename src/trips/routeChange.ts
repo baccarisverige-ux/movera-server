@@ -5,6 +5,7 @@ import { moneyText, type MoneyLike } from "../rules/money.js";
 import { schemaProblem } from "../contract/schemas.js";
 import { commissionOf } from "../rules/commission.js";
 import { moveraDiscountOf } from "../finance/moveraCredit.js";
+import { holdRise, releaseRise } from "../promotions/holds.js";
 import { routeChangeLines } from "../promotions/wire.js";
 import type { Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
@@ -391,6 +392,10 @@ export async function requestRouteChange(trx: Trx, riderId: string, tripId: stri
   if (whileSearching(trip)) return applyWhileSearching(trx, trip, quote, { ...change, answerBy: change.askedAt }, now);
   // Admin "Driver can refuse" off: the change applies now and the driver is told.
   if (!settings.driverCanRefuse) return applyChange(trx, trip, { ...change, answerBy: change.askedAt }, "system", now);
+  // K's order (choice A): the rise of the discount she was shown is held now, so the driver's yes cannot give less.
+  if (trip.boarded_at === null && !(await holdRise(trx, { tripId, toMinor: moveraDiscountOf(quote.fare_lines), now }))) {
+    throw new ApiError("version_mismatch", "The trip changed since this price. Ask for a new one.", { projection: tripProjection(trip, "rider") });
+  }
   await scheduleTimer(trx, { kind: ROUTE_CHANGE_EXPIRE, refId: `${tripId}|${change.changeId}`, dueAt: new Date(change.answerBy) });
   const updated = await touchTrip(trx, trip, { route_change: JSON.stringify(change) }, now);
   await pushRouteChange(trx, trip, change, settings.answerSeconds, now);
@@ -457,6 +462,7 @@ export async function answerRouteChange(trx: Trx, who: { actor: "driver" | "ride
   if (verb === "accept") return applyChange(trx, trip, change, "driver", now);
   const status = verb === "refuse" ? "refused" : "withdrawn";
   await releaseExtraHold(trx, tripId, change.changeId);
+  await releaseRise(trx, { tripId, toMinor: moveraDiscountOf(trip.fare_lines), now });
   return touchTrip(trx, trip, { route_change: JSON.stringify({ ...change, status, answeredAt: now.toISOString(), answeredBy: who.actor }) }, now);
 }
 
@@ -468,6 +474,7 @@ export const routeChangeExpireHandler: TimerHandler = async (trx, timer) => {
   const change = pendingChange(trip);
   if (!change || change.changeId !== changeId) return;
   await releaseExtraHold(trx, tripId, changeId);
+  await releaseRise(trx, { tripId, toMinor: moveraDiscountOf(trip.fare_lines), now: timer.firedAt });
   await touchTrip(trx, trip, { route_change: JSON.stringify({ ...change, status: "expired", answeredAt: timer.firedAt.toISOString(), answeredBy: "system" }) }, timer.firedAt);
 };
 

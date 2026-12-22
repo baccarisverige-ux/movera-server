@@ -154,6 +154,38 @@ export async function repriceHold(trx: Trx, input: Reprice & { tripId: string; n
   return discountFareLine(amountMinor, hold.currency, { type: "promotion", id: hold.source_id });
 }
 
+/**
+ * K's order (REPORT-K 1e209651, choice A; rule: a rider never pays more than the price she confirmed): a route change that
+ * waits for the driver's yes holds its RISE in the budget at her confirm, so the yes finds it there (repriceHold keeps
+ * what is held) and asks the budget nothing again. False when the budget has no room left for it (under the promotion's
+ * row lock, so two riders can never both take the last room): she is asked to take a new price.
+ */
+export async function holdRise(trx: Trx, input: { tripId: string; toMinor: number; now: Date }): Promise<boolean> {
+  const hold = await lockHold(trx, { tripId: input.tripId });
+  if (hold === null || hold.state !== "held") return true;
+  const rise = input.toMinor - Number(hold.amount_minor);
+  if (rise <= 0) return true;
+  const p = await lockPromotion(trx, hold.source_id);
+  if (p === null || Number(p.budget_minor) - Number(p.paid_minor) - Number(p.held_minor) < rise) return false;
+  await sql`UPDATE promotion_holds SET amount_minor = ${input.toMinor} WHERE hold_id = ${hold.hold_id}`.execute(trx);
+  await moveMoney(trx, hold.source_id, rise, 0, input.now);
+  return true;
+}
+
+/**
+ * The change that held a rise was not made (the driver said no, she withdrew it, it ran out, the ride changed driver):
+ * the hold goes back to the discount the ride shows now (`toMinor`), and the rise to the budget. Never raises a hold.
+ */
+export async function releaseRise(trx: Trx, input: { tripId: string; toMinor: number; now: Date }): Promise<void> {
+  const hold = await lockHold(trx, { tripId: input.tripId });
+  if (hold === null || hold.state !== "held") return;
+  const back = Number(hold.amount_minor) - Math.max(0, input.toMinor);
+  if (back <= 0) return;
+  await lockPromotion(trx, hold.source_id);
+  await sql`UPDATE promotion_holds SET amount_minor = amount_minor - ${back} WHERE hold_id = ${hold.hold_id}`.execute(trx);
+  await moveMoney(trx, hold.source_id, -back, 0, input.now);
+}
+
 /** The rule locked at booking (% and cap) and what is held for a ride whose discount is still open, or null. */
 export async function openHoldOf(ex: Executor, tripId: string): Promise<{ sourceId: string; currency: string; percentOff: number; capMinor: number; heldMinor: number } | null> {
   const h = (await sql<HoldRow>`SELECT * FROM promotion_holds WHERE trip_id = ${tripId} AND state = 'held'`.execute(ex)).rows[0];

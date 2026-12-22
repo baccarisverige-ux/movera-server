@@ -10,6 +10,8 @@ import { momentOf, pushTripMoment } from "../notifications/tripPush.js";
 import { driverMomentOf, pushDriverTripMoment } from "../notifications/driverTripPush.js";
 import { FREE_END_COLUMNS } from "./ride/money.js";
 import { keepTripDiscount, releaseTripDiscount } from "../promotions/wire.js";
+import { releaseRise } from "../promotions/holds.js";
+import { moveraDiscountOf } from "../finance/moveraCredit.js";
 import { cardDiscountPaid } from "../payments/cardPays.js";
 
 /**
@@ -127,6 +129,9 @@ async function expireStaleRouteChange(trx: Trx, before: TripRow, now: Date): Pro
   if (change?.status !== "pending") return;
   if (ROUTE_CHANGE_STATUSES.has(after.status) && after.driver_id === before.driver_id) return;
   await trx.updateTable("trips").set({ route_change: JSON.stringify({ ...change, status: "expired", answeredAt: now.toISOString(), answeredBy: "system" }) }).where("trip_id", "=", before.trip_id).execute();
+  // K's order (choice A): the rise held at her confirm goes back (a cancel releases the whole hold anyway).
+  const linesNow = (await trx.selectFrom("trips").select("fare_lines").where("trip_id", "=", before.trip_id).executeTakeFirstOrThrow()).fare_lines;
+  await releaseRise(trx, { tripId: before.trip_id, toMinor: moveraDiscountOf(linesNow), now });
 }
 
 export async function touchTrip(trx: Trx, trip: TripRow, set: Updateable<TripsTable>, now: Date): Promise<TripRow> {
