@@ -126,6 +126,30 @@ The field is JSON text, at most 16 KB, one of:
 Picture n is the n-th PICTURE part of the upload (the field `attestation` does not count, wherever it stands), and the server
 hashes the bytes exactly as sent, so the app hashes the final JPEG bytes and does not change them after that. iPhone: these 32 bytes are `clientDataHash`. Android (classic request): their base64url text, without `=`, is the `nonce`.
 
+**One example for both sides** (made-up pictures and session; computed with python and openssl, not with our own code):
+
+| What | Value |
+|---|---|
+| session id (62 characters) | `idv_01KD2N6J00ABCDEFGHJKMNPQRS00112233445566778899aabbccddeeff` |
+| picture 1, bytes as hex | `ffd8ffe000ffd9` |
+| picture 2, bytes as hex | `ffd8ffe0aabbccffd9` |
+| hash 1 | `a009ae1806fb71d8ef39b6c1ad131621d99698e79830a485af70eda83882ad00` |
+| hash 2 | `f1872f893e618322e161ac9840993bc7d66724db5dc9d3de69c137bdc2b0fa42` |
+
+The text that is hashed (one line, no line end):
+
+```
+movera-identity-scan|idv_01KD2N6J00ABCDEFGHJKMNPQRS00112233445566778899aabbccddeeff|a009ae1806fb71d8ef39b6c1ad131621d99698e79830a485af70eda83882ad00|f1872f893e618322e161ac9840993bc7d66724db5dc9d3de69c137bdc2b0fa42
+```
+
+| The 32 bytes | Value |
+|---|---|
+| hex | `993825314c909e4852ba79f9291603fdf938ca784894f562dfd265fa2beac991` |
+| standard base64 | `mTglMUyQnkhSunn5KRYD/fk4ynhIlPVi39Jl+ivqyZE=` |
+| base64url without `=` (Android `nonce`) | `mTglMUyQnkhSunn5KRYD_fk4ynhIlPVi39Jl-ivqyZE` |
+
+The same values stand in `test/identity/scan_binding_example.test.ts`.
+
 **Rules for the app**
 - The iPhone key is made once per installation and Apple vouches for it once. After `ready` or `retry` the server knows the
   key: the next scan sends an `assertion`. After `sent_to_support`: make a new key next time (at most 5 in 30 days).
