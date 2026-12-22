@@ -7,7 +7,7 @@ import { notify } from "../notifications/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
 import { moneyText } from "../rules/money.js";
 import { queueRefundOn } from "./cardRefund.js";
-import { notBackedOff, plannedOp, stripeOnce, type OpAnswer, type OpRow } from "./cardOps.js";
+import { LEASE_MS, notBackedOff, plannedOp, stripeOnce, type OpAnswer, type OpRow } from "./cardOps.js";
 import { CardDeclined, type CardIntent, type StripeCardApi } from "./stripe.js";
 import "./cardSchema.js";
 
@@ -268,9 +268,22 @@ export async function dailyTry(db: Db, card: StripeCardApi, debt: DebtRow, now: 
 export const DEBT_LEASE_MS = 10 * 60 * 1000;
 export const PAY_NOW_LEASE_MS = 30 * 60 * 1000;
 export const claimOf = (kind: TryKind, until: number, key: string) => `claim:${kind}:${until}:${key}`;
+/** A charge of a debt that may have taken money: waiting for Stripe's answer, or answered paid and not recorded yet. */
+const chargeOut = (key: string) => sql`FROM card_ops o JOIN rider_card_debts d ON d.debt_id = o.ref_id
+  WHERE o.kind = 'charge' AND o.op_key LIKE 'card_debt:%' AND o.op_key <> ${key}
+    AND (o.status = 'pending' OR (o.status = 'done'
+      AND NOT EXISTS (SELECT 1 FROM rider_card_debt_tries r WHERE r.op_key = o.op_key)
+      AND (split_part(o.op_key, ':', 3) !~ '^[0-9]+$' OR split_part(o.op_key, ':', 3)::int >= d.retries)))`;
+/** The oldest other charge of the debt that is still out (see claimDebt). */
+export async function waitingCharge(db: Executor, debtId: string, key: string): Promise<{ op_key: string; stripe_id: string | null; status: string } | undefined> {
+  return (await sql<{ op_key: string; stripe_id: string | null; status: string }>`SELECT o.op_key, o.stripe_id, o.status ${chargeOut(key)} AND o.ref_id = ${debtId} ORDER BY o.created_at LIMIT 1`.execute(db)).rows[0];
+}
 /**
  * Takes the debt for one try: only an open / next_payment debt that no live claim holds (a dead one, its lease over,
  * is free), or one this same key already holds (a rerun). False = another path is trying it now.
+ * Never charged twice (Fable 2026-12-22): a NEW try (no outbox row yet) is refused while another charge of the debt is
+ * out (chargeOut), also after its claim ended: Stripe may have taken that money. That charge is finished first, under its
+ * own key (finishTry).
  */
 export async function claimDebt(db: Executor, debtId: string, kind: TryKind, key: string, leaseMs: number, now: Date): Promise<boolean> {
   const res = await db
@@ -279,6 +292,7 @@ export async function claimDebt(db: Executor, debtId: string, kind: TryKind, key
     .where("debt_id", "=", debtId)
     .where("status", "in", ["open", "next_payment"])
     .where((eb) => eb.or([eb("paid_by", "is", null), sql<boolean>`(paid_by LIKE 'claim:%' AND (split_part(paid_by, ':', 3)::bigint <= ${now.getTime()} OR paid_by LIKE ${"%:" + key}))`]))
+    .where((eb) => eb.or([sql<boolean>`EXISTS (SELECT 1 FROM card_ops own WHERE own.op_key = ${key})`, sql<boolean>`NOT EXISTS (SELECT 1 ${chargeOut(key)} AND o.ref_id = rider_card_debts.debt_id)`]))
     .executeTakeFirst();
   return Number(res.numUpdatedRows) === 1;
 }
@@ -310,10 +324,11 @@ export async function dailyCardDebtTries(db: Db, card: StripeCardApi, now: Date,
     .where("o.kind", "=", "charge")
     .where("o.op_key", "like", "card_debt:%")
     // Old-model keys below the old retries count were recorded by the old model; an old next-ride key only while its
-    // debt is still owed; a Pay now op still pending waits for its bank check (cleanupPayNowIntents).
+    // debt is still owed; a Pay now op still pending with Stripe's id waits for its bank check (cleanupPayNowIntents);
+    // one WITHOUT an id (the answer was lost) is finished here once its send lease is over, or nobody ever would.
     .where(sql<boolean>`((split_part(o.op_key, ':', 3) ~ '^[0-9]+$' AND split_part(o.op_key, ':', 3)::int >= d.retries)
       OR (split_part(o.op_key, ':', 3) = 'next' AND d.status IN ('open', 'next_payment'))
-      OR (split_part(o.op_key, ':', 3) = 'pay' AND o.status <> 'pending' AND coalesce(o.result->>'abandoned', 'false') <> 'true'))`)
+      OR (split_part(o.op_key, ':', 3) = 'pay' AND (o.status <> 'pending' OR (o.stripe_id IS NULL AND o.created_at <= ${new Date(now.getTime() - LEASE_MS)})) AND coalesce(o.result->>'abandoned', 'false') <> 'true'))`)
     // Carry-over a2: only the last 35 days are read again, plus anything still pending (of any age).
     .where((eb) => eb.or([eb("o.status", "=", "pending"), eb("o.created_at", ">=", new Date(now.getTime() - 35 * 24 * HOUR_MS))]))
     // A pending op made in this very run (its send just failed) is left to the next run's back-off, never resent at once.
@@ -326,7 +341,7 @@ export async function dailyCardDebtTries(db: Db, card: StripeCardApi, now: Date,
 }
 
 /** Finishes one try left in the outbox (its stored payload, its own key) and records it. */
-async function finishTry(db: Db, card: StripeCardApi, debt: DebtRow & { op_key: string }, now: Date): Promise<boolean> {
+export async function finishTry(db: Db, card: StripeCardApi, debt: DebtRow & { op_key: string }, now: Date): Promise<boolean> {
   const planned = await plannedOp(db, debt.op_key);
   if (!planned) return false;
   if (planned.status === "pending") {
