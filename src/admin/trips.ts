@@ -1,6 +1,6 @@
 import { exponentOf, moneyText, type CurrencyCode } from "../rules/money.js";
 import { queueTripRefund } from "../payments/rideCard.js";
-import { cardPays, paidByRider } from "../payments/cardPays.js";
+import { cardPays, paidByRider, settlesWithoutHold } from "../payments/cardPays.js";
 import { tripTerms } from "../trips/ride.js";
 import { notify } from "../notifications/service.js";
 import { sql } from "kysely";
@@ -665,8 +665,10 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
  * or wallet ride has no card part (0).
  */
 async function cardPartOfRefund(trx: Trx, trip: TripRow, amountMinor: number, now: Date): Promise<number> {
-  if (!trip.payment_intent_id || !trip.card_state || trip.card_state === "released") return 0;
-  if (trip.card_state === "held") return Math.min(amountMinor, Math.max(0, cardPays(trip) - Number(trip.refunded_minor ?? 0)));
+  // Payment audit 6: a ride with nothing held whose card part the card job has not taken yet: as a held one.
+  const toCome = settlesWithoutHold(trip, now);
+  if (!toCome && (!trip.card_state || trip.card_state === "released")) return 0;
+  if (toCome || trip.card_state === "held") return Math.min(amountMinor, Math.max(0, cardPays(trip) - Number(trip.refunded_minor ?? 0)));
   const { debtCut, queued } = await queueTripRefund(trx, trip, amountMinor, now);
   return debtCut + queued;
 }

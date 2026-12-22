@@ -19,6 +19,15 @@ const PAID = new Set(["captured", "partially_refunded", "refunded"]);
 /** A paid end: completed, an early end, a driver's end on board, or a fee (a fee's own lines hold no discount). */
 export const paidEnd = (trip: Pick<TripRow, "status" | "payment_status">): boolean => trip.status === "completed" || PAID.has(trip.payment_status ?? "");
 
+/** How long after its end a ride that never had a hold is still charged (cardSweep); older rides are left as they are. */
+export const NO_HOLD_CHARGE_MS = 7 * 24 * 60 * 60 * 1000;
+/**
+ * Payment audit 6 (2026-12-22): a card ride with nothing held (Movera credit covered the whole price at booking) whose end
+ * the card job still settles: the card part is charged on the saved card, or becomes the card debt.
+ */
+export const settlesWithoutHold = (trip: Pick<TripRow, "status" | "payment_status" | "payment_method" | "ended_at"> & { card_state?: string | null; payment_intent_id?: string | null }, now: Date): boolean =>
+  isCardMethod(trip.payment_method) && !trip.card_state && !trip.payment_intent_id && paidEnd(trip) && trip.ended_at !== null && now.getTime() - trip.ended_at.getTime() <= NO_HOLD_CHARGE_MS;
+
 /** The discount Movera paid on a card ride that ended paid (0 on any other ride): what the promotion's budget counts. */
 export const cardDiscountPaid = (trip: Pick<TripRow, "status" | "payment_status" | "payment_method" | "fare_lines">): number =>
   isCardMethod(trip.payment_method) && paidEnd(trip) ? moveraDiscountOf(trip.fare_lines) : 0;

@@ -3,7 +3,7 @@ import type { TripRow } from "../db/tripLog.js";
 import { ApiError } from "../http/errors.js";
 import { readOwnTrip } from "../trips/commands.js";
 import { claimOp, recordOp } from "./cardOps.js";
-import { holdAmountOf } from "./cardZone.js";
+import { holdAmountOf, isCardMethod } from "./cardZone.js";
 import { cardPays } from "./cardPays.js";
 import { cancelHoldQuietly, cancelLogged, cardFlows, customerOf, declined, HOLD_LIFETIME_MS, holdPercentOf } from "./rideCard.js";
 import { CardDeclined, type CardIntent, type StoredIntent } from "./stripe.js";
@@ -30,9 +30,11 @@ export type NewPrice = { total_minor: unknown; fare_lines: unknown };
 
 /** The extra card hold a route change to a new price needs on top of what is held (0 when covered or not a held card ride). */
 export async function neededExtra(ex: Executor, trip: TripRow, price: NewPrice, now: Date): Promise<number> {
-  if (trip.card_state !== "held" || !trip.payment_intent_id) return 0;
+  // Payment audit 6: a card ride with nothing held (Movera credit covered the price at booking) is held for the part above it.
+  const bare = !trip.card_state && !trip.payment_intent_id && isCardMethod(trip.payment_method) && trip.payment_method_id !== null && cardFlows() !== null;
+  if (!bare && (trip.card_state !== "held" || !trip.payment_intent_id)) return 0;
   const extras = await ex.selectFrom("trip_card_holds").select(["amount_minor", "hold_expires_at"]).where("trip_id", "=", trip.trip_id).where("status", "=", "held").execute();
-  const mainLive = trip.hold_expires_at === null || trip.hold_expires_at.getTime() > now.getTime();
+  const mainLive = !bare && (trip.hold_expires_at === null || trip.hold_expires_at.getTime() > now.getTime());
   const cover = (mainLive ? Number(trip.hold_amount_minor ?? 0) : 0) + extras.filter((x) => x.hold_expires_at.getTime() > now.getTime()).reduce((sum, x) => sum + Number(x.amount_minor), 0);
   const newDue = cardPays({ fare_minor: price.total_minor, wallet_applied_minor: trip.wallet_applied_minor, fare_lines: price.fare_lines });
   if (newDue <= cover) return 0;

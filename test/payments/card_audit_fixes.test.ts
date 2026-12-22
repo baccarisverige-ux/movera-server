@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
-import { PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
+import { drive, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
 
 /**
@@ -23,6 +23,7 @@ async function clean() {
   for (const t of await db().selectFrom("trips").select("trip_id").where("ended_at", "is", null).execute())
     await owner.post(`/admin/trips/${t.trip_id}/cancel`, { reasonCode: "admin_other", note: "test", expectedVersion: (await owner.trip(t.trip_id))["version"] });
   await cardSweep(db(), sim.clock.now);
+  await db().updateTable("rider_card_debts").set({ status: "waived", next_retry_at: null }).where("status", "in", ["open", "next_payment"]).execute();
   await db().deleteFrom("rider_wallets").where("rider_id", "=", rider.id).execute();
   fake.reset();
 }
@@ -100,5 +101,129 @@ describe("finding 1: a hold is never placed again while the ride has no driver",
     await job(6);
     expect(fake.ops("hold"), "one new hold, not more").toHaveLength(2);
     expect((await row(tripId)).driver_id).toBeNull();
+  });
+});
+
+describe("finding 6: Movera credit covered the whole price at booking, so nothing was held", () => {
+  const give = (amountMinor: number) => db().insertInto("rider_wallets").values({ rider_id: rider.id, currency: "SEK", balance_minor: amountMinor, updated_at: sim.clock.now }).onConflict((c) => c.columns(["rider_id", "currency"]).doUpdateSet({ balance_minor: amountMinor })).execute();
+  const priceNow = async () => Number(((await rider.quote({ categoryIds: ["economy"] })).body["quotes"][0] as Json)["total"]["amountMinor"]);
+  /** Booked with credit for the whole price; the rider lets the driver wait 7 minutes, so the price rises. */
+  async function waited(): Promise<{ tripId: string; owes: number }> {
+    await give(await priceNow());
+    const { tripId } = await accepted();
+    expect((await row(tripId)).card_state, "setup: nothing is held").toBeNull();
+    await drive(driver, tripId, "arrived");
+    await sim.advance(7 * 60);
+    await drive(driver, tripId, "in_trip");
+    const t = await row(tripId);
+    const owes = Number(t.fare_minor) - Number(t.wallet_applied_minor);
+    expect(owes, "setup: the card must pay something now").toBeGreaterThan(300);
+    return { tripId, owes };
+  }
+  async function finish(tripId: string) {
+    await sim.advance(60);
+    await driver.moveTo(PLACES.medborgar);
+    await sim.advance(17 * 60);
+    await driver.moveTo(PLACES.medborgar);
+    const done = await driver.command(tripId, "complete");
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+  }
+  const debts = (tripId: string) => db().selectFrom("rider_card_debts").select(["amount_minor", "status", "written_off_by"]).where("trip_id", "=", tripId).execute();
+
+  it("the price rises: the card job holds the part the card must pay, and the end takes it once", async () => {
+    const { tripId, owes } = await waited();
+    await cardSweep(db(), sim.clock.now);
+    await cardSweep(db(), sim.clock.now);
+    expect(fake.ops("hold").map((c) => c["amountMinor"])).toEqual([Math.ceil(owes * 1.2)]);
+    expect(await row(tripId)).toMatchObject({ card_state: "held" });
+    await finish(tripId);
+    await job(2);
+    expect(fake.totalPaid()).toBe(owes);
+    expect(await row(tripId)).toMatchObject({ card_state: "captured", card_captured_minor: String(owes) });
+    expect(await debts(tripId)).toEqual([]);
+  });
+
+  it("the ride ends before any hold: the saved card is charged once, and the driver is paid as before", async () => {
+    const { tripId, owes } = await waited();
+    await finish(tripId);
+    await job(3);
+    expect(fake.ops("charge").map((c) => c["amountMinor"])).toEqual([owes]);
+    expect(fake.totalPaid()).toBe(owes);
+    const t = await row(tripId);
+    expect(t).toMatchObject({ card_state: "captured", card_captured_minor: String(owes) });
+    expect(t.card_available_on, "his transfer waits until the money is there").not.toBeNull();
+    // The refund goes back to the card, never more than it paid; the wallet part is hers to choose.
+    const fare = Number(t.fare_minor);
+    const res = await owner.post(`/admin/trips/${tripId}/refund`, { amount: { amountMinor: fare, currency: "SEK" }, reason: "test refund", expectedVersion: (await owner.trip(tripId))["version"] });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const back = await db().selectFrom("refunds").select(["amount_minor", "destination"]).where("trip_id", "=", tripId).execute();
+    expect(back.map((r) => [Number(r.amount_minor), r.destination]).sort()).toEqual([[owes, "card"], [fare - owes, null]].sort());
+  });
+
+  it("the card refuses at the end: the part is a card debt; a refund lowers the debt first", async () => {
+    const { tripId, owes } = await waited();
+    await finish(tripId);
+    fake.state.declineCharge = true;
+    await cardSweep(db(), sim.clock.now);
+    fake.state.declineCharge = false;
+    expect(await row(tripId)).toMatchObject({ card_state: "debt" });
+    expect(await debts(tripId)).toMatchObject([{ amount_minor: String(owes), status: "open" }]);
+    const res = await owner.post(`/admin/trips/${tripId}/refund`, { amount: { amountMinor: 100, currency: "SEK" }, reason: "test refund", expectedVersion: (await owner.trip(tripId))["version"] });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(await debts(tripId)).toMatchObject([{ amount_minor: String(owes - 100) }]);
+  });
+
+  it("refunded in full before the card job ran: the card is never charged, and its part is not paid out to her", async () => {
+    const { tripId, owes } = await waited();
+    await finish(tripId);
+    const fare = Number((await row(tripId)).fare_minor);
+    const res = await owner.post(`/admin/trips/${tripId}/refund`, { amount: { amountMinor: fare, currency: "SEK" }, reason: "test refund", expectedVersion: (await owner.trip(tripId))["version"] });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const back = await db().selectFrom("refunds").select(["amount_minor", "destination"]).where("trip_id", "=", tripId).execute();
+    expect(back.map((r) => [Number(r.amount_minor), r.destination]).sort()).toEqual([[owes, "card"], [fare - owes, null]].sort());
+    await job(2);
+    expect(fake.totalPaid()).toBe(0);
+    expect(await debts(tripId)).toEqual([]);
+  });
+
+  it("the credit still covers everything at the end: nothing is held, charged or owed", async () => {
+    await give(await priceNow());
+    const { tripId } = await accepted();
+    await drive(driver, tripId, "in_trip");
+    await cardSweep(db(), sim.clock.now);
+    await finish(tripId);
+    await job(2);
+    expect([fake.ops("hold").length, fake.ops("charge").length, await debts(tripId)]).toEqual([0, 0, []]);
+  });
+
+  it("a new stop makes the ride dearer: the part above the credit is held before the change is made; refused = no change", async () => {
+    await give(await priceNow());
+    const { tripId } = await accepted();
+    await drive(driver, tripId, "in_trip");
+    const change = async () => {
+      const v = (await rider.trip(tripId))["version"];
+      const quote = await rider.post(`/trips/${tripId}/route-quote`, { expectedVersion: v, dropoff: { address: "Bromma", lat: 59.3544, lng: 17.9415 }, stops: [] });
+      expect(quote.status, JSON.stringify(quote.body)).toBeLessThan(300);
+      return { quote: quote.body, res: await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, routeQuoteId: quote.body["routeQuoteId"] }) };
+    };
+    fake.state.declineHold = true;
+    const no = await change();
+    fake.state.declineHold = false;
+    expect([no.res.status, no.res.body["reason"]]).toEqual([402, "payment_declined"]);
+    const yes = await change();
+    expect(yes.res.status, JSON.stringify(yes.res.body)).toBe(200);
+    const owes = Number(yes.quote["total"]["amountMinor"]) - Number((await row(tripId)).wallet_applied_minor);
+    expect(fake.ops("hold").at(-1)!["amountMinor"]).toBe(Math.ceil(owes * 1.2));
+    expect(yes.quote["cardHold"]["amount"]["amountMinor"], "and she was shown it").toBe(Math.ceil(owes * 1.2));
+  });
+
+  it("a ride paid in the car, or one that ended long ago, is never charged", async () => {
+    const { tripId } = await waited();
+    await finish(tripId);
+    await db().updateTable("trips").set({ payment_method: "cash" }).where("trip_id", "=", tripId).execute();
+    await cardSweep(db(), sim.clock.now);
+    await db().updateTable("trips").set({ payment_method: "card", ended_at: new Date(sim.clock.now.getTime() - 8 * DAY) }).where("trip_id", "=", tripId).execute();
+    await cardSweep(db(), sim.clock.now);
+    expect(fake.totalPaid()).toBe(0);
   });
 });
