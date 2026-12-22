@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { TEST_PHONES } from "../../src/auth/testPhones.js";
+import { attachInvitesToNewDriver } from "../../src/drivers/invitations.js";
 import type { SmsMessage } from "../../src/sms/sms.js";
 import { adminSession } from "../support/admin.js";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
@@ -224,6 +225,19 @@ describe("the invited driver joins another fleet, or starts one", () => {
     await database.db.insertInto("fleet_invitations").values({ invitation_id: "inv_theirs", fleet_id: "flt_other", direction: "owner_invite", driver_id: who.id, phone: TEST_PHONES[3]!, expires_at: FAR, created_at: clock.now, updated_at: clock.now }).execute();
     expect((await call(app, "POST", "/driver/fleet/invitations/inv_theirs/accept", who.headers)).statusCode).toBe(200);
     await checkGone(who, invitationId, before, "other_fleet", "already_in_fleet");
+    // Out of that fleet again before the invitation ran out: it stays closed, and support reads why.
+    expect((await call(app, "POST", "/driver/fleet/leave", who.headers)).statusCode).toBe(200);
+    await checkGone(who, invitationId, before, "joined_other_fleet_since", "joined_other_fleet_since");
+    // Also when the number is no longer the driver's; and a new account with that number does not get the closed one.
+    await database.db.updateTable("drivers").set({ phone: "+46738111111" }).where("driver_id", "=", who.id).execute();
+    expect((await adminInvitations())[0]).toMatchObject({ invitationId, cannotAccept: "joined_other_fleet_since" });
+    await database.db.transaction().execute((trx) => attachInvitesToNewDriver(trx, ids.can_join, TEST_PHONES[3]!, clock.now));
+    expect((await database.db.selectFrom("fleet_invitations").select("driver_id").where("invitation_id", "=", invitationId).executeTakeFirstOrThrow()).driver_id).toBeNull();
+  });
+
+  it("a number without an account is never called closed", async () => {
+    await invite(phones.no_account);
+    expect((await adminInvitations())[0]).not.toHaveProperty("cannotAccept");
   });
 
   it("starts an own fleet: the same", async () => {
