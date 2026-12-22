@@ -79,6 +79,10 @@ beforeEach(async () => {
   await db().updateTable("payouts").set({ status: "paid", paid_at: sim.clock.now, paid_by: "test" }).where("status", "in", ["pending", "pending_approval"]).execute();
   await companyOwner(boss);
   for (const d of [boss, member]) await inCompany(d, fleetId);
+  await db().deleteFrom("fleets").where("owner_driver_id", "=", member.id).execute();
+  await db().updateTable("earnings_entries").set({ payout_id: null, at: new Date(0), amount_minor: 0, cash_minor: 0 }).where("driver_id", "=", member.id).where("payout_id", "is", null).execute();
+  await db().updateTable("drivers").set({ payout_hold_at: null, payout_hold_reason: null, payout_hold_by: null }).where("driver_id", "in", [boss.id, member.id]).execute();
+  await db().updateTable("drivers").set({ account_type: "driver", account_status: "active" }).where("driver_id", "=", member.id).execute();
 });
 
 describe("the weekly job", () => {
@@ -133,12 +137,12 @@ describe("the weekly job", () => {
     expect(await alerts()).toHaveLength(1);
   });
 
-  it.each([["leaves the company", () => inCompany(member, null)], ["becomes the owner", () => companyOwner(member)]])("a member who %s: the waiting payout goes on, once, and the alert closes", async (_name, change) => {
+  it("a member who becomes the owner: the waiting payout goes on, once, and the alert closes", async () => {
     await account(member);
     const payoutId = await pendingPayout(member);
     await transferRun(db(), sim.clock.now);
     expect((await payout(payoutId)).status).toBe("pending");
-    await change();
+    await companyOwner(member);
     await transferRun(db(), later(MIN));
     await transferRun(db(), later(2 * MIN));
     expect(await payout(payoutId)).toEqual({ status: "paid", paid_by: "stripe_connect" });
@@ -290,6 +294,114 @@ describe("a transfer already on its way", () => {
   });
 });
 
+describe("money earned in the company, when the driver leaves (owner 2026-10-29: it is the company's)", () => {
+  const hold = () => db().selectFrom("drivers").select(["fleet_id", "payout_hold_at", "payout_hold_reason", "payout_hold_by"]).where("driver_id", "=", member.id).executeTakeFirstOrThrow();
+  const release = () => admin.post(`/admin/drivers/${member.id}/payout-hold`, { held: false, reason: "The company agreed" });
+  const earned = (amountMinor: number) => db().insertInto("earnings_entries").values({ entry_id: newId("ern", sim.clock.now.getTime() + ++n), driver_id: member.id, trip_id: null, kind: "bonus", currency: "SEK", amount_minor: amountMinor, gross_minor: null, commission_minor: null, cash_minor: null, payout_id: null, at: later(-MIN) }).execute();
+  const leave = async () => {
+    const res = await member.post("/driver/fleet/leave", {});
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  };
+
+  it("leaves with a payout waiting: nothing is sent, the hold is set, the alert stays open; an admin releases it: sent once", async () => {
+    await account(member);
+    const payoutId = await pendingPayout(member);
+    await transferRun(db(), sim.clock.now);
+    await leave();
+    expect(await hold()).toMatchObject({ fleet_id: null, payout_hold_reason: expect.stringMatching(/^left company .+ with money earned there$/), payout_hold_by: "system" });
+    for (const m of [1, 2]) await cardJobRun(db(), later(m * MIN));
+    expect(fake.ops("transfer")).toEqual([]);
+    const open = await alerts();
+    expect(open).toHaveLength(1);
+    expect([open[0]!.solved_at, open[0]!.detail]).toEqual([null, expect.stringMatching(/left the company/)]);
+    expect((await release()).status).toBe(200);
+    for (const m of [3, 4]) await transferRun(db(), later(m * MIN));
+    expect(await payout(payoutId)).toEqual({ status: "paid", paid_by: "stripe_connect" });
+    expect(sent(payoutId)).toHaveLength(1);
+    expect((await alerts())[0]!.solved_at).not.toBeNull();
+  });
+
+  it.each([
+    ["the owner removes the driver", async () => (await boss.post(`/driver/fleet/drivers/${member.id}/remove`, {})).status],
+    ["an admin removes the driver", async () => (await admin.post(`/admin/fleets/${fleetId}/drivers/${member.id}/remove`, {})).status],
+  ])("%s: the same hold", async (_name, remove) => {
+    await pendingPayout(member);
+    expect(await remove()).toBeLessThan(300);
+    expect((await hold()).payout_hold_at).not.toBeNull();
+    expect(await alerts()).toMatchObject([{ solved_at: null }]);
+  });
+
+  it("starts a company of their own: the money of the old company does not follow", async () => {
+    await account(member);
+    const payoutId = await pendingPayout(member);
+    const version = (await member.get("/driver/profile")).body["version"];
+    const res = await member.post("/driver/fleet/start-company", { expectedVersion: version, company: { name: "Own Taxi AB", orgNumber: "556036-0793", address: "Road 3" } });
+    expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+    await transferRun(db(), sim.clock.now);
+    expect((await payout(payoutId)).status).toBe("pending");
+    expect((await hold()).payout_hold_at).not.toBeNull();
+  });
+
+  it("this week's money, not in a payout yet, is held too: no payout is made for the driver after they left", async () => {
+    await account(member);
+    await earned(6000);
+    await leave();
+    expect((await hold()).payout_hold_at).not.toBeNull();
+    await db().transaction().execute((trx) => closePeriods(trx, later(10 * 24 * 60 * MIN)));
+    expect(await db().selectFrom("payouts").select("payout_id").where("driver_id", "=", member.id).where("status", "=", "pending").execute()).toEqual([]);
+  });
+
+  it("a held ride share is held too", async () => {
+    const tripId = (await db().selectFrom("trips").select("trip_id").limit(1).executeTakeFirst())?.trip_id ?? (await (await sim.rider(0)).book()).tripId;
+    const payoutId = await pendingPayout(member, 2400);
+    await db().updateTable("payouts").set({ status: "paid" }).where("payout_id", "=", payoutId).execute();
+    await db().insertInto("card_transfer_items").values({ payout_id: payoutId, trip_id: tripId, driver_id: member.id, currency: "SEK", amount_minor: 2400, held: true, hold_reason: "unsettled", created_at: sim.clock.now }).execute();
+    await leave();
+    expect((await hold()).payout_hold_at).not.toBeNull();
+  });
+
+  it("nothing waits, or they owe Movera: no hold and no alert", async () => {
+    await pendingPayout(member, -3000);
+    await earned(-500);
+    await leave();
+    expect((await hold()).payout_hold_at).toBeNull();
+    expect(await alerts()).toEqual([]);
+  });
+
+  it("an admin's own hold keeps its reason, who and when; the company's is added after it", async () => {
+    await pendingPayout(member);
+    expect((await admin.post(`/admin/drivers/${member.id}/payout-hold`, { held: true, reason: "Licence under review" })).status).toBe(200);
+    const before = await hold();
+    await leave();
+    const after = await hold();
+    expect(after).toMatchObject({ payout_hold_at: before.payout_hold_at, payout_hold_by: before.payout_hold_by });
+    expect(after.payout_hold_reason).toMatch(/^Licence under review · left company .+ with money earned there$/);
+    expect(await alerts()).toMatchObject([{ solved_at: null }]);
+  });
+
+  it("left and back in the company: it waits as a member's again, also after the hold is released", async () => {
+    await account(member);
+    const payoutId = await pendingPayout(member);
+    await leave();
+    await inCompany(member, fleetId);
+    expect((await release()).status).toBe(200);
+    await transferRun(db(), later(MIN));
+    expect((await payout(payoutId)).status).toBe("pending");
+    expect(await alerts()).toMatchObject([{ solved_at: null, detail: expect.stringMatching(/drives for the company/) }]);
+  });
+
+  it("a blocked company and an erased account keep the driver in the company: the money waits", async () => {
+    await account(member);
+    const payoutId = await pendingPayout(member);
+    await db().updateTable("fleets").set({ status: "blocked" }).where("fleet_id", "=", fleetId).execute();
+    await db().updateTable("drivers").set({ erased_at: sim.clock.now }).where("driver_id", "=", member.id).execute();
+    await transferRun(db(), sim.clock.now);
+    await db().updateTable("fleets").set({ status: "approved" }).where("fleet_id", "=", fleetId).execute();
+    await db().updateTable("drivers").set({ erased_at: null }).where("driver_id", "=", member.id).execute();
+    expect((await payout(payoutId)).status).toBe("pending");
+  });
+});
+
 describe("the bank", () => {
   it("a member cannot open a payout account, nor get a link to one that exists (409); nothing is made at Stripe", async () => {
     for (const setup of [async () => undefined, () => account(member, "pending"), () => account(member)]) {
@@ -309,6 +421,17 @@ describe("the bank", () => {
     const view = (await member.get("/driver/payout-account")).body;
     expect(view).toMatchObject({ status: "active", nextPayoutAt: null });
     expect(view["heldBalance"].amountMinor).toBeGreaterThanOrEqual(4200);
+  });
+
+  it("GET /driver/payouts promises a member no next payout date, on the page or on a payout; the owner gets it", async () => {
+    await pendingPayout(member);
+    await pendingPayout(boss);
+    const mine = (await member.get("/driver/payouts")).body;
+    expect(["nextPayoutAt", "nextPayoutLocal", "nextPayoutTimeZone"].filter((k) => k in mine)).toEqual([]);
+    expect(mine["items"][0]["payoutDueLocal"]).toBeUndefined();
+    const start = encodeURIComponent(mine["items"][0]["periodStart"]);
+    expect((await member.get(`/driver/payouts/week?periodStart=${start}`)).body["payoutDueLocal"]).toBeUndefined();
+    expect((await boss.get("/driver/payouts")).body["nextPayoutAt"]).toEqual(expect.any(String));
   });
 
   it("a bank change pause that ends does not end the company stop", async () => {
