@@ -606,3 +606,34 @@ describe("saved settings", () => {
     expect((await rider.get("/rider/config?zoneId=Z001")).body["rideCheck"]).toMatchObject({ stopMinutes: 17, endFarMeters: 4000 });
   });
 });
+
+/** Row L-FAR-FINISH-OLD-POSITION (order M31, yes 19:52): an old position gives 1 km per minute of age, at most 5 km in all. */
+describe("ended far with an old position: the room for its age is at most 5 km", () => {
+  const KM_LNG = 1 / (111.32 * Math.cos((DROP.lat * Math.PI) / 180)); // degrees of longitude for 1 km here
+  const east = (km: number) => ({ lat: DROP.lat, lng: DROP.lng + km * KM_LNG });
+  const endAt = async (km: number, ageMinutes: number) => {
+    const tripId = await onTrip();
+    await settings({ endFarMeters: 5000, offRouteKm: 20 });
+    await send(fixAt(east(km)));
+    if (ageMinutes > 0) {
+      pass(30);
+      await send(fixAt(DROP, { accuracy: 900 })); // not a good position: the old one stays the last good one
+      pass(ageMinutes * 60 - 30);
+    }
+    const res = await driver.command(tripId, "complete");
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    await sim.tick();
+    return asked(tripId);
+  };
+
+  it("the last good position is 10 min old and 14 km away (9 km past the 5 km limit): asked (5 + 5 km of room, not 5 + 10)", async () => {
+    expect(await endAt(14, 10)).toEqual(BOTH("dropped_far"));
+  });
+  it("holds: 3 min old and 7 km away (2 km past the limit): nobody is asked (5 + 3 km of room)", async () => {
+    expect(await endAt(7, 3)).toEqual([]);
+  });
+  it("holds: a fresh position 6 km away is asked, 4 km away is not", async () => {
+    expect(await endAt(6, 0)).toEqual(BOTH("dropped_far"));
+    expect(await endAt(4, 0)).toEqual([]);
+  });
+});

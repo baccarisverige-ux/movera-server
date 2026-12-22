@@ -38,6 +38,8 @@ type Fix = LatLng & { measured_at: Date; moving?: boolean; speed_mps?: number | 
 const TWO_FIXES_APART_MS = 10_000;
 /** Unexpected end: how much farther the car may have come for each minute since its last good position. */
 const KM_PER_MINUTE_OF_AGE = 1;
+/** Row L-FAR-FINISH-OLD-POSITION (M31, yes 19:52): the room an old position gets for its age, never more than this in all. */
+const MAX_AGE_ROOM_KM = 5;
 
 const pointOf = (p: unknown): LatLng => ({ lat: Number((p as LatLng).lat), lng: Number((p as LatLng).lng) });
 
@@ -454,7 +456,8 @@ async function scan(trx: Trx, timer: Timer, router: Router | undefined): Promise
 /**
  * Unexpected end (trigger dropped_far): the driver completed or cancelled with the rider on board farther than
  * endFarMeters from the drop-off. Called by trips/ride.ts right after the trip ended. Measured from his last position with
- * accuracy up to 50 m; an old one gives the car 1 km more for each minute since then (a tunnel, the app closed). With no
+ * accuracy up to 50 m; an old one gives the car 1 km more for each minute since then (a tunnel, the app closed), at most
+ * 5 km in all (M31). With no
  * good position the server does not ask.
  */
 export async function askUnexpectedEnd(trx: Trx, ended: TripRow, now: Date): Promise<void> {
@@ -475,6 +478,6 @@ export async function askUnexpectedEnd(trx: Trx, ended: TripRow, now: Date): Pro
   if (!fix) return;
   const farMeters = haversineKm(fix, pointOf(ended.dropoff)) * 1000;
   const ageMinutes = Math.max(0, now.getTime() - fix.measured_at.getTime()) / 60_000;
-  if (farMeters <= settings.endFarMeters + ageMinutes * KM_PER_MINUTE_OF_AGE * 1000) return;
+  if (farMeters <= settings.endFarMeters + Math.min(ageMinutes * KM_PER_MINUTE_OF_AGE, MAX_AGE_ROOM_KM) * 1000) return;
   await askRideCheck(trx, ended, "dropped_far", settings, now, { lat: fix.lat, lng: fix.lng }, farMeters);
 }
