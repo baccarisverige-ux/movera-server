@@ -5,7 +5,7 @@ import { newId } from "../ids.js";
 import { audit } from "../admin/audit.js";
 import { maskInvitationView } from "../admin/masking.js";
 import { notify } from "../notifications/service.js";
-import { sendSms, type SmsDeps } from "../sms/sms.js";
+import { sendSms, type SmsDeps, type SmsMessage } from "../sms/sms.js";
 import { loadFleet, ownedFleet, coversFleet, type Admin, type FleetRow } from "./fleets.js";
 import { ONBOARDING, normalizeFleetCode, sameEmail, sameName } from "./onboardingRules.js";
 import { driverView, loadDriver, type DriverRow } from "./service.js";
@@ -24,6 +24,11 @@ type FleetInvitations = { expiresDays: number; smsText: Record<string, string>; 
 export const INVITATIONS = (ONBOARDING as unknown as { fleetInvitations: FleetInvitations }).fleetInvitations;
 
 export type InviteDeps = { sms: SmsDeps; appLink?: string | undefined };
+/** The caller sends this SMS once the answer is on its way (routes.ts). */
+export type SmsLater = (message: SmsMessage) => void;
+
+/** Invitations one fleet can send in 24 hours, so that an owner cannot try number after number. */
+export const INVITES_PER_DAY = 20;
 
 type InvitationRow = {
   invitation_id: string;
@@ -59,10 +64,12 @@ const TEXT: Record<string, Record<string, (a: string, b?: string) => string>> = 
   declined_title: { sv: () => "Inbjudan avböjd", fr: () => "Invitation refusée", en: () => "Invitation declined" },
   declined_body_driver: { sv: (f) => `${f} tackade nej till din förfrågan.`, fr: (f) => `${f} a refusé votre demande.`, en: (f) => `${f} declined your request.` },
   declined_body_owner: { sv: (d) => `${d} tackade nej till inbjudan.`, fr: (d) => `${d} a refusé l’invitation.`, en: (d) => `${d} declined the invitation.` },
+  declined_body_no_number: { sv: () => "Den inbjudna föraren tackade nej till inbjudan.", fr: () => "Le chauffeur invité a refusé l’invitation.", en: () => "The invited driver declined the invitation." },
   cancelled_title: { sv: () => "Inbjudan återkallad", fr: () => "Invitation annulée", en: () => "Invitation withdrawn" },
   cancelled_body_driver: { sv: (f) => `Inbjudan från ${f} gäller inte längre.`, fr: (f) => `L’invitation de ${f} n’est plus valable.`, en: (f) => `The invitation from ${f} is withdrawn.` },
   cancelled_body_owner: { sv: (d) => `${d} tog tillbaka sin förfrågan.`, fr: (d) => `${d} a retiré sa demande.`, en: (d) => `${d} withdrew the request.` },
   movera_cancelled_invite: { sv: (n) => `Movera återkallade inbjudan till ${n}.`, fr: (n) => `Movera a annulé l’invitation envoyée au ${n}.`, en: (n) => `Movera withdrew the invitation to ${n}.` },
+  movera_cancelled_invite_no_number: { sv: () => "Movera återkallade en inbjudan.", fr: () => "Movera a annulé une invitation.", en: () => "Movera withdrew an invitation." },
   movera_cancelled_request: { sv: (d) => `Movera återkallade förfrågan från ${d}.`, fr: (d) => `Movera a annulé la demande de ${d}.`, en: (d) => `Movera withdrew the request from ${d}.` },
 };
 const words = (key: string, lang: string, a: string, b?: string) => (TEXT[key]![lang] ?? TEXT[key]!.en!)(a, b);
@@ -72,7 +79,7 @@ const fullName = (d: { first_name: string; last_name: string }) => `${d.first_na
 
 /* ---------------------------------------------------------------- views */
 
-export function invitationView(row: InvitationRow, fleetName: string, driver: { first_name: string; last_name: string } | undefined, viewer: "driver" | "owner" | "admin", now: Date) {
+export function invitationView(row: InvitationRow, fleetName: string, driver: { first_name: string; last_name: string } | undefined, viewer: "driver" | "owner" | "admin", now: Date, cannotAccept?: CannotAccept) {
   const status = row.status === "pending" && row.expires_at.getTime() <= now.getTime() ? "expired" : row.status;
   // v0.18.5 (G2-D5.5, fleetInvitations.privacy): the owner sees only the invited number until the driver accepts.
   const hidden = viewer === "owner" && row.direction === "owner_invite" && status !== "accepted";
@@ -88,14 +95,37 @@ export function invitationView(row: InvitationRow, fleetName: string, driver: { 
     createdAt: row.created_at.toISOString(),
     expiresAt: row.expires_at.toISOString(),
     ...(row.decided_at ? { decidedAt: row.decided_at.toISOString() } : {}),
+    // Admins only: the owner is never told why (fleetInvitations.privacy).
+    ...(viewer === "admin" && cannotAccept ? { cannotAccept } : {}),
     version: row.version,
   };
 }
 
 async function viewOf(ex: Executor, row: InvitationRow, viewer: "driver" | "owner" | "admin", now: Date) {
-  const fleet = await ex.selectFrom("fleets").select("name").where("fleet_id", "=", row.fleet_id).executeTakeFirstOrThrow();
+  const fleet = await ex.selectFrom("fleets").select(["fleet_id", "name", "country"]).where("fleet_id", "=", row.fleet_id).executeTakeFirstOrThrow();
   const driver = row.driver_id ? await ex.selectFrom("drivers").select(["first_name", "last_name"]).where("driver_id", "=", row.driver_id).executeTakeFirst() : undefined;
-  return invitationView(row, fleet.name, driver, viewer, now);
+  const why = viewer === "admin" && row.status === "pending" && row.direction === "owner_invite" ? await cannotAcceptOf(ex, await invitedDriver(ex, row), fleet) : undefined;
+  return invitationView(row, fleet.name, driver, viewer, now, why);
+}
+
+/** Why the invited person cannot accept as things are now; undefined = nothing is in the way, or no account yet. */
+export type CannotAccept = "fleet_account" | "other_fleet" | "other_country";
+type Invited = { driver_id: string; account_type: string | null; fleet_id: string | null };
+
+async function cannotAcceptOf(ex: Executor, driver: Invited | undefined, fleet: { fleet_id: string; country: string }): Promise<CannotAccept | undefined> {
+  if (driver === undefined) return undefined;
+  if (driver.account_type === "fleet") return "fleet_account";
+  if (driver.fleet_id !== null && driver.fleet_id !== fleet.fleet_id) return "other_fleet";
+  // No country picked yet: the person can still pick this fleet's.
+  const country = await personCountry(ex, "driver", driver.driver_id);
+  return country !== null && country !== fleet.country ? "other_country" : undefined;
+}
+
+/** The account behind an owner's invitation: linked to it, or found by the invited number. */
+async function invitedDriver(ex: Executor, row: Pick<InvitationRow, "driver_id" | "phone">): Promise<Invited | undefined> {
+  if (row.driver_id === null && !row.phone) return undefined;
+  const q = ex.selectFrom("drivers").select(["driver_id", "account_type", "fleet_id"]);
+  return (row.driver_id !== null ? q.where("driver_id", "=", row.driver_id) : q.where("phone", "=", row.phone!)).executeTakeFirst();
 }
 
 /** The fleet's open invitations and requests, for FleetView (owner and admins). */
@@ -198,8 +228,15 @@ export async function requestJoin(trx: Trx, deps: InviteDeps, driverId: string, 
 
 /* ---------------------------------------------------------------- the owner invites */
 
-/** POST /driver/fleet/invite { phone }: an owner_invite the driver must accept; a number without an account waits. */
-export async function inviteByPhone(trx: Trx, deps: InviteDeps, ownerId: string, body: { phone: string }, now: Date) {
+/**
+ * POST /driver/fleet/invite { phone }: an owner_invite the driver must accept; a number without an account waits.
+ *
+ * Every number gets the same 201 (fleetInvitations.privacy): an account, a fleet's owner, a driver of another fleet or
+ * of another country is never told apart by the answer, and the SMS goes out after it (`later`), so its time says
+ * nothing either. Only facts the owner already has are refused: the own number, a number already invited, a driver
+ * of this very fleet. An invitation nobody could accept is saved, tells nobody and runs out.
+ */
+export async function inviteByPhone(trx: Trx, deps: InviteDeps, ownerId: string, body: { phone: string }, now: Date, later: SmsLater) {
   if (!PHONE.test(body.phone)) throw badRequest("Send the phone number in international form, e.g. +46701234567.", "invalid_phone");
   // BQ-FLEETCUR MF1: the fleet row first, then the drivers (one lock order).
   const fleet = await ownedFleet(trx, ownerId, true);
@@ -207,10 +244,9 @@ export async function inviteByPhone(trx: Trx, deps: InviteDeps, ownerId: string,
   if (fleet.status !== "approved") throw new ApiError("invalid_transition", "Your fleet is not approved yet.", { reason: "fleet_not_approved" });
   if (body.phone === owner.phone) throw badRequest("That is your own number.", "own_phone");
   const driver = (await trx.selectFrom("drivers").selectAll().where("phone", "=", body.phone).forUpdate().executeTakeFirst()) as unknown as DriverRow | undefined;
-  if (driver !== undefined) {
-    if (driver.account_type === "fleet") throw badRequest("That number belongs to a fleet account.", "fleet_account");
-    if (driver.fleet_id !== null) throw new ApiError("conflict", driver.fleet_id === fleet.fleet_id ? "That driver is already in your fleet." : "That driver is in another fleet.", { reason: "already_in_fleet" });
-    await mustBeFleetCountry(trx, driver.driver_id, fleet);
+  if (driver !== undefined && driver.fleet_id === fleet.fleet_id) throw new ApiError("conflict", "That driver is already in your fleet.", { reason: "already_in_fleet" });
+  const why = await cannotAcceptOf(trx, driver, fleet);
+  if (driver !== undefined && why === undefined) {
     const request = await pendingOf(trx, { driverId: driver.driver_id, fleetId: fleet.fleet_id, direction: "driver_request" }, now);
     if (request !== undefined) {
       // The driver asked first: this invite is the owner's acceptance.
@@ -220,17 +256,29 @@ export async function inviteByPhone(trx: Trx, deps: InviteDeps, ownerId: string,
   }
   const open = await pendingOf(trx, { fleetId: fleet.fleet_id, phone: body.phone, direction: "owner_invite" }, now);
   if (open !== undefined) throw new ApiError("conflict", "You already invited that number.", { reason: "invite_pending", projection: await viewOf(trx, open, "owner", now) });
-  const created = await insertInvitation(trx, { fleetId: fleet.fleet_id, direction: "owner_invite", driverId: driver?.driver_id ?? null, phone: body.phone }, now);
-  if (driver !== undefined) {
-    const lang = language(driver);
-    await notify(trx, { audience: "driver", subjectId: driver.driver_id, kind: KIND, title: words("invited_title", lang, ""), body: words("invited_body", lang, fleet.name), deepLink: "movera-driver://fleet/invitations", data: { invitationId: created.invitation_id, direction: "owner_invite" } }, now);
-    await sendSms(trx, deps.sms, { phone: body.phone, text: fill(INVITATIONS.smsText[lang] ?? INVITATIONS.smsText.en!, { fleet: fleet.name }), kind: KIND }, now);
-  } else {
-    const lang = pickNoticeLanguage(null, fleet.country);
-    const text = fill(INVITATIONS.smsText[lang] ?? INVITATIONS.smsText.en!, { fleet: fleet.name }) + (deps.appLink ? ` ${deps.appLink}` : "");
-    await sendSms(trx, deps.sms, { phone: body.phone, text, kind: KIND }, now);
+  await underDailyLimit(trx, fleet.fleet_id, now);
+  // A person who can never accept is not linked to the invitation: no notice, no SMS, nothing in the app.
+  const told = why === undefined || why === "other_fleet";
+  const created = await insertInvitation(trx, { fleetId: fleet.fleet_id, direction: "owner_invite", driverId: told ? (driver?.driver_id ?? null) : null, phone: body.phone }, now);
+  if (told) {
+    const lang = driver !== undefined ? language(driver) : pickNoticeLanguage(null, fleet.country);
+    if (driver !== undefined) await notify(trx, { audience: "driver", subjectId: driver.driver_id, kind: KIND, title: words("invited_title", lang, ""), body: words("invited_body", lang, fleet.name), deepLink: "movera-driver://fleet/invitations", data: { invitationId: created.invitation_id, direction: "owner_invite" } }, now);
+    const link = driver === undefined && deps.appLink ? ` ${deps.appLink}` : "";
+    const message = { phone: body.phone, text: fill(INVITATIONS.smsText[lang] ?? INVITATIONS.smsText.en!, { fleet: fleet.name }) + link, kind: KIND };
+    // No SMS company connected: only a row in sms_outbox, nothing to wait for.
+    if (deps.sms.provider) later(message);
+    else await sendSms(trx, deps.sms, message, now);
   }
   return viewOf(trx, created, "owner", now);
+}
+
+/** The fleet's row is locked by the caller, so two invites at once cannot both take the last place. */
+async function underDailyLimit(trx: Trx, fleetId: string, now: Date): Promise<void> {
+  const DAY = 24 * 3600_000;
+  const rows = await trx.selectFrom("fleet_invitations").select("created_at").where("fleet_id", "=", fleetId).where("direction", "=", "owner_invite").where("created_at", ">", new Date(now.getTime() - DAY)).orderBy("created_at", "desc").limit(INVITES_PER_DAY).execute();
+  if (rows.length < INVITES_PER_DAY) return;
+  const free = rows[INVITES_PER_DAY - 1]!.created_at.getTime() + DAY - now.getTime();
+  throw new ApiError("rate_limited", `A fleet can send ${INVITES_PER_DAY} invitations a day. Try again tomorrow.`, { reason: "fleet_invite_limit", retryAfterSeconds: Math.max(1, Math.ceil(free / 1000)) });
 }
 
 /** A number that was invited before it had an account: the invites become the new driver's the moment he signs up. */
@@ -355,7 +403,7 @@ export async function declineInvitation(trx: Trx, _deps: InviteDeps, actorId: st
   } else {
     const owner = await loadDriver(trx, fleet.owner_driver_id);
     // v0.18.5 (G2-D5.5): the owner never learns the name of a driver who declined; only the number he invited.
-    await notify(trx, { audience: "driver", subjectId: owner.driver_id, kind: KIND, title: words("declined_title", language(owner), ""), body: words("declined_body_owner", language(owner), row.phone ?? fullName(driver)), data: { invitationId, status: "declined" } }, now);
+    await notify(trx, { audience: "driver", subjectId: owner.driver_id, kind: KIND, title: words("declined_title", language(owner), ""), body: words(row.phone ? "declined_body_owner" : "declined_body_no_number", language(owner), row.phone ?? ""), data: { invitationId, status: "declined" } }, now);
   }
   return viewOf(trx, await load(trx, invitationId), row.direction === "owner_invite" ? "driver" : "owner", now);
 }
@@ -389,6 +437,12 @@ export async function adminDecideInvitation(trx: Trx, deps: InviteDeps, who: Adm
   if (row.fleet_id !== fleetId) throw notFound("No such invitation in this fleet.", "invitation_not_found");
   await mustBePending(trx, row, now, asAdmin(trx, who, now));
   if (action === "accept") {
+    if (row.driver_id === null) {
+      const why = await cannotAcceptOf(trx, await invitedDriver(trx, row), fleet);
+      if (why === "fleet_account") throw new ApiError("conflict", "A fleet account cannot join another fleet.", { reason: "fleet_account" });
+      if (why === "other_fleet") throw new ApiError("conflict", "The driver is already in a fleet.", { reason: "already_in_fleet" });
+      if (why === "other_country") throw new ApiError("conflict", "A driver can join only a fleet of his own country.", { reason: "fleet_other_country" });
+    }
     if (row.driver_id === null) throw new ApiError("invalid_transition", "That number has no account yet.", { reason: "driver_not_signed_up" });
     await link(trx, deps, row, await loadDriver(trx, row.driver_id, true), fleet, who.subjectId, now);
   } else {
@@ -399,7 +453,7 @@ export async function adminDecideInvitation(trx: Trx, deps: InviteDeps, who: Adm
     }
     const owner = await loadDriver(trx, fleet.owner_driver_id);
     // fleetInvitations.privacy (G2-D5.5): his own invitation shows the owner the number, never the name.
-    const [text, about] = row.direction === "owner_invite" ? ["movera_cancelled_invite", row.phone ?? ""] : ["movera_cancelled_request", fullName(await loadDriver(trx, row.driver_id!))];
+    const [text, about] = row.direction === "owner_invite" ? [row.phone ? "movera_cancelled_invite" : "movera_cancelled_invite_no_number", row.phone ?? ""] : ["movera_cancelled_request", fullName(await loadDriver(trx, row.driver_id!))];
     await notify(trx, { audience: "driver", subjectId: owner.driver_id, kind: KIND, title: words("cancelled_title", language(owner), ""), body: words(text!, language(owner), about!), data: { invitationId, status: "cancelled" } }, now);
   }
   await audit(trx, { adminId: who.subjectId, action: `fleet.invitation.${action}`, targetType: "fleet", targetId: fleetId, zoneId: fleet.zone_id, detail: { invitationId, direction: row.direction, driverId: row.driver_id }, at: now });
