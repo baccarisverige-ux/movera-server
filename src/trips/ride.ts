@@ -1,6 +1,7 @@
 import { incidentHandlers } from "../safety/incidents.js";
 import { rideCheckHandlers } from "../safety/rideCheck.js";
 import { rideCheckScanHandler } from "../safety/rideCheckServer.js";
+import { longRideRemindHandler } from "./longRide.js";
 import { routeChangeExpireHandler } from "./routeChange.js";
 import type { TimerHandler } from "../jobs/timers.js";
 import { NEAR_DROPOFF, PICKUP_GEOFENCE } from "./ride/shared.js";
@@ -42,5 +43,7 @@ export const rideHandlers: Record<string, TimerHandler> = {
   // and a lazy call, so this object never touches rideCheckServer.js while the import cycle is still loading.
   ride_check_scan: (trx, timer) => rideCheckScanHandler()(trx, timer),
   // v0.18.9 (contract.json#onTrip.routeChange): the driver did not answer in time.
+  // v0.18.236 (contract.json#longRide.push): one reminder while the rider has not answered.
+  long_ride_remind: (trx, timer) => longRideRemindHandler(trx, timer),
   route_change_expire: (trx, timer) => routeChangeExpireHandler(trx, timer),
 };

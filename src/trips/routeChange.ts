@@ -260,13 +260,14 @@ export async function quoteRouteChange(trx: Trx, routed: RoutedQuote | null, rid
       fare_lines: JSON.stringify(lines),
       driver_earnings_minor: earnings,
       leaves_fixed_price: leavesFixedPrice,
+      route_source: leg.source,
       expires_at: expiresAt,
       created_at: now,
     })
     .execute();
   // Fable research M1 (contract.json#cardPayments.holdShown): on a card ride held at Stripe, a dearer change names the
   // extra amount it would hold (shown on the added stop / switch before the rider confirms).
-  const extraHold = await neededExtra(trx, trip, total, now);
+  const extraHold = await neededExtra(trx, trip, { total_minor: total, fare_lines: lines }, now);
   return {
     routeQuoteId,
     tripId,
@@ -347,7 +348,7 @@ export async function requestRouteChange(trx: Trx, riderId: string, tripId: stri
   // Owner rule 2026-12-14 (contract.json#cardPayments.routeChangeHold): a card ride priced above its holds gets an
   // extra hold first; refused / 3-D Secure = 402 and the change is not made (this transaction rolls back).
   // Fable 2 M10: the hold itself was placed before this transaction (prepareExtraHold); here it is only recorded.
-  await extraHoldForChange(trx, trip, Number(quote.total_minor), change.changeId, now, preparedHold);
+  await extraHoldForChange(trx, trip, quote, change.changeId, now, preparedHold);
   // v0.18.143 (whileSearching): no driver yet: the change applies now and the search starts again (change_route).
   if (whileSearching(trip)) return applyWhileSearching(trx, trip, quote, { ...change, answerBy: change.askedAt }, now);
   // Admin "Driver can refuse" off: the change applies now and the driver is told.

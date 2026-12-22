@@ -8,6 +8,7 @@ import { chargedSecondsAt } from "./ride/waitingClock.js";
 import { contract } from "../contract/contract.js";
 import { debtOf } from "../rules/commission.js";
 import { moveraCommissionOf } from "./ride/moveraCommission.js";
+import { longRideView } from "./longRideState.js";
 import { cancelPreviewOf } from "./cancelPreview.js";
 import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { statusTarget } from "./etaNow.js";
@@ -352,6 +353,7 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
   // sent (the trip-start event said "there at the start time" until the next tick).
   const stored = row.driver_id ? (row.eta as { etaSeconds: number; target?: string } | null) : null;
   const eta = stored && ETA_TARGET_OF[row.status] !== undefined && stored.target === ETA_TARGET_OF[row.status] ? stored : null;
+  const longRide = longRideView(row, viewer);
   const riderSeesAssignedOnly = viewer === "rider" && row.kind === "scheduled" && row.status === "accepted" && listHeldOf(row);
   const projection: Record<string, unknown> = {
     tripId: row.trip_id,
@@ -420,6 +422,8 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
     ...(row.ride_check ? { rideCheck: row.ride_check } : {}),
     ...(row.route_change ? { routeChange: routeChangeView(row, viewer) } : {}),
     ...(viewer === "admin" && row.admin_flag ? { adminFlag: row.admin_flag } : {}),
+    // v0.18.236 (contract.json#longRide.projection): the question of a much longer ride, only in mode on.
+    ...(longRide ? { longRide } : {}),
   };
   if (row.quote_id) {
     projection["quote"] = { quoteId: row.quote_id, total: money(row.booked_fare_minor, currency), expiresAt: iso(row.quote_expires_at ?? row.created_at) };

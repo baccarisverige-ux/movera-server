@@ -2,6 +2,8 @@ import { markRiderSeen } from "../riders/presence.js";
 import { dropUnusedSwitchHold, prepareSwitchHold, switchPaymentMethod } from "../payments/switchMethod.js";
 import { dropUnusedExtraHold, prepareExtraHold } from "../payments/extraHold.js";
 import { isCardMethod } from "../payments/cardZone.js";
+import { prepareLongRideHold } from "../payments/longRideHold.js";
+import { answerLongRide } from "./longRide.js";
 import { wantsLegacyGeometry } from "../maps/routes.js";
 import { confirmUpgrade, upgradeQuote } from "./upgrade.js";
 import { appClientOf } from "../config/appUpdate.js";
@@ -43,6 +45,7 @@ import { activeTrip, createTrip, dropUnusedBookingHold, prepareBookingHold, getT
 
 const NearbyQuery = z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) });
 
+const LongRideAnswerBody = z.object({ askId: ID, answer: z.enum(["accept", "continue"]) });
 const SwitchMethodBody = z.object({ expectedVersion: z.number().int().min(1), paymentMethod: z.string().max(40), paymentMethodId: z.string().max(200).optional(), walletAgreement: z.object({ version: z.number().int().min(1), accepted: z.boolean() }).optional() });
 // Fable security M3: paymentIntentId = the extra hold whose bank check the app finished (402 payment_action_required).
 const RouteChangeBody = z.object({ expectedVersion: z.number().int().min(1), routeQuoteId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), paymentIntentId: z.string().regex(/^pi_[A-Za-z0-9_]{1,120}$/).optional() });
@@ -214,6 +217,22 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
       return result.body;
     });
   }
+
+  // v0.18.236 (contract.json#longRide.answer): the rider accepts a price up to X or continues at the agreed price.
+  app.post(`${API_PREFIX}/trips/:tripId/long-ride/answer`, async (request) => {
+    const who = await authenticate(request, guard, ["rider"]);
+    const { tripId } = parseBody(z.object({ tripId: ID }), request.params);
+    const body = parseBody(LongRideAnswerBody, request.body);
+    const asked = idem(request, who);
+    readIdempotencyKey(asked.key);
+    // A stored answer is replayed with no card call.
+    const held = (await hasStoredAnswer(deps.db, asked)) ? null : await prepareLongRideHold(deps.db, who.subjectId, tripId, body, now());
+    try {
+      return (await runIdempotent(deps.db, asked, async (trx) => ({ status: 200, body: tripProjection(await answerLongRide(trx, who.subjectId, tripId, body, held, now()), "rider", { now: now() }) }))).body;
+    } finally {
+      await dropUnusedExtraHold(deps.db, held);
+    }
+  });
 
   app.post(`${API_PREFIX}/trips/:tripId/cancel-reason`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);

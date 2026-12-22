@@ -22,6 +22,7 @@ import { releaseDriver, credit, walletPart, spendWallet, priceWithDebt, settleDe
 import { walletBalance } from "../../riders/wallet.js";
 import { countTrip } from "../../bonuses/counting.js";
 import { creditAtEnd, creditEndSet, lowerMoveraLines, writeMoveraCredit } from "../../finance/moveraCredit.js";
+import { withLongRide } from "../longRide.js";
 import { previewTaximeter, receiptNumberSet } from "../../finance/taximeter.js";
 import { guardSellerSnapshot } from "../../finance/invoices.js";
 
@@ -108,6 +109,9 @@ async function finalPrice(ex: Executor, trip: TripRow, actor: "driver" | "admin"
   let money: FrozenMoney = adminFare ? scaledFare(trip, adminFare.amountMinor) : (stopped ?? {});
   if (early) {
     ({ money, info } = await earlyEndPrice(ex, trip, now, stopped));
+  } else if (adminFare === undefined) {
+    // v0.18.236 (contract.json#longRide.price.final): the accepted price of a longer ride, only at the drop-off.
+    money = await withLongRide(ex, trip, money, now);
   }
   const fare = money.fare_minor ?? Number(trip.fare_minor);
   return { early, fare, money: { ...money, end_info: JSON.stringify(info) } as FrozenMoney, info, near };

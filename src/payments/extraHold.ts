@@ -9,6 +9,7 @@ import { CardDeclined, type CardIntent, type StoredIntent } from "./stripe.js";
 import "./cardSchema.js";
 import { recordCardFailure } from "./cardLimits.js";
 import { tripWalletOffSessionAllowed } from "./walletAgreement.js";
+import { longRideRoom } from "../trips/longRideState.js";
 
 /**
  * Owner rule 2026-12-14 (contract.json#cardPayments.routeChangeHold): on a card ride whose card is held, a stop or new
@@ -24,13 +25,17 @@ import { tripWalletOffSessionAllowed } from "./walletAgreement.js";
  */
 export type PreparedExtra = { intentId: string; amountMinor: number; holdEnd: Date };
 
-/** The extra card hold a route change to newTotalMinor needs on top of what is held (0 when covered or not a held card ride). */
-export async function neededExtra(ex: Executor, trip: TripRow, newTotalMinor: number, now: Date): Promise<number> {
+/** The new price of a route change: its total and its fare lines. */
+export type NewPrice = { total_minor: unknown; fare_lines: unknown };
+
+/** The extra card hold a route change to a new price needs on top of what is held (0 when covered or not a held card ride). */
+export async function neededExtra(ex: Executor, trip: TripRow, price: NewPrice, now: Date): Promise<number> {
   if (trip.card_state !== "held" || !trip.payment_intent_id) return 0;
   const extras = await ex.selectFrom("trip_card_holds").select(["amount_minor", "hold_expires_at"]).where("trip_id", "=", trip.trip_id).where("status", "=", "held").execute();
   const mainLive = trip.hold_expires_at === null || trip.hold_expires_at.getTime() > now.getTime();
   const cover = (mainLive ? Number(trip.hold_amount_minor ?? 0) : 0) + extras.filter((x) => x.hold_expires_at.getTime() > now.getTime()).reduce((sum, x) => sum + Number(x.amount_minor), 0);
-  const newDue = Math.max(0, newTotalMinor - Number(trip.wallet_applied_minor ?? 0));
+  // v0.18.236 (longRide): an accepted higher limit is held on top of the price, also after a later route change.
+  const newDue = Math.max(0, Number(price.total_minor) - Number(trip.wallet_applied_minor ?? 0)) + longRideRoom(trip);
   if (newDue <= cover) return 0;
   return Math.max(0, holdAmountOf(newDue, await holdPercentOf(ex, trip.zone_id)) - cover);
 }
@@ -46,7 +51,7 @@ export async function prepareExtraHold(db: Db, riderId: string, tripId: string, 
   const trip = await readOwnTrip(db, tripId, { actor: "rider", subjectId: riderId });
   const quote = await db.selectFrom("route_quotes").select(["total_minor", "used_at"]).where("route_quote_id", "=", routeQuoteId).where("trip_id", "=", tripId).executeTakeFirst();
   if (!quote || quote.used_at !== null) return null; // the transaction gives the answer
-  const amount = await neededExtra(db, trip, Number(quote.total_minor), now);
+  const amount = await neededExtra(db, trip, { total_minor: quote.total_minor, fare_lines: null }, now);
   if (amount <= 0) return null;
   const card = cardFlows();
   if (!card) throw new ApiError("unavailable", "Card payment is not available now.", { reason: "payments_unavailable" });
@@ -109,8 +114,8 @@ async function adoptExtraHold(db: Db, card: NonNullable<ReturnType<typeof cardFl
  * more than was prepared (the trip moved in between) is refused (version_mismatch: ask for a new price); one that needs
  * none leaves the prepared hold unrecorded (cancelled by dropUnusedExtraHold).
  */
-export async function extraHoldForChange(trx: Trx, trip: TripRow, newTotalMinor: number, changeId: string, now: Date, prepared: PreparedExtra | null = null): Promise<string | null> {
-  const amount = await neededExtra(trx, trip, newTotalMinor, now);
+export async function extraHoldForChange(trx: Trx, trip: TripRow, price: NewPrice, changeId: string, now: Date, prepared: PreparedExtra | null = null): Promise<string | null> {
+  const amount = await neededExtra(trx, trip, price, now);
   if (amount <= 0) return null;
   if (!prepared || prepared.amountMinor < amount) throw new ApiError("version_mismatch", "The trip changed since this price. Ask for a new one.");
   // Fable 3b (b): two requests adopting the same hold: the second finds it taken = 402 payment_declined (never a 500).
@@ -123,6 +128,9 @@ export async function extraHoldForChange(trx: Trx, trip: TripRow, newTotalMinor:
   if (!taken) throw declined();
   return prepared.intentId;
 }
+
+/** v0.18.236: the same step for an accepted higher limit (trips/longRide.ts). */
+export const recordExtraHold = extraHoldForChange;
 
 /** Cancels a prepared extra hold its transaction did not record (never throws). */
 export async function dropUnusedExtraHold(db: Db, prepared: PreparedExtra | null): Promise<void> {

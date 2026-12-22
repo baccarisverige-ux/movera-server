@@ -37,6 +37,7 @@ import { withBusyLabel } from "./busyLabel.js";
 import { attachOfferFeed, offerHead } from "../dispatch/offerFeed.js";
 import { COUNTRY_ONLY_DOCS, CONFIG_DOCS, EDIT_PERMISSION, PUBLISH_PERMISSION, countryOfKey, getDraft, getZone, liveDocument, publishDraft, putDraft, useStandard, withLivePricing } from "./service.js";
 import { servedPickupLock } from "../quotes/pickupLock.js";
+import { withoutLongRide } from "../trips/longRide.js";
 import { contractAtLeast } from "../drivers/reminders.js";
 import { APP_METHODS_SINCE, appPaymentMethodsStatus } from "../payments/appMethods.js";
 
@@ -157,6 +158,8 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     // v0.18.101 §92 (contract.json#sosContactsSms.driverConfig): the switch of the zone's country and whether SMS can go.
     // v0.18.122 L20 stream (contract.json#driverOneStream.server): the driver app always gets realtime.oneStream (missing = false).
     if (doc === "driver_app_config") document = withOneStream(document);
+    // v0.18.236 (contract.json#longRide.settings.where): the long-ride setting is the server's own, never sent to an app.
+    if (doc === "driver_app_config") document = withoutLongRide(document);
     if (doc === "driver_app_config") document = { ...document, sosContactsSms: await sosSmsDriverConfig(deps.db, zone.country, deps.smsConnected === true) };
     // v0.18.158 (contract.json#crashCatcher.setting): both apps always get crashReports.on (missing = on).
     document = withCrashReports(document);
