@@ -107,7 +107,7 @@ export async function releaseRouteCall(ex: Executor, tripId: string, reroute = f
  * (review #345 S2). GET /routes/driving and the ETA tick both write this way, so only one of them wins the same need;
  * the other writes nothing and gives its slot back. True = stored.
  */
-export async function storeCountedRoute(ex: Executor, trip: Pick<TripRow, "trip_id" | "eta_route" | "route_polyline">, route: EtaRoute, driverId: string): Promise<boolean> {
+export async function storeCountedRoute(ex: Executor, trip: Pick<TripRow, "trip_id" | "eta_route" | "route_polyline" | "pickup">, route: EtaRoute, driverId: string): Promise<boolean> {
   const result = await ex
     .updateTable("trips")
     // Fable round 6: the re-route count is claimed with the slot (claimRouteCall), never here.
@@ -118,6 +118,8 @@ export async function storeCountedRoute(ex: Executor, trip: Pick<TripRow, "trip_
     // object: the ETA tick rewrites its follow fields (best, offSince) every 30 s and must not make this write lose.
     .where(sql<boolean>`(eta_route->>'at') IS NOT DISTINCT FROM ${asRoute(trip.eta_route)?.at ?? null}::text`)
     .where(sql<boolean>`(eta_route->>'polyline') IS NOT DISTINCT FROM ${asRoute(trip.eta_route)?.polyline ?? null}::text`)
+    // An answer for the pickup before a move is not kept.
+    .where(sql<boolean>`pickup = ${JSON.stringify(trip.pickup)}::jsonb`)
     .where(sql<boolean>`route_polyline IS NOT DISTINCT FROM ${trip.route_polyline ?? null}::text`)
     .executeTakeFirst();
   return Number(result.numUpdatedRows) === 1;
@@ -225,7 +227,7 @@ export async function prepareEtaRoute(ex: Executor, trip: TripRow, target: "pick
 }
 
 /** What the prepared tick was worked out from; the handler uses it only if the trip still holds the same (review #328 F6). */
-export const etaRouteBasis = (trip: Pick<TripRow, "eta_route" | "route_polyline">): string => `${JSON.stringify(trip.eta_route ?? null)}|${trip.route_polyline ?? ""}`;
+export const etaRouteBasis = (trip: Pick<TripRow, "eta_route" | "route_polyline" | "pickup">): string => `${JSON.stringify(trip.eta_route ?? null)}|${trip.route_polyline ?? ""}|${JSON.stringify(trip.pickup)}`;
 
 export const isEtaRoutePrepared = (value: unknown): value is EtaRoutePrepared => (value as { kind?: unknown } | null)?.kind === "eta_route";
 
