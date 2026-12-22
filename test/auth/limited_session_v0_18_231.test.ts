@@ -352,14 +352,14 @@ describe("the ride he is in", () => {
   const RIDE_CALLS = [
     "POST /rider/trips/{tripId}/share", "GET /rider/trips/{tripId}/share", "DELETE /rider/trips/{tripId}/share",
     "POST /trips/{tripId}/keep-waiting", "GET /rider/trips/{tripId}/driver-profile", "GET /rider/trips/{tripId}/driver-photo",
-    "PUT /trips/{tripId}/live-location", "POST /trips/{tripId}/on-the-way", "POST /trips/{tripId}/cancel-reason",
+    "PUT /trips/{tripId}/live-location", "POST /trips/{tripId}/on-the-way",
     "GET /trips/{tripId}/messages/options", "POST /trips/{tripId}/messages/translate", "GET /trips/{tripId}/path",
   ];
   /** Money, the route and the price, and what comes after a ride. */
   const STAYS_CLOSED = [
     "PATCH /trips/{tripId}", "POST /trips/{tripId}/route-quote", "POST /trips/{tripId}/route-change/withdraw",
     "POST /trips/{tripId}/raise-price", "POST /trips/{tripId}/upgrade-quote", "POST /trips/{tripId}/upgrade", "POST /trips/{tripId}/reschedule",
-    "POST /trips/{tripId}/rating", "POST /trips/{tripId}/tip", "GET /trips/{tripId}/receipt", "GET /trips/{tripId}/invoice", "GET /trips/{tripId}/invoice.pdf",
+    "POST /trips/{tripId}/cancel-reason", "POST /trips/{tripId}/rating", "POST /trips/{tripId}/tip", "GET /trips/{tripId}/receipt", "GET /trips/{tripId}/invoice", "GET /trips/{tripId}/invoice.pdf",
   ];
   const ask = async (route: string, tripId: string, body: Json = {}): Promise<{ status: number; body: Json }> => {
     const [method, path] = route.split(" ") as [string, string];

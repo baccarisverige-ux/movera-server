@@ -53,3 +53,5 @@ PATHS["/admin/payouts/{payoutId}/paid"]["post"]["description"] += " " + _CP["com
 _d245 = PATHS["/rider/refunds/{refundId}/destination"]["post"]
 _d245["description"] = _d245["description"].split("v0.18.245 (job 13, Fable 1): a card refund that Stripe")[0] + _CP["cardRefundFailed"]
 S["RiderCardRefund"]["properties"]["amount"]["description"] += " Never on a failed row."
+# Create payout for a driver who left a company (contract.json#cardPayments.companyPaidByHand).
+PATHS["/admin/payouts"]["post"]["description"] += " " + _V245 + "for a driver paused for left_company the payout ends at the moment the driver left and starts no earlier than the moment the driver joined that company (when that time is known): 409 " + _CP["errors"]["nothing_for_company"].split("409 ", 1)[1]

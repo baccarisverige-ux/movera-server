@@ -980,13 +980,14 @@ paths:
         whatever method or card): a Stripe setup_intent.setup_failed event of a SetupIntent whose metadata names the rider
         (once per Stripe event id, a repeated event counts once); POST /rider/cards naming a payment method that is not on
         her Stripe customer (400 card_not_found); a card hold refused by the bank (402 payment_declined) at POST /trips, at
-        a payment switch (PATCH /trips/{tripId}), at a route change extra hold and at a same-card re-confirm; an adopted 3-D
-        Secure hold (pi_) that does not match (402 payment_declined); and a refusal by the server''s own wallet check (400
-        payment_method_not_available, walletBinding). A blocked rider books with pay in car (paymentMethod cash) and the wallet
-        exactly as before; the block never touches a ride already booked. v0.18.226 (contract.json#cardPayments): Fable security
-        H2 (0.18.226): a ride paid by apple_pay or google_pay sends the one-time pm_ of the wallet sheet; before any hold
-        the server reads that payment method from Stripe: its card.wallet.type must be the ride''s method (apple_pay / google_pay)
-        and it must not belong to another rider''s Stripe customer, else HTTP 400 invalid_request reason payment_method_not_available
+        a payment switch (PATCH /trips/{tripId}), at a route change or raised offer extra hold when the ride has no hold on
+        its card yet and at a same-card re-confirm; an adopted 3-D Secure hold (pi_, the hold named after the bank check)
+        that does not match (402 payment_declined), also on a route change; and a refusal by the server''s own wallet check
+        (400 payment_method_not_available, walletBinding). A blocked rider books with pay in car (paymentMethod cash) and
+        the wallet exactly as before; the block never touches a ride already booked. v0.18.226 (contract.json#cardPayments):
+        Fable security H2 (0.18.226): a ride paid by apple_pay or google_pay sends the one-time pm_ of the wallet sheet; before
+        any hold the server reads that payment method from Stripe: its card.wallet.type must be the ride''s method (apple_pay
+        / google_pay) and it must not belong to another rider''s Stripe customer, else HTTP 400 invalid_request reason payment_method_not_available
         and nothing is held. A ride paid by card keeps the rule of savedCards (the pm_ must be in the rider''s own rider_cards,
         else 400 card_not_found). An adopted hold (paymentMethodId = a pi_ after 3-D Secure, at booking, switch or same-card
         re-confirm) must carry a payment method that fits the ride''s method by the same rule (card: in her rider_cards; apple_pay
@@ -1195,8 +1196,9 @@ paths:
         What counts as one refused attempt (for the rider, whatever method or card): a Stripe setup_intent.setup_failed event
         of a SetupIntent whose metadata names the rider (once per Stripe event id, a repeated event counts once); POST /rider/cards
         naming a payment method that is not on her Stripe customer (400 card_not_found); a card hold refused by the bank (402
-        payment_declined) at POST /trips, at a payment switch (PATCH /trips/{tripId}), at a route change extra hold and at
-        a same-card re-confirm; an adopted 3-D Secure hold (pi_) that does not match (402 payment_declined); and a refusal
+        payment_declined) at POST /trips, at a payment switch (PATCH /trips/{tripId}), at a route change or raised offer extra
+        hold when the ride has no hold on its card yet and at a same-card re-confirm; an adopted 3-D Secure hold (pi_, the
+        hold named after the bank check) that does not match (402 payment_declined), also on a route change; and a refusal
         by the server''s own wallet check (400 payment_method_not_available, walletBinding). A blocked rider books with pay
         in car (paymentMethod cash) and the wallet exactly as before; the block never touches a ride already booked. v0.18.226
         (contract.json#cardPayments): Fable security H2 (0.18.226): a ride paid by apple_pay or google_pay sends the one-time
@@ -1456,7 +1458,7 @@ paths:
         and cancellation.reasonCode is still something_else (the code a cancel-first names): sets cancellation.reasonCode
         and cancellation.note. Not a lifecycle transition: status, version, sequence, fee and fare do not change and no realtime
         event is sent. Any other state (also a reason already told) → 409 invalid_transition; a code outside the rider group
-        → 400 invalid_request. v0.18.245: stays open for a blocked rider''s own going ride (contract.json#riderModeration.limitedSession.runningRide).'
+        → 400 invalid_request.'
       tags:
       - Rider · Booking
       x-actor:
@@ -1498,7 +1500,6 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/Unavailable'
-      x-limited-session: running-ride
   /trips/{tripId}/on-the-way:
     post:
       operationId: riderOnTheWay
@@ -5780,7 +5781,11 @@ paths:
         the approval is rejected with payout_changed, never a different amount. Held (202) only for a panel that sends approvalAware:
         true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum without
         it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything runs as before.
-        (The flag is retired later, when the admin panel''s contract-version header exists; nothing to do now.)'
+        (The flag is retired later, when the admin panel''s contract-version header exists; nothing to do now.) v0.18.245:
+        for a driver paused for left_company the payout ends at the moment the driver left and starts no earlier than the
+        moment the driver joined that company (when that time is known): 409 conflict, POST /admin/payouts, a driver paused
+        for left_company: everything in the range was earned after the driver left; it is the driver''s own and is paid after
+        the pause is released. v0.18.245'
       tags:
       - Admin · Money
       x-actor:
@@ -7116,10 +7121,14 @@ paths:
         of such a driver: only the owner can add a bank. v0.18.245; an app that does not know it shows its general text. v0.18.245
         (company stop): a payout of a driver paused for left_company (payoutPause) may be closed by hand with a reason, also
         with an active account; no payout notice is sent for it. POST /admin/payouts/{payoutId}/paid with reason (5-500 characters,
-        how the company was paid); without it 400 invalid_request, reason reason_required. The audit names the company. A
-        transfer that was made, or a send that may still run: 409 conflict, reason paid_by_card_transfer, as before; a claim
-        that only waits is closed in the same step, so it is never sent later. A payout of 0 or less is closed as before,
-        without a reason. A driver who is still a member: 409 payout_goes_to_company, as before.'
+        how the company was paid); without it 400 invalid_request, reason reason_required, details ["company"] (so the admin
+        page asks how the company was paid). The audit names the company. A transfer that was made, or a send that may still
+        run: 409 conflict, reason paid_by_card_transfer, as before; a claim that only waits is closed in the same step, so
+        it is never sent later. A payout of 0 or less is closed as before, without a reason. A driver who is still a member:
+        409 payout_goes_to_company, as before. Create payout (POST /admin/payouts) for a driver paused for left_company ends
+        at the moment the driver left and starts no earlier than the moment the driver joined that company (when that time
+        is known) (409 conflict, reason nothing_for_company, when nothing in the range is from before it); Mark as paid for
+        a payout that reaches past that moment: 409 conflict, reason holds_own_money.'
       tags:
       - Admin · Money
       x-actor:
@@ -27387,14 +27396,15 @@ paths:
         event of a SetupIntent whose metadata names the rider (once per Stripe event id, a repeated event counts once); POST
         /rider/cards naming a payment method that is not on her Stripe customer (400 card_not_found); a card hold refused
         by the bank (402 payment_declined) at POST /trips, at a payment switch (PATCH /trips/{tripId}), at a route change
-        extra hold and at a same-card re-confirm; an adopted 3-D Secure hold (pi_) that does not match (402 payment_declined);
-        and a refusal by the server''s own wallet check (400 payment_method_not_available, walletBinding). A blocked rider
-        books with pay in car (paymentMethod cash) and the wallet exactly as before; the block never touches a ride already
-        booked. v0.18.226 (contract.json#cardPayments): Fable step 1 M1: an attempt is reserved BEFORE its Stripe call, per
-        rider under one database lock for every server copy: attempts still waiting for Stripe count as refused, so parallel
-        attempts never get past the limit (at most perHour reach Stripe; the others answer 429 card_attempts_blocked with
-        Retry-After 120). Stripe''s answer settles the reservation: a refusal becomes a counted attempt (and the block when
-        a limit is reached, never two blocks); success, a 3-D Secure request or Stripe not answering removes it. A reservation
+        or raised offer extra hold when the ride has no hold on its card yet and at a same-card re-confirm; an adopted 3-D
+        Secure hold (pi_, the hold named after the bank check) that does not match (402 payment_declined), also on a route
+        change; and a refusal by the server''s own wallet check (400 payment_method_not_available, walletBinding). A blocked
+        rider books with pay in car (paymentMethod cash) and the wallet exactly as before; the block never touches a ride
+        already booked. v0.18.226 (contract.json#cardPayments): Fable step 1 M1: an attempt is reserved BEFORE its Stripe
+        call, per rider under one database lock for every server copy: attempts still waiting for Stripe count as refused,
+        so parallel attempts never get past the limit (at most perHour reach Stripe; the others answer 429 card_attempts_blocked
+        with Retry-After 120). Stripe''s answer settles the reservation: a refusal becomes a counted attempt (and the block
+        when a limit is reached, never two blocks); success, a 3-D Secure request or Stripe not answering removes it. A reservation
         older than 2 minutes (a server that stopped) no longer counts. Counting never uses the booking''s own transaction,
         so a booking that rolls back keeps its counted refusal. A refused adoption of a hold already on the rider''s OWN trip
         (the same booking sent twice) is answered 402 payment_declined but not counted.'
@@ -27455,14 +27465,15 @@ paths:
         event of a SetupIntent whose metadata names the rider (once per Stripe event id, a repeated event counts once); POST
         /rider/cards naming a payment method that is not on her Stripe customer (400 card_not_found); a card hold refused
         by the bank (402 payment_declined) at POST /trips, at a payment switch (PATCH /trips/{tripId}), at a route change
-        extra hold and at a same-card re-confirm; an adopted 3-D Secure hold (pi_) that does not match (402 payment_declined);
-        and a refusal by the server''s own wallet check (400 payment_method_not_available, walletBinding). A blocked rider
-        books with pay in car (paymentMethod cash) and the wallet exactly as before; the block never touches a ride already
-        booked. v0.18.226 (contract.json#cardPayments): Fable step 1 M1: an attempt is reserved BEFORE its Stripe call, per
-        rider under one database lock for every server copy: attempts still waiting for Stripe count as refused, so parallel
-        attempts never get past the limit (at most perHour reach Stripe; the others answer 429 card_attempts_blocked with
-        Retry-After 120). Stripe''s answer settles the reservation: a refusal becomes a counted attempt (and the block when
-        a limit is reached, never two blocks); success, a 3-D Secure request or Stripe not answering removes it. A reservation
+        or raised offer extra hold when the ride has no hold on its card yet and at a same-card re-confirm; an adopted 3-D
+        Secure hold (pi_, the hold named after the bank check) that does not match (402 payment_declined), also on a route
+        change; and a refusal by the server''s own wallet check (400 payment_method_not_available, walletBinding). A blocked
+        rider books with pay in car (paymentMethod cash) and the wallet exactly as before; the block never touches a ride
+        already booked. v0.18.226 (contract.json#cardPayments): Fable step 1 M1: an attempt is reserved BEFORE its Stripe
+        call, per rider under one database lock for every server copy: attempts still waiting for Stripe count as refused,
+        so parallel attempts never get past the limit (at most perHour reach Stripe; the others answer 429 card_attempts_blocked
+        with Retry-After 120). Stripe''s answer settles the reservation: a refusal becomes a counted attempt (and the block
+        when a limit is reached, never two blocks); success, a 3-D Secure request or Stripe not answering removes it. A reservation
         older than 2 minutes (a server that stopped) no longer counts. Counting never uses the booking''s own transaction,
         so a booking that rolls back keeps its counted refusal. A refused adoption of a hold already on the rider''s OWN trip
         (the same booking sent twice) is answered 402 payment_declined but not counted.'
@@ -65329,7 +65340,7 @@ components:
         The admin''s own words are never sent. A reason the app does not know: paused, with its general text. DriverPayoutAccount.nextPayoutAt
         is the real next date or null, never a made-up one: null while payouts are paused (payoutPause or bankHold), while
         no account is active and for a company''s driver who is not its owner. That driver gets no payoutPause: Driver.payoutTo
-        is fleet. heldBalance is the waiting sum also while payouts are paused with an active account (0 before).'
+        is fleet. heldBalance is the waiting sum also while payouts are paused with an active account (0 before). Words: payoutPauseTexts.'
       required:
       - reason
       properties:
