@@ -2,6 +2,7 @@ import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { forgetLiveDocuments } from "../../src/config/service.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
+import { cardPays } from "../../src/payments/cardPays.js";
 import { PLACEHOLDER_CARD_ID } from "../../src/promotions/cards.js";
 import { creditWallet } from "../../src/riders/wallet.js";
 import { promotionsEnabled } from "../../src/promotions/switch.js";
@@ -128,7 +129,11 @@ describe("booked with a card method", () => {
     expect(minor(quote["cardHold"]["amount"])).toBe(hold(part));
     expect(F.ops("hold").map((h) => h["amountMinor"])).toEqual([hold(part)]);
     const trip = await rider.trip(tripId);
-    expect([minor(trip["fare"]), minor(trip["cardPart"]), minor((await owner.trip(tripId))["cardPart"]), (await driver.trip(tripId))["cardPart"]]).toEqual([full, part, part, undefined]);
+    expect(minor(trip["fare"])).toBe(full);
+    // Fable 1, 2026-12-22: cardPart is on the receipt only (rider and admin), never on the ride's view or its stream.
+    for (const view of [trip, await owner.trip(tripId), await driver.trip(tripId)]) expect(view).not.toHaveProperty("cardPart");
+    const events = await sql<{ n: string }>`SELECT count(*) AS n FROM trip_events WHERE trip_id = ${tripId} AND projection ? 'cardPart'`.execute(sim.db);
+    expect(Number(events.rows[0]!.n), "the ride's stream").toBe(0);
     await drive(driver, tripId, "in_trip");
     await finish(tripId);
     await sweep();
@@ -344,7 +349,7 @@ describe("rules without a test before", () => {
     const quote = await price("google_pay");
     expect(quote["appliedDiscount"]).toEqual(inCar["appliedDiscount"]);
     const { tripId, full, discount } = await ride("google_pay");
-    expect(minor((await rider.trip(tripId))["cardPart"])).toBe(full - discount);
+    expect(cardPays(await row(tripId))).toBe(full - discount);
     expect(F.ops("hold").map((h) => h["amountMinor"])).toEqual([hold(full - discount)]);
   });
 
@@ -366,7 +371,7 @@ describe("rules without a test before", () => {
     try {
       const { tripId, full, discount } = await ride("card");
       const part = full - wallet - discount;
-      expect(minor((await rider.trip(tripId))["cardPart"])).toBe(part);
+      expect(cardPays(await row(tripId))).toBe(part);
       await drive(driver, tripId, "in_trip");
       await finish(tripId);
       await sweep();
@@ -406,7 +411,7 @@ describe("rules without a test before", () => {
     const { tripId, full, discount } = await ride("cash");
     const res = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: (await rider.trip(tripId))["version"], ...pay("card") });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(minor((await rider.trip(tripId))["cardPart"])).toBe(full - discount);
+    expect(cardPays(await row(tripId))).toBe(full - discount);
     await sweep();
     F.reset();
     await drive(driver, tripId, "in_trip");

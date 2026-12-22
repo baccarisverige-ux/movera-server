@@ -12,8 +12,7 @@ import { cancelPreviewOf } from "./cancelPreview.js";
 import { TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { statusTarget } from "./etaNow.js";
 import { taximeterOf } from "../finance/taximeter.js";
-import { cardDiscountPaid, cardPays } from "../payments/cardPays.js";
-import { isCardMethod } from "../payments/cardZone.js";
+import { cardDiscountPaid } from "../payments/cardPays.js";
 import { moveraDiscountOf } from "../finance/moveraCredit.js";
 import { appPaymentMethodField, viewerPaymentMethod } from "../payments/appMethods.js";
 
@@ -131,8 +130,7 @@ export function hidePinFromDriver(out: Record<string, unknown>): Record<string, 
   hideReversalDetails(rest);
   // v0.18.89 §90 (priceDisplay.cancelPreview): the rider's cancel fee preview is the rider's and the admin's.
   delete rest["cancelPreview"];
-  // What the rider's card has to pay and what is held on it are the rider's and the admin's (contract 0.18.247).
-  delete rest["cardPart"];
+  // What is held on the rider's card is the rider's and the admin's (contract.json#cardPayments.holdShown).
   delete rest["cardHold"];
   // v0.18.92: the lost-driver payment is admin only; the driver's moveraKeepsNow only on a paid end (the stored admin
   // projection of an unpaid end carries the admin's row number).
@@ -400,8 +398,6 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
     ...(row.payment_method_id ? { paymentMethodId: row.payment_method_id } : {}),
     // Fable research M1 (contract.json#cardPayments.holdShown): what is held on the rider's card now (rider / admin).
     ...(viewer !== "driver" && row.card_state === "held" && row.hold_amount_minor !== null && row.hold_amount_minor !== undefined ? { cardHold: { amount: money(Number(row.hold_amount_minor), currency) } } : {}),
-    // Contract 0.18.247: what the card has to pay of `fare` (price less wallet part less Movera's discount; rider / admin).
-    ...(viewer !== "driver" && isCardMethod(row.payment_method) ? { cardPart: money(cardPays(row), currency) } : {}),
     ...(row.payment_status ? { paymentStatus: row.payment_status } : {}),
     ratingStatus: viewer === "driver" ? row.driver_rating_status : row.rating_status,
     // The driver's own rating status, for admins and for the driver's realtime stream (redactProjection).
