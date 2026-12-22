@@ -512,10 +512,10 @@ describe("card rides", () => {
 });
 
 describe("a route change", () => {
-  async function change(tripId: string): Promise<number> {
+  async function change(tripId: string, to: Json = FAR): Promise<number> {
     osrm.set({ distance: 16_000, duration: 36 * 60 });
     const v = (await rider.trip(tripId))["version"];
-    const quote = await rider.post(`/trips/${tripId}/route-quote`, { expectedVersion: v, dropoff: FAR, stops: [] });
+    const quote = await rider.post(`/trips/${tripId}/route-quote`, { expectedVersion: v, dropoff: to, stops: [] });
     expect(quote.status, JSON.stringify(quote.body)).toBeLessThan(300);
     const sent = await rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: v, routeQuoteId: quote.body["routeQuoteId"] });
     expect(sent.status, JSON.stringify(sent.body)).toBe(200);
@@ -598,6 +598,24 @@ describe("a route change", () => {
       expect([Number(t.fare_minor), delayOf(t.fare_lines)], `${late} minutes late`).toEqual([agreed + extra, late ? [extra] : []]);
       osrm.set({ distance: 8000, duration: PLAN * 60 });
     }
+  });
+
+  it("a second change: the start line waits for a new map answer again, and the ride is measured from there", async () => {
+    const { tripId } = await start();
+    await onBoard(tripId, 10);
+    await change(tripId);
+    expect((await row(tripId)).long_ride_plan).toEqual({});
+    await check(tripId, 10, 30);
+    expect((await row(tripId)).long_ride_plan).toMatchObject({ seconds: 40 * 60 });
+    await onBoard(tripId, 20);
+    await change(tripId, PLACES.medborgar);
+    expect((await row(tripId)).long_ride_plan, "the first line is gone").toEqual({});
+    await check(tripId, 20, 60); // 80 minutes in all: 40 more than the first line, but the way she chose now
+    expect((await row(tripId)).long_ride_plan).toMatchObject({ seconds: 80 * 60 });
+    await check(tripId, 78, 2);
+    expect((await row(tripId)).long_ride).toBeNull();
+    await check(tripId, 79, 37); // 116: 36 more than the second line
+    expect((await row(tripId)).long_ride).toMatchObject({ state: "open", reasons: ["minutes"] });
   });
 
   it("no map answer since the change: not asked, and nothing extra at the end", async () => {
