@@ -53,7 +53,7 @@ describe("holds", () => {
     expect(q.appliedDiscount).toMatchObject({ id, amountMinor: 2000 });
     const trip = tripId();
     await book(database.db, q.appliedDiscount!, rider, q.quoteId, trip);
-    const repriced = await database.db.transaction().execute((trx) => repriceHold(trx, { tripId: trip, newBaseMinor: 25000, now: NOW }));
+    const repriced = await database.db.transaction().execute((trx) => repriceHold(trx, { tripId: trip, newBaseMinor: 25000, mayRise: true, now: NOW }));
     expect(repriced?.amount.amountMinor).toBe(-3000);
     expect(await promotionRow(database.db, id)).toMatchObject({ held_minor: "3000", paid_minor: "0" });
     // Lane B credited less (fare - wallet was 2500): the budget counts 2500; a higher credit would be cut to the hold.

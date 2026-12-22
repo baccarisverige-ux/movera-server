@@ -8,8 +8,12 @@ import { discountFareLine, type DiscountFareLine } from "./ports.js";
  * only on the listed ride types, and never on tips or fees: the percent is taken of the ride part of the fare only.
  */
 
-/** The ride part of the fare (contract.json#fareLines.rider). Fees, extras, tips (rider_raise) and debts are left out. */
-export const DISCOUNTABLE_LINES: readonly string[] = ["base", "distance", "time", "stops", "waiting", "stop_waiting", "surge", "minimum_adjust", "maximum_adjust", "fixed_route"];
+/**
+ * The ride part of the fare (contract.json#fareLines.rider). Fees, extras, tips (rider_raise) and debts are left out, and so
+ * is paid waiting, at the pickup and at a stop (Fable 1's rule R9, 2026-12-22, over promotions.engine.discountableLines of
+ * contract 0.18.245, which still names both).
+ */
+export const DISCOUNTABLE_LINES: readonly string[] = ["base", "distance", "time", "stops", "surge", "minimum_adjust", "maximum_adjust", "fixed_route"];
 
 export type DiscountSource = "promotion" | "invite";
 

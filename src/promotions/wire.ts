@@ -132,6 +132,9 @@ function linesOf(fareLines: unknown): Line[] {
   return Array.isArray(value) ? (value as Line[]) : [];
 }
 
+/** The part of the price the percent is taken of, in minor units. */
+const ridePartOf = (lines: readonly Line[]): number => discountableMinor(lines.map((l) => ({ code: l.code, amountMinor: Number(l.amount.amountMinor) })));
+
 /** The fare lines without Movera's discount memo line. */
 function withoutDiscount(fareLines: unknown): Line[] {
   return linesOf(fareLines).filter((l) => !(l.code === "discount" && l.paidBy === "movera"));
@@ -145,9 +148,10 @@ async function hasOpenHold(ex: Executor, tripId: string): Promise<boolean> {
  * At board, BEFORE fixMoveraCredit: null when the trip holds no discount (the caller changes nothing: today's boarding).
  * Else the trip's fare lines as they must be when Lane B fixes the credit:
  * - rider and driver share a phone, an account or a device → the hold is released and the line dropped (full fare, no credit);
- * - else the SAME % and cap as booked are applied again to the ride part as it is now (waiting, a route change or an
- *   upgrade before boarding rebuilt the lines), never above the budget that is left and never above Movera's commission
- *   on the ride as it is now (`commissionMinor`, owner rule 2026-12-11), and the line is put back.
+ * - else the line is put back with what is held, which every change of the ride part before boarding already re-priced
+ *   (keepTripDiscount): boarding adds only paid waiting, never discounted (R9), so it never raises the discount. It is
+ *   still never above the booked % and cap of the ride part or Movera's commission on the ride as it is now
+ *   (`commissionMinor`, owner rule 2026-12-11).
  */
 export async function boardDiscount(trx: Trx, trip: { trip_id: string; driver_id: string | null }, fareLinesNow: unknown, commissionMinor: number, now: Date): Promise<string | null> {
   if (!(await hasOpenHold(trx, trip.trip_id))) return null;
@@ -159,8 +163,7 @@ export async function boardDiscount(trx: Trx, trip: { trip_id: string; driver_id
       return JSON.stringify(lines);
     }
   }
-  const base = discountableMinor(lines.map((l) => ({ code: l.code, amountMinor: l.amount.amountMinor })));
-  const line = await repriceHold(trx, { tripId: trip.trip_id, newBaseMinor: base, commissionMinor, now });
+  const line = await repriceHold(trx, { tripId: trip.trip_id, newBaseMinor: ridePartOf(lines), mayRise: false, commissionMinor, now });
   return JSON.stringify(line ? [...lines, line] : lines);
 }
 
@@ -170,21 +173,23 @@ export async function boardDiscount(trx: Trx, trip: { trip_id: string; driver_id
  * two writers of a trip (commands.ts applyCommand and touchTrip) with what they are about to write: when new fare lines
  * are written on a trip that is not boarded and holds a discount, the SAME % and cap are applied to the new ride part
  * (never above the budget left or Movera's commission on the new price) and the line is put on the new lines. Nothing
- * is read or changed when no fare lines are written, after boarding, on an end, or when the lines carry the line already.
+ * is read or changed when no fare lines are written, after boarding, on an end, or when only something beside the ride part
+ * moved and the lines carry the line already (a raise: R9).
  */
 export async function keepTripDiscount(
   trx: Trx,
-  trip: { trip_id: string; boarded_at: Date | null; commission_minor?: string | number | null },
+  trip: { trip_id: string; boarded_at: Date | null; fare_lines: unknown; commission_minor?: string | number | null },
   set: { fare_lines?: unknown; commission_minor?: unknown } | undefined,
   now: Date,
 ): Promise<void> {
   if (set === undefined || set.fare_lines === undefined || trip.boarded_at !== null) return;
-  const lines = linesOf(set.fare_lines);
-  if (lines.some((l) => l.code === "discount" && l.paidBy === "movera")) return;
+  const lines = withoutDiscount(set.fare_lines);
+  const newBaseMinor = ridePartOf(lines);
+  const mayRise = newBaseMinor !== ridePartOf(linesOf(trip.fare_lines));
+  if (!mayRise && lines.length < linesOf(set.fare_lines).length) return;
   if (!(await hasOpenHold(trx, trip.trip_id))) return;
-  const base = discountableMinor(lines.map((l) => ({ code: l.code, amountMinor: l.amount.amountMinor })));
-  const line = await repriceHold(trx, { tripId: trip.trip_id, newBaseMinor: base, commissionMinor: Number(set.commission_minor ?? trip.commission_minor ?? 0), now });
-  if (line !== null) set.fare_lines = JSON.stringify([...lines, line]);
+  const line = await repriceHold(trx, { tripId: trip.trip_id, newBaseMinor, mayRise, commissionMinor: Number(set.commission_minor ?? trip.commission_minor ?? 0), now });
+  set.fare_lines = JSON.stringify(line ? [...lines, line] : lines);
 }
 
 /**
@@ -197,8 +202,7 @@ export async function discountAtEnd(ex: Executor, trip: { trip_id: string; fare_
   const hold = await openHoldOf(ex, trip.trip_id);
   if (hold === null) return null;
   const lines = withoutDiscount(endingLines ?? trip.fare_lines);
-  const base = discountableMinor(lines.map((l) => ({ code: l.code, amountMinor: Number(l.amount.amountMinor) })));
-  const ceilingMinor = Math.max(0, Math.min(moveraDiscountOf(trip.fare_lines), hold.heldMinor, amountWith(hold, base)));
+  const ceilingMinor = Math.max(0, Math.min(moveraDiscountOf(trip.fare_lines), hold.heldMinor, amountWith(hold, ridePartOf(lines))));
   const line = discountFareLine(ceilingMinor, hold.currency, { type: "promotion", id: hold.sourceId });
   return { fareLines: JSON.stringify(line ? [...lines, line] : lines), ceilingMinor };
 }
