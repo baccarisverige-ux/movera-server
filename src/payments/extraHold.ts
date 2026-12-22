@@ -85,6 +85,13 @@ export async function prepareRaiseHold(db: Db, trip: TripRow, fareMinor: number,
 }
 
 type Card = NonNullable<ReturnType<typeof cardFlows>>;
+/**
+ * Auditor 2026-12-22, Fable 1: an Apple Pay / Google Pay ride with no saved agreement cannot hold more than its sheet
+ * allowed. Its own word (no bank was asked, so nothing is counted), for a raised offer and a dearer route change alike.
+ */
+export const NO_HIGHER_PRICE = "wallet_no_higher_price";
+const noHigherPrice = (method: string | null) =>
+  new ApiError("conflict", `This ${method === "google_pay" ? "Google Pay" : "Apple Pay"} ride cannot take a higher price. Choose another payment method first.`, { reason: NO_HIGHER_PRICE, httpStatus: 402 });
 const bankAsks = (intentId: string) => new ApiError("conflict", "Your bank asks you to confirm this payment.", { reason: "payment_action_required", httpStatus: 402, details: [`paymentIntentId:${intentId}`] });
 
 /** The ONE extra-hold step: a hold already waiting for this very price is used, else a new one is asked. */
@@ -95,7 +102,7 @@ async function placeExtra(db: Db, trip: TripRow, amount: number, ask: { key: str
   const customerId = await customerOf(db, card, trip.rider_id, now);
   const adopted = named(card);
   if (adopted) return adopted;
-  if (!(await tripWalletOffSessionAllowed(db, trip.trip_id))) throw declined(); // v0.18.226 P1 step 6 (walletAgreement.offSession)
+  if (!(await tripWalletOffSessionAllowed(db, trip.trip_id))) throw noHigherPrice(trip.payment_method); // v0.18.226 P1 step 6 (walletAgreement.offSession)
   // The tries of this price before: each refused or cancelled one used up its key.
   const tried = await db.selectFrom("card_ops").select(["op_key", "status", "stripe_id"]).where("ref_id", "=", trip.trip_id).where("kind", "=", "hold_extra").where((eb) => eb.or([eb("op_key", "=", ask.key), sql<boolean>`starts_with(op_key, ${`${ask.key}:`})`])).execute();
   let used = tried.filter((t) => t.status === "declined").length;
@@ -107,10 +114,12 @@ async function placeExtra(db: Db, trip: TripRow, amount: number, ask: { key: str
   }
   const key = used > 0 ? `${ask.key}:${used}` : ask.key;
   await claimOp(db, { key, kind: "hold_extra", ref: trip.trip_id, payload: { amountMinor: amount } }, now);
-  // v0.18.226 (contract.json#cardPayments.cardTestingLimits): a refused extra hold is one refused card attempt.
+  // v0.18.226 (contract.json#cardPayments.cardTestingLimits): a refused extra hold is one refused card attempt; not on a
+  // ride whose card is already held (Fable 1, 2026-12-22): that card has proved itself.
+  const proven = trip.card_state !== null && trip.payment_intent_id !== null;
   const refused = async (id: string | null) => {
     await recordOp(db, key, id ? { id, ok: false } : null, now);
-    await recordCardFailure(db, trip.rider_id, "route_change", now);
+    if (!proven) await recordCardFailure(db, trip.rider_id, "route_change", now);
     return declined();
   };
   let intent: CardIntent;

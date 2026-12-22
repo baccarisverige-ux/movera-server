@@ -27,6 +27,7 @@ import { zoneAt } from "../config/zoneLookup.js";
 import { airportExtras } from "../pricing/airport.js";
 import { circleBooking } from "../quotes/pickupLock.js";
 import { fixView } from "../drivers/service.js";
+import { contractAtLeast } from "../drivers/reminders.js";
 import { haversineKm } from "../maps/routing.js";
 import { estimateEta, etaForRead } from "./eta.js";
 import { walletCovers } from "./ride/money.js";
@@ -434,6 +435,12 @@ export async function movePickup(trx: Trx, riderId: string, tripId: string, body
   return { ...updated, sequence: String(sequence) };
 }
 
+/**
+ * Fable 1, 2026-12-22: the hold before a raise is asked for an app that shows the bank's answers there (contract 0.18.245).
+ * An older app raises as before.
+ */
+export const RAISE_HOLD_SINCE = "0.18.245";
+export const asksRaiseHold = (contractVersion: unknown): boolean => contractAtLeast(contractVersion, RAISE_HOLD_SINCE);
 type RaiseBody = { expectedVersion: number; increase: { amountMinor: number; currency: string } };
 
 /** What a raise makes of the price, or why it is not allowed (contract.json#dispatch.raisePrice). */
@@ -479,14 +486,14 @@ export async function prepareRaise(db: Db, riderId: string, tripId: string, body
  * see a better price, not Movera. Open offers are withdrawn and a new search starts in which the drivers who already
  * declined are asked again, since the price they said no to is gone.
  */
-export async function raisePrice(trx: Trx, riderId: string, tripId: string, body: RaiseBody, now: Date, placed: PreparedExtra | null = null): Promise<TripRow> {
+export async function raisePrice(trx: Trx, riderId: string, tripId: string, body: RaiseBody, now: Date, hold: { asked: boolean; placed: PreparedExtra | null } = { asked: false, placed: null }): Promise<TripRow> {
   const problem = schemaProblem("RaisePriceCommand", body);
   if (problem !== null) throw badRequest(`The request is not valid: ${problem}.`, "invalid_body");
   const trip = await lockOwnTrip(trx, tripId, { actor: "rider", subjectId: riderId });
   expectVersion(trip, body.expectedVersion, "rider");
   const { increase, fareMinor, lines } = await raisedPrice(trx, trip, body);
   // Payment audit 2b: a card ride's extra hold, placed before this transaction, is recorded with the raise.
-  await extraHoldForChange(trx, trip, { total_minor: fareMinor, fare_lines: lines }, `raise:${fareMinor}`, now, placed);
+  if (hold.asked) await extraHoldForChange(trx, trip, { total_minor: fareMinor, fare_lines: lines }, `raise:${fareMinor}`, now, hold.placed);
   // The offers out there carry the old price: withdrawn, and the drivers who declined it may be asked again.
   await stopSearch(trx, trip, now);
   await trx.updateTable("searches").set({ state: sql`state - 'asked'` }).where("trip_id", "=", tripId).execute();
