@@ -116,7 +116,7 @@ const KINDS: Array<[name: string, kind: string, write: Write]> = [
   ["car rejected, with a note", "vehicle_rejected", direct((id) => noticeVehicleReview(database.db, car(id), "rejected", "Too old", now))],
   ["car blocked, with a note", "vehicle_blocked", direct((id) => noticeVehicleReview(database.db, car(id), "blocked", "No insurance", now))],
   ["review warning", "review_warning", direct((id) => trx((x) => applyPersonRules(x, "driver", id, "SE", { ...defaultReviewRules("SE"), warn: { on: true, below: 4.5 }, review: { on: false, below: 1 }, minReviews: 1 } as never, now)), { rating_sum: 40, rating_count: 10 })],
-  ["invited to a fleet", "fleet_invitation", asDriver(async (id, owner) => { const phone = await phoneOf(id); await trx((x) => inviteByPhone(x, deps, owner, { phone: phone! }, now)); })],
+  ["invited to a fleet", "fleet_invitation", asDriver(async (id, owner) => { const phone = await phoneOf(id); await trx((x) => inviteByPhone(x, deps, owner, { phone: phone! }, now, () => {})); })],
   ["the fleet accepted the driver", "fleet_invitation", asDriver(async (id, owner, f) => { const inv = await invitation(f.id, "driver_request", id); await trx((x) => acceptInvitation(x, deps, owner, inv, now)); })],
   ["the fleet said no", "fleet_invitation", asDriver(async (id, owner, f) => { const inv = await invitation(f.id, "driver_request", id); await trx((x) => declineInvitation(x, deps, owner, inv, now)); })],
   ["the fleet withdrew its invitation", "fleet_invitation", asDriver(async (id, owner, f) => { const inv = await invitation(f.id, "owner_invite", id); await trx((x) => cancelInvitation(x, deps, owner, inv, now)); })],
