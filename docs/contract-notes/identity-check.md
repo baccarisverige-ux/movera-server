@@ -48,6 +48,10 @@ Every POST and PUT takes an `Idempotency-Key`. Staff answer a waiting scan with 
 | `identity_no_answer` | unavailable (retryable) | the judge gave no answer; not counted as a failure |
 | `identity_provider_missing` | conflict | an admin turns it on while no provider is connected |
 
+For the driver app: `identity_session_used` can also come while the FIRST upload of the same check is still being judged
+(the phone sent it again too early). It then means "ask again", not a failure: send the same request with the same
+`Idempotency-Key` again after a moment, and the real answer comes. It never costs a try.
+
 ## Rules and values
 
 - `driverOnboarding.identityCheck`: `enabled` (per country, default false), `maxFailures` 3, `challengeSeconds` 60,
