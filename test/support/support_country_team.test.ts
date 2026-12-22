@@ -121,9 +121,9 @@ describe("a ticket without a zone: the country team", () => {
     for (const who of [owner, sweden, sweden2]) expect(await openAlert(who, id)).not.toHaveProperty("zoneId");
     const a = (await openAlert(sweden, id))!;
     expect((await france.get("/admin/alerts/book?country=SE")).status).toBe(403);
-    // Acting needs riders.block or alerts.manage (alertDesk.permissions): ops, not the support role.
+    // Acting needs riders.block or alerts.manage (alertDesk.permissions): ops. The support role may only take it (its own test).
     const [ops, ops2, opsFr] = [await sim.admin("ops", ["Z001"]), await sim.admin("ops", ["Z002"]), await sim.admin("ops", ["FR-PC"])];
-    expect((await act(sweden, a, "take")).body["reason"]).toBe("permission_missing");
+    expect((await act(sweden, a, "done")).body["reason"]).toBe("permission_missing");
     expect((await act(opsFr, a, "take")).body["reason"]).toBe("zone_out_of_scope");
     expect((await act(ops, a, "take")).status).toBe(200);
     expect(await record(sweden2, a)).toMatchObject({ status: "taken", owner: ops.id });
@@ -133,6 +133,40 @@ describe("a ticket without a zone: the country team", () => {
     expect((await act(ops2, a, "done")).status).toBe(200);
     expect(((await sweden.get("/admin/alerts/history?country=SE")).body["items"] as Json[]).map((r) => r["alertId"])).toContain(a["alertId"]);
     expect(((await france.get("/admin/alerts/history?country=FR")).body["items"] as Json[]).map((r) => r["alertId"])).not.toContain(a["alertId"]);
+  });
+
+  it("the support role (support.reply) takes a ticket alert, this kind only; it does not end, snooze or pass it; the answer solves it", async () => {
+    const id = await open("SE");
+    await sweep();
+    const a = (await openAlert(sweden, id))!;
+    const refused = async (alert: Json, verb: string, more: Json = {}) => {
+      const res = await act(sweden, alert, verb, more);
+      expect([res.status, res.body["reason"]], verb).toEqual([403, "permission_missing"]);
+    };
+    for (const step of ["before", "after"]) {
+      await refused(a, "done");
+      await refused(a, "snooze", { minutes: 5 });
+      await refused(a, "pass", { to: sweden2.id });
+      if (step === "before") expect((await act(sweden, a, "take")).status).toBe(200);
+    }
+    expect(await record(owner, a)).toMatchObject({ status: "taken", owner: sweden.id });
+    // Somebody else has it, another country, an admin who may not answer tickets.
+    expect((await act(sweden2, a, "take")).body["reason"]).toBe("alert_taken");
+    const other = await open("SE");
+    await sweep();
+    const b = (await openAlert(sweden, other))!;
+    expect((await act(france, b, "take")).body["reason"]).toBe("zone_out_of_scope");
+    expect((await act(await sim.admin("viewer", ["Z001"]), b, "take")).body["reason"]).toBe("permission_missing");
+    // Only this kind: the kind the server found counts, never the one the call sends.
+    await sim.db.updateTable("support_tickets").set({ category: "account_deletion", created_at: new Date(sim.clock.now.getTime() - 40 * 86_400_000) }).where("ticket_id", "=", other).execute();
+    await sweep();
+    const late = (await alertsOf(sweden, other, "deletion_follow_up"))[0]!;
+    await refused(late, "take");
+    await refused({ ...late, kind: "ticket_open" }, "take");
+    await sweden.post(`/admin/tickets/${id}/reply`, { text: "Here you are." });
+    await sweep();
+    const solved = (await alertsOf(owner, id)).find((x) => x["alertId"] === a["alertId"]);
+    expect(JSON.stringify(solved)).toContain("Answered in Support");
   });
 
   it("the deletion follow-up alert too; another kind without a zone stays with the Super admins", async () => {
