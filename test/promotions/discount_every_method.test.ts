@@ -5,6 +5,7 @@ import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACEHOLDER_CARD_ID } from "../../src/promotions/cards.js";
 import { creditWallet } from "../../src/riders/wallet.js";
 import { promotionsEnabled } from "../../src/promotions/switch.js";
+import { weekCreditUsed } from "../../src/finance/moveraCredit.js";
 import contract from "../../contracts/contract.json" with { type: "json" };
 import { drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Res, type Rider } from "../e2e/harness.js";
 import { cardFake } from "../payments/cardFake.js";
@@ -459,6 +460,51 @@ describe("rules without a test before", () => {
       expect(await credits(tripId)).toEqual([]);
     } finally {
       await sql`DELETE FROM biometric_devices WHERE device_id = 'dev-r15'`.execute(sim.db);
+    }
+  });
+
+  it("R16 f: the driver's weekly credit cap cuts the discount of a cash ride, she pays the difference; a card ride is not touched", async () => {
+    const cap = async (amountMinor: number) => {
+      const doc = JSON.stringify({ moveraCredit: { enabled: true, weeklyCapPerDriver: { amountMinor, currency: "SEK" } } });
+      await sql`UPDATE config_live SET document = document || ${doc}::jsonb WHERE doc = 'country_rules' AND zone_id = 'standard-SE'`.execute(sim.db);
+      forgetLiveDocuments();
+    };
+    const left = 1000;
+    await cap((await weekCreditUsed(sim.db, driver.id, null, sim.clock.now)) + left);
+    try {
+      const cash = await ride("cash");
+      expect(cash.discount, "setup: the discount is above what is left of the cap").toBeGreaterThan(left);
+      await drive(driver, cash.tripId, "in_trip");
+      await finish(cash.tripId);
+      const r = await receipt(cash.tripId);
+      expect([lineOf(r["fareLines"]), minor(r["cashPaid"])]).toEqual([left, cash.full - left]);
+      expect(await credits(cash.tripId)).toEqual([left]);
+      const card = await ride("card");
+      await drive(driver, card.tripId, "in_trip");
+      await finish(card.tripId);
+      expect(lineOf((await receipt(card.tripId))["fareLines"]), "no credit entry on a card ride, so the cap never touches it").toBe(card.discount);
+    } finally {
+      await sql`UPDATE config_live SET document = document #- '{moveraCredit,weeklyCapPerDriver}' WHERE doc = 'country_rules' AND zone_id = 'standard-SE'`.execute(sim.db);
+      forgetLiveDocuments();
+    }
+  });
+
+  it("R16 e: the discount is cut at the end and the holds do not cover the rest: it is charged on the same card at once, no new hold", async () => {
+    await sweep(); // earlier tests' rides are settled first, so the fake counts only this ride
+    F.reset();
+    await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, cardPayments: { on: true, holdPercent: 0 } }));
+    try {
+      const { tripId, full, discount } = await ride("card");
+      expect(F.ops("hold").map((h) => h["amountMinor"])).toEqual([full - discount]);
+      await drive(driver, tripId, "in_trip");
+      await sim.db.updateTable("trips").set({ commission_minor: 500 }).where("trip_id", "=", tripId).execute();
+      await finish(tripId);
+      await sweep();
+      expect(F.ops("hold"), "no new hold for the difference").toHaveLength(1);
+      expect(F.totalPaid()).toBe(full - 500);
+      expect(lineOf((await receipt(tripId))["fareLines"])).toBe(500);
+    } finally {
+      await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, cardPayments: { on: true, holdPercent: 20 } }));
     }
   });
 });
