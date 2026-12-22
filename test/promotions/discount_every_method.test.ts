@@ -240,7 +240,7 @@ it("pay in the car: the driver's ride page and his list say the cash he really t
   await finish(tripId);
   const page = await pageOf(tripId);
   const amounts = JSON.stringify(page);
-  expect(minor(page["cashCollected"]) ?? minor(page["money"]?.["cashCollected"]), amounts).toBe(full - discount);
+  expect(minor(page["summary"]["cashCollected"]), amounts).toBe(full - discount);
   expect(amounts).toContain(`"passengerPaid":{"amountMinor":${full - discount},`);
   expect(await listed(tripId)).toBe(full - discount);
   await budget(0);
@@ -251,7 +251,7 @@ it("pay in the car: the driver's ride page and his list say the cash he really t
   await drive(driver, plain, "in_trip");
   await finish(plain);
   const other = await pageOf(plain);
-  expect([minor(other["cashCollected"]) ?? minor(other["money"]?.["cashCollected"]), await listed(plain)]).toEqual([full, full]);
+  expect([minor(other["summary"]["cashCollected"]), await listed(plain)]).toEqual([full, full]);
 });
 
 describe("switchCardHold: what a move to a card would hold", () => {
