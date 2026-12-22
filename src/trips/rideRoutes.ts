@@ -186,7 +186,7 @@ const tripId = (request: FastifyRequest) => parseBody(z.object({ tripId: ID }), 
   // v0.18.10 (contract.json#finish.receipt): the receipt of an ended trip, for its rider and its driver.
   app.get(`${API_PREFIX}/trips/:tripId/receipt`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
-    return riderReceipt(deps.db, who.subjectId, tripId(request), now());
+    return riderReceipt(deps.db, who.subjectId, tripId(request));
   });
   app.get(`${API_PREFIX}/driver/trips/:tripId/receipt`, async (request) => {
     const who = await authenticate(request, guard, ["driver"]);

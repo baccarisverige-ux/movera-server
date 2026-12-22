@@ -218,7 +218,7 @@ const FEE_LINES = new Set(["cancel_fee"]);
 export type ReceiptViewer = "rider" | "driver" | "admin";
 
 /** Receipt (contract.json#finish.receipt) of an ended trip, from the trips row and its refunds. */
-export async function receiptOf(ex: Executor, trip: TripRow, viewer: ReceiptViewer, now: Date = new Date()) {
+export async function receiptOf(ex: Executor, trip: TripRow, viewer: ReceiptViewer) {
   const lines = ((trip.fare_lines as Array<{ code: string; amount: Money }>) ?? []).filter((l) => !["pickup_pay", "driver_bonus"].includes(l.code));
   const feeTrip = lines.some((l) => FEE_LINES.has(l.code));
   if (trip.ended_at === null || (!PAID.has(trip.payment_status ?? "") && !feeTrip)) {
@@ -255,7 +255,7 @@ export async function receiptOf(ex: Executor, trip: TripRow, viewer: ReceiptView
     // The driver's copy leaves out what the rider's wallet paid (contract §2: the rider's money is not the driver's).
     ...(viewer === "driver" ? {} : { walletPaid: m(wallet) }),
     // contract 0.18.247 (cardOnReceipt.ts): what the card has to pay, paid and still owes; never on the driver's copy.
-    ...(viewer === "driver" ? {} : await cardReceiptFields(ex, trip, now)),
+    ...(viewer === "driver" ? {} : await cardReceiptFields(ex, trip)),
     cashPaid: m(cash),
     ...(debt > 0 ? { debtIncluded: m(debt) } : {}),
     ...(tip ? { tip: { amount: tip.amount, method: tip.method } } : {}),
@@ -310,8 +310,8 @@ async function receiptFacts(ex: Executor, trip: TripRow, viewer: ReceiptViewer) 
   };
 }
 
-export async function riderReceipt(ex: Executor, riderId: string, tripId: string, now?: Date) {
-  return receiptOf(ex, await readOwnTrip(ex, tripId, { actor: "rider", subjectId: riderId }), "rider", now);
+export async function riderReceipt(ex: Executor, riderId: string, tripId: string) {
+  return receiptOf(ex, await readOwnTrip(ex, tripId, { actor: "rider", subjectId: riderId }), "rider");
 }
 export async function driverReceipt(ex: Executor, driverId: string, tripId: string) {
   return receiptOf(ex, await readOwnTrip(ex, tripId, { actor: "driver", subjectId: driverId }), "driver");
@@ -324,8 +324,8 @@ async function adminTripRow(ex: Executor, who: Principal, tripId: string): Promi
   return trip;
 }
 
-export async function adminReceipt(ex: Executor, who: Principal, tripId: string, now?: Date) {
-  return receiptOf(ex, await adminTripRow(ex, who, tripId), "admin", now);
+export async function adminReceipt(ex: Executor, who: Principal, tripId: string) {
+  return receiptOf(ex, await adminTripRow(ex, who, tripId), "admin");
 }
 
 /** English error texts of the tip and driver-pay checks (exported for tests). */

@@ -209,7 +209,7 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
   // v0.18.10 (contract.json#finish.receipt, finish.driverMoney): receipt, resend it, change the driver's pay.
   app.get(`${API_PREFIX}/admin/trips/:tripId/receipt`, async (request) => {
     const who = await authenticateAdmin(request, guard, "trips.read");
-    const receipt = await adminReceipt(deps.db, who, tripParam(request), now());
+    const receipt = await adminReceipt(deps.db, who, tripParam(request));
     // Fable 2 M8: the receipt shows the card state too (admin only).
     const cardPayment = await cardPaymentOf(deps.db, await adminTrip(deps.db, who, tripParam(request)));
     return cardPayment ? { ...receipt, cardPayment } : receipt;
