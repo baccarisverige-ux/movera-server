@@ -10,6 +10,7 @@ import { lockRiderRow } from "../riders/debt.js";
 import { moveWallet, walletBalance } from "../riders/wallet.js";
 import { moneyText } from "../rules/money.js";
 import "./cardSchema.js";
+import { dropSmallDebt } from "./cardDebtSmall.js";
 
 /**
  * v0.18.228 (contract.json#debtWallet; owner 2026-12-15 + 2026-12-16 Q14, Q15, W3; design D1). A card debt stays in its
@@ -141,6 +142,7 @@ export async function creditPaysCardDebt(trx: Trx, riderId: string, currency: st
       .set(left > 0 ? { amount_minor: left } : { status: "paid", paid_by: "credit", paid_at: now, next_retry_at: null }) // a paid debt keeps what it was (amount_minor > 0), like a waived one
       .where("debt_id", "=", d.debt_id)
       .execute();
+    if (left > 0) await dropSmallDebt(trx, d.debt_id, now); // a rest too small to charge: Movera carries it
     balance -= take;
     paid += take;
     if (left === 0) await noticePaidByCredit(trx, riderId, d.zone_id ?? null, { amountMinor: owed, currency }, d.ended_at ?? d.created_at, d.trip_id, now);
