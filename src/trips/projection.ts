@@ -157,7 +157,8 @@ export function debtPaidEnd(trip: Pick<TripRow, "status" | "ended_by_command">):
   return trip.status === "completed" || trip.ended_by_command === "end_early" || (trip.status === "cancelled_by_driver" && trip.ended_by_command === "cancel");
 }
 
-export type EndInfo = { endedEarly: boolean; endedBy?: "rider" | "driver"; reasonCode?: string; repriced?: boolean; shortKm?: number; shortMin?: number };
+/** positionOld: the driver's last position was too old to say where the car ended (kept in trips.end_info for the admin; not in the API). */
+export type EndInfo = { endedEarly: boolean; endedBy?: "rider" | "driver"; reasonCode?: string; repriced?: boolean; shortKm?: number; shortMin?: number; positionOld?: { ageSeconds: number; distanceMeters: number } };
 
 /** What ended the trip (trips.end_info, set at the end; older trips: from the ending command). */
 export function endInfoOf(trip: Pick<TripRow, "end_info" | "ended_by_command" | "cancellation" | "boarded_at">): EndInfo {

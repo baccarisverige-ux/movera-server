@@ -15,6 +15,7 @@ import { waitingExtrasOf, type WaitingExtras } from "../waitingRules.js";
 import { type Money, type Place, type Waiting, DEFAULT_NO_SHOW_SHARE, DEFAULT_MAX_PICKUP_MOVE_METERS, DEFAULT_CANCEL_AFTER_ARRIVED_IS_NO_SHOW, validPickupMoveMeters } from "./shared.js";
 import { zoneAt } from "../../config/zoneLookup.js";
 import { geofenceOf } from "./geofence.js";
+import { STALE_AFTER_SECONDS } from "../../drivers/service.js";
 
 /* ---------------------------------------------------------------- prices and settings */
 
@@ -402,14 +403,22 @@ export async function earlyEndOf(ex: Executor, trip: TripRow): Promise<EarlyEndS
  * not early). The limit is the airport one when the drop-off lies in a zone of kind airport (same lookup as
  * fees.airportDropoff), read from the trip's priced zone (kept at booking; older trips 300 / 1000).
  */
-export async function endedBeforeDropoff(ex: Executor, trip: TripRow): Promise<{ early: boolean; arrivedLimitMeters: number; distanceToDropoffMeters?: number }> {
+export async function endedBeforeDropoff(
+  ex: Executor,
+  trip: TripRow,
+  now: Date,
+): Promise<{ early: boolean; arrivedLimitMeters: number; distanceToDropoffMeters?: number; positionOld?: { ageSeconds: number; distanceMeters: number } }> {
   const limits = await earlyEndOf(ex, trip);
   const inAirport = (await zoneAt(ex, trip.dropoff as Place, { kind: "airport" })) !== null;
   const arrivedLimitMeters = inAirport ? limits.airportArrivedWithinMeters : limits.arrivedWithinMeters;
   if (!trip.driver_id) return { early: false, arrivedLimitMeters };
-  const fix = await ex.selectFrom("driver_locations").select(["lat", "lng"]).where("driver_id", "=", trip.driver_id).executeTakeFirst();
+  const fix = await ex.selectFrom("driver_locations").select(["lat", "lng", "measured_at"]).where("driver_id", "=", trip.driver_id).executeTakeFirst();
   if (!fix) return { early: false, arrivedLimitMeters };
   const distanceToDropoffMeters = Math.round(haversineKm(fix, trip.dropoff as Place) * 1000);
+  // K's money fault (early-end proof b5879661): a position older than STALE_AFTER_SECONDS says nothing about where the
+  // car is now: it counts as no position (not early, the booked price stays). Its age and distance are kept for the admin.
+  const ageSeconds = Math.max(0, Math.round((now.getTime() - fix.measured_at.getTime()) / 1000));
+  if (ageSeconds > STALE_AFTER_SECONDS) return { early: false, arrivedLimitMeters, positionOld: { ageSeconds, distanceMeters: distanceToDropoffMeters } };
   return { early: distanceToDropoffMeters > arrivedLimitMeters, arrivedLimitMeters, distanceToDropoffMeters };
 }
 
