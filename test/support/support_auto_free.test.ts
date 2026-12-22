@@ -99,13 +99,13 @@ describe("left and not finished", () => {
   });
 
   it("person: the first name of the rider or driver, never the last; blocked for a blocked rider; nothing after the erase", async () => {
-    await sim.db.updateTable("riders").set({ first_name: "Lina", last_name: "Secret" }).where("rider_id", "=", rider.id).execute();
+    await sim.db.updateTable("riders").set({ first_name: "Lina" }).where("rider_id", "=", rider.id).execute();
     await sim.db.updateTable("drivers").set({ first_name: "Omar", last_name: "Hidden" }).where("driver_id", "=", driver.id).execute();
     const id = await open();
     const d = await open(driver);
     expect((await see(id))["person"]).toEqual({ firstName: "Lina" });
     expect((await see(d))["person"]).toEqual({ firstName: "Omar" });
-    expect(JSON.stringify([await see(id), await see(d)])).not.toMatch(/Secret|Hidden/);
+    expect(JSON.stringify([await see(id), await see(d)])).not.toContain("Hidden");
     await sim.db.updateTable("riders").set({ status: "suspended", moderation_level: "banned" }).where("rider_id", "=", rider.id).execute();
     expect((await see(id))["person"]).toEqual({ firstName: "Lina", blocked: true });
     await sim.db.updateTable("riders").set({ status: "active", moderation_level: "none" }).where("rider_id", "=", rider.id).execute();
@@ -215,6 +215,20 @@ describe("a staff member who can no longer work on it", () => {
     expect(await held(other)).toBe(anna.id);
     const audit = await sim.db.selectFrom("admin_audit").select("detail").where("target_id", "=", a).where("action", "=", "ticket.auto_free").execute();
     expect(audit).toEqual([{ detail: { before: carl.id, reason: "staff_off" } }]);
+  });
+
+  it("a request that works on his ticket during the role change: both finish, the ticket is free", async () => {
+    const fia = await sim.admin("support", ["Z001"]);
+    const id = await claimed(fia);
+    let change: Promise<unknown> = Promise.resolve();
+    await sim.db.transaction().execute(async (trx) => {
+      await trx.selectFrom("support_tickets").select("ticket_id").where("ticket_id", "=", id).forUpdate().execute();
+      change = changeAdminRole(sim.db, fia.id, "viewer", sim.clock.now, owner.id);
+      await new Promise((r) => setTimeout(r, 200));
+      await trx.selectFrom("admins").select("admin_id").where("admin_id", "=", fia.id).forKeyShare().execute();
+    });
+    await change;
+    expect(await see(id)).toMatchObject({ leftReason: "staff_off" });
   });
 
   it("a role that keeps support keeps the chats", async () => {

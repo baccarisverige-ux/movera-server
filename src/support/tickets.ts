@@ -9,6 +9,7 @@ import { cursorOf, readCursor } from "../admin/lists.js";
 import { firstPageTotal, totalAfterPage, withTotal } from "../admin/listTotal.js";
 import { permissionsOf, isAdminRole } from "../admin/permissions.js";
 import * as desk from "./desk.js";
+import { CLAIM_OVER, givenTo } from "./claims.js";
 import { pokeAlerts } from "../alerts/detector.js";
 import { pushSupportAnswer } from "./answerPush.js";
 import { greet, sendAuto, unreadForPerson } from "./autoMessages.js";
@@ -55,6 +56,7 @@ type TicketRow = {
   waiting_since?: Date | null;
   /** v0.18.231 (migration 0215). */
   worked_by?: string[];
+  taken_at?: Date | null;
   feedback_stars?: number | null;
   person_read_n?: string;
 };
@@ -172,7 +174,7 @@ export async function openTicket(trx: Trx, who: Who, body: { tripId?: string; ca
       subject: body.subject,
       // A ride dispute or a safety question is looked at first.
       priority: body.category === "safety" ? "high" : "normal",
-      ...(assignee ? { assigned_admin_id: assignee } : {}),
+      ...(assignee ? givenTo(assignee, now) : {}),
       created_at: now,
       updated_at: now,
       last_message_at: now,
@@ -360,8 +362,9 @@ export async function adminDeskCommand(trx: Trx, who: Principal, ticketId: strin
       if ((await greet(trx, row, who.subjectId, now)) > 0) await pushSupportAnswer(trx, row, now);
       break;
     case "finish": await finishTicket(trx, who, row, command.text, now); break;
-    case "leave": await desk.leave(trx, who, r, now); break;
-    case "assign": await desk.assign(trx, who, r, command, now, (role) => (isAdminRole(role) ? permissionsOf(role) : [])); break;
+    // v0.18.231: free again, so the team hears of it at once.
+    case "leave": await desk.leave(trx, who, r, now); await pokeAlerts(trx, now); break;
+    case "assign": await desk.assign(trx, who, r, command, now, (role) => (isAdminRole(role) ? permissionsOf(role) : [])); if (command.adminId === null) await pokeAlerts(trx, now); break;
     case "topic": await desk.setTopic(trx, who, r, command.category, now); break;
     case "waiting": await desk.setWaiting(trx, who, r, command.waiting, now); break;
     case "solve": await desk.solve(trx, who, r, command.note, now); break;
@@ -400,7 +403,7 @@ export async function adminReply(trx: Trx, who: Principal, ticketId: string, bod
   if (row.status === "closed") throw new ApiError("invalid_transition", "This ticket is closed.", { reason: "ticket_closed" });
   const status = body.status ?? "pending";
   await writeAnswer(trx, who, row, body.text, now);
-  await trx.updateTable("support_tickets").set({ status, ...(status === "resolved" ? { solved_by: who.subjectId, solved_at: now } : {}), ...(status === "pending" ? {} : { assigned_admin_id: null }) }).where("ticket_id", "=", ticketId).execute();
+  await trx.updateTable("support_tickets").set({ status, ...(status === "resolved" ? { solved_by: who.subjectId, solved_at: now } : {}), ...(status === "pending" ? {} : CLAIM_OVER) }).where("ticket_id", "=", ticketId).execute();
   await desk.refreshWaiting(trx, ticketId);
   await audit(trx, { adminId: who.subjectId, action: "ticket.reply", targetType: "ticket", targetId: ticketId, zoneId: row.zone_id, detail: { status }, at: now });
   // v0.18.53 §75 (owner Q39): the answer pushes the ticket's owner at once (never for a case the person cannot see).
@@ -415,7 +418,7 @@ export async function closeMoveraTicket(trx: Trx, who: Principal, ticketId: stri
   const row = await ticketForAdmin(trx, who, ticketId, true);
   if (row.origin !== "movera") throw new ApiError("invalid_transition", "Only a Movera ticket closes without an answer.", { reason: "not_movera_ticket" });
   if (row.status !== "closed") {
-    await trx.updateTable("support_tickets").set({ status: "closed", updated_at: now, assigned_admin_id: null }).where("ticket_id", "=", ticketId).execute();
+    await trx.updateTable("support_tickets").set({ status: "closed", updated_at: now, ...CLAIM_OVER }).where("ticket_id", "=", ticketId).execute();
     await desk.refreshWaiting(trx, ticketId);
     await audit(trx, { adminId: who.subjectId, action: "ticket.close", targetType: "ticket", targetId: ticketId, zoneId: row.zone_id, detail: { before: row.status }, at: now });
   }

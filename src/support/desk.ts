@@ -8,6 +8,8 @@ import { lockTrip } from "../db/tripLog.js";
 import { openIncident, openOf } from "../safety/incidents.js";
 import { isAdminRole, permissionsOf } from "../admin/permissions.js";
 import { AUTO_DEFAULTS, checkAutoMessages, type AutoMessage } from "./autoList.js";
+import { CLAIM_OVER, givenTo, leftBy } from "./claims.js";
+import { riderBlocked } from "../riders/moderation.js";
 
 /**
  * Support desk (contract v0.18.15 §37, contract.json#supportDesk; owner 2026-11-02 decisions/other-support-promos.md
@@ -18,10 +20,10 @@ import { AUTO_DEFAULTS, checkAutoMessages, type AutoMessage } from "./autoList.j
 type TopicSetting = { code: string; on: boolean; firstReplyMin: number; solveHours: number; assignTo?: string | undefined };
 /** v0.18.15 (owner "Yes"): a ready reply in one language. */
 export type ReadyReply = { id: string; lang: "sv" | "fr" | "en"; title: string; text: string };
-export type SupportSettings = { country: string; rev: number; replies: ReadyReply[]; topics: TopicSetting[]; deletionFollowUpDays: number; autoMessages: AutoMessage[]; updatedAt?: string; updatedBy?: string };
+export type SupportSettings = { country: string; rev: number; replies: ReadyReply[]; topics: TopicSetting[]; deletionFollowUpDays: number; autoFreeMinutes: number; autoMessages: AutoMessage[]; updatedAt?: string; updatedBy?: string };
 
 const DESK = (contract as unknown as {
-  supportDesk: { settings: { countries: string[]; defaults: { replies: ReadyReply[]; topics: TopicSetting[]; deletionFollowUpDays: number } }; caseIncidentKind: string };
+  supportDesk: { settings: { countries: string[]; defaults: { replies: ReadyReply[]; topics: TopicSetting[]; deletionFollowUpDays: number } }; caseIncidentKind: string; autoFree: { minutes: { default: number; min: number; max: number } } };
 }).supportDesk;
 export const SUPPORT_COUNTRIES: readonly string[] = DESK.settings.countries;
 /** v0.18.231 (contract.json#supportDesk.fallbackCountry): whose a ticket with no zone and no country is. */
@@ -29,9 +31,13 @@ export const SUPPORT_FALLBACK_COUNTRY: string = (contract as unknown as { config
 const DELETION_CATEGORY: string = (contract as unknown as { deletionFollowUp: { category: string } }).deletionFollowUp.category;
 const CATEGORIES: readonly string[] = (contract as unknown as { support: { categories: string[] } }).support.categories;
 
+/** v0.18.231 (contract.json#supportDesk.autoFree.minutes): after how long without an answer a taken chat is free again. */
+export const AUTO_FREE = DESK.autoFree.minutes;
+const freeMinutes = (v: unknown, fallback: number) => (typeof v === "number" && Number.isInteger(v) && v >= AUTO_FREE.min && v <= AUTO_FREE.max ? v : fallback);
+
 export function defaultSettings(country: string): SupportSettings {
   const d = DESK.settings.defaults;
-  return { country, rev: 1, replies: d.replies.map((r) => ({ ...r })), topics: d.topics.map((t) => ({ ...t })), deletionFollowUpDays: d.deletionFollowUpDays, autoMessages: AUTO_DEFAULTS.map((m) => ({ ...m, text: { ...m.text } })) };
+  return { country, rev: 1, replies: d.replies.map((r) => ({ ...r })), topics: d.topics.map((t) => ({ ...t })), deletionFollowUpDays: d.deletionFollowUpDays, autoFreeMinutes: AUTO_FREE.default, autoMessages: AUTO_DEFAULTS.map((m) => ({ ...m, text: { ...m.text } })) };
 }
 
 /** v0.18.188 (contract.json#deletionFollowUp.deadline, owner "Yes, 30 days alert"): 1-365 days, else the default. */
@@ -50,6 +56,7 @@ function merged(country: string, doc: unknown, rev: number, updatedAt?: Date, up
     replies: Array.isArray(raw.replies) ? raw.replies : base.replies,
     topics: base.topics.map((t) => ({ ...t, ...(saved.get(t.code) ?? {}), code: t.code })),
     deletionFollowUpDays: followUpDays(raw.deletionFollowUpDays, base.deletionFollowUpDays),
+    autoFreeMinutes: freeMinutes(raw.autoFreeMinutes, base.autoFreeMinutes),
     // v0.18.231: never saved = the defaults; a saved list is the whole list (a removed standard message stays removed).
     autoMessages: Array.isArray(raw.autoMessages) ? raw.autoMessages : base.autoMessages,
     ...(updatedAt ? { updatedAt: updatedAt.toISOString() } : {}),
@@ -117,7 +124,7 @@ export async function adminGetSettings(ex: Executor, who: Principal, country: st
   return { ...(await settingsOf(ex, country)), agents: await countryAgents(ex, country) };
 }
 
-export async function adminPutSettings(trx: Trx, who: Principal, body: { country: string; expectedRev: number; topics: TopicSetting[]; replies?: ReadyReply[] | undefined; deletionFollowUpDays?: number | undefined; autoMessages?: unknown }, now: Date): Promise<SupportSettings> {
+export async function adminPutSettings(trx: Trx, who: Principal, body: { country: string; expectedRev: number; topics: TopicSetting[]; replies?: ReadyReply[] | undefined; deletionFollowUpDays?: number | undefined; autoFreeMinutes?: number | undefined; autoMessages?: unknown }, now: Date): Promise<SupportSettings> {
   if (!(await coversCountry(trx, who, body.country))) throw new ApiError("forbidden", "This country is outside your scope.", { reason: "zone_out_of_scope" });
   const codes = body.topics.map((t) => t.code);
   if (new Set(codes).size !== codes.length || codes.some((c) => !CATEGORIES.includes(c)) || codes.length !== CATEGORIES.length) {
@@ -125,6 +132,7 @@ export async function adminPutSettings(trx: Trx, who: Principal, body: { country
   }
   if (!body.topics.some((t) => t.on)) throw badRequest("At least one topic must be on.", "topics_required");
   if (body.deletionFollowUpDays !== undefined && followUpDays(body.deletionFollowUpDays, -1) === -1) throw badRequest(`deletionFollowUpDays must be whole days from ${FOLLOW_UP_DAYS_MIN} to ${FOLLOW_UP_DAYS_MAX}.`, "invalid_body");
+  if (body.autoFreeMinutes !== undefined && freeMinutes(body.autoFreeMinutes, -1) === -1) throw badRequest(`autoFreeMinutes must be whole minutes from ${AUTO_FREE.min} to ${AUTO_FREE.max}.`, "invalid_body");
   const autoMessages = body.autoMessages === undefined ? undefined : checkAutoMessages(body.autoMessages);
   for (const topic of body.topics) {
     if (!topic.assignTo) continue;
@@ -138,18 +146,20 @@ export async function adminPutSettings(trx: Trx, who: Principal, body: { country
   const locked = await trx.selectFrom("support_settings").select("rev").where("country", "=", body.country).forUpdate().executeTakeFirstOrThrow();
   if (locked.rev !== body.expectedRev) throw new ApiError("version_mismatch", "Someone saved the support settings first. Load them again.");
   const before = await settingsOf(trx, body.country);
+  const autoFreeMinutes = body.autoFreeMinutes ?? before.autoFreeMinutes;
+  if (autoFreeMinutes !== before.autoFreeMinutes && who.role !== "super") throw new ApiError("forbidden", "Only a super admin can change after how long a chat is free again.", { reason: "super_admin_only" });
   const kept = (await trx.selectFrom("support_settings").select("doc").where("country", "=", body.country).executeTakeFirstOrThrow()).doc as Partial<SupportSettings>;
   // Without the field the stored list is kept (an older admin tab); a country that never saved one stays on the defaults.
   const autoList = autoMessages ?? kept.autoMessages;
   const replies = body.replies ?? before.replies;
   if (new Set(replies.map((r) => r.id)).size !== replies.length) throw badRequest("Every ready reply needs its own id.", "invalid_body");
-  const doc = { replies: replies.map(({ id, lang, title, text }) => ({ id, lang, title: title.trim(), text: text.trim() })), topics: body.topics.map(({ code, on, firstReplyMin, solveHours, assignTo }) => ({ code, on, firstReplyMin, solveHours, ...(assignTo ? { assignTo } : {}) })), deletionFollowUpDays: body.deletionFollowUpDays ?? before.deletionFollowUpDays, ...(autoList ? { autoMessages: autoList } : {}) };
+  const doc = { replies: replies.map(({ id, lang, title, text }) => ({ id, lang, title: title.trim(), text: text.trim() })), topics: body.topics.map(({ code, on, firstReplyMin, solveHours, assignTo }) => ({ code, on, firstReplyMin, solveHours, ...(assignTo ? { assignTo } : {}) })), deletionFollowUpDays: body.deletionFollowUpDays ?? before.deletionFollowUpDays, autoFreeMinutes, ...(autoList ? { autoMessages: autoList } : {}) };
   await trx
     .insertInto("support_settings")
     .values({ country: body.country, doc: JSON.stringify(doc), updated_at: now, updated_by: who.subjectId })
     .onConflict((oc) => oc.column("country").doUpdateSet({ doc: JSON.stringify(doc), rev: locked.rev + 1, updated_at: now, updated_by: who.subjectId }))
     .execute();
-  await audit(trx, { adminId: who.subjectId, action: "support.settings", targetType: "support_settings", targetId: body.country, detail: { before: { replies: before.replies, topics: before.topics, deletionFollowUpDays: before.deletionFollowUpDays, autoMessages: before.autoMessages }, after: doc }, at: now });
+  await audit(trx, { adminId: who.subjectId, action: "support.settings", targetType: "support_settings", targetId: body.country, detail: { before: { replies: before.replies, topics: before.topics, deletionFollowUpDays: before.deletionFollowUpDays, autoFreeMinutes: before.autoFreeMinutes, autoMessages: before.autoMessages }, after: doc }, at: now });
   return settingsOf(trx, body.country);
 }
 
@@ -176,7 +186,27 @@ export type DeskRow = {
   first_reply_at?: Date | null;
   /** v0.18.112 (migration 0112). */
   waiting_since?: Date | null;
+  rider_id?: string | null;
+  driver_id?: string | null;
+  /** v0.18.231 (migration 0215). */
+  taken_at?: Date | null;
+  left_at?: Date | null;
+  left_reason?: string | null;
+  left_by?: string | null;
+  worked_by?: string[];
 };
+
+/** v0.18.231 (contract.json#supportDesk.adminState.person): first names only; nobody after the account was erased. */
+async function personsOf(ex: Executor, rows: readonly DeskRow[], now: Date): Promise<(r: DeskRow) => { firstName?: string; blocked?: true } | undefined> {
+  const ids = (of: (r: DeskRow) => string | null | undefined) => [...new Set(rows.map(of).filter((x): x is string => Boolean(x)))];
+  const [riderIds, driverIds] = [ids((r) => r.rider_id), ids((r) => r.driver_id)];
+  const riders = riderIds.length ? await ex.selectFrom("riders").select(["rider_id", "first_name", "status", "moderation_level", "moderation_reason", "moderation_until", "version"]).where("rider_id", "in", riderIds).where("erased_at", "is", null).execute() : [];
+  const drivers = driverIds.length ? await ex.selectFrom("drivers").select(["driver_id", "first_name"]).where("driver_id", "in", driverIds).where("erased_at", "is", null).execute() : [];
+  const people = new Map<string, { firstName?: string; blocked?: true }>();
+  for (const r of riders) people.set(r.rider_id, { ...(r.first_name ? { firstName: r.first_name } : {}), ...(riderBlocked(r, now) ? { blocked: true as const } : {}) });
+  for (const d of drivers) people.set(d.driver_id, d.first_name ? { firstName: d.first_name } : {});
+  return (r) => people.get(r.rider_id ?? r.driver_id ?? "");
+}
 
 export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Date): Promise<Map<string, Record<string, unknown>>> {
   const zoneIds = [...new Set(rows.map((r) => r.zone_id).filter((z): z is string => Boolean(z)))];
@@ -186,9 +216,10 @@ export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Da
   const limitsCountry = (r: DeskRow) => (r.zone_id ? countryOf.get(r.zone_id) : null) ?? r.country ?? SUPPORT_FALLBACK_COUNTRY;
   const settings = new Map<string, SupportSettings>();
   for (const c of new Set(rows.map(limitsCountry))) settings.set(c, await settingsOf(ex, c));
-  const adminIds = [...new Set(rows.map((r) => r.assigned_admin_id).filter((a): a is string => Boolean(a)))];
+  const adminIds = [...new Set(rows.flatMap((r) => [r.assigned_admin_id, r.left_by, ...(r.worked_by ?? [])]).filter((a): a is string => Boolean(a)))];
   const admins = adminIds.length ? await ex.selectFrom("admins").select(["admin_id", "first_name as name"]).where("admin_id", "in", adminIds).execute() : [];
   const nameOf = new Map(admins.map((a) => [a.admin_id, a.name]));
+  const personOf = await personsOf(ex, rows, now);
   const out = new Map<string, Record<string, unknown>>();
   for (const r of rows) {
     const s = settings.get(limitsCountry(r))!;
@@ -198,7 +229,14 @@ export async function deskExtras(ex: Executor, rows: readonly DeskRow[], now: Da
     const done = r.status === "resolved" || r.status === "closed";
     // v0.18.188 (contract.json#deletionFollowUp.deadline): only account_deletion tickets carry the follow-up deadline.
     const followUpDue = r.category === DELETION_CATEGORY ? new Date(r.created_at.getTime() + s.deletionFollowUpDays * 86_400_000) : null;
+    const person = personOf(r);
+    const before = (r.worked_by ?? []).filter((a) => a !== r.assigned_admin_id).map((a) => nameOf.get(a)).filter((n): n is string => Boolean(n));
     out.set(r.ticket_id, {
+      // v0.18.231 (contract.json#supportDesk.adminState).
+      ...(person ? { person } : {}),
+      ...(r.assigned_admin_id && r.taken_at ? { takenAt: r.taken_at.toISOString() } : {}),
+      ...(r.left_at && !r.assigned_admin_id && !done ? { notFinished: true, leftAt: r.left_at.toISOString(), leftReason: r.left_reason, ...(r.left_by ? { leftBy: { adminId: r.left_by, ...(nameOf.get(r.left_by) ? { name: nameOf.get(r.left_by) } : {}) } } : {}) } : {}),
+      workedBefore: before,
       ...(followUpDue ? { followUpDueAt: followUpDue.toISOString() } : {}),
       ...(r.assigned_admin_id ? { assignedTo: { adminId: r.assigned_admin_id, ...(nameOf.get(r.assigned_admin_id!) ? { name: nameOf.get(r.assigned_admin_id!) } : {}) } } : {}),
       ...(r.solved_by ? { solvedBy: r.solved_by } : {}),
@@ -290,24 +328,24 @@ export async function refreshWaiting(trx: Executor, ticketId: string): Promise<v
 
 /* ---------------------------------------------------------------- admin commands */
 
-type Row = { ticket_id: string; zone_id: string | null; country: string | null; trip_id: string | null; status: "open" | "pending" | "resolved" | "closed"; category: string; assigned_admin_id: string | null; incident_id: string | null };
+type Row = { ticket_id: string; zone_id: string | null; country: string | null; trip_id: string | null; status: "open" | "pending" | "resolved" | "closed"; category: string; assigned_admin_id: string | null; taken_at?: Date | null; incident_id: string | null };
 const SOLVED = new Set(["resolved", "closed"]);
 
 export async function claim(trx: Trx, who: Principal, row: Row, now: Date) {
   // Checker LOW: a solved or closed ticket is not claimed (it is reopened first).
   if (SOLVED.has(row.status)) throw new ApiError("invalid_transition", "This ticket is not open.", { reason: "ticket_not_open" });
-  // Owner 2026-11-02 "Never": a claim stays until the ticket is solved or handed over.
+  // v0.18.231 (autoFree, before: "Never"): a claim stays until the ticket is solved, handed over, left or freed.
   const other = row.assigned_admin_id && row.assigned_admin_id !== who.subjectId ? row.assigned_admin_id : null;
   // Owner 2026-11-03: a Super admin can take over a ticket another admin claimed (audited); nobody else.
   if (other && who.role !== "super") throw new ApiError("conflict", "Another admin works on this ticket.", { reason: "ticket_claimed" });
-  await trx.updateTable("support_tickets").set({ assigned_admin_id: who.subjectId, updated_at: now }).where("ticket_id", "=", row.ticket_id).execute();
+  await trx.updateTable("support_tickets").set({ ...givenTo(who.subjectId, now, row), updated_at: now }).where("ticket_id", "=", row.ticket_id).execute();
   await audit(trx, { adminId: who.subjectId, action: other ? "ticket.takeover" : "ticket.claim", targetType: "ticket", targetId: row.ticket_id, zoneId: row.zone_id, detail: other ? { from: other } : {}, at: now });
 }
 
-/** Owner 2026-11-02 "Leave ticket": the admin who works on it gives it back to the queue (no automatic timeout). */
+/** Owner 2026-11-02 "Leave ticket": the admin who works on it gives it back to the queue, not finished. */
 export async function leave(trx: Trx, who: Principal, row: Row, now: Date) {
   if (row.assigned_admin_id !== who.subjectId) throw new ApiError("conflict", "Only the admin who works on this ticket can leave it.", { reason: "ticket_not_yours" });
-  await trx.updateTable("support_tickets").set({ assigned_admin_id: null, updated_at: now }).where("ticket_id", "=", row.ticket_id).execute();
+  await trx.updateTable("support_tickets").set({ ...leftBy(who.subjectId, "left", now), updated_at: now }).where("ticket_id", "=", row.ticket_id).execute();
   await audit(trx, { adminId: who.subjectId, action: "ticket.leave", targetType: "ticket", targetId: row.ticket_id, zoneId: row.zone_id, detail: {}, at: now });
 }
 
@@ -320,7 +358,7 @@ export async function assign(trx: Trx, who: Principal, row: Row, body: { adminId
       throw badRequest("That admin cannot work on this ticket.", "assignee_not_allowed");
     }
   }
-  await trx.updateTable("support_tickets").set({ assigned_admin_id: body.adminId, updated_at: now }).where("ticket_id", "=", row.ticket_id).execute();
+  await trx.updateTable("support_tickets").set({ ...(body.adminId !== null ? givenTo(body.adminId, now, row) : row.assigned_admin_id ? leftBy(row.assigned_admin_id, "left", now) : {}), updated_at: now }).where("ticket_id", "=", row.ticket_id).execute();
   await audit(trx, { adminId: who.subjectId, action: "ticket.assign", targetType: "ticket", targetId: row.ticket_id, zoneId: row.zone_id, detail: { before: row.assigned_admin_id, after: body.adminId, reason: body.reason }, at: now });
 }
 
@@ -341,7 +379,7 @@ export async function setWaiting(trx: Trx, who: Principal, row: Row, waiting: bo
 /** Owner "until solved or handed over": solving ends the claim, so any support admin of the country can reopen. */
 export async function solve(trx: Trx, who: Principal, row: Row, note: string | undefined, now: Date) {
   if (row.status === "closed") throw new ApiError("invalid_transition", "This ticket is closed.", { reason: "ticket_closed" });
-  await trx.updateTable("support_tickets").set({ status: "resolved", solved_by: who.subjectId, solved_at: now, assigned_admin_id: null, updated_at: now }).where("ticket_id", "=", row.ticket_id).execute();
+  await trx.updateTable("support_tickets").set({ status: "resolved", solved_by: who.subjectId, solved_at: now, ...CLAIM_OVER, updated_at: now }).where("ticket_id", "=", row.ticket_id).execute();
   await refreshWaiting(trx, row.ticket_id);
   // The note is private: only in the audit log, never on the ticket the person reads.
   await audit(trx, { adminId: who.subjectId, action: "ticket.solve", targetType: "ticket", targetId: row.ticket_id, zoneId: row.zone_id, detail: { before: row.status, ...(note ? { note } : {}) }, at: now });
@@ -349,7 +387,7 @@ export async function solve(trx: Trx, who: Principal, row: Row, note: string | u
 
 /** v0.18.231 (contract.json#supportDesk.finish): the end of a conversation; the caller has sent the answer, if any. */
 export async function finish(trx: Trx, who: Principal, row: Row, answered: boolean, now: Date) {
-  await trx.updateTable("support_tickets").set({ status: "resolved", solved_by: who.subjectId, solved_at: now, assigned_admin_id: null, updated_at: now }).where("ticket_id", "=", row.ticket_id).execute();
+  await trx.updateTable("support_tickets").set({ status: "resolved", solved_by: who.subjectId, solved_at: now, ...CLAIM_OVER, updated_at: now }).where("ticket_id", "=", row.ticket_id).execute();
   await refreshWaiting(trx, row.ticket_id);
   await audit(trx, { adminId: who.subjectId, action: "ticket.finish", targetType: "ticket", targetId: row.ticket_id, zoneId: row.zone_id, detail: { before: row.status, answered }, at: now });
 }

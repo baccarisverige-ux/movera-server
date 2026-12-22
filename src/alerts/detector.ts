@@ -12,6 +12,8 @@ import { googleUse, readGoogleBudget } from "../maps/googleBudget.js";
 import { serverStripeStatus, type StripeOffReason } from "../payments/stripeKeys.js";
 import { sendSilenceMessages } from "../support/autoMessages.js";
 import { settingsOf as supportSettingsOf } from "../support/desk.js";
+import { freeUnanswered } from "../support/autoFree.js";
+import { freeStaffOff } from "../support/claims.js";
 import { AlertSettings, hhmm, levelFor, METRIC_UNITS, render, rulesOf, SWEEP_MS, type Level, type Text } from "./kinds.js";
 
 /**
@@ -831,12 +833,14 @@ async function findAll(ctx: Ctx): Promise<Cause[]> {
 export const ALERT_INSERT_CHUNK = 500;
 
 /**
- * v0.18.231 (contract.json#supportDesk.autoMessages, silence): the support chat's own 30-second work, before the causes
+ * v0.18.231 (contract.json#supportDesk.autoMessages, silence; autoFree): the support chat's own 30-second work, before the causes
  * are read. In a savepoint: a fault here is logged and never stops the alerts (SOS and safety run in this same sweep).
  */
 async function supportChores(trx: Trx, now: Date): Promise<void> {
   await sql`SAVEPOINT support_chores`.execute(trx);
   try {
+    await freeStaffOff(trx, now);
+    await freeUnanswered(trx, now);
     await sendSilenceMessages(trx, now);
     await sql`RELEASE SAVEPOINT support_chores`.execute(trx);
   } catch (error) {
