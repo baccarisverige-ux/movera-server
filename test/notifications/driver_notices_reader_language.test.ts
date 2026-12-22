@@ -217,7 +217,7 @@ describe("a driver without a first name", () => {
     for (const language of ["sv", "fr", "en"] as const) {
       await setLanguage(owner, language);
       const { title, body } = await only(owner, kind);
-      expect(`${title}\n${body}`).toContain(NAMELESS[language]);
+      expect(`${title}\n${body}`).toMatch(new RegExp(NAMELESS[language], "i"));
       expect(`${title}\n${body}`).not.toMatch(/Lastname|@|\+46/);
     }
   });

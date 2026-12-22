@@ -292,7 +292,7 @@ describe("items 1 and 3: expiry typed by the admin, warnings at 30 / 7 / 1 days,
     expect(se).toHaveLength(1);
     expect(se[0]).toMatchObject({ kind: "document_expiring", title: "Körkort går ut om 29 dagar", data: { type: "driving_license", scope: "driver", daysLeft: 29 } });
     const fr = (await notices("frConvert")).filter((n) => n.kind === "document_expiring" || n.kind === "document_expired");
-    expect(fr[0]).toMatchObject({ kind: "document_expiring", title: "Carte professionnelle VTC expire dans 29 jours" });
+    expect(fr[0]).toMatchObject({ kind: "document_expiring", title: "Carte professionnelle VTC : expire dans 29 jours" });
     // The Home sheet on that day (read through the service: the test tokens would have expired by then).
     const sheet = await listReminders(database.db, await loadDriver(database.db, ID.seConvert!), new Date(start.getTime() + 11 * DAY));
     expect(sheet.items).toContainEqual(expect.objectContaining({ kind: "document_expiring", level: "due_soon", documentType: "driving_license", daysLeft: 29 }));
