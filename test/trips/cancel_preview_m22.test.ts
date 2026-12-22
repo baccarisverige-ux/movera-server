@@ -117,8 +117,21 @@ describe("BQ-M22: TripProjection.cancelPreview (priceDisplay.cancelPreview)", ()
     const queued = await trip({ currency: "SEK", status: "accepted", fare: 25_000, rule: SEK_RULE, queued: true });
     expect(await sameAsCancel(queued, at(1))).toEqual({ feeNow: { amountMinor: 0, currency: "SEK" }, kind: "cancel" });
     const chained = await trip({ currency: "SEK", status: "driver_to_pickup", fare: 25_000, rule: SEK_RULE, chainFreeMin: 5 });
-    expect(await sameAsCancel(chained, at(3))).toEqual({ feeNow: { amountMinor: 3_500, currency: "SEK" }, kind: "cancel" });
+    expect(await sameAsCancel(chained, at(3))).toMatchObject({ feeNow: { amountMinor: 3_500, currency: "SEK" }, kind: "cancel" });
     expect(await sameAsCancel(chained, at(6))).toEqual({ feeNow: { amountMinor: 0, currency: "SEK" }, kind: "cancel" });
+  });
+
+  it("a chained trip: before chain.freeCancelAt the step ahead is the free cancel, after a fee or straight from free", async () => {
+    const SEK = (amountMinor: number) => ({ amountMinor, currency: "SEK" });
+    const fee = (feeNow: number, until?: number, after?: number) => ({ feeNow: SEK(feeNow), kind: "cancel", ...(until === undefined ? {} : { freeUntil: at(until).toISOString(), feeAfterFree: SEK(after!), kindAfterFree: "cancel" }) });
+    // Free for 2 minutes, then the fee, free again from minute 5.
+    const chained = await trip({ currency: "SEK", status: "driver_to_pickup", fare: 25_000, rule: SEK_RULE, chainFreeMin: 5 });
+    expect(await sameAsCancel(chained, at(1))).toEqual(fee(0, 2, 3_500));
+    expect(await sameAsCancel(chained, at(3))).toEqual(fee(3_500, 5, 0));
+    expect(await sameAsCancel(chained, at(5))).toEqual(fee(0));
+    // The free moment comes before the free minutes end: it stays free, no step.
+    const early = await trip({ currency: "SEK", status: "driver_to_pickup", fare: 25_000, rule: SEK_RULE, chainFreeMin: 1 });
+    expect(await sameAsCancel(early, at(0))).toEqual(fee(0));
   });
 
   it("supervisor S1 SEK: the heading check makes the cancel free (not heading for 2 min in a row) — feeNow 0, as the real cancel", async () => {
