@@ -10,8 +10,8 @@ import { cardFake } from "./cardFake.js";
 /**
  * Company money plan, step 1 (the safe stop; owner 2026-10-29 "We just send payout to owner fleet"): no card transfer, no
  * held share and no "Mark as paid" goes to a driver of a company who is not its owner. The payout waits (nothing is
- * lost) with one admin alert that says why, and goes on when they become the owner or leave. The owner of a company, a
- * one-person company and a driver without a company are paid as before.
+ * lost) with one admin alert that says why, and goes on when they become the owner. The owner of a company, a one-person
+ * company and a driver without a company are paid as before, and so is a payout whose period ended before they joined.
  */
 const REASON = "payout_goes_to_company";
 const fake = cardFake();
@@ -55,7 +55,9 @@ async function pendingPayout(d: Driver, amountMinor = 5000, currency = "SEK"): P
 const sent = (payoutId: string) => fake.ops("transfer").filter((c) => (c["metadata"] as Record<string, string>)["payoutId"] === payoutId);
 const payout = (payoutId: string) => db().selectFrom("payouts").select(["status", "paid_by"]).where("payout_id", "=", payoutId).executeTakeFirstOrThrow();
 const alerts = (d: Driver = member) => db().selectFrom("card_alerts").select(["alert_key", "title", "detail", "solved_at", "solved_by"]).where("driver_id", "=", d.id).where("alert_key", "like", "company_payout_stop:%").execute();
-const inCompany = (d: Driver, id: string | null) => db().updateTable("drivers").set({ fleet_id: id }).where("driver_id", "=", d.id).execute();
+/** Joined before every payout of these tests, unless a test says when. */
+const LONG_AGO = new Date("2025-06-01T00:00:00Z");
+const inCompany = (d: Driver, id: string | null, joined: Date | null = LONG_AGO) => db().updateTable("drivers").set({ fleet_id: id, fleet_linked_at: id === null ? null : joined }).where("driver_id", "=", d.id).execute();
 const companyOwner = (d: Driver) => db().updateTable("fleets").set({ owner_driver_id: d.id }).where("fleet_id", "=", fleetId).execute();
 
 beforeAll(async () => {
@@ -399,6 +401,117 @@ describe("money earned in the company, when the driver leaves (owner 2026-10-29:
     await db().updateTable("fleets").set({ status: "approved" }).where("fleet_id", "=", fleetId).execute();
     await db().updateTable("drivers").set({ erased_at: null }).where("driver_id", "=", member.id).execute();
     expect((await payout(payoutId)).status).toBe("pending");
+  });
+});
+
+describe("money from before joining is the driver's own", () => {
+  const DAY = 86_400_000;
+  const period = async (payoutId: string) => (await db().selectFrom("payouts").select(["period_start", "period_end"]).where("payout_id", "=", payoutId).executeTakeFirstOrThrow());
+  const joined = (at: Date | null) => inCompany(member, fleetId, at);
+  const hold = async () => (await db().selectFrom("drivers").select("payout_hold_at").where("driver_id", "=", member.id).executeTakeFirstOrThrow()).payout_hold_at;
+  const leave = async () => expect((await member.post("/driver/fleet/leave", {})).status).toBe(200);
+
+  it.each([["the moment the period ended", 0], ["a day after it", DAY]])("joined %s: transferred once while a member, no alert", async (_name, after) => {
+    await account(member);
+    const own = await pendingPayout(member);
+    await joined(new Date((await period(own)).period_end.getTime() + after));
+    for (const m of [0, 1]) await transferRun(db(), later(m * MIN));
+    expect(await payout(own)).toEqual({ status: "paid", paid_by: "stripe_connect" });
+    expect(sent(own)).toHaveLength(1);
+    expect(await alerts()).toEqual([]);
+  });
+
+  it("Mark as paid by hand works for it, and is refused for the payout of the joining week", async () => {
+    const own = await pendingPayout(member);
+    const mixed = await pendingPayout(member);
+    await joined(new Date((await period(mixed)).period_start.getTime() + 60 * MIN));
+    expect((await admin.post(`/admin/payouts/${own}/paid`, {})).status).toBe(200);
+    const res = await admin.post(`/admin/payouts/${mixed}/paid`, {});
+    expect([res.status, res.body["reason"]]).toEqual([409, REASON]);
+  });
+
+  it("the payout of the joining week waits, the one before it goes on, in the same run; only the own one is planned", async () => {
+    await account(member);
+    const own = await pendingPayout(member, 1000);
+    const mixed = await pendingPayout(member, 900_000_000_000);
+    await joined(new Date((await period(mixed)).period_end.getTime() - 1));
+    const balance = fake.card.availableBalance;
+    fake.card.availableBalance = async () => 1000;
+    try {
+      await transferRun(db(), sim.clock.now);
+    } finally {
+      fake.card.availableBalance = balance;
+    }
+    expect([(await payout(own)).status, (await payout(mixed)).status]).toEqual(["paid", "pending"]);
+    expect(await alerts()).toMatchObject([{ solved_at: null }]);
+  });
+
+  it.each([["the payout was from before joining: released", true], ["from after joining: waits", false]])("a held share, %s", async (_name, own) => {
+    await account(member);
+    const tripId = (await db().selectFrom("trips").select("trip_id").limit(1).executeTakeFirst())?.trip_id ?? (await (await sim.rider(0)).book()).tripId;
+    await db().updateTable("trips").set({ card_available_on: null }).where("trip_id", "=", tripId).execute();
+    const payoutId = await pendingPayout(member, 2400);
+    await db().updateTable("payouts").set({ status: "paid" }).where("payout_id", "=", payoutId).execute();
+    await db().insertInto("card_transfer_items").values({ payout_id: payoutId, trip_id: tripId, driver_id: member.id, currency: "SEK", amount_minor: 2400, held: true, hold_reason: "unsettled", created_at: sim.clock.now }).execute();
+    const { period_start, period_end } = await period(payoutId);
+    await joined(own ? period_end : period_start);
+    await cardJobRun(db(), sim.clock.now);
+    expect(sent(payoutId)).toHaveLength(own ? 1 : 0);
+    expect(await alerts()).toHaveLength(own ? 0 : 1);
+    await leave();
+    expect((await hold()) === null).toBe(own);
+  });
+
+  it("leaves with only a payout from before joining: no hold, and it is sent", async () => {
+    await account(member);
+    const own = await pendingPayout(member);
+    await joined((await period(own)).period_end);
+    await leave();
+    expect(await hold()).toBeNull();
+    expect(await alerts()).toEqual([]);
+    await transferRun(db(), sim.clock.now);
+    expect((await payout(own)).status).toBe("paid");
+  });
+
+  it("joined and left in the same week: this week's money waits", async () => {
+    await db().insertInto("earnings_entries").values({ entry_id: newId("ern", sim.clock.now.getTime() + ++n), driver_id: member.id, trip_id: null, kind: "bonus", currency: "SEK", amount_minor: 900, gross_minor: null, commission_minor: null, cash_minor: null, payout_id: null, at: later(-MIN) }).execute();
+    await joined(later(-60 * MIN));
+    await leave();
+    expect(await hold()).not.toBeNull();
+  });
+
+  it("no joining time is known: everything waits", async () => {
+    await account(member);
+    const payoutId = await pendingPayout(member);
+    await joined(null);
+    await transferRun(db(), sim.clock.now);
+    expect((await payout(payoutId)).status).toBe("pending");
+    expect(await alerts()).toHaveLength(1);
+    expect((await admin.post(`/admin/payouts/${payoutId}/paid`, {})).status).toBe(409);
+    await leave();
+    expect(await hold()).not.toBeNull();
+  });
+
+  it("a company with no owner: its drivers are not the owner, so the money waits", async () => {
+    await account(member);
+    const payoutId = await pendingPayout(member);
+    await db().updateTable("fleets").set({ owner_driver_id: null }).where("fleet_id", "=", fleetId).execute();
+    await transferRun(db(), sim.clock.now);
+    expect((await payout(payoutId)).status).toBe("pending");
+    expect(await alerts()).toHaveLength(1);
+  });
+
+  it("left with company money, then joined again: the alert of the leaving stays open while the pause is on; it says what a release does", async () => {
+    await account(member);
+    const payoutId = await pendingPayout(member);
+    await leave();
+    await joined(sim.clock.now);
+    for (const m of [1, 2]) await transferRun(db(), later(m * MIN));
+    expect((await payout(payoutId)).status).toBe("pending");
+    const open = await alerts();
+    expect(open).toMatchObject([{ solved_at: null }]);
+    expect(open[0]!.detail).toContain("Releasing the pause sends ALL waiting money to the driver, also the part earned in the company. To pay the company instead: pay it outside and close the payout with Mark as paid.");
+    expect(open[0]!.detail!.length).toBeLessThanOrEqual(500);
   });
 });
 
