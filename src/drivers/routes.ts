@@ -36,7 +36,7 @@ import { driverPayMovera } from "./payRequest.js";
 
 import { requestAccountDeletion } from "../accounts/deletion.js";
 
-export type DriverDeps = { db: Db; jwtSecret: string; documentKey: DocumentKey; invites: InviteDeps; clock?: () => Date; router?: Router; stripe?: StripeApi | null };
+export type DriverDeps = { db: Db; jwtSecret: string; documentKey: DocumentKey; invites: InviteDeps; clock?: () => Date; router?: Router; stripe?: StripeApi | null; identityConnected?: boolean };
 
 /** Document uploads a driver may start per hour by default (deep fix 2026-11-02: admin CountryRules.limits.uploadsPerHour). */
 export const UPLOADS_PER_HOUR = 30;
@@ -76,7 +76,7 @@ export async function driverRoutes(app: FastifyInstance, deps: DriverDeps): Prom
     return { ...settings, country, documentTypes: documentTypes(settings) };
   };
   // G30: the line email_not_verified only for driver apps on contract 0.18.76 or later (X-Contract-Version).
-  const remindersOf = (request: FastifyRequest, row: Awaited<ReturnType<typeof loadDriver>>) => listReminders(deps.db, row, now(), { contractVersion: request.headers["x-contract-version"] });
+  const remindersOf = (request: FastifyRequest, row: Awaited<ReturnType<typeof loadDriver>>) => listReminders(deps.db, row, now(), { contractVersion: request.headers["x-contract-version"], identityConnected: deps.identityConnected === true });
 
   app.get(`${API_PREFIX}/driver/profile`, async (request) => {
     const who = await authenticate(request, guard, ["driver"]);

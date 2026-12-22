@@ -474,7 +474,7 @@ S["Incident"] = obj(OrderedDict([
     ("resolvedAt", ref("Timestamp")),
     ("resolution", s("v0.7.0: the closing note; 'position back' when the system closes a driver_silent incident.", maxLength=1000)),
     ("alarm", b("v0.12.0: the admin panel rings the alarm for this incident while it is open, and it escalates after escalateAfterSeconds untaken. "
-                "true for sos, driver_silent and a ride_check someone answered need_help; false for a no-answer ride_check (cases list, no sound).")),
+                "true for sos, driver_silent and a ride_check someone answered need_help; alarm: for a ride_check case opened by no answer, the zone's noAnswerAlarm at that moment; a case that was already open keeps its own alarm. A case with need_help always rings. Without it: cases list, no sound.")),
     ("rideCheck", {"allOf": [ref("IncidentRideCheck")], "description": "v0.12.0: only on kind ride_check."}),
 ]), ["incidentId", "kind", "severity", "status", "openedAt"])
 RC = SF["rideCheck"]
@@ -941,7 +941,7 @@ S["DispatchControlCommand"] = obj({"expectedVersion": i("Version of the control 
                                   ["expectedVersion", "paused", "mode"])
 S["SearchStep"] = obj({"id": s(minLength=1), "kind": s(enum=[k for k in DP["waitingKinds"] if k not in DP["skippedWaitingKinds"]]), "message": s(),
                        "extraMin": {"type": ["number", "null"]}, "at": ref("Timestamp")}, ["id", "kind", "message", "extraMin", "at"],
-                      "The latest rider-waiting step of the search (v0.5.1, contract.json#dispatch.searchStep). keep_waiting: the app asks Keep waiting / Stop (POST /trips/{tripId}/keep-waiting); busy: the search ended.")
+                      "The latest rider-waiting step of the search (v0.5.1, contract.json#dispatch.searchStep). keep_waiting: the app asks Keep waiting / Stop (POST /trips/{tripId}/keep-waiting); busy: a ride now goes on searching, it is only a message (noDriverNearby.liveNoEnd).")
 S["RaisePriceCommand"] = obj({"expectedVersion": i(minimum=1), "increase": ref("Money")}, ["expectedVersion", "increase"],
                              "The rider raises their offer while the search is on (owner decision 25, contract.json#dispatch.raisePrice): a positive amount in the trip's currency; "
                              "the new fare may not pass raisePrice.maxFactor × the quoted fare.")

@@ -249,6 +249,16 @@ const schema = z.object({
    * FCM push and serves GET /push/config. Unset or unusable: push is off, nothing else changes. Never logged.
    */
   FIREBASE_SERVICE_ACCOUNT: z.string().optional(),
+  /**
+   * Job 33: the proof that an identity scan comes from our own driver app (identity/appProof.ts). DRIVER_APP_IDS: the app ids
+   * believed, on both phones (a list, so the old and the new id can both be allowed). iPhone: the Apple Team ID and Apple's
+   * public App Attestation Root CA (PEM). Android: the Google service account JSON that may ask Play Integrity (secret, never
+   * logged). Read leniently: a missing or wrong one never stops the server, those scans then wait for a person.
+   */
+  DRIVER_APP_IDS: ids(),
+  APPLE_TEAM_ID: z.string().optional(),
+  APPLE_APP_ATTEST_ROOT_CA: z.string().optional(),
+  PLAY_INTEGRITY_SERVICE_ACCOUNT: z.string().optional(),
   /** Review of #337: HMAC key for the hashed driver/rider id in push failure lines. Unset: a plain hash. Never logged. */
   PUSH_LOG_HASH_KEY: z.string().min(16).optional(),
   CORS_ORIGINS: z

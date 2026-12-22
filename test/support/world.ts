@@ -8,6 +8,7 @@ import type { Translator } from "../../src/chat/translate.js";
 import { seedTestPhones } from "../../src/auth/testPhones.js";
 import { CONTRACTS_DIR } from "../../src/contract/contract.js";
 import type { Db } from "../../src/db/db.js";
+import type { IdentityProvider } from "../../src/identity/provider.js";
 import { readEnv } from "../../src/env.js";
 import type { LatLng, Router } from "../../src/maps/routing.js";
 import type { NearbyRoads } from "../../src/riders/nearbyRoads/engine.js";
@@ -21,7 +22,7 @@ export const fixedRouter: Router = { route: async (_points: LatLng[]) => ({ dist
 /** The test server's JWT secret (also the HMAC key of the rider's nearby cars, src/riders/nearby.ts). */
 export const WORLD_JWT_SECRET = "world-test-secret".padEnd(48, "w");
 
-export async function testWorld(db: Db, url: string, clock: { now: Date }, extra: { translator?: Translator; stripe?: StripeApi | null; hub?: NotificationHub; traffic?: Router | null; nearbyRoads?: NearbyRoads } = {}) {
+export async function testWorld(db: Db, url: string, clock: { now: Date }, extra: { translator?: Translator; stripe?: StripeApi | null; hub?: NotificationHub; traffic?: Router | null; nearbyRoads?: NearbyRoads; identity?: IdentityProvider | null } = {}) {
   await seedTestPhones(db);
   const pricing = JSON.parse(readFileSync(`${CONTRACTS_DIR}/fixtures/config/pricing_document.json`, "utf8"));
   await db.insertInto("config_live").values({ doc: "pricing", zone_id: "Z001", version: 1, document: JSON.stringify(pricing), published_at: clock.now, published_by: null }).execute();

@@ -55,6 +55,10 @@ Settings come from the environment (`src/env.ts`):
 | `JWT_SECRET` | Signs access tokens, at least 32 characters. Required on staging and production. | random per start |
 | `OSRM_URL` | Movera's own route service (e.g. `http://osrm:5000`). Unset: distances are estimated | none |
 | `GOOGLE_MAPS_API_KEY` | Address search through Google. Unset: address search answers `503` | none |
+| `DRIVER_APP_IDS` | Identity check (job 33): the driver app ids believed in the app proof, on both phones, comma separated (`com.movera.driver`; the old id beside it during the change). Unset, with the three below: production believes no phone (a person decides every scan), staging uses the stand-in | none |
+| `APPLE_TEAM_ID` | iPhone app proof: the Apple Team ID | none |
+| `APPLE_APP_ATTEST_ROOT_CA` | iPhone app proof: Apple's public "App Attestation Root CA" as PEM text | none |
+| `PLAY_INTEGRITY_SERVICE_ACCOUNT` | Android app proof: the Google service account JSON that may ask Play Integrity. Secret, never logged | none |
 | `FIREBASE_SERVICE_ACCOUNT` | Push (contract v0.18.3 R7): the Firebase service account JSON. Every bell notice is also sent through FCM HTTP v1 after its command commits (one retry; dead tokens removed; riders with `consents.rideUpdates` false get none), and `GET /push/config?app=driver\|rider` serves the public web config of the Firebase web apps "Movera Driver web" / "Movera Rider web". Never logged. Unset or unusable: push is off | none |
 | `PUSH_LOG_HASH_KEY` | HMAC key (16+ characters, e.g. `openssl rand -base64 32`) for the hashed driver/rider id in push failure log lines. Never logged. Unset: a plain salted hash | none |
 | `APPLE_CLIENT_IDS`, `GOOGLE_CLIENT_IDS` | Apple / Google sign-in (contract §8): the client ids the apps' identity tokens are issued for, comma-separated (Apple: bundle ids / service id; Google: OAuth client ids). Unset: that provider answers `503` `provider_not_configured` and the apps show the button as coming soon | none |
