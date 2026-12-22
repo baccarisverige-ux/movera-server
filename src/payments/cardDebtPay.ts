@@ -10,7 +10,7 @@ import {
 import { notBackedOff, noteFailure, noteSuccess, OpBusy, plannedOp, type OpRow } from "./cardOps.js";
 import { sql } from "kysely";
 import { chargeable, type StripeCardApi } from "./stripe.js";
-import { dropSmallDebts } from "./cardDebtSmall.js";
+import { dropSmallDebt } from "./cardDebtSmall.js";
 import "./cardSchema.js";
 
 /**
@@ -86,7 +86,7 @@ export async function payCardDebtNow(db: Db, card: StripeCardApi, riderId: strin
   if (body.paymentIntentId) return adopt(db, card, d, key, body.paymentIntentId, riderId, now).then(view);
   if (before && before.status === "pending" && before.stripeId) throw actionRequired(before.stripeId);
   if (d.status === "disputed") throw new ApiError("conflict", "Our support team is looking at this amount.", { reason: "card_debt_disputed" });
-  if (!chargeable(d.amount_minor, d.currency)) await dropSmallDebts(db, now); // made before the rule: dropped now, nothing to pay
+  if (!chargeable(d.amount_minor, d.currency)) await db.transaction().execute((trx) => dropSmallDebt(trx, d.debt_id, now)); // made before the rule: this one is dropped now, nothing to pay
   if ((d.status !== "open" && d.status !== "next_payment") || !chargeable(d.amount_minor, d.currency)) throw new ApiError("conflict", "This amount is already paid.", { reason: "card_debt_not_open" });
   // The card must be the rider's own (as placeCardHold): a saved card, or an Apple / Google Pay method on her customer.
   // Fable step-5 FIX 1: a saved card must be hers and not removed; any other method (a fresh Apple / Google Pay method from

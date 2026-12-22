@@ -5,7 +5,7 @@ import { queueTripRefund } from "../../src/payments/cardRefund.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { STRIPE_MINIMUM_MINOR, StripeRefused, chargeable } from "../../src/payments/stripe.js";
 import { Sim, type Admin, type Json, type Rider } from "../e2e/harness.js";
-import { insertTrip } from "../support/seed.js";
+import { insertRider, insertTrip } from "../support/seed.js";
 import { cardFake } from "./cardFake.js";
 
 /**
@@ -124,6 +124,18 @@ describe("a rest that becomes that small", () => {
     await cardJobRun(db(), new Date(t0.getTime() + DAY));
     expect([(await debtOf(a!))!.status, (await debtOf(b!))!.status, (await debtOf(c!))!.status]).toEqual(["written_off", "written_off", "disputed"]);
     expect([(await audits(a!)).length, fake.ops("charge").length, (await messages()).length]).toEqual([1, 0, 0]);
+  });
+  it("Pay now drops only the paying rider's own debt: another rider's small debt, and her own other one, stay for the card job", async () => {
+    const mine = await openDebt(20);
+    const alsoMine = await openDebt(30);
+    const other = await openDebt(40);
+    const otherRider = await insertRider(db());
+    await db().updateTable("rider_card_debts").set({ rider_id: otherRider }).where("trip_id", "=", other).execute();
+    expect((await rider.post(`/rider/card-debts/${other}/pay`, { paymentMethodId: pm() })).status).toBe(404);
+    expect((await debtOf(other))!.status).toBe("open");
+    const res = await rider.post(`/rider/card-debts/${mine}/pay`, { paymentMethodId: pm() });
+    expect([res.status, res.body["reason"]]).toEqual([409, "card_debt_not_open"]);
+    expect(await Promise.all([mine, alsoMine, other].map(async (t) => (await debtOf(t))!.status))).toEqual(["written_off", "open", "open"]);
   });
   it("a charge of 7.00 is out while a refund leaves 1.00: Stripe says paid later: 6.00 goes back to the card", async () => {
     const tripId = await openDebt(700);
