@@ -348,12 +348,12 @@ describe("the offer comes back: from the admin's save to the driver", () => {
     for (let i = 0; i < 3; i++) {
       await database.db.transaction().execute((trx) => scheduleTimer(trx, { kind: ROUND, refId: tripId, dueAt: clock.now, payload: {} }));
       await worker.runDue();
-      const offer = await database.db.selectFrom("offers").select(["offer_id", "driver_id"]).where("trip_id", "=", tripId).where("status", "=", "open").executeTakeFirstOrThrow();
+      const offer = await database.db.selectFrom("offers").select(["offer_id", "driver_id", "kind"]).where("trip_id", "=", tripId).where("status", "=", "open").executeTakeFirstOrThrow();
       const who = ALL.find((k) => drivers[k].id === offer.driver_id)!;
-      got.push(who);
+      got.push(`${who} ${offer.kind}`);
       clock.now = new Date(clock.now.getTime() + 3000);
       expect((await call(app, "POST", `/offers/${offer.offer_id}/decline`, drivers[who].headers, { expectedVersion: 1 })).statusCode).toBe(200);
     }
-    expect(got).toEqual(["A", "B", "A"]);
+    expect(got).toEqual(["A exclusive", "B exclusive", "A exclusive"]);
   });
 });

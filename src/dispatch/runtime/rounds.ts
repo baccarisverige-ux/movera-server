@@ -15,6 +15,7 @@ import { loadOffer, offerView, riderRatingForOffer, FeedQueue } from "./offers.j
 import { positiveSeconds } from "./adminOffers.js";
 import { QUEUE_REASON, queueMayPick, queuePick } from "../../airportQueue/service.js";
 import { oldPositionSecondsOf } from "../oldPosition.js";
+import { gateCandidates, reofferGate, reofferOf } from "../reoffer.js";
 
 /* ---------------------------------------------------------------- rounds */
 
@@ -90,10 +91,16 @@ export async function runRound(trx: Trx, tripId: string, now: Date, queue: FeedQ
   const passedRows = await trx.selectFrom("offers").select(["driver_id", sql<string>`count(*)`.as("n")]).where("trip_id", "=", tripId).where("status", "in", ["declined", "expired"]).where("sent_at", ">=", search.started_at).groupBy("driver_id").execute();
   const passed = new Set(passedRows.map((r) => r.driver_id));
   const spent = new Set(passedRows.filter((r) => Number(r.n) >= reaskLimitOf(doc)).map((r) => r.driver_id));
+  // Job 34 A1 "the offer comes back" (DispatchDocument.reoffer): who said no, when, and who got the ride after them, from
+  // this search's offers (rule 33). Without the setting nothing is read here and nothing below changes.
+  const comeback = reofferOf(doc);
+  const gate = comeback === null ? null
+    : reofferGate(comeback, await trx.selectFrom("offers").select(["driver_id", "kind", "status", "sent_at", "answered_at", "expires_at"]).where("trip_id", "=", tripId).where("sent_at", ">=", search.started_at).execute(), now, spent);
   const far = farReachKm(doc);
   // A wait is radar.seconds (exclusive.seconds with Radar off), contract.json ranges radar.seconds 5–120: 0 s is not a
   // contract value and would spin the round timer, so the same guard applies (checker M2, 2026-11-01).
-  const waitRound = (seconds: number) => scheduleTimer(trx, { kind: ROUND, refId: tripId, dueAt: new Date(Math.min(now.getTime() + positiveSeconds(seconds, 15) * 1000, search.end_at.getTime())), payload: {} });
+  // A driver held back by reoffer.waitSeconds is looked at again when his wait ends, not later.
+  const waitRound = (seconds: number) => scheduleTimer(trx, { kind: ROUND, refId: tripId, dueAt: new Date(Math.min(now.getTime() + positiveSeconds(seconds, 15) * 1000, search.end_at.getTime(), gate?.nextAt ?? Infinity)), payload: {} });
   // Job 1 (fix plan R1 d): drivers beyond the widest step are never read (they are out of range for every round).
   // v0.18.39 §63: once the search took its far step (state.far), the widest step is limits.farReachKm.
   const poolFor = async (rules: DispatchDoc, read?: PoolRows) => {
@@ -108,7 +115,10 @@ export async function runRound(trx: Trx, tripId: string, now: Date, queue: FeedQ
   // written and scheduled as below without reading them. Not taken when the far step may still come (it re-plans), a
   // driver on a trip is in the box (his km needs onTripReach), or the pickup is in an on airport queue area (queuePick).
   const boxFree = options.readFactsAlways || (!state.far && far !== null) ? null : freeRowsAsCandidates(box, now, spent);
-  const sure = boxFree === null ? null : certainWait(rules, state, rank(rules, boxFree, trip.category_id));
+  // With reoffer: everyone who could come back in this round is in (0 others first), so a sure wait holds for each of
+  // the plans below too.
+  const boxOpen = boxFree !== null && gate !== null ? gateCandidates(boxFree, gate, 0) : boxFree;
+  const sure = boxOpen === null ? null : certainWait(rules, state, rank(rules, boxOpen, trip.category_id));
   if (sure !== null && !(await queueMayPick(trx, trip))) {
     await trx.updateTable("searches").set({ state: JSON.stringify(sure.state), rounds: search.rounds + 1, updated_at: now }).where("trip_id", "=", tripId).execute();
     await waitRound(sure.round.seconds);
@@ -120,7 +130,9 @@ export async function runRound(trx: Trx, tripId: string, now: Date, queue: FeedQ
   // first driver in the airport queue (DB order) who passed this round's filter; the round then locks and re-checks him.
   const queued = await queuePick(trx, trip, pool.candidates.map((c) => c.driverId), now);
   const queueOk = queued !== null && (await lockAndRecheck(trx, [queued.driverId], pool.bookedNext)).size === 0;
-  const plan = async (r: DispatchDoc, s: SearchState) => planRound(r, s, await smartOrder(trx, trip, rank(r, pool.candidates, trip.category_id), now));
+  let others = gate?.rules.othersFirst ?? 0;
+  const plan = async (r: DispatchDoc, s: SearchState) => planRound(r, s, await smartOrder(trx, trip, rank(r, gate === null ? pool.candidates : gateCandidates(pool.candidates, gate, others), trip.category_id), now));
+  let from = state;
   let planned = queueOk
     ? { state, round: { type: "offer" as const, kind: "exclusive" as const, radiusKm: pool.meta.get(queued.driverId)!.km, driverIds: [queued.driverId], reasonCode: QUEUE_REASON } }
     : await plan(rules, state);
@@ -129,7 +141,15 @@ export async function runRound(trx: Trx, tripId: string, now: Date, queue: FeedQ
     // the repeat rounds go on at that reach from now on (SearchState.far, stored with the trip row locked).
     rules = farDoc(doc, far);
     pool = await poolFor(rules);
-    planned = await plan(rules, { ...state, repeat: true, far: true });
+    from = { ...state, repeat: true, far: true };
+    planned = await plan(rules, from);
+  }
+  // reoffer.othersFirst: nobody can be asked now (and nobody's ask-again wait has begun), so a comeback needs one other
+  // driver less, again and again until somebody can be asked: the driver with the most others after him comes first.
+  while (others > 0 && planned.round.type === "wait" && !(planned.state.again && !from.again)) {
+    others -= 1;
+    const next = await plan(rules, from);
+    if (next.round.type === "offer" || (next.state.again && !from.again)) planned = next;
   }
   await trx.updateTable("searches").set({ state: JSON.stringify(planned.state), rounds: search.rounds + 1, updated_at: now }).where("trip_id", "=", tripId).execute();
   let round: typeof planned.round = planned.round;
