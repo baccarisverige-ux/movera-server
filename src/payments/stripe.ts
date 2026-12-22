@@ -180,6 +180,9 @@ export interface StripeCardApi {
 }
 
 /** The Stripe client from the server env, or null (off) unless stripeKeyStatus gives test or live. */
+/** findRefundByOp reads at most this many pages of 100 refunds, then throws (never "not found"). */
+export const REFUND_LOOKUP_PAGE_CAP = 20;
+
 export function stripeFromEnv(env: StripeEnv, fetcher: typeof fetch = fetch): StripeApi | null {
   const status = stripeKeyStatus(env);
   if (status.mode === "off") return null;
@@ -429,9 +432,19 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
       }
     },
     async findRefundByOp(paymentIntentId, opKey) {
-      const list = await get(`refunds?payment_intent=${encodeURIComponent(paymentIntentId)}&limit=100`);
-      const found = ((list["data"] ?? []) as Array<Record<string, unknown>>).find((r) => ((r["metadata"] ?? {}) as Record<string, unknown>)["op"] === opKey);
-      return found ? { id: String(found["id"]) } : null;
+      // L-STEP9E-REFUND-PAGING: follow Stripe's pages (has_more / starting_after) until found or the list ends. A hard
+      // page cap stops a runaway loop; hitting it throws, so a refund past the cap is never reported as "not found".
+      let after: string | null = null;
+      for (let page = 0; page < REFUND_LOOKUP_PAGE_CAP; page++) {
+        const list = await get(`refunds?payment_intent=${encodeURIComponent(paymentIntentId)}&limit=100${after ? `&starting_after=${encodeURIComponent(after)}` : ""}`);
+        const data = (list["data"] ?? []) as Array<Record<string, unknown>>;
+        const found = data.find((r) => ((r["metadata"] ?? {}) as Record<string, unknown>)["op"] === opKey);
+        if (found) return { id: String(found["id"]) };
+        const last = data[data.length - 1];
+        if (list["has_more"] !== true || !last) return null;
+        after = String(last["id"]);
+      }
+      throw new Error(`Stripe refund lookup hit the page cap (${REFUND_LOOKUP_PAGE_CAP} pages) for ${paymentIntentId}: result unknown.`);
     },
   };
 }
