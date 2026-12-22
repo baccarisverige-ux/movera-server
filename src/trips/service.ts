@@ -439,6 +439,9 @@ export async function movePickup(trx: Trx, riderId: string, tripId: string, body
   const updated = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
   const sequence = Number(updated.sequence) + 1;
   await appendTripEvent(trx, { tripId, kind: "pickup_moved", version, occurredAt: now, projection: tripProjection(updated, "admin", { forEvent: true, sequence, now }) });
+  // Row LIVE-11 (M8b, choice 1): the admin's live line publishes only status, driver, zone and payment changes by trigger
+  // (migrations/0067); a moved pickup is told here, in the same transaction, as the trip.changed the admin page reads.
+  await sql`SELECT admin_live_publish('trip.changed', ${tripId}, ${updated.zone_id})`.execute(trx);
   return { ...updated, sequence: String(sequence) };
 }
 
