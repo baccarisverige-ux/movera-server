@@ -86,21 +86,24 @@ describe("C1 a card refund is paid once: back to the card, never also to the wal
     expect(fake.refunds.reduce((a, r) => a + (r.amountMinor ?? 0), 0)).toBe(100);
   });
 
-  it("a refund partly on card (card 150 of a 200 fare, wallet 50; refund 200): the card part is card, only the rest 50 is choosable", async () => {
+  it("a refund partly on card (card 150 of a 200 fare, wallet 50; refund 200): the card part is card, the credit part 50 is back on her credit at once", async () => {
     const tripId = await capturedCardTrip(200, 300, 50);
+    const before = await walletOf(rider.id);
     await refund(tripId, 200);
     const rows = await refundsOf(tripId);
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toMatchObject({ amount: sek(50), destination: null, choices: ["wallet", "swish", "bank"] });
+    // Owner 2026-12-15 (audit finding 9): the credit part goes back to her credit at once, nothing to choose.
+    expect(rows[0]).toMatchObject({ amount: sek(50), destination: "wallet" });
+    expect(rows[0]).not.toHaveProperty("choices");
     expect(rows[1]).toMatchObject({ amount: sek(150), destination: "card" });
     expect(rows[1]).not.toHaveProperty("choices");
-    const before = await walletOf(rider.id);
+    expect(await walletOf(rider.id)).toBe(before + 50);
     expect((await rider.post(`/rider/refunds/${String(rows[1]!["refundId"])}/destination`, { method: "wallet" })).status).toBe(409);
-    expect((await rider.post(`/rider/refunds/${String(rows[0]!["refundId"])}/destination`, { method: "wallet" })).status).toBe(200);
+    expect((await rider.post(`/rider/refunds/${String(rows[0]!["refundId"])}/destination`, { method: "wallet" })).status).toBe(409);
     expect(await walletOf(rider.id)).toBe(before + 50);
     await sweep();
     expect(fake.refunds.reduce((a, r) => a + (r.amountMinor ?? 0), 0)).toBe(150);
-    // Fable: the admin's refund list (read again) shows both rows (the rest now chosen: wallet); the audit keeps the full amount the admin typed.
+    // Fable: the admin's refund list (read again) shows both rows (the credit part: wallet); the audit keeps the full amount the admin typed.
     const listed = await owner.get(`/admin/refunds?tripId=${tripId}`);
     expect(listed.status).toBe(200);
     expect((listed.body["items"] as Array<{ amount: { amountMinor: number }; destination: string | null }>).map((r) => [r.amount.amountMinor, r.destination]).sort()).toEqual([[150, "card"], [50, "wallet"]].sort());

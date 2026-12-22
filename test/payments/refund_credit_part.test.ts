@@ -99,6 +99,27 @@ describe("9: the part paid with Movera credit goes back as Movera credit", () =>
     expect(await walletNow()).toBe(before + 5_000);
   });
 
+  it("a refund made before this rule and still waiting, on a ride paid only with credit: only credit can be chosen", async () => {
+    const waiting = async (id: string) => {
+      await sim.db.insertInto("refunds").values({ refund_id: `rfd_old_${id}`, trip_id: id, rider_id: rider.id, currency: "SEK", amount_minor: 4_000, reason: "old", status: "done", created_by: "adm_test", created_at: sim.clock.now } as never).execute();
+      return `/rider/refunds/rfd_old_${id}/destination`;
+    };
+    const swish = { method: "swish", swish: { phone: "+46701234567" } };
+    const id = await paidRide("cash", 0, 10_000);
+    const path = await waiting(id);
+    expect(await seen(id)).toEqual([[4_000, null, ["wallet"]]]);
+    const no = await rider.post(path, swish);
+    expect([no.status, no.body["reason"]]).toEqual([400, "method_not_available"]);
+    const before = await walletNow();
+    expect((await rider.post(path, { method: "wallet" })).status).toBe(200);
+    expect(await walletNow()).toBe(before + 4_000);
+    // A mixed ride's old refund keeps her choice.
+    const mixed = await paidRide("cash", 6_000, 4_000);
+    const other = await waiting(mixed);
+    expect(await seen(mixed)).toEqual([[4_000, null, CHOICES]]);
+    expect((await rider.post(other, swish)).status).toBe(200);
+  });
+
   it("stays: a ride with no credit in it: hers to choose (in the car) or back to the card", async () => {
     const cash = await paidRide("cash", 10_000, 0);
     await refund(cash, 4_000);

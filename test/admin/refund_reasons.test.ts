@@ -259,6 +259,24 @@ describe("F1: an open INQUIRY (warning_*) is not a dispute; the driver's share i
     expect((await refund(owner, w, 1000, { reasonCode: "goodwill" })).status).toBe(201);
   });
 
+  it("driver_fault on a ride paid in the car and with Movera credit: two rows, the share taken once (also in two parts), the reason shown to him once", async () => {
+    const mixed = async () => {
+      const id = await completedTrip();
+      const t = await db().selectFrom("trips").select(["fare_minor", "driver_earnings_minor"]).where("trip_id", "=", id).executeTakeFirstOrThrow();
+      await db().updateTable("trips").set({ wallet_applied_minor: 4_000, cash_collected_minor: Number(t.fare_minor) - 4_000 }).where("trip_id", "=", id).execute();
+      return { id, fare: Number(t.fare_minor), whole: Number(t.driver_earnings_minor) };
+    };
+    const a = await mixed();
+    expect((await refund(owner, a.id, a.fare, { reasonCode: "driver_fault" })).status).toBe(201);
+    expect((await refundRows(a.id)).map((r) => [r.fromDriver, r.share]).sort((x, y) => Number(x[1]) - Number(y[1]))).toEqual([[true, 0], [true, a.whole]]);
+    expect(await takeBacks(a.id)).toEqual([{ amount: -a.whole, payoutId: null }]);
+    expect((await driver.get(`/driver/trips/${a.id}/details`)).body["summary"]["driverAdjustments"]).toMatchObject({ reasons: ["detour"] });
+    expect(await db().selectFrom("notifications").select("kind").where("kind", "=", "driver_refund_taken").where("trip_id", "=", a.id).execute()).toHaveLength(1);
+    const b = await mixed();
+    for (const part of [b.fare - 2_001, 2_001]) expect((await refund(owner, b.id, part, { reasonCode: "driver_fault" })).status).toBe(201);
+    expect((await takeBacks(b.id)).reduce((sum, e) => sum + e.amount, 0)).toBe(-b.whole);
+  });
+
   it("inquiry open → full refund driver_fault → the bank escalates and the dispute is LOST for the same money → the trip share is taken once", async () => {
     const t = await completedTrip();
     const intent = `pi_f1_${t}`;

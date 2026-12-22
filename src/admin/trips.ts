@@ -2,6 +2,7 @@ import { exponentOf, moneyText, type CurrencyCode } from "../rules/money.js";
 import { queueTripRefund } from "../payments/rideCard.js";
 import { cardNeverPaid, cardPays, noHoldFrom, paidByRider, settlesWithoutHold } from "../payments/cardPays.js";
 import { isCardMethod } from "../payments/cardZone.js";
+import { creditPartOf } from "../payments/creditPart.js";
 import { tripTerms } from "../trips/ride.js";
 import { notify } from "../notifications/service.js";
 import { sql } from "kysely";
@@ -613,6 +614,7 @@ async function refundRoom(ex: Executor, trip: TripRow, amount: Money, now: Date)
 }
 
 async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: Date, approved = false): Promise<Record<string, unknown>> {
+  await lockRiderOfTrip(trx, p.tripId); // v0.18.136 lock order: the rider before the trip (a credit part moves her balance)
   const trip = await lockTrip(trx, p.tripId);
   // Deep fix 2026-11-02 (g7-g9 M4): an approved refund reads the trip as it is at approval (a note or pay change since
   // the request moved the version); the money rules (refundRoom) are checked again on that row.
@@ -620,15 +622,19 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
   const { paid, left } = await refundRoom(trx, trip, p.amount, now);
   // Fable security C1 (contract.json#cardPayments.refundDestinationCard): the card part is settled FIRST, in this
   // transaction, and its row is written with destination card (no rider choice), so the same money can never also go to
-  // the wallet / Swish / bank. Only the rest (e.g. the wallet part of a card ride, or a pay-in-car refund) is a row with
-  // destination null that the rider chooses for.
+  // the wallet / Swish / bank. The credit part (payments/creditPart.ts) is a row with destination wallet, put on her credit
+  // here and now. Only the rest (paid in the car) is a row with destination null that the rider chooses for.
   const cardPart = await cardPartOfRefund(trx, trip, p.amount.amountMinor, now);
-  const rows: Array<{ id: string; amount: number; destination: "card" | null }> = [];
+  const creditPart = await creditPartOf(trx, trip, p.amount.amountMinor - cardPart);
+  const chosenPart = p.amount.amountMinor - cardPart - creditPart;
+  const rows: Array<{ id: string; amount: number; destination: "card" | "wallet" | null }> = [];
   if (cardPart > 0) rows.push({ id: newId("rfd", now.getTime()), amount: cardPart, destination: "card" });
-  if (p.amount.amountMinor - cardPart > 0) rows.push({ id: newId("rfd", now.getTime()), amount: p.amount.amountMinor - cardPart, destination: null });
+  if (chosenPart > 0) rows.push({ id: newId("rfd", now.getTime()), amount: chosenPart, destination: null });
+  if (creditPart > 0) rows.push({ id: newId("rfd", now.getTime()), amount: creditPart, destination: "wallet" });
   for (const r of rows) {
     await trx.insertInto("refunds").values({ refund_id: r.id, trip_id: trip.trip_id, rider_id: trip.rider_id, currency: trip.currency, amount_minor: r.amount, reason: p.reason, status: "done", approval_id: null, from_driver: takesFromDriver(p), reason_code: p.reasonCode ?? null, destination: r.destination, payout_to: null, payout_status: null, created_by: createdBy, created_at: now }).execute();
   }
+  if (creditPart > 0) await creditWallet(trx, trip.rider_id, { amountMinor: creditPart, currency: trip.currency }, trip.trip_id, now);
   // The admin's answer (and the driver notice) name the card row when there is one.
   const refundId = rows[0]!.id;
   // "Take from driver": the driver loses their share of the refunded money (owner decision 31).
