@@ -1,0 +1,42 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { fakeOsrm, Sim, type Rider } from "../e2e/harness.js";
+
+/** Plan job 19, package S-now point 2: a support message of only spaces is refused, on a new ticket and on an old one. */
+let sim: Sim;
+let osrm: Awaited<ReturnType<typeof fakeOsrm>>;
+let rider: Rider;
+
+beforeAll(async () => {
+  osrm = await fakeOsrm({ distance: 8000, duration: 1080 });
+  sim = await Sim.start({ osrmUrl: osrm.url });
+  rider = await sim.rider(0);
+});
+afterAll(async () => {
+  await sim.stop();
+  await osrm.close();
+});
+
+const BLANK = " \n\t  ";
+const ticket = { category: "help", subject: "Help", text: "I need help." };
+
+describe("a message of only spaces", () => {
+  it("is refused as the text or the subject of a new ticket; no ticket is made", async () => {
+    for (const body of [{ ...ticket, text: BLANK }, { ...ticket, subject: BLANK }]) {
+      const res = await rider.post("/support/tickets", body);
+      expect(res.status).toBe(400);
+      expect(res.body["reason"]).toBe("invalid_ticket_body");
+    }
+    expect((await rider.get("/support/tickets")).body["items"]).toHaveLength(0);
+  });
+
+  it("is refused on an open ticket; a real message is stored without the spaces around it", async () => {
+    const opened = await rider.post("/support/tickets", { ...ticket, text: "  I need help.\n" });
+    expect(opened.status).toBe(201);
+    expect(opened.body["messages"]).toMatchObject([{ text: "I need help." }]);
+    const path = `/support/tickets/${opened.body["ticketId"] as string}/messages`;
+    expect((await rider.post(path, { text: BLANK })).status).toBe(400);
+    const written = await rider.post(path, { text: " Line one\n\nLine two " });
+    expect(written.status).toBe(201);
+    expect(written.body["messages"]).toMatchObject([{ text: "I need help." }, { text: "Line one\n\nLine two" }]);
+  });
+});
