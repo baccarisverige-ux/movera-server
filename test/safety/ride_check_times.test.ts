@@ -257,8 +257,9 @@ describe("off route: false alarms", () => {
     const here = { lat: 59.3326, lng: 18.13 };
     await sends(60, () => fixAt(here));
     expect(await asked(tripId)).toEqual([]);
-    // The rider's new destination is accepted (routeChange.ts sets the new drop-off and clears the kept route).
-    await sim.db.updateTable("trips").set({ dropoff: JSON.stringify({ address: "South", lat: 59.27, lng: 18.0649 }), planned_route: null, route_polyline: null }).where("trip_id", "=", tripId).execute();
+    // The rider's new destination is accepted: routeChange.ts sets the new drop-off, clears the kept route and writes
+    // route_change accepted + answeredAt (so the trip now starts from where the car is, D14).
+    await sim.db.updateTable("trips").set({ dropoff: JSON.stringify({ address: "South", lat: 59.27, lng: 18.0649 }), planned_route: null, route_polyline: null, route_change: JSON.stringify({ status: "accepted", answeredAt: iso() }) }).where("trip_id", "=", tripId).execute();
     pass(35);
     await sends(30, () => fixAt(here));
     expect(await asked(tripId)).toEqual([]);
