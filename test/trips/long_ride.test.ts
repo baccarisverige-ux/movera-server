@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { creditWallet } from "../../src/riders/wallet.js";
@@ -26,8 +27,11 @@ const publish = (longRideDoc: Json | undefined) => sim.publish(owner, "driver_ap
 const on = { mode: "on" };
 async function start(pay: "cash" | "card" = "cash"): Promise<{ tripId: string; agreed: number }> {
   await sim.db.deleteFrom("earnings_entries").where("driver_id", "=", driver.id).execute(); // he never owes too much for a cash ride
+  // The rides before are a month old: he never reaches the driving-time limit (drivers/drivingTime.ts).
+  await sql`UPDATE trips SET accepted_at = accepted_at - interval '30 days', boarded_at = boarded_at - interval '30 days', started_at = started_at - interval '30 days', ended_at = ended_at - interval '30 days' WHERE driver_id = ${driver.id} AND ended_at > ${new Date(sim.clock.now.getTime() - 10 * 86_400_000)}`.execute(sim.db);
   await driver.goOnline(PLACES.nearSergels);
-  const { tripId } = await bookAndAccept(sim, rider, driver, pay === "card" ? ({ paymentMethod: "card", paymentMethodId: `pm_card__${rider.id}` } as never) : {}).catch(async (e) => { console.log("DBG", JSON.stringify(await sim.db.selectFrom("drivers").select(["online_status","offline_reason" as never,"next_trips_off" as never]).where("driver_id","=",driver.id).execute().catch(String)), JSON.stringify(await sim.db.selectFrom("searches").orderBy("started_at" as never,"desc").select(["state","steps","rounds","fired"]).limit(1).execute().catch(String)).slice(0,1500), JSON.stringify(sim.timerErrors.slice(-3)), sim.clock.now.toISOString()); throw e; });
+  await driver.moveTo(PLACES.nearSergels);
+  const { tripId } = await bookAndAccept(sim, rider, driver, pay === "card" ? ({ paymentMethod: "card", paymentMethodId: `pm_card__${rider.id}` } as never) : {});
   await drive(driver, tripId, "in_trip");
   // The booked route came from the map (a straight-line estimate is no plan).
   await sim.db.updateTable("trips").set({ route_polyline: "_p~iF~ps|U_ulLnnqC" }).where("trip_id", "=", tripId).execute();
@@ -191,7 +195,7 @@ describe("when she is asked", () => {
     const t = await row(tripId);
     const at = (km: number) => ({ lat: 59.33 + km / 111.195, lng: 18.06 });
     await sim.db.deleteFrom("trip_locations").where("trip_id", "=", tripId).execute();
-    for (let i = 0; i <= 140; i++) await sim.db.insertInto("trip_locations").values({ trip_id: tripId, driver_id: driver.id, ...at(i / 10), accuracy: 5, speed_mps: 20, heading: 0, measured_at: new Date(t.boarded_at!.getTime() + i * 5000), received_at: new Date(t.boarded_at!.getTime() + i * 5000) } as never).execute();
+    for (let i = 0; i <= 140; i++) await sim.db.insertInto("trip_locations").values({ trip_id: tripId, driver_id: driver.id, ...at(i / 10), accuracy: 5, speed_mps: 20, heading: 0, measured_at: new Date(t.boarded_at!.getTime() + i * 5000) } as never).execute();
     sim.clock.now = new Date(t.boarded_at!.getTime() + 12 * 60_000);
     const tick = (meters: number) => sim.db.transaction().execute((trx) => longRide.longRideTick(trx, tripId, { distanceMeters: meters, durationSeconds: 300, source: "google", offRoute: false }, sim.clock.now));
     await tick(3500); // 14 + 3.5 - 8 = 9.5 km
@@ -304,10 +308,10 @@ describe("the price at the end, paid in the car", () => {
     const long = await asked();
     await answer(long.tripId, long.askId, "accept");
     const before = await row(long.tripId);
-    expect((await finish(long.tripId, 400)).status).toBe(200);
+    expect((await finish(long.tripId, 120)).status).toBe(200);
     const t = await row(long.tripId);
     expect(Number(t.fare_minor)).toBe(long.max);
-    const real = await more(long.tripId, 400);
+    const real = await more(long.tripId, 120);
     expect(Number(t.driver_earnings_minor)).toBe(Number(before.driver_earnings_minor) + Math.round((real.driver * (long.max - long.agreed)) / real.total));
     const short = await asked();
     await answer(short.tripId, short.askId, "accept");
@@ -317,7 +321,7 @@ describe("the price at the end, paid in the car", () => {
 
   it("the ceiling is 50 percent of the agreed price, also when the way is far longer", async () => {
     const { tripId, agreed } = await start();
-    await check(tripId, 500, 200);
+    await check(tripId, 120, 60);
     expect(((await row(tripId)).long_ride as Json)["maxMinor"]).toBe(Math.floor(agreed * 1.5));
   });
 

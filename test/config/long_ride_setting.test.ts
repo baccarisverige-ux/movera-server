@@ -29,7 +29,7 @@ const URL_ = "/admin/config/driver_app_config";
 const read = async (s: Scope) => (await call(app, "GET", `${URL_}?${q(s)}`, sup)).json() as { version?: number; liveVersion?: number; document?: Doc };
 const put = async (who: Record<string, string>, s: Scope, change: (d: Doc) => Doc, extra: Doc = {}) => {
   const now = await read(s);
-  return call(app, "PUT", URL_, who, { ...s, expectedVersion: now.version ?? 1, document: change(structuredClone(now.document ?? sample())), ...extra });
+  return call(app, "PUT", URL_, who, { ...s, expectedVersion: now.version ?? 1, document: { ...change(structuredClone(now.document ?? sample())), zoneId: "zoneId" in s ? s.zoneId : `standard-${s.country}` }, ...extra });
 };
 const publish = async (who: Record<string, string>, s: Scope) => call(app, "POST", `${URL_}/publish`, who, { ...s, expectedVersion: (await read(s)).version });
 async function set(s: Scope, longRide: Doc | undefined): Promise<number> {
