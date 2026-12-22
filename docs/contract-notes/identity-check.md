@@ -13,16 +13,23 @@ Nothing in `contracts/` was changed. Additive only; the API number stays.
 | `PUT /admin/identity/settings/{country}` | admin, `settings.publish` | body `{ enabled }`, answer `IdentitySetting` |
 | `GET /admin/identity/reviews?cursor&limit` | admin, `documents.approve` | `{ items: IdentityReview[], nextCursor }` |
 
-Every POST and PUT takes an `Idempotency-Key`. Support answers a review with the call that exists today,
-`POST /admin/drivers/{driverId}/documents/info_session/check`; no new call is needed for it.
+Every POST and PUT takes an `Idempotency-Key`. Staff answer a waiting scan with the call that exists today,
+`POST /admin/drivers/{driverId}/documents/info_session/check` (approved, or rejected with a note = three new tries).
+
+## The finish request (multipart/form-data)
+
+- 4 to 6 file parts, JPEG, at most 200 KB each, in the order taken. The part's NAME says what it shows:
+  `front`, `right`, `left`, `up` or `down` (`IdentityFrameLabel`). `front` may be sent anywhere; the turns must be the asked ones.
+- the text field `attestation`: the app attestation token, made for this `sessionId`, at most 16 KB.
 
 ## Schemas
 
-- `IdentityResult`: `passed` | `retry` | `sent_to_support`
-- `IdentitySessionStarted`: `sessionId`, `provider`, `providerSessionId`, `triesLeft`
+- `IdentityStep`: `right` | `left` | `up` | `down`
+- `IdentityResult`: `passed` | `retry` | `sent_to_support`. **`passed` = the scan is ready and waits for a person; it is NOT approved.**
+- `IdentitySessionStarted`: `sessionId`, `provider`, `providerSessionId`, `steps` (`IdentityStep[4]`, random order), `expiresAt` (60 seconds), `triesLeft`
 - `IdentitySessionFinished`: `sessionId`, `result`, `triesLeft`, `profilePhoto?` (only value: `in_review`)
 - `IdentitySetting`: `country`, `enabled`, `providerConnected`, `updatedAt` (or null), `updatedBy` (or null)
-- `IdentityReview`: `sessionId`, `driverId`, `country`, `sentAt`
+- `IdentityReview`: `sessionId`, `driverId`, `country`, `reason` (`scan_ready` | `three_failures` | `no_attestation`), `at`
 
 ## Error reasons
 
@@ -30,21 +37,30 @@ Every POST and PUT takes an `Idempotency-Key`. Support answers a review with the
 | --- | --- | --- |
 | `identity_check_off` | forbidden | the switch is off (the app shows today's page) |
 | `identity_already_approved` | conflict | info_session is already approved |
-| `identity_sent_to_support` | conflict | three failures, support has not answered |
+| `identity_waiting_for_review` | conflict | a scan is ready, staff have not answered |
+| `identity_sent_to_support` | conflict | sent to support, staff have not answered |
 | `identity_session_closed` | conflict | an admin answered after this check was started |
+| `identity_session_used` | conflict | the check was already used (another key) |
+| `identity_session_expired` | conflict | more than 60 seconds; not counted as a failure |
 | `identity_session_not_found` | not_found | no such check of this driver |
+| `identity_frames_invalid` | invalid_request | not 4 to 6 small JPEGs with known names; not counted as a failure |
 | `identity_too_many_checks` | rate_limited | more than 10 starts in 24 hours |
-| `identity_no_answer` | unavailable (retryable) | the provider gave no answer; not counted as a failure |
+| `identity_no_answer` | unavailable (retryable) | the judge gave no answer; not counted as a failure |
 | `identity_provider_missing` | conflict | an admin turns it on while no provider is connected |
 
 ## Rules and values
 
-- `driverOnboarding.identityCheck`: `enabled` (per country, default false), `maxFailures` 3, `maxStartsPerDay` 10.
-- `info_session` stays kind `admin_check`. A passed check approves it as `system`.
-- Audit actions: `identity.setting`, `identity.photo_to_review` (and today's `document.check`, by the system).
-- Id prefix `idv_`.
+- `driverOnboarding.identityCheck`: `enabled` (per country, default false), `maxFailures` 3, `challengeSeconds` 60,
+  `frames` { min 4, max 6, maxBytes 204800 }, `maxStartsPerDay` 10.
+- `info_session` stays kind `admin_check`: only a person approves it.
+- Counted as a failed try: wrong order or a missing turn, not live, different faces, not the face on the ID.
+- No attestation, or a bad one: straight to support, at the first try.
+- Audit actions: `identity.setting`, `identity.photo_to_review`. Id prefix `idv_`.
 
 ## Not here yet
 
-Score thresholds per country, consent, keeping a reference face, and how a real provider gets the ID photo and the
-profile photo: they wait for the provider's account and the lawyer. The stand-in is never given to production.
+- The real judge, and the real check of the attestation token: the stand-in accepts any token and never looks at a frame.
+  It is never given to production.
+- A picture for staff to hold beside the ID. No frame is kept, so staff see only that a scan is ready. Keeping one frame
+  for the review needs the lawyer's answer first.
+- Score thresholds, consent, how the judge gets the ID photo and the profile photo.
