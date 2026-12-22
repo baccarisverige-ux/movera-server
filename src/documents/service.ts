@@ -446,7 +446,8 @@ export async function checkDocument(trx: Trx, who: { subjectId: string; zones: s
   else await trx.insertInto("documents").values({ document_id: documentId, driver_id: driverId, owner_kind: "driver", owner_id: driverId, type, created_at: now, ...fields }).execute();
   // v0.18.3 (R6): the bell notice (info session held, or not).
   await noticeDocumentReview(trx, { document_id: documentId, driver_id: driverId, owner_kind: "driver", owner_id: driverId, type }, body.decision, body.note ?? null, now);
-  await audit(trx, { adminId: who.subjectId, action: "document.check", targetType: "document", targetId: documentId, zoneId: driver.zone_ids[0] ?? null, detail: { driverId, type, from: existing?.status ?? null, to: body.decision, note: body.note ?? null }, at: now });
+  // Job 33: the identity check approves as "system"; an audit line without an admin reads as the system.
+  await audit(trx, { adminId: who.subjectId === "system" ? null : who.subjectId, action: "document.check", targetType: "document", targetId: documentId, zoneId: driver.zone_ids[0] ?? null, detail: { driverId, type, from: existing?.status ?? null, to: body.decision, note: body.note ?? null }, at: now });
   const row = await trx.selectFrom("documents").selectAll().where("document_id", "=", documentId).executeTakeFirstOrThrow();
   return documentView(row as DocumentRow, "admin");
 }
