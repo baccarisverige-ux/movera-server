@@ -1,6 +1,8 @@
+import { generateKeyPairSync } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appAttestVerifier, decodeCbor } from "../../src/attestation/appAttest.js";
-import { judgeIntegrity, playIntegrityVerifier } from "../../src/attestation/playIntegrity.js";
+import { judgeIntegrity, PLAY_INTEGRITY_SCOPE, playIntegrityVerifier } from "../../src/attestation/playIntegrity.js";
+import { GoogleAccessTokens, type FetchLike } from "../../src/push/fcm.js";
 import { APP_ID, assertion, attestation, cbor, dropCertificates, makeCertificates, otherRootPem, rootPem, sha } from "../support/appAttest.js";
 
 /** The two checkers (moved from draft #303 with their tests): Google's verdict and call (fake fetch), Apple's checks against a test CA. */
@@ -71,6 +73,24 @@ describe("Play Integrity verdict (Android)", () => {
     }
   });
 
+  it("Google's sign-in: a refused or broken key is google_auth; no answer, or none in time, is Google's own trouble", async () => {
+    const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }) as string;
+    const check = (signIn: () => Promise<{ status: number; text: () => Promise<string> }>, key = privateKey, signal?: AbortSignal) => {
+      const fetchFn: FetchLike = async (url) => (url.includes("oauth2") ? signIn() : { status: 200, text: async () => JSON.stringify({ tokenPayloadExternal: good() }) });
+      const tokens = new GoogleAccessTokens({ projectId: "p", clientEmail: "e@example.test", privateKey: key, tokenUri: "https://oauth2.example.test/token" }, fetchFn, undefined, [PLAY_INTEGRITY_SCOPE]);
+      return playIntegrityVerifier({ tokens, packages: ["com.movera.driver"], maxAgeSeconds: 120, clock: () => now, fetchFn }).verify({ token: "tok", binding, ...(signal ? { signal } : {}) }).catch((e: Error) => `threw: ${e.message}`);
+    };
+    const says = (status: number, body = "{}") => async () => ({ status, text: async () => body });
+    expect(await check(says(200, JSON.stringify({ access_token: "a" })))).toEqual({ ok: true });
+    for (const status of [400, 401, 403]) expect(await check(says(status)), String(status)).toEqual({ ok: false, why: "google_auth" });
+    expect(await check(says(200), "not a key")).toEqual({ ok: false, why: "google_auth" });
+    expect(await check(says(429))).toEqual({ ok: false, why: "google_429" });
+    expect(await check(says(503))).toEqual({ ok: false, why: "google_5xx" });
+    expect(await check(async () => Promise.reject(new TypeError("fetch failed")))).toEqual({ ok: false, why: "google_5xx" });
+    const slow = check(() => new Promise(() => {}), privateKey, AbortSignal.timeout(50));
+    expect(await Promise.race([slow, new Promise((done) => setTimeout(() => done("still waiting"), 1000))])).toEqual({ ok: false, why: "google_5xx" });
+  });
+
   it("one package not linked to our project yet: the other one is still asked", async () => {
     const asked: string[] = [];
     const both = playIntegrityVerifier({ tokens: { get: async () => "a" }, packages: ["old.app", "com.movera.driver"], maxAgeSeconds: 120, clock: () => now, fetchFn: async (url) => (asked.push(url), url.includes("old.app") ? { status: 403, text: async () => "{}" } : { status: 200, text: async () => JSON.stringify({ tokenPayloadExternal: good() }) }) });
@@ -95,6 +115,16 @@ describe("App Attest (iPhone)", () => {
     expect(await stranger.attestation({ ...ok, binding })).toMatchObject({ why: "chain" });
     const later = appAttestVerifier({ appIds: [APP_ID], rootPem, production: true, clock: () => new Date(Date.now() + 30 * 86_400_000) });
     expect(await later.attestation({ ...ok, binding })).toMatchObject({ why: "chain" });
+  }, 30_000);
+
+  it("a middle certificate that may not sign others is refused", async () => {
+    const verifier = appAttestVerifier({ appIds: [APP_ID], rootPem, production: true });
+    expect(await verifier.attestation({ ...attestation(binding, { middle: "notca" }), binding })).toEqual({ ok: false, why: "chain" });
+  }, 30_000);
+
+  it("a key that is not on Apple's curve (P-256) is refused", async () => {
+    const verifier = appAttestVerifier({ appIds: [APP_ID], rootPem, production: true });
+    expect(await verifier.attestation({ ...attestation(binding, { curve: "secp384r1" }), binding })).toEqual({ ok: false, why: "key_type" });
   }, 30_000);
 
   it("takes the development aaguid outside production only", async () => {

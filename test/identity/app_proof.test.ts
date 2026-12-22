@@ -35,10 +35,10 @@ const judge: IdentityProvider = {
   judge: async (s) => (asked++, judgeAnswers ? standInProvider().judge(s) : { answered: false }),
 };
 /** What Google says about a token: the token is the value the app signed, unless a test bends the answer. */
-let google: { status?: number; bend?: Record<string, unknown>; at?: number; package?: string; verdict?: string } = {};
+let google: { signIn?: number; status?: number; bend?: Record<string, unknown>; at?: number; package?: string; verdict?: string } = {};
 const googleCalls: string[] = [];
 const fakeGoogle = async (url: string, init: { body?: string }) => {
-  if (!url.includes("playintegrity")) return { status: 200, text: async () => JSON.stringify({ access_token: "access", expires_in: 3600 }) };
+  if (!url.includes("playintegrity")) return { status: google.signIn ?? 200, text: async () => JSON.stringify({ access_token: "access", expires_in: 3600 }) };
   googleCalls.push(url);
   const nonce = (JSON.parse(init.body!) as { integrity_token: string }).integrity_token;
   const said = { requestDetails: { requestPackageName: google.package ?? NEW_APP, nonce, timestampMillis: String(google.at ?? clock.now.getTime()) }, appIntegrity: { appRecognitionVerdict: google.verdict ?? "PLAY_RECOGNIZED" }, deviceIntegrity: { deviceRecognitionVerdict: ["MEETS_DEVICE_INTEGRITY"] } };
@@ -259,6 +259,31 @@ describe("Android", () => {
     expect(asked).toBe(0);
     google = {};
     await ready(scan, token(scan));
+  });
+});
+
+describe("Google's sign-in with our own key", () => {
+  // A server that has no access token yet.
+  const fresh = () => server({ DRIVER_APP_IDS: NEW_APP, PLAY_INTEGRITY_SERVICE_ACCOUNT: account() });
+  it.each([400, 401, 403])("our key is revoked (%i): a person decides, the driver is not stuck on 'try again'", async (signIn) => {
+    const other = await fresh();
+    try {
+      const scan = await start(0, other);
+      google = { signIn };
+      await person(scan, { platform: "android", token: scan.binding.toString("base64url") }, "app proof not good (android: google_auth)", 0, other);
+    } finally {
+      await other.close();
+    }
+  });
+  it("the sign-in is down: try again", async () => {
+    const other = await fresh();
+    try {
+      const scan = await start(0, other);
+      google = { signIn: 503 };
+      expect((await send(scan, { platform: "android", token: scan.binding.toString("base64url") }, 0, newKey(), other)).json()).toMatchObject({ code: "unavailable", reason: "identity_no_answer" });
+    } finally {
+      await other.close();
+    }
   });
 });
 

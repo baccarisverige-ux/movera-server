@@ -40,16 +40,21 @@ export function makeCertificates(): void {
   writeFileSync(join(dir, "mid.ext"), "basicConstraints=critical,CA:true\nkeyUsage=critical,keyCertSign\n");
   ossl(["x509", "-req", "-in", "mid.csr", "-CA", "root.pem", "-CAkey", "root.key", "-CAcreateserial", "-days", "4", "-extfile", "mid.ext", "-out", "mid.pem"]);
   ossl(["x509", "-in", "mid.pem", "-outform", "DER", "-out", "mid.der"]);
+  // The same key, signed by the root too, but not allowed to sign others.
+  writeFileSync(join(dir, "notca.ext"), "basicConstraints=critical,CA:false\n");
+  ossl(["x509", "-req", "-in", "mid.csr", "-CA", "root.pem", "-CAkey", "root.key", "-CAcreateserial", "-days", "4", "-extfile", "notca.ext", "-out", "notca.pem"]);
+  ossl(["x509", "-in", "notca.pem", "-outform", "DER", "-out", "notca.der"]);
   rootPem = readFileSync(join(dir, "root.pem"), "utf8");
   otherRootPem = readFileSync(join(dir, "other.pem"), "utf8");
 }
 export const dropCertificates = () => rmSync(dir, { recursive: true, force: true });
 
 /** A whole attestation for `binding`; `bend` changes one part to test each rule. */
-export function attestation(binding: Buffer, bend: { appId?: string; counter?: number; aaguid?: string; credId?: Buffer } = {}, name = "leaf", oldKey?: string) {
+export function attestation(binding: Buffer, bend: { appId?: string; counter?: number; aaguid?: string; credId?: Buffer; curve?: string; middle?: "mid" | "notca" } = {}, name = "leaf", oldKey?: string) {
+  const middle = bend.middle ?? "mid";
   // authData holds the key id (the hash of the leaf's key), so the key comes first, then the leaf with the nonce.
   if (oldKey !== undefined) writeFileSync(join(dir, `${name}.key`), oldKey);
-  else ossl(["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", `${name}.key`]);
+  else ossl(["ecparam", "-name", bend.curve ?? "prime256v1", "-genkey", "-noout", "-out", `${name}.key`]);
   ossl(["ec", "-in", `${name}.key`, "-pubout", "-outform", "DER", "-out", `${name}.pub`]);
   const pub = readFileSync(join(dir, `${name}.pub`));
   const keyId = sha(pub.subarray(pub.length - 65));
@@ -62,9 +67,9 @@ export function attestation(binding: Buffer, bend: { appId?: string; counter?: n
   const nonce = sha(authData, binding);
   ossl(["req", "-new", "-key", `${name}.key`, "-subj", `/CN=${name}`, "-out", `${name}.csr`]);
   writeFileSync(join(dir, `${name}.ext`), `1.2.840.113635.100.8.2=DER:3024a1220420${nonce.toString("hex")}\n`);
-  ossl(["x509", "-req", "-in", `${name}.csr`, "-CA", "mid.pem", "-CAkey", "mid.key", "-CAcreateserial", "-days", "3", "-extfile", `${name}.ext`, "-out", `${name}.pem`]);
+  ossl(["x509", "-req", "-in", `${name}.csr`, "-CA", `${middle}.pem`, "-CAkey", "mid.key", "-CAcreateserial", "-days", "3", "-extfile", `${name}.ext`, "-out", `${name}.pem`]);
   ossl(["x509", "-in", `${name}.pem`, "-outform", "DER", "-out", `${name}.der`]);
-  const token = cbor({ fmt: "apple-appattest", attStmt: { x5c: [readFileSync(join(dir, `${name}.der`)), readFileSync(join(dir, "mid.der"))], receipt: Buffer.from("r") }, authData }).toString("base64");
+  const token = cbor({ fmt: "apple-appattest", attStmt: { x5c: [readFileSync(join(dir, `${name}.der`)), readFileSync(join(dir, `${middle}.der`))], receipt: Buffer.from("r") }, authData }).toString("base64");
   return { token, keyId: keyId.toString("base64"), privateKey: readFileSync(join(dir, `${name}.key`), "utf8") };
 }
 
