@@ -76,7 +76,7 @@ export async function prepareSwitchHold(db: Db, riderId: string, tripId: string,
   if (trip.version !== body.expectedVersion || trip.ended_at !== null) return null;
   const reconfirm = (sameMethod(trip, body) || reconfirmAdopt(trip, body)) && (await needsReconfirm(db, trip, now));
   if (sameMethod(trip, body) && !reconfirm) return null;
-  await checkPaymentMethod(db, trip.zone_id, body.paymentMethod, supported);
+  await checkPaymentMethod(db, trip.zone_id, body.paymentMethod, supported, { ride: { kind: trip.kind, has: trip.payment_method } });
   if (!reconfirm && trip.card_state === "held" && (await switchesOf(db, trip.trip_id)) >= MAX_SWITCHES) throw limitReached();
   // As at booking (holdShown): never more than she saw, and asked before the bank is.
   const shown = body.cardHoldShown;
@@ -126,7 +126,7 @@ export async function switchPaymentMethod(trx: Trx, riderId: string, tripId: str
     return touchTrip(trx, trip, { payment_method: "cash", payment_method_id: null }, now);
   }
   if (!isCardMethod(wanted)) throw badRequest("This payment method cannot be used. Choose another one.", "payment_method_not_available");
-  await checkPaymentMethod(trx, trip.zone_id, wanted, supported);
+  await checkPaymentMethod(trx, trip.zone_id, wanted, supported, { ride: { kind: trip.kind, has: trip.payment_method } });
   const oldIntent = trip.card_state === "held" ? trip.payment_intent_id : null;
   if (!reconfirm && oldIntent && (await switchesOf(trx, trip.trip_id)) >= MAX_SWITCHES) throw limitReached();
   const oldHold = Number(trip.hold_amount_minor ?? 0);

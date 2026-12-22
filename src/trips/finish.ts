@@ -14,7 +14,7 @@ import { expectVersion, lockOwnTrip, readOwnTrip, touchTrip } from "./commands.j
 import { debtPaidEnd, driverTotalOf, endInfoOf, tripProjection } from "./projection.js";
 import { credit } from "./ride.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
-import { CARD_METHODS, cardSettingsOf, isCardMethod } from "../payments/cardZone.js";
+import { CARD_METHODS, cardSettingsOf, isCardMethod, laterRideRefuses, type RideAsk } from "../payments/cardZone.js";
 import { APP_METHODS, appMethodServed, appSwitchesOf, isAppMethod } from "../payments/appMethods.js";
 import { tripCardShown } from "../payments/rideCard.js";
 import { cardReceiptFields } from "../payments/cardOnReceipt.js";
@@ -106,7 +106,7 @@ export async function servedAppMethods(ex: Executor, zone: { country: string; cu
  * contract.json#finish.paymentMethods.booking: the reason a method cannot be used in a zone now, or null. Off in admin →
  * payment_method_off; on but not taken by the server → payment_method_coming_soon; anything else → not_available.
  */
-export async function paymentMethodProblem(ex: Executor, zoneId: string, method: string, supported: readonly string[], options: { business?: boolean } = {}): Promise<string | null> {
+export async function paymentMethodProblem(ex: Executor, zoneId: string, method: string, supported: readonly string[], options: { business?: boolean; ride?: RideAsk } = {}): Promise<string | null> {
   if (!ZONE_METHODS.includes(method)) return "payment_method_not_available";
   // v0.18.229 (appPaymentMethods.business): Klarna is for consumers only (owner 2026-12-15), told before "not served".
   if (method === "klarna" && options.business === true) return "payment_method_not_for_business";
@@ -123,6 +123,7 @@ export async function paymentMethodProblem(ex: Executor, zoneId: string, method:
   if (isCardMethod(method)) {
     const zone = await ex.selectFrom("zones").select("country").where("zone_id", "=", zoneId).executeTakeFirst();
     if (!cardSettingsOf(doc?.document, zone?.country).on) return "payment_method_not_available";
+    if (laterRideRefuses(options.ride, method)) return "payment_method_not_available";
   }
   if (!supported.includes(method)) return "payment_method_coming_soon";
   return null;
@@ -135,7 +136,7 @@ const METHOD_MESSAGES: Record<string, string> = {
   payment_method_not_for_business: "Klarna cannot be used for business rides. Choose another method.",
 };
 
-export async function checkPaymentMethod(ex: Executor, zoneId: string, method: string, supported: readonly string[], options: { business?: boolean } = {}): Promise<void> {
+export async function checkPaymentMethod(ex: Executor, zoneId: string, method: string, supported: readonly string[], options: { business?: boolean; ride?: RideAsk } = {}): Promise<void> {
   const problem = await paymentMethodProblem(ex, zoneId, method, supported, options);
   if (problem !== null) throw badRequest(METHOD_MESSAGES[problem]!, problem);
 }

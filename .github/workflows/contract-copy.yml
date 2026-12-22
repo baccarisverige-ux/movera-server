@@ -16,7 +16,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: contract-copy-${{ github.ref }}
@@ -26,6 +25,9 @@ jobs:
   contract-copy:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      behind: ${{ steps.check.outputs.behind }}
+      line: ${{ steps.check.outputs.line }}
     steps:
       - uses: actions/checkout@v4
       # Fails when contracts/ differs from movera-contracts main at the version
@@ -36,26 +38,40 @@ jobs:
           set -o pipefail
           bash tools/check_contract_copy.sh 2>&1 | tee check.log
           if grep -q "contract copy is behind" check.log; then echo "behind=true" >> "$GITHUB_OUTPUT"; else echo "behind=false" >> "$GITHUB_OUTPUT"; fi
+          line="$(grep -m1 "contract copy is behind" check.log | sed 's/^::warning::contract copy is behind/behind/' || true)"
+          echo "line=$line" >> "$GITHUB_OUTPUT"
         env:
           CONTRACTS_TOKEN: ${{ secrets.CONTRACTS_TOKEN }}
-      # Daily and manual runs only (no red): open or update one issue while the
-      # copy is behind movera-contracts main, close it when the copy is current.
-      - name: Issue "Contract copy behind" (daily run)
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+
+  # Daily and manual runs only (no red): open or update one issue while the
+  # copy is behind movera-contracts main, close it when the copy is current.
+  # Its own job, so only these runs get the right to write issues; a pull
+  # request or a push never does. It runs no file of the repository.
+  behind-issue:
+    name: Issue "Contract copy behind" (daily run)
+    needs: [contract-copy]
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the issue
         env:
           GH_TOKEN: ${{ github.token }}
-          BEHIND: ${{ steps.check.outputs.behind }}
+          GH_REPO: ${{ github.repository }}
+          BEHIND: ${{ needs.contract-copy.outputs.behind }}
+          LINE: ${{ needs.contract-copy.outputs.line }}
         run: |
           set -eu
           title="Contract copy behind movera-contracts main"
           n="$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number // empty')"
           today="$(date -u +%F)"
           if [ "$BEHIND" = "true" ]; then
-            line="$(grep -m1 "contract copy is behind" check.log | sed 's/^::warning::contract copy is behind/behind/')"
             if [ -n "$n" ]; then
-              gh issue comment "$n" --body "Still $line ($today)."
+              gh issue comment "$n" --body "Still $LINE ($today)."
             else
-              gh issue create --title "$title" --body "The contract copy in contracts/ is $line (found $today by the daily check). Sync it: run the command named in the check output (tools/sync_contract.sh <main sha>) in its own PR and commit contracts/ as it comes out. This issue closes itself when the copy is current."
+              gh issue create --title "$title" --body "The contract copy in contracts/ is $LINE (found $today by the daily check). Sync it: run the command named in the check output (tools/sync_contract.sh <main sha>) in its own PR and commit contracts/ as it comes out. This issue closes itself when the copy is current."
             fi
           elif [ -n "$n" ]; then
             gh issue close "$n" --comment "The contract copy is current again ($today)."

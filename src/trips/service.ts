@@ -10,7 +10,7 @@ import { checkPaymentMethod } from "./finish.js";
 import { cancelHoldQuietly, cardHoldAtBooking, placeCardHold, holdChanged, shownHoldPercentOf, type PlacedHold } from "../payments/rideCard.js";
 import { switchCardHoldOf } from "../payments/switchMethod.js";
 import { isCardRefusal } from "../payments/cardLimits.js";
-import { holdAmountOf, isCardMethod } from "../payments/cardZone.js";
+import { holdAmountOf, isCardMethod, laterRideRefuses } from "../payments/cardZone.js";
 import { extraHoldForChange, prepareRaiseHold, type PreparedExtra } from "../payments/extraHold.js";
 import { commissionOf } from "../rules/commission.js";
 import { TERMS_REASON, termsAccepted } from "../content/routes.js";
@@ -127,6 +127,8 @@ export async function prepareBookingHold(db: Db, riderId: string, request: unkno
   if (!quote || quote.rider_id !== riderId || quote.used_at !== null || quote.expires_at.getTime() <= now.getTime()) return undefined;
   if ((quote as { upgrade_for_trip_id?: string | null }).upgrade_for_trip_id) return undefined;
   if (body.kind !== "live" && body.kind !== "scheduled") return undefined;
+  // cardPayments.laterRides: nothing is held; the transaction answers it.
+  if (laterRideRefuses({ kind: body.kind }, body.paymentMethod)) return undefined;
   const debt = await riderDebt(db, riderId, quote.currency);
   const rules = await bookingRulesFor(db, quote.zone_id, body.kind, String(body.categoryId ?? quote.category_id), await quotedPricing(db, quote), debt > 0 ? true : body.walletFirst);
   const wallet = rules.walletFirst ? await walletCovers(db, riderId, quote.currency, Number(quote.total_minor)) : 0;
@@ -218,7 +220,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   await checkMinTripLive(trx, quote.zone_id, body);
   // v0.18.10 (contract.json#finish.paymentMethods.booking): off in the zone's admin settings, coming soon (the server does
   // not take it yet) or not a method at all, each with its own reason; never a silent fail.
-  await checkPaymentMethod(trx, quote.zone_id, body.paymentMethod, options.paymentMethods, { business: (request as { rideProfile?: unknown }).rideProfile === "business" });
+  await checkPaymentMethod(trx, quote.zone_id, body.paymentMethod, options.paymentMethods, { business: (request as { rideProfile?: unknown }).rideProfile === "business", ride: { kind: body.kind } });
   // v0.18.227 BUSINESS-ALL-METHODS (contract.json#cardPayments.businessProfile, owner 2026-12-15 option A): a business
   // ride pays with every zone method, pay in car and the wallet included (checkPaymentMethod above applies as for a
   // personal one). business_profile_card_only (Fable 2 M4, cardPayments.businessProfileBefore) is not sent any more.
@@ -426,9 +428,11 @@ export async function movePickup(trx: Trx, riderId: string, tripId: string, body
     throw new ApiError("invalid_request", `The pickup can be moved at most ${maxMeters} m; cancel and book again for another place.`, { reason: "pickup_move_too_far", details: [`maxMeters=${maxMeters}`, `meters=${meters}`] });
   }
   const version = trip.version + 1;
+  // The road and the arrival time were for the pickup before this move; the next ask or tick makes new ones. The trip's
+  // count of Google calls (google_route_calls) stays, so its limit holds over all moves.
   await trx
     .updateTable("trips")
-    .set({ pickup: JSON.stringify(update.pickup), booked_pickup: JSON.stringify(booked), version, updated_at: now })
+    .set({ pickup: JSON.stringify(update.pickup), booked_pickup: JSON.stringify(booked), eta_route: null, eta: null, version, updated_at: now })
     .where("trip_id", "=", tripId)
     .execute();
   const updated = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();

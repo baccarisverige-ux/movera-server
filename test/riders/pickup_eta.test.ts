@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { Writable } from "node:stream";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import pg from "pg";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { startSession } from "../../src/auth/service.js";
 import { TEST_PHONES } from "../../src/auth/testPhones.js";
 import { forgetLiveDocuments } from "../../src/config/service.js";
@@ -250,12 +251,21 @@ describe("GET /rider/pickup-eta (v0.18.204)", () => {
     expect((await call(app, "GET", "/rider/pickup-eta?lat=x&lng=18", rider)).statusCode).toBe(400);
   });
 
-  it("load: 200 sessions polling every 12 s for a minute stay inside the time budget and the cache's read count", async () => {
+  it("load: 200 sessions polling every 12 s for a minute cost one driver read per cache period and 4 statements each", async () => {
     for (let i = 0; i < 4; i++) await place(ids[i]!, north(1000 + i * 700));
     const heads = await sessions(200);
     // One un-timed warm-up round (route, JIT, first driver read), then its cache entry expires; the count starts after it.
     expect((await Promise.all(heads.map((h, i) => eta(north((i % 40) * 50), h)))).every((r) => r.statusCode === 200)).toBe(true);
     later(12);
+    // The work of one request whose drivers are already in the cache, in database statements.
+    const statements = vi.spyOn(pg.Client.prototype, "query");
+    onTestFinished(() => statements.mockRestore());
+    await eta(north(0), heads[0]);
+    statements.mockClear();
+    await eta(north(50), heads[1]);
+    const perRequest = statements.mock.calls.length;
+    later(12);
+    statements.mockClear();
     const before = driverReadCount();
     const times: number[] = [];
     for (let round = 0; round < 5; round++) {
@@ -273,12 +283,13 @@ describe("GET /rider/pickup-eta (v0.18.204)", () => {
     // 5 rounds 12 s apart, cache 10 s: one read per round.
     expect(driverReadCount() - before).toBe(5);
     console.log(`pickup-eta load: ${times.length} requests, p50 ${times[Math.floor(times.length / 2)]!.toFixed(1)} ms, p95 ${p95.toFixed(1)} ms, driver reads ${driverReadCount() - before}`);
-    // Each sample is one of 200 requests in flight at once on one in-process event loop (app.inject), so it measures
-    // mostly queueing behind the others, i.e. the runner's speed. Measured 2026-12-14…16: CI p95 250–513 ms over 24
-    // runs (red only at 509.3 / 512.8 ms: movera-server runs 49922202671 and 49912365676, attempt 1, green on re-run);
-    // locally 158–167 ms. The cache guard is the read count above, not the time: with the cache off it is 1000 reads
-    // while p95 barely moves (238–269 ms locally). So 500 ms locally, 1000 ms (about 2x the worst CI p95) on CI.
-    expect(p95).toBeLessThan(process.env.CI ? 1000 : 500);
+    // The guard that does not depend on the machine: 200 riders at once cost the same few statements each as one rider
+    // alone (4), plus the shared driver read of each round.
+    console.log(`pickup-eta load: ${perRequest} statements for one request alone, ${statements.mock.calls.length} for ${times.length}`);
+    expect(perRequest).toBeLessThanOrEqual(4);
+    expect(statements.mock.calls.length).toBeLessThanOrEqual(times.length * perRequest + 5 * 3);
+    // No time limit: the time of 200 requests at once in one process is the speed of the machine (p95 160 ms locally,
+    // 250 to 513 ms in CI, 1078 ms on a busy machine), not the work.
   }, 120_000);
 });
 
