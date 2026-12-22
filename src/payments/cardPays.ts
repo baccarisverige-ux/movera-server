@@ -22,3 +22,14 @@ export const paidEnd = (trip: Pick<TripRow, "status" | "payment_status">): boole
 /** The discount Movera paid on a card ride that ended paid (0 on any other ride): what the promotion's budget counts. */
 export const cardDiscountPaid = (trip: Pick<TripRow, "status" | "payment_status" | "payment_method" | "fare_lines">): number =>
   isCardMethod(trip.payment_method) && paidEnd(trip) ? moveraDiscountOf(trip.fare_lines) : 0;
+
+/**
+ * What the rider paid on a paid trip end: on a pay-in-car trip the cash taken + the wallet part; on a card / in-app trip
+ * the whole fare (the card paid fare − wallet, BQ-M25: no cash is booked there), less Movera's discount on a ride moved to
+ * card (cardPays: the card never paid that part). An old row without counted cash: the fare.
+ */
+export function paidByRider(trip: Pick<TripRow, "payment_method" | "fare_minor" | "fare_lines" | "cash_collected_minor" | "wallet_applied_minor">): number {
+  if (isCardMethod(trip.payment_method)) return Number(trip.wallet_applied_minor ?? 0) + cardPays(trip);
+  if (trip.payment_method !== "cash" || trip.cash_collected_minor === null) return Number(trip.fare_minor);
+  return Number(trip.cash_collected_minor) + Number(trip.wallet_applied_minor ?? 0);
+}

@@ -106,22 +106,14 @@ export async function handleCardEvent(trx: Trx, event: { type: string; api_versi
       if (event.type !== "charge.dispute.closed") return true;
       await trx.updateTable("card_disputes").set({ closed_at: now }).where("dispute_id", "=", disputeId).execute();
       if (status === "lost" && trip?.driver_id) {
-        const row = await trx.selectFrom("card_disputes").select("clawed_back_minor").where("dispute_id", "=", disputeId).forUpdate().executeTakeFirstOrThrow();
-        const fare = Number(trip.fare_minor ?? 0);
-        // Fable security M10: never more than he still has on this trip: his total there (earnings, pay, bonus, tip and
-        // the adjustments already taken, e.g. a refund "taken from the driver" or an earlier lost dispute's payout line)
-        // less what earlier lost disputes kept from his held share (not an adjustment, so not in that total).
-        const keptBefore = await trx.selectFrom("card_dispute_adjustments").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("held_kept_minor"), sql<string>`0`).as("n")).where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
         // Loaded here, not at the top: trips/projection pulls in the incident and alert modules, and a static import
         // from this card module makes a start-up import cycle (main.ts).
-        const { driverTotalOf } = await import("../trips/projection.js");
-        const stillHas = Math.max(0, driverTotalOf(trip) - Number(keptBefore.n));
-        // v0.18.226 P1 step 5 (Fable F1): the driver's TRIP share is taken back at most once for money going back to the
-        // rider: less what refunds (driver_fault) and other lost disputes of this ride already took (an inquiry refunded,
-        // then escalated and lost for the same money, never takes it twice; pickup pay, bonus and tip are never reached).
-        const otherClaws = await trx.selectFrom("card_disputes").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("clawed_back_minor"), sql<string>`0`).as("n")).where("trip_id", "=", trip.trip_id).where("dispute_id", "<>", disputeId).executeTakeFirstOrThrow();
-        const tripShareLeft = Math.max(0, Number(trip.driver_earnings_minor ?? 0) - Number(trip.driver_refund_taken_minor ?? 0) - Number(otherClaws.n));
-        const share = Number(row.clawed_back_minor) > 0 || fare <= 0 ? 0 : Math.min(stillHas, tripShareLeft, Math.round((Math.min(Number(o["amount"] ?? 0), fare) * Number(trip.driver_earnings_minor ?? 0)) / fare));
+        const { driverCarriedShare } = await import("../finance/driverCarried.js");
+        // v0.18.242: the same rule as a refund taken from him (finance/driverCarried.ts): his share x all he carries / what
+        // she paid for the ride, less what refunds and other lost disputes of this ride already took, never more than he
+        // still has (Fable security M10, F1: the same money never twice; pickup pay, bonus and tip are never reached).
+        const locked = await trx.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).forUpdate().executeTakeFirstOrThrow();
+        const { take: share } = await driverCarriedShare(trx, locked);
         // Owner 2026-12-14 (lost dispute = only the disputed amount; e.g. a 300 kr ride, 30 kr disputed): the rider gets
         // the disputed money back through Stripe; the driver loses ONLY his share of that amount. From a share held out
         // of his transfer Movera keeps up to that (forfeited_minor); the rest is released to him by the card job. What

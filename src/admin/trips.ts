@@ -1,7 +1,6 @@
 import { exponentOf, moneyText, type CurrencyCode } from "../rules/money.js";
 import { queueTripRefund } from "../payments/rideCard.js";
-import { cardPays } from "../payments/cardPays.js";
-import { isCardMethod } from "../payments/cardZone.js";
+import { cardPays, paidByRider } from "../payments/cardPays.js";
 import { tripTerms } from "../trips/ride.js";
 import { notify } from "../notifications/service.js";
 import { sql } from "kysely";
@@ -39,6 +38,7 @@ import { reassignHeldBooked } from "../reservations/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
 import { noticeDriverRefund } from "../notifications/refundDriverNotice.js";
 import { reverseMoveraCredit } from "../finance/moveraCredit.js";
+import { driverCarriedShare } from "../finance/driverCarried.js";
 import type { SecondFactorProof } from "./secondFactor.js";
 
 /**
@@ -587,16 +587,7 @@ export function refundView(r: { refund_id: string; trip_id: string; currency: st
   };
 }
 
-/**
- * What the rider paid on a paid trip end: on a pay-in-car trip the cash taken + the wallet part; on a card / in-app trip
- * the whole fare (the card paid fare − wallet, BQ-M25: no cash is booked there), less Movera's discount on a ride moved to
- * card (cardPays: the card never paid that part). An old row without counted cash: the fare.
- */
-export function paidByRider(trip: Pick<TripRow, "payment_method" | "fare_minor" | "fare_lines" | "cash_collected_minor" | "wallet_applied_minor">): number {
-  if (isCardMethod(trip.payment_method)) return Number(trip.wallet_applied_minor ?? 0) + cardPays(trip);
-  if (trip.payment_method !== "cash" || trip.cash_collected_minor === null) return Number(trip.fare_minor);
-  return Number(trip.cash_collected_minor) + Number(trip.wallet_applied_minor ?? 0);
-}
+export { paidByRider };
 
 /** What can still be refunded: what the rider paid (paidByRider), less the refunds already made. */
 async function refundRoom(ex: Executor, trip: TripRow, amount: Money) {
@@ -640,15 +631,12 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
   const refundId = rows[0]!.id;
   // "Take from driver": the driver loses their share of the refunded money (owner decision 31).
   if (takesFromDriver(p) && trip.driver_id && paid > 0) {
-    // Deep fix 2026-11-02 (g7-g9 M1): the rider's old debt collected on this trip is not part of the ride the driver earned on.
-    // J8 (debtModel.readAtPayment): the debt is collected on every paid end with the rider on board: complete, the
-    // rider's early end and the driver's cancel on board (never in a booked price), so it is left out on all three.
-    const debt = debtPaidEnd(trip) ? (((trip.fare_lines as Array<{ code: string; amount: Money }>) ?? []).filter((l) => l.code === "outstanding_fee").reduce((sum, l) => sum + l.amount.amountMinor, 0)) : 0;
-    const fare = Number(trip.fare_minor) - debt;
-    // Checker (7): never more than the driver still has on this trip (his one number never goes below 0).
-    const share = Math.min(driverTotalOf(trip), fare > 0 ? Math.round((Math.min(p.amount.amountMinor, fare) * Number(trip.driver_earnings_minor ?? 0)) / fare) : 0);
+    // v0.18.242 (finance/driverCarried.ts): his share x all he carries / what she paid for the ride, one total. When that is
+    // the whole ride, Movera's credit goes back as a part of it (moveraCredit.reversal), never on top.
+    const { take: share, credit: creditBack } = await driverCarriedShare(trx, trip);
+    if (creditBack > 0) await reverseMoveraCredit(trx, trip.trip_id, "refund", now);
     if (share > 0) {
-      const entryId = await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "adjustment", currency: trip.currency, amount: -share }, now);
+      const entryId = await credit(trx, { driverId: trip.driver_id, tripId: trip.trip_id, kind: "adjustment", currency: trip.currency, amount: -(share - creditBack) }, now);
       await trx.updateTable("refunds").set({ driver_share_minor: share, driver_entry_id: entryId ?? null }).where("refund_id", "=", refundId).execute(); // v0.18.226 step 5
       // v0.18.10 (contract.json#finish.driverMoney): the driver's one number on the trip moves with it.
       await trx.updateTable("trips").set({ driver_adjustments_minor: sql`driver_adjustments_minor - ${share}`, driver_refund_taken_minor: sql`driver_refund_taken_minor + ${share}` }).where("trip_id", "=", trip.trip_id).execute();
@@ -658,9 +646,6 @@ async function createRefund(trx: Trx, p: RefundPayload, createdBy: string, now: 
   }
   await trx.updateTable("trips").set({ refunded_minor: sql`refunded_minor + ${p.amount.amountMinor}` }).where("trip_id", "=", trip.trip_id).execute();
   const all = p.amount.amountMinor === left;
-  // v0.18.209 (contract.json#moveraCredit.reversal): a full refund reverses Movera's credit with one opposite entry
-  // (none when the trip has no credit), before the day is re-summed so the KPI promotion cost moves with it.
-  if (all) await reverseMoveraCredit(trx, trip.trip_id, "refund", now);
   // v0.10.3: refunds count on the trip's day; an earlier day's summary is re-summed now.
   await resumTripDay(trx, trip.trip_id, now);
   // Release 1 fix 1 (contract.json#sellerDetails.invoice.creditNotes): an invoiced trip gets this refund's credit note now.
