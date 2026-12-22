@@ -46,6 +46,9 @@ afterAll(async () => {
   await app.close();
   await database.drop();
 });
+/** Another server copy on the same database, with another provider. */
+const second = (identity: IdentityProvider | null, logger: false | { stream: Writable } = false) =>
+  buildApp({ env: readEnv({ MOVERA_ENV: "staging", DATABASE_URL: database.url, JWT_SECRET: WORLD_JWT_SECRET }), logger, db: database.db, clock: () => clock.now, identity });
 beforeEach(async () => {
   tick();
   asked = 0;
@@ -134,7 +137,7 @@ describe("the switch", () => {
   });
 
   it("without a provider (production today) it cannot be turned on, and a stored 'on' still refuses", async () => {
-    const bare = await testWorld(database.db, database.url, clock, { identity: null });
+    const bare = await second(null);
     try {
       expect((await call(bare, "PUT", "/admin/identity/settings/SE", sup.headers, { enabled: true })).json()).toMatchObject({ code: "conflict", reason: "identity_provider_missing" });
       await on();
@@ -142,6 +145,22 @@ describe("the switch", () => {
     } finally {
       await bare.close();
     }
+  });
+});
+
+describe("the stand-in", () => {
+  it("is never given to production: a server built as production has no provider, staging has it", async () => {
+    const base = readEnv({ MOVERA_ENV: "staging", DATABASE_URL: database.url, JWT_SECRET: WORLD_JWT_SECRET });
+    const connected = async (env: typeof base) => {
+      const server = await buildApp({ env, logger: false, db: database.db, clock: () => clock.now });
+      try {
+        return (await call(server, "GET", "/admin/identity/settings", sup.headers)).json().items[0].providerConnected;
+      } finally {
+        await server.close();
+      }
+    };
+    expect(await connected(base)).toBe(true);
+    expect(await connected({ ...base, MOVERA_ENV: "production", DOCUMENT_FILES_KEY: Buffer.alloc(32, 1).toString("base64") })).toBe(false);
   });
 });
 
@@ -273,7 +292,7 @@ describe("no answer", () => {
   it("the provider cannot open a session: 503 and nothing stored", async () => {
     await on();
     const down: IdentityProvider = { name: "down", createSession: () => Promise.reject(new Error("down")), readResult: () => Promise.reject(new Error("down")) };
-    const other = await testWorld(database.db, database.url, clock, { identity: down });
+    const other = await second(down);
     try {
       expect((await call(other, "POST", "/driver/identity/sessions", H, {})).json()).toMatchObject({ code: "unavailable", reason: "identity_no_answer" });
       expect(await count("SELECT count(*) AS n FROM identity_sessions")).toBe(0);
@@ -349,7 +368,7 @@ describe("privacy", () => {
       createSession: async () => ({ providerSessionId: "leaky-provider-session" }),
       readResult: () => Promise.reject(new Error("confidence 43.27 for anna@example.com /9j/4AAQSkZJRg")),
     };
-    const other = await buildApp({ env: readEnv({ MOVERA_ENV: "staging", DATABASE_URL: database.url, JWT_SECRET: WORLD_JWT_SECRET }), logger: { stream }, db: database.db, clock: () => clock.now, identity: leaky });
+    const other = await second(leaky, { stream });
     try {
       const id = (await call(other, "POST", "/driver/identity/sessions", H, {})).json().sessionId;
       const res = await call(other, "POST", `/driver/identity/sessions/${id}/finish`, H, {});
