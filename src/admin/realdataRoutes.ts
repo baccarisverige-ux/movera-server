@@ -32,6 +32,7 @@ import { riskSignals } from "./risk.js";
 import { maskDriverView } from "./masking.js";
 import { driverInScope, driverPaidMovera, listOwingDrivers } from "./driversOwing.js";
 import { deletionRequests } from "../accounts/deletion.js";
+import { cardRefundStates } from "../payments/cardRefundOutcome.js";
 import { registerDeletedAccounts } from "../accounts/deletedAccountsRoutes.js";
 
 /**
@@ -147,8 +148,10 @@ export async function listRefunds(ex: Executor, who: Principal, input: { cursor?
   const rows = await reading;
   const page = rows.slice(0, input.limit);
   const last = page[page.length - 1];
+  const card = await cardRefundStates(ex, page);
   return withTotal({
     items: page.map((r) => ({
+      ...(card.has(r.refund_id) ? { cardRefund: card.get(r.refund_id)! } : {}),
       refundId: r.refund_id,
       paymentId: `pay_${r.trip_id}`,
       tripId: r.trip_id,

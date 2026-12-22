@@ -1,7 +1,8 @@
 import { sql } from "kysely";
 import type { Db, Executor, Trx } from "../db/db.js";
 import { alertOnce } from "./cardEvents.js";
-import { notBackedOff, stripeOnce } from "./cardOps.js";
+import { notBackedOff, stripeOnce, type OpAnswer } from "./cardOps.js";
+import { closeFailedRefund, REFUND_FINAL_NO } from "./cardRefundOutcome.js";
 import type { StripeApi } from "./stripe.js";
 import "./cardSchema.js";
 import { dropSmallDebt } from "./cardDebtSmall.js";
@@ -66,24 +67,24 @@ export async function queueRefundOn(trx: Executor, tripId: string, intentId: str
 }
 
 /** Queues `amount` back to the card over the trip's pieces (never more than the pieces took). Returns what was queued. */
-export async function queueCardRefund(trx: Executor, tripId: string, amount: number, now: Date): Promise<number> {
+export async function queueCardRefund(trx: Executor, tripId: string, amount: number, now: Date, refundId?: string): Promise<number> {
   let left = amount;
   for (const piece of await cardPiecesOf(trx, tripId)) {
     if (left <= 0) break;
     const back = Math.min(left, piece.amount - piece.refunded);
     if (back <= 0) continue;
-    await insertRefundOp(trx, tripId, piece.intentId, back, now);
+    await insertRefundOp(trx, tripId, piece.intentId, back, now, refundId);
     left -= back;
   }
   return amount - left;
 }
 
-async function insertRefundOp(trx: Executor, tripId: string, intentId: string, amount: number, now: Date): Promise<void> {
+async function insertRefundOp(trx: Executor, tripId: string, intentId: string, amount: number, now: Date, refundId?: string): Promise<void> {
   const n = await trx.selectFrom("card_ops").select((eb) => eb.fn.countAll<string>().as("n")).where("kind", "=", "refund").where("ref_id", "=", tripId).executeTakeFirstOrThrow();
   const key = `card_refund:${tripId}:${intentId}:${Number(n.n) + 1}`;
   await trx
     .insertInto("card_ops")
-    .values({ op_key: key, kind: "refund", ref_id: tripId, status: "pending", stripe_id: null, result: null, payload: JSON.stringify({ paymentIntentId: intentId, amountMinor: amount }), created_at: now, done_at: null })
+    .values({ op_key: key, kind: "refund", ref_id: tripId, status: "pending", stripe_id: null, result: null, payload: JSON.stringify({ paymentIntentId: intentId, amountMinor: amount, ...(refundId ? { refundId } : {}) }), created_at: now, done_at: null })
     .execute();
 }
 
@@ -92,7 +93,7 @@ async function insertRefundOp(trx: Executor, tripId: string, intentId: string, a
  * Held card: nothing at Stripe now (the capture at the end takes less). Otherwise the trip's open card debt is lowered
  * first, and the rest is queued back on the card pieces.
  */
-export async function queueTripRefund(trx: Trx, trip: { trip_id: string; payment_intent_id?: string | null; card_state?: string | null }, refundMinor: number, now: Date): Promise<{ debtCut: number; queued: number }> {
+export async function queueTripRefund(trx: Trx, trip: { trip_id: string; payment_intent_id?: string | null; card_state?: string | null }, refundMinor: number, now: Date, refundId?: string): Promise<{ debtCut: number; queued: number }> {
   // A card ride that never had a hold (payment audit 6) has no payment_intent_id: its charge is a card_ops piece.
   if (!trip.card_state || trip.card_state === "held" || trip.card_state === "released") return { debtCut: 0, queued: 0 };
   let left = refundMinor;
@@ -109,7 +110,7 @@ export async function queueTripRefund(trx: Trx, trip: { trip_id: string; payment
       .execute();
     if (rest > 0) await dropSmallDebt(trx, debt.debt_id, now); // a rest too small to charge: Movera carries it
   }
-  const queued = left > 0 ? await queueCardRefund(trx, trip.trip_id, left, now) : 0;
+  const queued = left > 0 ? await queueCardRefund(trx, trip.trip_id, left, now, refundId) : 0;
   return { debtCut, queued };
 }
 
@@ -125,6 +126,8 @@ export async function sendQueuedRefunds(db: Db, server: StripeApi | null, now: D
     .orderBy("created_at")
     .limit(limit)
     .execute();
+  // Plan job 13: Stripe's own status is kept; "pending" is not given yet (its event tells the end).
+  const answer = (x: { id: string; status?: string }): OpAnswer => ({ id: x.id, ok: x.status !== "failed" && x.status !== "canceled", result: { stripeStatus: x.status ?? "succeeded" } });
   let sent = 0;
   for (const q of queued) {
     const p = (q.payload ?? {}) as { paymentIntentId: string; amountMinor: number };
@@ -134,16 +137,19 @@ export async function sendQueuedRefunds(db: Db, server: StripeApi | null, now: D
       now,
       // Fable security M2: the refund names its outbox key (metadata op); a row older than Stripe's key memory looks for
       // it among the PaymentIntent's refunds first (found = done, never a second refund).
-      async (stored) => ({ id: (await server.refund({ paymentIntentId: stored.paymentIntentId, amountMinor: stored.amountMinor, idempotencyKey: q.op_key, metadata: { op: q.op_key } })).id, ok: true }),
+      async (stored) => answer(await server.refund({ paymentIntentId: stored.paymentIntentId, amountMinor: stored.amountMinor, idempotencyKey: q.op_key, metadata: { op: q.op_key } })),
       async () => {
         const found = server.findRefundByOp ? await server.findRefundByOp(p.paymentIntentId, q.op_key) : null;
-        return found ? { id: found.id, ok: true } : null;
+        return found ? answer(found) : null;
       },
     );
     if (op.status === "done") sent++;
     if (op.status === "declined") {
       const trip = await db.selectFrom("trips").select(["zone_id"]).where("trip_id", "=", q.ref_id).executeTakeFirst();
       await alertOnce(db, `refund_refused:${q.op_key}`, { zoneId: trip?.zone_id ?? null, tripId: q.ref_id, title: "A card refund was refused by Stripe", detail: `${q.op_key}` }, now);
+      // Stripe took it and says failed or canceled: a final no about her card, so the money is hers to choose another way.
+      // Stripe refused the request itself: that says nothing about her card. It stops here: a person looks (failedCardRefunds).
+      if (REFUND_FINAL_NO.includes(String(op.result["stripeStatus"] ?? ""))) await db.transaction().execute((trx) => closeFailedRefund(trx, q.op_key, "refused", now));
     }
   }
   return sent;

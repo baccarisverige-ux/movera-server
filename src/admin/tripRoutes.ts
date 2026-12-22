@@ -1,6 +1,8 @@
 import { addTripNote, flagTrip, openTripCase, revealTripContact, tripNotes } from "./tripTools.js";
 import { needStripe, serverStripeStatus, type StripeApi } from "../payments/stripe.js";
 import { cardAdminRoutes, cardPaymentOf } from "./cardAdmin.js";
+import { checkCardRefundNotSent, failedCardRefunds, letRiderChoose } from "../payments/cardRefundOutcome.js";
+import { cardServer } from "../payments/rideCard.js";
 import { listFeePayments, refundFeePayment, startFeePayment, StripeRefundBody } from "../riders/feeStripe.js";
 import { adminReceipt, resendReceipt } from "../trips/finish.js";
 import { ModerationBody } from "../riders/moderation.js";
@@ -223,6 +225,16 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     const ran = await driverPayGated(trx, who, id, { ...body, aware: approvalAware, secondFactor }, now());
     return ran.status === 200 ? { status: 200, body: tripProjection(ran.body as never, "admin") } : ran;
   });
+  // Plan job 13: card refunds that failed before the app could be told: a list, and one button per row.
+  app.get(`${API_PREFIX}/admin/refunds/card-failed`, async (request) => failedCardRefunds(deps.db, await authenticateAdmin(request, guard, "finance.read")));
+  app.post(`${API_PREFIX}/admin/refunds/card-failed/:failureId/let-rider-choose`, async (request) => {
+    const who = await authenticateAdmin(request, guard, "payments.refund");
+    const { failureId } = parseBody(z.object({ failureId: z.string().regex(/^[A-Za-z0-9_:-]{1,300}$/) }), request.params);
+    const { reason } = parseBody(z.object({ reason: z.string().trim().min(1).max(1000) }), request.body ?? {});
+    const run = await letRiderChoose(deps.db, cardServer(), who, failureId, reason, now());
+    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await run(trx) }))).body;
+  });
+
   app.get(`${API_PREFIX}/admin/trips/:tripId/notes`, async (request) => {
     const who = await authenticateAdmin(request, guard, "trips.read");
     return tripNotes(deps.db, who, tripParam(request));
@@ -232,6 +244,8 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     const who = await authenticateAdmin(request, guard, "finance.edit");
     const { refundId } = parseBody(z.object({ refundId: ID }), request.params);
     const body = parseBody(z.object({ note: z.string().max(1000).optional(), secondFactor: SecondFactorBody, approvalAware: z.boolean().optional() }), request.body ?? {});
+    // Plan job 13: a card refund that failed first: Stripe is asked once more, so it is never paid twice.
+    await checkCardRefundNotSent(deps.db, cardServer(), refundId, now());
     const result = await withSecondFactorFailures(deps.db, who.subjectId, request.ip, now(), () => runIdempotent(deps.db, idem(request, who), async (trx) => markRefundPaid(trx, who, refundId, clean(body), now())));
     return reply.status(result.status).send(result.body);
   });

@@ -47,7 +47,7 @@ describe("M2: a card refund is never sent twice after Stripe forgot its key", ()
     fake.calls.length = 0; // what Stripe holds stays; only the calls seen are cleared
     await sendQueuedRefunds(db(), fake.api, sim.clock.now);
     expect(fake.ops("refund")).toEqual([]);
-    expect(await opOf(key)).toMatchObject({ status: "done", stripe_id: "re_1" });
+    expect(await opOf(key)).toMatchObject({ status: "done", stripe_id: expect.stringMatching(/^re_\d+_1$/) });
   });
   it("a row older than 20 h whose refund is NOT at Stripe is sent (once)", async () => {
     const key = "card_refund:m2:pi_m2c:1";
