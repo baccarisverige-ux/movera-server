@@ -1,5 +1,6 @@
 import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { setLaterRideCards } from "../../src/payments/cardZone.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { RESERVATION_DEFAULTS } from "../../src/reservations/plan.js";
 import { PLACES, Sim, type Admin, type Json, type Rider } from "../e2e/harness.js";
@@ -105,6 +106,9 @@ describe("v0.18.227 book at most 6 days ahead (a zone with no stored value)", ()
 });
 
 describe("v0.18.227 a ride booked further ahead before the change is untouched", () => {
+  // Cards are closed for later rides (cardZone.ts laterRideRefuses); the rules of one booked before stay tested.
+  beforeAll(() => setLaterRideCards(true));
+  afterAll(() => setLaterRideCards(false));
   it("readable, not cancelled, and its card hold is renewed about 1 day before pickup", async () => {
     await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card", "apple_pay", "google_pay"], cardPayments: { on: true, holdPercent: 20 } }));
     const pm = `pm_card__${rider.id}`;
@@ -131,6 +135,9 @@ describe("v0.18.227 a ride booked further ahead before the change is untouched",
 });
 
 describe("v0.18.227 what 6 days means for the card hold (Fable B review; rideCard.ts holdEndOf / REHOLD_BEFORE_PICKUP_MS, unchanged)", () => {
+  // Cards are closed for later rides (cardZone.ts laterRideRefuses); the rules of one booked before stay tested.
+  beforeAll(() => setLaterRideCards(true));
+  afterAll(() => setLaterRideCards(false));
   /** A card ride booked 6 days − 1 min ahead; the hold's end is the network's capture_before when Stripe says it. */
   async function bookedSixDays(captureBeforeDays: number | null) {
     await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, paymentMethods: ["cash", "card", "apple_pay", "google_pay"], cardPayments: { on: true, holdPercent: 20 } }));
