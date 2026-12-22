@@ -8,7 +8,8 @@ import { maskTripPlaces } from "./driverPlaceMask.js";
  * GET /driver/trips (contract v0.18.124 C10, contract.json#driverTripHistory; owner G11 Q10 "Load from server
  * (Recommended)", Rules decisions/driver-g11.md): the driver's own ended trips, newest first (createdAt, tripId), paged.
  * Each item is the driver's TripProjection plus earned = the trip's own earnings entries of the kinds GET /driver/earnings
- * puts in net (so the list, the totals and the admin agree) and cashCollected (cash of the trip and tip entries).
+ * puts in net (so the list, the totals and the admin agree) and cashCollected (cash of the trip and tip entries, less
+ * Movera's credit for the ride: what he really took, as on the ride's page).
  * Rule 33: one bounded read per page, nothing kept in the server copy.
  */
 export const DRIVER_HISTORY_STATUSES = ["completed", "cancelled_by_rider", "cancelled_by_driver", "cancelled_by_admin", "cancelled_by_system", "no_show"] as const;
@@ -37,7 +38,7 @@ export async function driverTrips(
     .selectFrom("earnings_entries")
     .select(["trip_id", "currency"])
     .select(sql<string>`coalesce(sum(amount_minor) FILTER (WHERE kind IN (${sql.join(NET_KINDS.map((k) => sql.lit(k)))})), 0)`.as("earned"))
-    .select(sql<string>`coalesce(sum(cash_minor) FILTER (WHERE kind IN ('trip', 'tip')), 0)`.as("cash"))
+    .select(sql<string>`coalesce(sum(cash_minor) FILTER (WHERE kind IN ('trip', 'tip')), 0) - coalesce(sum(amount_minor) FILTER (WHERE kind = 'movera_credit' AND amount_minor > 0), 0)`.as("cash"))
     .where("driver_id", "=", driverId)
     .where("trip_id", "in", ids)
     .groupBy(["trip_id", "currency"])

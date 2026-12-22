@@ -1,5 +1,5 @@
 import { sql } from "kysely";
-import type { Db, Trx } from "../db/db.js";
+import type { Db, Executor, Trx } from "../db/db.js";
 import { withinCommission, type AppliedDiscount } from "./engine.js";
 import { sharedIdentity, type SharedReason } from "./fraud.js";
 import { lockedAmount } from "./lock.js";
@@ -40,7 +40,24 @@ async function moveMoney(trx: Trx, id: string, deltaHeld: number, deltaPaid: num
     WHERE promotion_id = ${id}`.execute(trx);
 }
 
-export type HoldResult = { ok: true; holdId: string } | { ok: false; reason: "not_running" | "budget" | "rides_used" };
+type Refusal = "not_running" | "budget" | "rides_used";
+/** Why this discount cannot be held (the one rule of placeHold and discountStillThere), or null. */
+async function holdRefusal(ex: Executor, p: Locked | null, applied: AppliedDiscount, riderId: string): Promise<Refusal | null> {
+  if (p === null || p.status !== "running") return p?.paused_reason === "budget" ? "budget" : "not_running";
+  if (Number(p.paid_minor) + Number(p.held_minor) + applied.amountMinor > Number(p.budget_minor)) return "budget";
+  const taken = await sql<{ n: string }>`
+    SELECT count(*) AS n FROM promotion_holds WHERE source_id = ${applied.id} AND rider_id = ${riderId} AND state IN ('held', 'counted')`.execute(ex);
+  return Number(taken.rows[0]!.n) >= p.rides_per_rider ? "rides_used" : null;
+}
+
+/** Read only, no lock: could the quote's discount be held now? Asked before a card hold is placed for the lower price. */
+export async function discountStillThere(ex: Executor, applied: AppliedDiscount, riderId: string): Promise<boolean> {
+  if (applied.source !== "promotion") return false;
+  const p = (await sql<Locked>`SELECT status, paused_reason, budget_minor, paid_minor, held_minor, rides_per_rider FROM promotions WHERE promotion_id = ${applied.id}`.execute(ex)).rows[0] ?? null;
+  return (await holdRefusal(ex, p, applied, riderId)) === null;
+}
+
+export type HoldResult = { ok: true; holdId: string } | { ok: false; reason: Refusal };
 
 /**
  * At booking: hold the quote's discount (its % + cap + amount are the price lock). `expiresAt`: the quote's expiry; a
@@ -53,11 +70,8 @@ export async function placeHold(
   const { applied } = input;
   if (applied.source !== "promotion") return { ok: false, reason: "not_running" };
   const p = await lockPromotion(trx, applied.id);
-  if (p === null || p.status !== "running") return { ok: false, reason: p?.paused_reason === "budget" ? "budget" : "not_running" };
-  if (Number(p.paid_minor) + Number(p.held_minor) + applied.amountMinor > Number(p.budget_minor)) return { ok: false, reason: "budget" };
-  const taken = await sql<{ n: string }>`
-    SELECT count(*) AS n FROM promotion_holds WHERE source_id = ${applied.id} AND rider_id = ${input.riderId} AND state IN ('held', 'counted')`.execute(trx);
-  if (Number(taken.rows[0]!.n) >= p.rides_per_rider) return { ok: false, reason: "rides_used" };
+  const refused = await holdRefusal(trx, p, applied, input.riderId);
+  if (refused !== null) return { ok: false, reason: refused };
   const holdId = promoId("phd");
   await sql`
     INSERT INTO promotion_holds (hold_id, source_type, source_id, rider_id, quote_id, trip_id, currency, percent_off, cap_minor, amount_minor, expires_at, created_at)
@@ -108,7 +122,7 @@ export async function checkAtBoard(trx: Trx, input: { tripId: string; driverId: 
 /**
  * Route change on the way (P9): a new fare version re-applies the SAME % and cap (locked at booking) to the new ride part.
  * Called at the re-price, beside Lane B's rewrite of trips.movera_credit_minor (contract.json#moveraCredit.fixedAtStart),
- * never at completion. The budget check stays: a higher amount that would pass the budget is cut to what is left.
+ * never at completion. The budget limits only a RISE: what is held for a ride is never cut because the budget was lowered or used (priceLock).
  * Returns the new discount fare line (null: no open hold).
  */
 export async function repriceHold(trx: Trx, input: { tripId: string; newBaseMinor: number; commissionMinor?: number | null; now: Date }): Promise<DiscountFareLine | null> {
@@ -116,12 +130,18 @@ export async function repriceHold(trx: Trx, input: { tripId: string; newBaseMino
   if (hold === null || hold.state !== "held") return null;
   const p = await lockPromotion(trx, hold.source_id);
   const old = Number(hold.amount_minor);
-  const room = p === null ? 0 : Number(p.budget_minor) - Number(p.paid_minor) - Number(p.held_minor) + old;
+  const room = Math.max(old, p === null ? 0 : Number(p.budget_minor) - Number(p.paid_minor) - Number(p.held_minor) + old);
   // Owner rule 2026-12-11: never more than Movera's commission on the ride as it is now.
   const amountMinor = withinCommission(Math.max(0, Math.min(room, lockedAmount({ percentOff: hold.percent_off, capMinor: Number(hold.cap_minor), amountMinor: old }, input.newBaseMinor))), input.commissionMinor);
   await sql`UPDATE promotion_holds SET amount_minor = ${amountMinor} WHERE hold_id = ${hold.hold_id}`.execute(trx);
   await moveMoney(trx, hold.source_id, amountMinor - old, 0, input.now);
   return discountFareLine(amountMinor, hold.currency, { type: "promotion", id: hold.source_id });
+}
+
+/** The rule locked at booking (% and cap) and what is held for a ride whose discount is still open, or null. */
+export async function openHoldOf(ex: Executor, tripId: string): Promise<{ sourceId: string; currency: string; percentOff: number; capMinor: number; heldMinor: number } | null> {
+  const h = (await sql<HoldRow>`SELECT * FROM promotion_holds WHERE trip_id = ${tripId} AND state = 'held'`.execute(ex)).rows[0];
+  return h ? { sourceId: h.source_id, currency: h.currency, percentOff: h.percent_off, capMinor: Number(h.cap_minor), heldMinor: Number(h.amount_minor) } : null;
 }
 
 /**

@@ -18,6 +18,7 @@ import { noticeLanguage, type Lang } from "../notifications/noticeLanguage.js";
 import { CARD_METHODS, cardSettingsOf, isCardMethod, laterRideRefuses, type RideAsk } from "../payments/cardZone.js";
 import { APP_METHODS, appMethodServed, appSwitchesOf, isAppMethod } from "../payments/appMethods.js";
 import { tripCardShown } from "../payments/rideCard.js";
+import { cardReceiptFields } from "../payments/cardOnReceipt.js";
 import { invoiceFacts } from "../finance/invoices.js";
 import { maskTripPlaces } from "./ride/driverPlaceMask.js";
 import { DRIVER_HISTORY_STATUSES } from "./ride/history.js";
@@ -255,6 +256,8 @@ export async function receiptOf(ex: Executor, trip: TripRow, viewer: ReceiptView
     total: m(fare),
     // The driver's copy leaves out what the rider's wallet paid (contract §2: the rider's money is not the driver's).
     ...(viewer === "driver" ? {} : { walletPaid: m(wallet) }),
+    // contract 0.18.247 (cardOnReceipt.ts): what the card has to pay, paid and still owes; never on the driver's copy.
+    ...(viewer === "driver" ? {} : await cardReceiptFields(ex, trip)),
     cashPaid: m(cash),
     ...(debt > 0 ? { debtIncluded: m(debt) } : {}),
     ...(tip ? { tip: { amount: tip.amount, method: tip.method } } : {}),

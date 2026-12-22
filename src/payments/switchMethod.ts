@@ -1,12 +1,13 @@
 import { sql } from "kysely";
-import type { Db, Trx } from "../db/db.js";
+import type { Db, Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { expectVersion, lockOwnTrip, readOwnTrip, touchTrip } from "../trips/commands.js";
 import { checkPaymentMethod } from "../trips/finish.js";
-import { isCardMethod } from "./cardZone.js";
+import { holdAmountOf, isCardMethod } from "./cardZone.js";
 import { cardPays } from "./cardPays.js";
-import { cancelHoldQuietly, placeCardHold, recordCardHold, renewalRefusals, type PlacedHold } from "./rideCard.js";
+import { cancelHoldQuietly, holdChanged, placeCardHold, recordCardHold, renewalRefusals, shownHoldPercentOf, type PlacedHold } from "./rideCard.js";
+import { chargeable } from "./stripe.js";
 import "./cardSchema.js";
 
 /**
@@ -25,7 +26,7 @@ import "./cardSchema.js";
  * pile of holds on the rider's cards.
  */
 export const MAX_SWITCHES = 3;
-type SwitchBody = { expectedVersion: number; paymentMethod: string; paymentMethodId?: string | undefined; walletAgreement?: { version: number; accepted: boolean } | undefined };
+type SwitchBody = { expectedVersion: number; paymentMethod: string; paymentMethodId?: string | undefined; walletAgreement?: { version: number; accepted: boolean } | undefined; /** Contract 0.18.247: TripProjection.switchCardHold as she saw it. */ cardHoldShown?: { amountMinor: number; currency: string } | undefined };
 
 const switchKey = (trip: TripRow, body: SwitchBody) => `ride_switch:${trip.trip_id}:${trip.version}:${body.paymentMethod}:${body.paymentMethodId ?? ""}`;
 
@@ -45,11 +46,27 @@ const sameMethod = (trip: TripRow, body: SwitchBody) => body.paymentMethod === t
 /** The repeat after a bank check of a re-confirm: the same method, and the pi_ the 402 named. */
 const reconfirmAdopt = (trip: TripRow, body: SwitchBody) => body.paymentMethod === trip.payment_method && (body.paymentMethodId ?? "").startsWith("pi_");
 
-async function switchesOf(ex: Db | Trx, tripId: string): Promise<number> {
+async function switchesOf(ex: Executor, tripId: string): Promise<number> {
   const row = await ex.selectFrom("trip_card_holds").select((eb) => eb.fn.countAll<string>().as("n")).where("trip_id", "=", tripId).where("change_id", "like", "switch:%").executeTakeFirstOrThrow();
   return Number(row.n);
 }
-const limitReached = () => new ApiError("conflict", `The payment method of a ride can be changed at most ${MAX_SWITCHES} times.`, { reason: "payment_switch_limit" });
+const limitReached = () => new ApiError("conflict", "The payment method of this ride cannot be changed again.", { reason: "payment_switch_limit" });
+
+const holdFor = (trip: TripRow, percent: number): number => (chargeable(cardPays(trip), trip.currency) ? holdAmountOf(cardPays(trip), percent) : 0);
+
+/**
+ * TripProjection.switchCardHold (contract 0.18.247, Fable 1): what a move to card, Apple Pay or Google Pay would hold now, the
+ * same for each of them. Null when the ride has ended, the zone has no card, no switch is possible (the limit; a ride booked
+ * for later is paid in the car), or nothing would be held.
+ */
+export async function switchCardHoldOf(ex: Executor, trip: TripRow): Promise<{ amountMinor: number; currency: string } | null> {
+  if (trip.ended_at !== null || (trip.kind === "scheduled" && !isCardMethod(trip.payment_method))) return null;
+  const percent = await shownHoldPercentOf(ex, trip.zone_id);
+  if (percent === null) return null;
+  const amountMinor = holdFor(trip, percent);
+  if (amountMinor <= 0 || (trip.card_state === "held" && (await switchesOf(ex, trip.trip_id)) >= MAX_SWITCHES)) return null;
+  return { amountMinor, currency: trip.currency };
+}
 
 /** The Stripe step of a switch to a card method, with no transaction open. Null when no hold is needed (or the trx answers). */
 export async function prepareSwitchHold(db: Db, riderId: string, tripId: string, body: SwitchBody, supported: readonly string[], now: Date): Promise<PlacedHold | null> {
@@ -61,13 +78,25 @@ export async function prepareSwitchHold(db: Db, riderId: string, tripId: string,
   if (sameMethod(trip, body) && !reconfirm) return null;
   await checkPaymentMethod(db, trip.zone_id, body.paymentMethod, supported, { ride: { kind: trip.kind, has: trip.payment_method } });
   if (!reconfirm && trip.card_state === "held" && (await switchesOf(db, trip.trip_id)) >= MAX_SWITCHES) throw limitReached();
+  // As at booking (holdShown): never more than she saw, and asked before the bank is.
+  const shown = body.cardHoldShown;
+  const percent = shown ? await shownHoldPercentOf(db, trip.zone_id) : null;
+  const need = percent === null ? 0 : holdFor(trip, percent);
+  const above = (minor: number) => shown !== undefined && percent !== null && (minor > shown.amountMinor || shown.currency !== trip.currency);
+  if (above(need)) throw holdChanged(need);
   const base = reconfirm ? `ride_reconfirm:${trip.trip_id}:${trip.hold_expires_at!.getTime()}` : switchKey(trip, body);
   // Fable 3b should-fix: Stripe keeps a decline on its key, so each declined try is noted and the next try of the same
   // card uses a new key (<base>:<declined tries>), as the renewal does.
   const tries = await db.selectFrom("card_ops").select("op_key").where("kind", "=", "switch_hold").where("ref_id", "=", trip.trip_id).where("status", "=", "declined").where((eb) => eb.or([eb("op_key", "=", base), eb(sql<string>`starts_with(op_key, ${`${base}:`})`, "=", sql<string>`true`)])).execute();
   const key = tries.length > 0 ? `${base}:${tries.length}` : base;
   try {
-    return await placeCardHold(db, { tripId: trip.trip_id, riderId, zoneId: trip.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, walletAgreement: body.walletAgreement, currency: trip.currency, amountMinor: cardPays(trip), idempotencyKey: key, bindToTrip: true, attempt: reconfirm ? "reconfirm" : "switch" }, now, db);
+    const placed = await placeCardHold(db, { tripId: trip.trip_id, riderId, zoneId: trip.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, walletAgreement: body.walletAgreement, currency: trip.currency, amountMinor: cardPays(trip), idempotencyKey: key, bindToTrip: true, attempt: reconfirm ? "reconfirm" : "switch" }, now, db);
+    // The hold of a finished bank check (pi_) may be an older, higher one.
+    if (placed && above(placed.holdMinor)) {
+      await cancelHoldQuietly(placed.intentId);
+      throw holdChanged(need);
+    }
+    return placed;
   } catch (e) {
     if (e instanceof ApiError && e.options.reason === "payment_declined" && !(body.paymentMethodId ?? "").startsWith("pi_")) {
       await db.insertInto("card_ops").values({ op_key: key, kind: "switch_hold", ref_id: trip.trip_id, status: "declined", stripe_id: null, result: null, payload: null, created_at: now, done_at: now }).onConflict((oc) => oc.column("op_key").doNothing()).execute();

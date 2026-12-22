@@ -9,9 +9,9 @@ import { drive, fakeOsrm, PLACES, Sim, type Admin, type Json, type Res, type Rid
 import { cardFake } from "../payments/cardFake.js";
 
 /**
- * Plan job 3 (B12b), through the HTTP API with the Stripe fake: a price with a promotion discount is for pay in the car.
- * A booking with card or Apple Pay is refused (409 discount_not_available) BEFORE money is held on the card. Red before:
- * the hold was placed first (trips/service.ts prepareBookingHold) and released after the refusal.
+ * Plan job 3 (B12b), through the HTTP API with the Stripe fake: a booking whose discount cannot be given (an older app, or a
+ * promotion that ended meanwhile) is refused (409 discount_not_available) BEFORE money is held on the card. The discount on
+ * a card price itself: discount_every_method.test.ts.
  */
 const F = cardFake();
 let sim: Sim;
@@ -35,8 +35,8 @@ const pay = (method: string): Json =>
   method === "card" ? { paymentMethod: "card", paymentMethodId: `pm_card__${rider.id}` }
   : method === "apple_pay" ? { paymentMethod: "apple_pay", paymentMethodId: "pm_apple_pay_1", walletAgreement: { version: 1, accepted: true } }
   : { paymentMethod: "cash" };
-const book = (quote: Json, method: string): Promise<Res> =>
-  rider.post("/trips", { quoteId: quote["quoteId"], categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", ...pay(method) });
+const book = (quote: Json, method: string, version = "0.18.246"): Promise<Res> =>
+  sim.request("POST", "/trips", rider.token, { quoteId: quote["quoteId"], categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], kind: "live", ...pay(method) }, { headers: { "x-contract-version": version } });
 
 beforeAll(async () => {
   osrm = await fakeOsrm({ distance: 8000, duration: 1080 });
@@ -72,7 +72,7 @@ describe("job 3: a promotion with card and Apple Pay", () => {
   });
 
   for (const method of ["card", "apple_pay"]) {
-    it(`${method} named in the price request: no discount, and the booking works`, async () => {
+    it(`${method} named in the price request by an app that sends no version: no discount, and the booking works`, async () => {
       const quote = await priceOf({ paymentMethod: method });
       expect(quote).not.toHaveProperty("appliedDiscount");
       const res = await book(quote, method);
@@ -169,7 +169,7 @@ describe("job 3: a promotion with card and Apple Pay", () => {
 });
 
 /**
- * A booking whose discount can no longer be held, for a reason that stays true after O1 is built: the promotions switch
+ * A booking whose discount can no longer be held, for a reason that is true for every app: the promotions switch
  * goes off between the price and the booking.
  */
 async function refusedBooking(method: string): Promise<Res> {
@@ -177,7 +177,7 @@ async function refusedBooking(method: string): Promise<Res> {
   expect(quote["appliedDiscount"]?.["amount"]["amountMinor"], "setup: the discount is shown").toBeGreaterThan(0);
   await setSwitches(false);
   try {
-    return await book(quote, method);
+    return await book(quote, method, "0.18.247");
   } finally {
     await setSwitches(true);
   }

@@ -369,6 +369,28 @@ describe("v0.18.226 ride invoice: only with pickup and a price above 0 (owner 20
     expect((await settings("SE", () => ({ lineRules: rules }))).status).toBe(200);
     expect((await invoiceOf(rider, only)).status).toBe(200);
   });
+
+  it("contract 0.18.247: how it was paid is kept as it was when the invoice was made; the receipt shows what was paid later", async () => {
+    const at = sim.clock.now;
+    const id = await crafted({ boarded_at: new Date(at.getTime() - 600_000), fare_minor: 10000, fare_lines: JSON.stringify([line("base", 10000)]), payment_method: "card", wallet_applied_minor: 2000, card_state: "debt", card_captured_minor: 5000 });
+    const op = (key: string, kind: string, ref: string, amountMinor: number) => sim.db.insertInto("card_ops").values({ op_key: `${key}:${id}`, kind, ref_id: ref, status: "done", stripe_id: `pi_${key}_${id}`, result: "{}", payload: JSON.stringify({ amountMinor, paymentIntentId: `pi_${key}_${id}` }), created_at: at, done_at: at } as never).execute();
+    await op("cap", "capture", id, 5000);
+    await sim.db.insertInto("rider_card_debts").values({ debt_id: `debt_${id}`, rider_id: rider.id, trip_id: id, currency: "SEK", amount_minor: 3000, payment_method_id: null, status: "open", created_at: at } as never).execute();
+    const want = { method: "card", balanceMinor: 2000, inCarMinor: 0, cardPaidMinor: 5000, cardOpenMinor: 3000, asOf: at.toISOString() };
+    expect((await invoiceOf(rider, id)).body.invoice.payment).toMatchObject(want);
+    await op("later", "charge", `debt_${id}`, 3000);
+    await sim.db.updateTable("rider_card_debts").set({ status: "paid" }).where("debt_id", "=", `debt_${id}`).execute();
+    expect((await invoiceOf(rider, id)).body.invoice.payment).toMatchObject(want);
+    const receipt = (await rider.get(`/trips/${id}/receipt`)).body;
+    expect([receipt.cardPart.amountMinor, receipt.cardPaid.amountMinor, receipt.cardOpen]).toEqual([8000, 8000, undefined]);
+  });
+
+  it("contract 0.18.247: a ride paid in the car with a credit part: two amounts", async () => {
+    const id = await crafted({ boarded_at: new Date(sim.clock.now.getTime() - 600_000), fare_minor: 10000, fare_lines: JSON.stringify([line("base", 10000)]), payment_method: "cash", wallet_applied_minor: 4000, cash_collected_minor: 6000 });
+    const payment = (await invoiceOf(rider, id)).body.invoice.payment;
+    expect(payment).toMatchObject({ method: "cash", balanceMinor: 4000, inCarMinor: 6000, chargedMinor: 10000 });
+    expect(payment.cardPaidMinor).toBeUndefined();
+  });
 });
 
 describe("v0.18.226 admin invoice status (Fable admin plan C): read-only, creates nothing, the create path's decision", () => {

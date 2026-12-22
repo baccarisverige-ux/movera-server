@@ -1,13 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { resolveAirportPlaces } from "../airports/service.js";
-import { discountAllowsMethod, holdAtBooking } from "../promotions/wire.js";
+import { discountAllowsMethod, discountCanBeHeld, holdAtBooking, quoteDiscountMinor } from "../promotions/wire.js";
 import { maxRiderDebtOf, riderDebt } from "../riders/debt.js";
 import { writeAutoMessage } from "./messages.js";
 import { checkOpenBookedCap, checkWindow, planBookedRide } from "../reservations/service.js";
 import { LIST_HELD } from "../reservations/view.js";
 import { appendTripEvent } from "../db/tripLog.js";
 import { checkPaymentMethod } from "./finish.js";
-import { cancelHoldQuietly, cardHoldAtBooking, placeCardHold, shownHoldPercentOf, type PlacedHold } from "../payments/rideCard.js";
+import { cancelHoldQuietly, cardHoldAtBooking, placeCardHold, holdChanged, shownHoldPercentOf, type PlacedHold } from "../payments/rideCard.js";
+import { switchCardHoldOf } from "../payments/switchMethod.js";
 import { isCardRefusal } from "../payments/cardLimits.js";
 import { holdAmountOf, isCardMethod, laterRideRefuses } from "../payments/cardZone.js";
 import { extraHoldForChange, prepareRaiseHold, type PreparedExtra } from "../payments/extraHold.js";
@@ -120,7 +121,7 @@ const PAYMENT_METHODS = (contract as unknown as { paymentMethods: string[] }).pa
  * sweep. Undefined = nothing prepared (not a card booking, or the quote is already used / expired / not this rider's:
  * the transaction answers that).
  */
-export async function prepareBookingHold(db: Db, riderId: string, request: unknown, supported: readonly string[], now: Date): Promise<PlacedHold | null | undefined> {
+export async function prepareBookingHold(db: Db, riderId: string, request: unknown, supported: readonly string[], now: Date, contractVersion?: unknown): Promise<PlacedHold | null | undefined> {
   const body = (request ?? {}) as Partial<CreateTrip>;
   if (typeof body.paymentMethod !== "string" || !isCardMethod(body.paymentMethod) || typeof body.quoteId !== "string") return undefined;
   const quote = await db.selectFrom("quotes").selectAll().where("quote_id", "=", body.quoteId).executeTakeFirst();
@@ -132,21 +133,23 @@ export async function prepareBookingHold(db: Db, riderId: string, request: unkno
   const debt = await riderDebt(db, riderId, quote.currency);
   const rules = await bookingRulesFor(db, quote.zone_id, body.kind, String(body.categoryId ?? quote.category_id), await quotedPricing(db, quote), debt > 0 ? true : body.walletFirst);
   const wallet = rules.walletFirst ? await walletCovers(db, riderId, quote.currency, Number(quote.total_minor)) : 0;
+  // Plan job 3 (contract 0.18.247): the card pays the price less the wallet part less Movera's discount (cardPays).
+  const cardPart = Math.max(0, Number(quote.total_minor) - wallet - quoteDiscountMinor(quote));
   // Fable research M1 (contract.json#cardPayments.holdShown): never hold more than the rider saw. A booking that sends
   // back the amount shown is refused (409 card_hold_changed, nothing held) when the real hold is higher.
   const shown = body.cardHoldShown;
   // Card off in the zone: nothing is held; the transaction answers the method.
   const pct = shown && typeof shown.amountMinor === "number" ? await shownHoldPercentOf(db, quote.zone_id) : null;
   if (shown && pct !== null) {
-    const expected = holdAmountOf(Math.max(0, Number(quote.total_minor) - wallet), pct);
+    const expected = holdAmountOf(cardPart, pct);
     if (expected > shown.amountMinor || shown.currency !== quote.currency) throw holdChanged(expected);
   }
-  // Plan job 3 (B12b): the quote's promotion does not take this payment method, so the booking transaction refuses it
-  // (holdAtBooking, 409 discount_not_available): nothing is held on the card first.
-  if (!discountAllowsMethod(quote, body.paymentMethod)) return undefined;
+  // The booking transaction will refuse the quote's discount (holdAtBooking, 409 discount_not_available: an older app, or
+  // the promotion can no longer give it): nothing is held on the card first.
+  if (!discountAllowsMethod(quote, body.paymentMethod, contractVersion) || !(await discountCanBeHeld(db, quote, riderId))) return undefined;
   try {
     await checkPaymentMethod(db, quote.zone_id, body.paymentMethod, supported);
-    return await placeCardHold(db, { tripId: null, quoteId: quote.quote_id, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, walletAgreement: body.walletAgreement, currency: quote.currency, amountMinor: Number(quote.total_minor) - wallet, idempotencyKey: `ride_hold:quote:${quote.quote_id}:${randomBytes(8).toString("hex")}` }, now, db);
+    return await placeCardHold(db, { tripId: null, quoteId: quote.quote_id, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, walletAgreement: body.walletAgreement, currency: quote.currency, amountMinor: cardPart, idempotencyKey: `ride_hold:quote:${quote.quote_id}:${randomBytes(8).toString("hex")}` }, now, db);
   } catch (error) {
     // Only Stripe's answers (402 declined / bank check) come from here; any other problem (method off, card not saved,
     // card payments not available) is left to the booking transaction, which answers it in its usual order.
@@ -161,10 +164,6 @@ export async function prepareBookingHold(db: Db, riderId: string, request: unkno
   }
 }
 
-/** contract.json#cardPayments.holdShown: 409 card_hold_changed, details exactly cardHold:<amountMinor> (the real hold). */
-const holdChanged = (expectedMinor: number) =>
-  new ApiError("conflict", "The amount held on your card changed. Check it and confirm again.", { reason: "card_hold_changed", details: [`cardHold:${expectedMinor}`] });
-
 /** A prepared booking hold no trip took (the booking failed or was refused) is cancelled at once (never throws). */
 export async function dropUnusedBookingHold(db: Db, placed: PlacedHold | null | undefined): Promise<void> {
   if (!placed) return;
@@ -172,7 +171,7 @@ export async function dropUnusedBookingHold(db: Db, placed: PlacedHold | null | 
   if (!taken) await cancelHoldQuietly(placed.intentId);
 }
 
-export async function createTrip(trx: Trx, riderId: string, request: unknown, options: { paymentMethods: readonly string[]; now: Date; app?: AppClient | null; placedHold?: PlacedHold | null; /** v0.18.226 cardTestingLimits: the pool, for the card attempt count (never this transaction). */ pool: Db }): Promise<TripRow> {
+export async function createTrip(trx: Trx, riderId: string, request: unknown, options: { paymentMethods: readonly string[]; now: Date; app?: AppClient | null; /** X-Contract-Version: a discount on a card price only from 0.18.247 on. */ contractVersion?: unknown; placedHold?: PlacedHold | null; /** v0.18.226 cardTestingLimits: the pool, for the card attempt count (never this transaction). */ pool: Db }): Promise<TripRow> {
   // v0.18.10 (contract.json#finish.paymentMethods.booking): a method that does not exist (wallet, unknown) gets its clear
   // reason, not a schema error. (google_pay is a method again since v0.18.223, cardPayments.googlePay.)
   const asked = (request as { paymentMethod?: unknown } | null)?.paymentMethod;
@@ -268,7 +267,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   // of the fare the balance in the trip's currency covers is reserved now (worked out again at boarding).
   const walletApplied = bookingRules.walletFirst ? await walletCovers(trx, riderId, quote.currency, Number(quote.total_minor)) : 0;
   // v0.18.213 (contract.json#promotions.counting): the quote's discount is held now (null: none, today's booking).
-  const discountedLines = await holdAtBooking(trx, { quote, tripId, riderId, paymentMethod: body.paymentMethod, now });
+  const discountedLines = await holdAtBooking(trx, { quote, tripId, riderId, paymentMethod: body.paymentMethod, now, contractVersion: options.contractVersion });
   try {
     await trx
       .insertInto("trips")
@@ -332,7 +331,7 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   }
   // v0.18.223 (contract.json#cardPayments.hold): a card / Apple Pay ride (now or booked) is HELD now, never captured at
   // booking; a refused card is 402 payment_declined and this whole booking rolls back (nothing is booked).
-  const heldIntent = await cardHoldAtBooking(trx, { tripId, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, walletAgreement: body.walletAgreement, currency: quote.currency, amountMinor: Number(quote.total_minor) - walletApplied }, now, options.placedHold, options.pool);
+  const heldIntent = await cardHoldAtBooking(trx, { tripId, riderId, zoneId: quote.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, walletAgreement: body.walletAgreement, currency: quote.currency, amountMinor: Math.max(0, Number(quote.total_minor) - walletApplied - (discountedLines === null ? 0 : quoteDiscountMinor(quote))) }, now, options.placedHold, options.pool);
   // Fable 2026-12-14 (2): any error after the hold rolls the booking back; the hold is cancelled at once (and the orphan
   // sweep cancels one whose transaction failed later, at commit).
   try {
@@ -359,7 +358,10 @@ export async function getTrip(ex: Executor, tripId: string, who: MessageWho, now
   // Step 25 (Q34): an admin reads a trip (and its live events) only with trips.read and the trip's zone.
   assertAdminTripScope(who, trip, "trips.read");
   // v0.18.113 BQ-S13 (contract.json#inAppCalls.callOpenUntil): the call window after a completed drop-off.
-  return withDriverPosition(ex, trip, await withCallOpenUntil(ex, trip, tripProjection(trip, who.actor, { now, routeLine: who.actor === "rider", leg: true })), now);
+  const out = await withDriverPosition(ex, trip, await withCallOpenUntil(ex, trip, tripProjection(trip, who.actor, { now, routeLine: who.actor === "rider", leg: true })), now);
+  // Contract 0.18.247 (Fable 1): what a card would hold if she moved the ride to it now; her own read only.
+  const hold = who.actor === "rider" ? await switchCardHoldOf(ex, trip) : null;
+  return hold ? { ...out, switchCardHold: { amount: hold } } : out;
 }
 
 /**

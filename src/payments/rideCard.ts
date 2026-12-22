@@ -96,6 +96,10 @@ export async function shownHoldPercentOf(ex: Executor, zoneId: string): Promise<
   return settings.on ? settings.holdPercent : null;
 }
 
+/** contract.json#cardPayments.holdShown: 409 card_hold_changed, details exactly cardHold:<amountMinor> (the real hold). */
+export const holdChanged = (expectedMinor: number) =>
+  new ApiError("conflict", "The amount held on your card changed. Check it and confirm again.", { reason: "card_hold_changed", details: [`cardHold:${expectedMinor}`] });
+
 /** A hold placed at Stripe and not yet recorded on the trip (Fable 2 M10: placed with no transaction open where it can). */
 /**
  * P1 step 8(b) (Fable B7): the card behind a hold as stored on the trip: the brand in lower case as Stripe gives it

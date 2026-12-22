@@ -1,5 +1,6 @@
-import { settleTripDiscount } from "../../promotions/wire.js";
+import { discountAtEnd, settleTripDiscount } from "../../promotions/wire.js";
 import { cardDiscountPaid } from "../../payments/cardPays.js";
+import { isCardMethod } from "../../payments/cardZone.js";
 import { moneyText, type CurrencyCode } from "../../rules/money.js";
 import { recordRiderRating } from "../../drivers/publicProfile.js";
 import { blockPair, dontMatchSettings } from "../../blockedPairs/service.js";
@@ -22,7 +23,7 @@ import { drivenFare, driven, drivenColumns, earlyEndOf, endedBeforeDropoff, scal
 import { releaseDriver, credit, walletPart, spendWallet, priceWithDebt, settleDebt, cashPart } from "./money.js";
 import { walletBalance } from "../../riders/wallet.js";
 import { countTrip } from "../../bonuses/counting.js";
-import { creditAtEnd, creditEndSet, lowerMoveraLines, writeMoveraCredit } from "../../finance/moveraCredit.js";
+import { commissionCapOf, creditAtEnd, creditEndSet, lowerMoveraLines, writeMoveraCredit } from "../../finance/moveraCredit.js";
 import { previewTaximeter, receiptNumberSet } from "../../finance/taximeter.js";
 import { guardSellerSnapshot } from "../../finance/invoices.js";
 
@@ -39,11 +40,12 @@ export async function endEarly(trx: Trx, riderId: string, tripId: string, body: 
   }
   // v0.18.10 (owner G8 Q1/Q2): what was driven plus the paid waiting at the stops.
   // S5 J8 (contract v0.18.84 debtModel.readAtPayment): an early end is paid, so the rider's debt is read and paid with it.
-  const { money, debt } = await priceWithDebt(trx, trip, await drivenColumns(trx, trip, await drivenFare(trx, trip, now), now), true, now);
+  const { money: priced, debt } = await priceWithDebt(trx, trip, await drivenColumns(trx, trip, await drivenFare(trx, trip, now), now), true, now);
+  const { money, ceiling } = await withDiscount(trx, trip, priced);
   const wallet = await spendWallet(trx, trip, money.fare_minor, now);
   // v0.18.209 (contract.json#moveraCredit.cashDue): Movera pays its discount; the rider pays the rest in the car.
   // Owner D4 (moveraCredit.order): the wallet first (above), then the credit = min(stored, fare − wallet part).
-  const { moveraCredit, set: creditSet } = await creditEndSet(trx, trip, money.fare_minor, wallet, money.fare_lines, now, money.commission_minor);
+  const { moveraCredit, set: creditSet } = await creditEndSet(trx, trip, money.fare_minor, wallet, money.fare_lines, now, money.commission_minor, ceiling);
   const reasonCode = body.reasonCode ?? "something_else";
   const cancellation = { actor: "rider", reasonCode, at: now.toISOString(), fee: null, ...(body.note ? { note: body.note } : {}) };
   const info: EndInfo = { endedEarly: true, endedBy: "rider", reasonCode };
@@ -62,6 +64,12 @@ export async function endEarly(trx: Trx, riderId: string, tripId: string, body: 
   await settleDebt(trx, ended, debt, money.fare_minor, now);
   await releaseDriver(trx, trip.driver_id, now);
   return ended;
+}
+
+/** A paid end's price with the promotion's discount as the ride ended (discountAtEnd); no open discount = as it was. */
+export async function withDiscount<M extends { fare_lines?: string }>(ex: Executor, trip: TripRow, money: M): Promise<{ money: M; ceiling: number | null }> {
+  const d = await discountAtEnd(ex, trip, money.fare_lines);
+  return d === null ? { money, ceiling: null } : { money: { ...money, fare_lines: d.fareLines }, ceiling: d.ceilingMinor };
 }
 
 /* ---------------------------------------------------------------- completion */
@@ -203,14 +211,21 @@ export async function completePreview(ex: Executor, driverId: string, tripId: st
   const final = await finalPrice(ex, trip, "driver", undefined, now);
   const { early, near } = final;
   // S5 J8 (debtModel.readAtPayment): the preview shows the debt complete would read now (read, not locked or paid).
-  const { fare, money } = await priceWithDebt(ex, trip, { ...final.money, fare_minor: final.fare }, false, now);
+  const { fare, money: priced } = await priceWithDebt(ex, trip, { ...final.money, fare_minor: final.fare }, false, now);
+  const { money, ceiling } = await withDiscount(ex, trip, priced);
   // v0.18.28 (owner Q4): the balance in the trip's currency.
   const wallet = walletPart(await walletBalance(ex, trip.rider_id, trip.currency), trip, fare);
   const previewId = newId("cpv", now.getTime());
   const expiresAt = new Date(now.getTime() + PREVIEW_FREEZE_SECONDS * 1000);
   const row = { preview_id: previewId, driver_id: driverId, expires_at: expiresAt, early_end: early, fare_minor: fare, wallet_minor: wallet, money: JSON.stringify(money), created_at: now };
   await ex.insertInto("complete_previews").values({ trip_id: tripId, ...row }).onConflict((c) => c.column("trip_id").doUpdateSet(row)).execute();
-  const moveraCredit = await creditAtEnd(ex, trip, fare, wallet, now, money.commission_minor);
+  const moveraCredit = await creditAtEnd(ex, trip, fare, wallet, now, money.commission_minor, ceiling);
+  // The discount line of the preview is the one the ride ends with (creditEndSet).
+  if (ceiling !== null) {
+    const given = isCardMethod(trip.payment_method) ? Math.max(0, Math.min(ceiling, fare - wallet, commissionCapOf(money.commission_minor ?? trip.commission_minor))) : moveraCredit;
+    const shown = lowerMoveraLines(money.fare_lines, given);
+    if (shown) money.fare_lines = JSON.stringify(shown);
+  }
   return previewBody(trip, { previewId, expiresAt, early, fare, wallet, moveraCredit, money, near });
 }
 
@@ -237,11 +252,12 @@ export async function completeTrip(trx: Trx, who: { actor: "driver" | "admin"; s
     : await finalPrice(trx, trip, who.actor, body.fare, now);
   // S5 J8 (contract v0.18.84 debtModel.readAtPayment + changeover): the debt is read now, under the wallet row lock; a
   // copied outstanding_fee line (a trip or preview made before) is replaced by it, so each fee is paid once.
-  const { fare, money, debt } = await priceWithDebt(trx, trip, { ...before.money, fare_minor: before.fare }, true, now);
+  const { fare, money: priced, debt } = await priceWithDebt(trx, trip, { ...before.money, fare_minor: before.fare }, true, now);
+  const { money, ceiling } = await withDiscount(trx, trip, priced);
   const wallet = await spendWallet(trx, trip, fare, now);
   // v0.18.209 (contract.json#moveraCredit.cashDue): the rider owes fare − wallet − Movera's credit in the car.
   // Owner D4 (moveraCredit.order): the wallet first (above), then the credit = min(stored, fare − wallet part).
-  const { moveraCredit, set: creditSet } = await creditEndSet(trx, trip, fare, wallet, money.fare_lines, now, money.commission_minor);
+  const { moveraCredit, set: creditSet } = await creditEndSet(trx, trip, fare, wallet, money.fare_lines, now, money.commission_minor, ceiling);
   const owed = fare - wallet - moveraCredit;
   // With a previewId the cash shown must be the cash part of this price; if not, nothing is completed and the app
   // gets a fresh price to show (409 price_changed, never a 400 that leaves the driver stuck).

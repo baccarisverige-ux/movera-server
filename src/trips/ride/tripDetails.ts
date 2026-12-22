@@ -174,12 +174,13 @@ export async function driverTripDetails(ex: Executor, driverId: string, tripId: 
   // Owner ruling 2026-12-16 (Fable P1): pickup happened = a ride (waybill, ride check, normal layout); else the cancelled layout.
   const pickedUp = pickedUpAt !== null;
 
-  // The same sums as GET /driver/trips (history.ts): earned = his net entries of this trip (tip included), cash = trip + tip cash.
+  // The same sums as GET /driver/trips (history.ts): earned = his net entries of this trip (tip included), cash = trip + tip cash, less Movera's
+  // credit for the ride (the trip entry holds the cash of the full price; the credit is not in his hand, also when it is reversed later).
   const sums = await ex
     .selectFrom("earnings_entries")
     .select(sql<string>`coalesce(sum(amount_minor) FILTER (WHERE kind IN (${sql.join(NET_KINDS.map((k) => sql.lit(k)))})), 0)`.as("earned"))
     .select(sql<string>`coalesce(sum(amount_minor) FILTER (WHERE kind = 'tip'), 0)`.as("tip"))
-    .select(sql<string>`coalesce(sum(cash_minor) FILTER (WHERE kind IN ('trip', 'tip')), 0)`.as("cash"))
+    .select(sql<string>`coalesce(sum(cash_minor) FILTER (WHERE kind IN ('trip', 'tip')), 0) - coalesce(sum(amount_minor) FILTER (WHERE kind = 'movera_credit' AND amount_minor > 0), 0)`.as("cash"))
     .where("driver_id", "=", driverId)
     .where("trip_id", "=", tripId)
     .where("currency", "=", currency)

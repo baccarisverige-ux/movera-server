@@ -7,6 +7,7 @@ import { dayIn, isoDay } from "./days.js";
 import { ApiError } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { tripCardShown } from "../payments/rideCard.js";
+import { cardOnReceipt } from "../payments/cardOnReceipt.js";
 import { scrubText } from "../telemetry/scrub.js";
 
 /**
@@ -295,19 +296,38 @@ async function prepareInvoice(trx: Executor, snap: Snapshot, trip: TripRow) {
   return { settings, status, lines, day };
 }
 
+/**
+ * How the ride was paid at the moment the invoice is made (Fable 1, 2026-12-22; contract 0.18.247). Kept with the invoice
+ * and never read again: one number, one paper. A debt paid later shows on the receipt.
+ */
+async function paidOnIssue(trx: Trx, trip: TripRow, lines: readonly InvoiceLine[], chargedMinor: number, now: Date) {
+  const tip = (trip.tip ?? null) as { method?: string } | null;
+  const tipMinor = lines.filter((l) => l.lineType === "tip").reduce((s, l) => s + l.amountMinor, 0);
+  const charged = Math.max(0, chargedMinor - tipMinor);
+  const wallet = trip.payment_method === "wallet" ? charged : Math.min(charged, Number(trip.wallet_applied_minor ?? 0));
+  const card = await cardOnReceipt(trx, trip);
+  return {
+    asOf: now.toISOString(),
+    balanceMinor: wallet + (tip?.method === "wallet" ? tipMinor : 0),
+    inCarMinor: (trip.payment_method === "cash" ? charged - wallet : 0) + (tip?.method === "cash" ? tipMinor : 0),
+    ...(card ? { cardPaidMinor: card.paid, cardOpenMinor: card.open } : {}),
+  };
+}
+
 async function createInvoice(trx: Trx, snap: Snapshot, trip: TripRow, by: InvoiceActor, now: Date) {
   const { settings, status, lines, day } = await prepareInvoice(trx, snap, trip);
   const totals = totalsOf(lines);
   const refunded = await trx.selectFrom("refunds").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), sql<string>`0`).as("n")).where("trip_id", "=", snap.trip_id).where("status", "=", "done").executeTakeFirstOrThrow();
   const number = await invoiceNumberFor(trx, snap.seller_id!);
   const invoiceId = newId("riv", now.getTime());
+  const chargedMinor = totals.amountMinor - snap.payment.paidByPromotionMinor;
   const data = {
     invoiceId, number, issuedAt: now.toISOString(), tripId: snap.trip_id, rideDay: day,
     seller: { fleetId: snap.seller!.fleetId, name: snap.seller!.name, orgNumber: snap.seller!.orgNumber, address: snap.seller!.address, vatRegistered: status.vatRegistered, ...(status.vatNumber ? { vatNumber: status.vatNumber } : {}), ...(snap.seller!.licenceNumber ? { licenceNumber: snap.seller!.licenceNumber } : {}) },
     ...(snap.vehicle ? { vehicle: snap.vehicle } : {}), ...(snap.category_label ? { categoryLabel: snap.category_label } : {}),
     route: snap.route, ...(snap.distance_meters !== null ? { distanceMeters: snap.distance_meters } : {}), ...(snap.duration_seconds !== null ? { durationSeconds: snap.duration_seconds } : {}),
     recipient: snap.recipient, currency: snap.currency, country: snap.country, lines, totals,
-    payment: { ...snap.payment, chargedMinor: totals.amountMinor - snap.payment.paidByPromotionMinor },
+    payment: { ...snap.payment, chargedMinor, ...(await paidOnIssue(trx, trip, lines, chargedMinor, now)) },
     ...(Number(refunded.n) > 0 ? { refundedBeforeMinor: Number(refunded.n) } : {}),
     ...(!status.vatRegistered && settings.exemptText ? { exemptText: settings.exemptText } : {}),
     ...(settings.onBehalfOn && settings.onBehalfText ? { onBehalfText: settings.onBehalfText } : {}),
