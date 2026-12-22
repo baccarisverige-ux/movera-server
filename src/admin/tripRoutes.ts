@@ -319,7 +319,7 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     const who = await authenticate(request, guard, ["rider"]);
     // v0.18.28 (owner Q4): ?currency= picks the balance; without it, the currency of the rider's zone.
     const { currency } = parseBody(z.object({ currency: z.string().regex(/^[A-Z]{3}$/).optional() }), request.query);
-    return withCardDebtView(deps.db, who.subjectId, await getWallet(deps.db, who.subjectId, deps.currency, currency), request.headers["x-contract-version"]); // v0.18.228 debtWallet.shownBalance
+    return withCardDebtView(deps.db, who.subjectId, await getWallet(deps.db, who.subjectId, deps.currency, currency), request.headers["x-contract-version"], now()); // v0.18.228 debtWallet.shownBalance
   });
   app.get(`${API_PREFIX}/wallet/entries`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
