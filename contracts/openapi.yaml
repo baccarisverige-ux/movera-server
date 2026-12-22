@@ -1056,7 +1056,8 @@ paths:
         or zone_out_of_scope, the same answers as GET/POST /trips/{tripId}/messages with support.reply. This applies to both
         the JSON poll and the SSE stream of /events. Riders and drivers: unchanged (own trip only). x-permission applies to
         admins only. v0.18.113 (inAppCalls.callOpenUntil): a completed trip carries callOpenUntil while its zone''s calls
-        are on; the apps read it once when the finished trip opens and show the call button until then.'
+        are on; the apps read it once when the finished trip opens and show the call button until then. v0.18.246: also open
+        for a blocked rider''s own booked ride that has not started (contract.json#riderModeration.limitedSession.bookedRide).'
       x-permission: trips.read
       x-limited-session: running-ride
     patch:
@@ -1353,7 +1354,8 @@ paths:
         not set) charges the NORMAL no-show fee (the category''s waiting.noShowFee) on a booked no-show, also shown in waiting.noShowFee
         / terms.noShowFee; a rule the admin sets for the category (Admin › Cancel fees › Reservation) is used instead; (Q3)
         no special rule for a driver who arrives very early: the reservation rule''s free minutes and booking grace stay as
-        they are (a driver cannot see the booked trip that early). Live rides keep their rules.'
+        they are (a driver cannot see the booked trip that early). Live rides keep their rules. v0.18.246: also open for a
+        blocked rider''s own booked ride that has not started (contract.json#riderModeration.limitedSession.bookedRide).'
       tags:
       - Trips
       x-actor:
@@ -5797,9 +5799,10 @@ paths:
         true in the body of these routes and the three refund routes; an older panel is told to reload: over the maximum without
         it = 409 conflict reason admin_update_required, nothing filed or moved; within the maximum everything runs as before.
         (The flag is retired later, when the admin panel''s contract-version header exists; nothing to do now.) v0.18.245:
-        for a driver paused for left_company the payout ends at the moment the driver left: 409 conflict, POST /admin/payouts,
-        a driver paused for left_company: everything in the range was earned after the driver left; it is the driver''s own
-        and is paid after the pause is released. v0.18.245'
+        for a driver paused for left_company the payout ends at the moment the driver left and starts no earlier than the
+        moment the driver joined that company (when that time is known): 409 conflict, POST /admin/payouts, a driver paused
+        for left_company: everything in the range was earned after the driver left; it is the driver''s own and is paid after
+        the pause is released. v0.18.245'
       tags:
       - Admin · Money
       x-actor:
@@ -7140,8 +7143,9 @@ paths:
         run: 409 conflict, reason paid_by_card_transfer, as before; a claim that only waits is closed in the same step, so
         it is never sent later. A payout of 0 or less is closed as before, without a reason. A driver who is still a member:
         409 payout_goes_to_company, as before. Create payout (POST /admin/payouts) for a driver paused for left_company ends
-        at the moment the driver left (409 conflict, reason nothing_for_company, when nothing in the range is from before
-        it); Mark as paid for a payout that reaches past that moment: 409 conflict, reason holds_own_money.'
+        at the moment the driver left and starts no earlier than the moment the driver joined that company (when that time
+        is known) (409 conflict, reason nothing_for_company, when nothing in the range is from before it); Mark as paid for
+        a payout that reaches past that moment: 409 conflict, reason holds_own_money.'
       tags:
       - Admin · Money
       x-actor:
@@ -8059,7 +8063,9 @@ paths:
         taking at once: one wins, the other gets 409 conflict, reason alert_taken. Another admin''s live owner -> 409 alert_taken.
         sos, car_lost, ride_check -> 409 invalid_transition, reason alert_in_incidents. Seeing an alert needs its group''s
         read permission; acting on it (take, done, snooze, pass) needs its group''s act permission or alerts.manage. Mutes,
-        settings and rules need alerts.manage. Quiet hours: the admin''s own (overview.read).'
+        settings and rules need alerts.manage. Quiet hours: the admin''s own (overview.read). v0.18.246 (Fable 3): kind ticket_open:
+        an admin with support.reply may take the alert (take only). It is solved by an answer to the ticket, never by taking
+        it. Solve by hand, snooze and pass need riders.block or alerts.manage, as before.'
       tags:
       - Admin · Alerts
       x-actor:
@@ -12539,7 +12545,8 @@ paths:
     get:
       operationId: getRideDeprecated
       summary: Deprecated alias of GET /trips/{tripId}
-      description: Removed after v0.3. Response is the TripProjection (tripId + rideId).
+      description: 'Removed after v0.3. Response is the TripProjection (tripId + rideId). v0.18.246: also open for a blocked
+        rider''s own booked ride that has not started (contract.json#riderModeration.limitedSession.bookedRide).'
       tags:
       - Deprecated
       deprecated: true
@@ -12622,6 +12629,7 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
       x-limited-session: running-ride
+      description: 'v0.18.246: also open for a blocked rider''s own booked ride that has not started (contract.json#riderModeration.limitedSession.bookedRide).'
   /admin/drivers/{driverId}/documents/{type}/check:
     post:
       operationId: adminCheckDocument

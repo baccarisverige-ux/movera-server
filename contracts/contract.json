@@ -5747,7 +5747,8 @@
         "riders": "riders.block",
         "system": "alerts.manage",
         "rules": "alerts.manage"
-      }
+      },
+      "ticketOpen": "v0.18.246 (Fable 3): kind ticket_open: an admin with support.reply may take the alert (take only). It is solved by an answer to the ticket, never by taking it. Solve by hand, snooze and pass need riders.block or alerts.manage, as before."
     },
     "ticketOpenBefore": "Replaced in v0.18.231 (kept, Rule 21): level info. A support ticket still open with nobody assigned. Solved when an admin takes or answers it.",
     "noZoneTickets": "v0.18.231: a ticket_open or deletion_follow_up alert of a ticket WITHOUT a zone is seen and acted on by the admins with a zone in the ticket's country (supportDesk.countryTeam; no country: supportDesk.fallbackCountry) and by Super admins. This replaces, for these two kinds only, 'an alert without zone only for a Super admin' in alertDesk.book, take, pass, done and snooze. LiveAlert and AlertRecord carry no zoneId for it. Levels already saved: alertDesk.ticketOpenRelease.",
@@ -9676,7 +9677,7 @@
         "POST /auth/sign-out"
       ],
       "openNote": "A closed list, checked in one place before any route runs: a route that is not named here, also every new one, is refused. Routes that need no sign-in are not touched. GET /rider/profile is the account status (Rider.status, Rider.moderation). The push routes are open only so that support's answer reaches the phone. The app's Idempotency-Key and all write limits count as usual. His tickets and messages are his own only, as before. v0.18.235: GET /rider/trips/active is also open (runningRide.active).",
-      "refused": "Every other call with the rider's token: 403 forbidden, reason account_suspended, projection = Rider.moderation (the existing answer). So no price, booking, ride, chat with a driver, card, payment, wallet, promotion, saved place, profile change or notification list.",
+      "refused": "Every other call with the rider's token (not in `open`, runningRide or bookedRide): 403 forbidden, reason account_suspended, projection = Rider.moderation (the existing answer). So no price, booking, ride, chat with a driver, card, payment, wallet, promotion, saved place, profile change or notification list.",
       "limits": {
         "maxOpenTickets": 3,
         "messagesPerDay": 20,
@@ -9716,7 +9717,16 @@
         "afterEnd": "v0.18.239 (Fable 3, safety): POST /rider/trips/{tripId}/sos and POST /rider/trips/{tripId}/ride-check stay open for the rider's own trip as long as they are open for any rider, also after the ride has ended. Only the route's own time rule decides (the SOS: sosPressTime; the ride check: safety.rideCheck.riderStatuses and completedWithinMinutes), never the block.",
         "openSince0_18_245": "v0.18.245 (Fable 3): the last eleven calls of `open` (share: create, list, stop; keep-waiting, driver-profile, driver-photo, live-location, on-the-way, messages/options, messages/translate, path), for the rider's own going ride. Reason: the ride is not cut off, and the rider can be found, can see who comes and can share the ride. Not open: anything that changes the ride's route, price, car type or time, and everything after the ride has ended except SOS and ride-check (afterEnd). The app hides what is not open for a blocked rider; it never shows a button that the server refuses."
       },
-      "app": "The rider app shows the paused / blocked screen (riderText) with 'Contact support', which opens the support pages, and 'Sign out'."
+      "app": "The rider app shows the paused / blocked screen (riderText) with 'Contact support', which opens the support pages, and 'Sign out'.",
+      "bookedRide": {
+        "rule": "v0.18.246 (Fable 3): a blocked rider's own booked ride that has not started: the rider may read it and cancel it, with exactly the calls in `open`; the normal cancel rules and fees apply. Nothing else of a booked ride is open: no change of time, route, car type or payment. Until the server opens them the calls answer 403 account_suspended for such a ride, as before, and the app hides Cancel and shows one line with Contact support.",
+        "open": [
+          "GET /rides/{rideId}",
+          "GET /trips/{tripId}",
+          "POST /rides/{rideId}/cancel",
+          "POST /trips/{tripId}/cancel"
+        ]
+      }
     }
   },
   "payoutHold": {
@@ -10559,7 +10569,7 @@
     },
     "l7": {
       "rule": "A trip a driver gives back before boarding (his cancel, and the server's take-backs counted as his cancel: not heading, booked late) is told to the rider's stream with the event kind driver_cancelled (with the projection, as trip_projection); an admin reassign stays trip_projection. realtime.kinds already lists it.",
-      "riderApp": "driver_cancelled → the 'Your driver cancelled, we are finding you another one' notice; trip_projection to searching → silent (admin reassign).",
+      "riderApp": "driver_cancelled → the 'Your driver cancelled, we are finding you another one' notice; trip_projection to searching → silent (admin reassign). v0.18.246 (Fable 3): learned from a read and not from the driver_cancelled event: the neutral words, never 'cancelled'.",
       "driverApp": "driver_cancelled on his own former trip is his own echo: ignore it like trip_projection."
     },
     "l10": {
@@ -16397,7 +16407,7 @@
     "walletSheet": {
       "since": "0.18.229",
       "note": "v0.18.229 (owner 2026-12-17 D-4b answer Q-C, 2026-12-18 Q-E and Q-F; Rules decisions/session-2026-12-15-answers.md and HANDOVER-2026-12-17-PAYMENTS.md): the Apple Pay (iPhone) / Google Pay (Android) sheet the rider app opens at the Confirming step shows the RIDE PRICE marked as an estimate, never the hold amount. The line on the sheet is labelled with label in the rider's app language (else en). Google Pay's sheet cannot say \"estimate\": the owner accepted that (Q-F); Google Pay stays, its sheet shows the same label where it has a label field and the price. Texts only; server, admin and driver not affected.",
-      "amount": "The ride price of the booking (the quote's price), marked as an estimate; never the hold (price + holdPercent).",
+      "amount": "The ride price of the booking (the quote's price), marked as an estimate; never the hold (price + holdPercent). v0.18.246 (Fable 1): whether the amount is sent to Apple as pending or as final stays open until the look on a real iPhone.",
       "label": {
         "en": "Movera ride (estimate)",
         "sv": "Movera-resa (uppskattat pris)",
@@ -16472,7 +16482,7 @@
     },
     "cardRefundFailed": "v0.18.245 (job 13, Fable 1): a card refund that Stripe or the bank refused (cardRefund.state failed) becomes the rider's to choose: that part's row has destination null and choices again (SE wallet, swish, bank; FR wallet, bank), and she picks once with the existing POST /rider/refunds/{refundId}/destination (a second time: 409 conflict, reason destination_chosen). It is never sent to the card again. When only a part failed, that part is a row of its own and the part that arrived stays destination card; together they are the refund. The refunded sum of the ride does not change, and the admin keeps the alert. The waiting row's amount is the failed part only; a part that lowered what was owed never becomes the rider's to choose. Example: before, ONE row: 80, destination card, cardRefund { amount 50 }. After the failure, TWO rows: 30, destination card, cardRefund not_charged; and a new row: 50, destination null, choices, cardRefund failed. A failed row has no cardRefund.amount. One credit note. Push and bell row: cardRefundFailedPush.",
     "payoutPause": "v0.18.245 (company stop): DriverPayoutAccount.payoutPause { reason }, optional, on GET /driver/payout-account: why the driver's payouts are paused; left out when they are not. reason: left_company = the driver left a company while money earned there was waiting (also when an admin had paused them before); admin = paused by hand (payoutHold). The admin's own words are never sent. A reason the app does not know: paused, with its general text. DriverPayoutAccount.nextPayoutAt is the real next date or null, never a made-up one: null while payouts are paused (payoutPause or bankHold), while no account is active and for a company's driver who is not its owner. That driver gets no payoutPause: Driver.payoutTo is fleet. heldBalance is the waiting sum also while payouts are paused with an active account (0 before). Words: payoutPauseTexts.",
-    "companyPaidByHand": "v0.18.245 (company stop): a payout of a driver paused for left_company (payoutPause) may be closed by hand with a reason, also with an active account; no payout notice is sent for it. POST /admin/payouts/{payoutId}/paid with reason (5-500 characters, how the company was paid); without it 400 invalid_request, reason reason_required, details [\"company\"] (so the admin page asks how the company was paid). The audit names the company. A transfer that was made, or a send that may still run: 409 conflict, reason paid_by_card_transfer, as before; a claim that only waits is closed in the same step, so it is never sent later. A payout of 0 or less is closed as before, without a reason. A driver who is still a member: 409 payout_goes_to_company, as before. Create payout (POST /admin/payouts) for a driver paused for left_company ends at the moment the driver left (409 conflict, reason nothing_for_company, when nothing in the range is from before it); Mark as paid for a payout that reaches past that moment: 409 conflict, reason holds_own_money.",
+    "companyPaidByHand": "v0.18.245 (company stop): a payout of a driver paused for left_company (payoutPause) may be closed by hand with a reason, also with an active account; no payout notice is sent for it. POST /admin/payouts/{payoutId}/paid with reason (5-500 characters, how the company was paid); without it 400 invalid_request, reason reason_required, details [\"company\"] (so the admin page asks how the company was paid). The audit names the company. A transfer that was made, or a send that may still run: 409 conflict, reason paid_by_card_transfer, as before; a claim that only waits is closed in the same step, so it is never sent later. A payout of 0 or less is closed as before, without a reason. A driver who is still a member: 409 payout_goes_to_company, as before. Create payout (POST /admin/payouts) for a driver paused for left_company ends at the moment the driver left and starts no earlier than the moment the driver joined that company (when that time is known) (409 conflict, reason nothing_for_company, when nothing in the range is from before it); Mark as paid for a payout that reaches past that moment: 409 conflict, reason holds_own_money.",
     "cardRefundFailedPush": {
       "note": "v0.18.245 (Fable 3, final): sent once to the rider when a card refund failed, as a push and a row in the bell. {amount} = the failed part (moneyDisplay). Kind refund and link as every refund notice: one tap opens the choice for this refund. tripId is the trip of the NEW waiting row, and that row exists before the push is sent.",
       "title": {
@@ -18407,6 +18417,9 @@
     "driverOnboarding.fleetInvitations.oneCountry": "v0.18.109 (server BQ-FLEETCUR, owner 2026-11-15 \"What u mean fleet can earn in two currencies!\", Rules decisions/session-2026-11-06.md:1322): a fleet works in ONE country and earns in ONE currency. A driver joins only a fleet of his own country (his country, else his first zone's). Otherwise 409 conflict with reason fleet_other_country, on POST /driver/fleet/join (and fleetJoin on POST /driver/onboarding), POST /driver/fleet/invite (a number with an account), POST /driver/fleet/invitations/{invitationId}/accept and POST /admin/fleets/{fleetId}/invitations/{invitationId}/accept. POST /driver/onboarding is 409 fleet_other_country too when a fleet member changes his country away from his fleet's, or a fleet owner changes it while his fleet has other drivers.",
     "liveLocation.send": "The apps send at most every sendEverySeconds, and only while the ride screen is open and the switch is on; a switch turned off sends sharing false once. The other side treats a dot older than 3 x sendEverySeconds as gone. At pickup (rider on board) the server answers 409 live_location_not_active, so no final sharing:false frame follows: each app drops the other side's dot on that status change itself (the driver app when the trip leaves the to-pickup / arrived steps; the rider app shows no driver dot from these frames).",
     "phoneDataToServer.riderPlaces.tooMany": "409 conflict, reason too_many_places, past the country's savedPlacesPerPerson (home and work count).",
-    "phoneDataToServer.driverEmergencyContacts.tooMany": "400 invalid_request, reason too_many_contacts, past the country's emergencyContactsPerPerson."
+    "phoneDataToServer.driverEmergencyContacts.tooMany": "400 invalid_request, reason too_many_contacts, past the country's emergencyContactsPerPerson.",
+    "cardPayments.walletSheet.amount": "The ride price of the booking (the quote's price), marked as an estimate; never the hold (price + holdPercent).",
+    "riderModeration.limitedSession.refused": "Every other call with the rider's token: 403 forbidden, reason account_suspended, projection = Rider.moderation (the existing answer). So no price, booking, ride, chat with a driver, card, payment, wallet, promotion, saved place, profile change or notification list.",
+    "lifecycle0_18_50.l7.riderApp": "driver_cancelled → the 'Your driver cancelled, we are finding you another one' notice; trip_projection to searching → silent (admin reassign)."
   }
 }
