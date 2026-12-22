@@ -1,0 +1,110 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
+import { PLACES, Sim, type Admin, type Json, type Rider } from "../e2e/harness.js";
+import { cardFake } from "./cardFake.js";
+
+/**
+ * Payment audit finding 9. Owner 2026-12-15: "A refund of a ride paid with credit goes back to credit." The part of a
+ * refund that was paid with Movera credit goes back to her credit at once, with no other choice; real money goes back first.
+ */
+const fake = cardFake();
+let sim: Sim;
+let rider: Rider;
+let owner: Admin;
+const sek = (amountMinor: number) => ({ amountMinor, currency: "SEK" });
+const walletNow = async () => Number((await sim.db.selectFrom("rider_wallets").select("balance_minor").where("rider_id", "=", rider.id).where("currency", "=", "SEK").executeTakeFirst())?.balance_minor ?? 0);
+
+/** An ended, paid ride: `money` in the car or on the card, `credit` from her Movera credit. */
+async function paidRide(method: "cash" | "card", money: number, credit: number): Promise<string> {
+  const id = (await rider.book()).tripId;
+  const ended = { status: "completed", ended_at: sim.clock.now, payment_status: "captured", fare_minor: money + credit, wallet_applied_minor: credit };
+  if (method === "cash") {
+    await sim.db.updateTable("trips").set({ ...ended, payment_method: "cash", cash_collected_minor: money }).where("trip_id", "=", id).execute();
+    return id;
+  }
+  const pm = `pm_card__${rider.id}`;
+  const pi = money > 0 ? (await fake.card.hold({ amountMinor: money, currency: "SEK", customerId: `cus_${rider.id}`, paymentMethodId: pm, metadata: { purpose: "ride_fare", tripId: id }, idempotencyKey: `t:${id}` })).id : null;
+  await sim.db.updateTable("trips").set({ ...ended, payment_method: "card", payment_method_id: pm, ...(pi ? { payment_intent_id: pi, hold_amount_minor: money, hold_expires_at: new Date(sim.clock.now.getTime() + 86_400_000), card_state: "held" } : {}) }).where("trip_id", "=", id).execute();
+  await cardSweep(sim.db, sim.clock.now);
+  return id;
+}
+async function refund(id: string, amountMinor: number): Promise<Json> {
+  const res = await owner.post(`/admin/trips/${id}/refund`, { amount: sek(amountMinor), reason: "test refund", expectedVersion: (await owner.trip(id))["version"] });
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+  return res.body;
+}
+/** What the rider sees: [amount, where it went, her choices], sorted by where. */
+async function seen(id: string) {
+  const items = ((await rider.get("/rider/refunds")).body["items"] as Json[]).filter((r) => r["tripId"] === id);
+  return items.map((r) => [r["amount"]["amountMinor"], r["destination"], r["choices"] ?? null]).sort((a, b) => String(a).localeCompare(String(b)));
+}
+const CHOICES = ["wallet", "swish", "bank"];
+
+beforeAll(async () => {
+  sim = await Sim.start({ stripe: fake.api });
+  rider = await sim.rider(0);
+  await sim.driver(0, PLACES.nearSergels);
+  owner = await sim.owner();
+});
+afterAll(async () => {
+  setCardStripe(null);
+  await sim.stop();
+});
+beforeEach(async () => {
+  fake.reset();
+  setCardStripe(fake.api);
+  await sim.db.updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now }).where("ended_at", "is", null).execute();
+});
+
+describe("9: the part paid with Movera credit goes back as Movera credit", () => {
+  it.each(["cash", "card"] as const)("credit paid the whole ride (%s): 100 back = 100 credit at once; Swish or bank is refused, nothing to pay by hand", async (method) => {
+    const id = await paidRide(method, 0, 10_000);
+    const before = await walletNow();
+    const made = await refund(id, 10_000);
+    expect(made).toMatchObject({ destination: "wallet", amount: sek(10_000) });
+    expect(await walletNow()).toBe(before + 10_000);
+    expect(await seen(id)).toEqual([[10_000, "wallet", null]]);
+    const swish = await rider.post(`/rider/refunds/${String(made["refundId"])}/destination`, { method: "swish", swish: { phone: "+46701234567" } });
+    expect([swish.status, swish.body["reason"]]).toEqual([409, "destination_chosen"]);
+    expect(((await owner.get("/admin/refunds/payouts?status=pending")).body["items"] as Json[]).filter((r) => r["tripId"] === id)).toEqual([]);
+    expect(await walletNow(), "credited once").toBe(before + 10_000);
+  });
+
+  it("60 in the car and 40 credit, all back: 60 is hers to choose, 40 is credit at once", async () => {
+    const id = await paidRide("cash", 6_000, 4_000);
+    const before = await walletNow();
+    await refund(id, 10_000);
+    expect(await seen(id)).toEqual([[4_000, "wallet", null], [6_000, null, CHOICES]]);
+    expect(await walletNow()).toBe(before + 4_000);
+  });
+
+  it("the same ride in three parts (30, 50, 20): real money first, never more than 60 of it", async () => {
+    const id = await paidRide("cash", 6_000, 4_000);
+    const before = await walletNow();
+    await refund(id, 3_000);
+    expect(await walletNow()).toBe(before);
+    await refund(id, 5_000);
+    expect(await walletNow()).toBe(before + 2_000);
+    await refund(id, 2_000);
+    expect(await walletNow()).toBe(before + 4_000);
+    const rows = await seen(id);
+    expect(rows.filter((r) => r[1] === null).reduce((s, r) => s + (r[0] as number), 0)).toBe(6_000);
+  });
+
+  it("150 on the card and 50 credit, all back: 150 to the card, 50 credit at once", async () => {
+    const id = await paidRide("card", 15_000, 5_000);
+    const before = await walletNow();
+    await refund(id, 20_000);
+    expect(await seen(id)).toEqual([[15_000, "card", null], [5_000, "wallet", null]]);
+    expect(await walletNow()).toBe(before + 5_000);
+  });
+
+  it("stays: a ride with no credit in it: hers to choose (in the car) or back to the card", async () => {
+    const cash = await paidRide("cash", 10_000, 0);
+    await refund(cash, 4_000);
+    expect(await seen(cash)).toEqual([[4_000, null, CHOICES]]);
+    const card = await paidRide("card", 10_000, 0);
+    await refund(card, 4_000);
+    expect(await seen(card)).toEqual([[4_000, "card", null]]);
+  });
+});
