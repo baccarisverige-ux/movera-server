@@ -1,7 +1,7 @@
 import { sql } from "kysely";
 import type { Trx } from "../db/db.js";
 import { ApiError, badRequest } from "../http/errors.js";
-import { LOOK_DEFAULTS, checkRoles, lockedFor, promotionProblem, type DesignInput, type PromotionInput } from "./admin.js";
+import { checkRoles, lockedFor, promotionProblem, type DesignInput, type PromotionInput } from "./admin.js";
 import { auditPromotion, promoId } from "./audit.js";
 import { usableCard } from "./cards.js";
 import { promotionById, type PromotionRow } from "./store.js";
@@ -67,8 +67,10 @@ async function saveDesigns(trx: Trx, promotionId: string, designs: DesignInput[]
 export async function updatePromotion(trx: Trx, who: Who, promotionId: string, input: PromotionInput, expectedVersion: number, now: Date): Promise<PromotionRow> {
   const problem = promotionProblem(input);
   if (problem !== null) throw badRequest(`The promotion cannot be saved: ${problem}.`, problem);
-  checkRoles(who, input);
+  // The colours are judged against the promotion's own (below); the rest of the rights first, before anything is read.
+  checkRoles(who, { ...input, bandColour: undefined, tagColour: undefined });
   const p = await lockedFor(trx, promotionId, expectedVersion);
+  checkRoles(who, input, p);
   if (p.status === "ended") throw new ApiError("conflict", "The promotion has ended.", { reason: "promotion_ended" });
   if (p.status !== "draft") {
     const locked = lockedChanges(p, input);
@@ -87,7 +89,7 @@ export async function updatePromotion(trx: Trx, who: Who, promotionId: string, i
       cap_minor = ${input.capMinor}, min_fare_minor = ${input.minFareMinor ?? 0}, category_ids = ${input.categoryIds ?? []}, rides_per_rider = ${input.ridesPerRider},
       budget_minor = ${input.budgetMinor}, max_riders = ${input.maxRiders ?? null}, min_distance_meters = ${input.minDistanceMeters ?? 0}, currency = ${input.currency},
       time_zone = ${input.timeZone}, starts_local = ${input.startsLocal}, ends_local = ${input.endsLocal}, starts_at = ${startsAt}, ends_at = ${endsAt},
-      band_colour = ${input.bandColour ?? LOOK_DEFAULTS.bandColour}, tag_colour = ${input.tagColour ?? LOOK_DEFAULTS.tagColour}, show_on_home = ${input.showOnHome ?? false}, card_id = ${input.cardId ?? null},
+      band_colour = ${input.bandColour ?? p.band_colour}, tag_colour = ${input.tagColour ?? p.tag_colour}, show_on_home = ${input.showOnHome ?? false}, card_id = ${input.cardId ?? null},
       version = version + 1, updated_at = ${now}
     WHERE promotion_id = ${promotionId}`.execute(trx);
   if (input.designs !== undefined) await saveDesigns(trx, promotionId, input.designs, now);

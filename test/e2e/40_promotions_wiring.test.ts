@@ -166,7 +166,7 @@ describe("switch ON: one ride, quote to paid end", () => {
     await sql`UPDATE riders SET last_seen_zone_id = 'Z001', language = 'sv' WHERE rider_id = ${rider.id}`.execute(sim.db);
     const active = await rider.get("/rider/promotions/active");
     expect(active.status).toBe(200);
-    expect(active.body["promotion"]).toMatchObject({ id: promo["promotionId"], title: "Höst", text: "20 % rabatt", percentOff: 20, ridesLeft: 2, ridesTotal: 2, maxDiscountMinor: 5000, currency: "SEK", rideTypes: [], look: { bandColour: "#000000", tagColour: "#2563EB" }, card: { id: PLACEHOLDER_CARD_ID, alt: "Erbjudande från Movera", width: 360, height: 300 } });
+    expect(active.body["promotion"]).toMatchObject({ id: promo["promotionId"], title: "Höst", text: "20 % rabatt", percentOff: 20, ridesLeft: 2, ridesTotal: 2, maxDiscountMinor: 5000, currency: "SEK", rideTypes: [], look: { bandColour: "#000000", tagColour: "#347F54" }, card: { id: PLACEHOLDER_CARD_ID, alt: "Erbjudande från Movera", width: 360, height: 300 } });
     // The picture itself: public by its unguessable address, the stored bytes, cached for good.
     const url = active.body["promotion"]["card"]["urls"]["3x"] as string;
     const picture = await fetch(`${sim.base.replace(/\/api\/v1$/, "")}${url}`);
@@ -276,7 +276,7 @@ describe("admin: read, edit, budget, sweep", () => {
     await endOthers();
     const made = await owner.post("/admin/promotions", promotion({ audience: "picked", pickedRiderIds: [rider.id], names: { en: "Draft" }, texts: {} }));
     expect(made.status).toBe(201);
-    expect(made.body).toMatchObject({ status: "draft", audience: "picked", pickedRiderIds: [rider.id], cap: { amountMinor: 5000, currency: "SEK" }, look: { bandColour: "#000000", tagColour: "#2563EB" }, designs: [] });
+    expect(made.body).toMatchObject({ status: "draft", audience: "picked", pickedRiderIds: [rider.id], cap: { amountMinor: 5000, currency: "SEK" }, look: { bandColour: "#000000", tagColour: "#347F54" }, designs: [] });
     const id = made.body["promotionId"];
     const edited = await owner.put(`/admin/promotions/${id}`, { expectedVersion: made.body["version"], promotion: promotion({ audience: "picked", pickedRiderIds: [rider.id, other.id], percentOff: 30, designs: [{ mediaId: "med_1", descriptions: { en: "One" } }] }) });
     expect(edited.status, JSON.stringify(edited.body)).toBe(200);
