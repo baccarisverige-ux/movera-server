@@ -484,10 +484,11 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     await chatRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}), ...(translator ? { translator } : {}) });
     await rideRoutes(app, { db, jwtSecret, currency: "SEK", timeZone: "Europe/Stockholm", paymentMethods, ...(clock ? { clock } : {}) });
     const documentKey = documentKeyFrom(env, jwtSecret);
-    await driverRoutes(app, { db, jwtSecret, documentKey, invites, router: roads, stripe: payments, ...(clock ? { clock } : {}) });
-    await adminPeopleRoutes(app, { db, jwtSecret, documentKey, invites, ...(clock ? { clock } : {}) });
     // Job 33 "Verify your identity": off per country until an admin turns it on. The stand-in never runs in production.
-    await identityRoutes(app, { db, jwtSecret, provider: identity !== undefined ? identity : env.MOVERA_ENV === "production" ? null : standInProvider(), ...(clock ? { clock } : {}) });
+    const identityProvider = identity !== undefined ? identity : env.MOVERA_ENV === "production" ? null : standInProvider();
+    await driverRoutes(app, { db, jwtSecret, documentKey, invites, router: roads, stripe: payments, identityConnected: identityProvider !== null, ...(clock ? { clock } : {}) });
+    await adminPeopleRoutes(app, { db, jwtSecret, documentKey, invites, ...(clock ? { clock } : {}) });
+    await identityRoutes(app, { db, jwtSecret, provider: identityProvider, ...(clock ? { clock } : {}) });
     // v0.18.54 §76: Reveal with a reason (riders, drivers, fleets) and the one-click SOS reveal.
     await revealRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     // v0.18.149 (owner G12 Q6): a rider's / driver's signed-in sessions, signed out one or all by an admin.

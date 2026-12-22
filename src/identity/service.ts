@@ -11,7 +11,8 @@ import { hasStoredAnswer, runIdempotent, type IdempotencyRequest } from "../http
 import { newId } from "../ids.js";
 import { adminCoversCountry } from "../legal/service.js";
 import type { Frame, IdentityProvider, Judgement } from "./provider.js";
-import { CHALLENGE_SECONDS, FRAMES, INFO_SESSION, MAX_FAILURES, MAX_STARTS_PER_DAY, PROFILE_PHOTO, REASON, STEPS, type IdentityDatabase, type IdentityResult, type IdentityReview, type IdentitySetting, type ReviewReason, type SessionFinished, type SessionStarted, type Step } from "./words.js";
+import { standingOf, switchedOn, tables, type Standing } from "./standing.js";
+import { CHALLENGE_SECONDS, FRAMES, INFO_SESSION, MAX_FAILURES, MAX_STARTS_PER_DAY, PROFILE_PHOTO, REASON, STEPS, type IdentityResult, type IdentityReview, type IdentitySetting, type ReviewReason, type SessionFinished, type SessionStarted, type Step } from "./words.js";
 
 /**
  * "Verify your identity" (job 33 package 2). The server asks four turns in an order it picks; the phone sends a few small
@@ -27,9 +28,6 @@ export type IdentityContext = { db: Db; provider: IdentityProvider | null; now: 
 const PROVIDER_TIMEOUT_MS = 10_000;
 const DAY_MS = 86_400_000;
 
-/** The same connection or transaction, with the two tables of words.ts in its types. */
-const tables = (ex: Executor) => ex.withTables<Pick<IdentityDatabase, "identity_check_settings" | "identity_sessions">>();
-
 const off = () => new ApiError("forbidden", "The identity check is not on in your country.", { reason: REASON.off });
 const conflict = (message: string, reason: string) => new ApiError("conflict", message, { reason });
 const noAnswer = () => new ApiError("unavailable", "The identity check gave no answer. Try again.", { reason: REASON.noAnswer });
@@ -44,8 +42,7 @@ async function driverWithCheckOn(ex: Executor, provider: IdentityProvider | null
   if (provider === null) throw off();
   const driver = await ex.selectFrom("drivers").select("country").where("driver_id", "=", driverId).executeTakeFirst();
   if (!driver?.country) throw off();
-  const setting = await tables(ex).selectFrom("identity_check_settings").select("enabled").where("country", "=", driver.country).executeTakeFirst();
-  if (setting?.enabled !== true) throw off();
+  if (!(await switchedOn(ex, driver.country))) throw off();
   if (typeInfo(await onboardingSettings(ex, driver.country), INFO_SESSION)?.kind !== "admin_check") throw off();
   return { provider };
 }
@@ -82,17 +79,6 @@ export async function saveSetting(trx: Trx, ctx: IdentityContext, who: Principal
 }
 
 /* ---------------------------------------------------------------- where the driver stands */
-
-type Standing = { approved: boolean; answeredAt: Date | null; failures: number; withSupport: boolean; ready: boolean };
-
-async function standingOf(ex: Executor, driverId: string): Promise<Standing> {
-  const info = await ex.selectFrom("documents").select(["status", "reviewed_at"]).where("owner_kind", "=", "driver").where("owner_id", "=", driverId).where("type", "=", INFO_SESSION).executeTakeFirst();
-  const answeredAt = info?.reviewed_at ?? null;
-  let q = tables(ex).selectFrom("identity_sessions").select("result").where("driver_id", "=", driverId).where("result", "is not", null);
-  if (answeredAt !== null) q = q.where("finished_at", ">", answeredAt);
-  const results = (await q.execute()).map((s) => s.result);
-  return { approved: info?.status === "approved", answeredAt, failures: results.filter((x) => x !== "ready").length, withSupport: results.includes("sent_to_support"), ready: results.includes("ready") };
-}
 
 const triesLeft = (failures: number) => Math.max(0, MAX_FAILURES - failures);
 

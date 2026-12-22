@@ -1,7 +1,7 @@
 # "Verify your identity": the words the contract needs (job 33, last in the contract line)
 
 The server part is built in `src/identity/`, switched off. The names live in one file, `src/identity/words.ts`.
-Nothing in `contracts/` was changed. Additive only; the API number stays.
+The words are in the contract since 0.18.237 (the line for a waiting scan since 0.18.240). Additive only; the API number stays.
 
 ## Calls
 
@@ -63,7 +63,7 @@ For the driver app: `identity_session_used` can also come while the FIRST upload
 
 ## The sign-up row of info_session: needed → waiting for Movera → approved or rejected
 
-Words only: the server code for this row (`src/drivers/reminders.ts`) is NOT built yet, it needs the version number below.
+Built in `src/drivers/reminders.ts` with contract 0.18.243 (`driverOnboarding.identityCheck.line`).
 Same pattern as `fleet_no_car` (`fleetNeedsCar.since`): an app that does not know the new line never gets it.
 
 New words:
@@ -82,10 +82,10 @@ Which line `GET /driver/reminders` sends, first match:
 | info_session approved | no line (as today) |
 | info_session rejected | `document_rejected` with the note (as today); for info_session its `fix.target` becomes `info_session` instead of `document`, only for apps from `since` with the switch on |
 | the switch is off, or the app is older than `since` | `info_session_waiting`, `waiting_for_movera` (as today, from the start) |
-| a scan waits for a person (`scan_ready`, `three_failures`, `no_attestation`) | `info_session_waiting`, `waiting_for_movera` (as today) |
+| a scan waits for a person (`scan_ready`, `three_failures`, `no_attestation`) | `info_session_checking`, no fix, for apps from 0.18.240; `info_session_waiting` for older apps (as today) |
 | otherwise: no scan yet, or a failed try with tries left | `info_session_needed`, `needed` (NEW) |
 
-`account_not_active` ("everything is sent") is not sent while `info_session_needed` is. No stored document status changes.
+`account_not_active` ("everything is sent") is not sent while `info_session_needed` or `info_session_checking` is. No stored document status changes.
 
 ## Prepared, OFF, no code: one frame for staff to hold beside the ID
 

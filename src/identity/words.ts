@@ -1,10 +1,10 @@
 import type { ColumnType } from "kysely";
+import { contract } from "../contract/contract.js";
 import type { Database } from "../db/schema.js";
 
 /**
- * "Verify your identity" (owner 2026-12-22, job 33 package 2). The contract has no words for this yet: every name the
- * apps will see lives in THIS file only, so the contract step changes one place. The list of words the contract needs is
- * docs/contract-notes/identity-check.md.
+ * "Verify your identity" (owner 2026-12-22, job 33 package 2; contract.json#driverOnboarding.identityCheck, v0.18.237). Every
+ * name the apps see lives in THIS file only; test/identity/identity_line.test.ts holds it against the contract copy.
  */
 
 /** What POST /driver/identity/sessions/{id}/finish answers. ready = a scan for a person to look at; it is NOT approved. */
@@ -31,6 +31,11 @@ export const PROFILE_PHOTO = "profile_photo";
 export const MAX_FAILURES = 3;
 /** Checks one driver may start in 24 hours (each one costs money with a real provider). */
 export const MAX_STARTS_PER_DAY = 10;
+
+/** The sign-up line: apps from here know info_session_needed, and from CHECKING_SINCE info_session_checking (older apps never get them). */
+const LINE = (contract as unknown as { driverOnboarding: { identityCheck: { since: string; line: { checkingSince: string } } } }).driverOnboarding.identityCheck;
+export const LINE_SINCE = LINE.since;
+export const CHECKING_SINCE = LINE.line.checkingSince;
 
 /** Error reasons (ApiError.reason). */
 export const REASON = {

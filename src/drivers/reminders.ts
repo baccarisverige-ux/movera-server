@@ -8,6 +8,8 @@ import { PHOTO_TYPES, daysLeft, largestWarnDays, onboardingSettings, publishedOn
 import { expiredBlockers, isTestDriver, pickableCars, vehicleDocumentBlockers } from "./readiness.js";
 import { markSetOffline } from "./offlineReason.js";
 import { scheduleTimer } from "../jobs/timers.js";
+import { standingOf, switchedOn, waitsForPerson } from "../identity/standing.js";
+import { CHECKING_SINCE, LINE_SINCE } from "../identity/words.js";
 import { pickNoticeLanguage } from "../notifications/noticeLanguage.js";
 
 /**
@@ -60,7 +62,7 @@ const INFO = (contract as unknown as { driverOnboarding: { infoSession: { type: 
 type SignUpText = { kind: string; text: { title: Record<string, string>; body: Record<string, string> } };
 const SIGN_UP = (contract as unknown as { driverOnboarding: { signUpReminders: SignUpText } }).driverOnboarding.signUpReminders;
 /** v0.18.3 (R10, reminders.kinds.account_not_active): the lines that mean a document is not done yet. */
-const DOCUMENT_TODO = ["document_needed", "document_rejected", "document_expired", "document_in_review", "info_session_waiting", "admin_check_waiting", "vehicle_photos_needed"];
+const DOCUMENT_TODO = ["document_needed", "document_rejected", "document_expired", "document_in_review", "info_session_waiting", "info_session_needed", "info_session_checking", "admin_check_waiting", "vehicle_photos_needed"];
 const RANK: Record<Level, number> = { blocks_online: 0, due_soon: 1, waiting: 2 };
 
 /** Warning days, largest first: people expiry.warnDays; cars vehicles.warnDays, then the smaller people days. */
@@ -70,19 +72,34 @@ export function warnDaysFor(settings: OnboardingSettings, ownerKind: "driver" | 
   return [first, ...settings.expiry.warnDays.filter((d) => d < first)];
 }
 
+/**
+ * Job 33 (contract.json#driverOnboarding.identityCheck.line): the info_session line of a driver in a country where the
+ * identity check is on, for an app that knows it. null = as before the check.
+ */
+type IdentityLine = "needed" | "checking" | "waiting";
+async function identityLine(ex: Executor, driver: DriverLike, settings: OnboardingSettings, options: ReminderOptions): Promise<IdentityLine | null> {
+  if (!options.identityConnected || !driver.country || !contractAtLeast(options.contractVersion, LINE_SINCE)) return null;
+  if (typeInfo(settings, INFO.type)?.kind !== "admin_check" || !(await switchedOn(ex, driver.country))) return null;
+  if (!waitsForPerson(await standingOf(ex, driver.driver_id))) return "needed";
+  return contractAtLeast(options.contractVersion, CHECKING_SINCE) ? "checking" : "waiting";
+}
+
 /** The reminder lines of one owner's required documents. */
-function documentLines(required: string[], docs: DocRow[], scope: Scope, settings: OnboardingSettings, now: Date, vehicleId?: string): Reminder[] {
+function documentLines(required: string[], docs: DocRow[], scope: Scope, settings: OnboardingSettings, now: Date, vehicleId?: string, identity: IdentityLine | null = null): Reminder[] {
   const out: Reminder[] = [];
   const firstWarning = warnDaysFor(settings, scope === "vehicle" ? "vehicle" : "driver")[0] ?? 0;
   const blocks = scope === "vehicle" ? settings.vehicles.autoHold : settings.expiry.blockAtExpiry;
   for (const type of required) {
     const doc = docs.find((d) => d.type === type);
-    const fix = { target: "document", documentType: type, scope, ...(vehicleId ? { vehicleId } : {}) };
+    // Rejected with the identity check on: the fix opens the scan, not an upload.
+    const fix = type === INFO.type && identity !== null ? { target: INFO.type } : { target: "document", documentType: type, scope, ...(vehicleId ? { vehicleId } : {}) };
     const base = { scope, documentType: type, ...(vehicleId ? { vehicleId } : {}), ...(doc ? { documentId: doc.document_id } : {}) };
     const kind = typeInfo(settings, type)?.kind;
     if (kind === "admin_check" && doc?.status !== "approved" && doc?.status !== "rejected") {
       // The info session has its "How to book" page; an admin_check type of the admin's own only waits (item 14).
-      if (type === INFO.type) out.push({ kind: "info_session_waiting", level: "waiting", ...base, status: INFO.status, fix: { target: "info_session", contentSlot: INFO.contentSlot } });
+      if (type === INFO.type && identity === "needed") out.push({ kind: "info_session_needed", level: "blocks_online", ...base, status: "needed", fix });
+      else if (type === INFO.type && identity === "checking") out.push({ kind: "info_session_checking", level: "waiting", ...base, status: INFO.status });
+      else if (type === INFO.type) out.push({ kind: "info_session_waiting", level: "waiting", ...base, status: INFO.status, fix: { target: "info_session", contentSlot: INFO.contentSlot } });
       else out.push({ kind: "admin_check_waiting", level: "waiting", ...base, status: INFO.status });
       continue;
     }
@@ -111,15 +128,18 @@ async function docsOf(ex: Executor, ownerKind: "driver" | "vehicle", ownerIds: s
     .execute()) as DocRow[];
 }
 
+/** `identityConnected`: this server has an identity provider (without one the check is off everywhere). */
+type ReminderOptions = { contractVersion?: unknown; identityConnected?: boolean };
+
 /** GET /driver/reminders (contract.json#driverOnboarding.reminders). */
-export async function listReminders(ex: Executor, driver: DriverLike, now: Date, options: { contractVersion?: unknown } = {}): Promise<{ items: Reminder[]; blocksOnline: number }> {
+export async function listReminders(ex: Executor, driver: DriverLike, now: Date, options: ReminderOptions = {}): Promise<{ items: Reminder[]; blocksOnline: number }> {
   const items: Reminder[] = [];
   // Read once per call: the documents and the e-mail line below share it (supervisor G30 nit a).
   let countrySettings: OnboardingSettings | undefined;
   if (driver.country) {
     const settings = (countrySettings = await onboardingSettings(ex, driver.country));
     const own = await docsOf(ex, "driver", [driver.driver_id]);
-    items.push(...documentLines(requiredOf(settings, "driver"), own, "driver", settings, now));
+    items.push(...documentLines(requiredOf(settings, "driver"), own, "driver", settings, now, undefined, await identityLine(ex, driver, settings, options)));
     if (driver.account_type === "fleet") items.push(...documentLines(requiredOf(settings, "fleet"), own, "fleet", settings, now));
     // The cars: an owner sees every car of his fleet; a member the one he picked.
     const fleet = driver.fleet_id ? await ex.selectFrom("fleets").select(["fleet_id", "status", "owner_driver_id", "country"]).where("fleet_id", "=", driver.fleet_id).executeTakeFirst() : undefined;
@@ -287,7 +307,16 @@ export async function sweepSignUpReminders(ex: Executor, now: Date): Promise<voi
     const last = await ex.selectFrom("sign_up_reminders").select("sent_at").where("driver_id", "=", d.driver_id).orderBy("sent_at", "desc").executeTakeFirst();
     const from = last?.sent_at ?? d.created_at!;
     if (now.getTime() - from.getTime() < settings.signUpReminders.everyDays * 86_400_000) continue;
-    if (!(await waitsOnItself(ex, d, settings))) continue;
+    // v0.18.243 (signUpReminders.note): with the identity check on, a scan he still has to do is a missing step; while a
+    // scan waits for a person Movera is the one to act, so there is no reminder.
+    let scanMissing = false;
+    if (requiredOf(settings, "driver").includes(INFO.type) && typeInfo(settings, INFO.type)?.kind === "admin_check" && (await switchedOn(ex, d.country))) {
+      const standing = await standingOf(ex, d.driver_id);
+      if (!standing.approved && waitsForPerson(standing)) continue;
+      const rejected = standing.answeredAt !== null && !standing.approved;
+      scanMissing = !standing.approved && !rejected;
+    }
+    if (!scanMissing && !(await waitsOnItself(ex, d, settings))) continue;
     await ex.insertInto("sign_up_reminders").values({ driver_id: d.driver_id, sent_at: now }).execute();
     const language = lang(d.language, d.country);
     await notify(ex, { audience: "driver", subjectId: d.driver_id, kind: SIGN_UP.kind, title: SIGN_UP.text.title[language]!, body: SIGN_UP.text.body[language]!, deepLink: "movera-driver://home" }, now);
