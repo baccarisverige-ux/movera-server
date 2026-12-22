@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Json, type Rider } from "../e2e/harness.js";
@@ -97,6 +98,51 @@ describe("9: the part paid with Movera credit goes back as Movera credit", () =>
     await refund(id, 20_000);
     expect(await seen(id)).toEqual([[15_000, "card", null], [5_000, "wallet", null]]);
     expect(await walletNow()).toBe(before + 5_000);
+  });
+
+  /** A card ride whose credit covered the price at booking; the price rose, and the card job has not taken the card part yet. */
+  async function cardPartToCome(owes: number, credit: number): Promise<string> {
+    await cardSweep(sim.db, sim.clock.now); // what the tests before left to send
+    const id = (await rider.book()).tripId;
+    await sim.db.updateTable("trips").set({ status: "completed", ended_at: sim.clock.now, payment_status: "captured", payment_method: "card", payment_method_id: `pm_card__${rider.id}`, fare_minor: owes + credit, wallet_applied_minor: credit }).where("trip_id", "=", id).execute();
+    fake.reset();
+    return id;
+  }
+  const deployedAt = (days: number) => sql`UPDATE schema_migrations SET applied_at = ${new Date(sim.clock.now.getTime() + days * 86_400_000)} WHERE name = '0221_no_hold_charge_from.sql'`.execute(sim.db);
+
+  it("credit covered the price at booking and the card part is still to come, all refunded: the card part is cut first, the credit part is credit again, together the refund", async () => {
+    await deployedAt(-30);
+    const id = await cardPartToCome(2_000, 10_000);
+    const before = await walletNow();
+    await refund(id, 12_000);
+    expect(await seen(id)).toEqual([[10_000, "wallet", null], [2_000, "card", null]]);
+    expect(await walletNow()).toBe(before + 10_000);
+    await cardSweep(sim.db, sim.clock.now);
+    expect([fake.totalPaid(), fake.refunds.length], "the card is never charged").toEqual([0, 0]);
+    expect(await sim.db.selectFrom("rider_card_debts").select("debt_id").where("trip_id", "=", id).execute()).toEqual([]);
+  });
+
+  it("the same, in two parts: first all of the card part and some credit, then the rest of the credit", async () => {
+    await deployedAt(-30);
+    const id = await cardPartToCome(2_000, 10_000);
+    const before = await walletNow();
+    await refund(id, 5_000);
+    expect(await walletNow()).toBe(before + 3_000);
+    await refund(id, 7_000);
+    expect(await walletNow()).toBe(before + 10_000);
+    expect((await seen(id)).filter((r) => r[1] === null)).toEqual([]);
+  });
+
+  it("the card was never charged and never will be: one row, back on her credit, nothing to choose; an old waiting refund of it: only credit", async () => {
+    await deployedAt(+1);
+    const id = await cardPartToCome(2_000, 10_000);
+    const before = await walletNow();
+    await refund(id, 10_000);
+    expect(await seen(id)).toEqual([[10_000, "wallet", null]]);
+    expect(await walletNow()).toBe(before + 10_000);
+    const old = await cardPartToCome(2_000, 10_000);
+    await sim.db.insertInto("refunds").values({ refund_id: `rfd_old_${old}`, trip_id: old, rider_id: rider.id, currency: "SEK", amount_minor: 4_000, reason: "old", status: "done", created_by: "adm_test", created_at: sim.clock.now } as never).execute();
+    expect(await seen(old)).toEqual([[4_000, null, ["wallet"]]]);
   });
 
   it("a refund made before this rule and still waiting, on a ride paid only with credit: only credit can be chosen", async () => {

@@ -180,7 +180,7 @@ describe("finding 6: Movera credit covered the whole price at booking, so nothin
     const res = await owner.post(`/admin/trips/${tripId}/refund`, { amount: { amountMinor: fare, currency: "SEK" }, reason: "test refund", expectedVersion: (await owner.trip(tripId))["version"] });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     const back = await db().selectFrom("refunds").select(["amount_minor", "destination"]).where("trip_id", "=", tripId).execute();
-    expect(back.map((r) => [Number(r.amount_minor), r.destination]).sort()).toEqual([[owes, "card"], [fare - owes, null]].sort());
+    expect(back.map((r) => [Number(r.amount_minor), r.destination]).sort()).toEqual([[owes, "card"], [fare - owes, "wallet"]].sort());
   });
 
   it("the card refuses at the end: the part is a card debt; a refund lowers the debt first", async () => {
@@ -203,7 +203,7 @@ describe("finding 6: Movera credit covered the whole price at booking, so nothin
     const res = await owner.post(`/admin/trips/${tripId}/refund`, { amount: { amountMinor: fare, currency: "SEK" }, reason: "test refund", expectedVersion: (await owner.trip(tripId))["version"] });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     const back = await db().selectFrom("refunds").select(["amount_minor", "destination"]).where("trip_id", "=", tripId).execute();
-    expect(back.map((r) => [Number(r.amount_minor), r.destination]).sort()).toEqual([[owes, "card"], [fare - owes, null]].sort());
+    expect(back.map((r) => [Number(r.amount_minor), r.destination]).sort()).toEqual([[owes, "card"], [fare - owes, "wallet"]].sort());
     await job(2);
     expect(fake.totalPaid()).toBe(0);
     expect(await debts(tripId)).toEqual([]);
@@ -260,7 +260,7 @@ describe("finding 6: Movera credit covered the whole price at booking, so nothin
       const yes = await refund(tripId, fare - owes);
       expect(yes.status, JSON.stringify(yes.body)).toBe(201);
       const back = await db().selectFrom("refunds").select(["amount_minor", "destination"]).where("trip_id", "=", tripId).execute();
-      expect(back.map((r) => [Number(r.amount_minor), r.destination])).toEqual([[fare - owes, null]]);
+      expect(back.map((r) => [Number(r.amount_minor), r.destination])).toEqual([[fare - owes, "wallet"]]); // audit 9: back on her credit, nothing to choose
       const t = await row(tripId);
       expect([Number(t.refunded_minor), t.payment_status]).toEqual([fare - owes, "refunded"]);
       expect((await refund(tripId, 1)).status, "and nothing more").toBe(409);

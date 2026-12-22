@@ -12,8 +12,8 @@ import { paidByRider } from "./cardPays.js";
 type Paid = Parameters<typeof paidByRider>[0];
 const creditUsed = (trip: Paid): number => Math.min(Number(trip.wallet_applied_minor ?? 0), paidByRider(trip));
 
-/** Movera credit paid all she paid for the ride. */
-export const paidOnlyWithCredit = (trip: Paid): boolean => creditUsed(trip) > 0 && creditUsed(trip) === paidByRider(trip);
+/** Movera credit paid all she paid for the ride. `neverCame` = its card part was never charged (cardPays.ts cardNeverPaid). */
+export const paidOnlyWithCredit = (trip: Paid, neverCame: boolean): boolean => creditUsed(trip) > 0 && (creditUsed(trip) === paidByRider(trip) || neverCame);
 
 /**
  * Of `rest` (a refund less its card part): how much goes back to her credit. Counted over all the ride's refunds together,

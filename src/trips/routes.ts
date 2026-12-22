@@ -37,7 +37,7 @@ import { streamTrip } from "../realtime/streams.js";
 import { shareLiveLocation } from "./liveLocation.js";
 import { readOwnTrip } from "./commands.js";
 import { DriverCancelBody, driverCancel } from "./rideRoutes.js";
-import { activeTrip, createTrip, dropUnusedBookingHold, prepareBookingHold, getTrip, movePickup, raisePrice, riderCancel, riderTrips, setCancelReason, riderOnTheWay, withDriverPosition } from "./service.js";
+import { activeTrip, createTrip, dropUnusedBookingHold, prepareBookingHold, getTrip, movePickup, prepareRaise, raisePrice, riderCancel, riderTrips, setCancelReason, riderOnTheWay, withDriverPosition } from "./service.js";
 
 /** contract §3, §7: trips for the rider (with the deprecated /rides aliases), the rider profile, payment methods. */
 
@@ -226,7 +226,14 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
   app.post(`${API_PREFIX}/trips/:tripId/raise-price`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
     const { tripId } = parseBody(z.object({ tripId: ID }), request.params);
-    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await raisePrice(trx, who.subjectId, tripId, (request.body ?? {}) as never, now()), "rider") }))).body;
+    const body = (request.body ?? {}) as never;
+    // Payment audit 2b: the extra card hold first, with no transaction open; not recorded with the raise = cancelled at once.
+    const placed = await prepareRaise(deps.db, who.subjectId, tripId, body, now());
+    try {
+      return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await raisePrice(trx, who.subjectId, tripId, body, now(), placed), "rider") }))).body;
+    } finally {
+      await dropUnusedExtraHold(deps.db, placed);
+    }
   });
 
   // v0.18.186 (contract.json#upgradeWhileSearching): a short-lived price to switch category while searching, and the switch.

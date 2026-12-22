@@ -99,7 +99,7 @@ describe("2b: a raised offer on a card ride", () => {
     expect(again.status, JSON.stringify(again.body)).toBe(200);
     expect(Number((await row(id)).fare_minor)).toBe(price + inc);
     expect((await extras(id)).map((x) => [x.payment_intent_id, x.status])).toEqual([[pi, "held"]]);
-    expect(new Set(fake.holds.filter((h) => h.metadata["purpose"] === "ride_fare_extra").map((h) => h.id)).size).toBe(1);
+    expect(fake.ops("hold")).toHaveLength(1);
     expect(fake.ops("cancel")).toEqual([]);
   });
 
@@ -133,6 +133,58 @@ describe("2b: a raised offer on a card ride", () => {
     expect(res.status).toBe(409);
     expect(await extras(id)).toEqual([]);
     expect(fake.ops("cancel")).toHaveLength(1);
+  });
+
+  it("the ride moved while the bank answered: no raise, the hold is cancelled; the same raise again gets a NEW hold, never the cancelled one", async () => {
+    const { id, price } = await booked("card");
+    const inc = Math.floor(price * 0.8);
+    fake.state.probe = async (op) => {
+      if (op === "hold") await sim.db.updateTable("trips").set((eb) => ({ version: eb("version", "+", 1) })).where("trip_id", "=", id).execute();
+    };
+    const no = await raise(id, inc);
+    fake.state.probe = null;
+    expect([no.status, no.body["code"]]).toEqual([409, "version_mismatch"]);
+    const gone = fake.ops("cancel").map((c) => c["id"]);
+    expect(gone).toHaveLength(1);
+    expect((await raise(id, inc)).status).toBe(200);
+    const held = await extras(id);
+    expect(held).toHaveLength(1);
+    expect(gone).not.toContain(held[0]!.payment_intent_id);
+  });
+
+  it("the bank's check failed: 402 payment_declined, that hold is cancelled; the same raise again asks anew", async () => {
+    const { id, inc, pi, before } = await asked();
+    fake.state.holdStatus = "requires_capture";
+    fake.holds.find((h) => h.id === pi)!.status = "requires_payment_method";
+    const no = await raise(id, inc);
+    expect([no.status, no.body["reason"]]).toEqual([402, "payment_declined"]);
+    await unchanged(id, before);
+    expect(fake.ops("cancel").map((c) => c["id"])).toEqual([pi]);
+    expect((await raise(id, inc)).status).toBe(200);
+    expect((await extras(id))[0]!.payment_intent_id).not.toBe(pi);
+  });
+
+  it("Movera credit covered the whole price (nothing held): the raise's card part + 20 % is held first; refused = no raise; under Stripe's smallest charge: nothing is asked", async () => {
+    const quote = (await rider.quote({ categoryIds: ["economy"] })).body["quotes"][0] as Json;
+    const price = quote["total"]["amountMinor"] as number;
+    const give = (amountMinor: number) => sim.db.insertInto("rider_wallets").values({ rider_id: rider.id, currency: "SEK", balance_minor: amountMinor, updated_at: sim.clock.now }).onConflict((c) => c.columns(["rider_id", "currency"]).doUpdateSet({ balance_minor: amountMinor })).execute();
+    await give(price);
+    try {
+      const { id } = await booked("card");
+      const before = await row(id);
+      expect([before.card_state, Number(before.wallet_applied_minor)], "setup: nothing held").toEqual([null, price]);
+      expect((await raise(id, 100)).status).toBe(200);
+      expect(fake.ops("hold")).toEqual([]);
+      const small = await row(id);
+      fake.state.declineHold = true;
+      expect((await raise(id, 2_000)).body["reason"]).toBe("payment_declined");
+      await unchanged(id, small);
+      fake.state.declineHold = false;
+      expect((await raise(id, 2_000)).status).toBe(200);
+      expect((await extras(id)).map((x) => [Number(x.amount_minor), x.status])).toEqual([[Math.ceil(2_100 * 1.2), "held"]]);
+    } finally {
+      await give(0);
+    }
   });
 
   it("stays: a raise the hold already covers, a pay-in-car ride and a raise that is not allowed ask the bank nothing", async () => {

@@ -10,6 +10,7 @@ import { checkPaymentMethod } from "./finish.js";
 import { cancelHoldQuietly, cardHoldAtBooking, placeCardHold, shownHoldPercentOf, type PlacedHold } from "../payments/rideCard.js";
 import { isCardRefusal } from "../payments/cardLimits.js";
 import { holdAmountOf, isCardMethod } from "../payments/cardZone.js";
+import { extraHoldForChange, prepareRaiseHold, type PreparedExtra } from "../payments/extraHold.js";
 import { commissionOf } from "../rules/commission.js";
 import { TERMS_REASON, termsAccepted } from "../content/routes.js";
 import { sql } from "kysely";
@@ -433,17 +434,10 @@ export async function movePickup(trx: Trx, riderId: string, tripId: string, body
   return { ...updated, sequence: String(sequence) };
 }
 
-/**
- * The rider raises their offer while the search is on (contract v0.5.5, §3.6, owner decision 25): the fare grows by the
- * increase as a `rider_raise` line and the whole raise goes to the driver (Movera's share is unchanged), so the drivers
- * see a better price, not Movera. Open offers are withdrawn and a new search starts in which the drivers who already
- * declined are asked again, since the price they said no to is gone.
- */
-export async function raisePrice(trx: Trx, riderId: string, tripId: string, body: { expectedVersion: number; increase: { amountMinor: number; currency: string } }, now: Date): Promise<TripRow> {
-  const problem = schemaProblem("RaisePriceCommand", body);
-  if (problem !== null) throw badRequest(`The request is not valid: ${problem}.`, "invalid_body");
-  const trip = await lockOwnTrip(trx, tripId, { actor: "rider", subjectId: riderId });
-  expectVersion(trip, body.expectedVersion, "rider");
+type RaiseBody = { expectedVersion: number; increase: { amountMinor: number; currency: string } };
+
+/** What a raise makes of the price, or why it is not allowed (contract.json#dispatch.raisePrice). */
+async function raisedPrice(ex: Executor, trip: TripRow, body: RaiseBody) {
   if (nextStatus(trip.status as never, "raise_price", "rider", trip.kind) === null) {
     throw new ApiError("invalid_transition", `A rider cannot raise the offer of a trip that is ${trip.status}.`, { projection: tripProjection(trip, "rider") });
   }
@@ -454,14 +448,48 @@ export async function raisePrice(trx: Trx, riderId: string, tripId: string, body
   const booked = Number(trip.booked_fare_minor);
   // contract.json#dispatch.raisePrice (owner decision 25; v0.18.6 G4-E4: per zone, DispatchDocument.raisePrice.maxFactor,
   // default 2): the new fare may not pass maxFactor × the quoted fare.
-  const maxFactor = await raiseMaxFactor(trx, trip.zone_id);
+  const maxFactor = await raiseMaxFactor(ex, trip.zone_id);
   if (fareMinor > booked * maxFactor) {
     throw badRequest(`The fare can be raised to at most ${maxFactor} times the quoted price.`, "raise_too_high");
   }
+  return { increase, fareMinor, lines: [...((trip.fare_lines as Array<{ code: string; amount: unknown }>) ?? []), { code: "rider_raise", amount: increase }] };
+}
+
+/**
+ * Payment audit 2b: the card step of a raise, with no transaction open. A raise that is not allowed (or a trip that moved)
+ * asks the bank nothing: the transaction gives that answer.
+ */
+export async function prepareRaise(db: Db, riderId: string, tripId: string, body: RaiseBody, now: Date): Promise<PreparedExtra | null> {
+  if (schemaProblem("RaisePriceCommand", body) !== null) return null;
+  const trip = await readOwnTrip(db, tripId, { actor: "rider", subjectId: riderId });
+  if (trip.version !== body.expectedVersion || !isCardMethod(trip.payment_method)) return null;
+  let to: Awaited<ReturnType<typeof raisedPrice>>;
+  try {
+    to = await raisedPrice(db, trip, body);
+  } catch (error) {
+    if (error instanceof ApiError) return null;
+    throw error;
+  }
+  return prepareRaiseHold(db, trip, to.fareMinor, to.lines, now);
+}
+
+/**
+ * The rider raises their offer while the search is on (contract v0.5.5, §3.6, owner decision 25): the fare grows by the
+ * increase as a `rider_raise` line and the whole raise goes to the driver (Movera's share is unchanged), so the drivers
+ * see a better price, not Movera. Open offers are withdrawn and a new search starts in which the drivers who already
+ * declined are asked again, since the price they said no to is gone.
+ */
+export async function raisePrice(trx: Trx, riderId: string, tripId: string, body: RaiseBody, now: Date, placed: PreparedExtra | null = null): Promise<TripRow> {
+  const problem = schemaProblem("RaisePriceCommand", body);
+  if (problem !== null) throw badRequest(`The request is not valid: ${problem}.`, "invalid_body");
+  const trip = await lockOwnTrip(trx, tripId, { actor: "rider", subjectId: riderId });
+  expectVersion(trip, body.expectedVersion, "rider");
+  const { increase, fareMinor, lines } = await raisedPrice(trx, trip, body);
+  // Payment audit 2b: a card ride's extra hold, placed before this transaction, is recorded with the raise.
+  await extraHoldForChange(trx, trip, { total_minor: fareMinor, fare_lines: lines }, `raise:${fareMinor}`, now, placed);
   // The offers out there carry the old price: withdrawn, and the drivers who declined it may be asked again.
   await stopSearch(trx, trip, now);
   await trx.updateTable("searches").set({ state: sql`state - 'asked'` }).where("trip_id", "=", tripId).execute();
-  const lines = [...((trip.fare_lines as Array<{ code: string; amount: unknown }>) ?? []), { code: "rider_raise", amount: increase }];
   const raised = await applyCommand(trx, trip, {
     command: "raise_price",
     actor: "rider",
