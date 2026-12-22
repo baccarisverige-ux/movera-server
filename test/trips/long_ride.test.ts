@@ -27,7 +27,7 @@ const on = { mode: "on" };
 async function start(pay: "cash" | "card" = "cash"): Promise<{ tripId: string; agreed: number }> {
   await sim.db.deleteFrom("earnings_entries").where("driver_id", "=", driver.id).execute(); // he never owes too much for a cash ride
   await driver.goOnline(PLACES.nearSergels);
-  const { tripId } = await bookAndAccept(sim, rider, driver, pay === "card" ? ({ paymentMethod: "card", paymentMethodId: `pm_card__${rider.id}` } as never) : {});
+  const { tripId } = await bookAndAccept(sim, rider, driver, pay === "card" ? ({ paymentMethod: "card", paymentMethodId: `pm_card__${rider.id}` } as never) : {}).catch(async (e) => { console.log("DBG", JSON.stringify(await sim.db.selectFrom("drivers").select(["online_status","offline_reason" as never,"next_trips_off" as never]).where("driver_id","=",driver.id).execute().catch(String)), JSON.stringify(await sim.db.selectFrom("searches").selectAll().orderBy("created_at" as never,"desc").limit(1).execute().catch(String)).slice(0,1500), JSON.stringify(sim.timerErrors.slice(-3)), sim.clock.now.toISOString()); throw e; });
   await drive(driver, tripId, "in_trip");
   // The booked route came from the map (a straight-line estimate is no plan).
   await sim.db.updateTable("trips").set({ route_polyline: "_p~iF~ps|U_ulLnnqC" }).where("trip_id", "=", tripId).execute();
