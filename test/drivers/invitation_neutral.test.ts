@@ -192,14 +192,67 @@ describe("an invitation nobody answered", () => {
   });
 });
 
-describe("20 invitations a day for one fleet", () => {
+describe("the invited driver joins another fleet, or starts one", () => {
+  const FAR = new Date("2026-11-20T09:00:00Z");
+  const ownerRow = async () => (await call(app, "GET", "/driver/fleet/invitations", owner)).json().items as Array<Record<string, unknown>>;
+  const signUp = async (phone: string, first: string) => {
+    const session = await signIn(app, phone, "driver");
+    const id = (await call(app, "POST", "/driver/onboarding", session.headers, signup({ firstName: first, lastName: "Ek", dateOfBirth: "1985-03-12", email: `${first}@example.se`, country: "SE", cityId: "stockholm_lan", language: "sv", accountType: "driver", termsAccepted: true } as never))).json().driverId as string;
+    return { headers: session.headers, id };
+  };
+  const checkGone = async (who: { headers: Headers; id: string }, invitationId: string, before: unknown, why: string, refusal: string) => {
+    // The owner reads the very same row as before, until its normal end; then it is expired like every other.
+    expect(await ownerRow()).toEqual([before]);
+    expect((await call(app, "GET", "/driver/fleet", owner)).json().invitations).toEqual([before]);
+    expect((await adminInvitations())[0]).toMatchObject({ invitationId, status: "pending", cannotAccept: why });
+    expect((await call(app, "POST", `/admin/fleets/${fleetId}/invitations/${invitationId}/accept`, admin.headers)).json().reason).toBe(refusal);
+    // The driver neither sees it nor can answer it.
+    expect(JSON.stringify((await call(app, "GET", "/driver/fleet/invitations", who.headers)).json())).not.toContain(invitationId);
+    for (const answer of ["accept", "decline"]) expect((await call(app, "POST", `/driver/fleet/invitations/${invitationId}/${answer}`, who.headers)).statusCode).toBe(403);
+    const now = clock.now;
+    clock.now = new Date(now.getTime() + 7 * 86400_000 + 1000);
+    owner = (await signIn(app, TEST_PHONES[0]!, "driver")).headers;
+    expect(await ownerRow()).toEqual([{ ...(before as object), status: "expired" }]);
+    clock.now = now;
+    owner = (await signIn(app, TEST_PHONES[0]!, "driver")).headers;
+  };
+
+  it("joins another fleet: the owner's row does not change, the driver no longer has it", async () => {
+    const who = await signUp(TEST_PHONES[3]!, "Cia");
+    const invitationId = (await invite(TEST_PHONES[3]!)).json().invitationId as string;
+    const [before] = await ownerRow();
+    await database.db.insertInto("fleet_invitations").values({ invitation_id: "inv_theirs", fleet_id: "flt_other", direction: "owner_invite", driver_id: who.id, phone: TEST_PHONES[3]!, expires_at: FAR, created_at: clock.now, updated_at: clock.now }).execute();
+    expect((await call(app, "POST", "/driver/fleet/invitations/inv_theirs/accept", who.headers)).statusCode).toBe(200);
+    await checkGone(who, invitationId, before, "other_fleet", "already_in_fleet");
+  });
+
+  it("starts an own fleet: the same", async () => {
+    const who = await signUp(TEST_PHONES[4]!, "Dan");
+    const invitationId = (await invite(TEST_PHONES[4]!)).json().invitationId as string;
+    const [before] = await ownerRow();
+    const { version } = (await call(app, "GET", "/driver/profile", who.headers)).json();
+    expect((await call(app, "POST", "/driver/fleet/start-company", who.headers, { expectedVersion: version, company: { name: "Dans Taxi AB", orgNumber: "556611-2222", address: "Gatan 2" } })).statusCode).toBe(200);
+    await checkGone(who, invitationId, before, "fleet_account", "fleet_account");
+  });
+
+  it("the driver's own request to another fleet is still closed, and so is a second row of the fleet that was joined", async () => {
+    const who = await signUp(TEST_PHONES[5]!, "Eli");
+    const row = (id: string, fleet: string, direction: "owner_invite" | "driver_request") => ({ invitation_id: id, fleet_id: fleet, direction, driver_id: who.id, phone: direction === "owner_invite" ? TEST_PHONES[5]! : null, expires_at: FAR, created_at: clock.now, updated_at: clock.now });
+    await database.db.insertInto("fleet_invitations").values([row("inv_join", "flt_other", "owner_invite"), row("inv_join_2", "flt_other", "owner_invite"), row("inv_ask", fleetId, "driver_request")]).execute();
+    expect((await call(app, "POST", "/driver/fleet/invitations/inv_join/accept", who.headers)).statusCode).toBe(200);
+    const rows = await database.db.selectFrom("fleet_invitations").select(["invitation_id", "status"]).orderBy("invitation_id").execute();
+    expect(rows).toEqual([{ invitation_id: "inv_ask", status: "cancelled" }, { invitation_id: "inv_join", status: "accepted" }, { invitation_id: "inv_join_2", status: "cancelled" }]);
+  });
+});
+
+describe("20 invitations in 24 hours for one fleet", () => {
   it("the 21st is refused, the same for every kind of number; a day later it works again", async () => {
     for (let i = 0; i < 20; i++) expect((await invite(`+4673800${String(i).padStart(4, "0")}`)).statusCode).toBe(201);
     const refused = [];
     for (const kind of KINDS) {
       const { requestId: _id, ...body } = (await invite(phones[kind])).json();
       refused.push(JSON.stringify(body));
-      expect(body).toMatchObject({ code: "rate_limited", reason: "fleet_invite_limit" });
+      expect(body).toMatchObject({ code: "rate_limited", reason: "fleet_invite_limit", details: ["max=20"], message: "This fleet has sent 20 invitations in the last 24 hours. Try again later." });
     }
     expect(new Set(refused).size).toBe(1);
     const at = clock.now;
