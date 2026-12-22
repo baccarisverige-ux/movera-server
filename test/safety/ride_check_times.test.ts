@@ -435,14 +435,16 @@ describe("the card after the ride moved on, and two checks at once", () => {
     expect(await asked(tripId)).toEqual(BOTH("long_stop"));
   });
 
-  it("holds: both answered OK to the server's own question: it asks both again after 10 minutes while the car stands", async () => {
+  it("both answered OK to the server's question: it asks both again 10 minutes after their answers, while the car stands", async () => {
     const tripId = await onTrip();
     await sends(16 * 60, () => fixAt(STILL));
     const { checkId } = (await rider.trip(tripId))["rideCheck"] as { checkId: string };
     for (const [who, side] of [[driver, "driver"], [rider, "rider"]] as const) {
       expect((await who.post(`/${side}/trips/${tripId}/ride-check`, { checkId, trigger: "long_stop", at: iso(), answer: "ok" })).status).toBe(200);
     }
-    await sends(10 * 60, () => fixAt(STILL));
+    await sends(9 * 60, () => fixAt(STILL));
+    expect(await asked(tripId)).toHaveLength(2);
+    await sends(2 * 60, () => fixAt(STILL));
     expect(await asked(tripId)).toHaveLength(4);
   });
 
@@ -542,7 +544,26 @@ describe("the server restarts while the question is open (2 minutes to answer)",
   });
 });
 
+describe("the push texts (contract 0.18.233)", () => {
+  it("the reason without any number in en, sv and fr; the rider has its own French word for the ride", async () => {
+    const { rideCheckPushBody } = await import("../../src/safety/rideCheckPush.js");
+    for (const side of ["rider", "driver"] as const)
+      for (const trigger of ["long_stop", "off_route", "dropped_far"])
+        for (const language of ["en", "sv", "fr"] as const) expect(rideCheckPushBody(side, trigger, language)).toMatch(/^[^\d]{10,}$/);
+    expect(rideCheckPushBody("rider", "dropped_far", "fr")).toBe("Le trajet s'est terminé loin de la destination.");
+    expect(rideCheckPushBody("driver", "dropped_far", "fr")).toBe("La course s'est terminée loin de la destination.");
+    expect(rideCheckPushBody("rider", "dropped_far", "sv")).toBe("Resan avslutades långt från destinationen.");
+  });
+});
+
 describe("saved settings", () => {
+  it("a zone with nothing saved uses 15 min and 5000 m; saved numbers stay as they are; 20 km is allowed", async () => {
+    const { rideCheckSettingsOf, rideCheckProblem } = await import("../../src/trips/onTripSettings.js");
+    expect(rideCheckSettingsOf(undefined)).toMatchObject({ stopMinutes: 15, endFarMeters: 5000 });
+    expect(rideCheckSettingsOf({ rideCheck: { stopMinutes: 2, endFarMeters: 500 } })).toMatchObject({ stopMinutes: 2, endFarMeters: 500 });
+    expect(rideCheckSettingsOf({ rideCheck: { endFarMeters: 20000 } }).endFarMeters).toBe(20000);
+    expect(rideCheckProblem({ rideCheck: { endFarMeters: 20001 } })).toBe("rideCheck.endFarMeters must be a number from 100 to 20000");
+  });
   it("the admin row 'Unexpected long stop' is switched off in the zone (stopCheckOn), the server asks anyway", async () => {
     await settings({ stopCheckOn: false });
     const tripId = await onTrip();

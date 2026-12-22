@@ -11,15 +11,14 @@ import { ApiError } from "../http/errors.js";
 
 type Range = [number, number];
 type OnTripContract = {
-  configDefaults: { maxStops: number; rideCheck: Omit<RideCheckSettings, keyof RideCheckSwitches> & Partial<RideCheckSwitches>; routeChange: RouteChangeSettings };
+  configDefaults: { maxStops: number; rideCheck: RideCheckSettings; routeChange: RouteChangeSettings };
   onTrip: { rideCheck: { settings: { ranges: Record<string, Range> } }; routeChange: { settings: { ranges: Record<string, Range> } } };
 };
 const C = contract as unknown as OnTripContract;
 
 export type RideCheckSettings = { on: boolean; stopMinutes: number; offRouteKm: number; endFarMeters: number; noAnswerSeconds: number; repeatMinutes: number; noAnswerAlarm: boolean; scanEverySeconds: number } & RideCheckSwitches;
 /**
- * Ride Check times (owner order 2026-12-22): one switch per reason, per zone. The server obeys stopCheckOn (long_stop), routeCheckOn
- * (off_route) and farCheckOn (dropped_far); longerCheckOn and crashCheckOn belong to the apps' own checks and are only passed on.
+ * v0.18.233: one switch per reason, per zone. The server obeys stopCheckOn (long_stop), routeCheckOn (off_route) and farCheckOn (dropped_far); longerCheckOn and crashCheckOn belong to the apps' own checks and are only passed on.
  * The names the admin saved before (stopOn, routeOn, farOn, longerOn, crashOn) did nothing and are NOT read: an old "off"
  * must not switch a safety check off now.
  */
@@ -27,9 +26,7 @@ export type RideCheckSwitches = { stopCheckOn: boolean; routeCheckOn: boolean; f
 export type FixedPriceTrips = "block" | "switch_to_normal";
 export type RouteChangeSettings = { on: boolean; driverCanRefuse: boolean; answerSeconds: number; beforePickup: boolean; fixedPriceTrips: FixedPriceTrips };
 
-/** Used for a switch the contract copy gives no default for: four on, "the trip takes longer" off. */
-const SWITCH_DEFAULTS: RideCheckSwitches = { stopCheckOn: true, routeCheckOn: true, farCheckOn: true, longerCheckOn: false, crashCheckOn: true };
-export const RIDE_CHECK_DEFAULTS: RideCheckSettings = { ...SWITCH_DEFAULTS, ...C.configDefaults.rideCheck };
+export const RIDE_CHECK_DEFAULTS: RideCheckSettings = C.configDefaults.rideCheck;
 export const ROUTE_CHANGE_DEFAULTS: RouteChangeSettings = C.configDefaults.routeChange;
 export const MAX_STOPS_DEFAULT = C.configDefaults.maxStops;
 const RC_RANGES = C.onTrip.rideCheck.settings.ranges;

@@ -296,17 +296,16 @@ async function kmOffRoute(trx: Trx, trip: TripRow, settings: RideCheckSettings, 
 }
 
 /**
- * The sides that already answered OK to the same reason in the app's OWN card within repeatMinutes: they are not asked
- * again. The other side always is: one side's OK never closes the other's question. An answer to an earlier question of
- * the server does not count, so the server asks both again every repeatMinutes, as before.
+ * v0.18.233 (contract.json#onTrip.rideCheck.detection.once): the sides that answered OK to the same reason within
+ * repeatMinutes, to the server or in the app's own card, are not asked again. The other side always is: one side's OK
+ * never closes the other's question.
  */
-async function saidOkInApp(trx: Trx, tripId: string, trigger: string, settings: RideCheckSettings, now: Date): Promise<Set<Side>> {
+async function saidOk(trx: Trx, tripId: string, trigger: string, settings: RideCheckSettings, now: Date): Promise<Set<Side>> {
   const rows = await trx
     .selectFrom("ride_checks")
     .select("side")
     .where("trip_id", "=", tripId)
     .where("trigger", "=", trigger)
-    .where("origin", "=", "app")
     .where("answer", "=", "ok")
     .where("answered_at", ">", new Date(now.getTime() - settings.repeatMinutes * 60_000))
     .execute();
@@ -322,11 +321,11 @@ export async function askRideCheck(trx: Trx, trip: TripRow, trigger: string, set
   const checkId = `srv_${trigger}_${now.getTime().toString(36)}`;
   const answerBy = new Date(now.getTime() + settings.noAnswerSeconds * 1000);
   const sides: Array<[Side, string | null]> = [["rider", trip.rider_id], ["driver", trip.driver_id]];
-  const okInApp = await saidOkInApp(trx, trip.trip_id, trigger, settings, now);
+  const saidOkSides = await saidOk(trx, trip.trip_id, trigger, settings, now);
   // Nobody left to ask: the reason is not counted as asked, so it is looked at again when an answer is old enough.
-  if (sides.every(([side, subject]) => !subject || okInApp.has(side))) return null;
+  if (sides.every(([side, subject]) => !subject || saidOkSides.has(side))) return null;
   for (const [side, subject] of sides) {
-    if (!subject || okInApp.has(side)) continue;
+    if (!subject || saidOkSides.has(side)) continue;
     await trx
       .insertInto("ride_checks")
       .values({ trip_id: trip.trip_id, side, check_id: checkId, trigger, subject_id: subject, shown_at: now, origin: "server", position: position ? JSON.stringify({ ...position, at: now.toISOString(), ...measuredFields(trigger, measured), answerSeconds: settings.noAnswerSeconds }) : null, created_at: now })
@@ -336,7 +335,7 @@ export async function askRideCheck(trx: Trx, trip: TripRow, trigger: string, set
     // Owner rule 16 (G7 open question 3): always a push too, so a locked phone still asks.
     await queueRideCheckPush(trx, trip, side, subject, { checkId, trigger, answerBy: answerBy.toISOString() }, now);
   }
-  const check: ServerRideCheck = { checkId, trigger, askedAt: now.toISOString(), answerBy: answerBy.toISOString(), answers: Object.fromEntries([...okInApp].map((side) => [side, "ok"])) };
+  const check: ServerRideCheck = { checkId, trigger, askedAt: now.toISOString(), answerBy: answerBy.toISOString(), answers: Object.fromEntries([...saidOkSides].map((side) => [side, "ok"])) };
   const log = { ...((trip.ride_check_log as Record<string, string> | null) ?? {}), [trigger]: now.toISOString() };
   await trx.updateTable("trips").set({ ride_check: JSON.stringify(check), ride_check_log: JSON.stringify(log) }).where("trip_id", "=", trip.trip_id).execute();
   await sendRideCheckEvent(trx, trip.trip_id, now);

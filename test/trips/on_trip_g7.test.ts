@@ -155,7 +155,7 @@ const report = (tripId: string, who: "rider" | "driver", checkId: string, trigge
 
 describe("settings with defaults (owner rule 16, decision 2: 2 km)", () => {
   it("ride check and route change defaults; a value outside its range reads as the default", () => {
-    expect(rideCheckSettingsOf(undefined)).toEqual({ on: true, stopMinutes: 2, offRouteKm: 2, endFarMeters: 500, noAnswerSeconds: 120, repeatMinutes: 10, noAnswerAlarm: false, scanEverySeconds: 30, stopCheckOn: true, routeCheckOn: true, farCheckOn: true, longerCheckOn: false, crashCheckOn: true });
+    expect(rideCheckSettingsOf(undefined)).toEqual({ on: true, stopMinutes: 15, offRouteKm: 2, endFarMeters: 5000, noAnswerSeconds: 120, repeatMinutes: 10, noAnswerAlarm: false, scanEverySeconds: 30, stopCheckOn: true, routeCheckOn: true, farCheckOn: true, longerCheckOn: false, crashCheckOn: true });
     expect(rideCheckSettingsOf({ rideCheck: { offRouteKm: 99, stopMinutes: 5, on: "yes" } })).toMatchObject({ offRouteKm: 2, stopMinutes: 5, on: true });
     expect(routeChangeSettingsOf({ routeChange: { answerSeconds: 5, driverCanRefuse: false } })).toEqual({ on: true, driverCanRefuse: false, answerSeconds: 60, beforePickup: true, fixedPriceTrips: "block" });
     expect(MAX_STOPS_DEFAULT).toBe(3);
@@ -175,14 +175,14 @@ describe("settings with defaults (owner rule 16, decision 2: 2 km)", () => {
   it("the rider gets the driver document's rideCheck and routeChange (both apps show the same numbers)", async () => {
     await publish("driver_app_config", "FR-PC", driverDoc({ rideCheck: { offRouteKm: 4 }, routeChange: { driverCanRefuse: false } }, true));
     const served = (await call(app, "GET", "/rider/config?zoneId=FR-PC", rider)).json();
-    expect(served.rideCheck).toMatchObject({ offRouteKm: 4, stopMinutes: 2 });
+    expect(served.rideCheck).toMatchObject({ offRouteKm: 4, stopMinutes: 15 });
     expect(served.routeChange).toMatchObject({ driverCanRefuse: false, answerSeconds: 60 });
   });
 
   it("G7 live fix: the old finishFarFromDropoffKm is never served; endFarMeters is (driver and rider, SE and FR)", async () => {
     await publish("driver_app_config", "Z001", driverDoc({ rideCheck: { endFarMeters: 800, finishFarFromDropoffKm: 3 } }));
     await publish("driver_app_config", "FR-PC", driverDoc({ rideCheck: { finishFarFromDropoffKm: 3 } }, true));
-    for (const [zone, meters, path, who] of [["Z001", 800, "/driver/config", driverA.headers], ["Z001", 800, "/rider/config", rider], ["FR-PC", 500, "/rider/config", rider]] as const) {
+    for (const [zone, meters, path, who] of [["Z001", 800, "/driver/config", driverA.headers], ["Z001", 800, "/rider/config", rider], ["FR-PC", 5000, "/rider/config", rider]] as const) {
       {
         const served = (await call(app, "GET", `${path}?zoneId=${zone}`, who)).json();
         expect(served.rideCheck.finishFarFromDropoffKm, `${path} ${zone}`).toBeUndefined();
@@ -339,6 +339,7 @@ describe("items 1 + 2: the server's ride check, asked to the rider AND the drive
   });
 
   it("Paris long stop: the car stands still for stopMinutes with the rider on board → long_stop", async () => {
+    await publish("driver_app_config", "FR-PC", driverDoc({ rideCheck: { stopMinutes: 2 } }, true));
     const trip = await forcedParis();
     await onBoard(trip, PARIS);
     const still = { lat: 48.853, lng: 2.356 };
@@ -364,6 +365,7 @@ describe("items 1 + 2: the server's ride check, asked to the rider AND the drive
   });
 
   it("unexpected end: the driver completes far from the drop-off → dropped_far, and the rider can still answer", async () => {
+    await publish("driver_app_config", "Z001", driverDoc({ rideCheck: { endFarMeters: 500 } }));
     const trip = await accepted();
     const v = await onBoard(trip);
     await moveTo(KUNGSHOLMEN, 20);
