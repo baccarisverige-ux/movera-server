@@ -17,8 +17,10 @@ let driver: Driver;
 // On the straight line Sergels torg → Medborgarplatsen (the route the off-route check uses without a road router).
 const MOVING = { lat: 59.3285, lng: 18.0668 };
 const STILL = { lat: 59.32345, lng: 18.0692 };
-const STOP_SECONDS = rideCheckSettingsOf(undefined).stopMinutes * 60;
-const SCAN_SECONDS = rideCheckSettingsOf(undefined).scanEverySeconds;
+// The zone's own saved number (published below), so these tests do not depend on the contract's default.
+const SETTINGS = rideCheckSettingsOf({ rideCheck: { stopMinutes: 2 } });
+const STOP_SECONDS = SETTINGS.stopMinutes * 60;
+const SCAN_SECONDS = SETTINGS.scanEverySeconds;
 
 beforeAll(async () => {
   sim = await Sim.start();
@@ -26,6 +28,7 @@ beforeAll(async () => {
   driver = await sim.driver(1);
   // Only the fixes each test sends, no periodic heartbeat fixes in between.
   sim.driverApps.delete(driver);
+  await sim.publish(await sim.owner(), "driver_app_config", "Z001", (doc) => ({ ...doc, rideCheck: { ...(doc["rideCheck"] ?? {}), stopMinutes: SETTINGS.stopMinutes } }));
 });
 afterAll(async () => {
   await sim?.stop();
@@ -304,7 +307,7 @@ describe("long stop on the same fix sent again and again (owner 2026-11-15 'Yes,
 describe("detect: the held fix is dropped when the trace has a newer fix (SF-R3-1)", () => {
   const detectNow = async (tripId: string, held: Array<{ lat: number; lng: number; measured_at: Date }>) => {
     const trip = await sim.db.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
-    return sim.db.transaction().execute((trx) => detect(trx, trip, rideCheckSettingsOf(undefined), sim.clock.now, undefined, held));
+    return sim.db.transaction().execute((trx) => detect(trx, trip, SETTINGS, sim.clock.now, undefined, held));
   };
   /** The stored fix STILL, first measured `standSeconds` ago, held by the phone until `until`. */
   const heldAt = (standSeconds: number, until: Date) => [
