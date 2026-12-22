@@ -266,6 +266,49 @@ async function noticeTry(db: Db, d: { rider_id: string; trip_id: string; currenc
   await notify(db, { audience: "rider", subjectId: d.rider_id, kind: NOTICE_KIND[key], ...text, deepLink: "movera-rider://wallet", tripId: d.trip_id, data: { tripId: d.trip_id, texts } }, now);
 }
 
+/** The daily job's rule for a NEW try of a debt at `when`: the job (dailyTry) and what the rider is told (nextDailyTries) use this one. */
+const dailyRule = (debt: Pick<DebtRow, "status" | "payment_method_id" | "last_try_at" | "created_at">, tries: number, rows: readonly TryRow[], settings: RetrySettings, when: Date) => {
+  const stopped = stoppedCards(rows);
+  const since = (when.getTime() - (debt.last_try_at ?? debt.created_at).getTime()) / HOUR_MS;
+  const pm = debt.payment_method_id;
+  return mayTry({ kind: "daily", debt: { status: debt.status, tries, stoppedPaymentMethodIds: stopped.hard, offSessionStoppedPaymentMethodIds: stopped.offSession }, hoursSinceLastTry: since, method: "card", paymentMethodId: pm, settings, ...(pm ? { cardOffSessionTries: guardCounts(rows, pm, when) } : {}) });
+};
+
+/**
+ * CardDebt.nextRetryAt: when the daily job will really try each debt next, or null when it will not (tries switched off or
+ * used up, card stopped or missing, paused, card payments off, another charge of the debt still out at Stripe). A try that
+ * got no answer: when the job sends it again. Never in the past.
+ */
+export type NextTryDebt = Pick<DebtRow, "debt_id" | "payment_method_id" | "retries" | "status" | "created_at" | "last_try_at" | "paid_by"> & { zone_id: string | null };
+export async function nextDailyTries(ex: Executor, debts: readonly NextTryDebt[], now: Date): Promise<Map<string, Date>> {
+  const next = new Map<string, Date>();
+  const open = debts.filter((d) => d.status === "open" && d.payment_method_id !== null);
+  const { cardFlows } = await import("./rideCard.js");
+  if (open.length === 0 || cardFlows() === null) return next;
+  const ids = open.map((d) => d.debt_id);
+  const rows = await ex.selectFrom("rider_card_debt_tries").select(["debt_id", "payment_method_id", "off_session", "result", "decline_code", "advice_code", "at"]).where("debt_id", "in", ids).execute();
+  const out = (await sql<{ op_key: string; ref_id: string; payload: { kind?: string } | null }>`SELECT o.op_key, o.ref_id, o.payload FROM card_ops o JOIN rider_card_debts d ON d.debt_id = o.ref_id WHERE ${isOut} AND o.ref_id IN (${sql.join(ids)})`.execute(ex)).rows;
+  const waits = new Map((await ex.selectFrom("card_job_failures").select(["ref_id", "next_try_at"]).where("ref_id", "in", ids).execute()).map((f) => [f.ref_id, f.next_try_at.getTime()]));
+  const zones = new Map<string | null, RetrySettings>();
+  for (const d of open) {
+    const settings = zones.get(d.zone_id) ?? (await retrySettingsOfZone(ex, d.zone_id));
+    zones.set(d.zone_id, settings);
+    const mine = rows.filter((r) => r.debt_id === d.debt_id);
+    const k = d.retries + mine.length;
+    const soonest = Math.max(now.getTime(), waits.get(d.debt_id) ?? 0);
+    const waiting = out.filter((o) => o.ref_id === d.debt_id);
+    if (waiting.length > 0) {
+      if (waiting.every((o) => o.op_key === keyOf(d.debt_id, k) && (o.payload?.kind ?? "daily") === "daily")) next.set(d.debt_id, new Date(soonest));
+      continue;
+    }
+    const lease = d.paid_by?.startsWith("claim:") ? Number(d.paid_by.split(":")[2] ?? 0) : 0;
+    const due = (d.last_try_at ?? d.created_at).getTime() + (24 / settings.triesPerDay) * HOUR_MS;
+    const when = new Date(Math.max(due, soonest, lease));
+    if (dailyRule(d, k, mine, settings, when).ok) next.set(d.debt_id, when);
+  }
+  return next;
+}
+
 /** One daily try of one debt: resume a try already in the outbox, else check the rules and try. True when recorded. */
 export async function dailyTry(db: Db, card: StripeCardApi, debt: DebtRow, now: Date): Promise<boolean> {
   const k = await triesBefore(db, debt);
@@ -276,10 +319,7 @@ export async function dailyTry(db: Db, card: StripeCardApi, debt: DebtRow, now: 
     const zone = (await db.selectFrom("trips").select("zone_id").where("trip_id", "=", debt.trip_id).executeTakeFirst())?.zone_id ?? null;
     const settings = await retrySettingsOfZone(db, zone);
     const rows = await db.selectFrom("rider_card_debt_tries").select(["payment_method_id", "off_session", "result", "decline_code", "advice_code", "at"]).where("debt_id", "=", debt.debt_id).execute();
-    const stopped = stoppedCards(rows);
-    const since = (now.getTime() - (debt.last_try_at ?? debt.created_at).getTime()) / HOUR_MS;
-    const rule = mayTry({ kind: "daily", debt: { status: debt.status, tries: k, stoppedPaymentMethodIds: stopped.hard, offSessionStoppedPaymentMethodIds: stopped.offSession }, hoursSinceLastTry: since, method: "card", paymentMethodId: debt.payment_method_id, settings, cardOffSessionTries: guardCounts(rows, debt.payment_method_id, now) });
-    if (!rule.ok) return false;
+    if (!dailyRule(debt, k, rows, settings, now).ok) return false;
   }
   const key = keyOf(debt.debt_id, k);
   if (!(await claimDebt(db, debt.debt_id, "daily", key, DEBT_LEASE_MS, now))) return false;
