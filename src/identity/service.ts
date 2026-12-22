@@ -8,8 +8,8 @@ import { ONBOARDING } from "../drivers/onboardingRules.js";
 import { onboardingSettings, typeInfo } from "../drivers/onboardingSettings.js";
 import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { hasStoredAnswer, runIdempotent, type IdempotencyRequest } from "../http/idempotency.js";
-import { newId } from "../ids.js";
 import { adminCoversCountry } from "../legal/service.js";
+import { checkAppProof, newSessionId, type AppProof, type ProofAnswer } from "./appProof.js";
 import type { Frame, IdentityProvider, Judgement } from "./provider.js";
 import { standingOf, switchedOn, tables, type Standing } from "./standing.js";
 import { CHALLENGE_SECONDS, FRAMES, INFO_SESSION, MAX_FAILURES, MAX_STARTS_PER_DAY, PROFILE_PHOTO, REASON, STEPS, type IdentityResult, type IdentityReview, type IdentitySetting, type ReviewReason, type SessionFinished, type SessionStarted, type Step } from "./words.js";
@@ -23,7 +23,7 @@ import { CHALLENGE_SECONDS, FRAMES, INFO_SESSION, MAX_FAILURES, MAX_STARTS_PER_D
  * asked outside the database transaction. The frames live in memory for the length of the request; only a hash of them is kept, in
  * the Idempotency-Key row (a day).
  */
-export type IdentityContext = { db: Db; provider: IdentityProvider | null; now: () => Date; warn: (message: string) => void };
+export type IdentityContext = { db: Db; provider: IdentityProvider | null; proof: AppProof; now: () => Date; warn: (message: string) => void };
 
 const PROVIDER_TIMEOUT_MS = 10_000;
 const DAY_MS = 86_400_000;
@@ -134,7 +134,7 @@ function randomSteps(): Step[] {
 export async function startSession(ctx: IdentityContext, request: IdempotencyRequest): Promise<SessionStarted> {
   const driverId = request.subjectId;
   const { provider } = await driverWithCheckOn(ctx.db, ctx.provider, driverId);
-  const sessionId = newId("idv", ctx.now().getTime());
+  const sessionId = newSessionId(ctx.now());
   const steps = randomSteps();
   let opened: { providerSessionId: string } | null = null;
   if (!(await hasStoredAnswer(ctx.db, request))) {
@@ -174,9 +174,9 @@ const sha256 = (bytes: Buffer | string) => createHash("sha256").update(bytes).di
 
 type Verdict = { result: IdentityResult; reason: ReviewReason | null; photoMismatch: boolean };
 
-/** The rules, over what the judge saw. `null` = the phone sent no attestation, so nobody was asked. */
+/** The rules, over what the judge saw. `null` = the phone did not prove it runs our app, so nobody was asked. */
 function verdictOf(seen: Extract<Judgement, { answered: true }> | null, asked: readonly Step[], failuresBefore: number): Verdict {
-  if (seen === null || !seen.attested) return { result: "sent_to_support", reason: "no_attestation", photoMismatch: false };
+  if (seen === null) return { result: "sent_to_support", reason: "no_attestation", photoMismatch: false };
   const inOrder = seen.turns.length === asked.length && seen.turns.every((turn, i) => turn === asked[i]);
   if (inOrder && seen.live && seen.sameFace && seen.idPhoto === "match") return { result: "ready", reason: "scan_ready", photoMismatch: seen.profilePhoto === "mismatch" };
   return failuresBefore + 1 >= MAX_FAILURES ? { result: "sent_to_support", reason: "three_failures", photoMismatch: false } : { result: "retry", reason: null, photoMismatch: false };
@@ -199,6 +199,8 @@ export async function finishSession(ctx: IdentityContext, call: IdempotencyReque
   // The key is bound to hashes: neither a frame nor the token is written down.
   const request = { ...call, body: { attestation: sent.attestation === null ? null : sha256(sent.attestation), frames: sent.frames.map((f) => ({ step: f.step, sha256: sha256(f.bytes) })) } };
   let judgement: Judgement | null = null;
+  let proof: ProofAnswer = { proven: false, why: "missing" };
+  let asked = sent.attestation === null;
   if (!(await hasStoredAnswer(ctx.db, request))) {
     if (open.result !== null) throw used();
     assertStillOpen(await standingOf(ctx.db, driverId), open.created_at);
@@ -207,9 +209,13 @@ export async function finishSession(ctx: IdentityContext, call: IdempotencyReque
       // The first upload with this same key may have been decided a moment ago: then its answer is given again below.
       if (!(await hasStoredAnswer(ctx.db, request))) throw used();
     } else if (sent.attestation !== null) {
-      judgement = await ask(ctx, provider.judge({ providerSessionId: open.provider_session_id, sessionId, steps: open.steps, frames: sent.frames, attestation: sent.attestation }));
+      proof = await checkAppProof(ctx.db, ctx.proof, { driverId, sessionId, frames: sent.frames, text: sent.attestation, now: ctx.now() }).catch((): ProofAnswer => "no_answer");
+      if (proof === "no_answer") ctx.warn("identity: the app proof got no answer");
+      else if (!proof.proven) ctx.warn(`identity: app proof not good (${proof.why})`);
+      else judgement = await ask(ctx, provider.judge({ providerSessionId: open.provider_session_id, sessionId, steps: open.steps, frames: sent.frames }));
+      asked = true;
       // Nobody judged it, so the same check may be sent again until its minute is over.
-      if (!judgement?.answered) {
+      if (proof === "no_answer" || (proof.proven && !judgement?.answered)) {
         await tables(ctx.db).updateTable("identity_sessions").set({ judging_at: null }).where("session_id", "=", sessionId).where("result", "is", null).execute();
         throw noAnswer();
       }
@@ -223,10 +229,11 @@ export async function finishSession(ctx: IdentityContext, call: IdempotencyReque
     if (session.result !== null) throw used();
     const standing = await standingOf(trx, driverId);
     assertStillOpen(standing, session.created_at);
-    // Never decided without the judge (only a missing attestation needs none).
-    if (sent.attestation !== null && !judgement?.answered) throw noAnswer();
-    const { result, reason, photoMismatch } = verdictOf(judgement?.answered ? judgement : null, session.steps, standing.failures);
+    // Never decided without the checks (only a missing proof needs none).
+    if (!asked) throw noAnswer();
     const now = ctx.now();
+    const proven = proof.proven && (await proof.keep(trx, now));
+    const { result, reason, photoMismatch } = verdictOf(proven && judgement?.answered ? judgement : null, session.steps, standing.failures);
     const photoToReview = photoMismatch && (await photoBackToReview(trx, driverId, now));
     await tables(trx).updateTable("identity_sessions").set({ result, review_reason: reason, photo_to_review: photoToReview, finished_at: now }).where("session_id", "=", sessionId).execute();
     const left = result === "sent_to_support" ? 0 : triesLeft(standing.failures + (result === "retry" ? 1 : 0));

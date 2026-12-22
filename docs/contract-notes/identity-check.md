@@ -104,6 +104,32 @@ the longest time if staff never answer? Does the driver's consent text have to n
 
 ## Not here yet
 
-- The real judge, and the real check of the attestation token: the stand-in accepts any token and never looks at a frame.
+- The real judge: the stand-in never looks at a frame.
+- The app proof with a real phone, Apple or Google: tested with made-up certificates and a made-up Google answer.
   It is never given to production.
 - Score thresholds, consent, how the judge gets the ID photo and the profile photo.
+
+## The app proof (field `attestation`): words the contract still needs
+
+The field is JSON text, at most 16 KB, one of:
+
+| Phone | When | Text |
+|---|---|---|
+| iPhone | first scan of an installation | `{"platform":"ios","keyId":"...","attestation":"..."}` |
+| iPhone | every later scan | `{"platform":"ios","keyId":"...","assertion":"..."}` |
+| Android | every scan | `{"platform":"android","token":"..."}` |
+
+`keyId`, `attestation` and `assertion` are plain base64 (with `=`), as Apple's calls give them. `token` is Google's text as it is.
+
+**What is signed** (32 bytes): SHA-256 of this UTF-8 text:
+`movera-identity-scan|<sessionId>|<hash 1>|<hash 2>|...`, where hash n is the SHA-256 of picture n's bytes in lower-case hex, in the
+order the parts are sent. iPhone: these 32 bytes are `clientDataHash`. Android (classic request): their base64url text, without `=`, is the `nonce`.
+
+**Rules for the app**
+- The iPhone key is made once per installation and used for the attestation only once. After any `200` answer to a scan sent with
+  `attestation`, the key is kept and the next scan sends an `assertion`. After `identity_no_answer`, send the same text again.
+- After `sent_to_support` for a scan sent with an `assertion`, or a reinstall: make a new key next time (at most 5 in 30 days).
+- A phone that cannot make a proof (web, no support) leaves the field out: a person decides.
+
+**What the server does**: checks the proof before the judge. Not good = `sent_to_support`, reason `no_attestation`, the judge is not
+asked. Google does not answer = `identity_no_answer`, not a failed try. The session id is 62 characters (32 of them extra random).

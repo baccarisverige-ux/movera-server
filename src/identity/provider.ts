@@ -9,15 +9,13 @@ import type { FrameLabel, Step } from "./words.js";
 export type Challenge = { sessionId: string; steps: readonly Step[] };
 export type Frame = { step: FrameLabel; bytes: Buffer };
 /** The frames in the order they were taken; `step` is only what the phone says it shows. */
-export type Submission = { providerSessionId: string; sessionId: string; steps: readonly Step[]; frames: readonly Frame[]; attestation: string };
+export type Submission = { providerSessionId: string; sessionId: string; steps: readonly Step[]; frames: readonly Frame[] };
 
 export type Judgement =
   /** It could not say: never counted against the driver. */
   | { answered: false }
   | {
       answered: true;
-      /** The token is real: our own app on a real phone, made for this session id. */
-      attested: boolean;
       live: boolean;
       /** Every frame shows the same face. */
       sameFace: boolean;
@@ -41,6 +39,6 @@ export function standInProvider(): IdentityProvider {
   return {
     name: "stand_in",
     startChallenge: async ({ sessionId }) => ({ providerSessionId: `stand-in-${sessionId}` }),
-    judge: async ({ frames }) => ({ answered: true, attested: true, live: true, sameFace: true, turns: frames.flatMap((f) => (f.step === "front" ? [] : [f.step])), idPhoto: "match", profilePhoto: "match" }),
+    judge: async ({ frames }) => ({ answered: true, live: true, sameFace: true, turns: frames.flatMap((f) => (f.step === "front" ? [] : [f.step])), idPhoto: "match", profilePhoto: "match" }),
   };
 }

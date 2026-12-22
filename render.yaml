@@ -51,6 +51,16 @@ services:
       # Push (contract v0.18.3 R7): the Firebase service account JSON; filled in Render's dashboard (never committed).
       - key: FIREBASE_SERVICE_ACCOUNT
         sync: false
+      # Job 33 (identity check): the proof that a scan comes from our driver app. Filled in Render's dashboard (never
+      # committed). Any left empty: those phones' scans wait for a person.
+      - key: DRIVER_APP_IDS
+        sync: false
+      - key: APPLE_TEAM_ID
+        sync: false
+      - key: APPLE_APP_ATTEST_ROOT_CA
+        sync: false
+      - key: PLAY_INTEGRITY_SERVICE_ACCOUNT
+        sync: false
       # Review of #337: HMAC key for the hashed driver/rider id in push failure log lines; filled in Render's dashboard (never committed).
       - key: PUSH_LOG_HASH_KEY
         sync: false

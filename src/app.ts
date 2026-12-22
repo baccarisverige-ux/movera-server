@@ -59,6 +59,8 @@ import { financeRoutes } from "./finance/routes.js";
 import { adminEventRoutes } from "./realtime/adminEvents.js";
 import { driverRoutes } from "./drivers/routes.js";
 import { adminPeopleRoutes } from "./admin/peopleRoutes.js";
+import { appProofFrom } from "./identity/appProof.js";
+import type { FetchLike } from "./push/fcm.js";
 import { identityRoutes } from "./identity/routes.js";
 import { standInProvider, type IdentityProvider } from "./identity/provider.js";
 import { revealRoutes } from "./admin/revealRoutes.js";
@@ -104,7 +106,7 @@ const REQUEST_ID = /^[\x21-\x7e]{1,128}$/;
 /** B1.27: what a log line and a stored server error say for a request that matched no route (its path is never written). */
 const NO_ROUTE = "(no route)";
 
-export type BuildOptions = { env: Env; logger?: boolean | { stream: NodeJS.WritableStream }; db?: Db; clock?: () => Date; router?: Router; traffic?: Router | null; places?: Places; hub?: NotificationHub; sms?: SmsProvider; providers?: Partial<Record<Provider, ProviderVerifier>>; push?: PushServices; translator?: Translator; email?: EmailSender; signInSms?: CodeSmsSender; sentryFetch?: typeof fetch; healthDb?: Db; shed?: ShedOptions; stripe?: StripeApi | null; nearbyRoads?: NearbyRoads; identity?: IdentityProvider | null };
+export type BuildOptions = { env: Env; logger?: boolean | { stream: NodeJS.WritableStream }; db?: Db; clock?: () => Date; router?: Router; traffic?: Router | null; places?: Places; hub?: NotificationHub; sms?: SmsProvider; providers?: Partial<Record<Provider, ProviderVerifier>>; push?: PushServices; translator?: Translator; email?: EmailSender; signInSms?: CodeSmsSender; sentryFetch?: typeof fetch; healthDb?: Db; shed?: ShedOptions; stripe?: StripeApi | null; nearbyRoads?: NearbyRoads; identity?: IdentityProvider | null; appProofFetch?: FetchLike };
 
 const READY_TIMEOUT_MS = 2000;
 const HEALTH_DB_TIMEOUT_MS = 1000;
@@ -146,7 +148,7 @@ async function timerBacklog(db: Db): Promise<Record<string, { parked: number; ov
 }
 const CORS_HEADERS = "Authorization, Content-Type, Idempotency-Key, X-Api-Version, X-Contract-Version, X-Request-Id, X-App-Version, X-App-Platform, Last-Event-ID, Accept, Accept-Language";
 
-export async function buildApp({ env, logger = true, db, clock, router, traffic, places, hub, sms, providers, push, translator, email, signInSms, sentryFetch, healthDb, shed, stripe, nearbyRoads, identity }: BuildOptions): Promise<FastifyInstance> {
+export async function buildApp({ env, logger = true, db, clock, router, traffic, places, hub, sms, providers, push, translator, email, signInSms, sentryFetch, healthDb, shed, stripe, nearbyRoads, identity, appProofFetch }: BuildOptions): Promise<FastifyInstance> {
   // G34 P2: the health checks ask the database on their own small pool (main.ts, db.ts createHealthPool) when given, so a
   // full app pool is never reported as "database not reachable"; without one (tests, tools) they use the app's.
   const probeDb = healthDb ?? db;
@@ -488,7 +490,9 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     const identityProvider = identity !== undefined ? identity : env.MOVERA_ENV === "production" ? null : standInProvider();
     await driverRoutes(app, { db, jwtSecret, documentKey, invites, router: roads, stripe: payments, identityConnected: identityProvider !== null, ...(clock ? { clock } : {}) });
     await adminPeopleRoutes(app, { db, jwtSecret, documentKey, invites, ...(clock ? { clock } : {}) });
-    await identityRoutes(app, { db, jwtSecret, provider: identityProvider, ...(clock ? { clock } : {}) });
+    const appProof = appProofFrom(env, { ...(appProofFetch ? { fetchFn: appProofFetch } : {}), ...(clock ? { clock } : {}) });
+    for (const warning of appProof.warnings) app.log.warn(warning);
+    await identityRoutes(app, { db, jwtSecret, provider: identityProvider, proof: appProof.proof, ...(clock ? { clock } : {}) });
     // v0.18.54 §76: Reveal with a reason (riders, drivers, fleets) and the one-click SOS reveal.
     await revealRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
     // v0.18.149 (owner G12 Q6): a rider's / driver's signed-in sessions, signed out one or all by an admin.

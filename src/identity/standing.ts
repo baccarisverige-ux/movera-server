@@ -3,8 +3,8 @@ import { INFO_SESSION, type IdentityDatabase } from "./words.js";
 
 /** Reads only, no import from the driver side: the checks (service.ts) and the sign-up lines (drivers/reminders.ts) share them. */
 
-/** The same connection or transaction, with the two tables of words.ts in its types. */
-export const tables = (ex: Executor) => ex.withTables<Pick<IdentityDatabase, "identity_check_settings" | "identity_sessions">>();
+/** The same connection or transaction, with the tables of words.ts in its types. */
+export const tables = (ex: Executor) => ex.withTables<Pick<IdentityDatabase, "identity_app_keys" | "identity_check_settings" | "identity_sessions">>();
 
 /** The switch of one country; no row = off. */
 export async function switchedOn(ex: Executor, country: string): Promise<boolean> {

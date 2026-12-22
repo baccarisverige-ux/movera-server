@@ -233,7 +233,7 @@ describe("the challenge", () => {
     const id = await started();
     await finish(id);
     expect(judged).toHaveLength(1);
-    expect(judged[0]).toMatchObject({ steps: challenges.get(id)!.steps, attestation: "stand-in-token" });
+    expect(judged[0]).toMatchObject({ steps: challenges.get(id)!.steps });
     expect(judged[0]!.frames.map((f) => f.step)).toEqual(["front", ...challenges.get(id)!.steps]);
   });
 
@@ -334,7 +334,7 @@ describe("not good enough", () => {
     expect(await run({ idPhoto: "mismatch" })).toMatchObject({ result: "sent_to_support", triesLeft: 0 });
   });
 
-  it("no attestation, or one that is not good: straight to support at the first try", async () => {
+  it("no attestation: straight to support at the first try", async () => {
     await on();
     for (const token of [null, ""]) {
       expect(await run(PASS, H, { attestation: token })).toMatchObject({ result: "sent_to_support", triesLeft: 0 });
@@ -343,7 +343,6 @@ describe("not good enough", () => {
       await mark("rejected");
       tick();
     }
-    expect(await run({ attested: false })).toMatchObject({ result: "sent_to_support", triesLeft: 0 });
   });
 
   it("three times goes to support; nothing is refused for good, the driver is not activated and cannot try again", async () => {

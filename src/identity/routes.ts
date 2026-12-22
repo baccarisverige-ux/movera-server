@@ -6,12 +6,13 @@ import { badRequest } from "../http/errors.js";
 import { runIdempotent } from "../http/idempotency.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
+import type { AppProof } from "./appProof.js";
 import type { Frame, IdentityProvider } from "./provider.js";
 import { ATTESTATION_MAX_BYTES, FRAME_LABELS, FRAMES, REASON, type FrameLabel } from "./words.js";
 import { assertCheckOn, assertCountry, finishSession, listReviews, listSettings, saveSetting, startSession, type IdentityContext } from "./service.js";
 
 /** "Verify your identity" (job 33 package 2). Not in the contract yet: docs/contract-notes/identity-check.md. */
-export type IdentityDeps = { db: Db; jwtSecret: string; provider: IdentityProvider | null; clock?: () => Date };
+export type IdentityDeps = { db: Db; jwtSecret: string; provider: IdentityProvider | null; proof: AppProof; clock?: () => Date };
 
 const ID = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const ListQuery = z.object({ cursor: ID.optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
@@ -46,7 +47,7 @@ async function readSubmission(request: FastifyRequest): Promise<{ frames: Frame[
 
 export async function identityRoutes(app: FastifyInstance, deps: IdentityDeps): Promise<void> {
   const guard = { db: deps.db, jwtSecret: deps.jwtSecret, ...(deps.clock ? { clock: deps.clock } : {}) };
-  const ctx: IdentityContext = { db: deps.db, provider: deps.provider, now: () => deps.clock?.() ?? new Date(), warn: (message) => app.log.warn(message) };
+  const ctx: IdentityContext = { db: deps.db, provider: deps.provider, proof: deps.proof, now: () => deps.clock?.() ?? new Date(), warn: (message) => app.log.warn(message) };
   const idem = (request: FastifyRequest, who: Principal) => ({ actor: who.actor, subjectId: who.subjectId, key: keyOf(request), method: request.method, route: request.url.split("?")[0]!, body: request.body ?? null });
 
   app.post(`${API_PREFIX}/driver/identity/sessions`, async (request, reply) => {
