@@ -1,0 +1,322 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { closePeriods } from "../../src/admin/payouts.js";
+import { newId } from "../../src/ids.js";
+import { cardJobRun } from "../../src/jobs/cardSweep.js";
+import { releaseHeldShares, transferRun } from "../../src/payments/connect.js";
+import { setCardStripe } from "../../src/payments/rideCard.js";
+import { PLACES, Sim, type Admin, type Driver } from "../e2e/harness.js";
+import { cardFake } from "./cardFake.js";
+
+/**
+ * Company money plan, step 1 (the safe stop; owner 2026-10-29 "We just send payout to owner fleet"): no card transfer, no
+ * held share and no "Mark as paid" goes to a driver of a company who is not its owner. The payout waits (nothing is
+ * lost) with one admin alert that says why, and goes on when they become the owner or leave. The owner of a company, a
+ * one-person company and a driver without a company are paid as before.
+ */
+const REASON = "payout_goes_to_company";
+const fake = cardFake();
+/** What "Stripe" holds per transfer group, and a transfer that is made while its answer is lost. */
+const atStripe = new Map<string, string>();
+const lookups: string[] = [];
+let loseAnswers = 0;
+const make = fake.card.transfer.bind(fake.card);
+fake.card.transfer = async (i) => {
+  const made = await make(i);
+  if (i.transferGroup) atStripe.set(i.transferGroup, made.id);
+  if (loseAnswers > 0) {
+    loseAnswers--;
+    throw new Error("answer lost");
+  }
+  return made;
+};
+fake.card.findTransferByGroup = async (group) => {
+  lookups.push(group);
+  const id = atStripe.get(group);
+  return id ? { id } : null;
+};
+
+let sim: Sim;
+let boss: Driver;
+let member: Driver;
+let admin: Admin;
+let fleetId: string;
+let n = 0;
+const db = () => sim.database.db;
+const MIN = 60_000;
+const later = (ms: number) => new Date(sim.clock.now.getTime() + ms);
+const account = (d: Driver, status: "pending" | "active" = "active") =>
+  db().insertInto("driver_payout_accounts").values({ driver_id: d.id, account_id: `acct_cs_${d.id}`, status, created_at: sim.clock.now, updated_at: sim.clock.now }).onConflict((oc) => oc.column("driver_id").doUpdateSet({ status })).execute();
+async function pendingPayout(d: Driver, amountMinor = 5000, currency = "SEK"): Promise<string> {
+  const payoutId = newId("pyt", sim.clock.now.getTime() + ++n);
+  const day = new Date(Date.UTC(2026, 0, 1 + n));
+  await db().insertInto("payouts").values({ payout_id: payoutId, driver_id: d.id, zone_id: "Z001", currency, amount_minor: amountMinor, lines: JSON.stringify([]), trip_count: 1, source: "manual", status: "pending", period_start: day, period_end: new Date(day.getTime() + 86_400_000), created_at: sim.clock.now }).execute();
+  return payoutId;
+}
+const sent = (payoutId: string) => fake.ops("transfer").filter((c) => (c["metadata"] as Record<string, string>)["payoutId"] === payoutId);
+const payout = (payoutId: string) => db().selectFrom("payouts").select(["status", "paid_by"]).where("payout_id", "=", payoutId).executeTakeFirstOrThrow();
+const alerts = (d: Driver = member) => db().selectFrom("card_alerts").select(["alert_key", "title", "detail", "solved_at", "solved_by"]).where("driver_id", "=", d.id).where("alert_key", "like", "company_payout_stop:%").execute();
+const inCompany = (d: Driver, id: string | null) => db().updateTable("drivers").set({ fleet_id: id }).where("driver_id", "=", d.id).execute();
+const companyOwner = (d: Driver) => db().updateTable("fleets").set({ owner_driver_id: d.id }).where("fleet_id", "=", fleetId).execute();
+
+beforeAll(async () => {
+  sim = await Sim.start({ stripe: fake.api });
+  boss = await sim.driver(0, PLACES.nearSergels);
+  member = await sim.driver(1, PLACES.nearSergels);
+  admin = await sim.owner();
+  fleetId = (await db().selectFrom("fleets").select("fleet_id").where("owner_driver_id", "=", boss.id).executeTakeFirstOrThrow()).fleet_id;
+});
+afterAll(async () => {
+  setCardStripe(null);
+  await sim.stop();
+});
+beforeEach(async () => {
+  fake.reset();
+  setCardStripe(fake.api);
+  atStripe.clear();
+  lookups.length = 0;
+  loseAnswers = 0;
+  for (const t of ["card_job_failures", "driver_bank_holds", "card_alerts", "card_transfer_items", "driver_payout_accounts"] as const) await db().deleteFrom(t).execute();
+  await db().updateTable("payouts").set({ status: "paid", paid_at: sim.clock.now, paid_by: "test" }).where("status", "in", ["pending", "pending_approval"]).execute();
+  await companyOwner(boss);
+  for (const d of [boss, member]) await inCompany(d, fleetId);
+});
+
+describe("the weekly job", () => {
+  it("a member's payout is made, never transferred, and waits with ONE alert that says why; the next runs add nothing", async () => {
+    await account(member);
+    await db().insertInto("earnings_entries").values({ entry_id: newId("ern", sim.clock.now.getTime() + ++n), driver_id: member.id, trip_id: null, kind: "bonus", currency: "SEK", amount_minor: 7000, gross_minor: null, commission_minor: null, cash_minor: null, payout_id: null, at: later(-15 * 86_400_000) }).execute();
+    await db().transaction().execute((trx) => closePeriods(trx, sim.clock.now));
+    const rows = await db().selectFrom("payouts").select(["payout_id", "amount_minor"]).where("driver_id", "=", member.id).where("status", "=", "pending").execute();
+    expect(rows.map((r) => Number(r.amount_minor))).toEqual([7000]);
+    for (const at of [0, 1, 2]) await cardJobRun(db(), later(at * MIN));
+    expect(fake.ops("transfer")).toEqual([]);
+    expect(await payout(rows[0]!.payout_id)).toEqual({ status: "pending", paid_by: null });
+    const open = await alerts();
+    expect(open).toHaveLength(1);
+    expect(open[0]!.solved_at).toBeNull();
+    expect(`${open[0]!.title} ${open[0]!.detail}`).toMatch(/company/i);
+  });
+
+  it("the owner of the company, a one-person company and a driver without a company are paid as before, no alert", async () => {
+    await account(boss);
+    const a = await pendingPayout(boss);
+    await transferRun(db(), sim.clock.now);
+    expect(await payout(a)).toEqual({ status: "paid", paid_by: "stripe_connect" });
+    // One-person company: the owner is its only driver. The other one drives without a company.
+    await inCompany(member, null);
+    await account(member);
+    const [b, c] = [await pendingPayout(boss), await pendingPayout(member)];
+    await transferRun(db(), later(MIN));
+    expect([await payout(b), await payout(c)].map((p) => p.paid_by)).toEqual(["stripe_connect", "stripe_connect"]);
+    expect([...(await alerts(boss)), ...(await alerts())]).toEqual([]);
+  });
+
+  it("a member's waiting money is not counted in the planned sum and takes no place in the run", async () => {
+    await account(boss);
+    await account(member);
+    const waiting = await pendingPayout(member, 900_000_000_000);
+    const paid = await pendingPayout(boss, 1000);
+    const balance = fake.card.availableBalance;
+    fake.card.availableBalance = async () => 1000;
+    try {
+      await transferRun(db(), sim.clock.now, 1);
+    } finally {
+      fake.card.availableBalance = balance;
+    }
+    expect([(await payout(paid)).status, (await payout(waiting)).status]).toEqual(["paid", "pending"]);
+    expect(await db().selectFrom("card_alerts").select("alert_key").where("alert_key", "like", "low_balance:%").execute()).toEqual([]);
+  });
+
+  it("a member without a Stripe account: the waiting payout has the alert too", async () => {
+    await pendingPayout(member);
+    await transferRun(db(), sim.clock.now);
+    expect(await alerts()).toHaveLength(1);
+  });
+
+  it.each([["leaves the company", () => inCompany(member, null)], ["becomes the owner", () => companyOwner(member)]])("a member who %s: the waiting payout goes on, once, and the alert closes", async (_name, change) => {
+    await account(member);
+    const payoutId = await pendingPayout(member);
+    await transferRun(db(), sim.clock.now);
+    expect((await payout(payoutId)).status).toBe("pending");
+    await change();
+    await transferRun(db(), later(MIN));
+    await transferRun(db(), later(2 * MIN));
+    expect(await payout(payoutId)).toEqual({ status: "paid", paid_by: "stripe_connect" });
+    expect(sent(payoutId)).toHaveLength(1);
+    expect((await alerts())[0]!.solved_at).not.toBeNull();
+  });
+
+  it("an alert the admin closed stays closed while the stop lasts; back in the company after a break it opens again", async () => {
+    await pendingPayout(member);
+    await transferRun(db(), sim.clock.now);
+    const key = (await alerts())[0]!.alert_key;
+    expect((await admin.post(`/admin/payments/card-alerts/${key}/close`, {})).status).toBe(200);
+    await transferRun(db(), later(MIN));
+    expect((await alerts())[0]!.solved_by).not.toBeNull();
+    await db().updateTable("card_alerts").set({ solved_at: null, solved_by: null }).where("alert_key", "=", key).execute();
+    await inCompany(member, null);
+    await transferRun(db(), later(2 * MIN));
+    expect((await alerts())[0]!.solved_at).not.toBeNull();
+    await inCompany(member, fleetId);
+    await transferRun(db(), later(3 * MIN));
+    expect(await alerts()).toMatchObject([{ solved_at: null, solved_by: null }]);
+  });
+});
+
+describe("the manual admin payout", () => {
+  it("Mark as paid for a member is refused (409), also with a reason and confirmBankHold; nothing changes", async () => {
+    const payoutId = await pendingPayout(member);
+    for (const body of [{}, { reason: "Paid by bank", confirmBankHold: true }]) {
+      const res = await admin.post(`/admin/payouts/${payoutId}/paid`, body);
+      expect([res.status, res.body["reason"]], JSON.stringify(res.body)).toEqual([409, REASON]);
+    }
+    expect(await payout(payoutId)).toEqual({ status: "pending", paid_by: null });
+    await inCompany(member, null);
+    expect((await admin.post(`/admin/payouts/${payoutId}/paid`, {})).status).toBe(200);
+  });
+
+  it("the company's owner is marked paid as before", async () => {
+    const payoutId = await pendingPayout(boss);
+    expect((await admin.post(`/admin/payouts/${payoutId}/paid`, {})).status).toBe(200);
+  });
+
+  it("Create payout by hand for a member makes the payout, and it waits", async () => {
+    await account(member);
+    await db().insertInto("earnings_entries").values({ entry_id: newId("ern", sim.clock.now.getTime() + ++n), driver_id: member.id, trip_id: null, kind: "bonus", currency: "SEK", amount_minor: 800, gross_minor: null, commission_minor: null, cash_minor: null, payout_id: null, at: later(-60 * MIN) }).execute();
+    const made = await admin.post("/admin/payouts", { driverId: member.id, from: later(-120 * MIN).toISOString(), to: sim.clock.now.toISOString() });
+    expect(made.status, JSON.stringify(made.body)).toBeLessThan(300);
+    await transferRun(db(), sim.clock.now);
+    expect((await payout(made.body["payoutId"])).status).toBe("pending");
+    expect(fake.ops("transfer")).toEqual([]);
+  });
+});
+
+describe("the retry", () => {
+  it("a transfer Stripe refused before they joined is not tried again and not closed by hand; it goes on after they leave", async () => {
+    await account(member);
+    await inCompany(member, null);
+    const payoutId = await pendingPayout(member);
+    fake.state.transferRefusals = 1;
+    await transferRun(db(), sim.clock.now);
+    expect(sent(payoutId)).toHaveLength(1);
+    await inCompany(member, fleetId);
+    await transferRun(db(), later(10 * MIN));
+    await transferRun(db(), later(20 * MIN));
+    expect(sent(payoutId)).toHaveLength(1);
+    const byHand = await admin.post(`/admin/payouts/${payoutId}/paid`, { reason: "Paid by bank transfer" });
+    expect([byHand.status, byHand.body["reason"]]).toEqual([409, REASON]);
+    await inCompany(member, null);
+    await transferRun(db(), later(30 * MIN));
+    expect((await payout(payoutId)).status).toBe("paid");
+    expect(sent(payoutId).map((c) => c["idempotencyKey"])).toEqual([`card_payout:${payoutId}`, `card_payout:${payoutId}:r1`]);
+  });
+
+  it("a held share is not released to a member, it waits with the alert; it goes on after they leave", async () => {
+    await account(member);
+    const tripId = (await db().selectFrom("trips").select("trip_id").limit(1).executeTakeFirst())?.trip_id ?? (await (await sim.rider(0)).book()).tripId;
+    await db().updateTable("trips").set({ card_available_on: null }).where("trip_id", "=", tripId).execute();
+    const payoutId = await pendingPayout(member, 2400);
+    await db().updateTable("payouts").set({ status: "paid" }).where("payout_id", "=", payoutId).execute();
+    await db().insertInto("card_transfer_items").values({ payout_id: payoutId, trip_id: tripId, driver_id: member.id, currency: "SEK", amount_minor: 2400, held: true, hold_reason: "unsettled", created_at: sim.clock.now }).execute();
+    await cardJobRun(db(), sim.clock.now);
+    expect(fake.ops("transfer")).toEqual([]);
+    expect(await alerts()).toHaveLength(1);
+    // Already on its way: Stripe made the release, the answer was lost, then they joined. It is recorded, not sent again.
+    await inCompany(member, null);
+    loseAnswers = 1;
+    expect(await releaseHeldShares(db(), fake.card, later(MIN))).toBe(0);
+    await inCompany(member, fleetId);
+    expect(await releaseHeldShares(db(), fake.card, later(10 * MIN))).toBe(1);
+    expect(sent(payoutId)).toHaveLength(1);
+    expect(await db().selectFrom("card_transfer_items").select(["outcome", "release_transfer_id"]).where("payout_id", "=", payoutId).executeTakeFirstOrThrow()).toEqual({ outcome: "released", release_transfer_id: atStripe.get(`card_hold_release:${payoutId}:${tripId}`) });
+  });
+});
+
+describe("a transfer already on its way", () => {
+  it("Stripe made it, the answer was lost, then they joined: found at Stripe and recorded once, never sent again", async () => {
+    await account(member);
+    await inCompany(member, null);
+    const payoutId = await pendingPayout(member);
+    loseAnswers = 1;
+    await transferRun(db(), sim.clock.now);
+    expect((await payout(payoutId)).status).toBe("pending");
+    await inCompany(member, fleetId);
+    await transferRun(db(), later(10 * MIN));
+    await transferRun(db(), later(20 * MIN));
+    expect(await payout(payoutId)).toEqual({ status: "paid", paid_by: "stripe_connect" });
+    expect(sent(payoutId)).toHaveLength(1);
+    expect(await db().selectFrom("card_transfers").select("transfer_id").where("payout_id", "=", payoutId).execute()).toEqual([{ transfer_id: atStripe.get(`card_payout:${payoutId}`) }]);
+  });
+
+  it("claimed but never made at Stripe: it waits, Stripe is asked once, and it is sent once after they leave", async () => {
+    await account(member);
+    await inCompany(member, null);
+    const payoutId = await pendingPayout(member);
+    fake.state.transferOutages = 1;
+    await transferRun(db(), sim.clock.now);
+    await inCompany(member, fleetId);
+    lookups.length = 0;
+    for (const m of [10, 20, 30]) await transferRun(db(), later(m * MIN));
+    expect(lookups).toEqual([`card_payout:${payoutId}`]);
+    expect((await payout(payoutId)).status).toBe("pending");
+    expect(await alerts()).toHaveLength(1);
+    // Free again and sent with a lost answer, then back in the company: Stripe is asked again, so nothing is lost.
+    await inCompany(member, null);
+    loseAnswers = 1;
+    await transferRun(db(), later(40 * MIN));
+    await inCompany(member, fleetId);
+    await transferRun(db(), later(60 * MIN));
+    expect((await payout(payoutId)).status).toBe("paid");
+    expect(atStripe.size).toBe(1);
+  });
+
+  it("a send that may still run (its lease is live) is left alone: no lookup, no record, no loss", async () => {
+    await account(member);
+    await inCompany(member, null);
+    const payoutId = await pendingPayout(member);
+    fake.state.transferOutages = 1;
+    await transferRun(db(), sim.clock.now);
+    await inCompany(member, fleetId);
+    await db().updateTable("card_ops").set({ lease_until: later(15 * MIN) }).where("op_key", "=", `card_payout:${payoutId}`).execute();
+    await transferRun(db(), later(10 * MIN));
+    expect(lookups).toEqual([]);
+    atStripe.set(`card_payout:${payoutId}`, "tr_late");
+    await transferRun(db(), later(16 * MIN));
+    expect(await payout(payoutId)).toEqual({ status: "paid", paid_by: "stripe_connect" });
+  });
+});
+
+describe("the bank", () => {
+  it("a member cannot open a payout account, nor get a link to one that exists (409); nothing is made at Stripe", async () => {
+    for (const setup of [async () => undefined, () => account(member, "pending"), () => account(member)]) {
+      await setup();
+      const res = await member.post("/driver/payout-account/onboarding-link", {});
+      expect([res.status, res.body["reason"]], JSON.stringify(res.body)).toEqual([409, REASON]);
+    }
+    expect([...fake.ops("account"), ...fake.ops("link")]).toEqual([]);
+    expect((await boss.post("/driver/payout-account/onboarding-link", {})).status).toBe(200);
+    await inCompany(member, null);
+    expect((await member.post("/driver/payout-account/onboarding-link", {})).status).toBe(200);
+  });
+
+  it("a member with an account opened before: it stays, the waiting money is shown and no payout date is promised", async () => {
+    await account(member);
+    await pendingPayout(member, 4200);
+    const view = (await member.get("/driver/payout-account")).body;
+    expect(view).toMatchObject({ status: "active", nextPayoutAt: null });
+    expect(view["heldBalance"].amountMinor).toBeGreaterThanOrEqual(4200);
+  });
+
+  it("a bank change pause that ends does not end the company stop", async () => {
+    await account(member);
+    const payoutId = await pendingPayout(member);
+    await db().insertInto("driver_bank_holds").values({ driver_id: member.id, since: sim.clock.now, until: later(60 * MIN), event_id: `evt_cs_${++n}`, currency: "SEK", new_last4: "2222" }).execute();
+    await transferRun(db(), sim.clock.now);
+    await transferRun(db(), later(120 * MIN));
+    expect(fake.ops("transfer")).toEqual([]);
+    expect((await payout(payoutId)).status).toBe("pending");
+    const res = await admin.post(`/admin/payouts/${payoutId}/paid`, { confirmBankHold: true });
+    expect([res.status, res.body["reason"]]).toEqual([409, REASON]);
+    expect(await alerts()).toHaveLength(1);
+  });
+});
