@@ -61,8 +61,10 @@ describe("the final size guard (FcmSender.body)", () => {
   it("as much as fits is kept: one more character would pass the limit", () => {
     const text = "م".repeat(5000);
     const kept = built(message("T", text)).data["body"]!;
-    // Two bytes more in each of the three places the body stands.
-    expect(bytes(built(message("T", text))) + 6).toBeGreaterThan(LIMIT);
+    // The whole request ({ message }), and two bytes more in each of the three places the body stands.
+    const whole = bytes(FcmSender.body(message("T", text)));
+    expect(whole).toBeLessThanOrEqual(LIMIT);
+    expect(whole + 6).toBeGreaterThan(LIMIT);
     expect(kept.length).toBeGreaterThan(400);
   });
 
