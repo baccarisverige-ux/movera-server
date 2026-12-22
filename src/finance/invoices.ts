@@ -7,7 +7,7 @@ import { dayIn, isoDay } from "./days.js";
 import { ApiError } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { tripCardShown } from "../payments/rideCard.js";
-import { cardOnReceipt } from "../payments/cardOnReceipt.js";
+import { cardOnReceipt, cardStillToCharge } from "../payments/cardOnReceipt.js";
 import { scrubText } from "../telemetry/scrub.js";
 
 /**
@@ -263,7 +263,7 @@ function totalsOf(lines: readonly InvoiceLine[]) {
  * Every check of making an invoice and its lines, without a number or a write (Fable admin plan C): the create path
  * and the admin's read-only status use this one function, so they always give the same decision and reason.
  */
-async function prepareInvoice(trx: Executor, snap: Snapshot, trip: TripRow) {
+async function prepareInvoice(trx: Executor, snap: Snapshot, trip: TripRow, now: Date) {
   if (!invoiceable(snap)) throw noInvoice();
   const settings = await readInvoiceSettings(trx, snap.country);
   const tip = (trip.tip ?? null) as { amount?: Money } | null;
@@ -293,6 +293,9 @@ async function prepareInvoice(trx: Executor, snap: Snapshot, trip: TripRow) {
   // Fable 2C n1: nothing left after the settings' rules (every line "not on invoice", or a price of 0): no invoice, and
   // no number is used (the number comes after this check).
   if (lines.length === 0 || lines.reduce((sum, l) => sum + l.amountMinor, 0) <= 0) throw noInvoice();
+  // L-INVOICE-FIRST-MINUTE: how it was paid is written once and never changed, so not before the card job has charged the
+  // ride (or made its debt). The receipt's own "not yet"; asked again after the job's next run it is made.
+  if (await cardStillToCharge(trx, trip, now)) throw new ApiError("invalid_transition", "The card payment is not finished yet. Try again in a minute.", { reason: "receipt_not_ready" });
   return { settings, status, lines, day };
 }
 
@@ -315,7 +318,7 @@ async function paidOnIssue(trx: Trx, trip: TripRow, lines: readonly InvoiceLine[
 }
 
 async function createInvoice(trx: Trx, snap: Snapshot, trip: TripRow, by: InvoiceActor, now: Date) {
-  const { settings, status, lines, day } = await prepareInvoice(trx, snap, trip);
+  const { settings, status, lines, day } = await prepareInvoice(trx, snap, trip, now);
   const totals = totalsOf(lines);
   const refunded = await trx.selectFrom("refunds").select((eb) => eb.fn.coalesce(eb.fn.sum<string>("amount_minor"), sql<string>`0`).as("n")).where("trip_id", "=", snap.trip_id).where("status", "=", "done").executeTakeFirstOrThrow();
   const number = await invoiceNumberFor(trx, snap.seller_id!);
@@ -383,7 +386,7 @@ export async function rideInvoiceView(trx: Trx, trip: TripRow, by: InvoiceActor,
  * GET /admin/trips/{tripId}/invoice/status (Fable admin plan C): read-only, creates nothing, uses no number, not
  * audited. Not made yet: the create path's own decision (prepareInvoice) and, when refused, its reason and details.
  */
-export async function invoiceStatus(ex: Executor, trip: TripRow): Promise<Record<string, unknown>> {
+export async function invoiceStatus(ex: Executor, trip: TripRow, now: Date): Promise<Record<string, unknown>> {
   const row = await ex.selectFrom("ride_invoices").select(["invoice_id", "number", "issued_at"]).where("trip_id", "=", trip.trip_id).executeTakeFirst();
   if (row) {
     const notes = await ex.selectFrom("ride_credit_notes").select((eb) => eb.fn.countAll<string>().as("n")).where("invoice_id", "=", row.invoice_id).executeTakeFirstOrThrow();
@@ -392,7 +395,7 @@ export async function invoiceStatus(ex: Executor, trip: TripRow): Promise<Record
   const snap = (await ex.selectFrom("trip_seller_snapshots").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirst()) as Snapshot | undefined;
   try {
     if (!snap) throw noInvoice();
-    await prepareInvoice(ex, snap, trip);
+    await prepareInvoice(ex, snap, trip, now);
     return { exists: false, creditNotes: 0, invoiceable: true };
   } catch (err) {
     if (!(err instanceof ApiError) || err.code !== "invalid_transition") throw err;

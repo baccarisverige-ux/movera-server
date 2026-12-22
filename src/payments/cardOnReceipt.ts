@@ -1,7 +1,7 @@
 import type { Executor } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import type { Money } from "../rules/money.js";
-import { cardPays } from "./cardPays.js";
+import { cardPays, noHoldFrom, paidEnd, settlesWithoutHold } from "./cardPays.js";
 import { cardPiecesOf } from "./cardRefund.js";
 import { isCardMethod } from "./cardZone.js";
 import "./cardSchema.js";
@@ -29,6 +29,15 @@ export async function cardOnReceipt(ex: Executor, trip: TripRow): Promise<CardOn
   const open = debt && OPEN.has(debt.status) ? Number(debt.amount_minor) : 0;
   // Taken above the part (a change while Stripe answered) goes back to the card by itself: never shown as paid.
   return { part, paid: Math.min(part, taken), open };
+}
+
+/**
+ * L-INVOICE-FIRST-MINUTE: the card job still has to charge this ended ride (its hold is not settled yet, or nothing was held
+ * and the rest is charged on the saved card). False when the card has nothing left to pay, and once the job has settled it.
+ */
+export async function cardStillToCharge(ex: Executor, trip: TripRow, now: Date): Promise<boolean> {
+  if (!isCardMethod(trip.payment_method) || !paidEnd(trip) || cardPays(trip) - Number(trip.refunded_minor ?? 0) <= 0) return false;
+  return trip.card_state === "held" || settlesWithoutHold(trip, now, await noHoldFrom(ex));
 }
 
 /** Receipt.cardPart / cardPaid / cardOpen (rider and admin; the driver's copy has none of them). */
