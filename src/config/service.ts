@@ -10,13 +10,14 @@ import { busyLabelProblem } from "./busyLabel.js";
 import { livePickupEtaProblem } from "./livePickupEta.js";
 import { mapCarsProblem } from "../riders/nearbyRoads/settings.js";
 import { staleFixProblem } from "../drivers/fixAge.js";
+import { searchStopProblem } from "../dispatch/searchStop.js";
 import { oldPositionSecondsProblem } from "../dispatch/oldPosition.js";
 import { silentSettingsProblem } from "../drivers/silent.js";
 import { capProblem } from "../finance/moveraCreditCap.js";
 import { taximeterLineProblem } from "../finance/taximeterSetting.js";
 import { appUpdateProblem } from "./appUpdate.js";
 import { reservationSettings } from "../reservations/plan.js";
-import { rideCheckSettingsOf } from "../trips/onTripSettings.js";
+import { rideCheckProblem, rideCheckSettingsOf } from "../trips/onTripSettings.js";
 import { sql } from "kysely";
 import type { Executor, Trx } from "../db/db.js";
 import type { ConfigDoc } from "../db/schema.js";
@@ -32,7 +33,7 @@ import { biometricSettingOf, checkBiometricSignIn, revokeKeptBiometricOfCountry 
 import { registerApprovalHandler } from "../admin/approvals.js";
 import { audit } from "../admin/audit.js";
 import { contract } from "../contract/contract.js";
-import { pricingProblems } from "./pricingRules.js";
+import { cleaningFeeProblem, pricingProblems, sameCleaningFee } from "./pricingRules.js";
 import { KEPT_KEYS, checkRemoveKeys, withKeptKeys } from "./keptKeys.js";
 import { checkPayRequestSetting } from "../drivers/payRequestSetting.js";
 import { checkRiderFeeStripeSetting } from "./riderFeeStripeSetting.js";
@@ -221,11 +222,17 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "driver_app_config") {
     const silent = silentSettingsProblem(document);
     if (silent !== null) throw badRequest(`The driver_app_config document is not valid: ${silent}.`, "invalid_document");
+    // contract.json#onTrip.rideCheck.settings.ranges: a number outside its range is refused, never read as the default.
+    const check = rideCheckProblem(document);
+    if (check !== null) throw badRequest(`The driver_app_config document is not valid: ${check}.`, "invalid_document");
   }
   // v0.18.219 (contract.json#oldPositionOffers.setting): exclusive.oldPositionSeconds is a whole number from 5 to 30.
   if (doc === "dispatch") {
     const old = oldPositionSecondsProblem(document);
     if (old !== null) throw badRequest(`The dispatch document is not valid: ${old}.`, "invalid_document");
+    // Search limit (owner 2026-12-22): searchStopAfterMin is a whole number from 5 to 120.
+    const stop = searchStopProblem(document);
+    if (stop !== null) throw badRequest(`The dispatch document is not valid: ${stop}.`, "invalid_document");
   }
   // Map cars on roads (docs/contract-notes/map-cars-roads.md §4): CountryRules.mapCars is checked here (the contract copy does not carry it yet).
   if (doc === "country_rules") {
@@ -257,6 +264,20 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
     const problems = pricingProblems(document);
     if (problems.length > 0) throw badRequest(`The pricing document is not valid: ${problems.join("; ")}.`, "invalid_document");
   }
+}
+
+/**
+ * Job 23: an admin's save, publish or restore never sets a cleaning fee above the country's maximum. A higher fee the
+ * zone already has live (its own, else its country standard's) may stay as it is, so its other prices and surges can
+ * still be changed; only a new or changed fee above the maximum is refused.
+ */
+async function checkCleaningFee(ex: Executor, doc: ConfigDoc, zoneId: string, document: unknown): Promise<void> {
+  const problem = doc === "pricing" ? cleaningFeeProblem(document) : null;
+  if (problem === null) return;
+  // Read past the live cache: a fee lowered on another instance must count at once.
+  const live = await readLiveDocument(ex, doc, zoneId);
+  if (live !== null && sameCleaningFee(live.document, document)) return;
+  throw badRequest(`The pricing document is not valid: ${problem}.`, "invalid_document");
 }
 
 async function liveVersion(ex: Executor, doc: ConfigDoc, zoneId: string): Promise<number> {
@@ -326,6 +347,7 @@ export async function putDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: string
     }
   }
   checkDocument(input.doc, zone, input.document);
+  await checkCleaningFee(trx, input.doc, input.zoneId, input.document);
   const current = await lockDraftVersion(trx, input.doc, input.zoneId);
   if (current.version !== input.expectedVersion) {
     const projection = await getDraft(trx, input.doc, input.zoneId).catch(() => undefined);
@@ -410,6 +432,7 @@ export async function publishDraft(trx: Trx, input: { doc: ConfigDoc; zoneId: st
   const document: Doc = { ...(current.document as Doc), version, publishedAt };
   delete document["usesStandard"];
   checkDocument(input.doc, zone, document);
+  await checkCleaningFee(trx, input.doc, input.zoneId, document);
   // v0.18.226 P1 step 8 (contract.json#cardPayments.cardNeedsTwoFactor, Fable A1-A4): card ON publishes (and restores) only while two-step sign-in is required for every admin.
   if ((input.doc === "rider_app_config" || input.doc === "driver_app_config") && cardOnIn(document) && !(await totpRequiredLocked(trx))) throw badRequest(CARD_NEEDS_TWO_FACTOR, "card_needs_two_factor");
   // v0.18.236 (longRideGuard.ts): a super admin's waiting draft also goes live only by a super admin.

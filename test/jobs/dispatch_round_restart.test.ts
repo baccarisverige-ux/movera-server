@@ -132,7 +132,8 @@ describe("B1.14: a parked dispatch round restarts once after 1 min, with an aler
     expect(broken.runs).toBe(2);
     const row = await roundRow(tripId);
     expect(row && [Number(row.due_at), row.attempts]).toEqual([Infinity, MAX_ATTEMPTS + 1]);
-    for (const minutes of [1, 10, 60]) {
+    // Within the search limit (15 min, owner 2026-12-22); what happens at the limit is checked below.
+    for (const minutes of [1, 5, 10]) {
       clock.now = at(parkedAt, RESTART_ONCE_AFTER_MS + minutes * 60_000);
       await w.runDue();
     }
@@ -141,5 +142,14 @@ describe("B1.14: a parked dispatch round restarts once after 1 min, with an aler
     const alerts = await roundAlerts();
     expect(alerts.length).toBeGreaterThan(0);
     expect(alerts.every((a) => a.state === "open" && a.level === "critical" && a.detail.includes(tripId))).toBe(true);
+    expect(await tripStatus(tripId)).toBe("searching");
+    // At the search limit the ride ends by itself, also with its rounds stopped: the rider is not left searching, the
+    // broken round never runs again, and the alert about it is solved.
+    clock.now = at(parkedAt, 60 * 60_000);
+    await w.runDue();
+    expect(broken.runs).toBe(2);
+    expect(await tripStatus(tripId)).toBe("expired");
+    await database.db.transaction().execute((trx) => sweepAlerts(trx, clock.now));
+    expect((await roundAlerts()).map((a) => a.state)).toEqual(alerts.map(() => "solved"));
   });
 });

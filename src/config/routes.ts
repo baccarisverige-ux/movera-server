@@ -32,7 +32,7 @@ import { promotionsEnabled } from "../promotions/switch.js";
 import { withDriverProfile, zoneDriverProfile } from "../drivers/publicProfile.js";
 import { withOneStream } from "./oneStream.js";
 import { withLiveLocation } from "../trips/liveLocation.js";
-import { withSearchingSheet } from "./searchingSheet.js";
+import { withNewGameWords, withSearchingSheet } from "./searchingSheet.js";
 import { withBusyLabel } from "./busyLabel.js";
 import { attachOfferFeed, offerHead } from "../dispatch/offerFeed.js";
 import { COUNTRY_ONLY_DOCS, CONFIG_DOCS, EDIT_PERMISSION, PUBLISH_PERMISSION, countryOfKey, getDraft, getZone, liveDocument, publishDraft, putDraft, useStandard, withLivePricing } from "./service.js";
@@ -232,6 +232,8 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     const { doc } = parseBody(DocParam, request.params);
     const zoneId = await scopeKey(deps.db, who, parseBody(ScopeQuery, request.query), doc);
     const view = await servedPickupLock(deps.db, await getDraft(deps.db, doc, zoneId), zoneId);
+    // v0.18.231: the admin sees the game card's words as the rider app gets them.
+    if (doc === "rider_app_config") return { ...view, document: withNewGameWords(view.document) };
     // v0.18.229 (contract.json#appPaymentMethods.adminRead): the read-only lock reason of each app method's switch.
     return doc === "country_rules" ? { ...view, appPaymentMethodsStatus: appPaymentMethodsStatus(countryOfKey(zoneId)) } : view;
   });

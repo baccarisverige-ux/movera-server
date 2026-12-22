@@ -1,11 +1,11 @@
-# Movera API v0.18.243 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.244 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.243
+  version: 0.18.244
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.243 in this folder; this file must agree with them.
+    v0.18.244 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.243
+  version: 0.18.244
   source: contract.json
 paths:
   /auth/otp/request:
@@ -863,137 +863,138 @@ paths:
         Pay (400 invalid_request, reason payment_method_locked); a pay-in-car trip CAN switch to card/Apple Pay/Google Pay,
         and non-cash methods can switch between each other; the new method gets its hold first, and if it is refused the trip
         keeps its old method. A ride paid from the Movera wallet balance IS allowed to switch to pay in car (owner 2026-12-14);
-        only card/Apple Pay/Google Pay rides are locked against switching to cash. v0.18.17: Q1: POST /quotes and POST /trips
-        with kind=scheduled refuse a pickup less than minAheadMin minutes ahead (400 invalid_request, reason booking_too_soon)
-        or more than maxAheadDays days ahead (reason booking_too_far), from the zone''s live driver document. RiderAppConfig.booking.minAheadMin,
-        maxAheadDays and freeChangeBeforeMin are written by the server from the same zone''s DriverAppConfig.reservations
-        when it serves the rider document (one source). A booked ride whose route is longer than maxTripKm km (default null
-        = no limit, owner BL-Q5; the demo admin''s ''Max Trip Distance (Reservations)'' setting) is refused at quote: 400
-        invalid_request, reason trip_too_long (live rides are not limited by it). v0.18.227 (owner 2026-12-15, BOOK-MAX-6-DAYS):
-        the default of maxAheadDays is 6 (was 90). The card / Apple Pay / Google Pay hold is placed at booking and lasts until
-        the card network''s capture_before as Stripe reports it: where the network gives 7 days, a ride booked at most 6 days
-        ahead is held until pickup with no new hold; where it gives less, or Stripe does not say and the server assumes 5
-        days, the ONE new hold about 1 day before pickup still happens (off-session), exactly as for longer windows (cardPayments.holdRenewal,
-        unchanged; rule: a new hold when the hold would end before pickup + 12 h). An admin may still set 1-365 per zone (warning
-        above 6, bookLater.maxAheadWarning). Q4 ''Charge at booking'': a scheduled trip paid by card or apple_pay is charged
-        the full price when it is booked (Trip.paymentStatus captured at POST /trips); a free cancel refunds it. Card payments
-        are still ''coming soon'' on live (POST /trips answers payment_method_coming_soon), so nothing is charged until the
-        payment company is connected; the rule is in place for then. REPLACED by v0.18.223, see cardPayments.replaces: booked
-        card ride is HELD at booking, not captured. v0.18.154 (contract.json#appUpdate): When both headers are present and
-        valid and the version is below the minimum of that platform in the zone''s live document, these calls answer 426 code
-        upgrade_required, reason app_update_required, details ["platform:<android|ios>", "minVersion:<x.y.z>"], nothing changed:
-        POST /trips (book; rider_app_config of the quote''s zone); POST /driver/availability with onlineStatus online while
-        the driver is not on a trip and holds no booked ride (driver_app_config of his zones and last position zone, the highest
-        minimum); POST /offers/{offerId}/accept while the driver has no current trip (driver_app_config of the trip''s zone).
-        Never refused for the version: every call about a trip that is already running (trip commands, messages, calls, route
-        change, cancel, rate, tip, its stream), an accept while the driver is on a trip (a next or booked ride), go-online
-        while the driver holds a booked ride (an accepted reservation not started yet: the booked rider depends on him and
-        starting it needs him online), go offline, SOS and safety calls, sign-in / refresh / sign-out, account deletion, config,
-        content, legal and every read. v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388,
-        claude/promotions-wire-s, 2026-12-11): POST /trips answers 409 conflict reason discount_not_available when the quote''s
-        discount can no longer be held (promotion paused or ended, budget or the rider''s rides used, a switch went off, not
-        pay-in-car). The app asks for new quotes. v0.18.222 (contract.json#pickupLock): POST /trips books the quote only when
-        categoryId, kind, pickup, dropoff and every stop (same order) and the extras are the quote''s exactly: places compare
-        equal when both latitude and longitude differ by less than 1e-7 degrees (samePlace). Anything else is 400 invalid_request
-        reason quote_mismatch ("The ride does not match its price. Ask for a new one."). A pin moved on the confirm sheet
-        within the quote''s circle is booked with the SAME quote (pickupLock.circle.booking); outside it with a new quote.
-        POST /trips checks, in order: quote_not_found, quote_used, quote_expired, quote_mismatch, then priceChangeAsk and
-        the booking rules. Reasons: quote_not_found = 404 not_found: no such quote, a quote of another rider, or an upgrade
-        price (it belongs to its searching trip).; quote_used = 409 conflict: the quote already booked a trip.; quote_expired
-        = 409 conflict: the quote is past its expiresAt; ask a new one.; quote_mismatch = 400 invalid_request: the ride does
-        not match its price (exactMatch); also an agreed quote of another rider, category or kind (priceChangeAsk.agreedQuote).
-        POST /trips (circle.booking, owner 2026-12-14): a quote books at the pickup it was priced for exactly (quoteRules.exactMatch)
-        OR at a pickup moved within the quote''s own circle (circle.booking). The root is not marked used by a lock. priceChangeAsk:
-        booking sends agreedQuoteId = the quote whose price the rider last saw; a kept quote has the same total (no rise),
-        a lowered one is a drop (booked silently). v0.18.222 (contract.json#pickupLock.circle, owner 2026-12-14): POST /trips
-        with a quote whose pickup differs from CreateTripRequest.pickup (not samePlace), everything else matching exactly
-        (category, kind, dropoff, stops, extras): booked when ALL hold: (1) the quote''s stored pickupLockMeters > 0; (2)
-        haversine(quote pickup, request pickup) <= pickupLockMeters, measured from the quote''s ROOT pickup when the quote
-        was itself made by a lock (priceLock), so the circle never walks; (3) the same price area as the quote (priceArea:
-        the open zone at the request pickup is the quote''s zone, and its airport-zone membership is the quote''s). Then the
-        trip is booked at the quote''s money exactly (fare lines, total, discount, surge, earnings; never more, never re-priced,
-        no routing call) and Trip.pickup = the request''s pickup (position and address): the final pin. The quote''s route
-        fields (distance, duration, polyline) are kept. Otherwise 400 invalid_request reason quote_mismatch as today, with
-        details ["pickupLock:distance"], ["pickupLock:zone"], ["pickupLock:airport"] or ["pickupLock:off"] when only the pickup
-        differed: the app asks a new price from the pin and shows it (a rise is asked as in priceChangeAsk, a drop books silently),
-        so a move into another price area is always re-priced. v0.18.223 (contract.json#cardPayments): At booking (now and
-        booked rides alike) the server places a Stripe manual-capture hold of holdAmount = ceil(price × (100 + holdPercent)
-        / 100) in minor units on the rider''s chosen card or Apple Pay (PaymentIntent capture_method manual, setup_future_usage
-        off_session, purpose ride_fare, statement descriptor MOVERA RIDE). Trip.paymentStatus authorized. The hold ends at
-        Stripe''s capture_before (5 days when Stripe gives none). A booked ride is held at booking; if that hold will not
-        cover the ride (it ends before the pickup), ONE new hold is placed about 1 day before pickup. A hold refused at booking
-        = POST /trips HTTP 402, code conflict, reason payment_declined; nothing is booked; the rider can pick another method.
-        3-D Secure: when the bank asks for a check, POST /trips answers HTTP 402, code conflict, reason payment_action_required,
-        details ["paymentIntentId:<pi_...>"] ONLY (never the client secret); nothing is booked. The app reads the client secret
-        from GET /rider/cards/intents/{paymentIntentId} (the rider''s own hold only; another rider''s or unknown = 404), finishes
-        the check in Stripe''s own sheet and sends POST /trips again with paymentMethodId = the pi_ id. The server adopts
-        that hold only if it belongs to the same rider, its purpose is ride_fare, it is held (requires_capture) and its amount
-        covers the holdAmount; otherwise 402 payment_declined. A check not finished is cancelled by the server after 30 minutes.
-        REPLACES the v0.18.17 Q4 ''Charge at booking'' rule (contract.json bookLater card text, openapi POST /trips): a booked
-        (scheduled) ride paid by card or apple_pay is now HELD at booking (manual capture, Trip.paymentStatus authorized),
-        NOT captured; the final price is captured at finish, a free cancel releases the hold. A card debt (a capture or extra
-        charge declined after the ride) never counts toward CountryRules.maxRiderDebt and never makes POST /trips answer rider_debt_above_max;
-        it never blocks booking (owner 2026-12-14: debt, no block; owner 2026-12-16 Q14: NO, card debt does not count toward
-        maxRiderDebt). It is not in the real wallet balance, so riderDebt() never sees it (debtWallet.ledger, debtWallet.noBlock).
-        Only the older pay-in-car debts count there, as before. v0.18.223 (contract.json#cardPayments): payment_declined and
-        payment_action_required are both HTTP 402 with ErrorCode conflict; the apps decide by reason only (never by the status
-        code alone). Trip.paymentStatus (PaymentStatus) is authorized while the card is held and captured once it is charged
-        (failed when the hold was refused; refunded / partially_refunded after a refund). The finer detail held | captured
-        | released | debt is server-only (trips.card_state) and is not sent to the apps. Rider only. POST /rider/cards/setup-intent
-        → { setupIntentId, clientSecret, customerId, customerSessionClientSecret, publishableKey, consentText } for Stripe''s
-        PaymentSheet (setup mode, Link ON); consentText is shown above the save button. POST /rider/cards { paymentMethodId:
-        pm_..., consent: true } saves the confirmed card → SavedCard (consent must be true, else 400 invalid_request); GET
-        /rider/cards → { cards: SavedCard[] } (active cards only); DELETE /rider/cards/{paymentMethodId} → 204, detaches it
-        at Stripe, the row is kept (deletedAt), never removed; 409 conflict reason card_in_use while the card holds an open
-        ride or a card debt. Limits: setup-intent 429 rate_limited reason card_setup_rate_limited (5 per rider per hour, 20
-        per IP per hour); at most 10 saved cards: 409 conflict reason card_limit_reached. GET /rider/cards/intents/{paymentIntentId}
-        → { paymentIntentId, clientSecret, status } of the rider''s own ride hold only (3-D Secure). POST /trips with paymentMethod
-        card needs paymentMethodId = one of the rider''s saved, not deleted cards: missing → 400 invalid_request reason payment_method_required;
-        unknown, deleted or another rider''s → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time
-        pm_ from the Apple Pay sheet as paymentMethodId (not saved). v0.18.223 Fable 2 (contract.json#cardPayments): v0.18.227
-        (owner 2026-12-15 option A, BUSINESS-ALL-METHODS): the Business profile pays with every payment method the zone offers,
-        exactly as a personal ride: card, Apple Pay, Google Pay, pay in car (cash) and the Movera wallet (Movera credit, wallet
-        first as for personal rides). Klarna is never offered to the Business profile (hidden there, not removed; owner 2026-12-15)
-        once a Klarna method exists; there is none in this version. POST /trips keeps the optional rideProfile personal |
-        business (default personal); the zone''s method rules (payment_method_off / payment_method_not_available / card_not_found)
-        apply to a business ride exactly as to a personal one. After booking a business ride follows the same switch rules
-        as a personal ride (cardPayments.methodLocked / switchMethod): a ride paid by card, Apple Pay or Google Pay can never
-        switch to pay in car (payment_method_locked), a pay-in-car ride can switch to card / Apple Pay / Google Pay, a wallet
-        ride can switch to pay in car. The driver app shows a business ride exactly as a personal one (cashToCollect, ''Paid
-        by card – collect nothing''). business_profile_card_only is not sent from v0.18.227; the reason stays listed with
-        its texts for older servers. Older apps never send rideProfile, so they never get it; a v0.18.227 rider app that meets
-        an older server shows its payment-method-refused box and the payment choice (it does not choose pay in car again).
-        The rider app shows the Business profile the same methods as Personal (the zone''s methods and paymentOptions) and
-        keeps one default method per profile. v0.18.224 (contract.json#airportPickup): POST /quotes and POST /trips: a pickup
-        or drop-off with airportPointId must name a point of an enabled airport and lie within 30 m (haversine) of it, else
-        400 invalid_request reason airport_point_invalid. A place without airportPointId is unchanged (today exactly). v0.18.226
-        (contract.json#cardPayments): While blocked, these answer HTTP 429 rate_limited reason card_attempts_blocked with
-        the Retry-After header = the seconds until the block ends, BEFORE any Stripe call and with nothing held or saved:
-        POST /rider/cards/setup-intent, POST /rider/cards, POST /trips with paymentMethod card / apple_pay / google_pay, PATCH
-        /trips/{tripId} (payment switch) to card / apple_pay / google_pay. What counts as one refused attempt (for the rider,
-        whatever method or card): a Stripe setup_intent.setup_failed event of a SetupIntent whose metadata names the rider
-        (once per Stripe event id, a repeated event counts once); POST /rider/cards naming a payment method that is not on
-        her Stripe customer (400 card_not_found); a card hold refused by the bank (402 payment_declined) at POST /trips, at
-        a payment switch (PATCH /trips/{tripId}), at a route change extra hold and at a same-card re-confirm; an adopted 3-D
-        Secure hold (pi_) that does not match (402 payment_declined); and a refusal by the server''s own wallet check (400
-        payment_method_not_available, walletBinding). A blocked rider books with pay in car (paymentMethod cash) and the wallet
-        exactly as before; the block never touches a ride already booked. v0.18.226 (contract.json#cardPayments): Fable security
-        H2 (0.18.226): a ride paid by apple_pay or google_pay sends the one-time pm_ of the wallet sheet; before any hold
-        the server reads that payment method from Stripe: its card.wallet.type must be the ride''s method (apple_pay / google_pay)
-        and it must not belong to another rider''s Stripe customer, else HTTP 400 invalid_request reason payment_method_not_available
-        and nothing is held. A ride paid by card keeps the rule of savedCards (the pm_ must be in the rider''s own rider_cards,
-        else 400 card_not_found). An adopted hold (paymentMethodId = a pi_ after 3-D Secure, at booking, switch or same-card
-        re-confirm) must carry a payment method that fits the ride''s method by the same rule (card: in her rider_cards; apple_pay
-        / google_pay: the wallet type), else 402 payment_declined. A route change''s adopted extra hold must be on the ride''s
-        own payment method. The same rule holds at booking, at a switch, at a same-card re-confirm and for a route change''s
-        extra hold. v0.18.226 (contract.json#cardPayments): Fable step 1 M1: an attempt is reserved BEFORE its Stripe call,
-        per rider under one database lock for every server copy: attempts still waiting for Stripe count as refused, so parallel
-        attempts never get past the limit (at most perHour reach Stripe; the others answer 429 card_attempts_blocked with
-        Retry-After 120). Stripe''s answer settles the reservation: a refusal becomes a counted attempt (and the block when
-        a limit is reached, never two blocks); success, a 3-D Secure request or Stripe not answering removes it. A reservation
-        older than 2 minutes (a server that stopped) no longer counts. Counting never uses the booking''s own transaction,
-        so a booking that rolls back keeps its counted refusal. A refused adoption of a hold already on the rider''s OWN trip
-        (the same booking sent twice) is answered 402 payment_declined but not counted. v0.18.229 (contract.json#appPaymentMethods):
+        only card/Apple Pay/Google Pay rides are locked against switching to cash. A ride booked for later (kind scheduled):
+        only pay in the car until the repairs of its card hold are live (cardPayments.laterRides). v0.18.17: Q1: POST /quotes
+        and POST /trips with kind=scheduled refuse a pickup less than minAheadMin minutes ahead (400 invalid_request, reason
+        booking_too_soon) or more than maxAheadDays days ahead (reason booking_too_far), from the zone''s live driver document.
+        RiderAppConfig.booking.minAheadMin, maxAheadDays and freeChangeBeforeMin are written by the server from the same zone''s
+        DriverAppConfig.reservations when it serves the rider document (one source). A booked ride whose route is longer than
+        maxTripKm km (default null = no limit, owner BL-Q5; the demo admin''s ''Max Trip Distance (Reservations)'' setting)
+        is refused at quote: 400 invalid_request, reason trip_too_long (live rides are not limited by it). v0.18.227 (owner
+        2026-12-15, BOOK-MAX-6-DAYS): the default of maxAheadDays is 6 (was 90). The card / Apple Pay / Google Pay hold is
+        placed at booking and lasts until the card network''s capture_before as Stripe reports it: where the network gives
+        7 days, a ride booked at most 6 days ahead is held until pickup with no new hold; where it gives less, or Stripe does
+        not say and the server assumes 5 days, the ONE new hold about 1 day before pickup still happens (off-session), exactly
+        as for longer windows (cardPayments.holdRenewal, unchanged; rule: a new hold when the hold would end before pickup
+        + 12 h). An admin may still set 1-365 per zone (warning above 6, bookLater.maxAheadWarning). A later ride paid by
+        card is held, not charged, at booking; the final price is taken at the end and a free cancel releases the hold (cardPayments.hold).
+        A ride booked for later (kind scheduled): only pay in the car until the repairs of its card hold are live (cardPayments.laterRides).
+        The Q4 rule ''Charge at booking'' (v0.18.17) is REPLACED by v0.18.223, see cardPayments.replaces: booked card ride
+        is HELD at booking, not captured. v0.18.154 (contract.json#appUpdate): When both headers are present and valid and
+        the version is below the minimum of that platform in the zone''s live document, these calls answer 426 code upgrade_required,
+        reason app_update_required, details ["platform:<android|ios>", "minVersion:<x.y.z>"], nothing changed: POST /trips
+        (book; rider_app_config of the quote''s zone); POST /driver/availability with onlineStatus online while the driver
+        is not on a trip and holds no booked ride (driver_app_config of his zones and last position zone, the highest minimum);
+        POST /offers/{offerId}/accept while the driver has no current trip (driver_app_config of the trip''s zone). Never
+        refused for the version: every call about a trip that is already running (trip commands, messages, calls, route change,
+        cancel, rate, tip, its stream), an accept while the driver is on a trip (a next or booked ride), go-online while the
+        driver holds a booked ride (an accepted reservation not started yet: the booked rider depends on him and starting
+        it needs him online), go offline, SOS and safety calls, sign-in / refresh / sign-out, account deletion, config, content,
+        legal and every read. v0.18.213 (contract.json#promotions.wiring): v0.18.213 wiring (server movera-server#388, claude/promotions-wire-s,
+        2026-12-11): POST /trips answers 409 conflict reason discount_not_available when the quote''s discount can no longer
+        be held (promotion paused or ended, budget or the rider''s rides used, a switch went off, not pay-in-car). The app
+        asks for new quotes. v0.18.222 (contract.json#pickupLock): POST /trips books the quote only when categoryId, kind,
+        pickup, dropoff and every stop (same order) and the extras are the quote''s exactly: places compare equal when both
+        latitude and longitude differ by less than 1e-7 degrees (samePlace). Anything else is 400 invalid_request reason quote_mismatch
+        ("The ride does not match its price. Ask for a new one."). A pin moved on the confirm sheet within the quote''s circle
+        is booked with the SAME quote (pickupLock.circle.booking); outside it with a new quote. POST /trips checks, in order:
+        quote_not_found, quote_used, quote_expired, quote_mismatch, then priceChangeAsk and the booking rules. Reasons: quote_not_found
+        = 404 not_found: no such quote, a quote of another rider, or an upgrade price (it belongs to its searching trip).;
+        quote_used = 409 conflict: the quote already booked a trip.; quote_expired = 409 conflict: the quote is past its expiresAt;
+        ask a new one.; quote_mismatch = 400 invalid_request: the ride does not match its price (exactMatch); also an agreed
+        quote of another rider, category or kind (priceChangeAsk.agreedQuote). POST /trips (circle.booking, owner 2026-12-14):
+        a quote books at the pickup it was priced for exactly (quoteRules.exactMatch) OR at a pickup moved within the quote''s
+        own circle (circle.booking). The root is not marked used by a lock. priceChangeAsk: booking sends agreedQuoteId =
+        the quote whose price the rider last saw; a kept quote has the same total (no rise), a lowered one is a drop (booked
+        silently). v0.18.222 (contract.json#pickupLock.circle, owner 2026-12-14): POST /trips with a quote whose pickup differs
+        from CreateTripRequest.pickup (not samePlace), everything else matching exactly (category, kind, dropoff, stops, extras):
+        booked when ALL hold: (1) the quote''s stored pickupLockMeters > 0; (2) haversine(quote pickup, request pickup) <=
+        pickupLockMeters, measured from the quote''s ROOT pickup when the quote was itself made by a lock (priceLock), so
+        the circle never walks; (3) the same price area as the quote (priceArea: the open zone at the request pickup is the
+        quote''s zone, and its airport-zone membership is the quote''s). Then the trip is booked at the quote''s money exactly
+        (fare lines, total, discount, surge, earnings; never more, never re-priced, no routing call) and Trip.pickup = the
+        request''s pickup (position and address): the final pin. The quote''s route fields (distance, duration, polyline)
+        are kept. Otherwise 400 invalid_request reason quote_mismatch as today, with details ["pickupLock:distance"], ["pickupLock:zone"],
+        ["pickupLock:airport"] or ["pickupLock:off"] when only the pickup differed: the app asks a new price from the pin
+        and shows it (a rise is asked as in priceChangeAsk, a drop books silently), so a move into another price area is always
+        re-priced. v0.18.223 (contract.json#cardPayments): At booking (now and booked rides alike) the server places a Stripe
+        manual-capture hold of holdAmount = ceil(price × (100 + holdPercent) / 100) in minor units on the rider''s chosen
+        card or Apple Pay (PaymentIntent capture_method manual, setup_future_usage off_session, purpose ride_fare, statement
+        descriptor MOVERA RIDE). Trip.paymentStatus authorized. The hold ends at Stripe''s capture_before (5 days when Stripe
+        gives none). A booked ride is held at booking; if that hold will not cover the ride (it ends before the pickup), ONE
+        new hold is placed about 1 day before pickup. A hold refused at booking = POST /trips HTTP 402, code conflict, reason
+        payment_declined; nothing is booked; the rider can pick another method. 3-D Secure: when the bank asks for a check,
+        POST /trips answers HTTP 402, code conflict, reason payment_action_required, details ["paymentIntentId:<pi_...>"]
+        ONLY (never the client secret); nothing is booked. The app reads the client secret from GET /rider/cards/intents/{paymentIntentId}
+        (the rider''s own hold only; another rider''s or unknown = 404), finishes the check in Stripe''s own sheet and sends
+        POST /trips again with paymentMethodId = the pi_ id. The server adopts that hold only if it belongs to the same rider,
+        its purpose is ride_fare, it is held (requires_capture) and its amount covers the holdAmount; otherwise 402 payment_declined.
+        A check not finished is cancelled by the server after 30 minutes. REPLACES the v0.18.17 Q4 ''Charge at booking'' rule
+        (contract.json bookLater card text, openapi POST /trips): a booked (scheduled) ride paid by card or apple_pay is now
+        HELD at booking (manual capture, Trip.paymentStatus authorized), NOT captured; the final price is captured at finish,
+        a free cancel releases the hold. A card debt (a capture or extra charge declined after the ride) never counts toward
+        CountryRules.maxRiderDebt and never makes POST /trips answer rider_debt_above_max; it never blocks booking (owner
+        2026-12-14: debt, no block; owner 2026-12-16 Q14: NO, card debt does not count toward maxRiderDebt). It is not in
+        the real wallet balance, so riderDebt() never sees it (debtWallet.ledger, debtWallet.noBlock). Only the older pay-in-car
+        debts count there, as before. v0.18.223 (contract.json#cardPayments): payment_declined and payment_action_required
+        are both HTTP 402 with ErrorCode conflict; the apps decide by reason only (never by the status code alone). Trip.paymentStatus
+        (PaymentStatus) is authorized while the card is held and captured once it is charged (failed when the hold was refused;
+        refunded / partially_refunded after a refund). The finer detail held | captured | released | debt is server-only (trips.card_state)
+        and is not sent to the apps. Rider only. POST /rider/cards/setup-intent → { setupIntentId, clientSecret, customerId,
+        customerSessionClientSecret, publishableKey, consentText } for Stripe''s PaymentSheet (setup mode, Link ON); consentText
+        is shown above the save button. POST /rider/cards { paymentMethodId: pm_..., consent: true } saves the confirmed card
+        → SavedCard (consent must be true, else 400 invalid_request); GET /rider/cards → { cards: SavedCard[] } (active cards
+        only); DELETE /rider/cards/{paymentMethodId} → 204, detaches it at Stripe, the row is kept (deletedAt), never removed;
+        409 conflict reason card_in_use while the card holds an open ride or a card debt. Limits: setup-intent 429 rate_limited
+        reason card_setup_rate_limited (5 per rider per hour, 20 per IP per hour); at most 10 saved cards: 409 conflict reason
+        card_limit_reached. GET /rider/cards/intents/{paymentIntentId} → { paymentIntentId, clientSecret, status } of the
+        rider''s own ride hold only (3-D Secure). POST /trips with paymentMethod card needs paymentMethodId = one of the rider''s
+        saved, not deleted cards: missing → 400 invalid_request reason payment_method_required; unknown, deleted or another
+        rider''s → 400 invalid_request reason card_not_found. Apple Pay sends its own one-time pm_ from the Apple Pay sheet
+        as paymentMethodId (not saved). v0.18.223 Fable 2 (contract.json#cardPayments): v0.18.227 (owner 2026-12-15 option
+        A, BUSINESS-ALL-METHODS): the Business profile pays with every payment method the zone offers, exactly as a personal
+        ride: card, Apple Pay, Google Pay, pay in car (cash) and the Movera wallet (Movera credit, wallet first as for personal
+        rides). Klarna is never offered to the Business profile (hidden there, not removed; owner 2026-12-15) once a Klarna
+        method exists; there is none in this version. POST /trips keeps the optional rideProfile personal | business (default
+        personal); the zone''s method rules (payment_method_off / payment_method_not_available / card_not_found) apply to
+        a business ride exactly as to a personal one. After booking a business ride follows the same switch rules as a personal
+        ride (cardPayments.methodLocked / switchMethod): a ride paid by card, Apple Pay or Google Pay can never switch to
+        pay in car (payment_method_locked), a pay-in-car ride can switch to card / Apple Pay / Google Pay, a wallet ride can
+        switch to pay in car. The driver app shows a business ride exactly as a personal one (cashToCollect, ''Paid by card
+        – collect nothing''). business_profile_card_only is not sent from v0.18.227; the reason stays listed with its texts
+        for older servers. Older apps never send rideProfile, so they never get it; a v0.18.227 rider app that meets an older
+        server shows its payment-method-refused box and the payment choice (it does not choose pay in car again). The rider
+        app shows the Business profile the same methods as Personal (the zone''s methods and paymentOptions) and keeps one
+        default method per profile. v0.18.224 (contract.json#airportPickup): POST /quotes and POST /trips: a pickup or drop-off
+        with airportPointId must name a point of an enabled airport and lie within 30 m (haversine) of it, else 400 invalid_request
+        reason airport_point_invalid. A place without airportPointId is unchanged (today exactly). v0.18.226 (contract.json#cardPayments):
+        While blocked, these answer HTTP 429 rate_limited reason card_attempts_blocked with the Retry-After header = the seconds
+        until the block ends, BEFORE any Stripe call and with nothing held or saved: POST /rider/cards/setup-intent, POST
+        /rider/cards, POST /trips with paymentMethod card / apple_pay / google_pay, PATCH /trips/{tripId} (payment switch)
+        to card / apple_pay / google_pay. What counts as one refused attempt (for the rider, whatever method or card): a Stripe
+        setup_intent.setup_failed event of a SetupIntent whose metadata names the rider (once per Stripe event id, a repeated
+        event counts once); POST /rider/cards naming a payment method that is not on her Stripe customer (400 card_not_found);
+        a card hold refused by the bank (402 payment_declined) at POST /trips, at a payment switch (PATCH /trips/{tripId}),
+        at a route change extra hold and at a same-card re-confirm; an adopted 3-D Secure hold (pi_) that does not match (402
+        payment_declined); and a refusal by the server''s own wallet check (400 payment_method_not_available, walletBinding).
+        A blocked rider books with pay in car (paymentMethod cash) and the wallet exactly as before; the block never touches
+        a ride already booked. v0.18.226 (contract.json#cardPayments): Fable security H2 (0.18.226): a ride paid by apple_pay
+        or google_pay sends the one-time pm_ of the wallet sheet; before any hold the server reads that payment method from
+        Stripe: its card.wallet.type must be the ride''s method (apple_pay / google_pay) and it must not belong to another
+        rider''s Stripe customer, else HTTP 400 invalid_request reason payment_method_not_available and nothing is held. A
+        ride paid by card keeps the rule of savedCards (the pm_ must be in the rider''s own rider_cards, else 400 card_not_found).
+        An adopted hold (paymentMethodId = a pi_ after 3-D Secure, at booking, switch or same-card re-confirm) must carry
+        a payment method that fits the ride''s method by the same rule (card: in her rider_cards; apple_pay / google_pay:
+        the wallet type), else 402 payment_declined. A route change''s adopted extra hold must be on the ride''s own payment
+        method. The same rule holds at booking, at a switch, at a same-card re-confirm and for a route change''s extra hold.
+        v0.18.226 (contract.json#cardPayments): Fable step 1 M1: an attempt is reserved BEFORE its Stripe call, per rider
+        under one database lock for every server copy: attempts still waiting for Stripe count as refused, so parallel attempts
+        never get past the limit (at most perHour reach Stripe; the others answer 429 card_attempts_blocked with Retry-After
+        120). Stripe''s answer settles the reservation: a refusal becomes a counted attempt (and the block when a limit is
+        reached, never two blocks); success, a 3-D Secure request or Stripe not answering removes it. A reservation older
+        than 2 minutes (a server that stopped) no longer counts. Counting never uses the booking''s own transaction, so a
+        booking that rolls back keeps its counted refusal. A refused adoption of a hold already on the rider''s OWN trip (the
+        same booking sent twice) is answered 402 payment_declined but not counted. v0.18.229 (contract.json#appPaymentMethods):
         POST /trips, PATCH /trips/{tripId} (switch) and the upgrade with klarna, revolut_pay or link where it is not served
         (switch off, not supported, not ready, currency not supported, zone card off, no Stripe; the zone''s own paymentMethods
         list is not looked at for these three) are 400 invalid_request reason payment_method_not_available, the same as any
@@ -1169,36 +1170,38 @@ paths:
         and the old hold is released. The same method and card again changes nothing. To cash: never from card / apple_pay
         / google_pay (400 invalid_request reason payment_method_locked); from the wallet it is allowed. An ended ride cannot
         switch (409 invalid_transition reason trip_ended). The zone''s method rules apply as at booking (payment_method_off
-        / payment_method_not_available / card_not_found). v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment
-        review (2026-12-14): Owner rule: card, Apple Pay and Google Pay can never switch to pay in car, so no card-ride text
-        (a decline, a 3-D Secure check, a refused switch, an extra hold of a route change) offers paying in the car; the rider
-        is asked to choose another card. v0.18.226 (contract.json#cardPayments): While blocked, these answer HTTP 429 rate_limited
-        reason card_attempts_blocked with the Retry-After header = the seconds until the block ends, BEFORE any Stripe call
-        and with nothing held or saved: POST /rider/cards/setup-intent, POST /rider/cards, POST /trips with paymentMethod
-        card / apple_pay / google_pay, PATCH /trips/{tripId} (payment switch) to card / apple_pay / google_pay. What counts
-        as one refused attempt (for the rider, whatever method or card): a Stripe setup_intent.setup_failed event of a SetupIntent
-        whose metadata names the rider (once per Stripe event id, a repeated event counts once); POST /rider/cards naming
-        a payment method that is not on her Stripe customer (400 card_not_found); a card hold refused by the bank (402 payment_declined)
-        at POST /trips, at a payment switch (PATCH /trips/{tripId}), at a route change extra hold and at a same-card re-confirm;
-        an adopted 3-D Secure hold (pi_) that does not match (402 payment_declined); and a refusal by the server''s own wallet
-        check (400 payment_method_not_available, walletBinding). A blocked rider books with pay in car (paymentMethod cash)
-        and the wallet exactly as before; the block never touches a ride already booked. v0.18.226 (contract.json#cardPayments):
-        Fable security H2 (0.18.226): a ride paid by apple_pay or google_pay sends the one-time pm_ of the wallet sheet; before
-        any hold the server reads that payment method from Stripe: its card.wallet.type must be the ride''s method (apple_pay
-        / google_pay) and it must not belong to another rider''s Stripe customer, else HTTP 400 invalid_request reason payment_method_not_available
-        and nothing is held. A ride paid by card keeps the rule of savedCards (the pm_ must be in the rider''s own rider_cards,
-        else 400 card_not_found). An adopted hold (paymentMethodId = a pi_ after 3-D Secure, at booking, switch or same-card
-        re-confirm) must carry a payment method that fits the ride''s method by the same rule (card: in her rider_cards; apple_pay
-        / google_pay: the wallet type), else 402 payment_declined. A route change''s adopted extra hold must be on the ride''s
-        own payment method. The same rule holds at booking, at a switch, at a same-card re-confirm and for a route change''s
-        extra hold. v0.18.226 (contract.json#cardPayments): Fable step 1 M1: an attempt is reserved BEFORE its Stripe call,
-        per rider under one database lock for every server copy: attempts still waiting for Stripe count as refused, so parallel
-        attempts never get past the limit (at most perHour reach Stripe; the others answer 429 card_attempts_blocked with
-        Retry-After 120). Stripe''s answer settles the reservation: a refusal becomes a counted attempt (and the block when
-        a limit is reached, never two blocks); success, a 3-D Secure request or Stripe not answering removes it. A reservation
-        older than 2 minutes (a server that stopped) no longer counts. Counting never uses the booking''s own transaction,
-        so a booking that rolls back keeps its counted refusal. A refused adoption of a hold already on the rider''s OWN trip
-        (the same booking sent twice) is answered 402 payment_declined but not counted.'
+        / payment_method_not_available / card_not_found). A ride booked for later (kind scheduled): only pay in the car until
+        the repairs of its card hold are live (cardPayments.laterRides). v0.18.223 Fable 2 (contract.json#cardPayments): Fable
+        2 payment review (2026-12-14): Owner rule: card, Apple Pay and Google Pay can never switch to pay in car, so no card-ride
+        text (a decline, a 3-D Secure check, a refused switch, an extra hold of a route change) offers paying in the car;
+        the rider is asked to choose another card. v0.18.226 (contract.json#cardPayments): While blocked, these answer HTTP
+        429 rate_limited reason card_attempts_blocked with the Retry-After header = the seconds until the block ends, BEFORE
+        any Stripe call and with nothing held or saved: POST /rider/cards/setup-intent, POST /rider/cards, POST /trips with
+        paymentMethod card / apple_pay / google_pay, PATCH /trips/{tripId} (payment switch) to card / apple_pay / google_pay.
+        What counts as one refused attempt (for the rider, whatever method or card): a Stripe setup_intent.setup_failed event
+        of a SetupIntent whose metadata names the rider (once per Stripe event id, a repeated event counts once); POST /rider/cards
+        naming a payment method that is not on her Stripe customer (400 card_not_found); a card hold refused by the bank (402
+        payment_declined) at POST /trips, at a payment switch (PATCH /trips/{tripId}), at a route change extra hold and at
+        a same-card re-confirm; an adopted 3-D Secure hold (pi_) that does not match (402 payment_declined); and a refusal
+        by the server''s own wallet check (400 payment_method_not_available, walletBinding). A blocked rider books with pay
+        in car (paymentMethod cash) and the wallet exactly as before; the block never touches a ride already booked. v0.18.226
+        (contract.json#cardPayments): Fable security H2 (0.18.226): a ride paid by apple_pay or google_pay sends the one-time
+        pm_ of the wallet sheet; before any hold the server reads that payment method from Stripe: its card.wallet.type must
+        be the ride''s method (apple_pay / google_pay) and it must not belong to another rider''s Stripe customer, else HTTP
+        400 invalid_request reason payment_method_not_available and nothing is held. A ride paid by card keeps the rule of
+        savedCards (the pm_ must be in the rider''s own rider_cards, else 400 card_not_found). An adopted hold (paymentMethodId
+        = a pi_ after 3-D Secure, at booking, switch or same-card re-confirm) must carry a payment method that fits the ride''s
+        method by the same rule (card: in her rider_cards; apple_pay / google_pay: the wallet type), else 402 payment_declined.
+        A route change''s adopted extra hold must be on the ride''s own payment method. The same rule holds at booking, at
+        a switch, at a same-card re-confirm and for a route change''s extra hold. v0.18.226 (contract.json#cardPayments):
+        Fable step 1 M1: an attempt is reserved BEFORE its Stripe call, per rider under one database lock for every server
+        copy: attempts still waiting for Stripe count as refused, so parallel attempts never get past the limit (at most perHour
+        reach Stripe; the others answer 429 card_attempts_blocked with Retry-After 120). Stripe''s answer settles the reservation:
+        a refusal becomes a counted attempt (and the block when a limit is reached, never two blocks); success, a 3-D Secure
+        request or Stripe not answering removes it. A reservation older than 2 minutes (a server that stopped) no longer counts.
+        Counting never uses the booking''s own transaction, so a booking that rolls back keeps its counted refusal. A refused
+        adoption of a hold already on the rider''s OWN trip (the same booking sent twice) is answered 402 payment_declined
+        but not counted.'
   /trips/{tripId}/route-quote:
     post:
       operationId: quoteRouteChange
@@ -6682,12 +6685,12 @@ paths:
         the ride = the fare less Movera''s discount and less an old fee collected with it; the wallet part counts as paid;
         tip, pickup pay and bonus are never part of it. It is counted over all such refunds and disputes of the ride together
         and rounded once, so parts never add up to more or less than the whole; all of it back = his whole share. Never more
-        than he still has on the trip. v0.18.242: Reversal = one opposite entry (kind movera_credit, −credit) only; an entry
-        is never edited or deleted. It is written only when the DRIVER carries the money back for the whole ride: refunds
-        ''taken from the driver'' and lost card disputes that together cover all the rider paid for the ride. It is then a
-        part of what is taken from him, never on top of it. A refund that Movera carries, in full or in part, never reverses
-        the credit: the driver keeps his whole pay and the discount stays Movera''s cost. At most one reversal per trip. If
-        the credit was already paid out, the next payout is reduced by it; the driver''s balance may go below 0.'
+        than he still has on the trip. A refund or a lost dispute never reverses the credit; what the driver carries is one
+        adjustment. v0.18.244: A refund or a lost dispute never reverses the credit; what the driver carries is one adjustment.
+        That adjustment is his share of the money (finish.refund.driverShare), for the whole ride or a part of it; the discount
+        stays Movera''s cost. A reversal entry that exists (an older server wrote one on a full refund) stays as it is: one
+        opposite entry (kind movera_credit, −credit), never edited or deleted, at most one reversal per trip; if the credit
+        was already paid out, the next payout is reduced by it and the driver''s balance may go below 0.'
       tags:
       - Admin · Trips
       x-actor:
@@ -32934,13 +32937,12 @@ components:
             is true.'
         moveraCreditReversed:
           type: boolean
-          description: 'v0.18.209 (contract.json#moveraCredit): true once the credit was reversed (one opposite entry). v0.18.242:
-            Reversal = one opposite entry (kind movera_credit, −credit) only; an entry is never edited or deleted. It is written
-            only when the DRIVER carries the money back for the whole ride: refunds ''taken from the driver'' and lost card
-            disputes that together cover all the rider paid for the ride. It is then a part of what is taken from him, never
-            on top of it. A refund that Movera carries, in full or in part, never reverses the credit: the driver keeps his
-            whole pay and the discount stays Movera''s cost. At most one reversal per trip. If the credit was already paid
-            out, the next payout is reduced by it; the driver''s balance may go below 0.'
+          description: 'v0.18.209 (contract.json#moveraCredit): true once the credit was reversed (one opposite entry). v0.18.244:
+            A refund or a lost dispute never reverses the credit; what the driver carries is one adjustment. That adjustment
+            is his share of the money (finish.refund.driverShare), for the whole ride or a part of it; the discount stays
+            Movera''s cost. A reversal entry that exists (an older server wrote one on a full refund) stays as it is: one
+            opposite entry (kind movera_credit, −credit), never edited or deleted, at most one reversal per trip; if the credit
+            was already paid out, the next payout is reduced by it and the driver''s balance may go below 0.'
         taximeter:
           allOf:
           - $ref: '#/components/schemas/Taximeter'
@@ -41782,17 +41784,18 @@ components:
             is false: he is never asked again in this search; (c) othersFirst.on and fewer than othersFirst.drivers OTHER
             drivers were sent an offer of this trip AFTER his last no (or after his last offer ran out), or waitSeconds >
             0 and fewer than waitSeconds have gone by since that moment: not in this round (both must be met). Drivers who
-            were asked at the same moment as he was do not count. When no other driver can be asked in that round, othersFirst
-            counts as met; waitSeconds still applies; (d) else he may come back, only as `as`: either = as before v0.18.241
-            (Radar rounds show him again; an Exclusive is not asked again to the same driver except, with Radar off, the ask-again
-            cycle after exclusive.reaskAfterSeconds); radar = Radar rounds only; exclusive = Exclusive offers only (asked
-            again, best first, even though he was asked before). The search limit always wins too: no comeback at or after
-            the end of the search (dispatch.searchStop). A zone without reoffer behaves exactly as before v0.18.241. A field
-            left out inside reoffer reads as its default; the defaults give the same rounds as before. exclusive.reaskAfterSeconds
-            keeps its meaning (the Radar-off ask-again wait) and is used only while reoffer.as is either (or missing). Wrong
-            values (a number outside its range, not a whole number, an unknown `as`): 400 invalid_request, reason invalid_document,
-            nothing saved. A kept key (configDocs.keptKeys.dispatch: reoffer): a save from an older admin that leaves it out
-            keeps the stored value.'
+            were asked at the same moment as he was do not count. When no other driver can be asked in that round, the number
+            needed falls one by one until somebody can be asked; waitSeconds still applies; (d) else he may come back, only
+            as `as`: either = as before v0.18.241 (Radar rounds show him again; an Exclusive is not asked again to the same
+            driver except, with Radar off, the ask-again cycle after exclusive.reaskAfterSeconds); radar = Radar rounds only;
+            exclusive = Exclusive offers only (asked again, best first, even though he was asked before). The search limit
+            always wins too: no comeback at or after the end of the search (dispatch.searchStop). A zone without reoffer behaves
+            exactly as before v0.18.241. A field left out inside reoffer reads as its default; the defaults give the same
+            rounds as before. exclusive.reaskAfterSeconds keeps its meaning (the Radar-off ask-again wait). exclusive.reaskAfterSeconds
+            is used while `as` is either (or missing), and always for drivers who were asked but did not say no (their offer
+            was taken back). Wrong values (a number outside its range, not a whole number, an unknown `as`): 400 invalid_request,
+            reason invalid_document, nothing saved. A kept key (configDocs.keptKeys.dispatch: reoffer): a save from an older
+            admin that leaves it out keeps the stored value.'
           properties:
             afterExclusive:
               type: boolean
@@ -64671,7 +64674,9 @@ components:
         the server. Server only: the apps never decide with it, and it is left out of GET /rider/config and GET /driver/config.
         A value outside its range or values: 400 invalid_request, reason invalid_document, nothing saved. So a maxRaisePercent
         above 50 can never be saved. A field left out reads as its default; a stored longRide with a wrong value reads as
-        mode off, and a stored maxRaisePercent above 50 counts as 50 at most. All three limits null = never asked.'
+        mode off, and a stored maxRaisePercent above 50 counts as 50 at most. All three limits null = never asked. Only a
+        Super admin changes longRide (403 forbidden, reason super_admin_only; unchanged values pass). A country''s Standard
+        is never On (400 invalid_document); Off and Measure only are allowed.'
       properties:
         mode:
           type: string

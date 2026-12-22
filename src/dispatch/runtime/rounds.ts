@@ -7,7 +7,8 @@ import { pickupPayMinor, type PickupPayRate } from "../../rules/pickupPay.js";
 import { applyCommand } from "../../trips/commands.js";
 import { sql } from "kysely";
 import { certainWait, farDoc, farReachKm, maxPickupKm, newSearch, nobodyNew, planRound, rank, reaskLimitOf, startOf, type DispatchDoc, type SearchState } from "../engine.js";
-import { ROUND, OPEN_STATUSES, lockTripNow, localTime, controlOf } from "./shared.js";
+import { expireSearch } from "./end.js";
+import { ROUND, liveEndOf, OPEN_STATUSES, lockTripNow, localTime, controlOf } from "./shared.js";
 import { candidatesFrom, freeRowsAsCandidates, lockAndRecheck, poolRows, type PoolRows } from "./candidates.js";
 import { exclusiveOnlyDoc } from "./start.js";
 import { loadOffer, offerView, riderRatingForOffer, FeedQueue } from "./offers.js";
@@ -36,6 +37,9 @@ export async function runRound(trx: Trx, tripId: string, now: Date, queue: FeedQ
   let trip = locked;
   const search = await loadSearch(trx, tripId);
   if (!search || !OPEN_STATUSES.includes(trip.status)) return;
+  // Search limit: the end counts before the offers that ran out with it (they are taken back, never missed), and a round
+  // ends the search even when its end timer is missing (a search of an older version). doc_version 0 has no rounds.
+  if (trip.kind !== "scheduled" && search.doc_version !== 0 && now.getTime() >= liveEndOf(search).getTime()) return expireSearch(trx, tripId, now);
 
   // 1. Open offers that ran out are expired; when none is left open the trip lapses back to searching.
   const open = await trx.selectFrom("offers").selectAll().where("trip_id", "=", tripId).where("status", "=", "open").forUpdate().execute();

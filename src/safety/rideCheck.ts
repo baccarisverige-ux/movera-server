@@ -1,5 +1,5 @@
 import { sql, type Selectable } from "kysely";
-import type { Trx } from "../db/db.js";
+import type { Executor, Trx } from "../db/db.js";
 import type { RideChecksTable } from "../db/schema.js";
 import { lockTrip, type TripRow } from "../db/tripLog.js";
 import { lockTripNow } from "../dispatch/runtime.js";
@@ -220,5 +220,27 @@ export const noAnswerHandler: TimerHandler = async (trx, timer) => {
     await sendRideCheckEvent(trx, tripId, now);
   }
 };
+
+/** After a server start an open question waits at least this long before "no answer" counts. */
+export const START_EXTRA_MS = 60_000;
+
+/**
+ * At every server start (main.ts, before the worker): while the server was away no answer could reach it, so a question
+ * whose time ran out, or runs out in the next minute, waits until a minute from now. The phones send their OK in that
+ * time and no safety case opens for people who answered. Once per question (`startExtra`), so a server that starts again
+ * and again never holds back a case; a question with more time left, or a failing timer, keeps its time.
+ */
+export async function giveOpenQuestionsTime(ex: Executor, now: Date = new Date()): Promise<number> {
+  const until = new Date(now.getTime() + START_EXTRA_MS);
+  const result = await ex
+    .updateTable("timers")
+    .set({ due_at: until, payload: sql`payload || '{"startExtra": true}'::jsonb` })
+    .where("kind", "=", RIDE_CHECK_NO_ANSWER)
+    .where("due_at", "<", until)
+    .where("attempts", "=", 0)
+    .where(sql<boolean>`NOT (payload ? 'startExtra')`)
+    .executeTakeFirst();
+  return Number(result.numUpdatedRows);
+}
 
 export const rideCheckHandlers: Record<string, TimerHandler> = { [RIDE_CHECK_NO_ANSWER]: noAnswerHandler };

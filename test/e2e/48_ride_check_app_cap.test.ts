@@ -78,10 +78,11 @@ describe("B1.22 N1: the app's own ride checks are capped per trip and side", () 
     expect(await timers(tripId, "rider")).toBe(CAP - 1);
 
     // The server's own scan check is not counted and not blocked: rows and timers for both sides, and it can be answered.
-    const server = await sim.db.transaction().execute(async (trx) => {
+    // (Another reason than the one the rider just answered OK to in the app: that one is not asked again.)
+    const server = (await sim.db.transaction().execute(async (trx) => {
       const trip = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).forUpdate().executeTakeFirstOrThrow();
-      return askRideCheck(trx, trip, "long_stop", await rideCheckSettings(trx, trip.zone_id), sim.clock.now, GPS);
-    });
+      return askRideCheck(trx, trip, "off_route", await rideCheckSettings(trx, trip.zone_id), sim.clock.now, GPS);
+    }))!;
     expect(await rows(tripId, "rider", "server")).toBe(1);
     expect(await rows(tripId, "driver", "server")).toBe(1);
     expect(await timers(tripId, "rider", server.checkId)).toBe(1);

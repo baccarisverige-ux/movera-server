@@ -15,6 +15,7 @@ import { callHandlers } from "../calls/service.js";
 import { etaHandler, TRIP_ETA } from "../trips/eta.js";
 import type { Router } from "../maps/routing.js";
 import { MOVERA_SEND, moveraSendHandler } from "../support/moveraMessage.js";
+import { SUPPORT_CHORES, supportChoresHandler } from "../support/chores.js";
 
 export { RESTART_ONCE_KINDS, LOUD_PARKED_KINDS } from "./parkedKinds.js";
 
@@ -28,7 +29,7 @@ export const TRIP_LANE_KINDS: readonly string[] = [TRIP_ETA, RIDE_CHECK_SCAN, NE
  * payout step. They run only on the housekeeping lane; every other kind (incident_escalate, alert_sweep, booked rides,
  * calls, …) never waits behind them.
  */
-export const HOUSEKEEPING_LANE_KINDS: readonly string[] = [...HOUSEKEEPING_KINDS, SWEEP_IDEMPOTENCY_KEYS, NIGHTLY, PAYOUT_CLOSE, PAYOUT_DRIVER, PAY_REQUEST_SCAN, MOVERA_SEND, CARD_SWEEP];
+export const HOUSEKEEPING_LANE_KINDS: readonly string[] = [...HOUSEKEEPING_KINDS, SWEEP_IDEMPOTENCY_KEYS, NIGHTLY, PAYOUT_CLOSE, PAYOUT_DRIVER, PAY_REQUEST_SCAN, MOVERA_SEND, CARD_SWEEP, SUPPORT_CHORES];
 
 /**
  * The timer worker's handlers and lanes (S08 A1/A2, moved out of main.ts with no behaviour change).
@@ -41,7 +42,7 @@ export const HOUSEKEEPING_LANE_KINDS: readonly string[] = [...HOUSEKEEPING_KINDS
 export function buildWorkerConfig(router: Router, o: { timerLanes: number; dispatchLanes: number; housekeepingLanes?: number; tripLanes?: number }, traffic?: Router): { handlers: Record<string, TimerHandler>; lanes: TimerLane[]; parked: Pick<TimerWorkerOptions, "restartOnce" | "onParked"> } {
   const handlers: Record<string, TimerHandler> = {
     ...maintenanceHandlers, ...dispatchHandlers, [RADAR_ZONE_REPEAT]: radarZoneRepeatHandler, ...rideHandlers, ...callHandlers, ...pricingHandlers,
-    [ALERT_SWEEP]: alertSweepHandler, [MOVERA_SEND]: moveraSendHandler,
+    [ALERT_SWEEP]: alertSweepHandler, [MOVERA_SEND]: moveraSendHandler, [SUPPORT_CHORES]: supportChoresHandler,
   };
   handlers[TRIP_ETA] = etaHandler(router, traffic);
   handlers[RIDE_CHECK_SCAN] = rideCheckScanHandler(router);
