@@ -28,8 +28,8 @@ async function rideDone(): Promise<string> {
   expect((await driver.command(tripId, "complete")).status).toBe(200);
   return tripId;
 }
-async function refund(tripId: string, amountMinor: number): Promise<string> {
-  const res = await admin.tripCommand(tripId, "refund", { expectedVersion: (await admin.trip(tripId)).version, amount: { amountMinor, currency: "SEK" }, reason: "Proof refund" });
+async function refund(tripId: string, amountMinor: number, reasonCode?: string): Promise<string> {
+  const res = await admin.tripCommand(tripId, "refund", { expectedVersion: (await admin.trip(tripId)).version, amount: { amountMinor, currency: "SEK" }, reason: "Proof refund", ...(reasonCode ? { reasonCode } : {}) });
   expect(res.status, JSON.stringify(res.body)).toBe(201);
   return res.body["refundId"] as string;
 }
@@ -173,6 +173,33 @@ describe("job 4: every refund gets its own credit note", () => {
     const { result: view, blocked: done } = await sameMoment("notifications", () => refund(tripId, 200), () => invoice(tripId));
     expect(view.creditNotes.map((n) => n["refundId"])).toEqual([done]);
     await onceEach(tripId, [done]);
+  });
+
+  it("the receipt lists the notes that exist and makes none itself", async () => {
+    const tripId = await rideDone();
+    const listed = async () => (await rider.get(`/trips/${tripId}/receipt`)).body["creditNotes"] as Json[] | undefined;
+    const first = await refund(tripId, 200);
+    expect(await listed(), "no invoice yet: no list").toBeUndefined();
+    expect(await sim.db.selectFrom("ride_invoices").select("invoice_id").where("trip_id", "=", tripId).execute(), "the receipt made no invoice").toEqual([]);
+    await invoice(tripId);
+    await sim.advance(60);
+    const second = await refund(tripId, 300);
+    expect((await listed())?.map((n) => [n["refundId"], n["amount"]["amountMinor"]])).toEqual([[first, 200], [second, 300]]);
+  });
+
+  it("every refund keeps who carries it: its reason code and the driver's share, so it can be sorted later", async () => {
+    const tripId = await rideDone();
+    const kept = async (id: string) => {
+      const r = await sim.db.selectFrom("refunds").select(["reason_code", "from_driver", "driver_share_minor", "driver_entry_id"]).where("refund_id", "=", id).executeTakeFirstOrThrow();
+      return { code: r.reason_code, fromDriver: r.from_driver, share: Number(r.driver_share_minor), entry: r.driver_entry_id !== null };
+    };
+    for (const code of ["movera_fault", "goodwill"]) expect(await kept(await refund(tripId, 100, code)), code).toEqual({ code, fromDriver: false, share: 0, entry: false });
+    const fault = await kept(await refund(tripId, 1000, "driver_fault"));
+    expect(fault).toMatchObject({ code: "driver_fault", fromDriver: true, entry: true });
+    expect(fault.share).toBeGreaterThan(0);
+    expect(fault.share).toBeLessThanOrEqual(1000);
+    // An older admin sends no code: the column stays empty and the other two still say that Movera carries it.
+    expect(await kept(await refund(tripId, 100))).toEqual({ code: null, fromDriver: false, share: 0, entry: false });
   });
 
   it("the admin can download the credit note PDF", async () => {

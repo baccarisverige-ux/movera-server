@@ -359,7 +359,7 @@ export async function creditNotes(trx: Trx, invoice: { invoice_id: string; trip_
   return all.map((c) => ({ ...(c.data as Record<string, unknown>), ...(c.refunded_at ? { refundedAt: c.refunded_at.toISOString() } : {}) }));
 }
 
-/** Receipt.creditNotes (finish.receipt.fields232), rider view: the credit notes that exist, oldest refund first. Read only: makes none. */
+/** Receipt.creditNotes, rider view: the credit notes that exist, oldest refund first. Read only: makes none. */
 export async function receiptCreditNotes(ex: Executor, trip: TripRow): Promise<{ creditNotes?: Array<Record<string, unknown>> }> {
   const rows = await ex.selectFrom("ride_credit_notes as c").innerJoin("ride_invoices as i", "i.invoice_id", "c.invoice_id").innerJoin("refunds as r", "r.refund_id", "c.refund_id")
     .select(["c.credit_note_id", "c.number", "c.refund_id", "c.issued_at", "c.data", "r.created_at"]).where("i.trip_id", "=", trip.trip_id).orderBy("r.created_at").orderBy("c.number").execute();

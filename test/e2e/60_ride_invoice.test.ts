@@ -155,7 +155,7 @@ describe("v0.18.226 ride invoice", () => {
     expect((await rider.get(`/trips/${tripId}/invoice`)).status).toBe(200);
   });
 
-  it("a refund after the invoice gives a credit note with the next number; before the invoice, none", async () => {
+  it("a refund after the invoice gives a credit note with the next number; one before the invoice gets its own too", async () => {
     const inv = (await invoiceOf(rider, tripId)).body["invoice"];
     const at = new Date(new Date(inv.issuedAt).getTime() + 60_000);
     await sim.db.insertInto("refunds").values({ refund_id: newId("rfd"), trip_id: tripId, rider_id: rider.id, currency: "SEK", amount_minor: 1000, reason: "Detour", status: "done", created_by: "test", created_at: at } as never).execute();
@@ -172,9 +172,12 @@ describe("v0.18.226 ride invoice", () => {
     const second = await rideDone();
     await sim.db.insertInto("refunds").values({ refund_id: newId("rfd"), trip_id: second, rider_id: rider.id, currency: "SEK", amount_minor: 500, reason: "Before", status: "done", created_by: "test", created_at: sim.clock.now } as never).execute();
     const v2 = (await invoiceOf(rider, second)).body;
-    expect(v2.creditNotes).toEqual([]);
-    expect(v2.invoice.refundedBeforeMinor).toBe(500);
+    expect(v2.invoice).not.toHaveProperty("refundedBeforeMinor");
     expect(v2.invoice.number).toMatch(/-000003$/);
+    // Job 4 (owner 2026-12-21): the refund before the invoice has its own note, right after the invoice's number.
+    expect(v2.creditNotes).toHaveLength(1);
+    expect(v2.creditNotes[0]).toMatchObject({ invoiceNumber: v2.invoice.number, totals: { amountMinor: 500 } });
+    expect(v2.creditNotes[0].number).toMatch(/-000004$/);
   });
 
   it("a seller not registered for VAT: no VAT, and the country's exempt sentence (unset -> 409)", async () => {
