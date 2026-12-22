@@ -45,6 +45,7 @@ import { assertAdminTripScope, type MessageWho } from "./messages.js";
 import { refuseOldApp, type AppClient } from "../config/appUpdate.js";
 import { checkPriceChange } from "../quotes/priceChangeAsk.js";
 import { normaliseGuestName } from "./guestName.js";
+import { sameBookedRide, samePlace } from "./sameBooked.js";
 import { guardSellerSnapshot } from "../finance/invoices.js";
 
 /** Trip requests, reads and the rider's cancel (contract §3, §7). */
@@ -72,8 +73,6 @@ type CreateTrip = {
   /** Fable research M1 (contract.json#cardPayments.holdShown): the card hold the rider saw on the quote. */
   cardHoldShown?: { amountMinor: number; currency: string };
 };
-
-const samePlace = (a: Place, b: Place) => Math.abs(a.lat - b.lat) < 1e-7 && Math.abs(a.lng - b.lng) < 1e-7;
 
 /**
  * v0.18.222 amended 2026-12-14 (contract.json#pickupLock.circle.booking): the moved pickup is within the quote's stored
@@ -124,6 +123,8 @@ export async function prepareBookingHold(db: Db, riderId: string, request: unkno
   if (!quote || quote.rider_id !== riderId || quote.used_at !== null || quote.expires_at.getTime() <= now.getTime()) return undefined;
   if ((quote as { upgrade_for_trip_id?: string | null }).upgrade_for_trip_id) return undefined;
   if (body.kind !== "live" && body.kind !== "scheduled") return undefined;
+  // A later ride sent again after a lost answer: createTrip answers the first one, so nothing is held a second time.
+  if (await sameBookedRide(db, riderId, quote.scheduled_at, body, now)) return undefined;
   const debt = await riderDebt(db, riderId, quote.currency);
   const rules = await bookingRulesFor(db, quote.zone_id, body.kind, String(body.categoryId ?? quote.category_id), await quotedPricing(db, quote), debt > 0 ? true : body.walletFirst);
   const wallet = rules.walletFirst ? await walletCovers(db, riderId, quote.currency, Number(quote.total_minor)) : 0;
@@ -186,6 +187,13 @@ export async function createTrip(trx: Trx, riderId: string, request: unknown, op
   if (quote === undefined || quote.rider_id !== riderId) throw new ApiError("not_found", "No such quote.", { reason: "quote_not_found" });
   // v0.18.186 (contract.json#upgradeWhileSearching): an upgrade price belongs to its searching trip; it books nothing.
   if ((quote as { upgrade_for_trip_id?: string | null }).upgrade_for_trip_id) throw new ApiError("not_found", "No such quote.", { reason: "quote_not_found" });
+  // A later ride sent again after a lost answer is answered with the ride already booked. The rider row is locked first
+  // (lock order quotes → riders, as below), so two at the same moment are one ride too.
+  if (body.kind === "scheduled" && quote.kind === "scheduled") {
+    await trx.selectFrom("riders").select("rider_id").where("rider_id", "=", riderId).forUpdate().executeTakeFirst();
+    const first = await sameBookedRide(trx, riderId, quote.scheduled_at, body, now);
+    if (first) return first;
+  }
   if (quote.used_at !== null) throw new ApiError("conflict", "This price was already used for a ride.", { reason: "quote_used" });
   if (quote.expires_at.getTime() <= now.getTime()) throw new ApiError("conflict", "This price expired. Ask for a new one.", { reason: "quote_expired" });
   const quotedStops = (quote.stops as Place[]) ?? [];
