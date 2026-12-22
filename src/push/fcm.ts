@@ -43,6 +43,13 @@ export function signAssertion(account: ServiceAccount, scopes: string[], now: Da
   return `${header}.${claims}.${b64url(signer.sign(account.privateKey))}`;
 }
 
+/** Google's sign-in did not work. `status`: what it answered, or "key" when our own key cannot sign. Never the key itself. */
+export class GoogleSignInError extends Error {
+  constructor(message: string, readonly status: number | "key") {
+    super(message);
+  }
+}
+
 /** OAuth2 access tokens for the service account, kept until a minute before they expire. */
 export class GoogleAccessTokens {
   private cached: { token: string; until: number } | undefined;
@@ -69,10 +76,16 @@ export class GoogleAccessTokens {
 
   private async fetchToken(): Promise<string> {
     const now = this.clock();
-    const body = new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: signAssertion(this.account, this.scopes, now) }).toString();
+    let assertion: string;
+    try {
+      assertion = signAssertion(this.account, this.scopes, now);
+    } catch {
+      throw new GoogleSignInError("The service account's private key cannot sign", "key");
+    }
+    const body = new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }).toString();
     const res = await this.fetchFn(this.account.tokenUri, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body });
     const text = await res.text();
-    if (res.status !== 200) throw new Error(`Google token endpoint answered ${res.status}`);
+    if (res.status !== 200) throw new GoogleSignInError(`Google token endpoint answered ${res.status}`, res.status);
     const json = JSON.parse(text) as { access_token?: string; expires_in?: number };
     if (!json.access_token) throw new Error("Google token endpoint gave no access_token");
     this.cached = { token: json.access_token, until: now.getTime() + Math.max(60, (json.expires_in ?? 3600) - 60) * 1000 };

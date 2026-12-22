@@ -119,11 +119,12 @@ The field is JSON text, at most 16 KB, one of:
 | iPhone | every later scan | `{"platform":"ios","keyId":"...","assertion":"..."}` |
 | Android | every scan | `{"platform":"android","token":"..."}` |
 
-`keyId`, `attestation` and `assertion` are plain base64 (with `=`), as Apple's calls give them. `token` is Google's text as it is.
+`keyId`, `attestation` and `assertion` are standard base64 (`+` and `/`, with `=`), not base64url; `keyId` is always 44 characters. `token` is Google's text as it is.
 
 **What is signed** (32 bytes): SHA-256 of this UTF-8 text:
-`movera-identity-scan|<sessionId>|<hash 1>|<hash 2>|...`, where hash n is the SHA-256 of picture n's bytes in lower-case hex, in the
-order the parts are sent. iPhone: these 32 bytes are `clientDataHash`. Android (classic request): their base64url text, without `=`, is the `nonce`.
+`movera-identity-scan|<sessionId>|<hash 1>|<hash 2>|...`, where hash n is the SHA-256 of picture n in lower-case hex.
+Picture n is the n-th PICTURE part of the upload (the field `attestation` does not count, wherever it stands), and the server
+hashes the bytes exactly as sent, so the app hashes the final JPEG bytes and does not change them after that. iPhone: these 32 bytes are `clientDataHash`. Android (classic request): their base64url text, without `=`, is the `nonce`.
 
 **Rules for the app**
 - The iPhone key is made once per installation and Apple vouches for it once. After `ready` or `retry` the server knows the

@@ -1,4 +1,4 @@
-import type { FetchLike } from "../push/fcm.js";
+import { GoogleSignInError, type FetchLike } from "../push/fcm.js";
 
 /** What a checker says. `why` is a short word for the log: never a token, a key id or a person. */
 export type ProofOutcome = { ok: true } | { ok: false; why: string };
@@ -31,9 +31,26 @@ export function judgeIntegrity(payload: IntegrityPayload, packages: readonly str
 
 export const PLAY_INTEGRITY_SCOPE = "https://www.googleapis.com/auth/playintegrity";
 
+type Tokens = { get(): Promise<string>; invalidate?(): void };
+
+/**
+ * The access token, or why there is none. Google refuses our key, or it cannot sign = google_auth: asking again does not
+ * help. No network, a 5xx, or no answer before the signal = Google's own trouble.
+ */
+async function signIn(tokens: Tokens, signal: AbortSignal | undefined): Promise<{ access: string } | { ok: false; why: string }> {
+  try {
+    const late = new Promise<never>((_done, fail) => signal?.addEventListener("abort", () => fail(new Error("too late")), { once: true }));
+    return { access: await Promise.race([tokens.get(), late]) };
+  } catch (error) {
+    const status = error instanceof GoogleSignInError ? error.status : 0;
+    if (status === 429) return { ok: false, why: "google_429" };
+    return { ok: false, why: status === "key" || (status >= 400 && status < 500) ? "google_auth" : "google_5xx" };
+  }
+}
+
 export type PlayIntegrityVerifier = { verify(input: { token: string; binding: Buffer; signal?: AbortSignal | undefined }): Promise<ProofOutcome> };
 
-export function playIntegrityVerifier(options: { tokens: { get(): Promise<string>; invalidate?(): void }; packages: readonly string[]; fetchFn: FetchLike; maxAgeSeconds: number; clock?: () => Date }): PlayIntegrityVerifier {
+export function playIntegrityVerifier(options: { tokens: Tokens; packages: readonly string[]; fetchFn: FetchLike; maxAgeSeconds: number; clock?: () => Date }): PlayIntegrityVerifier {
   return {
     async verify({ token, binding, signal }) {
       if (token.length > 16384) return { ok: false, why: "shape" };
@@ -41,7 +58,9 @@ export function playIntegrityVerifier(options: { tokens: { get(): Promise<string
       // if needed: the first allowed package whose decode works and passes decides.
       // The access token is kept until a minute before it expires (GoogleAccessTokens); one Google refuses
       // earlier (revoked, clock skew) is dropped and asked for again ONCE per check.
-      let access = await options.tokens.get();
+      let signedIn = await signIn(options.tokens, signal);
+      if (!("access" in signedIn)) return signedIn;
+      let { access } = signedIn;
       let renewed = false;
       let refused = false;
       const decode = (pkg: string) =>
@@ -57,7 +76,9 @@ export function playIntegrityVerifier(options: { tokens: { get(): Promise<string
           renewed = true;
           await res.text();
           options.tokens.invalidate();
-          access = await options.tokens.get();
+          signedIn = await signIn(options.tokens, signal);
+          if (!("access" in signedIn)) return signedIn;
+          ({ access } = signedIn);
           res = await decode(pkg);
         }
         const text = await res.text();

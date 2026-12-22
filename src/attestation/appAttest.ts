@@ -130,7 +130,9 @@ export function appAttestVerifier(options: { appIds: readonly string[]; rootPem:
       // 1. The chain: leaf ← intermediate ← the Apple root, each in its validity window.
       const now = (options.clock?.() ?? new Date()).getTime();
       const inTime = (c: X509Certificate) => Date.parse(c.validFrom) <= now && now <= Date.parse(c.validTo);
-      if (!leaf.checkIssued(middle) || !leaf.verify(middle.publicKey) || !middle.checkIssued(root) || !middle.verify(root.publicKey) || ![leaf, middle, root].every(inTime)) return { ok: false, why: "chain" };
+      if (!middle.ca || !leaf.checkIssued(middle) || !leaf.verify(middle.publicKey) || !middle.checkIssued(root) || !middle.verify(root.publicKey) || ![leaf, middle, root].every(inTime)) return { ok: false, why: "chain" };
+      // App Attest keys are EC on P-256, nothing else.
+      if (leaf.publicKey.asymmetricKeyType !== "ec" || leaf.publicKey.asymmetricKeyDetails?.namedCurve !== "prime256v1") return { ok: false, why: "key_type" };
       // 2. The nonce: SHA-256(authData || clientDataHash), with clientDataHash = the binding.
       const nonce = nonceOf(leaf);
       if (nonce === undefined || !same(nonce, sha256(authData, binding))) return { ok: false, why: "nonce" };
