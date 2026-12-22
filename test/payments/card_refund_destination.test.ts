@@ -86,43 +86,43 @@ describe("C1 a card refund is paid once: back to the card, never also to the wal
     expect(fake.refunds.reduce((a, r) => a + (r.amountMinor ?? 0), 0)).toBe(100);
   });
 
-  it("a refund partly on card (card 150 of a 200 fare, wallet 50; refund 200): the card part is card, the credit part 50 is back on her credit at once", async () => {
-    const tripId = await capturedCardTrip(200, 300, 50);
+  it("a refund partly on card (card 15000 of a 20000 fare, wallet 5000; refund 20000): the card part is card, the credit part 5000 is back on her credit at once", async () => {
+    const tripId = await capturedCardTrip(20000, 30000, 5000);
     const before = await walletOf(rider.id);
-    await refund(tripId, 200);
+    await refund(tripId, 20000);
     const rows = await refundsOf(tripId);
     expect(rows).toHaveLength(2);
     // Owner 2026-12-15 (audit finding 9): the credit part goes back to her credit at once, nothing to choose.
-    expect(rows[0]).toMatchObject({ amount: sek(50), destination: "wallet" });
+    expect(rows[0]).toMatchObject({ amount: sek(5000), destination: "wallet" });
     expect(rows[0]).not.toHaveProperty("choices");
-    expect(rows[1]).toMatchObject({ amount: sek(150), destination: "card" });
+    expect(rows[1]).toMatchObject({ amount: sek(15000), destination: "card" });
     expect(rows[1]).not.toHaveProperty("choices");
-    expect(await walletOf(rider.id)).toBe(before + 50);
+    expect(await walletOf(rider.id)).toBe(before + 5000);
     expect((await rider.post(`/rider/refunds/${String(rows[1]!["refundId"])}/destination`, { method: "wallet" })).status).toBe(409);
     expect((await rider.post(`/rider/refunds/${String(rows[0]!["refundId"])}/destination`, { method: "wallet" })).status).toBe(409);
-    expect(await walletOf(rider.id)).toBe(before + 50);
+    expect(await walletOf(rider.id)).toBe(before + 5000);
     await sweep();
-    expect(fake.refunds.reduce((a, r) => a + (r.amountMinor ?? 0), 0)).toBe(150);
+    expect(fake.refunds.reduce((a, r) => a + (r.amountMinor ?? 0), 0)).toBe(15000);
     // Fable: the admin's refund list (read again) shows both rows (the credit part: wallet); the audit keeps the full amount the admin typed.
     const listed = await owner.get(`/admin/refunds?tripId=${tripId}`);
     expect(listed.status).toBe(200);
-    expect((listed.body["items"] as Array<{ amount: { amountMinor: number }; destination: string | null }>).map((r) => [r.amount.amountMinor, r.destination]).sort()).toEqual([[150, "card"], [50, "wallet"]].sort());
+    expect((listed.body["items"] as Array<{ amount: { amountMinor: number }; destination: string | null }>).map((r) => [r.amount.amountMinor, r.destination]).sort()).toEqual([[15000, "card"], [5000, "wallet"]].sort());
     const audits = await sim.database.db.selectFrom("admin_audit").select(["detail"]).where("target_id", "=", tripId).where("action", "like", "%refund%").execute();
-    expect(audits.map((a) => (a.detail as { amount?: unknown }).amount)).toEqual([sek(200)]);
+    expect(audits.map((a) => (a.detail as { amount?: unknown }).amount)).toEqual([sek(20000)]);
   });
 
-  it("held card (ended, not yet captured; fare 200, hold 300), refund 100: one card row, wallet call 409, the end captures 100 less and Stripe gets NO refund", async () => {
-    const tripId = await heldCardTrip(200, 300);
-    expect((await refund(tripId, 100))).toMatchObject({ destination: "card", amount: sek(100) });
+  it("held card (ended, not yet captured; fare 20000, hold 30000), refund 10000: one card row, wallet call 409, the end captures 10000 less and Stripe gets NO refund", async () => {
+    const tripId = await heldCardTrip(20000, 30000);
+    expect((await refund(tripId, 10000))).toMatchObject({ destination: "card", amount: sek(10000) });
     const rows = await refundsOf(tripId);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ destination: "card", amount: sek(100) });
+    expect(rows[0]).toMatchObject({ destination: "card", amount: sek(10000) });
     expect(rows[0]).not.toHaveProperty("choices");
     const before = await walletOf(rider.id);
     expect((await rider.post(`/rider/refunds/${String(rows[0]!["refundId"])}/destination`, { method: "wallet" })).status).toBe(409);
     expect(await walletOf(rider.id)).toBe(before);
     await sweep();
-    expect(fake.totalPaid()).toBe(100);
+    expect(fake.totalPaid()).toBe(10000);
     expect(fake.refunds).toEqual([]);
   });
 
