@@ -22,7 +22,7 @@ async function booked(method: "card" | "cash"): Promise<{ id: string; price: num
   fake.calls.length = 0;
   return { id: res.body["tripId"] as string, price: quote["total"]["amountMinor"] as number };
 }
-const raise = (id: string, amountMinor: number, more: Json = {}) => rider.command(id, "raise-price", { increase: sek(amountMinor), ...more });
+const raise = (id: string, amountMinor: number) => rider.command(id, "raise-price", { increase: sek(amountMinor) });
 const wanted = (price: number, increase: number) => Math.ceil(((price + increase) * 120) / 100) - Math.ceil((price * 120) / 100);
 /** Nothing of the raise is on the trip. */
 async function unchanged(id: string, before: Awaited<ReturnType<typeof row>>) {
@@ -74,7 +74,8 @@ describe("2b: a raised offer on a card ride", () => {
     expect(new Set(keys).size, "Stripe repeats a refusal on its old key").toBe(2);
   });
 
-  it("the bank wants a check: 402 payment_action_required with the id, no raise; after the check the repeat with that id is saved, no second hold", async () => {
+  /** A raise the bank wants to check: 402 with the id, nothing of it on the ride. */
+  async function asked() {
     const { id, price } = await booked("card");
     const before = await row(id);
     const inc = Math.floor(price * 0.8);
@@ -82,15 +83,44 @@ describe("2b: a raised offer on a card ride", () => {
     const ask = await raise(id, inc);
     expect([ask.status, ask.body["reason"]]).toEqual([402, "payment_action_required"]);
     const pi = String((ask.body["details"] as string[])[0]).replace("paymentIntentId:", "");
+    expect(pi).toMatch(/^pi_/);
     await unchanged(id, before);
+    return { id, price, inc, pi, before };
+  }
+  const bankSaysYes = (pi: string) => {
     fake.state.holdStatus = "requires_capture";
     fake.holds.find((h) => h.id === pi)!.status = "requires_capture";
-    const more = await raise(id, inc + 100, { paymentIntentId: pi });
-    expect([more.status, more.body["reason"]], "the checked hold is for that raise only").toEqual([402, "payment_declined"]);
-    const again = await raise(id, inc, { paymentIntentId: pi });
+  };
+
+  it("the bank wants a check: no raise; after the check the SAME raise is saved with that hold (no new field), no second hold", async () => {
+    const { id, price, inc, pi } = await asked();
+    bankSaysYes(pi);
+    const again = await raise(id, inc);
     expect(again.status, JSON.stringify(again.body)).toBe(200);
-    expect((await extras(id)).map((x) => x.payment_intent_id)).toEqual([pi]);
-    expect(fake.ops("hold")).toHaveLength(1);
+    expect(Number((await row(id)).fare_minor)).toBe(price + inc);
+    expect((await extras(id)).map((x) => [x.payment_intent_id, x.status])).toEqual([[pi, "held"]]);
+    expect(new Set(fake.holds.filter((h) => h.metadata["purpose"] === "ride_fare_extra").map((h) => h.id)).size).toBe(1);
+    expect(fake.ops("cancel")).toEqual([]);
+  });
+
+  it("the same raise again before the check is done: the same question with the same id, still no raise", async () => {
+    const { id, inc, pi, before } = await asked();
+    const again = await raise(id, inc);
+    expect([again.status, again.body["reason"], again.body["details"]]).toEqual([402, "payment_action_required", [`paymentIntentId:${pi}`]]);
+    await unchanged(id, before);
+    expect(fake.ops("cancel")).toEqual([]);
+  });
+
+  it("another amount: a new hold for the new price, and the waiting one is cancelled", async () => {
+    const { id, price, inc, pi } = await asked();
+    bankSaysYes(pi);
+    const more = inc + 100;
+    const res = await raise(id, more);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(fake.ops("cancel").map((c) => c["id"])).toEqual([pi]);
+    const held = await extras(id);
+    expect(held.map((x) => Number(x.amount_minor))).toEqual([wanted(price, more)]);
+    expect(held[0]!.payment_intent_id).not.toBe(pi);
   });
 
   it("the ride ends while the bank answers: no raise, and the new hold is cancelled", async () => {
@@ -114,5 +144,20 @@ describe("2b: a raised offer on a card ride", () => {
     const cash = await booked("cash");
     expect((await raise(cash.id, Math.floor(cash.price * 0.8))).status).toBe(200);
     expect(fake.ops("hold")).toEqual([]);
+  });
+});
+
+describe("finding 13: a refused extra hold of a dearer route change", () => {
+  it("the same route price again asks the bank again (a new key), and the change is made", async () => {
+    const { id } = await booked("card");
+    const v = (await rider.trip(id))["version"];
+    const quote = await rider.post(`/trips/${id}/route-quote`, { expectedVersion: v, dropoff: { address: "Bromma", lat: 59.3544, lng: 17.9415 }, stops: [] });
+    expect(quote.status, JSON.stringify(quote.body)).toBe(201);
+    const change = () => rider.send("PATCH", `/trips/${id}`, { expectedVersion: v, routeQuoteId: quote.body["routeQuoteId"] });
+    fake.state.declineHold = true;
+    expect((await change()).body["reason"]).toBe("payment_declined");
+    fake.state.declineHold = false;
+    expect((await change()).status).toBe(200);
+    expect(new Set(fake.ops("hold").map((h) => h["idempotencyKey"])).size).toBe(2);
   });
 });
