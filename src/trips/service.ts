@@ -450,6 +450,9 @@ export async function movePickup(trx: Trx, riderId: string, tripId: string, body
   if (!PICKUP_MOVE_STATUSES.has(trip.status)) {
     throw new ApiError("invalid_transition", "The driver is already there; the pickup cannot be moved.", { reason: "pickup_fixed_after_arrival", projection: tripProjection(trip, "rider") });
   }
+  // L-MOVED-PICKUP-TERMINAL (contract.json#airportPickup.validation): a moved pickup names its terminal as a booking does:
+  // a real point within 30 m gets the server's label, a label without a point is dropped, anything else is refused.
+  update.pickup = (await resolveAirportPlaces(trx, [update.pickup]))[0]!;
   const { booked, meters, maxMeters } = await pickupMoveOf(trx, trip, update.pickup);
   if (meters > maxMeters) {
     throw new ApiError("invalid_request", `The pickup can be moved at most ${maxMeters} m; cancel and book again for another place.`, { reason: "pickup_move_too_far", details: [`maxMeters=${maxMeters}`, `meters=${meters}`] });
