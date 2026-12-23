@@ -173,7 +173,8 @@ export async function companyStopAlerts(db: Executor, now: Date): Promise<void> 
   // One closed by this job (never one an admin closed) opens again when such money waits again.
   await sql`UPDATE card_alerts SET solved_at = NULL, solved_by = NULL
      WHERE solved_by = ${OVER} AND alert_key LIKE ${`${ALERT}%`} AND ${leftAndHeld}`.execute(db);
-  const waiting = sql`
+  // One row per driver and company (DISTINCT ON): the company's money waiting, or its debt (a split payout below 0).
+  const waiting = sql`SELECT DISTINCT ON (alert_key) * FROM (
     SELECT ${ALERT} || d.driver_id || ':' || d.fleet_id AS alert_key, d.driver_id, d.zone_ids[1] AS zone_id,
            left('This driver drives for the company ' || coalesce(f.name, '?') || ' and is not its owner, so nothing is sent to the driver. Nothing is lost: the money waits until the company''s payout is built or an admin decides.', 500) AS detail
       FROM drivers d LEFT JOIN fleets f ON f.fleet_id = d.fleet_id
@@ -182,7 +183,15 @@ export async function companyStopAlerts(db: Executor, now: Date): Promise<void> 
     SELECT ${ALERT} || cm.driver_id || ':' || cm.fleet_id, cm.driver_id, d.zone_ids[1],
            left('The company ' || coalesce(f.name, '?') || ' has money waiting with this driver (a payout or earnings of the company). Nothing is sent to the driver; pay the company outside and Mark as paid with a reason.', 500)
       FROM (${companyMoneyRows(null)}) cm JOIN drivers d ON d.driver_id = cm.driver_id LEFT JOIN fleets f ON f.fleet_id = cm.fleet_id
-     WHERE NOT (${companyMemberSql(sql.ref("d.driver_id"))} AND d.fleet_id = cm.fleet_id)`;
+     WHERE NOT (${companyMemberSql(sql.ref("d.driver_id"))} AND d.fleet_id = cm.fleet_id)
+    UNION ALL
+    -- L NO on e9002b8f (2): a company's split payout below 0 (its refunds or lost disputes) is the company's debt: never
+    -- taken from the driver's own (ownMoney.ts), in no owing list of a driver, so it gets its own alert while it waits.
+    SELECT ${ALERT} || cd.driver_id || ':' || cd.payee_fleet_id, cd.driver_id, d.zone_ids[1],
+           left('The company ' || coalesce(f.name, '?') || ' owes Movera: its payout is below 0. It is never taken from the driver; settle it with the company and Mark as paid with a reason.', 500)
+      FROM payouts cd JOIN drivers d ON d.driver_id = cd.driver_id LEFT JOIN fleets f ON f.fleet_id = cd.payee_fleet_id
+     WHERE cd.status IN ('pending', 'pending_approval') AND cd.amount_minor < 0 AND ${companySplitSql("cd")}
+  ) all_waiting ORDER BY alert_key`;
   await sql`
     INSERT INTO card_alerts (alert_key, zone_id, driver_id, title, detail, created_at)
     SELECT w.alert_key, w.zone_id, w.driver_id, 'A company driver''s payout waits: the money goes to the company', w.detail, ${now} FROM (${waiting}) w

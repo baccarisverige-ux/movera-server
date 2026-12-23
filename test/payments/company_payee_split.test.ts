@@ -452,6 +452,12 @@ describe("L NO on e9002b8f: a member's REAL ride, then the real weekly closing",
     // Only the member is online for this ride (the boss is the company's owner and would get the offer too).
     const bossProfile = (await boss.get("/driver/profile")).body;
     await boss.post("/driver/availability", { expectedVersion: bossProfile["version"], onlineStatus: "offline" });
+    // An earlier test's leaving may have taken his company car: he picks an approved car of the company again.
+    if ((await db().selectFrom("drivers").select("vehicle_id").where("driver_id", "=", member.id).executeTakeFirstOrThrow()).vehicle_id === null) {
+      const car = await db().selectFrom("vehicles").select("vehicle_id").where("fleet_id", "=", fleetId).where("status", "=", "approved").executeTakeFirstOrThrow();
+      await db().updateTable("vehicles").set({ driver_id: member.id }).where("vehicle_id", "=", car.vehicle_id).execute();
+      await db().updateTable("drivers").set({ vehicle_id: car.vehicle_id }).where("driver_id", "=", member.id).execute();
+    }
     await member.goOnline(PLACES.nearSergels);
     const { tripId } = await bookAndAccept(sim, rider, member);
     await drive(member, tripId, "in_trip");
