@@ -271,6 +271,12 @@ export async function alertCommand(trx: Trx, who: Principal, alertId: string, in
   // v0.18.23: a server-found alert's kind, zone, level, title and start are the server's, never what the call sends.
   const found = await liveAlertRow(trx, alertId);
   if (found) input = { kind: found.kind, level: found.level, title: found.title, since: found.since.toISOString(), ...(found.zone_id ? { zoneId: found.zone_id } : {}) };
+  // Row L-ALERT-KIND-FROM-CALL (K's M12 point 6): only an alert the server found itself (or one already recorded) can be
+  // acted on, by every role; an id and kind the call makes up would store a record with the call's kind and block the
+  // real alert for the people it belongs to. Refused before anything is written.
+  if (!found && !(await trx.selectFrom("admin_alert_records").select("alert_id").where("alert_id", "=", alertId).executeTakeFirst())) {
+    throw new ApiError("forbidden", "You may not act on this kind of alert.", { reason: "permission_missing" });
+  }
   if (INCIDENT_KINDS.includes(input.kind)) throw new ApiError("invalid_transition", "Take, pass and solve this alert in Incidents.", { reason: "alert_in_incidents" });
   // Only the server says whose country an alert without a zone is.
   const country = found && !found.zone_id && COUNTRY_TEAM_KINDS.includes(found.kind) ? found.country : null;
