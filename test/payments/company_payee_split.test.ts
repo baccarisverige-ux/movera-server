@@ -362,3 +362,32 @@ describe("release 1b, supervisor point 5: company money never waits without an o
     expect(await openAlerts()).toEqual([]);
   });
 });
+
+describe("release 1b, supervisor point 7: the views send Payout.payee and memberLines; the week call gives his own", () => {
+  it("member: both payouts of the week with their payee (no memberLines for him); the week call his own; the admin sees the company's memberLines", async () => {
+    await account(member);
+    await db().updateTable("payouts").set({ source: "manual" }).where("driver_id", "=", member.id).execute();
+    await add(member, "trip", 16000, later(-15 * DAY + 3_600_000)); // the company's card ride
+    await add(member, "trip", 17000, later(-15 * DAY + 7_200_000), { cash: 20000 }); // his own: owes 30,00
+    await db().transaction().execute((trx) => closePeriods(trx, sim.clock.now));
+    const rows = await db().selectFrom("payouts").select(["payout_id", "payee_fleet_id", "period_start"]).where("driver_id", "=", member.id).where("source", "=", "weekly").execute();
+    expect(rows).toHaveLength(2);
+    const companyId = rows.find((r) => r.payee_fleet_id !== null)!.payout_id;
+    const ownId = rows.find((r) => r.payee_fleet_id === null)!.payout_id;
+    const fleetName = (await db().selectFrom("fleets").select("name").where("fleet_id", "=", fleetId).executeTakeFirstOrThrow()).name;
+    const mine = (await member.get("/driver/payouts")).body["items"] as Record<string, any>[];
+    const own = mine.find((p) => p["payoutId"] === ownId)!;
+    const theirs = mine.find((p) => p["payoutId"] === companyId)!;
+    expect(own["payee"]).toMatchObject({ kind: "driver" });
+    expect(typeof own["payee"]["name"]).toBe("string");
+    expect(theirs["payee"]).toEqual({ kind: "company", fleetId, name: fleetName });
+    expect([own["memberLines"], theirs["memberLines"]]).toEqual([undefined, undefined]);
+    const week = await member.get(`/driver/payouts/week?periodStart=${encodeURIComponent(rows[0]!.period_start!.toISOString())}`);
+    expect([week.status, week.body["payoutId"], week.body["payee"]?.["kind"]]).toEqual([200, ownId, "driver"]);
+    const seen = await admin.get(`/admin/payouts?driverId=${member.id}`);
+    const company = (seen.body["items"] as Record<string, any>[]).find((p) => p["payoutId"] === companyId)!;
+    expect(company["payee"]).toEqual({ kind: "company", fleetId, name: fleetName });
+    expect(company["memberLines"]).toEqual([{ driverId: member.id, driverName: expect.any(String), amount: { amountMinor: 16000, currency: "SEK" }, tripCount: 1 }]);
+    expect((seen.body["items"] as Record<string, any>[]).find((p) => p["payoutId"] === ownId)!["memberLines"]).toBeUndefined();
+  });
+});
