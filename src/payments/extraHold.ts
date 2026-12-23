@@ -84,6 +84,30 @@ export async function prepareRaiseHold(db: Db, trip: TripRow, fareMinor: number,
   return amount > 0 ? placeExtra(db, trip, amount, { key, meta: { raiseTo: String(fareMinor) } }, now) : null;
 }
 
+/**
+ * L-RESCHEDULE-HOLD: the Stripe step of a booked ride changed to a dearer ride, with no transaction open. Key
+ * ride_hold_extra:<trip>:reschedule:<quoteId>; the same change sent again after the bank's check finds its own waiting hold.
+ * A change that is not dearer for the card asks nothing, also when the first hold has run out (renewHold's work).
+ */
+export async function prepareBookedChangeHold(db: Db, trip: TripRow, quoteId: string, price: NewPrice, now: Date): Promise<PreparedExtra | null> {
+  const amount = dearerForCard(trip, price) ? await neededExtra(db, trip, price, now) : 0;
+  return amount > 0 ? placeExtra(db, trip, amount, { key: `ride_hold_extra:${trip.trip_id}:${BOOKED_CHANGE}${quoteId}`, meta: { quoteId } }, now) : null;
+}
+const BOOKED_CHANGE = "reschedule:";
+const dearerForCard = (trip: TripRow, price: NewPrice): boolean => cardPays({ fare_minor: price.total_minor, wallet_applied_minor: trip.wallet_applied_minor, fare_lines: price.fare_lines }) > cardPays(trip);
+
+/** In the change's transaction: the prepared hold is recorded (none = the change is refused); one the new price no longer needs is given back. */
+export async function bookedChangeHold(trx: Trx, trip: TripRow, changed: TripRow, now: Date, prepared: PreparedExtra | null): Promise<void> {
+  const price = { total_minor: changed.fare_minor, fare_lines: changed.fare_lines };
+  if (dearerForCard(trip, price)) {
+    await extraHoldForChange(trx, trip, price, `${BOOKED_CHANGE}${changed.quote_id}`, now, prepared);
+    return;
+  }
+  if (trip.card_state !== "held" || trip.hold_expires_at === null || trip.hold_expires_at.getTime() <= now.getTime()) return;
+  if (Number(trip.hold_amount_minor ?? 0) < holdAmountOf(cardPays(changed), await holdPercentOf(trx, trip.zone_id))) return;
+  await trx.updateTable("trip_card_holds").set({ status: "to_release" }).where("trip_id", "=", trip.trip_id).where("status", "=", "held").where("change_id", "like", `${BOOKED_CHANGE}%`).execute();
+}
+
 type Card = NonNullable<ReturnType<typeof cardFlows>>;
 /**
  * Auditor 2026-12-22, Fable 1: an Apple Pay / Google Pay ride with no saved agreement cannot hold more than its sheet

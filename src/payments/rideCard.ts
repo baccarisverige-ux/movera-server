@@ -8,7 +8,7 @@ import { moneyText, type CurrencyCode } from "../rules/money.js";
 import { CARD_METHODS, cardSettingsOf, holdAmountOf, isCardMethod } from "./cardZone.js";
 import { cardPays, NO_HOLD_CHARGE_MS, noHoldFrom, paidEnd, settlesWithoutHold } from "./cardPays.js";
 import { CardDeclined, StripeRefused, STRIPE_CURRENCIES, chargeable, type CardIntent, type StripeApi, type StripeCardApi } from "./stripe.js";
-import { noteFailure, noteSuccess, notBackedOff, plannedOp, stripeOnce, type OpAnswer } from "./cardOps.js";
+import { claimOp, noteFailure, noteSuccess, notBackedOff, plannedOp, stripeOnce, type OpAnswer } from "./cardOps.js";
 import { queueCardRefund, queueRefundOn, sendQueuedRefunds } from "./cardRefund.js";
 import { alertOnce } from "./cardEvents.js";
 import { giveBackLateHolds, moveRefusedToCar, tellHoldRefused } from "./reholdRefused.js";
@@ -287,8 +287,10 @@ export async function cardHoldAtBooking(trx: Trx, trip: HoldInput & { tripId: st
  *   - still held: given back, so the rider never has the hold and the charge at once.
  *   - no answer: this end stops here, nothing cancelled and nothing charged; the job tries the whole end again (each()).
  * The step keeps `outcome`, so a later run never takes our own cancel for somebody else's.
+ * L-HOLD-PAST-END: also for a hold past the end the server knows (5 days are assumed when Stripe names none), before the
+ * whole price is charged: `ended`, nothing was asked of it, so a hold that is gone by itself is no alert.
  */
-async function afterRefusedCapture(db: Db, card: StripeCardApi, trip: HeldTrip, key: string, hold: { intentId: string; planned: number; held: number; until: Date }, now: Date): Promise<number> {
+async function afterRefusedCapture(db: Db, card: StripeCardApi, trip: HeldTrip, key: string, hold: { intentId: string; planned: number; held: number; until: Date; ended?: boolean }, now: Date): Promise<number> {
   const step = await db.selectFrom("card_ops").select("result").where("op_key", "=", key).executeTakeFirst();
   const outcome = (step?.result as { outcome?: string } | null)?.outcome;
   if (outcome === "gone") return 0;
@@ -301,12 +303,13 @@ async function afterRefusedCapture(db: Db, card: StripeCardApi, trip: HeldTrip, 
   if (seen?.status === "succeeded") {
     if (seen.amountReceivedMinor === undefined) throw new Error(`stripe did not say what was taken on ${hold.intentId}`);
     const received = seen.amountReceivedMinor;
+    if (hold.ended) await claimOp(db, { key, kind: "capture", ref: trip.trip_id, payload: { paymentIntentId: hold.intentId, amountMinor: received } }, now);
     await tell("captured", `${trip.trip_id}: ours ${hold.planned}, at Stripe ${received} ${trip.currency}`);
     await db.updateTable("card_ops").set({ status: "done", stripe_id: hold.intentId, payload: JSON.stringify({ paymentIntentId: hold.intentId, amountMinor: received }), result: JSON.stringify({ outcome: "captured_outside" }), done_at: now }).where("op_key", "=", key).execute();
     return received;
   }
   if (seen === null || seen.status === "canceled") {
-    if (outcome !== "giving_back") await tell("cancelled", `${trip.trip_id}: ${hold.held} ${trip.currency} was held`);
+    if (outcome !== "giving_back" && !hold.ended) await tell("cancelled", `${trip.trip_id}: ${hold.held} ${trip.currency} was held`);
     await mark("gone");
     return 0;
   }
@@ -487,7 +490,7 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
   // SHOULD (retry failed hold cancels): an unused extra hold goes to the job's release queue (to_release), which
   // cancels it and retries with back-off when Stripe fails; it is never marked released after a failed cancel.
   const releaseExtra = async (x: (typeof extras)[number]) => {
-    await db.updateTable("trip_card_holds").set({ status: x.hold_expires_at.getTime() > now.getTime() ? "to_release" : "released" }).where("payment_intent_id", "=", x.payment_intent_id).where("status", "=", "held").execute();
+    await db.updateTable("trip_card_holds").set({ status: "to_release" }).where("payment_intent_id", "=", x.payment_intent_id).where("status", "=", "held").execute();
   };
   let captured = 0;
   const mainKey = `ride_capture:${trip.trip_id}`;
@@ -507,6 +510,10 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
       if (captured > 0) seen({ result: {} });
     }
   } else if (!holdGone && intentId) await cancelOrQueue(db, card, trip.trip_id, intentId, Number(trip.hold_amount_minor ?? 1), trip.hold_expires_at ?? now, now);
+  else if (intentId) {
+    captured = await afterRefusedCapture(db, card, trip, mainKey, { intentId, planned: 0, held: Number(trip.hold_amount_minor ?? 1), until: trip.hold_expires_at ?? now, ended: true }, now);
+    if (captured > 0) seen({ result: {} });
+  }
   for (const x of extras) {
     if (x.status === "captured") {
       captured += Number(x.captured_minor);
@@ -516,18 +523,19 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
     const plan = await plannedOp(db, key);
     if (!plan) await dueAgain();
     const left = due - captured;
-    if (!plan && (worth(Math.min(left, Number(x.amount_minor))) <= 0 || x.hold_expires_at.getTime() <= now.getTime())) {
+    const past = !plan && x.hold_expires_at.getTime() <= now.getTime();
+    if (!plan && !past && worth(Math.min(left, Number(x.amount_minor))) <= 0) {
       await releaseExtra(x);
       continue;
     }
-    const amount = plan?.amountMinor ?? Math.min(left, Number(x.amount_minor));
-    const op = await captureOnce(db, card, key, trip.trip_id, { paymentIntentId: x.payment_intent_id, amountMinor: amount }, now);
-    if (op.status === "done") {
+    const amount = past ? 0 : (plan?.amountMinor ?? Math.min(left, Number(x.amount_minor)));
+    const op = past ? null : await captureOnce(db, card, key, trip.trip_id, { paymentIntentId: x.payment_intent_id, amountMinor: amount }, now);
+    if (op?.status === "done") {
       captured += amount;
       seen(op);
       await db.updateTable("trip_card_holds").set({ status: "captured", captured_minor: amount }).where("payment_intent_id", "=", x.payment_intent_id).where("status", "=", "held").execute();
     } else {
-      const received = await afterRefusedCapture(db, card, trip, key, { intentId: x.payment_intent_id, planned: amount, held: Number(x.amount_minor), until: x.hold_expires_at }, now);
+      const received = await afterRefusedCapture(db, card, trip, key, { intentId: x.payment_intent_id, planned: amount, held: Number(x.amount_minor), until: x.hold_expires_at, ended: past }, now);
       captured += received;
       if (received > 0) seen({ result: {} });
       // A cancel that failed has already put it back in the release queue (to_release): only a still held row is closed.
@@ -642,6 +650,20 @@ export async function retryDebt(db: Db, card: StripeCardApi, debt: { debt_id: st
 
 /** A refused hold renewal is tried at most this many times (one key each). */
 export const RENEW_TRIES = 3;
+/**
+ * L-RESCHEDULE-HOLD: what a new hold is for: the price of NOW + zone %, less the extra holds that last to the ride's end (a
+ * booked ride changed to a dearer one kept the first, too small hold). Null = those extra holds cover it all.
+ */
+async function renewalAmount(db: Db, trip: HeldTrip, now: Date): Promise<{ amountMinor: number; end: Date } | null> {
+  const ride = await db.selectFrom("trips").select(["kind", "scheduled_at"]).where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
+  const end = ride.kind === "scheduled" && ride.scheduled_at ? new Date(ride.scheduled_at.getTime() + RIDE_COVER_MS) : new Date(now.getTime() + RENEW_BEFORE_MS);
+  const extras = await db.selectFrom("trip_card_holds").select("amount_minor").where("trip_id", "=", trip.trip_id).where("status", "=", "held").where("hold_expires_at", ">=", end).execute();
+  const cover = extras.reduce((sum, x) => sum + Number(x.amount_minor), 0);
+  const need = holdAmountOf(cardPays(trip), await holdPercentOf(db, trip.zone_id)) - cover;
+  if (chargeable(need, trip.currency)) return { amountMinor: need, end };
+  return cover > 0 ? null : { amountMinor: Number(trip.hold_amount_minor), end };
+}
+
 /** A hold that ends before its (booked) ride is placed again; the old one is cancelled once the new one is recorded. */
 export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now: Date): Promise<boolean> {
   if (!trip.payment_method_id || !trip.hold_expires_at) return false;
@@ -658,17 +680,19 @@ export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now
   // Fable 3b (a): the bank wants the rider (authentication_required): no blind retries; the rider confirms in the app
   // (PATCH the same card, switchMethod.ts), and the alert was raised at that refusal.
   if (refusedOps.some((o) => (o.result as { declineCode?: string } | null)?.declineCode === "authentication_required")) return false;
+  const plan = await renewalAmount(db, trip, now);
+  if (plan === null) return false; // the extra holds cover the ride to its end
   const key = `ride_hold:${trip.trip_id}:${trip.hold_expires_at.getTime()}${refused > 0 ? `:${refused}` : ""}`;
   const answer = (i: CardIntent | StoredIntentLike & { captureBefore?: Date }): OpAnswer => ({ id: i.id, ok: i.status === "requires_capture", result: { status: i.status, captureBefore: i.captureBefore?.toISOString() ?? null } });
   const op = await stripeOnce(
     db,
-    { key, kind: "hold", ref: trip.trip_id },
+    { key, kind: "hold", ref: trip.trip_id, payload: { amountMinor: plan.amountMinor } },
     now,
-    async () => {
+    async (p) => {
       // Fable security H3 / M2: the rider is not in the app: the renewal is off-session. A bank that wants the rider to
       // confirm (authentication_required) is a refusal that names why, so the rider is asked to open the app.
       try {
-        return answer(await card.hold({ amountMinor: Number(trip.hold_amount_minor), currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id!, metadata: { purpose: "ride_fare", tripId: trip.trip_id, riderId: trip.rider_id, renewal: "1", op: key }, idempotencyKey: key, offSession: true }));
+        return answer(await card.hold({ amountMinor: p.amountMinor, currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id!, metadata: { purpose: "ride_fare", tripId: trip.trip_id, riderId: trip.rider_id, renewal: "1", op: key }, idempotencyKey: key, offSession: true }));
       } catch (e) {
         if (e instanceof CardDeclined && e.declineCode === "authentication_required") return { id: "", ok: false, result: { declineCode: e.declineCode } };
         throw e;
@@ -695,11 +719,14 @@ export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now
   }
   const newId_ = op.stripeId;
   const until = typeof op.result["captureBefore"] === "string" ? new Date(op.result["captureBefore"]) : new Date(now.getTime() + HOLD_LIFETIME_MS);
+  const amountMinor = (await plannedOp(db, key))?.amountMinor ?? Number(trip.hold_amount_minor);
   const taken = await db.transaction().execute(async (trx) => {
     const row = await trx.selectFrom("trips").select(["card_state", "payment_intent_id", "ended_at"]).where("trip_id", "=", trip.trip_id).forUpdate().executeTakeFirst();
     if (row?.payment_intent_id === newId_) return true; // recorded by an earlier run
     if (row?.card_state !== "held" || row.payment_intent_id !== trip.payment_intent_id || row.ended_at !== null) return false;
-    await trx.updateTable("trips").set({ payment_intent_id: newId_, hold_expires_at: until }).where("trip_id", "=", trip.trip_id).execute();
+    await trx.updateTable("trips").set({ payment_intent_id: newId_, hold_amount_minor: amountMinor, hold_expires_at: until }).where("trip_id", "=", trip.trip_id).execute();
+    // The extra holds that end too early are part of the new hold.
+    await trx.updateTable("trip_card_holds").set({ status: "to_release" }).where("trip_id", "=", trip.trip_id).where("status", "=", "held").where("hold_expires_at", "<", plan.end).execute();
     return true;
   });
   // After the commit: the hold that is no longer the trip's is cancelled (the new one when the trip moved on).
