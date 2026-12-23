@@ -541,7 +541,10 @@ export async function cleaningClaimsJob(db: Db, card: StripeCardApi | null, now:
   const open = await db.selectFrom("card_ops").select(["ref_id"]).where("kind", "=", "charge").where("status", "=", "pending").where("op_key", "like", "cleaning:%:pay:%").where("stripe_id", "is not", null).where("created_at", "<=", new Date(now.getTime() - PAY_CHECK_LEASE_MS)).limit(limit).execute();
   for (const o of open) await endPendingPay(db, card, o.ref_id, now).catch((e: Error) => console.warn(JSON.stringify({ msg: "card job: cleaning bank check not ended; tried again next run", error: e.message.slice(0, 200) })));
   // L (1): claims whose charge went through but were never booked paid (a stop between the two steps).
-  const unbooked = await db.selectFrom("card_ops as o").innerJoin("cleaning_claims as c", "c.claim_id", "o.ref_id").select("c.claim_id").where("o.kind", "=", "charge").where("o.status", "=", "done").where("o.op_key", "like", "cleaning:%:pay:%").where("c.state", "!=", "paid").limit(limit).execute();
+  const unbooked = await db.selectFrom("card_ops as o").innerJoin("cleaning_claims as c", "c.claim_id", "o.ref_id").select("c.claim_id").where("o.kind", "=", "charge").where("o.status", "=", "done").where("o.op_key", "like", "cleaning:%:pay:%").where("c.state", "!=", "paid")
+    // L small: a claim refused while its charge went through is alerted once and never booked; it leaves this list then.
+    .where(({ not, exists, selectFrom }) => not(exists(selectFrom("card_alerts").select("card_alerts.alert_key").where("card_alerts.alert_key", "=", sql<string>`'cleaning_paid_after_refusal:' || c.claim_id`))))
+    .orderBy("o.created_at").limit(limit).execute();
   for (const u of unbooked) await bookDonePay(db, u.claim_id, now).catch((e: Error) => console.warn(JSON.stringify({ msg: "card job: cleaning fee not booked; tried again next run", error: e.message.slice(0, 200) })));
   const due = await db.selectFrom("cleaning_claims").select(["claim_id"]).where("state", "=", "approved").where("answer_by", "<=", now).orderBy("answer_by").limit(limit).execute();
   let moved = 0;
