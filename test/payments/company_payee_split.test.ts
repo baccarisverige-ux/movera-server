@@ -266,3 +266,22 @@ describe("release 1a's code on release 1b's database (new index, old one gone, s
     }
   });
 });
+
+describe("release 1b: one weekly payout per payee (0232; split on)", () => {
+  it("a member's week: the company's card ride and wallet part in the company's payout, his cash debt in his own, one period", async () => {
+    await account(member);
+    const at = later(-15 * DAY + 7_200_000);
+    const card = await add(member, "trip", 16000, at);
+    const mixedId = newId("ern", sim.clock.now.getTime() + ++n);
+    await db().insertInto("earnings_entries").values({ entry_id: mixedId, driver_id: member.id, trip_id: null, kind: "trip", currency: "SEK", amount_minor: 19520, gross_minor: 24400, commission_minor: 4880, cash_minor: 19400, payout_id: null, at }).execute();
+    await db().transaction().execute((trx) => closePeriods(trx, sim.clock.now));
+    const rows = await db().selectFrom("payouts").select(["payout_id", "amount_minor", "payee_fleet_id", "payee_split", "period_start"]).where("driver_id", "=", member.id).where("source", "=", "weekly").execute();
+    expect(rows.map((r) => [r.payee_fleet_id, r.payee_split, Number(r.amount_minor)]).sort()).toEqual([[fleetId, true, 20000], [null, true, -3880]].sort());
+    expect(new Set(rows.map((r) => r.period_start!.getTime())).size).toBe(1);
+    // Every entry belongs to exactly one payout; the money of the ride is whole (own + company = its net 120).
+    const linked = await db().selectFrom("earnings_entries").select(["payout_id", "amount_minor", "cash_minor"]).where("driver_id", "=", member.id).execute();
+    expect(linked.every((e) => e.payout_id !== null)).toBe(true);
+    expect(linked.reduce((s, e) => s + Number(e.amount_minor) - Number(e.cash_minor ?? 0), 0)).toBe(16000 + 120);
+    expect((await stampOf(card)).payee_fleet_id).toBe(fleetId);
+  });
+});
