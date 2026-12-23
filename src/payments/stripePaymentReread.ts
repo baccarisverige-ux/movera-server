@@ -2,9 +2,9 @@ import { sql } from "kysely";
 import type { Db } from "../db/db.js";
 import { driverInvoiceUse } from "../drivers/payMoveraStripe.js";
 import { riderFeeUse } from "../riders/feeStripe.js";
-import { cardFlows } from "./rideCard.js";
+import { cardFlows, cardStripeApi } from "./rideCard.js";
 import { StripeRefused, type StripePurpose } from "./stripe.js";
-import { applyIntentEvent, type StripeUse } from "./stripeWebhook.js";
+import { applyIntentEvent, handleStripeEvent, type StripeUse } from "./stripeWebhook.js";
 
 /**
  * L-FEE-WEBHOOK-ONLY (2026-12-22): a rider's fee and a driver's invoice paid by Stripe became paid only by Stripe's message
@@ -18,6 +18,7 @@ import { applyIntentEvent, type StripeUse } from "./stripeWebhook.js";
  *   - no answer, or a payment Stripe does not know: nothing changes, read again later. No alert.
  *   - a refund an admin asked (refund_pending) is read too, also after the payment's last word: L-FEE-REFUND-WEBHOOK. Given
  *     back in full = refunded, exactly as the message does; not yet, or another amount = still pending, read again later.
+ *   - a refund an admin asked that FAILED at Stripe is read too (refundStatus): recorded as its message would be.
  *   - L-REFUND-BY-HAND-STRIPE (2026-12-23): a paid payment is read too, in its first 180 days, for a refund made by hand
  *     at Stripe and never asked here. It is recorded exactly as Stripe's message (charge.refunded) records it: only a
  *     refund of what the message counts (the whole payment, or the overpaid part of a paid-twice one); another amount
@@ -29,18 +30,33 @@ const USES: Record<StripePurpose, StripeUse> = { rider_fee: riderFeeUse, driver_
 export async function rereadStripePayments(db: Db, now: Date, limit = 50): Promise<number> {
   const card = cardFlows();
   if (!card) return 0;
-  const due = await db.selectFrom("stripe_payments").select(["payment_intent_id", "status"])
+  const due = await db.selectFrom("stripe_payments").select(["payment_intent_id", "status", "refund_id", "amount_minor", "currency"])
     .where((eb) => eb.or([eb("status", "=", "refund_pending"), eb.and([eb("status", "=", "succeeded"), eb("created_at", ">", new Date(now.getTime() - BY_HAND_DAYS * 86_400_000))]), eb.and([eb("status", "in", ["requires_payment", "processing", "failed", "canceled"]), eb("read_final", "=", false)])]))
     .where(sql<boolean>`created_at <= ${now}::timestamptz - interval '5 minutes'`)
     .where(sql<boolean>`(last_read_at IS NULL OR last_read_at <= ${now}::timestamptz - CASE WHEN created_at < ${now}::timestamptz - interval '30 days' THEN interval '1 day' ELSE least(greatest(last_read_at - created_at, interval '10 minutes'), interval '6 hours') END)`)
     .orderBy(sql`last_read_at NULLS FIRST`).orderBy("created_at").limit(limit).execute();
   let recorded = 0;
-  for (const { payment_intent_id: id, status } of due) {
+  for (const { payment_intent_id: id, status, refund_id: refundId, amount_minor: amount, currency } of due) {
     // Written first: a payment whose read fails goes to the back of the list, never in front of the others.
     await db.updateTable("stripe_payments").set({ last_read_at: now }).where("payment_intent_id", "=", id).execute();
     try {
       if (status === "refund_pending" || status === "succeeded") {
         const back = await card.refundedOf(id);
+        // L-FEE-REFUND-READER-PROOF (2026-12-23): a payment with its own refund id is "refunded" only when THAT refund says
+        // succeeded; Stripe can still count a failed one in amount_refunded, and the reader must not undo the undo (Q78).
+        const api = cardStripeApi();
+        if (refundId && api?.refundStatus) {
+          const own = await api.refundStatus(refundId);
+          if (own.status === "failed" || own.status === "canceled") {
+            // The admin's refund FAILED and its message never came: read as that message (the alert, paid again), once.
+            if (status === "refund_pending") {
+              const object = { id: refundId, object: "refund", payment_intent: id, status: own.status, amount: Number(amount), currency: currency.toLowerCase() };
+              await db.transaction().execute((trx) => handleStripeEvent(trx, USES, { id: `reread:${refundId}:${own.status}`, type: "refund.updated", data: { object } } as never, now));
+            }
+            continue;
+          }
+          if (own.status !== "succeeded") continue;
+        }
         if (back.amountRefundedMinor <= 0) continue;
         await db.transaction().execute((trx) => applyIntentEvent(trx, USES, "charge.refunded", { payment_intent: id, amount_refunded: back.amountRefundedMinor, currency: back.currency }, now));
         continue;
