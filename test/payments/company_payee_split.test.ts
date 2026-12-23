@@ -1,6 +1,9 @@
 import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { closePeriods } from "../../src/admin/payouts.js";
+import { NET_PER_DRIVER } from "../../src/admin/driversOwing.js";
+import { netByDriver } from "../../src/drivers/owes.js";
+import { olderOwes } from "../../src/payments/connect.js";
 import { newId } from "../../src/ids.js";
 import { cardJobRun } from "../../src/jobs/cardSweep.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
@@ -273,5 +276,37 @@ describe("release 1b: one weekly payout per payee (0232; split on)", () => {
     const linked = await db().selectFrom("earnings_entries").select(["payout_id", "amount_minor", "cash_minor"]).where("payout_id", "in", rows.map((r) => r.payout_id)).execute();
     expect(linked.reduce((s, e) => s + Number(e.amount_minor) - Number(e.cash_minor ?? 0), 0)).toBe(16000 + 120);
     expect((await stampOf(card)).payee_fleet_id).toBe(fleetId);
+  });
+});
+
+describe("release 1b, supervisor point 3: the company's money and debt are never the driver's own", () => {
+  const payout = async (payee: string | null, amountMinor: number, periodStart: Date) => {
+    const payoutId = newId("pyt", sim.clock.now.getTime() + ++n);
+    await db().insertInto("payouts").values({ payout_id: payoutId, driver_id: member.id, zone_id: "Z001", currency: "SEK", amount_minor: amountMinor, lines: JSON.stringify([]), trip_count: 0, source: "manual", status: "pending", period_start: periodStart, period_end: new Date(periodStart.getTime() + 7 * DAY), created_at: sim.clock.now, payee_fleet_id: payee, payee_split: true }).execute();
+    return payoutId;
+  };
+  const net = async () => (await netByDriver(db(), [member.id], "SEK")).get(member.id) ?? 0;
+  const owingRow = async () => (await sql<{ net: string }>`SELECT net FROM (${NET_PER_DRIVER}) n WHERE n.driver_id = ${member.id} AND n.currency = 'SEK'`.execute(db())).rows.map((r) => Number(r.net));
+
+  it("his debt is only his own: a company card ride does not pay it, a company payout below 0 is not his", async () => {
+    await account(member);
+    await add(member, "trip", 17000, later(-DAY), { cash: 20000 }); // his own: he owes 30,00
+    await add(member, "trip", 16000, later(-DAY)); // the company's card ride: Movera owes the company 160,00
+    await payout(fleetId, -5000, later(-30 * DAY)); // the company's refunds came out below 0
+    expect(await net()).toBe(-3000);
+    expect(await owingRow()).toEqual([-3000]);
+    // An older company payout below 0 is never taken from his own payout (it is carried to the company's).
+    expect(await olderOwes(db(), member.id, "SEK", later(0))).toBe(0);
+    await payout(null, -1200, later(-30 * DAY)); // his own older rest below 0 still counts
+    expect(await olderOwes(db(), member.id, "SEK", later(0))).toBe(1200);
+    await db().updateTable("payouts").set({ status: "paid" }).where("driver_id", "=", member.id).where("status", "=", "pending").execute();
+  });
+
+  it("the mixed ride: only his own share (the fee on his cash) is his debt; the wallet part is the company's", async () => {
+    await account(member);
+    const mixedId = newId("ern", sim.clock.now.getTime() + ++n);
+    await db().insertInto("earnings_entries").values({ entry_id: mixedId, driver_id: member.id, trip_id: null, kind: "trip", currency: "SEK", amount_minor: 19520, gross_minor: 24400, commission_minor: 4880, cash_minor: 19400, payout_id: null, at: later(-DAY) }).execute();
+    expect(await net()).toBe(-3880);
+    expect(await owingRow()).toEqual([-3880]);
   });
 });
