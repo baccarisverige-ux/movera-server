@@ -20,6 +20,7 @@ import type { GroupMembership } from "./ports.js";
 import { costReport, mine, results } from "./report.js";
 import { createVoucher, redeemVoucher, type VoucherInput } from "./vouchers.js";
 import { listVouchers } from "./voucherList.js";
+import { checkVoucherTries, countWrongVoucher } from "./voucherTries.js";
 
 /**
  * v0.18.213 draft (contract.json#promotions.endpoints, openapi part 2270). Mounted in app.ts (b2, the wiring); every
@@ -250,11 +251,16 @@ export async function promotionRoutes(app: FastifyInstance, deps: PromotionDeps)
   app.post(`${API_PREFIX}/rider/vouchers/redeem`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
     const { code } = parseBody(RedeemSchema, request.body);
+    // L-VOUCHER-WRONG-CODES: a rider who sent too many wrong codes waits (voucherTries.ts); a wrong code is counted after
+    // its transaction (which it rolls back).
+    await checkVoucherTries(deps.db, who.subjectId, now());
     return (await write(request, who, 200, async (trx) => {
       // Switch off in the voucher's country = no voucher check at all (switch.ts): the code reads as not valid.
       const found = await sql<{ country: string }>`SELECT country FROM vouchers WHERE code = ${code.trim().toUpperCase()}`.execute(trx);
       if (found.rows[0] !== undefined && !(await promotionsEnabled(trx, found.rows[0].country))) throw badRequest("This code is not valid.", "voucher_invalid");
       return redeemVoucher(trx, who.subjectId, code, now());
+    }).catch(async (error: unknown) => {
+      throw await countWrongVoucher(deps.db, who.subjectId, now(), error);
     })).body;
   });
 }
