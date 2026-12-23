@@ -12,6 +12,7 @@ import { moveWallet, walletBalance } from "../riders/wallet.js";
 import { moneyText } from "../rules/money.js";
 import "./cardSchema.js";
 import { dropSmallDebt } from "./cardDebtSmall.js";
+import { plannedDailyTryAt } from "./cardDebtRetry.js";
 
 /**
  * v0.18.228 (contract.json#debtWallet; owner 2026-12-15 + 2026-12-16 Q14, Q15, W3; design D1). A card debt stays in its
@@ -43,7 +44,7 @@ export async function cardDebtsOf(ex: Executor, riderId: string, currency?: stri
     .selectFrom("rider_card_debts as d")
     .leftJoin("trips as t", "t.trip_id", "d.trip_id")
     .leftJoin("rider_cards as c", "c.payment_method_id", "d.payment_method_id")
-    .select(["d.debt_id", "d.trip_id", "d.currency", "d.amount_minor", "d.status", "d.created_at", "d.next_retry_at", "d.last_try_at", "d.stop_reason", "t.zone_id", "c.last4"])
+    .select(["d.debt_id", "d.trip_id", "d.currency", "d.amount_minor", "d.status", "d.created_at", "d.next_retry_at", "d.last_try_at", "d.stop_reason", "d.payment_method_id", "d.retries", "t.zone_id", "c.last4"])
     .select((eb) => [
       eb.selectFrom("rider_card_debt_tries as r").select(sql<number>`count(*)::int`.as("n")).whereRef("r.debt_id", "=", "d.debt_id").as("tries"),
       eb.selectFrom("rider_card_debt_tries as r").select("r.result").whereRef("r.debt_id", "=", "d.debt_id").orderBy("r.n", "desc").limit(1).as("last_result"),
@@ -59,7 +60,8 @@ export async function cardDebtsOf(ex: Executor, riderId: string, currency?: stri
       tripId: r.trip_id,
       status: r.status,
       createdAt: r.created_at.toISOString(),
-      nextRetryAt: r.next_retry_at ? r.next_retry_at.toISOString() : null,
+      // L-DEBT-NEXT-TRY: the daily try as it really comes (it was the old model's next_retry_at, null on every debt).
+      nextRetryAt: (await plannedDailyTryAt(ex, { ...r, retries: Number(r.retries ?? 0) }, r.zone_id ?? null))?.toISOString() ?? null,
       tries: Number(r.tries ?? 0),
       maxTries: await maxTriesOf(ex, r.zone_id ?? null),
       lastTryAt: r.last_try_at ? r.last_try_at.toISOString() : null,

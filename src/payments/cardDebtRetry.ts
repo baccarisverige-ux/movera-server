@@ -287,6 +287,26 @@ export async function dailyTry(db: Db, card: StripeCardApi, debt: DebtRow, now: 
   return (await recordDebtTry(db, debt.debt_id, key, op, now)) !== "skipped";
 }
 
+/**
+ * L-DEBT-NEXT-TRY (CardDebt.nextRetryAt): when the daily try of this debt comes, by the same rule as dailyTry (mayTry):
+ * 24 h / triesPerDay after its last try (or after it was made); null when no try is planned (switched off in the zone,
+ * all tries used, its card stopped, no card, not open, or past the network guard). A debt already due gives the moment
+ * it became due: the job takes it within a minute.
+ */
+export async function plannedDailyTryAt(ex: Executor, debt: Pick<DebtRow, "debt_id" | "retries" | "status" | "payment_method_id" | "created_at" | "last_try_at">, zoneId: string | null): Promise<Date | null> {
+  if (debt.status !== "open" || !debt.payment_method_id) return null;
+  const settings = await retrySettingsOfZone(ex, zoneId);
+  const rows = await ex.selectFrom("rider_card_debt_tries").select(["payment_method_id", "off_session", "result", "decline_code", "advice_code", "at"]).where("debt_id", "=", debt.debt_id).execute();
+  const stopped = stoppedCards(rows);
+  const from = debt.last_try_at ?? debt.created_at;
+  const at = new Date(from.getTime() + (24 / settings.triesPerDay) * HOUR_MS);
+  const rule = mayTry({
+    kind: "daily", debt: { status: debt.status, tries: debt.retries + rows.length, stoppedPaymentMethodIds: stopped.hard, offSessionStoppedPaymentMethodIds: stopped.offSession },
+    hoursSinceLastTry: Number.POSITIVE_INFINITY, method: "card", paymentMethodId: debt.payment_method_id, settings, cardOffSessionTries: guardCounts(rows, debt.payment_method_id, at),
+  });
+  return rule.ok ? at : null;
+}
+
 /** One claim for daily, next ride and Pay now (the paid_by lease, the format of the v0.18.223 next-ride claim). */
 export const DEBT_LEASE_MS = 10 * 60 * 1000;
 export const PAY_NOW_LEASE_MS = 30 * 60 * 1000;
