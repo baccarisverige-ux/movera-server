@@ -347,6 +347,17 @@ describe("money earned in the company, when the driver leaves (owner 2026-10-29:
     expect(byHand.status).toBeGreaterThanOrEqual(400);
   });
 
+  it("L-COMPANY-RELEASE-ALL: the joining time is not known: every payout before the leaving stays the company's after the release", async () => {
+    await account(member);
+    await inCompany(member, fleetId, null);
+    const early = await pendingPayout(member, 3000, "SEK", new Date("2024-03-01T00:00:00Z"));
+    await leave();
+    expect((await release()).status).toBe(200);
+    for (const m of [3, 4]) await transferRun(db(), later(m * MIN));
+    expect(sent(early)).toEqual([]);
+    expect((await payout(early)).status).toBe("pending");
+  });
+
   it.each([
     ["the owner removes the driver", async () => (await boss.post(`/driver/fleet/drivers/${member.id}/remove`, {})).status],
     ["an admin removes the driver", async () => (await admin.post(`/admin/fleets/${fleetId}/drivers/${member.id}/remove`, {})).status],
