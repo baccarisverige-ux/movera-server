@@ -1118,4 +1118,18 @@ describe("second supervisor NO on #482: decided by the payout's own earnings, wi
     expect(sent(company.payout_id)).toEqual([]);
     expect((await markCompany(company.payout_id)).status).toBe(200);
   });
+
+  it("L test gap on 54f998a5: a joining in mid-week cuts the week: his own money before the joining is sent, the company's after it waits", async () => {
+    await inCompany(member, null);
+    await earn(3000, new Date(left.getTime() - 3 * HOUR));
+    await inCompany(member, fleetId, new Date(left.getTime() - 2 * HOUR));
+    await earn(7000, new Date(left.getTime() - HOUR));
+    jobAt = new Date(left.getTime() + 15 * DAY);
+    await weekly();
+    const rows = await waiting();
+    expect(rows.map((p) => Number(p.amount_minor)).sort((a, b) => a - b)).toEqual([3000, 7000]);
+    await jobs(0);
+    expect(sent(rows.find((p) => Number(p.amount_minor) === 3000)!.payout_id)).toHaveLength(1);
+    expect(sent(rows.find((p) => Number(p.amount_minor) === 7000)!.payout_id)).toEqual([]);
+  });
 });
