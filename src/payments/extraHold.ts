@@ -27,7 +27,7 @@ import { tripWalletOffSessionAllowed } from "./walletAgreement.js";
  * key ride_hold_extra:<trip>:raise:<new price>). A refused or cancelled hold is noted, and the next try of the same price
  * sends a new key (:1, :2 …), because Stripe repeats its first answer on an old one (finding 13).
  */
-export type PreparedExtra = { intentId: string; amountMinor: number; holdEnd: Date };
+export type PreparedExtra = { intentId: string; amountMinor: number; holdEnd: Date; /** L-TWO-HOLDS: asked while the ride had no hold of its own. */ bare?: boolean };
 
 /** The new price of a route change: its total and its fare lines (Movera's discount line stays on them). */
 export type NewPrice = { total_minor: unknown; fare_lines: unknown };
@@ -163,7 +163,7 @@ async function placeExtra(db: Db, trip: TripRow, amount: number, ask: { key: str
     throw await refused(intent.id);
   }
   await recordOp(db, key, { id: intent.id, ok: true }, now);
-  return { intentId: intent.id, amountMinor: amount, holdEnd: intent.captureBefore ?? new Date(now.getTime() + HOLD_LIFETIME_MS) };
+  return { intentId: intent.id, amountMinor: amount, holdEnd: intent.captureBefore ?? new Date(now.getTime() + HOLD_LIFETIME_MS), bare: !proven };
 }
 
 /** The hold the bank wanted to check: used when the check is done, asked again while it is open; null = it cannot be used any more. */
@@ -222,12 +222,13 @@ async function adoptExtraHold(db: Db, card: Card, trip: TripRow, routeQuoteId: s
 /**
  * In PATCH's transaction (the trip locked): the extra hold this change needs is the prepared one. A change that needs
  * more than was prepared (the trip moved in between) is refused (version_mismatch: ask for a new price); one that needs
- * none leaves the prepared hold unrecorded (cancelled by dropUnusedExtraHold).
+ * none leaves the prepared hold unrecorded (cancelled by dropUnusedExtraHold). L-TWO-HOLDS: the same answer when the card job
+ * placed the ride's own hold in between: the prepared one was asked for the whole price.
  */
 export async function extraHoldForChange(trx: Trx, trip: TripRow, price: NewPrice, changeId: string, now: Date, prepared: PreparedExtra | null = null): Promise<string | null> {
   const amount = await neededExtra(trx, trip, price, now);
   if (amount <= 0) return null;
-  if (!prepared || prepared.amountMinor < amount) throw new ApiError("version_mismatch", "The trip changed since this price. Ask for a new one.");
+  if (!prepared || prepared.amountMinor < amount || (prepared.bare && trip.card_state === "held")) throw new ApiError("version_mismatch", "The trip changed since this price. Ask for a new one.");
   // Fable 3b (b): two requests adopting the same hold: the second finds it taken = 402 payment_declined (never a 500).
   const taken = await trx
     .insertInto("trip_card_holds")
