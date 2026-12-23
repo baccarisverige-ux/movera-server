@@ -34,6 +34,7 @@ import { registerApprovalHandler } from "../admin/approvals.js";
 import { audit } from "../admin/audit.js";
 import { contract } from "../contract/contract.js";
 import { cleaningFeeProblem, pricingProblems, sameCleaningFee } from "./pricingRules.js";
+import { cleaningClaimsProblem } from "../cleaning/settings.js";
 import { KEPT_KEYS, checkRemoveKeys, withKeptKeys } from "./keptKeys.js";
 import { refuseLongRide } from "./longRideNotBuilt.js";
 import { refuseAwayPush } from "./awayPushNotBuilt.js";
@@ -264,6 +265,9 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
     if (problems.length > 0) throw badRequest(`The onboarding settings are not valid: ${problems.join("; ")}.`, "invalid_document");
   }
   if (doc === "pricing") {
+    // v0.18.259 (contract.json#cleaningClaims.setting): fees.cleaningClaims, its ranges, and never on without a maximum.
+    const cleaning = cleaningClaimsProblem(document);
+    if (cleaning !== null) throw badRequest(`The pricing document is not valid: ${cleaning}.`, "invalid_document");
     const problems = pricingProblems(document);
     if (problems.length > 0) throw badRequest(`The pricing document is not valid: ${problems.join("; ")}.`, "invalid_document");
   }

@@ -8,6 +8,7 @@ import { sendBankNotices } from "../payments/bankChange.js";
 import { runPayoutSchedules } from "../payments/bankPayoutSchedule.js";
 import { sendApprovedFeeRefunds } from "../admin/secondApproval.js";
 import { cancelOrphanHolds, cardFlows, cardSweep } from "../payments/rideCard.js";
+import { cleaningClaimsJob } from "../cleaning/service.js";
 import { rereadStripePayments } from "../payments/stripePaymentReread.js";
 import type { TimerHandler } from "./timers.js";
 import { rereadPendingRefunds } from "../payments/cardRefundReread.js";
@@ -67,6 +68,9 @@ async function cardJobParts(db: Db, now: Date): Promise<void> {
       lastOrphanSweep = now.getTime();
       return cancelOrphanHolds(db, now);
     }],
+    // v0.18.259 (contract.json#cleaningClaims.noAnswer / rider): approved claims past answerBy go back to support (never
+    // charged), and a cleaning fee bank check the customer left open is ended. Runs with or without Stripe.
+    ["cleaningClaims", () => cleaningClaimsJob(db, cardFlows(), now)],
     // v0.18.226 (contract.json#payoutHold.bankChange.notices): bank change SMS / e-mails that failed are tried again (3 tries).
     ["bankNotices", () => sendBankNotices(db, now)],
     // Fable step 2b (contract.json#payoutHold.bankChange.stripePayouts): Stripe's own payouts held / set back.
