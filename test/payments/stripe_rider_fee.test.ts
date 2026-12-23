@@ -330,6 +330,22 @@ describe("money review of 05bb3ac (NO-GO fixes)", () => {
     expect((await payments())[0]).toMatchObject({ paymentIntentId: pi, paidTwice: true, overpaid: SEK(6500) });
   });
 
+  it("L-REFUND-SAME-METHOD H3: the fee's card payment refunded at Stripe (pending), then the no-show reversed: the rider gets the fee back once, not on the card AND in the wallet", async () => {
+    const tripId = await owedFee(6500);
+    await database.db.updateTable("trips").set({ status: "no_show" }).where("trip_id", "=", tripId).execute();
+    const pi = (await pay(tripId)).json().paymentIntentId;
+    await hook("payment_intent.succeeded", succeeded(pi));
+    const finance = (await adminSession(app, database.db, "finance", { now: clock.now })).headers;
+    expect((await call(app, "POST", `/admin/riders/${sara.id}/fees/${tripId}/stripe-refund`, finance, { reason: "Fee was wrong" })).json()).toMatchObject({ status: "refund_pending" });
+    const wallet0 = await walletSum();
+    const admin = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
+    const version = (await database.db.selectFrom("trips").select("version").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).version;
+    expect((await call(app, "POST", `/admin/trips/${tripId}/reverse-no-show`, admin, { expectedVersion: version, reason: "Wrong no-show" })).statusCode).toBe(200);
+    await hook("charge.refunded", { id: "ch_h3", object: "charge", payment_intent: pi, amount_refunded: 6500, currency: "sek" });
+    // 65 kr goes back to her card (the Stripe refund); nothing more may go into her wallet.
+    expect(await walletSum(), "into the wallet on top of the card refund").toBe(wallet0);
+  });
+
   it("(5) a repeat refund while the first is pending is 409 no_stripe_payment; a canceled-then-succeeded intent after a new one paid is paidTwice", async () => {
     const tripId = await owedFee(6500);
     const pi1 = (await pay(tripId)).json().paymentIntentId;
