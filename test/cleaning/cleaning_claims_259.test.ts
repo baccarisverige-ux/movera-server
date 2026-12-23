@@ -284,6 +284,45 @@ describe("the customer", () => {
     expect(await db().selectFrom("earnings_entries").select("entry_id").where("trip_id", "=", tripId).where("kind", "=", "cleaning_fee" as never).execute()).toHaveLength(1);
   });
 
+  /** L (1): the charge went through but the server stopped before "claim paid" (try done, claim still approved, no entry). */
+  async function stoppedAfterCharge(): Promise<{ tripId: string; claimId: string }> {
+    const c = await approvedClaim(30_000);
+    expect((await rider.post(`/rider/cleaning-claims/${c.claimId}/pay`, {})).body["state"]).toBe("paid");
+    await db().updateTable("cleaning_claims").set({ state: "approved", paid_at: null, paid_intent_id: null }).where("claim_id", "=", c.claimId).execute();
+    await db().deleteFrom("earnings_entries").where("trip_id", "=", c.tripId).where("kind", "=", "cleaning_fee" as never).execute();
+    expect(await db().selectFrom("card_ops").select("status").where("ref_id", "=", c.claimId).execute()).toEqual([{ status: "done" }]);
+    return c;
+  }
+  it("a stop between the charge and 'claim paid': her next Pay books it as paid, NO second charge", async () => {
+    const { tripId, claimId } = await stoppedAfterCharge();
+    const again = await rider.post(`/rider/cleaning-claims/${claimId}/pay`, {});
+    expect(again.status).toBe(200);
+    expect(again.body["state"]).toBe("paid");
+    expect(fake.ops("charge")).toHaveLength(1);
+    expect(await db().selectFrom("earnings_entries").select("amount_minor").where("trip_id", "=", tripId).where("kind", "=", "cleaning_fee" as never).execute()).toEqual([{ amount_minor: "30000" }]);
+  });
+  it("a stop between the charge and 'claim paid': the card job repairs it by itself, NO charge", async () => {
+    const { tripId, claimId } = await stoppedAfterCharge();
+    await cardJobRun(db(), sim.clock.now);
+    expect((await claimRow(claimId)).state).toBe("paid");
+    expect(fake.ops("charge")).toHaveLength(1);
+    expect(await db().selectFrom("earnings_entries").select("amount_minor").where("trip_id", "=", tripId).where("kind", "=", "cleaning_fee" as never).execute()).toEqual([{ amount_minor: "30000" }]);
+  });
+  it("L (3): a charge call still in flight: support's refuse waits (503, nothing changed); a dead one is closed first", async () => {
+    const { claimId } = await approvedClaim(30_000);
+    await rider.post(`/rider/cleaning-claims/${claimId}/disagree`, {});
+    // Her earlier Pay tap whose charge call has not answered yet (pending, no Stripe id, its lease alive).
+    await db().insertInto("card_ops").values({ op_key: `cleaning:${claimId}:pay:1`, kind: "charge", ref_id: claimId, status: "pending", stripe_id: null, result: null, payload: JSON.stringify({ amountMinor: 30_000, currency: "SEK", customerId: "cus_x", paymentMethodId: pm(), riderId: rider.id }), created_at: sim.clock.now, done_at: null, lease_until: new Date(sim.clock.now.getTime() + 60_000) } as never).execute();
+    const busy = await finance.post(`/admin/cleaning-claims/${claimId}/refuse`, { note: "no" });
+    expect(busy.status).toBe(503);
+    expect((await claimRow(claimId)).state).toBe("disagreed");
+    // The call died (lease over) and Stripe has no such payment: the try is closed, then the refuse goes through.
+    await db().updateTable("card_ops").set({ lease_until: new Date(sim.clock.now.getTime() - 1000) } as never).where("op_key", "=", `cleaning:${claimId}:pay:1`).execute();
+    expect((await finance.post(`/admin/cleaning-claims/${claimId}/refuse`, { note: "no" })).body["state"]).toBe("refused");
+    expect((await db().selectFrom("card_ops").select("status").where("op_key", "=", `cleaning:${claimId}:pay:1`).executeTakeFirstOrThrow()).status).toBe("declined");
+    expect(fake.ops("charge")).toHaveLength(0);
+  });
+
   it("the bank check: 402 with the intent id only; the secret from /rider/cards/intents; Pay again uses the waiting intent", async () => {
     const { claimId } = await approvedClaim(30_000);
     fake.state.chargeRequiresAction = true;
