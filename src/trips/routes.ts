@@ -1,4 +1,5 @@
 import { markRiderSeen } from "../riders/presence.js";
+import { withHoldSum } from "../payments/holdSum.js";
 import { dropUnusedSwitchHold, prepareSwitchHold, switchPaymentMethod } from "../payments/switchMethod.js";
 import { dropUnusedExtraHold, prepareExtraHold } from "../payments/extraHold.js";
 import { isPaidInApp } from "../payments/appMethods.js";
@@ -97,7 +98,7 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
         let status = 201;
         const trip = await createTrip(trx, who.subjectId, request.body ?? {}, { paymentMethods: deps.paymentMethods, now: now(), onAlreadyBooked: () => (status = 200), app: appClientOf(request), contractVersion: request.headers["x-contract-version"], pool: deps.db, ...(placedHold !== undefined ? { placedHold } : {}) });
         // 200 = the later ride booked a moment ago (sameBooked.ts); 201 = a new ride.
-        return { status, body: tripProjection(trip, "rider") };
+        return { status, body: await withHoldSum(trx, tripProjection(trip, "rider")) };
       });
       return reply.status(result.status).send(result.body);
     } finally {
@@ -121,7 +122,7 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
         return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await driverCancel(trx, who.subjectId, id, body, now()), "driver") }))).body;
       }
       const body = parseBody(CancelBody, request.body);
-      const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await riderCancel(trx, who.subjectId, id, body, now()), "rider") }));
+      const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await withHoldSum(trx, tripProjection(await riderCancel(trx, who.subjectId, id, body, now()), "rider")) }));
       return result.body;
     });
   }
@@ -180,7 +181,7 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
         ? requestRouteChange(trx, who.subjectId, id, routeBody, now(), extra)
         : movePickup(trx, who.subjectId, id, raw, now(), line);
     try {
-      const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await run(trx), "rider", { now: now() }) }));
+      const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await withHoldSum(trx, tripProjection(await run(trx), "rider", { now: now() })) }));
       return result.body;
     } finally {
       await dropUnusedSwitchHold(deps.db, id, placed);
@@ -215,7 +216,7 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
       const who = await authenticate(request, guard, [actor]);
       const id = parseBody(z.object({ tripId: ID }), request.params).tripId;
       const body = parseBody(RouteChangeAnswer, request.body);
-      const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await answerRouteChange(trx, { actor, subjectId: who.subjectId }, id, verb, body, now()), actor, { now: now() }) }));
+      const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await withHoldSum(trx, tripProjection(await answerRouteChange(trx, { actor, subjectId: who.subjectId }, id, verb, body, now()), actor, { now: now() })) }));
       return result.body;
     });
   }
@@ -224,7 +225,7 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     const who = await authenticate(request, guard, ["rider"]);
     const { tripId } = parseBody(z.object({ tripId: ID }), request.params);
     const body = parseBody(ReasonBody, request.body);
-    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await setCancelReason(trx, who.subjectId, tripId, body), "rider") }));
+    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await withHoldSum(trx, tripProjection(await setCancelReason(trx, who.subjectId, tripId, body), "rider")) }));
     return result.body;
   });
 
@@ -236,7 +237,7 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     const asked = asksRaiseHold(request.headers["x-contract-version"]);
     const placed = asked ? await prepareRaise(deps.db, who.subjectId, tripId, body, now()) : null;
     try {
-      return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await raisePrice(trx, who.subjectId, tripId, body, now(), { asked, placed }), "rider") }))).body;
+      return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await withHoldSum(trx, tripProjection(await raisePrice(trx, who.subjectId, tripId, body, now(), { asked, placed }), "rider")) }))).body;
     } finally {
       await dropUnusedExtraHold(deps.db, placed);
     }
@@ -254,13 +255,13 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
   app.post(`${API_PREFIX}/trips/:tripId/upgrade`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
     const { tripId } = parseBody(z.object({ tripId: ID }), request.params);
-    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await confirmUpgrade(trx, who.subjectId, tripId, (request.body ?? {}) as never, now()), "rider") }))).body;
+    return (await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await withHoldSum(trx, tripProjection(await confirmUpgrade(trx, who.subjectId, tripId, (request.body ?? {}) as never, now()), "rider")) }))).body;
   });
 
   app.post(`${API_PREFIX}/trips/:tripId/on-the-way`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
     const { tripId } = parseBody(z.object({ tripId: ID }), request.params);
-    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await riderOnTheWay(trx, who.subjectId, tripId, now()), "rider") }));
+    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await withHoldSum(trx, tripProjection(await riderOnTheWay(trx, who.subjectId, tripId, now()), "rider")) }));
     return result.body;
   });
 
@@ -325,7 +326,7 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
   app.get(`${API_PREFIX}/rider/trips/active`, async (request, reply) => {
     const who = await authenticate(request, guard, ["rider"]);
     const trip = await activeTrip(deps.db, who.subjectId, who.limited === true);
-    return trip === undefined ? reply.status(204).send() : withDriverPosition(deps.db, trip, tripProjection(trip, "rider", { routeLine: true, leg: true }));
+    return trip === undefined ? reply.status(204).send() : withDriverPosition(deps.db, trip, await withHoldSum(deps.db, tripProjection(trip, "rider", { routeLine: true, leg: true })));
   });
 
   app.get(`${API_PREFIX}/rider/trips`, async (request) => {
