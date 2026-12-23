@@ -38,7 +38,7 @@ export const liveEndOf = (search: { started_at: Date; end_at: Date }): Date =>
 /** v0.18.39 §63: the id of the "No driver nearby" step in searches.steps / fired. */
 export const NO_DRIVER_NEARBY_STEP = "nd";
 export const PICKUP_KMH = DISPATCH.score.pickupKmh;
-/** At most this many open Radar offers per driver (DriverAppConfig.offers.radarApp.full default, §3.3). */
+/** With this many open Radar offers (or the zone's own higher number) a driver gets no offer at all, as always; the zone's limits are in radarLimit.ts. */
 export const RADAR_LIST_MAX = 8;
 
 /**
