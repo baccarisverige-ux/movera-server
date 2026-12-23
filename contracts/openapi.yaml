@@ -1,11 +1,11 @@
-# Movera API v0.18.255 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.258 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.255
+  version: 0.18.258
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.255 in this folder; this file must agree with them.
+    v0.18.258 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.255
+  version: 0.18.258
   source: contract.json
 paths:
   /auth/otp/request:
@@ -31348,6 +31348,72 @@ paths:
                 required:
                 - status
                 - approvalId
+  /trips/{tripId}/pickup-walk:
+    get:
+      operationId: getPickupWalk
+      summary: The way to walk to the pickup point
+      description: 'v0.18.257: GET /trips/{tripId}/pickup-walk?lat=<rider latitude>&lng=<rider longitude> (the trip''s rider
+        only; the rider''s current point from the phone) → 200 PickupWalk { polyline (encoded polyline of the walking way
+        from that point to TripProjection.pickup), distanceMeters, durationSeconds }. The server asks its routing provider
+        for a walking route (no key in the app). Only in the pickup phase: trip status one of accepted, driver_to_pickup,
+        arrived (the same list as onTrip.routeChange.beforePickupStatuses); not while searching. The app asks when the pickup
+        screen opens and again after the rider moved more than 50 m, never more than once per 30 s. 409 conflict, reason walk_to_pickup_off:
+        the zone''s walkToPickup.on is false. 409 conflict, reason walk_too_far: the straight distance from the point to the
+        pickup is above walkToPickup.maxMeters. 409 invalid_transition, reason trip_not_live: the trip is not in its pickup
+        phase (accepted, driver_to_pickup, arrived). 429 rate_limited, reason walk_too_soon: more than one call per 30 s for
+        the trip; the Retry-After header carries retryAfterSeconds, the whole seconds to wait (as voucher_tries_limit; Error
+        has no field of its own for it). 503 unavailable, reason walk_route_unavailable: the routing provider failed, has
+        no key, or its budget is used up; never a straight-line guess in its place. Each refusal: the app shows no line and
+        no minutes, nothing else. The point is used for this one route and is not stored with the trip; it is never sent to
+        the driver.'
+      tags:
+      - Trips
+      x-actor:
+      - rider
+      parameters:
+      - $ref: '#/components/parameters/TripId'
+      - name: lat
+        in: query
+        required: true
+        schema:
+          type: number
+          minimum: -90
+          maximum: 90
+      - name: lng
+        in: query
+        required: true
+        schema:
+          type: number
+          minimum: -180
+          maximum: 180
+      - $ref: '#/components/parameters/RequestId'
+      - $ref: '#/components/parameters/ApiVersion'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PickupWalk'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        '409':
+          $ref: '#/components/responses/Conflict'
 components:
   securitySchemes:
     bearerAuth:
@@ -40819,6 +40885,38 @@ components:
             read per GET /rider/config (the country''s rules document) only without the live-document cache; with the production
             cache none (it shares the read of the country''s emergency numbers); a publish clears that cache at once. Driver
             config: no field (vouchers are a rider wallet credit).'
+        walkToPickup:
+          type: object
+          description: 'v0.18.257, optional: Per zone in the zone''s rider document (rider_app_config; its own, else its country
+            standard): RiderAppConfig.walkToPickup { on (boolean, default configDefaults.walkToPickupOn = true), maxMeters
+            (integer 100-5000, default configDefaults.walkToPickupMaxMeters = 2000: the longest straight distance from the
+            rider to the pickup point for which a way is shown) }, saved and published with PUT /admin/config/rider_app_config
+            + POST /admin/config/rider_app_config/publish (settings.edit / settings.publish), like shareTrip. Absent (an older
+            server or document): on, 2000. The admin card''s words are the admin app''s.'
+          properties:
+            'on':
+              type: boolean
+              description: The zone's switch.
+              default: true
+            maxMeters:
+              type: integer
+              minimum: 100
+              maximum: 5000
+              default: 2000
+              description: The longest straight distance to the pickup for which a way is shown.
+        topRatedRow:
+          type: object
+          description: 'v0.18.257, optional: v0.18.257 (TOP-RATED DRIVERS ROW; RULE0 point 22, Owner decision 180 (Rules RULE0
+            point 22 and the pickup screen), leading session 2026-12-23 11:30; Rule 0; additive, optional; X-Api-Version stays
+            0.5. No rating rule: decision 152 stays): RiderAppConfig.topRatedRow { on (boolean, default configDefaults.topRatedRowOn
+            = true) }, per zone in the zone''s rider document (rider_app_config), saved and published like walkToPickup. When
+            the field is absent (an older server or document) it counts as on. While it is off the rider app hides the top-rated
+            drivers row and its page; nothing else changes. The admin card''s words are the admin app''s.'
+          properties:
+            'on':
+              type: boolean
+              description: The zone's switch.
+              default: true
     DriverAppConfig:
       type: object
       description: Per-zone driver document built by Admin exporters. Unknown keys are ignored; missing keys fall back to
@@ -51704,6 +51802,15 @@ components:
           - $ref: '#/components/schemas/RiderCardRefund'
           description: 'v0.18.245: only on a row that was sent to the card; a failed one waits for the rider''s choice again.
             No field = not known: the app does not say ''refunded''.'
+        paymentMethod:
+          allOf:
+          - $ref: '#/components/schemas/PaymentMethod'
+          description: 'v0.18.258, optional: v0.18.258 (CRITICAL, L-REFUND-SAME-METHOD H4, decision 192; Rule 0; only added,
+            optional; X-Api-Version stays 0.5): RiderRefund.paymentMethod (PaymentMethod, optional) = the method the ride
+            was paid with, to which the card part of the refund goes back (card, apple_pay, google_pay, as the server knows
+            it). Absent (an older server) = card, as today. The row''s title: card (or absent, or any other value) keeps today''s
+            words (title above); apple_pay and google_pay use the words below with {method} = the brand name, never translated.
+            The money path does not change: only the row''s words.'
     RiderRefundPage:
       type: object
       description: The newest 100; nextCursor is always null.
@@ -66089,3 +66196,25 @@ components:
           type: string
           minLength: 1
           maxLength: 1000
+    PickupWalk:
+      type: object
+      description: 'v0.18.257: GET /trips/{tripId}/pickup-walk?lat=<rider latitude>&lng=<rider longitude> (the trip''s rider
+        only; the rider''s current point from the phone) → 200 PickupWalk { polyline (encoded polyline of the walking way
+        from that point to TripProjection.pickup), distanceMeters, durationSeconds }. The server asks its routing provider
+        for a walking route (no key in the app). Only in the pickup phase: trip status one of accepted, driver_to_pickup,
+        arrived (the same list as onTrip.routeChange.beforePickupStatuses); not while searching. The app asks when the pickup
+        screen opens and again after the rider moved more than 50 m, never more than once per 30 s.'
+      required:
+      - polyline
+      - distanceMeters
+      - durationSeconds
+      properties:
+        polyline:
+          type: string
+          description: Encoded polyline of the walking way from the given point to the pickup.
+        distanceMeters:
+          type: integer
+          minimum: 0
+        durationSeconds:
+          type: integer
+          minimum: 0
