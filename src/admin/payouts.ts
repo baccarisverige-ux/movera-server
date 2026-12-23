@@ -294,13 +294,40 @@ async function paidAfterPeriod(trx: Trx, driverId: string, currency: string, per
 }
 
 /** payoutView for a page of payouts, each with its summary (one batched read for the page). */
+/**
+ * v0.18.254 contract.json#companyPay (release 1b, supervisor point 7): Payout.payee on every payout (kind driver = his
+ * own, name = the driver's name; kind company = a company's split payout, fleetId and name = Fleet.name), and on a
+ * company payout in the admin view its memberLines (release 1: one company payout per member, so one row: that member,
+ * the whole amount, its rides). The member's own view never has memberLines (memberView).
+ */
+async function payeeParts(ex: Executor, rows: readonly PayoutRow[], viewer: "admin" | "driver") {
+  const out = new Map<string, Record<string, unknown>>();
+  if (rows.length === 0) return out;
+  const fleetIds = [...new Set(rows.map((r) => r.payee_fleet_id).filter((f): f is string => !!f))];
+  const fleets = new Map((fleetIds.length ? await ex.selectFrom("fleets").select(["fleet_id", "name"]).where("fleet_id", "in", fleetIds).execute() : []).map((f) => [f.fleet_id, f.name]));
+  const driverIds = [...new Set(rows.map((r) => r.driver_id))];
+  const names = new Map((await ex.selectFrom("drivers").select(["driver_id", "first_name", "last_name"]).where("driver_id", "in", driverIds).execute()).map((d) => [d.driver_id, [d.first_name, d.last_name].filter(Boolean).join(" ")]));
+  for (const r of rows) {
+    const driverName = names.get(r.driver_id) ?? "";
+    if (!r.payee_fleet_id) {
+      out.set(r.payout_id, { payee: { kind: "driver", name: driverName } });
+      continue;
+    }
+    const payee = { kind: "company", fleetId: r.payee_fleet_id, name: fleets.get(r.payee_fleet_id) ?? "" };
+    const memberLines = [{ driverId: r.driver_id, driverName, amount: { amountMinor: Number(r.amount_minor), currency: r.currency }, tripCount: r.trip_count }];
+    out.set(r.payout_id, viewer === "admin" ? { payee, memberLines } : { payee });
+  }
+  return out;
+}
+
 export async function payoutViews(ex: Executor, rows: readonly PayoutRow[], viewer: "admin" | "driver", dueLocal: string | null = null) {
+  const payees = await payeeParts(ex, rows, viewer);
   const summaries = await payoutSummaries(ex, rows, viewer);
   // v0.18.209 (moveraCredit.payoutParts.frozen): a paid payout's frozen rows, else read live (entries never move).
   const live = await moveraPartsOf(ex, rows.filter((r) => frozenPartsOf(r) === undefined).map((r) => r.payout_id));
   // v0.18.225 (driverPayoutDetails.breakdown): moveraGets is the viewer's Payout.summary.moveraGets.
   const details = await payoutDetails(ex, rows, viewer, (id) => summaries.get(id)?.moveraGets);
-  return rows.map((row) => payoutView(row, viewer, summaries.get(row.payout_id), frozenPartsOf(row) ?? live.get(row.payout_id), details.get(row.payout_id), dueLocal));
+  return rows.map((row) => ({ ...payoutView(row, viewer, summaries.get(row.payout_id), frozenPartsOf(row) ?? live.get(row.payout_id), details.get(row.payout_id), dueLocal), ...payees.get(row.payout_id) }));
 }
 
 /** The first payout of makePayouts (kept for callers that make one period of one currency). */
@@ -566,7 +593,8 @@ export async function driverPayouts(ex: Executor, driverId: string, input: { cur
 export async function driverPayoutWeek(ex: Executor, driverId: string, input: { periodStart: string; currency?: string }, now: Date = new Date()) {
   let q = ex.selectFrom("payouts").selectAll().where("driver_id", "=", driverId).where("period_start", "=", new Date(input.periodStart));
   if (input.currency) q = q.where("currency", "=", input.currency);
-  const row = await q.orderBy("created_at", "desc").orderBy("payout_id", "desc").limit(1).executeTakeFirst();
+  // Release 1b: a member's week may be two payouts of one period start (his own and the company's): his own first.
+  const row = await q.orderBy(sql`payee_fleet_id IS NULL`, "desc").orderBy("created_at", "desc").orderBy("payout_id", "desc").limit(1).executeTakeFirst();
   if (row === undefined) throw notFound("No payout for that week.", "payout_not_found");
   const next = await nextPayoutOf(ex, driverId, now);
   return (await payoutViews(ex, [row as PayoutRow], "driver", next?.nextPayoutLocal ?? null))[0]!;
