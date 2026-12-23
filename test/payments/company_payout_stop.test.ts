@@ -1088,18 +1088,16 @@ describe("second supervisor NO on #482: decided by the payout's own earnings, wi
     expect((await leavingAlert())?.solved_at).not.toBeNull();
   });
 
-  it("a payout of the week with company AND own money waits as a whole; Mark as paid refuses it", async () => {
-    await earn(7000, new Date(left.getTime() - HOUR));
+  it("a payout made before this fix with company AND own money waits as a whole; Mark as paid refuses it", async () => {
+    const a = await earn(7000, new Date(left.getTime() - HOUR));
     await leave();
     await release();
-    await earn(1200, new Date(left.getTime() + HOUR));
-    jobAt = new Date(left.getTime() + 15 * DAY);
-    await weekly();
-    const [both] = await waiting();
-    expect(Number(both!.amount_minor)).toBe(8200);
+    const b = await earn(1200, new Date(left.getTime() + HOUR));
+    const both = await pendingPayout(member, 8200);
+    await db().updateTable("earnings_entries").set({ payout_id: both }).where("entry_id", "in", [a, b]).execute();
     await jobs(0);
-    expect(sent(both!.payout_id)).toEqual([]);
-    const res = await markCompany(both!.payout_id);
+    expect(sent(both)).toEqual([]);
+    const res = await markCompany(both);
     expect([res.status, res.body["reason"]]).toEqual([409, "holds_own_money"]);
     expect((await leavingAlert())?.solved_at).toBeNull();
   });
