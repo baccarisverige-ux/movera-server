@@ -179,7 +179,7 @@ async function check(trx: Trx, tripId: string, settings: Settings, left: RouteLe
   }
   const state: LongRideState = {
     askId: newId("lrd", now.getTime()), mode: settings.mode as "measure" | "on", ...(settings.mode === "on" ? { state: "open" as const } : {}),
-    agreedMinor: agreed, maxMinor: max, askedAt: now.toISOString(), reasons: verdict.reasons,
+    agreedMinor: agreed, maxMinor: max, maxRaisePercent: settings.maxRaisePercent, askedAt: now.toISOString(), reasons: verdict.reasons,
     extraSeconds: Math.round(seconds - plan.seconds), ...(km === null || plan.meters === null ? {} : { extraMeters: Math.round(km * 1000 - plan.meters) }),
   };
   if (settings.mode === "measure") {

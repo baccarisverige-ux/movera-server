@@ -1,4 +1,4 @@
-import type { LongRideReason } from "../rules/longRide.js";
+import { highestPrice, type LongRideReason } from "../rules/longRide.js";
 
 /**
  * v0.18.236 (contract.json#longRide): what trips.long_ride holds, and the pure steps on it. No database and no imports
@@ -12,6 +12,8 @@ export type LongRideState = {
   state?: LongRideStateName;
   agreedMinor: number;
   maxMinor: number;
+  /** The highest raise over the agreed price when she was asked, in percent; it holds after a later route change too. */
+  maxRaisePercent: number;
   askedAt: string;
   answeredAt?: string;
   reasons: LongRideReason[];
@@ -48,7 +50,7 @@ export function forLongRideViewer(admin: Record<string, unknown>, viewer: "rider
 
 /**
  * The state after a write on the trip: a new price while the question is open closes it; after an accept both prices move
- * by the same difference; the end of the ride closes an open question (`endedBy` rider_end = the rider ended it).
+ * by the same difference, the limit never above the highest raise (settings.maxRaisePercent); the end of the ride closes an open question (`endedBy` rider_end = the rider ended it).
  * undefined = nothing changes.
  */
 export function longRideAfter(row: { long_ride?: unknown; fare_minor: string | number; ended_at: Date | null }, change: { fareMinor?: unknown; end?: "rider_end" | "other" }, now: Date): LongRideState | undefined {
@@ -57,7 +59,10 @@ export function longRideAfter(row: { long_ride?: unknown; fare_minor: string | n
   if (s.state === "open" && (change.end !== undefined || change.fareMinor !== undefined)) return { ...s, state: change.end === "rider_end" ? "ended" : "closed", answeredAt: now.toISOString() };
   if (s.state === "accepted" && change.end === undefined && change.fareMinor !== undefined) {
     const moved = Number(change.fareMinor) - Number(row.fare_minor);
-    return moved === 0 ? undefined : { ...s, agreedMinor: s.agreedMinor + moved, maxMinor: s.maxMinor + moved };
+    if (moved === 0) return undefined;
+    const agreedMinor = s.agreedMinor + moved;
+    // A cheaper way: the same difference alone could leave the limit far more than the highest raise above the new price.
+    return { ...s, agreedMinor, maxMinor: Math.min(s.maxMinor + moved, highestPrice(agreedMinor, s.maxRaisePercent)) };
   }
   return undefined;
 }

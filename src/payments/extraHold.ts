@@ -226,8 +226,9 @@ export async function dropUnusedExtraHold(db: Db, prepared: PreparedExtra | null
   const row = await db.selectFrom("trip_card_holds").select("payment_intent_id").where("payment_intent_id", "=", prepared.intentId).executeTakeFirst();
   if (row) return;
   await cancelHoldQuietly(prepared.intentId);
-  // Its key is used up: Stripe would answer the same price with this cancelled hold.
-  await db.updateTable("card_ops").set({ status: "declined" }).where("kind", "=", "hold_extra").where("stripe_id", "=", prepared.intentId).execute();
+  // Its key is used up: Stripe would answer the same price with this cancelled hold. `released` = Movera gave it back, no bank
+  // said no (longRideHold.ts: the next tap is a new try).
+  await db.updateTable("card_ops").set({ status: "declined", result: JSON.stringify({ released: true }) }).where("kind", "=", "hold_extra").where("stripe_id", "=", prepared.intentId).execute();
 }
 
 /** The change was refused, withdrawn or expired: its extra hold is released by the card job (no Stripe call here). */

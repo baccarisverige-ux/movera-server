@@ -2,8 +2,8 @@
  * Plan job 21, the long-ride message. Owner 2026-12-22: "It's count by time. Or by kilometer. [...] by traffic jam, by
  * accident, by whatever happened, by the driver get problem with his car. We don't care. We have a time. And distance."
  * The whole ride as it looks now (so far on board + what is left) against the booked time and km, whatever the reason.
- * PURE and NOT WIRED: nothing calls it yet, no contract, no database, no clock. Every number is an input (admin settings
- * per zone later), and `on` must be exactly true.
+ * PURE: no database, no clock (trips/longRide.ts calls it). Every number is an input (the zone's settings), and `on` must
+ * be exactly true.
  */
 
 /** The owner's start values (2026-12-22): MORE than 35 minutes or MORE than 10 km. The percent limit is off. */
@@ -81,6 +81,10 @@ export function longRideDue(settings: LongRideSettings, ride: LongRideInput): Lo
   return reasons.length > 0 ? { due: true, reasons, why: null, driverLeftRoute } : no("under_limits");
 }
 
+/** The agreed price + maxRaisePercent, cut down to a whole minor unit (hundredths of a percent in whole numbers: 50 % of an odd amount is exact). */
+export const highestPrice = (agreedMinor: number, maxRaisePercent: number): number =>
+  agreedMinor + Number((BigInt(agreedMinor) * BigInt(Math.floor(maxRaisePercent * 100 + 1e-6))) / 10_000n);
+
 /**
  * The "up to X" of the message in minor units: the price worked out for the longer ride, never above agreed + maxRaisePercent
  * (cut down to a whole minor unit, never rounded above it). A second ask passes the maximum already accepted: the new
@@ -89,9 +93,7 @@ export function longRideDue(settings: LongRideSettings, ride: LongRideInput): Lo
 export function longRideMaxPrice(agreedMinor: number, longerRideMinor: number, maxRaisePercent: number, acceptedMaxMinor: number | null = null): number | null {
   if (acceptedMaxMinor !== null && !amount(acceptedMaxMinor)) return null;
   if (!amount(agreedMinor) || agreedMinor === 0 || !amount(longerRideMinor) || !above0(maxRaisePercent)) return null;
-  // Hundredths of a percent, in whole numbers, so 50 % of an odd amount is exact.
-  const raise = Number((BigInt(agreedMinor) * BigInt(Math.floor(maxRaisePercent * 100 + 1e-6))) / 10_000n);
-  const max = Math.min(longerRideMinor, agreedMinor + raise);
+  const max = Math.min(longerRideMinor, highestPrice(agreedMinor, maxRaisePercent));
   return max > Math.max(agreedMinor, acceptedMaxMinor ?? 0) ? max : null;
 }
 
