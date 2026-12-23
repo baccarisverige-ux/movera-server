@@ -3,7 +3,7 @@ import { API_PREFIX } from "../http/prefix.js";
 import type { Db, Trx } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
 import { accountUpdated } from "./connect.js";
-import { connectPayoutFailed, handleCardEvent } from "./cardEvents.js";
+import { alertOnce, connectPayoutFailed, handleCardEvent } from "./cardEvents.js";
 import { setupFailedEvent } from "./cardLimits.js";
 import { externalAccountEvent, sendBankNotices } from "./bankChange.js";
 import { runPayoutSchedules } from "./bankPayoutSchedule.js";
@@ -39,13 +39,16 @@ export async function handleStripeEvent(trx: Trx, uses: Partial<Record<StripePur
   // v0.18.226 (contract.json#cardPayments.cardTestingLimits): a card the rider tried to add was refused.
   if (event.type === "setup_intent.setup_failed") return setupFailedEvent(trx, object, event.id, now);
   // Fable security 3: ride fares and driver transfers (disputes, expired holds, failed refunds, transfer problems).
-  if (await handleCardEvent(trx, event, now)) return;
+  // A refund's failure of a fee payment is both: the alert (cardEvents) and the payment paid again (Q78, applyIntentEvent).
+  // applyIntentEvent does nothing for a ride's own refund (no stripe_payments row).
+  const refundEvent = event.type.startsWith("refund.") || event.type === "charge.refund.updated";
+  if ((await handleCardEvent(trx, event, now)) && !refundEvent) return;
   await applyIntentEvent(trx, uses, event.type, object, now, log);
 }
 
 /** What Stripe says about a stripe_payments payment, recorded once: from its message, or read again by the card job (stripePaymentReread.ts). */
 export async function applyIntentEvent(trx: Trx, uses: Partial<Record<StripePurpose, StripeUse>>, type: string, object: Record<string, unknown>, now: Date, log: (msg: string, data: Record<string, unknown>) => void = (msg, data) => console.warn(JSON.stringify({ msg, ...data }))): Promise<void> {
-  const intentId = String(type.startsWith("charge.") ? object["payment_intent"] ?? "" : object["id"] ?? "");
+  const intentId = String(type.startsWith("charge.") || type.startsWith("refund.") ? object["payment_intent"] ?? "" : object["id"] ?? "");
   if (!intentId) return;
   const seen = await trx.selectFrom("stripe_payments").select(["purpose", "subject_id"]).where("payment_intent_id", "=", intentId).executeTakeFirst();
   if (!seen) return;
@@ -81,9 +84,31 @@ export async function applyIntentEvent(trx: Trx, uses: Partial<Record<StripePurp
       if (payment.status !== "succeeded" && payment.status !== "refund_pending") return;
       // Only the refund the admin asked counts: the whole payment, or the overpaid part of a paid-twice one.
       const asked = payment.paid_twice && Number(payment.overpaid_minor) > 0 ? Number(payment.overpaid_minor) : Number(payment.amount_minor);
-      if (!(Number(object["amount_refunded"]) === asked && String(object["currency"] ?? "").toUpperCase() === payment.currency)) return;
+      if (!(Number(object["amount_refunded"]) === asked && String(object["currency"] ?? "").toUpperCase() === payment.currency)) {
+        // Leading 2026-12-23 (L, L-REFUND-BY-HAND-STRIPE b): another amount given back at Stripe, never asked here (e.g. a
+        // part by hand in Stripe's dashboard) changes no fee, but the staff is told once per amount.
+        const back = Number(object["amount_refunded"] ?? 0);
+        if (payment.status === "succeeded" && back > 0) {
+          const trip = payment.purpose === "rider_fee" ? await trx.selectFrom("trips").select("zone_id").where("trip_id", "=", payment.ref_id).executeTakeFirst() : undefined;
+          await alertOnce(trx, `refund_part:${intentId}:${back}`, { zoneId: trip?.zone_id ?? null, tripId: trip ? payment.ref_id : null, driverId: payment.purpose === "driver_invoice" ? payment.subject_id : null, title: "A part of a payment was given back outside Movera", detail: `${intentId} · ${back} of ${Number(payment.amount_minor)} ${payment.currency} given back at Stripe; nothing changed here` }, now);
+        }
+        return;
+      }
       await trx.updateTable("stripe_payments").set({ status: "refunded", refunded_at: now }).where("payment_intent_id", "=", intentId).execute();
       if (use) await use.refunded(trx, payment, now);
+      return;
+    }
+    case "refund.failed":
+    case "refund.updated":
+    case "charge.refund.updated": {
+      // Q78 (leading session 2026-12-23): the admin's refund failed at Stripe: the money is back at Movera, so the payment is
+      // paid again and Refund can be pressed again (refundFeePayment asks a NEW refund, keyed after this one). Only the
+      // refund now on its way counts: an older refund's failure changes nothing.
+      const status = type === "refund.failed" ? "failed" : String(object["status"] ?? "");
+      if (status !== "failed" && status !== "canceled") return;
+      if (payment.status !== "refund_pending" || payment.refund_id === null || payment.refund_id !== String(object["id"] ?? "")) return;
+      log("stripe: a refund failed; the payment is paid again, Refund can be asked again", { paymentIntentId: intentId, refundId: payment.refund_id });
+      await trx.updateTable("stripe_payments").set({ status: "succeeded" }).where("payment_intent_id", "=", intentId).execute();
       return;
     }
     default:

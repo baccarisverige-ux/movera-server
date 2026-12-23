@@ -138,6 +138,19 @@ export async function discountForNewTime(trx: Trx, input: Parameters<typeof hold
   return (await holdAtBooking(trx, input)) ?? JSON.stringify(withoutDiscount(input.quote.fare_lines));
 }
 
+/**
+ * L-RESCHEDULE-HOLD, L's medium find (leading session 2026-12-23: yes): the fare lines discountForNewTime will give,
+ * read only (no hold given back, none placed), for the card step before the move. A discount the move cannot hold
+ * makes the move itself 409; then its prepared card hold is not used.
+ */
+export async function previewDiscountForNewTime(ex: Executor, input: { quote: { zone_id: string; currency: string; fare_lines: unknown }; paymentMethod: string; contractVersion?: unknown }): Promise<Line[]> {
+  const applied = appliedOf(input.quote);
+  const base = withoutDiscount(input.quote.fare_lines);
+  if (applied === null || !discountAllowsMethod(input.quote, input.paymentMethod, input.contractVersion) || !(await promotionsOn(ex, input.quote.zone_id))) return base;
+  const line = discountLine(applied, input.quote.currency);
+  return [...base, ...(line ? [line] : [])];
+}
+
 function linesOf(fareLines: unknown): Line[] {
   const value = typeof fareLines === "string" ? (JSON.parse(fareLines) as unknown) : fareLines;
   return Array.isArray(value) ? (value as Line[]) : [];

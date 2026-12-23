@@ -1,4 +1,4 @@
-import { discountForNewTime } from "../promotions/wire.js";
+import { discountForNewTime, previewDiscountForNewTime } from "../promotions/wire.js";
 import { isCardMethod } from "../payments/cardZone.js";
 import { bookedChangeHold, prepareBookedChangeHold, type PreparedExtra } from "../payments/extraHold.js";
 import { blockedDriversFor } from "../blockedPairs/service.js";
@@ -631,7 +631,7 @@ async function checkedReschedule(ex: Executor, riderId: string, trip: TripRow, b
  * L-RESCHEDULE-HOLD: the card step of a change to a dearer ride, with no transaction open. A change that is not allowed (or
  * a ride that moved) asks the bank nothing: the transaction gives that answer.
  */
-export async function prepareReschedule(db: Db, riderId: string, tripId: string, body: RescheduleBody, now: Date): Promise<PreparedExtra | null> {
+export async function prepareReschedule(db: Db, riderId: string, tripId: string, body: RescheduleBody, now: Date, contractVersion?: unknown): Promise<PreparedExtra | null> {
   const trip = await db.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirst();
   if (!trip || trip.rider_id !== riderId || !isCardMethod(trip.payment_method)) return null;
   let to: Awaited<ReturnType<typeof checkedReschedule>>;
@@ -641,9 +641,10 @@ export async function prepareReschedule(db: Db, riderId: string, tripId: string,
     if (error instanceof ApiError) return null;
     throw error;
   }
-  // The new time's discount is worked out and held inside the change (discountForNewTime writes), so the card step is
-  // sized on the price without it: never less than the change needs (extraHoldForChange takes a bigger prepared hold).
-  return prepareBookedChangeHold(db, trip, to.quote.quote_id, { total_minor: to.quote.total_minor, fare_lines: to.quote.fare_lines }, now);
+  // Sized from the price WITH the new time's discount (read only here; held inside the move), so a discount that makes
+  // the move not dearer for the card asks the bank nothing (L's medium find).
+  const lines = await previewDiscountForNewTime(db, { quote: to.quote, paymentMethod: trip.payment_method, contractVersion });
+  return prepareBookedChangeHold(db, trip, to.quote.quote_id, { total_minor: to.quote.total_minor, fare_lines: lines }, now);
 }
 
 /** POST /trips/{tripId}/reschedule (contract.json#bookLater.rider.change). `hold`: the card step above. */
