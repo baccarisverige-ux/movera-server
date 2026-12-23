@@ -362,6 +362,19 @@ describe("money review of 05bb3ac (NO-GO fixes)", () => {
     expect(await walletSum()).toBe(wallet0 + 6500);
   });
 
+  it("a no-show fee's card refund that FAILS later: an alert for the ride and a row in the admin's failed card refunds", async () => {
+    const tripId = await owedFee(6500);
+    const pi = (await pay(tripId)).json().paymentIntentId;
+    await hook("payment_intent.succeeded", succeeded(pi));
+    const finance = (await adminSession(app, database.db, "finance", { now: clock.now })).headers;
+    expect((await call(app, "POST", `/admin/riders/${sara.id}/fees/${tripId}/stripe-refund`, finance, { reason: "Fee was wrong" })).json()).toMatchObject({ status: "refund_pending" });
+    await hook("refund.failed", { id: `re_${pi}`, object: "refund", payment_intent: pi, status: "failed", amount: 6500, currency: "sek", failure_reason: "expired_or_canceled_card" });
+    const alert = await database.db.selectFrom("card_alerts").select(["trip_id", "solved_at"]).where("alert_key", "=", `refund_failed:re_${pi}`).executeTakeFirst();
+    expect(alert, "the admin is told").toMatchObject({ trip_id: tripId, solved_at: null });
+    const items = (await call(app, "GET", "/admin/refunds/card-failed", finance)).json().items as Array<Record<string, unknown>>;
+    expect(items.filter((i) => i["tripId"] === tripId)).toEqual([expect.objectContaining({ riderId: sara.id, amount: SEK(6500), canLetChoose: false })]);
+  });
+
   it("(5) a repeat refund while the first is pending is 409 no_stripe_payment; a canceled-then-succeeded intent after a new one paid is paidTwice", async () => {
     const tripId = await owedFee(6500);
     const pi1 = (await pay(tripId)).json().paymentIntentId;
