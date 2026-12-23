@@ -83,7 +83,6 @@ async function more(tripId: string, minutes: number) {
   return { total: b.total.amountMinor - a.total.amountMinor, driver: b.driverEarnings.amountMinor - a.driverEarnings.amountMinor };
 }
 const delayOf = (lines: unknown) => (lines as Json[]).filter((l) => l["code"] === "delay").map((l) => Number(l["amount"]["amountMinor"]));
-const pushes = async (tripId: string) => (await sim.db.selectFrom("notifications").select(["data", "kind"]).where("trip_id", "=", tripId).where("audience", "=", "rider").execute()).filter((n) => (n.data as Json | null)?.["moment"] === "long_ride");
 
 /** Mode on needs the country's VAT rule for the line (config/longRideGuard.ts). */
 const vatRules = async (types: readonly string[] = LINE_TYPES) => {
