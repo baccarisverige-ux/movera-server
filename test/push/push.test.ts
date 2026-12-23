@@ -265,18 +265,18 @@ describe("push dispatcher (database)", () => {
     expect(sender.sent.at(-1)).toMatchObject({ app: "driver" });
     const broken = new PushDispatcher(database.db, { send: async () => "sent" }, { logger, sweepMs: 60_000 });
     (broken as unknown as { sweep: () => Promise<number> }).sweep = async () => {
-      throw new Error("invalid input for +46701234567 at someone@example.com");
+      throw new Error("invalid input for +46701740645 at someone@example.com");
     };
     await (broken as unknown as { sweepSafely: () => Promise<void> }).sweepSafely();
     const sweepLine = JSON.stringify(lines.at(-1));
     expect(lines.at(-1)!.message).toBe("push sweep failed");
-    expect(sweepLine).not.toContain("+46701234567");
+    expect(sweepLine).not.toContain("+46701740645");
     expect(sweepLine).not.toContain("someone@example.com");
   });
 
   it("respects the rider's consents.rideUpdates false (the bell notice is still there)", async () => {
-    await database.db.insertInto("riders").values({ rider_id: "rdr_quiet", phone: "+46700000901", first_name: "Q", email: null, language: null, consents: JSON.stringify({ rideUpdates: false }) }).execute();
-    await database.db.insertInto("riders").values({ rider_id: "rdr_loud", phone: "+46700000902", first_name: "L", email: null, language: null }).execute();
+    await database.db.insertInto("riders").values({ rider_id: "rdr_quiet", phone: "+46701740637", first_name: "Q", email: null, language: null, consents: JSON.stringify({ rideUpdates: false }) }).execute();
+    await database.db.insertInto("riders").values({ rider_id: "rdr_loud", phone: "+46701740638", first_name: "L", email: null, language: null }).execute();
     await device("quiet", "rider", "rdr_quiet");
     await device("loud", "rider", "rdr_loud");
     await notify(database.db, { audience: "rider", subjectId: "rdr_quiet", kind: "trip_message", title: "t", body: "b" }, clock.now);
@@ -287,7 +287,7 @@ describe("push dispatcher (database)", () => {
 
   // v0.18.53 §75 (owner Q36-Q39, contract.json#riderTripPush.consent): the switch stops only the optional moments.
   it("rideUpdates false: driver_arrived, support_reply and reservation_no_driver are still pushed; driver_found and unknown kinds are not", async () => {
-    await database.db.insertInto("riders").values({ rider_id: "rdr_quiet2", phone: "+46700000903", first_name: "Q", email: null, language: null, consents: JSON.stringify({ rideUpdates: false }) }).execute();
+    await database.db.insertInto("riders").values({ rider_id: "rdr_quiet2", phone: "+46701740639", first_name: "Q", email: null, language: null, consents: JSON.stringify({ rideUpdates: false }) }).execute();
     await device("quiet2", "rider", "rdr_quiet2");
     const rider = { audience: "rider" as const, subjectId: "rdr_quiet2", title: "t", body: "b" };
     await notify(database.db, { ...rider, kind: "trip_update", data: { tripId: "trp_1", moment: "driver_arrived" } }, clock.now);

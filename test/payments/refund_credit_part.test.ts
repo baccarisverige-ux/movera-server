@@ -65,7 +65,7 @@ describe("9: the part paid with Movera credit goes back as Movera credit", () =>
     expect(made).toMatchObject({ destination: "wallet", amount: sek(10_000) });
     expect(await walletNow()).toBe(before + 10_000);
     expect(await seen(id)).toEqual([[10_000, "wallet", null]]);
-    const swish = await rider.post(`/rider/refunds/${String(made["refundId"])}/destination`, { method: "swish", swish: { phone: "+46701234567" } });
+    const swish = await rider.post(`/rider/refunds/${String(made["refundId"])}/destination`, { method: "swish", swish: { phone: "+46701740645" } });
     expect([swish.status, swish.body["reason"]]).toEqual([409, "destination_chosen"]);
     expect(((await owner.get("/admin/refunds/payouts?status=pending")).body["items"] as Json[]).filter((r) => r["tripId"] === id)).toEqual([]);
     expect(await walletNow(), "credited once").toBe(before + 10_000);
@@ -157,7 +157,7 @@ describe("9: the part paid with Movera credit goes back as Movera credit", () =>
       await sim.db.insertInto("refunds").values({ refund_id: `rfd_old_${id}`, trip_id: id, rider_id: rider.id, currency: "SEK", amount_minor: 4_000, reason: "old", status: "done", created_by: "adm_test", created_at: sim.clock.now } as never).execute();
       return `/rider/refunds/rfd_old_${id}/destination`;
     };
-    const swish = { method: "swish", swish: { phone: "+46701234567" } };
+    const swish = { method: "swish", swish: { phone: "+46701740645" } };
     const id = await paidRide("cash", 0, 10_000);
     const path = await waiting(id);
     expect(await seen(id)).toEqual([[4_000, null, ["wallet"]]]);

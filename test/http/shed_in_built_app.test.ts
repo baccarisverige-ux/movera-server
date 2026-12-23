@@ -65,7 +65,7 @@ describe("the built app carries the production load-shedding hooks", () => {
 
   it.each([
     ["/api/v1/auth/refresh", { refreshToken: "x" }, [400, 401]],
-    ["/api/v1/auth/otp/request", { phone: "+46700000000" }, [200, 202, 400, 403, 422, 429]],
+    ["/api/v1/auth/otp/request", { phone: "+46701740618" }, [200, 202, 400, 403, 422, 429]],
     ["/api/v1/telemetry/logs", { entries: [] }, [200, 202, 204, 400, 401]],
     ["/api/v1/driver/location", { lat: 59.3, lng: 18.0 }, [400, 401]],
   ] as const)("POST %s with a body is answered over a real socket through every hook", async (url, payload, statuses) => {

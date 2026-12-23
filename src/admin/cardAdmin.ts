@@ -1,4 +1,6 @@
 import type { FastifyInstance } from "fastify";
+import { cardNeverPaid, noHoldFrom, paidEnd } from "../payments/cardPays.js";
+import { isCardMethod } from "../payments/cardZone.js";
 import { sql } from "kysely";
 import { z } from "zod";
 import { authenticateAdmin, adminCoversZone, type Principal } from "../auth/guard.js";
@@ -6,6 +8,7 @@ import type { Db, Executor } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
+import { nextDailyTries } from "../payments/cardDebtRetry.js";
 import { cardRefundState } from "../payments/cardRefund.js";
 import { audit } from "./audit.js";
 import { cardDebtAdminRoutes, withCardDebtAdmin } from "./cardDebtAdmin.js";
@@ -25,11 +28,11 @@ const at = (d: Date | null) => (d ? d.toISOString() : null);
 /** The admin's zones as a SQL filter on a zone column (every zone = no filter). */
 const inZones = (who: Principal, column: string) => (who.zones.includes("*") ? sql<boolean>`true` : sql<boolean>`${sql.ref(column)} = any(${who.zones})`);
 
-export async function cardMoneyOverview(ex: Executor, who: Principal) {
+export async function cardMoneyOverview(ex: Executor, who: Principal, now: Date) {
   const debts = await ex
     .selectFrom("rider_card_debts as d")
     .innerJoin("trips as t", "t.trip_id", "d.trip_id")
-    .select(["d.trip_id", "d.rider_id", "d.currency", "d.amount_minor", "d.status", "d.retries", "d.next_retry_at", "d.created_at", "d.paid_at", "d.written_off_at", "d.written_off_by"])
+    .select(["d.debt_id", "d.payment_method_id", "d.last_try_at", "d.paid_by", "t.zone_id", "d.trip_id", "d.rider_id", "d.currency", "d.amount_minor", "d.status", "d.retries", "d.created_at", "d.paid_at", "d.written_off_at", "d.written_off_by"])
     .where(inZones(who, "t.zone_id"))
     .orderBy("d.created_at", "desc")
     .limit(LIMIT)
@@ -76,8 +79,9 @@ export async function cardMoneyOverview(ex: Executor, who: Principal) {
     .orderBy("created_at", "desc")
     .limit(LIMIT)
     .execute();
+  const next = await nextDailyTries(ex, debts, now);
   return {
-    debts: debts.map((d) => ({ tripId: d.trip_id, riderId: d.rider_id, amount: money(d.amount_minor, d.currency), status: d.status, retries: d.retries, nextRetryAt: at(d.status === "open" ? d.next_retry_at : null), createdAt: d.created_at.toISOString(), paidAt: at(d.paid_at), ...writtenOffView(d) })),
+    debts: debts.map((d) => ({ tripId: d.trip_id, riderId: d.rider_id, amount: money(d.amount_minor, d.currency), status: d.status, retries: d.retries, nextRetryAt: at(next.get(d.debt_id) ?? null), createdAt: d.created_at.toISOString(), paidAt: at(d.paid_at), ...writtenOffView(d) })),
     disputes: disputes.map((d) => ({ disputeId: d.dispute_id, tripId: d.trip_id, amount: money(d.amount_minor, d.currency), reason: d.reason, status: d.status, createdAt: d.created_at.toISOString(), closedAt: at(d.closed_at), driverShareTaken: money(d.clawed_back_minor, d.currency) })),
     heldShares: held.map((h) => ({ payoutId: h.payout_id, tripId: h.trip_id, driverId: h.driver_id, amount: money(h.amount_minor, h.currency), kept: money(h.forfeited_minor, h.currency), reason: h.hold_reason, outcome: h.outcome, releasedAt: at(h.released_at), createdAt: h.created_at.toISOString() })),
     transfers: transfers.map((t) => ({ payoutId: t.payout_id, driverId: t.driver_id, transferId: t.transfer_id, amount: money(t.amount_minor, t.currency), reversed: money(t.reversed_minor, t.currency), createdAt: t.created_at.toISOString() })),
@@ -115,17 +119,48 @@ export async function closeCardAlert(db: Db, who: Principal, alertKey: string, n
   });
 }
 
-/** The card state of one trip (admin trip read, admin receipt). Null when the trip was never held on a card. */
-export async function cardPaymentOf(ex: Executor, trip: { trip_id: string; currency: string; card_state?: string | null; hold_amount_minor?: string | number | null; card_captured_minor?: string | number | null; card_available_on?: Date | null }) {
-  if (!trip.card_state) return null;
+type CardTrip = { trip_id: string; currency: string; status: string; payment_method: string; payment_status: string | null; ended_at: Date | null; payment_intent_id?: string | null; card_state?: string | null; hold_amount_minor?: string | number | null; card_captured_minor?: string | number | null; card_available_on?: Date | null };
+
+/** Every hold on the card: the first one and the extra ones (route changes, a raised price); null = there was none. */
+async function holdSumOf(ex: Executor, trip: CardTrip): Promise<number | null> {
+  // Still running: also one that is about to be given back. After the end: only the ones that were used.
+  const counted = trip.card_state === "held" || !trip.card_state ? (["held", "to_release", "captured"] as const) : (["held", "captured"] as const);
+  const extras = await ex.selectFrom("trip_card_holds").select("amount_minor").where("trip_id", "=", trip.trip_id).where("status", "in", [...counted]).execute();
+  const main = trip.hold_amount_minor ?? null;
+  return main === null && extras.length === 0 ? null : extras.reduce((sum, x) => sum + Number(x.amount_minor), Number(main ?? 0));
+}
+
+/**
+ * The word for the box. A ride where nothing was held on the card: no_hold (it goes on, waits for its charge, or Movera
+ * credit paid all of it) or never_charged (it ended before that charge existed, or too long ago). A debt that is paid is no
+ * debt any more. Null = the card has no part in this ride.
+ */
+async function boxStateOf(ex: Executor, trip: CardTrip, hold: number | null, paidByCard: number, debtPaid: boolean, now: Date): Promise<string | null> {
+  if (trip.card_state === "debt") return debtPaid && paidByCard > 0 ? "captured" : "debt";
+  if (trip.card_state === "released" && hold === null) return "no_hold";
+  if (trip.card_state) return trip.card_state;
+  if (!isCardMethod(trip.payment_method)) return null;
+  if (trip.ended_at === null) return hold === null ? "no_hold" : "held";
+  if (cardNeverPaid(trip as Parameters<typeof cardNeverPaid>[0], now, await noHoldFrom(ex))) return "never_charged";
+  return paidEnd(trip as Parameters<typeof paidEnd>[0]) ? (hold === null ? "no_hold" : "held") : null;
+}
+
+/** The card state of one trip (admin trip read, admin receipt). Null when the card has no part in it. */
+export async function cardPaymentOf(ex: Executor, trip: CardTrip, now: Date) {
+  const debt = await ex.selectFrom("rider_card_debts").select(["amount_minor", "status", "paid_by"]).where("trip_id", "=", trip.trip_id).executeTakeFirst();
+  const hold = await holdSumOf(ex, trip);
+  // A debt the card paid later is the card's money too; one that Movera credit paid is not.
+  const later = debt?.status === "paid" && debt.paid_by !== "credit" ? Number(debt.amount_minor) : 0;
+  const captured = trip.card_captured_minor === null || trip.card_captured_minor === undefined ? (later > 0 ? later : null) : Number(trip.card_captured_minor) + later;
+  const state = await boxStateOf(ex, trip, hold, captured ?? 0, debt?.status === "paid", now);
+  if (state === null) return null;
   const refunds = await cardRefundState(ex, trip.trip_id);
-  const debt = await ex.selectFrom("rider_card_debts").select(["amount_minor", "status"]).where("trip_id", "=", trip.trip_id).executeTakeFirst();
   const open = await ex.selectFrom("card_disputes").select((eb) => eb.fn.countAll<string>().as("n")).where("trip_id", "=", trip.trip_id).where("closed_at", "is", null).executeTakeFirstOrThrow();
   const c = trip.currency;
   return {
-    state: trip.card_state,
-    hold: trip.hold_amount_minor === null || trip.hold_amount_minor === undefined ? null : money(trip.hold_amount_minor, c),
-    captured: trip.card_captured_minor === null || trip.card_captured_minor === undefined ? null : money(trip.card_captured_minor, c),
+    state,
+    hold: hold === null ? null : money(hold, c),
+    captured: captured === null ? null : money(captured, c),
     availableOn: at(trip.card_available_on ?? null),
     refundQueued: money(refunds.queuedMinor, c),
     refundSent: money(refunds.sentMinor, c),
@@ -140,7 +175,7 @@ export async function cardAdminRoutes(app: FastifyInstance, deps: { db: Db; jwtS
   const now = () => deps.clock?.() ?? new Date();
   app.get(`${API_PREFIX}/admin/payments/card`, async (request) => {
     const who = await authenticateAdmin(request, guard, "finance.read");
-    return withCardDebtAdmin(deps.db, who, await cardMoneyOverview(deps.db, who)); // v0.18.228 debtWallet.admin
+    return withCardDebtAdmin(deps.db, who, await cardMoneyOverview(deps.db, who, now())); // v0.18.228 debtWallet.admin
   });
   app.post(`${API_PREFIX}/admin/payments/card-alerts/:alertKey/close`, async (request) => {
     const who = await authenticateAdmin(request, guard, "finance.edit");

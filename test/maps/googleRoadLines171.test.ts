@@ -125,7 +125,7 @@ describe("GET /routes/driving road lines (v0.18.171)", () => {
 
   it("a ride queued behind the current trip A: A's stored line, 0 calls (review #345 M1)", async () => {
     const { tripId } = await w.accepted();
-    await w.database.db.insertInto("riders").values({ rider_id: "rider_queued_345", phone: "+46700000345" }).onConflict((oc) => oc.doNothing()).execute();
+    await w.database.db.insertInto("riders").values({ rider_id: "rider_queued_345", phone: "+46701740626" }).onConflict((oc) => oc.doNothing()).execute();
     await w.database.db.executeQuery(sql`insert into trips select (jsonb_populate_record(null::trips, to_jsonb(t) || jsonb_build_object('trip_id', gen_random_uuid()::text, 'rider_id', 'rider_queued_345', 'next_after_trip_id', t.trip_id, 'created_at', t.created_at + interval '1 minute', 'eta_route', null, 'quote_id', null))).* from trips t where t.trip_id = ${tripId}`.compile(w.database.db));
     w.google.calls = 0;
     const near = { lat: MID.lat, lng: MID.lng + eastDeg(30) };

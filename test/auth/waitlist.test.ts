@@ -79,7 +79,7 @@ describe("POST /auth/waitlist", () => {
   });
 
   it.each([
-    [{ phone: "0701234567", app: "rider" }, "invalid_phone"],
+    [{ phone: "0701740645", app: "rider" }, "invalid_phone"],
     [{ phone: "+46701740613" }, "invalid_body"],
     [{ phone: "+46701740613", app: "admin" }, "invalid_body"],
     [{ phone: "+46701740613", app: "rider", locale: "de" }, "invalid_body"],

@@ -99,7 +99,7 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     const leg = riderLegRoute(trip);
     const roads = { ...(trip.route_polyline ? { routePolyline: trip.route_polyline } : {}), ...(leg ? { legRoute: leg } : {}) };
     // Fable 2 M8: the trip's card state (hold, captured, refunds queued / sent, card debt, open disputes).
-    const cardPayment = await cardPaymentOf(deps.db, trip);
+    const cardPayment = await cardPaymentOf(deps.db, trip, now());
     // Contract 0.18.252 (owner decision 122): TripProjection.cardRenewal on the admin's read too.
     const cardRenewal = await cardRenewalOf(deps.db, trip);
     return { ...(await withDriverPosition(deps.db, trip, tripProjection(trip, "admin", { now: now(), leg: true }), now())), ...roads, ...(radarZoneSend ? { radarZoneSend } : {}), ...(cardPayment ? { cardPayment } : {}), ...(cardRenewal ? { cardRenewal } : {}) };
@@ -216,7 +216,7 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     const who = await authenticateAdmin(request, guard, "trips.read");
     const receipt = await adminReceipt(deps.db, who, tripParam(request));
     // Fable 2 M8: the receipt shows the card state too (admin only).
-    const cardPayment = await cardPaymentOf(deps.db, await adminTrip(deps.db, who, tripParam(request)));
+    const cardPayment = await cardPaymentOf(deps.db, await adminTrip(deps.db, who, tripParam(request)), now());
     return cardPayment ? { ...receipt, cardPayment } : receipt;
   });
   tool("receipt/resend", "trips.intervene", z.object({ reason: z.string().trim().min(1).max(1000) }), 200, (trx, who, id, body) => resendReceipt(trx, who, id, body, now()));
@@ -336,7 +336,7 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     const who = await authenticate(request, guard, ["rider"]);
     // v0.18.28 (owner Q4): ?currency= picks the balance; without it, the currency of the rider's zone.
     const { currency } = parseBody(z.object({ currency: z.string().regex(/^[A-Z]{3}$/).optional() }), request.query);
-    return withCardDebtView(deps.db, who.subjectId, await getWallet(deps.db, who.subjectId, deps.currency, currency), request.headers["x-contract-version"]); // v0.18.228 debtWallet.shownBalance
+    return withCardDebtView(deps.db, who.subjectId, await getWallet(deps.db, who.subjectId, deps.currency, currency), request.headers["x-contract-version"], now()); // v0.18.228 debtWallet.shownBalance
   });
   app.get(`${API_PREFIX}/wallet/entries`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);

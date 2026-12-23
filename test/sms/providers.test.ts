@@ -203,12 +203,12 @@ describe("v0.18.184 the SOS contacts SMS go through the same company order", () 
     const infobip = fake("infobip", [{ accepted: true, ref: "i1" }, { accepted: false, status: 500 }]);
     const elks = fake("46elks", [{ accepted: true, ref: "e1" }]);
     const sos = sosContactsProviderFrom("on", chainSender({ infobip, "46elks": elks }))!;
-    const message = { phone: "+46701234567", text: "Movera SOS: test", kind: "sos_contact" };
+    const message = { phone: "+46701740645", text: "Movera SOS: test", kind: "sos_contact" };
     expect(await sos.send(message)).toBe("i1");
     expect(elks.sent).toHaveLength(0);
     expect(await sos.send(message)).toBe("e1");
     expect(infobip.sent).toHaveLength(2);
-    expect(elks.sent).toEqual([{ to: "+46701234567", text: "Movera SOS: test" }]);
+    expect(elks.sent).toEqual([{ to: "+46701740645", text: "Movera SOS: test" }]);
   });
 
   it("no Infobip keys: the SOS SMS and the sign-in codes go by 46elks alone, as before", async () => {
@@ -216,6 +216,6 @@ describe("v0.18.184 the SOS contacts SMS go through the same company order", () 
     expect(infobipSenderFrom(env, "Movera")).toBeUndefined();
     expect(smsSenderFrom(env, "Movera")?.name).toBe("46elks");
     const elks = fake("46elks", [{ accepted: true, ref: "e2" }]);
-    expect(await sosContactsProviderFrom("on", chainSender({ "46elks": elks }))!.send({ phone: "+46701234567", text: "t", kind: "sos_contact" })).toBe("e2");
+    expect(await sosContactsProviderFrom("on", chainSender({ "46elks": elks }))!.send({ phone: "+46701740645", text: "t", kind: "sos_contact" })).toBe("e2");
   });
 });

@@ -13,9 +13,9 @@ import { bookAndAccept, drive, Driver, fakeOsrm, newKey, PLACES, Sim, until, typ
 
 const GPS = { lat: 59.3331, lng: 18.0651, accuracyM: 8, at: "2026-10-27T10:00:30Z" };
 const CONTACTS = [
-  { name: "Mamma", phone: "0701234567", relation: "Family" },
+  { name: "Mamma", phone: "0701740645", relation: "Family" },
   { name: "Pierre", phone: "+33612345678" },
-  { name: "Brother", phone: "0046701112233" },
+  { name: "Brother", phone: "0046701740633" },
 ];
 const outbox = (sim: Sim) => sim.db.selectFrom("sms_outbox").select(["phone", "status", "provider", "error"]).where("kind", "=", "sos_contact").orderBy("created_at").orderBy("sms_id").execute();
 const sos = (sim: Sim, who: Rider | Driver, tripId: string, key = newKey("sos")) =>
@@ -50,14 +50,14 @@ describe("v0.18.151 the server switch", () => {
   it("a refusal or no answer throws only a code: never the number, the text or a position", async () => {
     const sender = new FakeCodeSms();
     const provider = sosContactsProviderFrom("on", sender)!;
-    const message = { phone: "+46701234567", text: "Movera SOS: Ali ... https://maps.google.com/?q=59.333100,18.065100", kind: "sos_contact" };
+    const message = { phone: "+46701740645", text: "Movera SOS: Ali ... https://maps.google.com/?q=59.333100,18.065100", kind: "sos_contact" };
     sender.next = { accepted: false, status: 400 };
     await expect(provider.send(message)).rejects.toThrow(/^http_400$/);
     sender.next = { accepted: false };
     await expect(provider.send(message)).rejects.toThrow(/^no_answer$/);
     sender.next = { accepted: true, ref: "r1" };
     expect(await provider.send(message)).toBe("r1");
-    expect(sender.sent.at(-1)).toEqual({ to: "+46701234567", text: message.text });
+    expect(sender.sent.at(-1)).toEqual({ to: "+46701740645", text: message.text });
   });
 });
 
@@ -125,7 +125,7 @@ describe("scenario 16e: the keys set and SOS_CONTACTS_SMS_SEND=on: sent through 
     const id = res.body["incidentId"];
     expect(await until(async () => (await safety.get(`/admin/incidents/${id}`)).body["contactsSms"]?.status === "sent")).toBe(true);
     expect((await safety.get(`/admin/incidents/${id}`)).body["contactsSms"]).toMatchObject({ status: "sent", contacts: 3, sent: 3 });
-    expect(sender.sent.map((m) => m.to)).toEqual(["+46701234567", "+33612345678", "+46701112233"]);
+    expect(sender.sent.map((m) => m.to)).toEqual(["+46701740645", "+33612345678", "+46701740633"]);
     expect(sender.sent[0]!.text).toContain("https://maps.google.com/?q=59.333100,18.065100");
     expect((await outbox(sim)).map((r) => [r.status, r.provider])).toEqual([["sent", "fake"], ["sent", "fake"], ["sent", "fake"]]);
     // The app's retry (same key), a new press, the rider's SOS: one case, no new SMS.
@@ -138,13 +138,13 @@ describe("scenario 16e: the keys set and SOS_CONTACTS_SMS_SEND=on: sent through 
   });
 
   it("the same number stored twice gets one SMS", async () => {
-    expect((await a.put("/driver/emergency-contacts", { items: [CONTACTS[0], { name: "Mamma again", phone: "+46701234567" }] })).status).toBe(200);
+    expect((await a.put("/driver/emergency-contacts", { items: [CONTACTS[0], { name: "Mamma again", phone: "+46701740645" }] })).status).toBe(200);
     const { tripId } = await bookAndAccept(sim, rider, a);
     const res = await sos(sim, a, tripId);
     expect(res.body["contactsSms"]).toMatchObject({ status: "queued", contacts: 2 });
     expect(await until(async () => sender.sent.length === 1)).toBe(true);
     await sim.advance(5);
-    expect(sender.sent.map((m) => m.to)).toEqual(["+46701234567"]);
+    expect(sender.sent.map((m) => m.to)).toEqual(["+46701740645"]);
     expect(await outbox(sim)).toHaveLength(1);
   });
 
@@ -162,9 +162,9 @@ describe("scenario 16e: the keys set and SOS_CONTACTS_SMS_SEND=on: sent through 
     const id = res.body["incidentId"];
     expect(await until(async () => (await safety.get(`/admin/incidents/${id}`)).body["contactsSms"]?.status === "failed")).toBe(true);
     expect((await outbox(sim)).map((r) => [r.phone, r.status, r.error])).toEqual([
-      ["+46701234567", "failed", "http_400"],
+      ["+46701740645", "failed", "http_400"],
       ["+33612345678", "skipped", "daily_limit"],
-      ["+46701112233", "skipped", "daily_limit"],
+      ["+46701740633", "skipped", "daily_limit"],
     ]);
     expect(sender.sent).toHaveLength(1);
     await setSmsSignIn(sim.db, "SE", undefined, sim.clock.now);

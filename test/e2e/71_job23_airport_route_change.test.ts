@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { airportSeed } from "../../src/airports/service.js";
 import { bookAndAccept, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "./harness.js";
 
@@ -121,5 +121,48 @@ describe("job 23: the pickup is changed while a driver is searched", () => {
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     expect(made.body["pickup"]).not.toHaveProperty("airportLabel");
     await rider.command(tripId, "cancel", { reasonCode: "plans_changed" });
+  });
+});
+
+describe("the pickup is moved a little (L-MOVED-PICKUP-TERMINAL)", () => {
+  const near = { address: "Beside the terminal", lat: T5.lat + 0.0005, lng: T5.lng };
+  let tripId = "";
+  beforeEach(async () => {
+    await driver.post("/driver/offline", {});
+    tripId = (await rider.book({ pickup: toT5 })).tripId;
+  });
+  afterEach(async () => {
+    await rider.command(tripId, "cancel", { reasonCode: "plans_changed" });
+  });
+  const move = async (pickup: Json) => rider.send("PATCH", `/trips/${tripId}`, { expectedVersion: (await rider.trip(tripId))["version"], pickup });
+  const now = async () => (await rider.trip(tripId))["pickup"] as Json;
+
+  it("a label made up by the app is dropped: only the server names a terminal", async () => {
+    const res = await move({ ...near, airportLabel: "ARN · Terminal 9" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await now()).toEqual(near);
+  });
+
+  it("onto a terminal: the server's label", async () => {
+    expect((await move(near)).status).toBe(200);
+    const res = await move({ ...toT5, airportLabel: "made up" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await now()).toMatchObject(LABEL);
+  });
+
+  it("a terminal that is not there, or is more than 30 m away, is refused; the pickup stays", async () => {
+    for (const airportPointId of ["arn_t9", "arn_t5"]) {
+      const res = await move({ ...near, airportPointId });
+      expect([res.status, res.body["reason"]]).toEqual([400, "airport_point_invalid"]);
+    }
+    expect(await now()).toMatchObject({ ...atT5, ...LABEL });
+  });
+
+  it("sent again exactly where it is, without its terminal: the label stays, also when the airport is switched off", async () => {
+    expect((await move(atT5)).status).toBe(200);
+    expect(await now()).toMatchObject(LABEL);
+    await setArn(false);
+    expect((await move(atT5)).status).toBe(200);
+    expect(await now()).toMatchObject(LABEL);
   });
 });

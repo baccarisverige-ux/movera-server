@@ -27,6 +27,8 @@ export function cardFake() {
   const refunds: Array<{ paymentIntentId: string; amountMinor?: number | undefined; idempotencyKey: string; metadata?: Record<string, string> }> = [];
   /** What Stripe says of a refund now (plan job 13); not set = succeeded. */
   const refundStatuses = new Map<string, string>();
+  /** What Stripe has given back of a payment, by its id; not set = nothing yet. */
+  const givenBack = new Map<string, number>();
   /** Like Stripe, a refund id is never used twice: it names the reset it was made after. */
   let resets = 0;
   /** Money that really left the rider's card: captures and charges that went through (by Stripe key, once). */
@@ -42,6 +44,8 @@ export function cardFake() {
     chargeRequiresAction: false,
     /** v0.18.228: the next N cancels fail with an outage. */
     cancelOutages: 0,
+    /** Like Stripe: a cancel of a hold already taken (succeeded) or cancelled is refused (400 payment_intent_unexpected_state). Opt-in. */
+    refuseCancelWhenDone: false,
     /** The next N reads of a PaymentIntent fail with an outage. */
     retrieveOutages: 0,
     /** v0.18.228: the decline code / advice code of a declined charge. */
@@ -147,6 +151,7 @@ export function cardFake() {
         throw noAnswer();
       }
       const h = holds.find((x) => x.id === id);
+      if (state.refuseCancelWhenDone && h && (h.status === "succeeded" || h.status === "canceled")) throw new StripeRefused("payment_intent_unexpected_state");
       if (h) h.status = "canceled";
     },
     async retrieveIntent(id) {
@@ -158,6 +163,12 @@ export function cardFake() {
       const h = holds.find((x) => x.id === id);
       if (!h) throw new StripeRefused("resource_missing"); // like Stripe: 404
       return { ...h };
+    },
+    async refundedOf(id) {
+      calls.push({ op: "refunded_of", id });
+      const h = holds.find((x) => x.id === id);
+      if (!h) throw new StripeRefused("resource_missing");
+      return { amountRefundedMinor: givenBack.get(id) ?? 0, currency: h.currency };
     },
     // Like the server's openHolds: held AND waiting for the rider's bank check (Fable 3b: an unfinished check is an orphan too).
     async openHolds() { calls.push({ op: "open_holds" }); return holds.filter((h) => h.status === "requires_capture" || h.status === "requires_action").map((h) => ({ ...h })); },
@@ -234,9 +245,10 @@ export function cardFake() {
     calls.length = 0;
     refunds.length = 0;
     refundStatuses.clear();
+    givenBack.clear();
     resets++;
     paid.clear();
-    Object.assign(state, { scheduleOutages: 0, scheduleRefusals: 0, scheduleLostAnswers: 0, declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeRequiresAction: false, cancelOutages: 0, retrieveOutages: 0, chargeDeclineCode: "card_declined", chargeAdviceCode: null, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
+    Object.assign(state, { scheduleOutages: 0, scheduleRefusals: 0, scheduleLostAnswers: 0, declineHold: false, holdDeclineCode: "insufficient_funds", holdStatus: "requires_capture", declineCharge: false, chargeRequiresAction: false, cancelOutages: 0, refuseCancelWhenDone: false, retrieveOutages: 0, chargeDeclineCode: "card_declined", chargeAdviceCode: null, chargeOutages: 0, transferOutages: 0, transferRefusals: 0, deleteOutages: 0, payoutsEnabled: false, refuseCapture: false, probe: null });
     refusedTransferKeys.clear();
   };
   const totalPaid = () => [...paid.values()].reduce((a, b) => a + b, 0);
@@ -248,5 +260,5 @@ export function cardFake() {
   const confirm3ds = (id: string) => { const h = holds.find((x) => x.id === id); if (h) h.status = "requires_capture"; };
   /** v0.18.228: the rider finished the bank's check of an on-session charge (Pay now): it succeeded, the money is paid. */
   const finishCharge3ds = (id: string) => { const h = holds.find((x) => x.id === id); if (h) { h.status = "succeeded"; paid.set(`3ds:${id}`, h.amountMinor); } };
-  return { api, card, refundStatuses, schedules, calls, holds, refunds, confirm3ds, finishCharge3ds, paid, state, reset, totalPaid, signed, ops: (op: string) => calls.filter((c) => c.op === op) };
+  return { api, card, refundStatuses, givenBack, schedules, calls, holds, refunds, confirm3ds, finishCharge3ds, paid, state, reset, totalPaid, signed, ops: (op: string) => calls.filter((c) => c.op === op) };
 }

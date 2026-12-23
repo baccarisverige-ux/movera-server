@@ -78,7 +78,7 @@ describe("runIdempotent", () => {
     const req = request();
     const before = await countIdempotencyKeys(database.db);
     const failing = runIdempotent(database.db, req, async (trx) => {
-      await trx.insertInto("riders").values({ rider_id: "rdr_rolled_back", phone: "+46700000001", first_name: "rolled", email: null, language: null }).execute();
+      await trx.insertInto("riders").values({ rider_id: "rdr_rolled_back", phone: "+46701740601", first_name: "rolled", email: null, language: null }).execute();
       throw new ApiError("invalid_transition", "Too late to cancel.");
     });
     await expect(failing).rejects.toMatchObject({ code: "invalid_transition" });
@@ -92,7 +92,7 @@ describe("runIdempotent", () => {
     let runs = 0;
     const work = async (trx: Parameters<Parameters<typeof runIdempotent>[2]>[0]) => {
       runs++;
-      await trx.insertInto("riders").values({ rider_id: "rdr_parallel", phone: "+46700000002", first_name: "parallel", email: null, language: null }).execute();
+      await trx.insertInto("riders").values({ rider_id: "rdr_parallel", phone: "+46701740602", first_name: "parallel", email: null, language: null }).execute();
       await sleep(150);
       return { status: 201, body: { riderId: "rdr_parallel" } };
     };

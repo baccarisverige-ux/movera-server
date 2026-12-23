@@ -765,20 +765,20 @@ describe("S10 trusted contacts: EmergencyContact.shareTrips", () => {
   it("the rider's list keeps the flag; a driver's list does not keep it", async () => {
     const items = [
       { name: "Anna", phone: TEST_PHONES[5]!, relation: "sister", shareTrips: true },
-      { name: "Bo", phone: "+46700000001", shareTrips: false },
-      { name: "Cia", phone: "+46700000002" },
+      { name: "Bo", phone: "+46701740601", shareTrips: false },
+      { name: "Cia", phone: "+46701740602" },
     ];
     const put = await rider.put("/rider/emergency-contacts", { items });
     expect(put.status, JSON.stringify(put.body)).toBe(200);
     expect(put.body.items).toEqual(items);
     expect((await rider.get("/rider/emergency-contacts")).body.items).toEqual(items);
     // Not true / false: refused, nothing saved.
-    expect((await rider.put("/rider/emergency-contacts", { items: [{ name: "Dan", phone: "+46700000003", shareTrips: "yes" }] })).status).toBe(400);
+    expect((await rider.put("/rider/emergency-contacts", { items: [{ name: "Dan", phone: "+46701740603", shareTrips: "yes" }] })).status).toBe(400);
     expect((await rider.get("/rider/emergency-contacts")).body.items).toEqual(items);
     // A driver PUT that carries it is accepted and the field is not kept.
-    const driverPut = await a.put("/driver/emergency-contacts", { items: [{ name: "Eva", phone: "+46700000004", shareTrips: true }] });
+    const driverPut = await a.put("/driver/emergency-contacts", { items: [{ name: "Eva", phone: "+46701740604", shareTrips: true }] });
     expect(driverPut.status, JSON.stringify(driverPut.body)).toBe(200);
-    expect(driverPut.body.items).toEqual([{ name: "Eva", phone: "+46700000004" }]);
-    expect((await a.get("/driver/emergency-contacts")).body.items).toEqual([{ name: "Eva", phone: "+46700000004" }]);
+    expect(driverPut.body.items).toEqual([{ name: "Eva", phone: "+46701740604" }]);
+    expect((await a.get("/driver/emergency-contacts")).body.items).toEqual([{ name: "Eva", phone: "+46701740604" }]);
   });
 });
