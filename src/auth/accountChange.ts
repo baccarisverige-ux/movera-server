@@ -110,7 +110,7 @@ const tooManyWrong = (freeAt: Date | null, now: Date) =>
   new ApiError("rate_limited", "Too many wrong codes. Try again later.", { reason: "otp_too_many_attempts", retryAfterSeconds: Math.max(1, Math.ceil(((freeAt?.getTime() ?? now.getTime() + 3_600_000) - now.getTime()) / 1000)) });
 
 export async function startPhoneChange(deps: AuthDeps, who: Who, phone: string, client: ClientInfo, now: Date) {
-  if (!PHONE.test(phone)) throw badRequest("Send the phone number in international form, e.g. +46701234567.", "invalid_phone");
+  if (!PHONE.test(phone)) throw badRequest("Send the phone number in international form, e.g. +46701740674.", "invalid_phone");
   await recentSignIn(deps.db, who, now);
   // P1 step 2d: at 5 wrong codes this hour the start is refused BEFORE anything is counted or sent (no SMS, no cost),
   // with the real wait. The lock is the account's own: the same answer for every number (also one that has an account).
