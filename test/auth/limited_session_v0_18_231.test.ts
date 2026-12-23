@@ -413,6 +413,95 @@ describe("the ride he is in", () => {
     }
   });
 
+  it("0.18.246: the list of booked rides holds only their own that have not started, and is open only when asked for as such", async () => {
+    const list = async (query: string) => rider.get(`/rider/trips${query}`);
+    const ids = async (query: string) => {
+      const res = await list(query);
+      expect(res.status, `${query} ${JSON.stringify(res.body)}`).toBe(200);
+      return (res.body["items"] as Json[]).map((i) => i["tripId"] as string);
+    };
+    const made: string[] = [];
+    try {
+      const shown: string[] = [];
+      const booked = { kind: "scheduled", scheduled_at: new Date(sim.clock.now.getTime() + 86_400_000) } as const;
+      for (const [set, open] of [
+        [{ ...booked, status: "requested" }, true],
+        [{ ...booked, status: "searching" }, true],
+        [{ ...booked, status: "offered" }, true],
+        [{ ...booked, status: "accepted", reservation: JSON.stringify({ held: true }) }, true],
+        [{ ...booked, status: "accepted", reservation: JSON.stringify({ held: false }) }, false],
+        [{ ...booked, status: "driver_to_pickup" }, false],
+        [{ ...booked, status: "completed", ended_at: sim.clock.now }, false],
+        [{ ...booked, status: "cancelled_by_rider", ended_at: sim.clock.now }, false],
+        [{ status: "completed", ended_at: sim.clock.now }, false],
+      ] as const) {
+        const { tripId } = await rider.book();
+        made.push(tripId);
+        await sim.db.updateTable("trips").set(set).where("trip_id", "=", tripId).execute();
+        if (open) shown.unshift(tripId);
+      }
+      const { tripId: theirs } = await other.book();
+      made.push(theirs);
+      await sim.db.updateTable("trips").set({ ...booked, status: "requested" }).where("trip_id", "=", theirs).execute();
+      expect((await ids("?limit=50")).filter((id) => made.includes(id)), "not blocked: every ride of their own").toHaveLength(9);
+      await moderate("banned");
+      expect((await ids("?kind=scheduled")).sort()).toEqual([...shown].sort());
+      // What more is asked only makes the list smaller.
+      expect(await ids("?kind=scheduled&status=completed")).toEqual([]);
+      expect(await ids("?kind=scheduled&status=requested&status=completed")).toHaveLength(1);
+      expect(await ids("?kind=scheduled&limit=1")).toHaveLength(1);
+      for (const query of ["", "?kind=live", "?status=requested", "?limit=50", "?kind=live&kind=scheduled", "?kind=scheduled&kind=live"]) expect(answer(await list(query)), query).toEqual(REFUSED);
+      expect(answer(await other.get("/rider/trips")), "a rider who is not blocked").not.toEqual(REFUSED);
+    } finally {
+      await sim.db.updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now }).where("trip_id", "in", made).execute();
+    }
+  });
+
+  it("0.18.246: the rider's own booked ride that has not started can be read and cancelled, nothing else", async () => {
+    const booked = (RULES as unknown as { bookedRide: { open: string[] } }).bookedRide.open;
+    const mine = ["GET /rides/{rideId}", "GET /trips/{tripId}", "POST /rides/{rideId}/cancel", "POST /trips/{tripId}/cancel"];
+    expect([...booked].sort()).toEqual(mine);
+    const { tripId } = await rider.book();
+    const { tripId: theirs } = await other.book();
+    const book = (id: string, set: Json) => sim.db.updateTable("trips").set({ kind: "scheduled", scheduled_at: new Date(sim.clock.now.getTime() + 5 * 3600_000), ...set } as never).where("trip_id", "=", id).execute();
+    const run = (route: string, id: string, body: Json = {}) => ask(route.replace("{rideId}", "{tripId}"), id, body);
+    try {
+      await book(theirs, { status: "requested" });
+      await moderate("banned");
+      const states: [string, Json][] = [
+        ["requested", { status: "requested", driver_id: null }], ["searching", { status: "searching", driver_id: null }], ["offered", { status: "offered", driver_id: null }],
+        ["held by a driver", { status: "accepted", driver_id: driver.id, reservation: JSON.stringify({ held: true }) }],
+      ];
+      for (const [name, set] of states) {
+        await book(tripId, set);
+        for (const route of mine.filter((r) => r.startsWith("GET"))) {
+          expect((await run(route, tripId)).status, `${name}: ${route}`).toBe(200);
+          expect(answer(await run(route, theirs)), `${name}: ${route}, another rider's ride`).toEqual(REFUSED);
+        }
+        // Without a body the cancel is a bad request: the rider got in, and the ride stays for the next state.
+        for (const route of mine.filter((r) => r.startsWith("POST"))) {
+          expect((await run(route, tripId, { expectedVersion: "x" })).status, `${name}: ${route}`).toBe(400);
+          expect(answer(await run(route, theirs)), `${name}: ${route}, another rider's ride`).toEqual(REFUSED);
+        }
+        const closed = [...new Set([...RULES.runningRide.open, ...STAYS_CLOSED])].filter((r) => r.includes("{") && !mine.includes(r) && !/\/(sos|ride-check)$/.test(r));
+        for (const route of closed) expect(answer(await run(route, tripId)), `${name}: ${route}`).toEqual(REFUSED);
+      }
+      // A booked ride that has ended: closed.
+      for (const status of ["completed", "cancelled_by_rider", "expired", "draft"]) {
+        await book(tripId, { status, driver_id: null });
+        for (const route of mine) expect(answer(await run(route, tripId)), `${status}: ${route}`).toEqual(REFUSED);
+      }
+      // The real cancel, by the normal rules.
+      await book(tripId, { status: "requested", driver_id: null, reservation: null });
+      const { version } = await sim.db.selectFrom("trips").select("version").where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+      const done = await run("POST /trips/{tripId}/cancel", tripId, { expectedVersion: version, reasonCode: "plans_changed" });
+      expect([done.status, done.body["status"]], JSON.stringify(done.body)).toEqual([200, "cancelled_by_rider"]);
+      expect(answer(await run("GET /trips/{tripId}", tripId))).toEqual(REFUSED);
+    } finally {
+      await sim.db.updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now }).where("trip_id", "in", [tripId, theirs]).execute();
+    }
+  });
+
   it("a search he started goes on and can be stopped; a booked ride counts only when the driver is on the way", async () => {
     const { tripId } = await rider.book();
     await moderate("banned");
