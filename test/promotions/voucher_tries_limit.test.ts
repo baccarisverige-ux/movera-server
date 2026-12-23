@@ -41,16 +41,16 @@ const redeem = (headers: Record<string, string>, code: string) => call(app, "POS
 const wrong = (headers: Record<string, string>) => redeem(headers, `NOPE-${n + 1}`);
 
 describe("wrong voucher codes: 5 in 15 minutes stop the tries for 15 minutes", () => {
-  it("4 wrong codes are answered as before; the 5th and every try in the stop are 429 voucher_tries_limit with Retry-After; a right code then waits too", async () => {
+  it("5 wrong codes are answered as before (400 voucher_invalid); every try after them is 429 voucher_tries_limit with Retry-After; a right code then waits too (contract 0.18.253 triesLimit)", async () => {
     const headers = await rider(0);
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
+      if (i > 0) clock.now = new Date(clock.now.getTime() + MIN);
       const res = await wrong(headers);
       expect([res.statusCode, res.json().reason]).toEqual([400, "voucher_invalid"]);
-      clock.now = new Date(clock.now.getTime() + MIN);
     }
-    const fifth = await wrong(headers);
-    expect([fifth.statusCode, fifth.json().reason]).toEqual([429, "voucher_tries_limit"]);
-    expect(Number(fifth.headers["retry-after"])).toBe(15 * 60);
+    const sixth = await wrong(headers);
+    expect([sixth.statusCode, sixth.json().reason]).toEqual([429, "voucher_tries_limit"]);
+    expect(Number(sixth.headers["retry-after"])).toBe(15 * 60);
     clock.now = new Date(clock.now.getTime() + 10 * MIN);
     const right = await redeem(await rider(0), "TRY-OK-1");
     expect([right.statusCode, right.json().reason]).toEqual([429, "voucher_tries_limit"]);

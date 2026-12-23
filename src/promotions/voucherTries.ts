@@ -2,10 +2,10 @@ import type { Db, Executor } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
 
 /**
- * L-VOUCHER-WRONG-CODES (leading session 2026-12-23, questions 26 and 29; contract 0.18.253 to follow): wrong voucher codes
- * are counted per rider. MAX wrong codes within WINDOW stop the tries for STOP, counted from the wrong code that reached
- * MAX; that code itself is already answered with the stop (as the 5th wrong sign-in code is). A right code, an expired or
- * a used-up one is never counted (only voucher_invalid is). 429 rate_limited, reason voucher_tries_limit, Retry-After.
+ * L-VOUCHER-WRONG-CODES (contract 0.18.253 promotions.vouchers.triesLimit): wrong voucher codes are counted per rider.
+ * After MAX wrong codes (each still answered 400 voucher_invalid) within WINDOW, every redeem of that rider answers 429
+ * rate_limited, reason voucher_tries_limit, Retry-After, for STOP from the wrong code that reached MAX. A right code, an
+ * expired or a used-up one is never counted (only voucher_invalid is).
  */
 export const VOUCHER_TRIES = { max: 5, windowMs: 15 * 60_000, stopMs: 15 * 60_000 } as const;
 const DAY_MS = 24 * 3_600_000;
@@ -31,12 +31,10 @@ export async function checkVoucherTries(ex: Executor, riderId: string, now: Date
   if (end !== null) throw stopped(end.getTime() - now.getTime());
 }
 
-/** After a redeem answered voucher_invalid (outside its transaction): the wrong code is counted; the one that reaches MAX is the stop. */
+/** After a redeem answered voucher_invalid (outside its transaction): the wrong code is counted; its answer stays 400. */
 export async function countWrongVoucher(db: Db, riderId: string, now: Date, error: unknown): Promise<unknown> {
-  if (!(error instanceof ApiError) || error.options.reason !== "voucher_invalid") return error;
-  await db.insertInto("voucher_code_tries").values({ rider_id: riderId, at: now }).execute();
-  const end = await stopEnd(db, riderId, now);
-  return end === null ? error : stopped(end.getTime() - now.getTime());
+  if (error instanceof ApiError && error.options.reason === "voucher_invalid") await db.insertInto("voucher_code_tries").values({ rider_id: riderId, at: now }).execute();
+  return error;
 }
 
 /** Housekeeping: rows older than a day. */
