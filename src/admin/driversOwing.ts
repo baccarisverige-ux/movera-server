@@ -9,6 +9,7 @@ import { audit } from "./audit.js";
 import { owedByDriver, owesLimitOf, type OwesLimit } from "../drivers/owes.js";
 import { PAID_AFTER_PAYOUT } from "../drivers/paidAfterPayout.js";
 import { freezePayoutSummary } from "./payoutSummary.js";
+import { OWN_ENTRY_PART, OWN_PAYOUT } from "../payments/ownMoney.js";
 
 /**
  * S5 J8, contract v0.18.84 debtModel.driverOwes.adminList + paidMovera (owner Q-S5-1a "Both", 2026-11-12 ~17:02):
@@ -19,14 +20,14 @@ import { freezePayoutSummary } from "./payoutSummary.js";
 type Money = { amountMinor: number; currency: string };
 const REASON_MAX = 300;
 
-/** The same sum as drivers/owes.ts owedByDriver, for every driver at once: unpaid entries + open payouts below 0. */
+/** Release 1b (point 3): his own only (payments/ownMoney.ts). The same sum as drivers/owes.ts owedByDriver, for every driver at once: unpaid entries + open payouts below 0. */
 export const NET_PER_DRIVER = sql`
   SELECT driver_id, currency, sum(s)::bigint AS net FROM (
-    SELECT e.driver_id, e.currency, sum(e.amount_minor - CASE WHEN e.kind IN ('trip', 'tip') THEN coalesce(e.cash_minor, 0) ELSE 0 END) AS s
+    SELECT e.driver_id, e.currency, sum(${OWN_ENTRY_PART("e")}) AS s
       FROM earnings_entries e WHERE e.payout_id IS NULL GROUP BY e.driver_id, e.currency
     UNION ALL
     SELECT p.driver_id, p.currency, sum(p.amount_minor + ${PAID_AFTER_PAYOUT}) AS s
-      FROM payouts p WHERE p.amount_minor < 0 AND p.status IN ('pending', 'pending_approval') GROUP BY p.driver_id, p.currency
+      FROM payouts p WHERE p.amount_minor < 0 AND p.status IN ('pending', 'pending_approval') AND ${OWN_PAYOUT("p")} GROUP BY p.driver_id, p.currency
   ) parts GROUP BY driver_id, currency HAVING sum(s) < 0`;
 
 type OwingRow = { driver_id: string; currency: string; owed: string; first_name: string | null; last_name: string | null; zone_id: string | null; country: string | null; last_paid_at: Date | null };
@@ -136,7 +137,7 @@ export async function recordPaidToMovera(trx: Trx, p: { adminId: string | null; 
   // makePayouts), never by a later one. The payout step takes this same driver lock (lockPayoutDriver).
   // J8b: the rest of each = −amount − the money linked to it after it was made (PAID_AFTER_PAYOUT, the same as owed).
   const open = await trx.selectFrom("payouts as p").select(["p.payout_id", "p.amount_minor", "p.zone_id", PAID_AFTER_PAYOUT.as("linked")]).where("p.driver_id", "=", driverId).where("p.currency", "=", currency)
-    .where("p.amount_minor", "<", "0").where("p.status", "in", ["pending", "pending_approval"]).orderBy("p.period_start").orderBy("p.payout_id").forUpdate("p").execute();
+    .where("p.amount_minor", "<", "0").where("p.status", "in", ["pending", "pending_approval"]).where(OWN_PAYOUT("p")).orderBy("p.period_start").orderBy("p.payout_id").forUpdate("p").execute();
   let left = body.amount.amountMinor;
   let n = 0;
   // J8b round 2 (supervisor SF1): the audit row names the entries this payment wrote, so a later split of one of them

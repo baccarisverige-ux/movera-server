@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { OWN_ENTRY_PART, OWN_PAYOUT } from "../payments/ownMoney.js";
 import { contract } from "../contract/contract.js";
 import type { Executor, Trx } from "../db/db.js";
 import { liveDocument, standardKey } from "../config/service.js";
@@ -28,7 +29,8 @@ export type OwesLimit = { enabled: boolean; max: Money | null };
 const DEFAULTS = (contract as unknown as { configDefaults: { driverOwesLimit: Record<string, OwesLimit> } }).configDefaults.driverOwesLimit;
 
 /** The contract's own payout sum (admin/payouts.ts payoutLines): every amount, less the cash of trips and cash tips. */
-const PAYOUT_SUM = sql<string>`coalesce(sum(e.amount_minor - CASE WHEN e.kind IN ('trip', 'tip') THEN coalesce(e.cash_minor, 0) ELSE 0 END), 0)`;
+// Release 1b (point 3): only his own part of each entry (payments/ownMoney.ts).
+const PAYOUT_SUM = sql<string>`coalesce(sum(${OWN_ENTRY_PART("e")}), 0)`;
 
 /**
  * CountryRules.driverOwesLimit of the country standard (a zone's own value is ignored). Missing = the contract default
@@ -73,6 +75,7 @@ export async function netByDriver(ex: Executor, driverIds: readonly string[], cu
     .where("p.currency", "=", currency)
     .where("p.amount_minor", "<", "0")
     .where("p.status", "in", ["pending", "pending_approval"])
+    .where(OWN_PAYOUT("p"))
     .groupBy("p.driver_id")
     .execute();
   for (const id of ids) out.set(id, 0);

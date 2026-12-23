@@ -14,6 +14,7 @@ import type { StripeCardApi } from "./stripe.js";
 import "./cardSchema.js";
 import { baselineFromAccount, driverBankHoldView, driverPayable, noBankHoldSql, runningBankHold } from "./bankChange.js";
 import { companySendStopSql, companyStopAlerts, forgetNotSent, isCompanyMember, isCompanySendStopped, maybeSentSql, payoutPauseView, refuseCompanyMember, sentBefore } from "./companyStop.js";
+import { OWN_PAYOUT } from "./ownMoney.js";
 
 /**
  * v0.18.223 (contract.json#cardPayments.payout + driverApp): the driver's bank for card rides is a Stripe Connect Express
@@ -323,6 +324,8 @@ export async function olderOwes(ex: Executor, driverId: string, currency: string
     .where("p.amount_minor", "<", "0")
     .where("p.status", "in", ["pending", "pending_approval"])
     .where("p.period_start", "<", before)
+    // Release 1b (point 3): a company's payout below 0 is the company's, carried to its next payouts, never his.
+    .where(OWN_PAYOUT("p"))
     .executeTakeFirst();
   return Math.max(0, -Number(row?.sum ?? 0));
 }
