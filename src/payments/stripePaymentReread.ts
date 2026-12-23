@@ -42,17 +42,22 @@ export async function rereadStripePayments(db: Db, now: Date, limit = 50): Promi
     try {
       if (status === "refund_pending" || status === "succeeded") {
         const back = await card.refundedOf(id);
-        if (back.amountRefundedMinor <= 0) {
-          // Leading 2026-12-23: the admin's refund FAILED at Stripe and its message never came. Read as that message:
-          // the alert and the payment paid again (Q78), once (a synthetic event id; a later real message changes nothing).
-          const api = cardStripeApi();
-          if (status !== "refund_pending" || !refundId || !api?.refundStatus) continue;
-          const seen = await api.refundStatus(refundId);
-          if (seen.status !== "failed" && seen.status !== "canceled") continue;
-          const object = { id: refundId, object: "refund", payment_intent: id, status: seen.status, amount: Number(amount), currency: currency.toLowerCase() };
-          await db.transaction().execute((trx) => handleStripeEvent(trx, USES, { id: `reread:${refundId}:${seen.status}`, type: "refund.updated", data: { object } } as never, now));
-          continue;
+        // L-FEE-REFUND-READER-PROOF (2026-12-23): a payment with its own refund id is "refunded" only when THAT refund says
+        // succeeded; Stripe can still count a failed one in amount_refunded, and the reader must not undo the undo (Q78).
+        const api = cardStripeApi();
+        if (refundId && api?.refundStatus) {
+          const own = await api.refundStatus(refundId);
+          if (own.status === "failed" || own.status === "canceled") {
+            // The admin's refund FAILED and its message never came: read as that message (the alert, paid again), once.
+            if (status === "refund_pending") {
+              const object = { id: refundId, object: "refund", payment_intent: id, status: own.status, amount: Number(amount), currency: currency.toLowerCase() };
+              await db.transaction().execute((trx) => handleStripeEvent(trx, USES, { id: `reread:${refundId}:${own.status}`, type: "refund.updated", data: { object } } as never, now));
+            }
+            continue;
+          }
+          if (own.status !== "succeeded") continue;
         }
+        if (back.amountRefundedMinor <= 0) continue;
         await db.transaction().execute((trx) => applyIntentEvent(trx, USES, "charge.refunded", { payment_intent: id, amount_refunded: back.amountRefundedMinor, currency: back.currency }, now));
         continue;
       }

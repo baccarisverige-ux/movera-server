@@ -160,6 +160,21 @@ describe("a payment by Stripe whose message never came", () => {
     expect([fake.ops("refunded_of").length, (await row(id)).status]).toEqual([asked, "succeeded"]);
   });
 
+  it("L-FEE-REFUND-READER-PROOF: a FAILED refund that Stripe still counts in amount_refunded never reads as refunded", async () => {
+    const { tripId, id } = await refundAsked();
+    fake.givenBack.set(id, 6500); // the charge still counts it
+    fake.refundStatuses.set("re_1", "failed"); // but the payment's own refund failed
+    await cardJobRun(db(), at(DAY));
+    expect([(await row(id)).status, await fee(tripId)], "paid again, not refunded").toEqual(["succeeded", "paid"]);
+    await cardJobRun(db(), at(3 * DAY));
+    expect([(await row(id)).status, await fee(tripId)], "the reader does not undo the undo").toEqual(["succeeded", "paid"]);
+    fake.refundStatuses.set("re_1", "pending");
+    const pending = await refundAsked();
+    fake.givenBack.set(pending.id, 6500);
+    await cardJobRun(db(), at(DAY));
+    expect((await row(pending.id)).status, "its own refund not yet succeeded: still on its way").toBe("refund_pending");
+  });
+
   it("only the overpaid part was asked back: refunded, the fee stays paid; another amount changes nothing", async () => {
     const part = await refundAsked({ paid_twice: true, overpaid_minor: 1500 });
     fake.givenBack.set(part.id, 1000);
