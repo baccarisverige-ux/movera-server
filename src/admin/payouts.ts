@@ -18,7 +18,7 @@ import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications
 import { moneyShown } from "../rules/money.js";
 import { payoutDetails, type PayoutDetails } from "./payoutDetails.js";
 import { runningBankHold } from "../payments/bankChange.js";
-import { companyOfPayout, insideCompany, isCompanyMember, refuseCompanyPayout } from "../payments/companyStop.js";
+import { companyOfPayout, insideCompany, isCompanyMember, leftStaysOf, refuseCompanyPayout } from "../payments/companyStop.js";
 
 /**
  * Payouts (contract v0.9.0 §16, contract.json#payouts, fixtures/payouts.json; owner decisions of 2026-10-27).
@@ -395,14 +395,33 @@ export async function lockPayoutDriver(trx: Trx, driverId: string, now: Date): P
   return driver !== undefined && driver.payout_hold_at === null && (await runningBankHold(trx, driverId, now)) === undefined;
 }
 
+/** The moments a stay in a company began or ended for this driver (left stays, and the current one of a member who is not its owner). */
+async function stayCuts(ex: Executor, driverId: string): Promise<number[]> {
+  const out = new Set<number>();
+  for (const s of await leftStaysOf(ex, driverId)) {
+    out.add(s.at.getTime());
+    if (s.joinedAt) out.add(s.joinedAt.getTime());
+  }
+  const d = await ex.selectFrom("drivers").select("fleet_linked_at").where("driver_id", "=", driverId).executeTakeFirst();
+  if (d?.fleet_linked_at && (await isCompanyMember(ex, driverId))) out.add(new Date(d.fleet_linked_at).getTime());
+  return [...out].sort((a, b) => a - b);
+}
+
 /** One driver's payouts: every ended period from the oldest unpaid entry on. Returns the payouts made. */
 export async function closeDriverPeriods(trx: Trx, row: PayoutDriverRow, now: Date, cache: PayoutScheduleCache = newPayoutScheduleCache()): Promise<number> {
   if (!(await lockPayoutDriver(trx, row.driver_id, now))) return 0;
   const first = await firstUnpaidPeriod(trx, row, cache);
   let { period, entriesFrom } = first;
   let made = 0;
+  const cuts = await stayCuts(trx, row.driver_id);
   while (period.end.getTime() <= now.getTime()) {
-    made += (await makePayouts(trx, { driverId: row.driver_id, from: period.start, to: period.end, source: "weekly", by: null, ...(entriesFrom ? { entriesFrom } : {}), ...(first.manual ? { waitForApproval: true } : {}) }, now)).length;
+    // L NO on 591a3784: a leaving or a joining inside the period cuts it there, so the company's money and the driver's
+    // own are never in one weekly payout (each part has its own period_start: payouts_weekly_once keeps one per part).
+    const inside = cuts.filter((c) => c > period.start.getTime() && c < period.end.getTime());
+    const bounds = [period.start.getTime(), ...inside, period.end.getTime()];
+    for (let i = 0; i + 1 < bounds.length; i++) {
+      made += (await makePayouts(trx, { driverId: row.driver_id, from: new Date(bounds[i]!), to: new Date(bounds[i + 1]!), source: "weekly", by: null, ...(entriesFrom && i === 0 ? { entriesFrom } : {}), ...(first.manual ? { waitForApproval: true } : {}) }, now)).length;
+    }
     entriesFrom = undefined;
     period = await periodOf(trx, period.end, first.timeZone, first.schedule);
   }
