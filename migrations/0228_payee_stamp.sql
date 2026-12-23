@@ -1,6 +1,6 @@
 -- movera: no-transaction
 -- L-COMPANY-PAY + L-COMPANY-MIXED-WEEK, release 1 (owner 2026-10-29 "We just send payout to owner fleet"; L 2026-12-23):
--- every NEW earnings entry is stamped with its payee at the moment it is written: the company when the driver is a member
+-- every NEW earnings entry is stamped with its payee (card-ride money only; see the function) at the moment it is written: the company when the driver is a member
 -- and not its owner, else nobody (the driver's own). A correction of a ride takes the stamp of that ride's first entry.
 -- Entries written before this step stay unstamped (payee_stamped false) and keep today's way; they are stamped later only
 -- by hand, after a count. Payouts made from stamped entries are split per payee (payee_split true). Nothing is sent to a
@@ -17,6 +17,13 @@ DECLARE
 BEGIN
   IF NEW.payee_stamped THEN
     RETURN NEW; -- the writer stamped it (a part of an entry keeps the entry's payee)
+  END IF;
+  -- 0.18.254 companyPay: only card-ride money is the company's. A pay-in-car ride (the driver holds the cash) and a
+  -- payment to Movera are the driver's own: his debt stays his (owes limit per driver, Q40).
+  IF coalesce(NEW.cash_minor, 0) > 0 OR NEW.kind = 'paid_to_movera' THEN
+    NEW.payee_fleet_id := NULL;
+    NEW.payee_stamped := true;
+    RETURN NEW;
   END IF;
   IF NEW.trip_id IS NOT NULL THEN
     SELECT e.payee_fleet_id, e.payee_stamped INTO first_fleet, first_stamped FROM earnings_entries e
