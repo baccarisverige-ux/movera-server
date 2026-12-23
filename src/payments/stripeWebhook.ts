@@ -27,6 +27,8 @@ export interface StripeUse {
   succeeded(trx: Trx, payment: Payment, now: Date): Promise<{ overpaidMinor: number }>;
   /** The payment was refunded in full. */
   refunded(trx: Trx, payment: Payment, now: Date): Promise<void>;
+  /** A refund Stripe had confirmed failed later: the money is back at Movera; undo what refunded() did. */
+  refundFailedLate?(trx: Trx, payment: Payment, now: Date): Promise<void>;
 }
 
 export async function handleStripeEvent(trx: Trx, uses: Partial<Record<StripePurpose, StripeUse>>, event: StripeEvent, now: Date, log: (msg: string, data: Record<string, unknown>) => void = () => undefined): Promise<void> {
@@ -97,9 +99,11 @@ export async function applyIntentEvent(trx: Trx, uses: Partial<Record<StripePurp
       // refund now on its way counts: an older refund's failure changes nothing.
       const status = type === "refund.failed" ? "failed" : String(object["status"] ?? "");
       if (status !== "failed" && status !== "canceled") return;
-      if (payment.status !== "refund_pending" || payment.refund_id === null || payment.refund_id !== String(object["id"] ?? "")) return;
-      log("stripe: a refund failed; the payment is paid again, Refund can be asked again", { paymentIntentId: intentId, refundId: payment.refund_id });
-      await trx.updateTable("stripe_payments").set({ status: "succeeded" }).where("payment_intent_id", "=", intentId).execute();
+      // Leading 2026-12-23 (stripeWebhook.ts:97): also a refund Stripe first confirmed (refunded) that fails days later.
+      if ((payment.status !== "refund_pending" && payment.status !== "refunded") || payment.refund_id === null || payment.refund_id !== String(object["id"] ?? "")) return;
+      log("stripe: a refund failed; the payment is paid again, Refund can be asked again", { paymentIntentId: intentId, refundId: payment.refund_id, late: payment.status === "refunded" });
+      await trx.updateTable("stripe_payments").set({ status: "succeeded", refunded_at: null }).where("payment_intent_id", "=", intentId).execute();
+      if (payment.status === "refunded" && use?.refundFailedLate) await use.refundFailedLate(trx, payment, now);
       return;
     }
     default:
