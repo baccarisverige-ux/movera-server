@@ -14,7 +14,7 @@ import { notify } from "../notifications/service.js";
 import { pushTripMoment } from "../notifications/tripPush.js";
 import { cancelTimer, scheduleTimer, TimerBusy, type Timer } from "../jobs/timers.js";
 import { applyCommand, expectVersion } from "../trips/commands.js";
-import { driverTotalOf, tripProjection } from "../trips/projection.js";
+import { cashToCollectOf, driverTotalOf, tripProjection } from "../trips/projection.js";
 import { startEta } from "../trips/eta.js";
 import { reservationView } from "./view.js";
 import { EstimateRouter, haversineKm, legKey, type LatLng, type Router } from "../maps/routing.js";
@@ -448,6 +448,11 @@ async function itemOf(ex: Executor, trip: TripRow, s: ReservationSettings): Prom
     // v0.18.179 (contract.json#reservationRouteLine): the trip's stored Google polyline (from its booking quote), so the
     // Bokade resor card and Bokningsdetaljer draw the real road route; 0 Google calls. Absent without a stored route.
     ...(trip.route_polyline ? { routePolyline: trip.route_polyline } : {}),
+    // v0.18.254 (DriverReservation.paymentMethod / payInCarAmount; leading 2026-12-23 12:11): the booked ride card shows
+    // how it is paid and, while pay in the car, what the rider pays there (cashToCollectOf: the same number as
+    // TripProjection.cashToCollect). Sent to every driver app, whatever contract version it claims.
+    ...(trip.payment_method ? { paymentMethod: trip.payment_method } : {}),
+    ...(trip.payment_method === "cash" ? { payInCarAmount: cashToCollectOf(trip) } : {}),
   };
 }
 

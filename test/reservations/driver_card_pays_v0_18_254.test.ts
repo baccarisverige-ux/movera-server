@@ -19,7 +19,7 @@ async function booked(driverId: string, m: { method: string; fare: number; walle
   const id = await insertTrip(database.db, riderId, { status: "accepted", kind: "scheduled", driverId });
   const state = { mode: "list", rideType: "normal", dispatchAt: AT.toISOString(), freeChangeUntil: AT.toISOString(), noDriver: false };
   await database.db.updateTable("trips").set({
-    currency: "SEK", scheduled_at: AT, accepted_at: NOW, payment_method: m.method, fare_minor: m.fare, wallet_applied_minor: m.wallet ?? null, reservation: JSON.stringify(state),
+    currency: "SEK", scheduled_at: AT, accepted_at: NOW, payment_method: m.method, fare_minor: m.fare, wallet_applied_minor: m.wallet ?? 0, reservation: JSON.stringify(state),
   }).where("trip_id", "=", id).execute();
   return id;
 }
