@@ -214,7 +214,7 @@ export async function requestOtp(
   client: ClientInfo,
 ): Promise<OtpChallenge> {
   const now = deps.clock?.() ?? new Date();
-  if (!PHONE.test(input.phone)) throw badRequest("Send the phone number in international form, e.g. +46701234567.", "invalid_phone");
+  if (!PHONE.test(input.phone)) throw badRequest("Send the phone number in international form, e.g. +46701740674.", "invalid_phone");
   if (input.linkToken !== undefined) await loadLinkToken(deps.db, input.linkToken, input.app, now);
 
   let capHit = false;
@@ -435,7 +435,7 @@ export async function verifyOtp(
   client: ClientInfo,
 ): Promise<AuthTokens> {
   const now = deps.clock?.() ?? new Date();
-  if (!PHONE.test(input.phone)) throw badRequest("Send the phone number in international form, e.g. +46701234567.", "invalid_phone");
+  if (!PHONE.test(input.phone)) throw badRequest("Send the phone number in international form, e.g. +46701740674.", "invalid_phone");
   checkCodeShape(input.code);
 
   // A wrong code must still count as an attempt, so the transaction commits and the error is thrown after.
@@ -932,7 +932,7 @@ async function signOutOtherPhones(trx: Trx, driverId: string, now: Date, samePho
 
 /** POST /admin/auth/sign-in-locks/unlock { phone }: lifts every wrong-code lock of the number (all addresses), audited. */
 export async function unlockSignIn(trx: Trx, adminId: string, phone: string, now: Date): Promise<{ phone: string; lifted: number }> {
-  if (!PHONE.test(phone)) throw badRequest("Send the phone number in international form, e.g. +46701234567.", "invalid_phone");
+  if (!PHONE.test(phone)) throw badRequest("Send the phone number in international form, e.g. +46701740674.", "invalid_phone");
   const rows = await trx.updateTable("otp_sessions").set({ unlocked_at: now }).where("phone", "=", phone).where("unlocked_at", "is", null).where("created_at", ">", new Date(now.getTime() - 24 * 3_600_000)).returning("session_id").execute();
   await audit(trx, { adminId, action: "auth.sign_in_unlock", targetType: "phone", targetId: phone.slice(0, -4) + "••••", detail: { lifted: rows.length }, at: now });
   return { phone, lifted: rows.length };
