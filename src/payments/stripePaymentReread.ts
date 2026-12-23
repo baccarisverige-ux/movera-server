@@ -16,23 +16,31 @@ import { applyIntentEvent, type StripeUse } from "./stripeWebhook.js";
  *   - a payment cancelled or failed HERE is read too: she may have paid it at Stripe at the same moment;
  *   - paid, cancelled at Stripe, or another amount (marked for the admin) is the last word: never read again;
  *   - no answer, or a payment Stripe does not know: nothing changes, read again later. No alert.
- * A refund still waits for Stripe's message (charge.refunded).
+ *   - a refund an admin asked (refund_pending) is read too, also after the payment's last word: L-FEE-REFUND-WEBHOOK. Given
+ *     back in full = refunded, exactly as the message does; not yet, or another amount = still pending, read again later.
+ * A refund made by hand at Stripe, never asked here, still waits for Stripe's message (charge.refunded).
  */
 const USES: Record<StripePurpose, StripeUse> = { rider_fee: riderFeeUse, driver_invoice: driverInvoiceUse };
 
 export async function rereadStripePayments(db: Db, now: Date, limit = 50): Promise<number> {
   const card = cardFlows();
   if (!card) return 0;
-  const due = await db.selectFrom("stripe_payments").select("payment_intent_id")
-    .where("status", "in", ["requires_payment", "processing", "failed", "canceled"]).where("read_final", "=", false)
+  const due = await db.selectFrom("stripe_payments").select(["payment_intent_id", "status"])
+    .where((eb) => eb.or([eb("status", "=", "refund_pending"), eb.and([eb("status", "in", ["requires_payment", "processing", "failed", "canceled"]), eb("read_final", "=", false)])]))
     .where(sql<boolean>`created_at <= ${now}::timestamptz - interval '5 minutes'`)
     .where(sql<boolean>`(last_read_at IS NULL OR last_read_at <= ${now}::timestamptz - CASE WHEN created_at < ${now}::timestamptz - interval '30 days' THEN interval '1 day' ELSE least(greatest(last_read_at - created_at, interval '10 minutes'), interval '6 hours') END)`)
     .orderBy(sql`last_read_at NULLS FIRST`).orderBy("created_at").limit(limit).execute();
   let recorded = 0;
-  for (const { payment_intent_id: id } of due) {
+  for (const { payment_intent_id: id, status } of due) {
     // Written first: a payment whose read fails goes to the back of the list, never in front of the others.
     await db.updateTable("stripe_payments").set({ last_read_at: now }).where("payment_intent_id", "=", id).execute();
     try {
+      if (status === "refund_pending") {
+        const back = await card.refundedOf(id);
+        if (back.amountRefundedMinor <= 0) continue;
+        await db.transaction().execute((trx) => applyIntentEvent(trx, USES, "charge.refunded", { payment_intent: id, amount_refunded: back.amountRefundedMinor, currency: back.currency }, now));
+        continue;
+      }
       const seen = await card.retrieveIntent(id);
       if (seen.status !== "succeeded" && seen.status !== "canceled" && seen.status !== "processing") continue;
       const object = { id, amount: seen.amountMinor, amount_received: seen.amountReceivedMinor, currency: seen.currency };

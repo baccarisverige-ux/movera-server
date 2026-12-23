@@ -6,6 +6,7 @@ import type { Db, Executor } from "../db/db.js";
 import { ApiError } from "../http/errors.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
+import { nextDailyTries } from "../payments/cardDebtRetry.js";
 import { cardRefundState } from "../payments/cardRefund.js";
 import { audit } from "./audit.js";
 import { cardDebtAdminRoutes, withCardDebtAdmin } from "./cardDebtAdmin.js";
@@ -25,11 +26,11 @@ const at = (d: Date | null) => (d ? d.toISOString() : null);
 /** The admin's zones as a SQL filter on a zone column (every zone = no filter). */
 const inZones = (who: Principal, column: string) => (who.zones.includes("*") ? sql<boolean>`true` : sql<boolean>`${sql.ref(column)} = any(${who.zones})`);
 
-export async function cardMoneyOverview(ex: Executor, who: Principal) {
+export async function cardMoneyOverview(ex: Executor, who: Principal, now: Date) {
   const debts = await ex
     .selectFrom("rider_card_debts as d")
     .innerJoin("trips as t", "t.trip_id", "d.trip_id")
-    .select(["d.trip_id", "d.rider_id", "d.currency", "d.amount_minor", "d.status", "d.retries", "d.next_retry_at", "d.created_at", "d.paid_at", "d.written_off_at", "d.written_off_by"])
+    .select(["d.debt_id", "d.payment_method_id", "d.last_try_at", "d.paid_by", "t.zone_id", "d.trip_id", "d.rider_id", "d.currency", "d.amount_minor", "d.status", "d.retries", "d.created_at", "d.paid_at", "d.written_off_at", "d.written_off_by"])
     .where(inZones(who, "t.zone_id"))
     .orderBy("d.created_at", "desc")
     .limit(LIMIT)
@@ -76,8 +77,9 @@ export async function cardMoneyOverview(ex: Executor, who: Principal) {
     .orderBy("created_at", "desc")
     .limit(LIMIT)
     .execute();
+  const next = await nextDailyTries(ex, debts, now);
   return {
-    debts: debts.map((d) => ({ tripId: d.trip_id, riderId: d.rider_id, amount: money(d.amount_minor, d.currency), status: d.status, retries: d.retries, nextRetryAt: at(d.status === "open" ? d.next_retry_at : null), createdAt: d.created_at.toISOString(), paidAt: at(d.paid_at), ...writtenOffView(d) })),
+    debts: debts.map((d) => ({ tripId: d.trip_id, riderId: d.rider_id, amount: money(d.amount_minor, d.currency), status: d.status, retries: d.retries, nextRetryAt: at(next.get(d.debt_id) ?? null), createdAt: d.created_at.toISOString(), paidAt: at(d.paid_at), ...writtenOffView(d) })),
     disputes: disputes.map((d) => ({ disputeId: d.dispute_id, tripId: d.trip_id, amount: money(d.amount_minor, d.currency), reason: d.reason, status: d.status, createdAt: d.created_at.toISOString(), closedAt: at(d.closed_at), driverShareTaken: money(d.clawed_back_minor, d.currency) })),
     heldShares: held.map((h) => ({ payoutId: h.payout_id, tripId: h.trip_id, driverId: h.driver_id, amount: money(h.amount_minor, h.currency), kept: money(h.forfeited_minor, h.currency), reason: h.hold_reason, outcome: h.outcome, releasedAt: at(h.released_at), createdAt: h.created_at.toISOString() })),
     transfers: transfers.map((t) => ({ payoutId: t.payout_id, driverId: t.driver_id, transferId: t.transfer_id, amount: money(t.amount_minor, t.currency), reversed: money(t.reversed_minor, t.currency), createdAt: t.created_at.toISOString() })),
@@ -140,7 +142,7 @@ export async function cardAdminRoutes(app: FastifyInstance, deps: { db: Db; jwtS
   const now = () => deps.clock?.() ?? new Date();
   app.get(`${API_PREFIX}/admin/payments/card`, async (request) => {
     const who = await authenticateAdmin(request, guard, "finance.read");
-    return withCardDebtAdmin(deps.db, who, await cardMoneyOverview(deps.db, who)); // v0.18.228 debtWallet.admin
+    return withCardDebtAdmin(deps.db, who, await cardMoneyOverview(deps.db, who, now())); // v0.18.228 debtWallet.admin
   });
   app.post(`${API_PREFIX}/admin/payments/card-alerts/:alertKey/close`, async (request) => {
     const who = await authenticateAdmin(request, guard, "finance.edit");

@@ -12,6 +12,7 @@ import { moveWallet, walletBalance } from "../riders/wallet.js";
 import { moneyText } from "../rules/money.js";
 import "./cardSchema.js";
 import { dropSmallDebt } from "./cardDebtSmall.js";
+import { nextDailyTries } from "./cardDebtRetry.js";
 
 /**
  * v0.18.228 (contract.json#debtWallet; owner 2026-12-15 + 2026-12-16 Q14, Q15, W3; design D1). A card debt stays in its
@@ -38,12 +39,12 @@ async function maxTriesOf(ex: Executor, zoneId: string | null): Promise<number> 
 }
 
 /** The rider's listed card debts (open, next_payment, disputed) as CardDebt, oldest first; one currency or all. */
-export async function cardDebtsOf(ex: Executor, riderId: string, currency?: string, only?: { debtId: string }) {
+export async function cardDebtsOf(ex: Executor, riderId: string, now: Date, currency?: string, only?: { debtId: string }) {
   let q = ex
     .selectFrom("rider_card_debts as d")
     .leftJoin("trips as t", "t.trip_id", "d.trip_id")
     .leftJoin("rider_cards as c", "c.payment_method_id", "d.payment_method_id")
-    .select(["d.debt_id", "d.trip_id", "d.currency", "d.amount_minor", "d.status", "d.created_at", "d.next_retry_at", "d.last_try_at", "d.stop_reason", "t.zone_id", "c.last4"])
+    .select(["d.debt_id", "d.trip_id", "d.currency", "d.amount_minor", "d.status", "d.created_at", "d.payment_method_id", "d.retries", "d.paid_by", "d.last_try_at", "d.stop_reason", "t.zone_id", "c.last4"])
     .select((eb) => [
       eb.selectFrom("rider_card_debt_tries as r").select(sql<number>`count(*)::int`.as("n")).whereRef("r.debt_id", "=", "d.debt_id").as("tries"),
       eb.selectFrom("rider_card_debt_tries as r").select("r.result").whereRef("r.debt_id", "=", "d.debt_id").orderBy("r.n", "desc").limit(1).as("last_result"),
@@ -52,6 +53,7 @@ export async function cardDebtsOf(ex: Executor, riderId: string, currency?: stri
     .where((eb) => (only ? eb("d.debt_id", "=", only.debtId) : eb("d.status", "in", [...LISTED])));
   if (currency !== undefined) q = q.where("d.currency", "=", currency);
   const rows = await q.orderBy("d.created_at").orderBy("d.debt_id").execute();
+  const next = await nextDailyTries(ex, rows, now);
   const out = [];
   for (const r of rows) {
     out.push({
@@ -59,7 +61,7 @@ export async function cardDebtsOf(ex: Executor, riderId: string, currency?: stri
       tripId: r.trip_id,
       status: r.status,
       createdAt: r.created_at.toISOString(),
-      nextRetryAt: r.next_retry_at ? r.next_retry_at.toISOString() : null,
+      nextRetryAt: next.get(r.debt_id)?.toISOString() ?? null,
       tries: Number(r.tries ?? 0),
       maxTries: await maxTriesOf(ex, r.zone_id ?? null),
       lastTryAt: r.last_try_at ? r.last_try_at.toISOString() : null,
@@ -78,9 +80,9 @@ const counted = (d: { status: string; amount: Money }) => ((COUNTED as readonly 
  * the open + next_payment card debts of that currency, and cardDebt { total, debts[] } is added (a disputed debt is
  * listed, not counted). Any older app (or no X-Contract-Version) gets the wallet exactly as before.
  */
-export async function withCardDebtView<W extends { balance: Money; balances: Money[] }>(ex: Executor, riderId: string, wallet: W, contractVersion: unknown): Promise<W> {
+export async function withCardDebtView<W extends { balance: Money; balances: Money[] }>(ex: Executor, riderId: string, wallet: W, contractVersion: unknown, now: Date): Promise<W> {
   if (!contractAtLeast(contractVersion, CARD_DEBT_WALLET_SINCE)) return wallet;
-  const debts = await cardDebtsOf(ex, riderId);
+  const debts = await cardDebtsOf(ex, riderId, now);
   if (debts.length === 0) return wallet;
   const owed = new Map<string, number>();
   for (const d of debts) owed.set(d.amount.currency, (owed.get(d.amount.currency) ?? 0) + counted(d));

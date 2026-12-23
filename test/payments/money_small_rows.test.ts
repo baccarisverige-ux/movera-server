@@ -104,6 +104,49 @@ describe("a payment by Stripe whose message never came", () => {
     expect([wrong, euro, gone].map((f) => reads(f.id)), "final answers are read once").toEqual([1, 1, 1]);
   });
 
+  /** The fee is paid and recorded; then an admin asks its refund, and the message charge.refunded never comes. */
+  async function refundAsked(more: { paid_twice?: boolean; overpaid_minor?: number } = {}) {
+    const { tripId, id } = await openFee({ status: "succeeded", received: 6500 });
+    await cardJobRun(db(), at(6 * MIN));
+    await db().updateTable("stripe_payments").set({ status: "refund_pending", refund_id: "re_1", ...more }).where("payment_intent_id", "=", id).execute();
+    return { tripId, id };
+  }
+
+  it("a refund whose message never came: recorded once, and the fee is not owed again", async () => {
+    const { tripId, id } = await refundAsked();
+    await cardJobRun(db(), at(30 * MIN));
+    expect([(await row(id)).status, await fee(tripId)], "nothing given back yet").toEqual(["refund_pending", "paid"]);
+    fake.givenBack.set(id, 6500);
+    await cardJobRun(db(), at(DAY));
+    expect([(await row(id)).status, (await row(id)).refunded_at, await fee(tripId)]).toEqual(["refunded", at(DAY), "refunded"]);
+    const asked = fake.ops("refunded_of").length;
+    await cardJobRun(db(), at(3 * DAY));
+    expect(fake.ops("refunded_of").length, "never read again").toBe(asked);
+    expect(await entries(), "a card refund moves no wallet money").toEqual([-6500, 6500]);
+  });
+
+  it("only the overpaid part was asked back: refunded, the fee stays paid; another amount changes nothing", async () => {
+    const part = await refundAsked({ paid_twice: true, overpaid_minor: 1500 });
+    fake.givenBack.set(part.id, 1000);
+    await cardJobRun(db(), at(30 * MIN));
+    expect((await row(part.id)).status).toBe("refund_pending");
+    fake.givenBack.set(part.id, 1500);
+    await cardJobRun(db(), at(DAY));
+    expect([(await row(part.id)).status, await fee(part.tripId)]).toEqual(["refunded", "paid"]);
+  });
+
+  it("what Stripe gave back is read from the payment's own charge", async () => {
+    const { stripeFromEnv } = await import("../../src/payments/stripe.js");
+    let asked = "";
+    const fetcher = (async (url: string) => {
+      asked = url;
+      return new Response(JSON.stringify({ id: "pi_b", status: "succeeded", amount: 6500, currency: "sek", latest_charge: { id: "ch_b", amount_refunded: 1500, currency: "sek" } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const s = stripeFromEnv({ MOVERA_ENV: "staging", STRIPE_SECRET_KEY: "sk_test_FAKE", STRIPE_PUBLISHABLE_KEY: "pk_test_FAKE", STRIPE_WEBHOOK_SECRET: "whsec_FAKE" }, fetcher)!;
+    expect(await s.card!.refundedOf("pi_b")).toEqual({ amountRefundedMinor: 1500, currency: "SEK" });
+    expect(asked).toContain("payment_intents/pi_b?expand[]=latest_charge");
+  });
+
   it("cancelled or failed here but paid at Stripe: the money counts", async () => {
     for (const local of ["canceled", "failed"]) {
       const { tripId, id } = await openFee({ status: "succeeded", received: 6500 }, local);
