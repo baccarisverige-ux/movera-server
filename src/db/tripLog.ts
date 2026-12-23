@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { withHoldSum } from "../payments/holdSum.js";
 import { callSettingsFor } from "../calls/settings.js";
 import { ApiError, notFound } from "../http/errors.js";
 import { newId } from "../ids.js";
@@ -145,7 +146,8 @@ export async function appendTripEvent(trx: Trx, event: NewTripEvent): Promise<Ap
       kind: event.kind,
       version: event.version,
       occurred_at: event.occurredAt ?? new Date(),
-      projection: json(await withCallsOnEvent(trx, bumped.zone_id, event.projection)),
+      // v0.18.252 L-HOLD-SUM: the stream's cardHold is the sum of the holds, as the rider's reads.
+      projection: json(await withHoldSum(trx, await withCallsOnEvent(trx, bumped.zone_id, event.projection))),
       location: json(event.location),
       eta_seconds: event.etaSeconds ?? null,
       eta: json(event.eta),
