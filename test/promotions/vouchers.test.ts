@@ -1,7 +1,9 @@
 import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { freshDatabase, type TestDatabase } from "../support/db.js";
-import { insertRider } from "../support/seed.js";
+import { insertRider, insertTrip } from "../support/seed.js";
+import { debtsByCurrency, feeIntoWallet } from "../../src/riders/debt.js";
+import { creditWallet } from "../../src/riders/wallet.js";
 import { createVoucher, redeemVoucher, type VoucherInput } from "../../src/promotions/vouchers.js";
 import { listVouchers } from "../../src/promotions/voucherList.js";
 import { NOW } from "./fixtures/world.js";
@@ -82,6 +84,52 @@ describe("vouchers (wallet credit)", () => {
       await expect(redeem(rider, code)).rejects.toMatchObject({ code: "invalid_request", options: { reason: "voucher_invalid" } });
     }
     expect((await wallet(rider)).balance).toBe(5000);
+  });
+});
+
+describe("a voucher on a wallet below 0 (L-VOUCHER-NEG-WALLET)", () => {
+  /** Two unpaid fees of 40 and 25 kr, the older one first: the wallet stands at -65.00. */
+  async function owing(): Promise<{ rider: string; older: string; newer: string }> {
+    const rider = await insertRider(database.db);
+    const fee = async (amountMinor: number, daysAgo: number) => {
+      const tripId = await insertTrip(database.db, rider, { status: "cancelled_by_rider" });
+      const at = new Date(NOW.getTime() - daysAgo * 86_400_000);
+      await database.db.transaction().execute(async (trx) => {
+        await trx.insertInto("rider_fees").values({ trip_id: tripId, rider_id: rider, kind: "cancel", currency: "SEK", amount_minor: amountMinor, status: "owed", created_at: at }).execute();
+        await feeIntoWallet(trx, { tripId, riderId: rider, amount: { amountMinor, currency: "SEK" }, at }, at);
+      });
+      return tripId;
+    };
+    return { rider, older: await fee(4000, 2), newer: await fee(2500, 1) };
+  }
+  const statusOf = async (tripId: string) => (await database.db.selectFrom("rider_fees").select("status").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).status;
+
+  it("covers every fee: the fees are paid in the records, as an admin's credit does, and nothing is owed", async () => {
+    await make("NEG-100", { amountMinor: 10_000 });
+    const { rider, older, newer } = await owing();
+    expect(await redeem(rider, "NEG-100")).toMatchObject({ credited: { amountMinor: 10_000 }, balance: { amountMinor: 3500 }, alreadyRedeemed: false });
+    expect([await statusOf(older), await statusOf(newer)]).toEqual(["paid", "paid"]);
+    expect(await debtsByCurrency(database.db, rider)).toEqual([]);
+    expect((await wallet(rider)).entries.map((e) => [e.kind, Number(e.amount_minor)])).toEqual([["fee", -4000], ["fee", -2500], ["adjustment", 10_000]]);
+    await redeem(rider, "NEG-100");
+    expect((await wallet(rider)).balance).toBe(3500);
+  });
+
+  it("covers only the oldest fee: that one is paid, the other stays owed, and the debt is what is left", async () => {
+    await make("NEG-40", { amountMinor: 4000 });
+    const { rider, older, newer } = await owing();
+    expect((await redeem(rider, "NEG-40")).balance.amountMinor).toBe(-2500);
+    expect([await statusOf(older), await statusOf(newer)]).toEqual(["paid", "owed"]);
+    expect(await debtsByCurrency(database.db, rider)).toMatchObject([{ amountMinor: 2500, currency: "SEK", sourceTripId: newer }]);
+  });
+
+  it.each([1000, 4000, 5000, 6500, 9000])("a voucher of %i leaves the records exactly as an admin's credit of the same amount", async (amountMinor) => {
+    await make(`NEG-SAME-${amountMinor}`, { amountMinor });
+    const [byVoucher, byAdmin] = [await owing(), await owing()];
+    await redeem(byVoucher.rider, `NEG-SAME-${amountMinor}`);
+    await database.db.transaction().execute((trx) => creditWallet(trx, byAdmin.rider, { amountMinor, currency: "SEK" }, null, NOW, "adjustment"));
+    const seen = async (r: typeof byAdmin) => ({ ...(await wallet(r.rider)), fees: [await statusOf(r.older), await statusOf(r.newer)] });
+    expect(await seen(byVoucher)).toEqual(await seen(byAdmin));
   });
 });
 
