@@ -106,6 +106,14 @@ export async function releaseHold(trx: Trx, where: { tripId?: string; quoteId?: 
 }
 
 /**
+ * A booked ride moved to a new time gives its discount back (its budget and its ride) before the discount of the new time's
+ * price is held. The old row stays, released and without the ride: a ride has one hold row (promotion_holds.trip_id).
+ */
+export async function giveBackForNewTime(trx: Trx, tripId: string, now: Date): Promise<void> {
+  if (await releaseHold(trx, { tripId }, "rescheduled", now)) await sql`UPDATE promotion_holds SET trip_id = NULL WHERE trip_id = ${tripId} AND state = 'released'`.execute(trx);
+}
+
+/**
  * At board (the driver is known; before Lane B fixes the Movera credit): refuse the discount when rider and driver share
  * a phone, an account or a device. Refused = released; b2 then drops the discount line before fixMoveraCredit, so the
  * rider pays the full fare and nothing is credited.
