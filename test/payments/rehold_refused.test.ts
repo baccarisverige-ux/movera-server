@@ -178,7 +178,7 @@ describe("decision 122: a refused new hold before pickup", () => {
     expect((await row(id)).payment_method).toBe("cash");
     // Stripe made a hold for the ride's last renewal try whose answer was lost: it is found and cancelled.
     fake.state.declineHold = false;
-    const made = await fake.api.card!.hold({ amountMinor: 100, currency: "SEK", customerId: `cus_${rider.id}`, paymentMethodId: `pm_card__${rider.id}`, metadata: { purpose: "ride_fare", tripId: id, riderId: rider.id, renewal: "1", op: "late" }, idempotencyKey: "late", offSession: true });
+    const made = await fake.api.card!.hold({ amountMinor: 100, currency: "SEK", customerId: `cus_${rider.id}`, paymentMethodId: `pm_card__${rider.id}`, metadata: { purpose: "ride_fare", tripId: id, riderId: rider.id, renewal: "1", op: `ride_hold:${id}:late` }, idempotencyKey: `ride_hold:${id}:late`, offSession: true });
     await db().insertInto("card_ops").values({ op_key: `ride_hold:${id}:late`, kind: "hold", ref_id: id, status: "pending", stripe_id: null, result: null, payload: null, created_at: at(pickup, 2.5), done_at: null }).execute();
     fake.calls.length = 0;
     await sweep(at(pickup, 1.5));
