@@ -445,6 +445,17 @@ async function applyWhileSearching(trx: Trx, trip: TripRow, quote: { route_quote
   return changed;
 }
 
+/** After boarding: would the change give a smaller discount than its price showed her? (Before boarding the rise is held.) */
+async function smallerThanShown(trx: Trx, trip: TripRow, change: RouteChange): Promise<boolean> {
+  if (trip.boarded_at === null) return false;
+  const quote = await trx.selectFrom("route_quotes").select(["total_minor", "fare_lines", "driver_earnings_minor"]).where("route_quote_id", "=", change.routeQuoteId).executeTakeFirst();
+  if (!quote) return false;
+  const shown = moveraDiscountOf(quote.fare_lines);
+  if (shown <= 0) return false;
+  const lines = await routeChangeLines(trx, trip, quote.fare_lines as FareLine[], commissionAfter(trip, Number(quote.total_minor), quote.fare_lines, Number(quote.driver_earnings_minor)));
+  return moveraDiscountOf(lines) < shown;
+}
+
 /** POST /trips/{tripId}/route-change/accept | refuse (driver) | withdraw (rider). */
 export async function answerRouteChange(trx: Trx, who: { actor: "driver" | "rider"; subjectId: string }, tripId: string, verb: "accept" | "refuse" | "withdraw", body: { expectedVersion: number; changeId: string }, now: Date): Promise<TripRow> {
   const trip = await lockOwnTrip(trx, tripId, who);
@@ -459,6 +470,14 @@ export async function answerRouteChange(trx: Trx, who: { actor: "driver" | "ride
   // accepted (409 route_change_off); refuse / withdraw still work, and the timer marks it expired at answerBy.
   if (verb === "accept" && !(await routeChangeSettings(trx, trip.zone_id)).on) throw conflict("route_change_off", "Changing the route was switched off.", trip, who.actor);
   await cancelTimer(trx, ROUTE_CHANGE_EXPIRE, `${tripId}|${change.changeId}`);
+  if (verb === "accept" && (await smallerThanShown(trx, trip, change))) {
+    // K's order (a rider never pays more than she confirmed): she boarded before the yes and the discount fixed at
+    // boarding is smaller than the change showed her: the change is not made (it ends as run out; the ride keeps its
+    // route and price) and she asks for a new price.
+    await releaseExtraHold(trx, tripId, change.changeId);
+    await releaseRise(trx, { tripId, toMinor: moveraDiscountOf(trip.fare_lines), now });
+    return touchTrip(trx, trip, { route_change: JSON.stringify({ ...change, status: "expired", answeredAt: now.toISOString(), answeredBy: "system" }) }, now);
+  }
   if (verb === "accept") return applyChange(trx, trip, change, "driver", now);
   const status = verb === "refuse" ? "refused" : "withdrawn";
   await releaseExtraHold(trx, tripId, change.changeId);

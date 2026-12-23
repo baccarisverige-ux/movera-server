@@ -37,7 +37,7 @@ import { streamTrip } from "../realtime/streams.js";
 import { shareLiveLocation } from "./liveLocation.js";
 import { readOwnTrip } from "./commands.js";
 import { DriverCancelBody, driverCancel } from "./rideRoutes.js";
-import { activeTrip, createTrip, dropUnusedBookingHold, prepareBookingHold, getTrip, movePickup, asksRaiseHold, prepareRaise, raisePrice, riderCancel, riderTrips, setCancelReason, riderOnTheWay, withDriverPosition } from "./service.js";
+import { activeTrip, createTrip, dropUnusedBookingHold, prepareBookingHold, getTrip, movePickup, asksRaiseHold, prepareRaise, raisePrice, riderCancel, riderTrips, setCancelReason, riderOnTheWay, withDriverPosition, prepareMovedPickup } from "./service.js";
 
 /** contract §3, §7: trips for the rider (with the deprecated /rides aliases), the rider profile, payment methods. */
 
@@ -168,12 +168,14 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
     // cancelled at once (and by the orphan sweep).
     const placed = switchBody ? await prepareSwitchHold(deps.db, who.subjectId, id, switchBody, deps.paymentMethods, now()) : null;
     const extra = routeBody ? await prepareExtraHold(deps.db, who.subjectId, id, routeBody.routeQuoteId, now(), routeBody.paymentIntentId) : null;
+    // The road line of a moved pickup is asked here too: no row lock while Google answers.
+    const line = switchBody || routeBody ? null : await prepareMovedPickup(deps.db, who.subjectId, id, raw, now(), deps.traffic);
     const run = (trx: Parameters<typeof movePickup>[0]) =>
       switchBody
         ? switchPaymentMethod(trx, who.subjectId, id, switchBody, deps.paymentMethods, now(), placed)
         : routeBody
         ? requestRouteChange(trx, who.subjectId, id, routeBody, now(), extra)
-        : movePickup(trx, who.subjectId, id, raw, now());
+        : movePickup(trx, who.subjectId, id, raw, now(), line);
     try {
       const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await run(trx), "rider", { now: now() }) }));
       return result.body;

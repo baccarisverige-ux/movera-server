@@ -8,6 +8,7 @@ import { sendBankNotices } from "../payments/bankChange.js";
 import { runPayoutSchedules } from "../payments/bankPayoutSchedule.js";
 import { sendApprovedFeeRefunds } from "../admin/secondApproval.js";
 import { cancelOrphanHolds, cardFlows, cardSweep } from "../payments/rideCard.js";
+import { rereadStripePayments } from "../payments/stripePaymentReread.js";
 import type { TimerHandler } from "./timers.js";
 
 /**
@@ -71,6 +72,8 @@ async function cardJobParts(db: Db, now: Date): Promise<void> {
     ["payoutSchedules", () => runPayoutSchedules(db, now)],
     // v0.18.226 (contract.json#adminApproval): fee refunds a second admin approved, through the outbox (once each).
     ["approvedFeeRefunds", () => sendApprovedFeeRefunds(db, now)],
+    // L-FEE-WEBHOOK-ONLY: a fee or driver invoice paid at Stripe whose message never came.
+    ["paymentsReread", () => rereadStripePayments(db, now)],
     // Fable security M9: card payments on without the Connect webhook secret = one card alert.
     ["health", () => cardHealth(db, now)],
     // v0.18.230 (contract.json#debtWallet.erasedRider): an erased rider's card debt is written off once its tries are over

@@ -45,7 +45,7 @@ beforeAll(async () => {
   await database.db.insertInto("config_live").values({ doc: "dispatch", zone_id: "Z001", version: 1, document: JSON.stringify(doc), published_at: clock.now, published_by: null }).execute();
   for (const [i, [at, drop, km, two]] of CASES.entries()) {
     const made = await database.db.transaction().execute((trx) =>
-      seedDriver(trx, { phone: `+467099900${String(i).padStart(2, "0")}`, firstName: `Box ${i}`, make: "Volvo", model: "V60", year: 2021, color: "Black", plate: `BOX${String(i).padStart(3, "0")}`, categoryIds: ["economy"], zoneIds: ["Z001", "Z002"] }, clock.now),
+      seedDriver(trx, { phone: `+467017406${40 + i}`, firstName: `Box ${i}`, make: "Volvo", model: "V60", year: 2021, color: "Black", plate: `BOX${String(i).padStart(3, "0")}`, categoryIds: ["economy"], zoneIds: ["Z001", "Z002"] }, clock.now),
     );
     ids.push(made.driverId);
     await database.db.updateTable("drivers").set({ online_status: drop ? "on_trip" : "online", last_free_at: clock.now }).where("driver_id", "=", made.driverId).execute();

@@ -88,7 +88,7 @@ describe("the pickup is moved while the driver is on the way", () => {
     }
   });
 
-  it("one move asks Google once; it is not counted as a re-route", async () => {
+  it("one move asks Google for the driver's road and for the line of the ride, once each; neither is counted as a re-route", async () => {
     const { tripId } = await w.accepted();
     const before = await counts(tripId);
     w.google.calls = 0;
@@ -98,11 +98,11 @@ describe("the pickup is moved while the driver is on the way", () => {
     await w.advance(30);
     await w.moveTo(FAR);
     await w.advance(30);
-    expect(w.google.calls).toBe(1);
-    expect(await counts(tripId)).toEqual({ google_route_calls: before.google_route_calls + 1, route_reroutes: before.route_reroutes });
+    expect(w.google.calls).toBe(2);
+    expect(await counts(tripId)).toEqual({ google_route_calls: before.google_route_calls + 2, route_reroutes: before.route_reroutes });
   });
 
-  it("a second move within 60 seconds: the road goes to the second pickup, and both calls are counted", async () => {
+  it("a second move within 60 seconds: the road goes to the second pickup, and every call is counted", async () => {
     const { tripId } = await w.accepted();
     const before = await counts(tripId);
     for (const to of [MOVED, MOVED_BACK]) {
@@ -110,27 +110,28 @@ describe("the pickup is moved while the driver is on the way", () => {
       expect(meters(roadEnd(await w.nav(FAR, to))!, to)).toBeLessThan(5);
       w.wait(5);
     }
-    expect((await counts(tripId)).google_route_calls).toBe(before.google_route_calls + 2);
+    expect((await counts(tripId)).google_route_calls).toBe(before.google_route_calls + 4);
   });
 
-  it("no driver yet: the pickup moves and Google is not asked; the first road goes to the new pickup", async () => {
+  it("no driver yet: the pickup moves and Google is asked for the line of the ride only; the first road goes to the new pickup", async () => {
     const quote = (await call(w.app, "POST", "/quotes", w.rider(), { pickup: NORRMALM, dropoff: SODERMALM, stops: [], categoryIds: ["economy"] })).json().quotes[0];
     const tripId = (await call(w.app, "POST", "/trips", w.rider(), { quoteId: quote.quoteId, categoryId: "economy", pickup: NORRMALM, dropoff: SODERMALM, stops: [], kind: "live", paymentMethod: "cash" })).json().tripId as string;
     w.google.calls = 0;
     await move(tripId, MOVED);
-    expect(w.google.calls).toBe(0);
+    expect(w.google.calls).toBe(1);
     await w.worker.runDue();
     const [offer] = (await call(w.app, "GET", "/driver/offers", w.driver.headers)).json().items;
     expect((await call(w.app, "POST", `/offers/${offer.offerId}/accept`, w.driver.headers, { expectedVersion: offer.version })).statusCode).toBe(200);
     await w.worker.runDue();
     expect(meters(end((await read(tripId)).leg!.polyline), MOVED)).toBeLessThan(5);
-    expect(w.google.calls).toBe(1);
+    expect(w.google.calls).toBe(2);
   });
 
   it("many moves stay under the trip's limit of Google calls, and never show the road to an old pickup", async () => {
     const { tripId } = await w.accepted();
-    // One call is left for this trip.
-    await w.database.db.updateTable("trips").set({ google_route_calls: MAX_CALLS_PER_TRIP_DEFAULT - 1 } as never).where("trip_id", "=", tripId).execute();
+    // One call is left for the way to the pickup; the rest is kept for the way to the drop-off.
+    const limit = MAX_CALLS_PER_TRIP_DEFAULT - Math.floor(MAX_CALLS_PER_TRIP_DEFAULT / 4);
+    await w.database.db.updateTable("trips").set({ google_route_calls: limit - 1 } as never).where("trip_id", "=", tripId).execute();
     w.google.calls = 0;
     let first: typeof MOVED | undefined = MOVED;
     for (const to of [MOVED, MOVED_BACK, MOVED, MOVED_BACK]) {
@@ -146,7 +147,7 @@ describe("the pickup is moved while the driver is on the way", () => {
       await w.moveTo(FAR);
     }
     expect(w.google.calls).toBe(1);
-    expect((await counts(tripId)).google_route_calls).toBe(MAX_CALLS_PER_TRIP_DEFAULT);
+    expect((await counts(tripId)).google_route_calls).toBe(limit);
   });
 
   it("a Google answer for the old pickup that arrives after the move is not kept (arrival time)", async () => {

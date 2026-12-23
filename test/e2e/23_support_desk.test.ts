@@ -355,7 +355,7 @@ describe("B1.33: a zone-less ticket can be assigned and auto-sorted to its count
   };
 
   it("a zone-less SE ticket goes to an SE-zone support admin, not to an FR-only one; audited", async () => {
-    const id = await zoneLess("+46709990001");
+    const id = await zoneLess("+46701740698");
     expect((await sim.db.selectFrom("support_tickets").select("country").where("ticket_id", "=", id).executeTakeFirstOrThrow()).country).toBe("SE");
     const seLead = await sim.admin("support", ["Z001"]);
     const seAgent2 = await sim.admin("support", ["Z001"]);
@@ -382,17 +382,17 @@ describe("B1.33: a zone-less ticket can be assigned and auto-sorted to its count
     const se = (await owner.get("/admin/support/settings?country=SE")).body;
     const lostAgent = await sim.admin("support", ["Z001"]);
     expect((await putSettings(owner, { ...se, topics: se["topics"].map((x: Json) => (x["code"] === "lost_item" ? { ...x, assignTo: lostAgent.id } : x)) })).status).toBe(200);
-    const id = await zoneLess("+46709990002", "lost_item");
+    const id = await zoneLess("+46701740699", "lost_item");
     expect((await owner.get(`/admin/tickets/${id}`)).body["assignedTo"]).toMatchObject({ adminId: lostAgent.id });
     // v0.18.231: a ticket without a country (unknown prefix) is Sweden's, so it is sorted by Sweden's topics too
-    const noCountry = await zoneLess("+4930999001", "lost_item");
+    const noCountry = await zoneLess("+493023125001", "lost_item");
     expect((await sim.db.selectFrom("support_tickets").select("country").where("ticket_id", "=", noCountry).executeTakeFirstOrThrow()).country).toBeNull();
     expect((await owner.get(`/admin/tickets/${noCountry}`)).body["assignedTo"]).toMatchObject({ adminId: lostAgent.id });
     await putSettings(owner, se);
   });
 
   it("a ticket without a country is the Swedish team's (v0.18.231, supportDesk.fallbackCountry)", async () => {
-    const id = await zoneLess("+4930999002");
+    const id = await zoneLess("+493023125002");
     const seAgent = await sim.admin("support", ["Z001"]);
     const frAgent = await sim.admin("support", ["FR-PC"]);
     expect((await frAgent.get(`/admin/tickets/${id}`)).body["reason"]).toBe("zone_out_of_scope");

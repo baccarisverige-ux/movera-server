@@ -1,0 +1,153 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { cardJobRun } from "../../src/jobs/cardSweep.js";
+import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
+import { feeIntoWallet } from "../../src/riders/debt.js";
+import { PLACES, Sim, type Rider } from "../e2e/harness.js";
+import { insertTrip } from "../support/seed.js";
+import { cardFake } from "./cardFake.js";
+
+/**
+ * Two small payment rows (2026-12-22), through the real card job:
+ *   - a fee or a driver's invoice paid at Stripe whose message to the server never came is read again and recorded once;
+ *   - a rider whose rides again and again leave a card part under Stripe's smallest charge: one alert in 30 days.
+ */
+const fake = cardFake();
+let sim: Sim;
+let rider: Rider;
+const db = () => sim.database.db;
+const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
+const at = (ms: number) => new Date(sim.clock.now.getTime() + ms);
+
+beforeAll(async () => {
+  sim = await Sim.start({ stripe: fake.api });
+  rider = await sim.rider(0);
+  await sim.driver(0, PLACES.nearSergels);
+});
+afterAll(async () => {
+  setCardStripe(null);
+  await sim.stop();
+});
+beforeEach(async () => {
+  fake.reset();
+  setCardStripe(fake.api);
+  for (const t of ["stripe_events", "stripe_payments", "wallet_entries", "rider_wallets", "rider_fees", "rider_card_debts", "card_alerts", "card_job_failures"] as const) await db().deleteFrom(t).execute();
+});
+
+describe("a payment by Stripe whose message never came", () => {
+  let n = 0;
+  type Stripe = { status: string; received?: number; currency?: string };
+  /** A 65 kr fee with an open payment, as POST /rider/fees/{tripId}/pay leaves it; `there` = how it stands at Stripe. */
+  async function openFee(there: Stripe | null, local = "requires_payment") {
+    const tripId = await insertTrip(db(), rider.id, { status: "cancelled_by_rider" });
+    const now = sim.clock.now;
+    await db().updateTable("trips").set({ zone_id: "Z001", cancellation: JSON.stringify({ fee: { amountMinor: 6500, currency: "SEK" }, feeStatus: "owed" }) }).where("trip_id", "=", tripId).execute();
+    await db().transaction().execute(async (trx) => {
+      await trx.insertInto("rider_fees").values({ trip_id: tripId, rider_id: rider.id, kind: "cancel", currency: "SEK", amount_minor: 6500, status: "owed", created_at: now }).execute();
+      await feeIntoWallet(trx, { tripId, riderId: rider.id, amount: { amountMinor: 6500, currency: "SEK" }, at: now }, now);
+    });
+    return { tripId, id: await payment("rider_fee", rider.id, tripId, 6500, there, local) };
+  }
+  async function payment(purpose: "rider_fee" | "driver_invoice", subject: string, ref: string, amount: number, there: Stripe | null, local = "requires_payment") {
+    const id = `pi_small_${++n}`;
+    await db().insertInto("stripe_payments").values({ payment_intent_id: id, purpose, subject_id: subject, ref_id: ref, currency: "SEK", amount_minor: amount, status: local as never, client_secret: null, refund_id: null, created_at: sim.clock.now, paid_at: null, refunded_at: null }).execute();
+    if (there) fake.holds.push({ id, status: there.status, amountMinor: amount, currency: there.currency ?? "SEK", paymentMethodId: null, metadata: {}, clientSecret: "x", ...(there.received === undefined ? {} : { amountReceivedMinor: there.received }) });
+    return id;
+  }
+  const row = (id: string) => db().selectFrom("stripe_payments").selectAll().where("payment_intent_id", "=", id).executeTakeFirstOrThrow();
+  const fee = async (tripId: string) => (await db().selectFrom("rider_fees").select("status").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).status;
+  const reads = (id: string) => fake.ops("retrieve").filter((c) => c["id"] === id).length;
+  const entries = async () => (await db().selectFrom("wallet_entries").select("amount_minor").where("rider_id", "=", rider.id).execute()).map((e) => Number(e.amount_minor)).sort((a, b) => a - b);
+
+  it("paid at Stripe: the card job records the fee as paid, once; the message that comes later changes nothing", async () => {
+    const { tripId, id } = await openFee({ status: "succeeded", received: 6500 });
+    await cardJobRun(db(), at(1 * MIN));
+    expect([await fee(tripId), reads(id)], "the message normally comes first").toEqual(["owed", 0]);
+    await cardJobRun(db(), at(6 * MIN));
+    expect(await fee(tripId)).toBe("paid");
+    expect(await row(id)).toMatchObject({ status: "succeeded", paid_twice: false });
+    expect(await entries()).toEqual([-6500, 6500]);
+    for (const m of [10, 600, 6000]) await cardJobRun(db(), at(m * MIN));
+    const { handleStripeEvent } = await import("../../src/payments/stripeWebhook.js");
+    const { riderFeeUse } = await import("../../src/riders/feeStripe.js");
+    await db().transaction().execute((trx) => handleStripeEvent(trx, { rider_fee: riderFeeUse }, { id: "evt_late", type: "payment_intent.succeeded", data: { object: { id, amount_received: 6500, currency: "sek" } } } as never, at(7000 * MIN)));
+    expect(await entries()).toEqual([-6500, 6500]);
+    expect(reads(id), "read once, then never again").toBe(1);
+  });
+
+  it("the driver's invoice payment too: money above what he owes is marked for the admin", async () => {
+    const driverId = (await db().selectFrom("drivers").select("driver_id").executeTakeFirstOrThrow()).driver_id;
+    const id = await payment("driver_invoice", driverId, "ref-1", 5000, { status: "succeeded", received: 5000 });
+    await cardJobRun(db(), at(6 * MIN));
+    expect(await row(id)).toMatchObject({ status: "succeeded", paid_twice: true, overpaid_minor: "5000" });
+  });
+
+  it("still open: read again, but less and less often; paid later: recorded", async () => {
+    const { tripId, id } = await openFee({ status: "requires_payment_method" });
+    for (let m = 0; m <= 2 * 24 * 60; m += 30) await cardJobRun(db(), at(m * MIN));
+    expect([await fee(tripId), (await row(id)).status]).toEqual(["owed", "requires_payment"]);
+    expect(reads(id)).toBeGreaterThan(3);
+    expect(reads(id)).toBeLessThan(30);
+    Object.assign(fake.holds.find((h) => h.id === id)!, { status: "succeeded", amountReceivedMinor: 6500 });
+    await cardJobRun(db(), at(3 * DAY));
+    expect(await fee(tripId)).toBe("paid");
+  });
+
+  it("another amount or currency at Stripe: no fee changes, marked for the admin; cancelled there: cancelled here", async () => {
+    const wrong = await openFee({ status: "succeeded", received: 6400 });
+    const euro = await openFee({ status: "succeeded", received: 6500, currency: "EUR" });
+    const gone = await openFee({ status: "canceled" });
+    await cardJobRun(db(), at(6 * MIN));
+    for (const f of [wrong, euro]) expect([await fee(f.tripId), (await row(f.id)).amount_mismatch]).toEqual(["owed", true]);
+    expect([await fee(gone.tripId), (await row(gone.id)).status]).toEqual(["owed", "canceled"]);
+    for (const m of [400, 4000]) await cardJobRun(db(), at(m * MIN));
+    expect([wrong, euro, gone].map((f) => reads(f.id)), "final answers are read once").toEqual([1, 1, 1]);
+  });
+
+  it("cancelled or failed here but paid at Stripe: the money counts", async () => {
+    for (const local of ["canceled", "failed"]) {
+      const { tripId, id } = await openFee({ status: "succeeded", received: 6500 }, local);
+      await cardJobRun(db(), at(6 * MIN));
+      expect([await fee(tripId), (await row(id)).status], local).toEqual(["paid", "succeeded"]);
+    }
+  });
+
+  it("no answer, or a payment Stripe does not know: nothing changes, no alert, and the others go on", async () => {
+    const unknown = await openFee(null);
+    const paid = await openFee({ status: "succeeded", received: 6500 });
+    fake.state.retrieveOutages = 2;
+    await cardJobRun(db(), at(6 * MIN));
+    expect([await fee(unknown.tripId), await fee(paid.tripId)]).toEqual(["owed", "owed"]);
+    await cardJobRun(db(), at(30 * MIN));
+    expect([await fee(unknown.tripId), (await row(unknown.id)).status, await fee(paid.tripId)]).toEqual(["owed", "requires_payment", "paid"]);
+    expect(await db().selectFrom("card_alerts").select("title").execute()).toEqual([]);
+  });
+});
+
+describe("a card part under Stripe's smallest charge, again and again", () => {
+  /** An ended ride whose card part of `amount` was refused or too small: the open debt the job then drops. */
+  async function small(amount: number, days: number, who = rider.id) {
+    const tripId = await insertTrip(db(), who, { status: "completed" });
+    await db().updateTable("trips").set({ zone_id: "Z001" }).where("trip_id", "=", tripId).execute();
+    await db().insertInto("rider_card_debts").values({ debt_id: `cdb_${tripId}`, rider_id: who, trip_id: tripId, currency: "SEK", amount_minor: amount, status: "open", created_at: at(days * DAY) } as never).execute();
+    await cardSweep(db(), at(days * DAY));
+  }
+  const alerts = async () => (await db().selectFrom("card_alerts").select(["title", "detail"]).where("alert_key", "like", "small_card_parts:%").execute());
+
+  it("the fifth within 30 days: one alert with the count and the sum; the sixth adds none; spread out or another rider: none", async () => {
+    for (let i = 0; i < 4; i++) await small(200, i);
+    expect(await alerts()).toEqual([]);
+    const other = await sim.rider(1);
+    await small(200, 4, other.id);
+    expect(await alerts()).toEqual([]);
+    await small(250, 4);
+    expect(await alerts()).toEqual([{ title: "A rider often leaves a card part too small to charge", detail: `${rider.id}: 5 rides in 30 days, 10.50 SEK carried by Movera` }]);
+    await small(200, 5);
+    expect(await alerts()).toHaveLength(1);
+  });
+
+  it("five rides over more than 30 days: no alert", async () => {
+    for (let i = 0; i < 5; i++) await small(200, i * 10);
+    expect(await alerts()).toEqual([]);
+  });
+});

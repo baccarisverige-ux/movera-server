@@ -225,18 +225,24 @@ describe("a route change: the discount on the price is the one she gets", () => 
     expect(lineOf((await routePrice(tripId, LONG, [BROMMA]))["fareLines"])).toBe(discount);
   });
 
-  it("confirmed before boarding, the driver says yes after it: the ride shows the discount fixed at boarding, and ends with it", async () => {
+  it("confirmed before boarding, the driver says yes after it: the discount would be smaller than she was shown, so the change is not made and she takes a new price (K)", async () => {
     const before = await totals();
-    const { tripId, discount } = await ride("cash");
+    const { tripId, full, discount } = await ride("cash");
     await drive(driver, tripId, "arrived");
     const quote = await routePrice(tripId, LONG, [BROMMA]);
+    expect(lineOf(quote["fareLines"])).toBeGreaterThan(discount);
     expect((await confirm(tripId, quote)).status).toBe(200);
     await drive(driver, tripId, "rider_onboard");
     await driverSaysYes(tripId);
     const trip = await rider.trip(tripId);
-    expect([minor(trip["fare"]), lineOf(trip["fareLines"])]).toEqual([minor(quote["total"]), discount]);
+    expect(trip["routeChange"]["status"], "not made: it ends as run out").toBe("expired");
+    expect([minor(trip["fare"]), lineOf(trip["fareLines"])], "the route and price she had").toEqual([full, discount]);
+    expect(await totals(), "the rise is back").toEqual({ paid: before.paid, held: before.held + discount });
+    // She asks again: the new price shows the discount fixed at boarding, and that is what she pays.
+    const again = await change(tripId, LONG, [BROMMA]);
+    expect(lineOf(again["fareLines"])).toBe(discount);
     await drive(driver, tripId, "in_trip");
-    await endsAs(tripId, "cash", { total: trip["fare"], fareLines: trip["fareLines"] }, before);
+    await endsAs(tripId, "cash", again, before);
   });
   /** ANSWERS-F 22:10 (2): the promotion's budget runs out in the middle of a route change. Nothing below zero. */
   const room = async () => Number((await sql<{ room: string }>`SELECT budget_minor - paid_minor - held_minor AS room FROM promotions WHERE promotion_id = ${promotionId}`.execute(sim.db)).rows[0]!.room);
@@ -285,14 +291,14 @@ describe("a route change: the discount on the price is the one she gets", () => 
   });
 
   /** K's must-stay tests for choice A: the rise held at her confirm goes back to the budget when it is not used. */
-  async function confirmedRise(method: string): Promise<{ tripId: string; discount: number; shown: number; before: { paid: number; held: number } }> {
+  async function confirmedRise(method: string): Promise<{ tripId: string; full: number; discount: number; shown: number; before: { paid: number; held: number } }> {
     const before = await totals();
-    const { tripId, discount } = await ride(method);
+    const { tripId, full, discount } = await ride(method);
     const quote = await routePrice(tripId, LONG, [BROMMA]);
     const shown = lineOf(quote["fareLines"]);
     expect((await confirm(tripId, quote)).status).toBe(200);
     expect(await totals(), "held at her confirm").toEqual({ paid: before.paid, held: before.held + shown });
-    return { tripId, discount, shown, before };
+    return { tripId, full, discount, shown, before };
   }
   const pending = async (tripId: string) => (await rider.trip(tripId))["routeChange"] as Json;
 
@@ -325,11 +331,13 @@ describe("a route change: the discount on the price is the one she gets", () => 
     expect(await totals()).toEqual(before);
   });
 
-  it("she boards before the driver says yes: the rise goes back at boarding, the discount fixed at boarding, nothing left held at the end", async () => {
-    const { tripId, discount, before } = await confirmedRise("cash");
+  it("she boards before the driver says yes (card): the change is not made, the rise goes back, nothing left held at the end", async () => {
+    const { tripId, full, discount, before } = await confirmedRise("card");
     await drive(driver, tripId, "rider_onboard");
-    expect(await totals()).toEqual({ paid: before.paid, held: before.held + discount });
     await driverSaysYes(tripId);
+    const trip = await rider.trip(tripId);
+    expect([trip["routeChange"]["status"], minor(trip["fare"]), lineOf(trip["fareLines"])]).toEqual(["expired", full, discount]);
+    expect(await totals()).toEqual({ paid: before.paid, held: before.held + discount });
     await drive(driver, tripId, "in_trip");
     await finish(tripId);
     await sweep();

@@ -31,7 +31,7 @@ const CHECK_MS = 300;
 const ENV = (extra: Record<string, string> = {}) => readEnv({ MOVERA_ENV: "staging", DATABASE_URL: database.url, JWT_SECRET: SECRET, STREAM_SESSION_CHECK_MS: String(CHECK_MS), ...extra });
 
 /** Riders of this file (extra test phones, seeded in beforeAll). */
-const PHONES = Array.from({ length: 16 }, (_, i) => `+467017407${String(10 + i)}`);
+const PHONES = Array.from({ length: 16 }, (_, i) => `+467017406${11 + i}`);
 
 let database: TestDatabase;
 let app: FastifyInstance;

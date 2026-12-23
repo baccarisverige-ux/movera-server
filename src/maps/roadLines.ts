@@ -188,7 +188,7 @@ async function legRoadLine(db: Db, driverId: string, trip: TripRow, target: "pic
   const next = target === "dropoff" ? nextStopIndex(stops.length, visitsOf({ stop_visits: trip.stop_visits })) : null;
   const via = next === null ? [] : stops.slice(next);
   // Review #345 S1: the trip-cap slot is claimed BEFORE the call, so parallel asks never pass the cap.
-  if (!(await claimRouteCall(db, trip.trip_id, driverId, routeCallLimit(isReroute, settings.roadLines)))) return fallback();
+  if (!(await claimRouteCall(db, trip.trip_id, driverId, routeCallLimit(isReroute, settings.roadLines, target)))) return fallback();
   const leg = await traffic.route([origin, ...via, { lat: to.lat, lng: to.lng }], { budget: ask });
   if (leg.source !== "google" || !leg.polyline) {
     await releaseRouteCall(db, trip.trip_id, isReroute);

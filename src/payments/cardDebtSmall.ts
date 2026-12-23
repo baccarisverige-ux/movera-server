@@ -1,6 +1,7 @@
 import { sql } from "kysely";
 import { audit } from "../admin/audit.js";
 import type { Db, Executor, Trx } from "../db/db.js";
+import { alertOnce } from "./cardEvents.js";
 import { STRIPE_MINIMUM_MINOR, chargeable } from "./stripe.js";
 import "./cardSchema.js";
 
@@ -20,7 +21,26 @@ export async function dropSmallDebt(trx: Trx, debtId: string, now: Date): Promis
   if (!d || chargeable(d.amount_minor, d.currency)) return false;
   await trx.updateTable("rider_card_debts").set({ status: "written_off", written_off_at: now, written_off_by: UNDER_MINIMUM_BY, next_retry_at: null, paid_by: null }).where("debt_id", "=", debtId).execute();
   await audit(trx, { adminId: null, action: "card_debt.write_off", targetType: "trip", targetId: d.trip_id, zoneId: d.zone_id ?? null, detail: { debtId, riderId: d.rider_id, amountMinor: Number(d.amount_minor), currency: d.currency, reason: "under_minimum" }, at: now });
+  await noteRepeat(trx, d.rider_id, d.currency, d.zone_id ?? null, now);
   return true;
+}
+
+/**
+ * L-SMALL-PART-REPEAT (2026-12-22): Movera carries a card part Stripe is too small for, and a rider could arrange that on
+ * every ride. From REPEAT_RIDES such rides within REPEAT_DAYS days the admin gets one alert, at most one in those
+ * days per rider and currency. Nothing changes for the rider.
+ */
+export const REPEAT_RIDES = 5;
+export const REPEAT_DAYS = 30;
+async function noteRepeat(trx: Trx, riderId: string, currency: string, zoneId: string | null, now: Date): Promise<void> {
+  const since = new Date(now.getTime() - REPEAT_DAYS * 24 * 60 * 60 * 1000);
+  const seen = await trx.selectFrom("rider_card_debts").select([sql<string>`count(DISTINCT trip_id)`.as("rides"), sql<string>`coalesce(sum(amount_minor), 0)`.as("sum")])
+    .where("rider_id", "=", riderId).where("currency", "=", currency).where("written_off_by", "=", UNDER_MINIMUM_BY).where("written_off_at", ">", since).executeTakeFirstOrThrow();
+  if (Number(seen.rides) < REPEAT_RIDES) return;
+  const key = `small_card_parts:${riderId}:${currency}:`;
+  const told = await trx.selectFrom("card_alerts").select("alert_key").where(sql<boolean>`starts_with(alert_key, ${key})`).where("created_at", ">", since).limit(1).executeTakeFirst();
+  if (told) return;
+  await alertOnce(trx, `${key}${now.toISOString().slice(0, 10)}`, { zoneId, title: "A rider often leaves a card part too small to charge", detail: `${riderId}: ${seen.rides} rides in ${REPEAT_DAYS} days, ${(Number(seen.sum) / 100).toFixed(2)} ${currency} carried by Movera` }, now);
 }
 
 /** The card job, before any try: small debts made before this rule, or left by a stopped run. Returns how many it dropped. */
