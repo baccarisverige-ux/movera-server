@@ -77,7 +77,8 @@ describe("buildWorkerConfig", () => {
     // Face ID (Fable round 2): + cleanup_biometric_token_history (superseded token hashes after 90 days).
     // v0.18.213 (promotions wiring): + sweep_promotions (promotions past their end, held discounts nobody settled).
     // v0.18.210 (contract.json#riderGroups.recount): + rider_group_recount (bounded, nightly request off by default).
-    expect(HOUSEKEEPING_KINDS).toHaveLength(19);
+    // L-VOUCHER-WRONG-CODES: + cleanup_voucher_code_tries (wrong voucher codes after a day).
+    expect(HOUSEKEEPING_KINDS).toHaveLength(20);
     expect([...HOUSEKEEPING_LANE_KINDS].sort()).toEqual([...HOUSEKEEPING_KINDS, SWEEP_IDEMPOTENCY_KEYS, NIGHTLY, PAYOUT_CLOSE, PAYOUT_DRIVER, PAY_REQUEST_SCAN, MOVERA_SEND, CARD_SWEEP, SUPPORT_CHORES].sort());
     // v0.18.231 (supportDesk.autoFree, autoMessages): the support chat's 30-second job never shares a lane with SOS.
     // v0.18.202 (moveraSend.all): the bulk Movera message batches run on the housekeeping lane too.

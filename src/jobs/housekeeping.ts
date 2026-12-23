@@ -15,6 +15,7 @@ import { sweepPromotions } from "../promotions/wire.js";
 import { RIDER_GROUP_RECOUNT, riderGroupRecountTick } from "../riders/groups/recount.js";
 import type { TimerHandler } from "./timers.js";
 
+import { purgeVoucherTries } from "../promotions/voucherTries.js";
 /**
  * S4 0.14b (stage S4 wave B1; owner W1 Q69 "… cleaning in batches" = Yes, 2026-11-11). The hourly clean-ups that ran in
  * the one hourly sweep (one handler, one transaction: one failing clean-up undid every other one and the payout pass)
@@ -44,6 +45,7 @@ export const CLEANUP_OFFER_PUSHES = "cleanup_offer_pushes";
 export const CLEANUP_ADMIN_EVENTS = "cleanup_admin_events";
 export const CLEANUP_QUOTES = "cleanup_quotes";
 export const CLEANUP_TRIP_SHARES = "cleanup_trip_shares";
+export const CLEANUP_VOUCHER_CODE_TRIES = "cleanup_voucher_code_tries";
 // Fable round 2: superseded Face ID token hashes after contract.json#biometricSignIn.historyDays.
 export const CLEANUP_BIOMETRIC_TOKEN_HISTORY = "cleanup_biometric_token_history";
 export const BOOK_SILENCE_CHECKS = "book_silence_checks";
@@ -100,6 +102,8 @@ const CLEANUPS: Record<string, Cleanup> = {
   },
   // v0.18.116 §94 (owner S10 Q7): share-my-trip rows 30 days after they were made (contract.json#shareTrip.retentionDays).
   [CLEANUP_TRIP_SHARES]: purgeOldShares,
+  // L-VOUCHER-WRONG-CODES: wrong voucher codes a day after they were sent (the limit looks back 30 minutes).
+  [CLEANUP_VOUCHER_CODE_TRIES]: purgeVoucherTries,
   [CLEANUP_BIOMETRIC_TOKEN_HISTORY]: purgeBiometricTokenHistory,
 };
 

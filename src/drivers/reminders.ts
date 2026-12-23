@@ -24,6 +24,8 @@ export type Reminder = {
   level: Level;
   scope?: Scope;
   documentType?: string;
+  /** v0.18.252: only on vehicle_photos_needed, every photo still to add (documentType = the first). */
+  documentTypes?: string[];
   documentId?: string;
   vehicleId?: string;
   status?: string;
@@ -136,8 +138,9 @@ export async function listReminders(ex: Executor, driver: DriverLike, now: Date,
       const required = requiredOf(carSettings, "vehicle");
       items.push(...documentLines(required.filter((t) => !PHOTO_TYPES.includes(t)), mine, "vehicle", carSettings, now, id));
       const photos = required.filter((t) => PHOTO_TYPES.includes(t));
+      // v0.18.252 (L-PHOTOS-LIST-SERVER, DriverReminder.documentTypes): every photo still to add, in the required order.
       const todo = photos.filter((t) => !["approved", "in_review"].includes(mine.find((d) => d.type === t)?.status ?? "missing"));
-      if (!exempt && todo.length > 0) items.push({ kind: "vehicle_photos_needed", level: "blocks_online", scope: "vehicle", vehicleId: id, documentType: todo[0]!, fix: { target: "document", documentType: todo[0]!, scope: "vehicle", vehicleId: id } });
+      if (!exempt && todo.length > 0) items.push({ kind: "vehicle_photos_needed", level: "blocks_online", scope: "vehicle", vehicleId: id, documentType: todo[0]!, documentTypes: todo, fix: { target: "document", documentType: todo[0]!, scope: "vehicle", vehicleId: id } });
       else if (!exempt && photos.some((t) => mine.find((d) => d.type === t)?.status === "in_review")) items.push({ kind: "document_in_review", level: "waiting", scope: "vehicle", vehicleId: id, documentType: photos.find((t) => mine.find((d) => d.type === t)?.status === "in_review")! });
     }
     // v0.18.159 (contract.json#fleetNeedsCar, owner 2026-11-24 "Why fleet owner after sign in don't know that he need to add

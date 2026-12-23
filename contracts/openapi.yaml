@@ -1,11 +1,11 @@
-# Movera API v0.18.252 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.253 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.252
+  version: 0.18.253
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.252 in this folder; this file must agree with them.
+    v0.18.253 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.252
+  version: 0.18.253
   source: contract.json
 paths:
   /auth/otp/request:
@@ -1197,54 +1197,57 @@ paths:
         is refused the ride keeps its old method. The server refuses a switch from card/Apple Pay/Google Pay to pay in car
         with HTTP 400, code invalid_request, reason payment_method_locked. A ride paid from the Movera wallet balance IS allowed
         to switch to pay in car (owner 2026-12-14); only card/Apple Pay/Google Pay rides are locked against switching to cash.
-        v0.18.223 (contract.json#cardPayments): After booking and during the ride the rider may change how the ride is paid:
-        PATCH /trips/{tripId} { expectedVersion, paymentMethod, paymentMethodId? } (without routeQuoteId or pickup). To card
-        / apple_pay / google_pay (from cash, the wallet or another non-cash method): the server first places a hold of the
-        current price (less the wallet part) × (100 + holdPercent) / 100 on the new method (made while the rider is in the
-        app; one idempotency key per switch); refused = HTTP 402 conflict reason payment_declined; the bank asks for a check
-        = HTTP 402 conflict reason payment_action_required with details ["paymentIntentId:<pi_...>"] (the app finishes the
-        check and repeats the switch with paymentMethodId = that pi_ id, adopted only for the same trip, else 402 payment_declined);
-        in both cases the ride keeps its old method. On success Trip.paymentMethod (and the card) change, Trip.version + 1,
-        and the old hold is released. The same method and card again changes nothing. To cash: never from card / apple_pay
-        / google_pay (400 invalid_request reason payment_method_locked); from the wallet it is allowed. An ended ride cannot
-        switch (409 invalid_transition reason trip_ended). The zone''s method rules apply as at booking (payment_method_off
-        / payment_method_not_available / card_not_found). A ride booked for later (kind scheduled): only pay in the car until
-        the repairs of its card hold are live (cardPayments.laterRides). v0.18.247: what is held and its check (cardPayments.switchCardHold,
-        switchCardHoldShown). v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14): Owner rule:
-        card, Apple Pay and Google Pay can never switch to pay in car, so no card-ride text (a decline, a 3-D Secure check,
-        a refused switch, an extra hold of a route change) offers paying in the car; the rider is asked to choose another
-        card. v0.18.226 (contract.json#cardPayments): While blocked, these answer HTTP 429 rate_limited reason card_attempts_blocked
-        with the Retry-After header = the seconds until the block ends, BEFORE any Stripe call and with nothing held or saved:
-        POST /rider/cards/setup-intent, POST /rider/cards, POST /trips with paymentMethod card / apple_pay / google_pay, PATCH
-        /trips/{tripId} (payment switch) to card / apple_pay / google_pay. What counts as one refused attempt (for the rider,
-        whatever method or card): a Stripe setup_intent.setup_failed event of a SetupIntent whose metadata names the rider
-        (once per Stripe event id, a repeated event counts once); POST /rider/cards naming a payment method that is not on
-        her Stripe customer (400 card_not_found); a card hold refused by the bank (402 payment_declined) at POST /trips, at
-        a payment switch (PATCH /trips/{tripId}), at a route change or raised offer extra hold when the ride has no hold on
-        its card yet and at a same-card re-confirm; an adopted 3-D Secure hold (pi_, the hold named after the bank check)
-        that does not match (402 payment_declined), also on a route change; and a refusal by the server''s own wallet check
-        (400 payment_method_not_available, walletBinding). A blocked rider books with pay in car (paymentMethod cash) and
-        the wallet exactly as before; the block never touches a ride already booked. v0.18.226 (contract.json#cardPayments):
-        Fable security H2 (0.18.226): a ride paid by apple_pay or google_pay sends the one-time pm_ of the wallet sheet; before
-        any hold the server reads that payment method from Stripe: its card.wallet.type must be the ride''s method (apple_pay
-        / google_pay) and it must not belong to another rider''s Stripe customer, else HTTP 400 invalid_request reason payment_method_not_available
-        and nothing is held. A ride paid by card keeps the rule of savedCards (the pm_ must be in the rider''s own rider_cards,
-        else 400 card_not_found). An adopted hold (paymentMethodId = a pi_ after 3-D Secure, at booking, switch or same-card
-        re-confirm) must carry a payment method that fits the ride''s method by the same rule (card: in her rider_cards; apple_pay
-        / google_pay: the wallet type), else 402 payment_declined. A route change''s adopted extra hold must be on the ride''s
-        own payment method. The same rule holds at booking, at a switch, at a same-card re-confirm and for a route change''s
-        extra hold. v0.18.226 (contract.json#cardPayments): Fable step 1 M1: an attempt is reserved BEFORE its Stripe call,
-        per rider under one database lock for every server copy: attempts still waiting for Stripe count as refused, so parallel
-        attempts never get past the limit (at most perHour reach Stripe; the others answer 429 card_attempts_blocked with
-        Retry-After 120). Stripe''s answer settles the reservation: a refusal becomes a counted attempt (and the block when
-        a limit is reached, never two blocks); success, a 3-D Secure request or Stripe not answering removes it. A reservation
-        older than 2 minutes (a server that stopped) no longer counts. Counting never uses the booking''s own transaction,
-        so a booking that rolls back keeps its counted refusal. A refused adoption of a hold already on the rider''s OWN trip
-        (the same booking sent twice) is answered 402 payment_declined but not counted. v0.18.245: HTTP 402, code conflict:
-        an Apple Pay or Google Pay ride without a saved agreement (walletAgreement) cannot take a price above what is held.
-        On POST /trips/{tripId}/raise-price (only from an app that sends X-Contract-Version 0.18.245 or later) and on PATCH
-        /trips/{tripId} with routeQuoteId. No bank is asked, nothing is counted as a refused card, and the price and the route
-        stay. v0.18.252: also on POST /trips/{tripId}/reschedule to a dearer ride (bookLater.rider.changeCardHold).'
+        v0.18.253 (question 16, leading session 2026-12-23): the same lock holds for every method paid in the app (card, Apple
+        Pay, Google Pay and, when they come, Klarna, Revolut Pay, Link; server #477); the words of payment_method_locked name
+        them all as "paid in the app" (errorTexts.payment_method_locked; the old words in textsBefore0_18_253). v0.18.223
+        (contract.json#cardPayments): After booking and during the ride the rider may change how the ride is paid: PATCH /trips/{tripId}
+        { expectedVersion, paymentMethod, paymentMethodId? } (without routeQuoteId or pickup). To card / apple_pay / google_pay
+        (from cash, the wallet or another non-cash method): the server first places a hold of the current price (less the
+        wallet part) × (100 + holdPercent) / 100 on the new method (made while the rider is in the app; one idempotency key
+        per switch); refused = HTTP 402 conflict reason payment_declined; the bank asks for a check = HTTP 402 conflict reason
+        payment_action_required with details ["paymentIntentId:<pi_...>"] (the app finishes the check and repeats the switch
+        with paymentMethodId = that pi_ id, adopted only for the same trip, else 402 payment_declined); in both cases the
+        ride keeps its old method. On success Trip.paymentMethod (and the card) change, Trip.version + 1, and the old hold
+        is released. The same method and card again changes nothing. To cash: never from card / apple_pay / google_pay (400
+        invalid_request reason payment_method_locked); from the wallet it is allowed. An ended ride cannot switch (409 invalid_transition
+        reason trip_ended). The zone''s method rules apply as at booking (payment_method_off / payment_method_not_available
+        / card_not_found). A ride booked for later (kind scheduled): only pay in the car until the repairs of its card hold
+        are live (cardPayments.laterRides). v0.18.247: what is held and its check (cardPayments.switchCardHold, switchCardHoldShown).
+        v0.18.223 Fable 2 (contract.json#cardPayments): Fable 2 payment review (2026-12-14): Owner rule: card, Apple Pay and
+        Google Pay can never switch to pay in car, so no card-ride text (a decline, a 3-D Secure check, a refused switch,
+        an extra hold of a route change) offers paying in the car; the rider is asked to choose another card. v0.18.226 (contract.json#cardPayments):
+        While blocked, these answer HTTP 429 rate_limited reason card_attempts_blocked with the Retry-After header = the seconds
+        until the block ends, BEFORE any Stripe call and with nothing held or saved: POST /rider/cards/setup-intent, POST
+        /rider/cards, POST /trips with paymentMethod card / apple_pay / google_pay, PATCH /trips/{tripId} (payment switch)
+        to card / apple_pay / google_pay. What counts as one refused attempt (for the rider, whatever method or card): a Stripe
+        setup_intent.setup_failed event of a SetupIntent whose metadata names the rider (once per Stripe event id, a repeated
+        event counts once); POST /rider/cards naming a payment method that is not on her Stripe customer (400 card_not_found);
+        a card hold refused by the bank (402 payment_declined) at POST /trips, at a payment switch (PATCH /trips/{tripId}),
+        at a route change or raised offer extra hold when the ride has no hold on its card yet and at a same-card re-confirm;
+        an adopted 3-D Secure hold (pi_, the hold named after the bank check) that does not match (402 payment_declined),
+        also on a route change; and a refusal by the server''s own wallet check (400 payment_method_not_available, walletBinding).
+        A blocked rider books with pay in car (paymentMethod cash) and the wallet exactly as before; the block never touches
+        a ride already booked. v0.18.226 (contract.json#cardPayments): Fable security H2 (0.18.226): a ride paid by apple_pay
+        or google_pay sends the one-time pm_ of the wallet sheet; before any hold the server reads that payment method from
+        Stripe: its card.wallet.type must be the ride''s method (apple_pay / google_pay) and it must not belong to another
+        rider''s Stripe customer, else HTTP 400 invalid_request reason payment_method_not_available and nothing is held. A
+        ride paid by card keeps the rule of savedCards (the pm_ must be in the rider''s own rider_cards, else 400 card_not_found).
+        An adopted hold (paymentMethodId = a pi_ after 3-D Secure, at booking, switch or same-card re-confirm) must carry
+        a payment method that fits the ride''s method by the same rule (card: in her rider_cards; apple_pay / google_pay:
+        the wallet type), else 402 payment_declined. A route change''s adopted extra hold must be on the ride''s own payment
+        method. The same rule holds at booking, at a switch, at a same-card re-confirm and for a route change''s extra hold.
+        v0.18.226 (contract.json#cardPayments): Fable step 1 M1: an attempt is reserved BEFORE its Stripe call, per rider
+        under one database lock for every server copy: attempts still waiting for Stripe count as refused, so parallel attempts
+        never get past the limit (at most perHour reach Stripe; the others answer 429 card_attempts_blocked with Retry-After
+        120). Stripe''s answer settles the reservation: a refusal becomes a counted attempt (and the block when a limit is
+        reached, never two blocks); success, a 3-D Secure request or Stripe not answering removes it. A reservation older
+        than 2 minutes (a server that stopped) no longer counts. Counting never uses the booking''s own transaction, so a
+        booking that rolls back keeps its counted refusal. A refused adoption of a hold already on the rider''s OWN trip (the
+        same booking sent twice) is answered 402 payment_declined but not counted. v0.18.245: HTTP 402, code conflict: an
+        Apple Pay or Google Pay ride without a saved agreement (walletAgreement) cannot take a price above what is held. On
+        POST /trips/{tripId}/raise-price (only from an app that sends X-Contract-Version 0.18.245 or later) and on PATCH /trips/{tripId}
+        with routeQuoteId. No bank is asked, nothing is counted as a refused card, and the price and the route stay. v0.18.252:
+        also on POST /trips/{tripId}/reschedule to a dearer ride (bookLater.rider.changeCardHold).'
   /trips/{tripId}/route-quote:
     post:
       operationId: quoteRouteChange
@@ -3002,13 +3005,18 @@ paths:
         app opens on the incoming-call sheet while the call still rings; a call that is no longer ringing shows nothing. v0.18.252
         (leading session 2026-12-23 01:29, L-RING-CLOCK-AHEAD; only added): data also carries occurredAt (when the call started
         ringing, server clock, UTC) and serverTime (when the push was made). The app judges whether the call may still ring
-        from serverTime − occurredAt against ringSeconds, never from its own clock. Absent (an older server): as before. iPhone
-        (apns tokens): owner Q79: a plain notification first (the text below); the real call screen (CallKit with a VoIP push)
-        comes later (G13). During an answered call the microphone stays on with the screen locked: Android a microphone foreground
-        service (FOREGROUND_SERVICE_MICROPHONE, type phoneCall / microphone) with a "Movera call" notification while the call
-        lasts (+ the Play Console declaration); iOS the audio background mode in the driver app (the rider app already has
-        it). Built only after the device proof (global plan step 69, T7). Server environment names: MOVERA_STUN_URLS, MOVERA_TURN_URLS,
-        MOVERA_TURN_SECRET. v0.18.66 §87: TripCall.connectTimeoutSeconds (CountryRules.calls, default 25).'
+        from serverTime − occurredAt against ringSeconds, never from its own clock. Absent (an older server): as before. v0.18.253
+        (L-CALL-PUSH-LATE, L 2026-12-23; said plainly): serverTime and occurredAt are both set when the push is made, so their
+        difference is near 0 however late the phone gets the push; they cannot show a late push, only a push the server itself
+        made late (serverTime − occurredAt ≥ ringSeconds: show nothing). The server decides: the sheet shows Answer and Decline,
+        and Answer is POST /calls/{callId}/answer; a call that no longer rings answers 409 invalid_transition, reason call_not_live,
+        and the app closes the sheet without ''Call failed'' and without a sound. The app never decides from its own clock.
+        iPhone (apns tokens): owner Q79: a plain notification first (the text below); the real call screen (CallKit with a
+        VoIP push) comes later (G13). During an answered call the microphone stays on with the screen locked: Android a microphone
+        foreground service (FOREGROUND_SERVICE_MICROPHONE, type phoneCall / microphone) with a "Movera call" notification
+        while the call lasts (+ the Play Console declaration); iOS the audio background mode in the driver app (the rider
+        app already has it). Built only after the device proof (global plan step 69, T7). Server environment names: MOVERA_STUN_URLS,
+        MOVERA_TURN_URLS, MOVERA_TURN_SECRET. v0.18.66 §87: TripCall.connectTimeoutSeconds (CountryRules.calls, default 25).'
       tags:
       - Notifications & messages
       x-actor:
@@ -26855,7 +26863,11 @@ paths:
         draft v0.18.214 must not repeat it). Owner 2026-12-17 (P2b D-V): the voucher code sheet is built now; its row shows
         only where RiderAppConfig.vouchersEnabled is true (CountryRules.promotions on in that country, vouchers.riderConfig);
         everything else about vouchers stays as written above. Until the admin''s Promotions switch is live (admin draft #445)
-        no country can turn it on, so the row stays hidden everywhere.'
+        no country can turn it on, so the row stays hidden everywhere. v0.18.253 (question 26, leading session 2026-12-23
+        03:35): POST /rider/vouchers/redeem counts the wrong codes of each rider (an answer 400 voucher_invalid). After 5
+        wrong codes in 15 minutes every redeem of that rider, a right code too, answers 429 rate_limited, reason voucher_tries_limit,
+        with Retry-After (seconds left) for 15 minutes; nothing is credited, nothing else is counted. A right code is not
+        counted and does not reset the count. The count lives in the database (rule 33), never in one server copy.'
       tags:
       - Rider · Payments
       x-actor:
@@ -26893,7 +26905,25 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
         '429':
-          $ref: '#/components/responses/RateLimited'
+          description: 'v0.18.253: rate_limited, reason voucher_tries_limit, with Retry-After: v0.18.253 (question 26, leading
+            session 2026-12-23 03:35): POST /rider/vouchers/redeem counts the wrong codes of each rider (an answer 400 voucher_invalid).
+            After 5 wrong codes in 15 minutes every redeem of that rider, a right code too, answers 429 rate_limited, reason
+            voucher_tries_limit, with Retry-After (seconds left) for 15 minutes; nothing is credited, nothing else is counted.
+            A right code is not counted and does not reset the count. The count lives in the database (rule 33), never in
+            one server copy.'
+          headers:
+            X-Request-Id:
+              description: Echo of the request id (server-generated if absent).
+              schema:
+                type: string
+            Retry-After:
+              schema:
+                type: integer
+                minimum: 0
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '503':
           $ref: '#/components/responses/Unavailable'
   /promotions/mine:
