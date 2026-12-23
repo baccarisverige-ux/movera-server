@@ -1,4 +1,6 @@
 import { discountForNewTime } from "../promotions/wire.js";
+import { isCardMethod } from "../payments/cardZone.js";
+import { bookedChangeHold, prepareBookedChangeHold, type PreparedExtra } from "../payments/extraHold.js";
 import { blockedDriversFor } from "../blockedPairs/service.js";
 import { overOwesLimit } from "../drivers/owes.js";
 import { NOT_HELD } from "./view.js";
@@ -6,7 +8,7 @@ import { sql } from "kysely";
 import { contract } from "../contract/contract.js";
 import { liveDocument } from "../config/service.js";
 import { zoneAt } from "../config/zoneLookup.js";
-import type { Executor, Trx } from "../db/db.js";
+import type { Db, Executor, Trx } from "../db/db.js";
 import { appendTripEvent, lockTrip, type TripRow } from "../db/tripLog.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { audit } from "../admin/audit.js";
@@ -591,15 +593,15 @@ export async function startReservation(trx: Trx, driverId: string, tripId: strin
 
 /* ---------------------------------------------------------------- rider */
 
-/** POST /trips/{tripId}/reschedule (contract.json#bookLater.rider.change). */
-export async function rescheduleTrip(trx: Trx, riderId: string, tripId: string, body: { quoteId: string; expectedVersion: number; agreedQuoteId?: string; priceAccepted?: boolean }, now: Date, /** X-Contract-Version, as at a booking. */ contractVersion?: unknown): Promise<TripRow> {
-  const trip = await lockTrip(trx, tripId).catch(() => undefined);
-  if (!trip || trip.rider_id !== riderId) throw new ApiError("not_found", "No such trip.", { reason: "trip_not_found" });
+type RescheduleBody = { quoteId: string; expectedVersion: number; agreedQuoteId?: string; priceAccepted?: boolean };
+/** Every rule of a change, then the money columns of the new price (without the new time's discount). The quote row is locked in the change itself. */
+async function checkedReschedule(ex: Executor, riderId: string, trip: TripRow, body: RescheduleBody, now: Date, lock: boolean) {
   expectVersion(trip, body.expectedVersion, "rider");
   if (trip.kind !== "scheduled" || !trip.scheduled_at || !["requested", "accepted", "searching", "offered"].includes(trip.status)) throw new ApiError("conflict", "Only a booked ride before pickup can be changed.", { reason: "not_a_reservation", projection: tripProjection(trip, "rider") });
-  const s = await settingsFor(trx, trip.zone_id);
+  const s = await settingsFor(ex, trip.zone_id);
   if (!freeByTime(now, trip.scheduled_at, s) || (trip.status !== "requested" && trip.status !== "accepted")) throw new ApiError("conflict", `A booked ride can be changed only more than ${s.freeChangeBeforeMin} minutes before pickup.`, { reason: "change_too_late", projection: tripProjection(trip, "rider") });
-  const quote = await trx.selectFrom("quotes").selectAll().where("quote_id", "=", body.quoteId).forUpdate().executeTakeFirst();
+  const read = ex.selectFrom("quotes").selectAll().where("quote_id", "=", body.quoteId);
+  const quote = await (lock ? read.forUpdate() : read).executeTakeFirst();
   if (quote === undefined || quote.rider_id !== riderId) throw new ApiError("not_found", "No such quote.", { reason: "quote_not_found" });
   // v0.18.186 (contract.json#upgradeWhileSearching): an upgrade price belongs to its searching trip; it books nothing.
   if ((quote as { upgrade_for_trip_id?: string | null }).upgrade_for_trip_id) throw new ApiError("not_found", "No such quote.", { reason: "quote_not_found" });
@@ -608,26 +610,55 @@ export async function rescheduleTrip(trx: Trx, riderId: string, tripId: string, 
   if (quote.kind !== "scheduled" || quote.scheduled_at === null) throw badRequest("A booked ride changes to another booked time.", "quote_mismatch");
   if (quote.zone_id !== trip.zone_id) throw badRequest("The new pickup is in another area. Cancel and book again.", "quote_mismatch");
   // v0.18.174 (contract.json#priceChangeAsk): the booked ride's re-quote asks on any rise, books a drop silently.
-  await checkPriceChange(trx, riderId, quote, body);
-  await checkWindow(trx, quote.zone_id, quote.scheduled_at, now);
-  // The discount of the new time's price, held now; also while a driver holds the ride (contract 0.18.247, R16 d).
-  const fareLines = await discountForNewTime(trx, { quote, tripId, riderId, paymentMethod: trip.payment_method, now, contractVersion });
+  await checkPriceChange(ex, riderId, quote, body);
+  await checkWindow(ex, quote.zone_id, quote.scheduled_at, now);
   const money = {
     pickup: JSON.stringify(quote.pickup), dropoff: JSON.stringify(quote.dropoff), stops: JSON.stringify(quote.stops ?? []), scheduled_at: quote.scheduled_at, category_id: quote.category_id,
-    quote_id: quote.quote_id, quote_expires_at: quote.expires_at, fare_minor: quote.total_minor, fare_lines: fareLines, booked_fare_minor: quote.total_minor,
+    quote_id: quote.quote_id, quote_expires_at: quote.expires_at, fare_minor: quote.total_minor, fare_lines: JSON.stringify(quote.fare_lines), booked_fare_minor: quote.total_minor,
     driver_earnings_minor: quote.driver_earnings_minor, distance_meters: quote.distance_meters, duration_seconds: quote.duration_seconds, route_polyline: quote.route_polyline ?? null, eta_route: null, surge_multiplier: quote.surge_multiplier,
     price_extras: JSON.stringify(quote.price_extras ?? {}), pricing_version: quote.pricing_version, pricing_scope: quote.pricing_scope,
     commission_minor: commissionOf(Number(quote.total_minor), quote.fare_lines, Number(quote.driver_earnings_minor), 0, 0),
   };
+  return { s, quote, money };
+}
+
+/**
+ * L-RESCHEDULE-HOLD: the card step of a change to a dearer ride, with no transaction open. A change that is not allowed (or
+ * a ride that moved) asks the bank nothing: the transaction gives that answer.
+ */
+export async function prepareReschedule(db: Db, riderId: string, tripId: string, body: RescheduleBody, now: Date): Promise<PreparedExtra | null> {
+  const trip = await db.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirst();
+  if (!trip || trip.rider_id !== riderId || !isCardMethod(trip.payment_method)) return null;
+  let to: Awaited<ReturnType<typeof checkedReschedule>>;
+  try {
+    to = await checkedReschedule(db, riderId, trip, body, now, false);
+  } catch (error) {
+    if (error instanceof ApiError) return null;
+    throw error;
+  }
+  // The new time's discount is worked out and held inside the change (discountForNewTime writes), so the card step is
+  // sized on the price without it: never less than the change needs (extraHoldForChange takes a bigger prepared hold).
+  return prepareBookedChangeHold(db, trip, to.quote.quote_id, { total_minor: to.quote.total_minor, fare_lines: to.quote.fare_lines }, now);
+}
+
+/** POST /trips/{tripId}/reschedule (contract.json#bookLater.rider.change). `hold`: the card step above. */
+export async function rescheduleTrip(trx: Trx, riderId: string, tripId: string, body: RescheduleBody, now: Date, /** X-Contract-Version, as at a booking. */ contractVersion?: unknown, hold: PreparedExtra | null = null): Promise<TripRow> {
+  const trip = await lockTrip(trx, tripId).catch(() => undefined);
+  if (!trip || trip.rider_id !== riderId) throw new ApiError("not_found", "No such trip.", { reason: "trip_not_found" });
+  const checked = await checkedReschedule(trx, riderId, trip, body, now, true);
+  const { s, quote } = checked;
+  // The discount of the new time's price, held now; also while a driver holds the ride (contract 0.18.247, R16 d).
+  const money = { ...checked.money, fare_lines: await discountForNewTime(trx, { quote, tripId, riderId, paymentMethod: trip.payment_method, now, contractVersion }) };
   await trx.updateTable("quotes").set({ used_at: now }).where("quote_id", "=", quote.quote_id).execute();
   if (trip.status === "accepted" && trip.driver_id) {
     // Owner BL-Q6: the driver who holds it is asked "Keep it at the new time?"; it stays his until he says No or the time runs out.
     await trx.updateTable("trips").set({ ...money, version: trip.version + 1, updated_at: now }).where("trip_id", "=", tripId).execute();
     let changed = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
+    await bookedChangeHold(trx, trip, changed, now, hold);
     const plan = planOf(now, changed.scheduled_at!, s);
     const until = new Date(now.getTime() + s.changeAnswerMin * 60_000);
     await clearTimers(trx, tripId);
-    await saveState(trx, tripId, { ...stateOf(changed)!, mode: plan.mode, dispatchAt: plan.dispatchAt.toISOString(), freeChangeUntil: plan.freeChangeUntil.toISOString(), noDriver: false, overdue: false, changeAsk: { until: until.toISOString(), previousAt: trip.scheduled_at.toISOString() } });
+    await saveState(trx, tripId, { ...stateOf(changed)!, mode: plan.mode, dispatchAt: plan.dispatchAt.toISOString(), freeChangeUntil: plan.freeChangeUntil.toISOString(), noDriver: false, overdue: false, changeAsk: { until: until.toISOString(), previousAt: trip.scheduled_at!.toISOString() } });
     changed = await trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirstOrThrow();
     // v0.18.51 §73: a held ride rescheduled is a list change (the driver's row shows "Keep it at the new time?").
     await appendTripEvent(trx, { tripId, kind: "trip_projection", version: changed.version, occurredAt: now, projection: tripProjection(changed, "admin", { forEvent: true, sequence: Number(changed.sequence) + 1 }), reservations: true });
@@ -636,6 +667,7 @@ export async function rescheduleTrip(trx: Trx, riderId: string, tripId: string, 
     return changed;
   }
   const changed = await applyCommand(trx, trip, { command: "reschedule", actor: "rider", now, set: money });
+  await bookedChangeHold(trx, trip, changed, now, hold);
   await stopSearch(trx, changed, now);
   return planBookedRide(trx, changed, now);
 }
