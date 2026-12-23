@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
+import { creditWallet } from "../../src/riders/wallet.js";
 
 /**
  * Payment audit finding 9. Owner 2026-12-15: "A refund of a ride paid with credit goes back to credit." The part of a
@@ -180,5 +181,27 @@ describe("9: the part paid with Movera credit goes back as Movera credit", () =>
     const card = await paidRide("card", 10_000, 0);
     await refund(card, 4_000);
     expect(await seen(card)).toEqual([[4_000, "card", null]]);
+  });
+});
+
+describe("L-REFUND-SAME-METHOD H1: a card debt paid by the wallet goes back to the wallet", () => {
+  it("card ride, the card refused (debt 100), the wallet pays the debt, the admin refunds 100: wallet at once, never Swish or bank", async () => {
+    await sim.db.updateTable("rider_wallets").set({ balance_minor: 0 }).where("rider_id", "=", rider.id).execute();
+    await cardSweep(sim.db, sim.clock.now);
+    await sql`UPDATE schema_migrations SET applied_at = ${new Date(sim.clock.now.getTime() - 30 * 86_400_000)} WHERE name = '0221_no_hold_charge_from.sql'`.execute(sim.db);
+    const id = (await rider.book()).tripId;
+    await sim.db.updateTable("trips").set({ status: "completed", ended_at: sim.clock.now, payment_status: "captured", payment_method: "card", payment_method_id: `pm_card__${rider.id}`, fare_minor: 10_000, wallet_applied_minor: 0 }).where("trip_id", "=", id).execute();
+    fake.reset();
+    fake.state.declineCharge = true;
+    await cardSweep(sim.db, sim.clock.now);
+    fake.state.declineCharge = false;
+    const debt = await sim.db.selectFrom("rider_card_debts").select(["amount_minor", "status"]).where("trip_id", "=", id).executeTakeFirstOrThrow();
+    expect([Number(debt.amount_minor), debt.status], "setup: the card was refused, debt 100").toEqual([10_000, "open"]);
+    await sim.db.transaction().execute((trx) => creditWallet(trx, rider.id, sek(10_000), null, sim.clock.now, "adjustment"));
+    const paid = await sim.db.selectFrom("rider_card_debts").select(["status", "paid_by"]).where("trip_id", "=", id).executeTakeFirstOrThrow();
+    expect([paid.status, paid.paid_by, await walletNow()], "setup: the wallet paid the debt").toEqual(["paid", "credit", 0]);
+    await refund(id, 10_000);
+    expect(await seen(id)).toEqual([[10_000, "wallet", null]]);
+    expect(await walletNow()).toBe(10_000);
   });
 });
