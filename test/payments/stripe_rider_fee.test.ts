@@ -346,6 +346,22 @@ describe("money review of 05bb3ac (NO-GO fixes)", () => {
     expect(await walletSum(), "into the wallet on top of the card refund").toBe(wallet0);
   });
 
+  it("L-REFUND-SAME-METHOD H3 guard: a PAID-TWICE card payment refunded at Stripe gives back only the overpay, so the reversed no-show still puts the fee in the wallet", async () => {
+    const tripId = await owedFee(6500);
+    await database.db.updateTable("trips").set({ status: "no_show" }).where("trip_id", "=", tripId).execute();
+    const pi = (await pay(tripId)).json().paymentIntentId;
+    const finance = (await adminSession(app, database.db, "finance", { now: clock.now })).headers;
+    expect((await call(app, "POST", `/admin/riders/${sara.id}/fees/${tripId}/mark-paid`, finance, { reason: "Paid by Swish" })).statusCode).toBe(200);
+    await hook("payment_intent.succeeded", succeeded(pi));
+    expect((await call(app, "POST", `/admin/riders/${sara.id}/fees/${tripId}/stripe-refund`, finance, { reason: "Paid twice" })).json()).toMatchObject({ status: "refund_pending", paidTwice: true });
+    const wallet0 = await walletSum();
+    const admin = (await adminSession(app, database.db, "super", { now: clock.now })).headers;
+    const version = (await database.db.selectFrom("trips").select("version").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).version;
+    expect((await call(app, "POST", `/admin/trips/${tripId}/reverse-no-show`, admin, { expectedVersion: version, reason: "Wrong no-show" })).statusCode).toBe(200);
+    // The card refund gave back the second payment (the overpay); the fee paid by Swish comes back once, in the wallet.
+    expect(await walletSum()).toBe(wallet0 + 6500);
+  });
+
   it("(5) a repeat refund while the first is pending is 409 no_stripe_payment; a canceled-then-succeeded intent after a new one paid is paidTwice", async () => {
     const tripId = await owedFee(6500);
     const pi1 = (await pay(tripId)).json().paymentIntentId;
