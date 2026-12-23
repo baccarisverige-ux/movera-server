@@ -276,7 +276,7 @@ export async function adminClaimDetail(db: Db, who: Principal, claimId: string, 
  */
 export async function approveClaim(db: Db, card: StripeCardApi | null, who: Principal, claimId: string, body: { amountMinor: number; note?: string | undefined }, idem: Omit<IdempotencyRequest, "body">, now: Date) {
   await adminClaim(db, who, claimId);
-  await endPendingPay(db, card, claimId, now);
+  if ((await endPendingPay(db, card, claimId, now)) === "open") throw busy();
   return runIdempotent(db, { ...idem, body }, async (trx) => {
     const c = (await claimOne(trx, claimId, true))!;
     if (c.state !== "asked" && c.state !== "disagreed" && c.state !== "no_answer") throw settled();
@@ -302,7 +302,7 @@ export async function approveClaim(db: Db, card: StripeCardApi | null, who: Prin
 /** POST /admin/cleaning-claims/{claimId}/refuse (finance.edit): only from asked, disagreed or no_answer. Audited. */
 export async function refuseClaim(db: Db, card: StripeCardApi | null, who: Principal, claimId: string, body: { note: string }, idem: Omit<IdempotencyRequest, "body">, now: Date) {
   await adminClaim(db, who, claimId);
-  await endPendingPay(db, card, claimId, now);
+  if ((await endPendingPay(db, card, claimId, now)) === "open") throw busy();
   return runIdempotent(db, { ...idem, body }, async (trx) => {
     const c = (await claimOne(trx, claimId, true))!;
     if (c.state !== "asked" && c.state !== "disagreed" && c.state !== "no_answer") throw settled();
@@ -332,7 +332,7 @@ export async function ownRiderClaim(ex: Executor, riderId: string, claimId: stri
 /** POST /rider/cleaning-claims/{claimId}/disagree { words? }: only from approved, before answerBy, once. */
 export async function disagreeClaim(db: Db, card: StripeCardApi | null, riderId: string, claimId: string, body: { words?: string | undefined }, idem: Omit<IdempotencyRequest, "body">, now: Date) {
   await riderClaim(db, riderId, claimId);
-  await endPendingPay(db, card, claimId, now);
+  if ((await endPendingPay(db, card, claimId, now)) === "open") throw busy();
   return runIdempotent(db, { ...idem, body }, async (trx) => {
     const c = await riderClaim(trx, riderId, claimId, true);
     if (c.state !== "approved" || c.answer_by === null || now.getTime() >= c.answer_by.getTime()) throw settled();
@@ -377,8 +377,18 @@ async function markPaid(trx: Executor, claimId: string, charged: { amountMinor: 
   }
 }
 
+/** L (1): books a claim paid from its DONE try when the claim is not paid yet (a stop between the charge and "paid"). */
+export async function bookDonePay(db: Db, claimId: string, now: Date): Promise<boolean> {
+  const done = await db.selectFrom("card_ops").select(["stripe_id", "payload"]).where("ref_id", "=", claimId).where("kind", "=", "charge").where("op_key", "like", PAY_OP_LIKE(claimId)).where("status", "=", "done").executeTakeFirst();
+  if (!done) return false;
+  const claim = await claimOne(db, claimId);
+  if (!claim || claim.state === "paid") return false;
+  await db.transaction().execute((trx) => markPaid(trx, claimId, { amountMinor: (done.payload as PayPayload).amountMinor, intentId: done.stripe_id ?? "" }, now));
+  return true;
+}
+
 async function pendingPayOp(ex: Executor, claimId: string) {
-  return ex.selectFrom("card_ops").select(["op_key", "stripe_id", "payload", "created_at"]).where("ref_id", "=", claimId).where("kind", "=", "charge").where("op_key", "like", PAY_OP_LIKE(claimId)).where("status", "=", "pending").orderBy("created_at", "desc").executeTakeFirst();
+  return ex.selectFrom("card_ops").select(["op_key", "stripe_id", "payload", "created_at", "lease_until"]).where("ref_id", "=", claimId).where("kind", "=", "charge").where("op_key", "like", PAY_OP_LIKE(claimId)).where("status", "=", "pending").orderBy("created_at", "desc").executeTakeFirst();
 }
 
 /**
@@ -386,8 +396,24 @@ async function pendingPayOp(ex: Executor, claimId: string) {
  * "open": Stripe could not answer or is still taking the money; nothing is closed. "none": no open check.
  */
 export async function endPendingPay(db: Db, card: StripeCardApi | null, claimId: string, now: Date): Promise<"none" | "paid" | "closed" | "open"> {
+  // L (1): a charge that went through while the server stopped before "claim paid" is booked from its done try.
+  if (await bookDonePay(db, claimId, now)) return "paid";
   const op = await pendingPayOp(db, claimId);
-  if (!op || !op.stripe_id) return "none";
+  if (!op) return "none";
+  if (!op.stripe_id) {
+    // L (3): her charge call is still in flight (its lease is live): nothing is decided until it answers.
+    if (op.lease_until && op.lease_until.getTime() > now.getTime()) return "open";
+    // A call that died before Stripe's answer was written: Stripe is asked whether it made the payment.
+    if (!card) return "open";
+    const found = await card.findIntentByOp(op.op_key).catch(() => undefined);
+    if (found === undefined) return "open";
+    if (found === null) {
+      await recordOp(db, op.op_key, { id: "", ok: false, result: { abandoned: true } }, now);
+      return "closed";
+    }
+    await db.updateTable("card_ops").set({ stripe_id: found.id }).where("op_key", "=", op.op_key).where("status", "=", "pending").execute();
+    op.stripe_id = found.id;
+  }
   if (!card) return "open";
   const read = () => card.retrieveIntent(op.stripe_id!).catch(() => null);
   const paidBy = async (pi: { id: string; amountReceivedMinor?: number; amountMinor: number }) => {
@@ -514,6 +540,9 @@ export async function claimPhoto(db: Db, key: DocumentKey, reader: { audience: A
 export async function cleaningClaimsJob(db: Db, card: StripeCardApi | null, now: Date, limit = 50): Promise<number> {
   const open = await db.selectFrom("card_ops").select(["ref_id"]).where("kind", "=", "charge").where("status", "=", "pending").where("op_key", "like", "cleaning:%:pay:%").where("stripe_id", "is not", null).where("created_at", "<=", new Date(now.getTime() - PAY_CHECK_LEASE_MS)).limit(limit).execute();
   for (const o of open) await endPendingPay(db, card, o.ref_id, now).catch((e: Error) => console.warn(JSON.stringify({ msg: "card job: cleaning bank check not ended; tried again next run", error: e.message.slice(0, 200) })));
+  // L (1): claims whose charge went through but were never booked paid (a stop between the two steps).
+  const unbooked = await db.selectFrom("card_ops as o").innerJoin("cleaning_claims as c", "c.claim_id", "o.ref_id").select("c.claim_id").where("o.kind", "=", "charge").where("o.status", "=", "done").where("o.op_key", "like", "cleaning:%:pay:%").where("c.state", "!=", "paid").limit(limit).execute();
+  for (const u of unbooked) await bookDonePay(db, u.claim_id, now).catch((e: Error) => console.warn(JSON.stringify({ msg: "card job: cleaning fee not booked; tried again next run", error: e.message.slice(0, 200) })));
   const due = await db.selectFrom("cleaning_claims").select(["claim_id"]).where("state", "=", "approved").where("answer_by", "<=", now).orderBy("answer_by").limit(limit).execute();
   let moved = 0;
   for (const d of due) {
