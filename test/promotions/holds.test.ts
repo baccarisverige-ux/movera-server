@@ -125,9 +125,9 @@ describe("holds", () => {
 
   it("refuse_shared_account_phone_device", async () => {
     const id = await startedPromotion(database.db);
-    const rider = await insertRider(database.db, { phone: "+46700000101" });
+    const rider = await insertRider(database.db, { phone: "+46701740651" });
     const samePhone = await insertDriver(database.db);
-    await sql`UPDATE drivers SET phone = '+46700000101' WHERE driver_id = ${samePhone}`.execute(database.db);
+    await sql`UPDATE drivers SET phone = '+46701740651' WHERE driver_id = ${samePhone}`.execute(database.db);
     const linked = await insertDriver(database.db);
     await sql`INSERT INTO auth_provider_links (provider, provider_subject, actor, subject_id, created_at) VALUES ('apple', 'sub-1', 'rider', ${rider}, now()), ('apple', 'sub-1', 'driver', ${linked}, now())`.execute(database.db);
     const device = await insertDriver(database.db);

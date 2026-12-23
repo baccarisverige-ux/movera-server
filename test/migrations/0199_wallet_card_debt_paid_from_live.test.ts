@@ -27,7 +27,7 @@ describe("0199_wallet_card_debt_paid on a database at 0198", () => {
     cpSync(MIGRATIONS_DIR, live, { recursive: true, filter: (src) => !/\/(0199|02\d\d|0[3-9]\d\d)_[^/]*\.sql$/.test(src) });
     expect((await migrate(database.pool, live)).at(-1)).toBe("0198_card_debt_wallet.sql");
     const q = (text: string, values: unknown[] = []) => database.pool.query(text, values);
-    await q(`INSERT INTO riders (rider_id, phone) VALUES ('rdr_live_kind', '+46730000299')`);
+    await q(`INSERT INTO riders (rider_id, phone) VALUES ('rdr_live_kind', '+46701740635')`);
     const entry = (id: string, kind: string) => q(`INSERT INTO wallet_entries (entry_id, rider_id, kind, currency, amount_minor, trip_id, at) VALUES ($1, 'rdr_live_kind', $2, 'SEK', -100, null, now())`, [id, kind]);
     await entry("wlt_old_fee", "fee");
     await expect(entry("wlt_new_early", "card_debt_paid")).rejects.toThrow();
