@@ -5,7 +5,7 @@
 --   pay-in-car ride, a pay rise, a bonus, a hand entry). The driver's own is only the cash in his hand and the debt from
 --   it (an entry whose amount does not exceed the cash he holds, and his payment to Movera), and what comes from before
 --   the joining or after the leaving.
--- A later line of a ride (refund, tip, lost dispute) takes the ride's company (the first entry of that ride).
+-- A later line of a ride (refund, tip, lost dispute) takes the ride's company (the ride's own line: trip, or fee_share).
 -- Entries written before this step stay unstamped (payee_stamped false) and keep today's way. Release 1a only stamps:
 -- payouts are not split yet, and payouts_weekly_once STAYS (the older server names it in ON CONFLICT). Release 1b, later,
 -- changes the index and turns the split on. Columns are added without a rewrite (nullable, or a constant default).
@@ -30,7 +30,10 @@ BEGIN
   END IF;
   IF NEW.trip_id IS NOT NULL THEN
     SELECT e.earned_fleet_id, e.payee_stamped, e.payee_fleet_id INTO ride_fleet, ride_stamped, ride_payee FROM earnings_entries e
-     WHERE e.trip_id = NEW.trip_id AND e.driver_id = NEW.driver_id ORDER BY e.at, e.entry_id LIMIT 1;
+     WHERE e.trip_id = NEW.trip_id AND e.driver_id = NEW.driver_id
+     -- The ride's own line (trip; fee_share for a cancelled ride) first: the finish writes it, pickup pay and bonus in
+     -- one moment with random-letter ids, so the first by time or id is chance (L on 84282215).
+     ORDER BY (e.kind IN ('trip', 'fee_share')) DESC, e.at, e.entry_id LIMIT 1;
     IF FOUND AND NOT ride_stamped THEN
       RETURN NEW; -- a ride from before this step: its later lines stay unstamped too (today's way)
     END IF;
