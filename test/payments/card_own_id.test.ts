@@ -9,6 +9,8 @@ import { cardFake } from "./cardFake.js";
  * all), a ride could be moved to ANOTHER rider's saved card or to a made-up id (200), at the switch and at booking, and
  * the receipt's card line read brand and last 4 by the id alone (rideCard.ts tripCardShown), so another rider's card
  * could show. Now "card" takes only one of her own saved cards, whatever is held, and the card line reads only hers.
+ * L leftover: a made-up "pi_" id skipped that check and, with nothing held, was written as the ride's card; with nothing
+ * to hold there is no bank check to adopt, so it is refused too.
  */
 const F = cardFake();
 let sim: Sim;
@@ -44,7 +46,7 @@ afterAll(async () => {
 });
 
 describe("L: card takes only her own saved card", () => {
-  for (const [name, id] of [["another rider's saved card", foreign], ["a made-up id", () => MADE_UP]] as const) {
+  for (const [name, id] of [["another rider's saved card", foreign], ["a made-up id", () => MADE_UP], ["a made-up bank check id (pi_)", () => "pi_made_up_1"]] as const) {
     it(`switch: a ride moved to ${name} is refused, the ride stays paid in the car`, async () => {
       await driver.moveTo(PLACES.nearSergels);
       const { tripId } = await bookAndAccept(sim, rider, driver);
