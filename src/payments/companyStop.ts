@@ -27,8 +27,13 @@ export const companyMemberSql = (driverId: RawBuilder<unknown>) =>
  * joined (drivers.fleet_linked_at). The week of joining is mixed and waits; so does every payout when no joining time is
  * known. A held share follows its payout.
  */
+// L-COMPANY-PAY release 1 (0228): a split payout says whose money it is: the company's (payee_fleet_id) always waits,
+// sending to a company is off (no switch yet), also after the driver left; the driver's own goes as any other, also
+// while they are a member (the week of joining is cut at that moment). A payout from before the split: today's rule.
 export const companyPayoutSql = (payoutId: RawBuilder<unknown>) =>
-  sql<boolean>`EXISTS (SELECT 1 FROM payouts cp JOIN drivers cj ON cj.driver_id = cp.driver_id WHERE cp.payout_id = ${payoutId} AND (cp.period_end <= cj.fleet_linked_at) IS NOT TRUE AND ${companyMemberSql(sql.ref("cp.driver_id"))})`;
+  sql<boolean>`EXISTS (SELECT 1 FROM payouts cp JOIN drivers cj ON cj.driver_id = cp.driver_id WHERE cp.payout_id = ${payoutId} AND (
+    (cp.payee_split AND cp.payee_fleet_id IS NOT NULL)
+    OR (NOT cp.payee_split AND (cp.period_end <= cj.fleet_linked_at) IS NOT TRUE AND ${companyMemberSql(sql.ref("cp.driver_id"))})))`;
 
 /**
  * L-COMPANY-RELEASE-ALL (Fable L 2026-12-23): SQL: the payout `payoutId` covers time of a stay in a company the driver left
@@ -268,6 +273,12 @@ export async function leftStaysOf(ex: Executor, driverId: string): Promise<LeftC
       LEFT JOIN fleets f ON f.fleet_id = a.detail->>'fleetId'
      WHERE a.action = 'payout.hold' AND a.target_type = 'driver' AND a.target_id = ${driverId} AND a.admin_id IS NULL AND a.detail->>'fleetId' IS NOT NULL ORDER BY a.at`.execute(ex);
   return rows.map((r) => ({ fleetId: r.fleet_id, name: r.name, joinedAt: r.joined_at === null ? null : new Date(r.joined_at), at: new Date(r.at) }));
+}
+
+/** L-COMPANY-PAY release 1: the company a split payout belongs to, for "Mark as paid" to it outside. */
+export async function splitCompanyOf(ex: Executor, fleetId: string): Promise<LeftCompany> {
+  const f = await ex.selectFrom("fleets").select("name").where("fleet_id", "=", fleetId).executeTakeFirst();
+  return { fleetId, name: f?.name ?? null, joinedAt: null, at: new Date(0) };
 }
 
 /** DriverPayoutAccount.payoutPause: why the driver's payouts are paused; nothing when they are not. Never the admin's own words. */
