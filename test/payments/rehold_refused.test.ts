@@ -242,4 +242,17 @@ describe("decision 122: a refused new hold before pickup", () => {
     const { texts: _x, ...data } = told[0]!.data as Json;
     expect(data).toEqual({ tripId: id, moment: "rider_pays_in_car", amount });
   });
+
+  it("the late-hold job never gives back a hold the ride uses (its own recorded hold, op left pending)", async () => {
+    const { id } = await booked(72);
+    const key = `ride_hold:${id}:used`;
+    const made = await fake.api.card!.hold({ amountMinor: 100, currency: "SEK", customerId: `cus_${rider.id}`, paymentMethodId: `pm_card__${rider.id}`, metadata: { purpose: "ride_fare", tripId: id, riderId: rider.id, renewal: "1", op: key }, idempotencyKey: key, offSession: true });
+    await db().insertInto("card_ops").values({ op_key: key, kind: "hold", ref_id: id, status: "pending", stripe_id: null, result: null, payload: null, created_at: sim.clock.now, done_at: null }).execute();
+    // The ride ended with that hold recorded as its own (the op row was not closed): the end settles it, never the job.
+    await db().updateTable("trips").set({ payment_intent_id: made.id, ended_at: sim.clock.now, status: "completed" }).where("trip_id", "=", id).execute();
+    fake.calls.length = 0;
+    const { giveBackLateHolds } = await import("../../src/payments/reholdRefused.js");
+    await giveBackLateHolds(db(), fake.api.card!, sim.clock.now, 10);
+    expect(fake.ops("cancel").map((c) => c["id"])).not.toContain(made.id);
+  });
 });
