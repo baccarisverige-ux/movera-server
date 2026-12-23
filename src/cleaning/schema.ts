@@ -1,6 +1,6 @@
 import type { ColumnType } from "kysely";
 
-/** Migration 0229 (contract.json#cleaningClaims, v0.18.259): the cleaning fee claims and their sealed photos. */
+/** Migration 0231 (contract.json#cleaningClaims, v0.18.259): the cleaning fee claims and their sealed photos. */
 type Minor = ColumnType<string, number | string, number | string>;
 type MaybeMinor = ColumnType<string | null, number | string | null | undefined, number | string | null>;
 type At = ColumnType<Date, Date, Date>;
