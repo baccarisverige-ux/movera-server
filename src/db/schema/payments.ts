@@ -35,6 +35,8 @@ export interface EarningsEntriesTable {
   earned_fleet_id: ColumnType<string | null, string | null | undefined, string | null>;
   /** L-COMPANY-PAY (0228): the payee stamped when written: the company of a member who is not its owner; null = own. */
   payee_fleet_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** 0228: a member's pay-in-car ride with a wallet part: his own net share (the fee on his cash, as a debt); the rest of the net is the company's. Null = all follows the payee. */
+  own_net_minor: ColumnType<string | null, number | string | null | undefined, number | string | null>;
   /** 0228: false = written before the stamp existed (today's way, never split). */
   payee_stamped: ColumnType<boolean, boolean | undefined, boolean>;
 }

@@ -12,6 +12,10 @@
 ALTER TABLE earnings_entries ADD COLUMN IF NOT EXISTS earned_fleet_id text;
 ALTER TABLE earnings_entries ADD COLUMN IF NOT EXISTS payee_fleet_id text;
 ALTER TABLE earnings_entries ADD COLUMN IF NOT EXISTS payee_stamped boolean NOT NULL DEFAULT false;
+-- A member's pay-in-car ride with a wallet part (one row per ride: earnings_once_per_trip): the driver's own net share
+-- of the entry (minus the fee on the cash in his hand: his debt); the rest of its net (amount - cash) is the company's.
+-- NULL = the whole entry follows payee_fleet_id.
+ALTER TABLE earnings_entries ADD COLUMN IF NOT EXISTS own_net_minor bigint;
 ALTER TABLE payouts ADD COLUMN IF NOT EXISTS payee_fleet_id text;
 ALTER TABLE payouts ADD COLUMN IF NOT EXISTS payee_split boolean NOT NULL DEFAULT false;
 
@@ -36,12 +40,18 @@ BEGIN
        AND NOT EXISTS (SELECT 1 FROM fleets f WHERE f.fleet_id = d.fleet_id AND f.owner_driver_id = d.driver_id);
   END IF;
   NEW.earned_fleet_id := ride_fleet;
-  -- The cash in his hand and the debt from it are his own: his payment to Movera, or an entry whose amount is not more
-  -- than the cash he holds (what Movera adds beyond his cash, e.g. the wallet part, is the company's).
-  IF NEW.kind = 'paid_to_movera' OR (coalesce(NEW.cash_minor, 0) > 0 AND NEW.amount_minor <= NEW.cash_minor) THEN
-    NEW.payee_fleet_id := NULL;
-  ELSE
-    NEW.payee_fleet_id := ride_fleet;
+  -- The cash in his hand and the debt from it are his own; what Movera holds or owes beyond it is the company's.
+  NEW.payee_fleet_id := ride_fleet;
+  IF NEW.kind = 'paid_to_movera' THEN
+    NEW.payee_fleet_id := NULL; -- his payment of his own debt
+  ELSIF coalesce(NEW.cash_minor, 0) > 0 THEN
+    IF ride_fleet IS NOT NULL AND NEW.gross_minor IS NOT NULL AND NEW.gross_minor > NEW.cash_minor THEN
+      -- Cash AND a wallet (or card) part: his own share is the fee on the cash part (pro rata of the fee), as a debt;
+      -- the company's is the rest of the entry's net.
+      NEW.own_net_minor := -round(coalesce(NEW.commission_minor, 0)::numeric * NEW.cash_minor / NEW.gross_minor)::bigint;
+    ELSIF NEW.amount_minor <= NEW.cash_minor THEN
+      NEW.payee_fleet_id := NULL; -- all of it in his hand: his own, with the debt from it
+    END IF;
   END IF;
   NEW.payee_stamped := true;
   RETURN NEW;
@@ -55,6 +65,7 @@ CREATE TRIGGER earnings_entries_payee_stamp BEFORE INSERT ON earnings_entries FO
 -- DROP FUNCTION IF EXISTS earnings_entries_payee_stamp();
 -- ALTER TABLE payouts DROP COLUMN IF EXISTS payee_split;
 -- ALTER TABLE payouts DROP COLUMN IF EXISTS payee_fleet_id;
+-- ALTER TABLE earnings_entries DROP COLUMN IF EXISTS own_net_minor;
 -- ALTER TABLE earnings_entries DROP COLUMN IF EXISTS payee_stamped;
 -- ALTER TABLE earnings_entries DROP COLUMN IF EXISTS payee_fleet_id;
 -- ALTER TABLE earnings_entries DROP COLUMN IF EXISTS earned_fleet_id;

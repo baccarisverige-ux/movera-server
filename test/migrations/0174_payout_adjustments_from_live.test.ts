@@ -54,7 +54,7 @@ describe("0174_payout_adjustments on a database at 0172", () => {
     ]);
     expect((await q(`SELECT count(*)::int AS n FROM payout_adjustments`)).rows).toEqual([{ n: 0 }]);
     // The columns a later step adds (0228 payee stamp) are not 0174's change: left out of the comparison.
-    const without0228 = (rows: Record<string, unknown>[]) => rows.map(({ earned_fleet_id: _e, payee_fleet_id: _f, payee_stamped: _s, ...rest }) => rest);
+    const without0228 = (rows: Record<string, unknown>[]) => rows.map(({ earned_fleet_id: _e, payee_fleet_id: _f, payee_stamped: _s, own_net_minor: _o, ...rest }) => rest);
     expect(without0228((await q(`SELECT * FROM earnings_entries ORDER BY entry_id`)).rows)).toEqual(without0228(entriesBefore));
     expect((await q(`SELECT * FROM card_transfer_items ORDER BY trip_id`)).rows).toEqual(itemsBefore);
     // The table's own rules hold.
