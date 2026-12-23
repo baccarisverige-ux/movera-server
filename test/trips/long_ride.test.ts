@@ -657,6 +657,7 @@ describe("streams and rights", () => {
     const { tripId, askId } = await asked();
     const other = await sim.rider(1);
     expect((await other.post(`/trips/${tripId}/long-ride/answer`, { askId, answer: "accept" })).status).toBe(404);
+    expect((await other.post(`/trips/${tripId}/long-ride/answer`, {})).status, "a wrong body does not tell that the ride exists").toBe(404);
     expect((await driver.post(`/trips/${tripId}/long-ride/answer`, { askId, answer: "accept" })).status).toBe(403);
     const elsewhere = await sim.admin("operations" as never, ["Z999"]).catch(() => null);
     if (elsewhere) expect((await elsewhere.get("/admin/long-rides")).body["total"]).toBe(0);
