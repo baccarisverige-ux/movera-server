@@ -24,7 +24,7 @@ import "./cardSchema.js";
  *     itself; and "Mark as paid" is refused (markRefundPaid).
  */
 type Payload = { paymentIntentId?: string; amountMinor?: number; refundId?: string };
-type Result = { stripeStatus?: string; succeededAt?: string; closed?: boolean; reason?: string | null; closedAt?: string; paidTwice?: boolean };
+type Result = { stripeStatus?: string; succeededAt?: string; closed?: boolean; reason?: string | null; closedAt?: string; paidTwice?: boolean; givenBack?: boolean };
 type OpRow = { op_key: string; ref_id: string; status: "pending" | "done" | "declined"; stripe_id: string | null; payload: Payload; result: Result; created_at: Date; done_at: Date | null };
 const COLUMNS = ["op_key", "ref_id", "status", "stripe_id", "payload", "result", "created_at", "done_at"] as const;
 const asOp = (r: Record<string, unknown>) => ({ ...r, payload: r["payload"] ?? {}, result: r["result"] ?? {} }) as unknown as OpRow;
@@ -103,6 +103,13 @@ export async function refundReported(trx: Trx, refund: { id: string | null; stat
   const op = asOp(found);
   if (REFUND_FINAL_NO.includes(refund.status)) {
     await closeFailedRefund(trx, op.op_key, refund.reason ?? null, now);
+    return true;
+  }
+  // Row L-GIVEN-BACK-TWICE: an admin said this money already reached her outside Movera, and now the card has it too.
+  if (refund.status === "succeeded" && op.result.givenBack) {
+    if (op.result.paidTwice) return true;
+    await trx.updateTable("card_ops").set({ stripe_id: refund.id ?? op.stripe_id, result: JSON.stringify({ ...op.result, paidTwice: true }) }).where("op_key", "=", op.op_key).execute();
+    await paidTwiceAlert(trx, op, Number(op.payload.amountMinor ?? 0), now);
     return true;
   }
   if (refund.status !== "succeeded" || (op.status === "done" && op.result.stripeStatus === "succeeded")) return true;
@@ -199,4 +206,53 @@ export async function letRiderChoose(db: Db, server: StripeApi | null, who: Prin
     await audit(trx, { adminId: who.subjectId, action: "refund.let_rider_choose", targetType: "trip", targetId: f.op.ref_id, zoneId: f.zoneId, detail: { failureId, amountMinor, currency: f.currency, reason }, at: now });
     return { failureId, tripId: f.op.ref_id, amount: { amountMinor, currency: f.currency }, letChooseAt: now.toISOString() };
   };
+}
+
+/* ---- v0.18.254 (contract.json#cardPayments.cardRefundFailedAdmin.givenBack, row L-REFUND-GIVEN-BY-HAND) */
+export const REFUND_GIVEN_BACK_ACTION = "refund.given_back";
+const settled = () => new ApiError("invalid_transition", "This failed card refund is already settled.", { reason: "card_refund_failure_settled" });
+const noFailure = () => new ApiError("not_found", "No such failed card refund.", { reason: "card_refund_failure_not_found" });
+
+/** Before the money gate: the row exists in the admin's zones, and Stripe is asked once more (sentAfterAll). */
+export async function givenBackCheck(db: Db, server: StripeApi | null, who: Principal, failureId: string, now: Date): Promise<{ failureId: string; tripId: string; zoneId: string; amountMinor: number; currency: string; hasRow: boolean }> {
+  const before = (await oldFailed(db, failureId))[0];
+  if (!before) {
+    const known = await db.selectFrom("card_ops").select("op_key").where("op_key", "=", failureId).where("kind", "=", "refund").executeTakeFirst();
+    throw known ? settled() : noFailure();
+  }
+  if (!adminCoversZone(who, before.zoneId)) throw new ApiError("forbidden", "This trip is outside your zones.", { reason: "zone_out_of_scope" });
+  await askStripe(db, server, before.op, now);
+  const amountMinor = Number(before.op.payload.amountMinor ?? 0);
+  // A refund row holds this money already (it is in the trip's refunds total): counted once, never twice.
+  const hasRow = (await rowFor(db, before.op, amountMinor)) !== undefined;
+  return { failureId, tripId: before.op.ref_id, zoneId: before.zoneId, amountMinor, currency: before.currency, hasRow };
+}
+
+/**
+ * The money already reached the rider outside Movera: the row leaves the list, its alerts are solved, her card refund
+ * reads sent (sentAt = now); the gate writes audit refund.given_back. Runs in the transaction (directly, or when a second admin approves).
+ */
+export async function setGivenBack(trx: Trx, failureId: string, note: string, adminId: string, now: Date): Promise<Record<string, unknown>> {
+  await trx.selectFrom("card_ops").select("op_key").where("op_key", "=", failureId).forUpdate().executeTakeFirst();
+  const f = (await oldFailed(trx, failureId))[0];
+  if (!f) {
+    const known = await trx.selectFrom("card_ops").select("op_key").where("op_key", "=", failureId).where("kind", "=", "refund").executeTakeFirst();
+    throw known ? settled() : noFailure();
+  }
+  const amountMinor = Number(f.op.payload.amountMinor ?? 0);
+  const row = await rowFor(trx, f.op, amountMinor);
+  if (row) await trx.updateTable("refunds").set({ card_tracked: true }).where("refund_id", "=", row.refund_id).execute();
+  const result: Result = { ...f.op.result, stripeStatus: "succeeded", succeededAt: now.toISOString(), closed: true, reason: "given_back", closedAt: now.toISOString(), givenBack: true };
+  const payload = row ? { ...f.op.payload, refundId: row.refund_id } : f.op.payload;
+  await trx.updateTable("card_ops").set({ status: "done", done_at: now, result: JSON.stringify(result), payload: JSON.stringify(payload) }).where("op_key", "=", failureId).execute();
+  await trx.updateTable("card_alerts").set({ solved_at: now, solved_by: adminId }).where("alert_key", "in", [`refund_failed:${f.op.stripe_id ?? ""}`, `refund_refused:${failureId}`]).where("solved_at", "is", null).execute();
+  void note; // audited by the money gate (runOrRequest) with the payload, once
+  return { failureId, tripId: f.op.ref_id, amount: { amountMinor, currency: f.currency }, givenBackAt: now.toISOString() };
+}
+
+/** Row L-GIVEN-BACK-TWICE: the loud alert that a refund given back outside Movera reached the card as well (once per op). */
+export async function paidTwiceAlert(trx: Trx, op: OpRow, amountMinor: number, now: Date): Promise<void> {
+  const trip = await trx.selectFrom("trips").select(["zone_id", "currency"]).where("trip_id", "=", op.ref_id).executeTakeFirst();
+  const amount = moneyText({ amountMinor, currency: (trip?.currency ?? "SEK") as CurrencyCode });
+  await alertOnce(trx, `refund_paid_twice:${op.payload.refundId ?? op.op_key}`, { zoneId: trip?.zone_id ?? null, tripId: op.ref_id, title: "A refund was paid twice: it was given back by hand and the card took it too", detail: `${op.op_key} · ${amount}` }, now);
 }
