@@ -102,6 +102,25 @@ describe("the late hold and a dearer route in the same seconds", () => {
     await expect(save).rejects.toMatchObject({ code: "version_mismatch" });
   });
 
+  // Leading session 2026-12-23 (small): a hold used after the bank's check carries the "no hold before" mark too.
+  it.each(["asked again", "named by the app"] as const)("the bank's check, the late hold meanwhile, then the checked hold is used (%s): a new price is asked, one hold stays", async (how) => {
+    const { id } = await goingAboveCredit();
+    const version = (await rider.trip(id))["version"];
+    const routeQuoteId = (await db().selectFrom("route_quotes").select("route_quote_id").where("trip_id", "=", id).orderBy("created_at", "desc").executeTakeFirstOrThrow()).route_quote_id;
+    fake.state.holdStatus = "requires_action";
+    const asked = await rider.send("PATCH", `/trips/${id}`, { expectedVersion: version, routeQuoteId });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(402);
+    const checked = fake.holds.find((h) => h.status === "requires_action")!;
+    fake.state.holdStatus = "requires_capture";
+    // The bank's check stays open past the half hour after which the card job no longer waits for it.
+    await cardSweep(db(), new Date(sim.clock.now.getTime() + 31 * 60_000));
+    expect((await row(id)).card_state, "setup: the late hold is on the ride").toBe("held");
+    checked.status = "requires_capture"; // the rider finished the bank's check
+    const again = await rider.send("PATCH", `/trips/${id}`, { expectedVersion: version, routeQuoteId, ...(how === "named by the app" ? { paymentIntentId: checked.id } : {}) });
+    expect([again.status, again.body["code"]], JSON.stringify(again.body)).toEqual([409, "version_mismatch"]);
+    expect(await db().selectFrom("trip_card_holds").select("payment_intent_id").where("trip_id", "=", id).where("status", "=", "held").execute()).toEqual([]);
+  });
+
   it("the route's hold was never saved: the next run holds the card part again", async () => {
     const { id, change } = await goingAboveCredit();
     during(async () => {

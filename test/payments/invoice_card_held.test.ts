@@ -84,6 +84,9 @@ describe("an invoice asked for before the card is charged", () => {
 
   it("the bank refuses the charge: the invoice comes after it and says what is not paid", async () => {
     const id = await ended(10_000, 12_000, 0, { hold_expires_at: new Date(sim.clock.now.getTime() - 1_000) });
+    // Gone means gone at Stripe too (a hold still good there is taken: leading session 2026-12-23).
+    const gone = (await db().selectFrom("trips").select("payment_intent_id").where("trip_id", "=", id).executeTakeFirstOrThrow()).payment_intent_id;
+    fake.holds.find((h) => h.id === gone)!.status = "canceled";
     await notYet(id);
     fake.state.declineCharge = true;
     await cardSweep(db(), sim.clock.now);

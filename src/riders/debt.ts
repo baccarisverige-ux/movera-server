@@ -119,7 +119,8 @@ export async function settleFeesToWallet(trx: Trx, riderId: string, currency: st
   const left = (f: { trip_id: string; amount_minor: string | number }) => Math.max(0, Number(f.amount_minor) - (byCard.get(f.trip_id) ?? 0));
   let sum = owed.reduce((total, f) => total + left(f), 0);
   for (const fee of owed) {
-    if (sum <= debt) break;
+    // L-FEE-PAID-EARLY: paid only when wholly covered: what was paid (sum - debt) must reach the whole row, oldest first.
+    if (sum - left(fee) < debt) break;
     sum -= left(fee);
     await trx.updateTable("rider_fees").set({ status: "paid", carried_by: carriedBy, settled_at: now, settled_in_wallet: true }).where("trip_id", "=", fee.trip_id).execute();
     await closeOpenIntents(trx, "rider_fee", [fee.trip_id]);

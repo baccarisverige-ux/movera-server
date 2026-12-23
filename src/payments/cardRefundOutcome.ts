@@ -176,6 +176,18 @@ export async function failedCardRefunds(ex: Executor, who: Principal) {
     const row = await rowFor(ex, f.op, amountMinor);
     items.push({ failureId: f.op.op_key, tripId: f.op.ref_id, riderId: f.riderId, ...(f.riderName ? { riderName: f.riderName } : {}), amount: { amountMinor, currency: f.currency }, createdAt: f.op.created_at.toISOString(), canLetChoose: row !== undefined });
   }
+  // Leading session 2026-12-23: a no-show fee's card refund that failed (stripe_payments, not card_ops) is listed too, while
+  // its alert is open. It is not a ride refund, so the rider is not asked to choose: the admin acts in Stripe.
+  const fees = await sql<{ payment_intent_id: string; ref_id: string; subject_id: string; currency: string; amount_minor: string; overpaid_minor: string; paid_twice: boolean; refund_id: string; zone_id: string; first_name: string | null; created_at: Date }>`
+    SELECT p.payment_intent_id, p.ref_id, p.subject_id, p.currency, p.amount_minor, p.overpaid_minor, p.paid_twice, p.refund_id, t.zone_id, r.first_name, a.created_at
+      FROM stripe_payments p JOIN card_alerts a ON a.alert_key = 'refund_failed:' || p.refund_id
+      JOIN trips t ON t.trip_id = p.ref_id LEFT JOIN riders r ON r.rider_id = p.subject_id
+     WHERE p.purpose = 'rider_fee' AND p.refund_id IS NOT NULL AND a.solved_at IS NULL
+     ORDER BY a.created_at DESC LIMIT 200`.execute(ex);
+  for (const f of fees.rows) {
+    if (!adminCoversZone(who, f.zone_id)) continue;
+    items.push({ failureId: `fee_refund:${f.refund_id}`, tripId: f.ref_id, riderId: f.subject_id, ...(f.first_name ? { riderName: f.first_name } : {}), amount: { amountMinor: f.paid_twice && Number(f.overpaid_minor) > 0 ? Number(f.overpaid_minor) : Number(f.amount_minor), currency: f.currency } /* as feeStripe refundMinorOf */, createdAt: new Date(f.created_at).toISOString(), canLetChoose: false });
+  }
   return { items };
 }
 /** POST /admin/refunds/card-failed/{failureId}/let-rider-choose: the same flip, by hand. */
