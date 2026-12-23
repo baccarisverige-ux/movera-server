@@ -54,7 +54,13 @@ const KEEP = process.argv.includes("--keep");
 // accept), or cancelled by the driver; part of the accepts are a double tap (the same accept sent twice at once). The
 // timer job runs in the started server as always. At the end it reads, from the database: double accepts, stuck rides,
 // statements slower than 200 ms (pg_stat_statements, when the server has it), lock waits (sampled) and deadlocks.
-const S4B = process.argv.includes("--s4b");
+const S4B = process.argv.includes("--s4b") || process.argv.includes("--card");
+// Card round (owner 2026-12-23): 80% of the rides are card rides (hold at booking, capture at the end, release on a
+// cancel, an extra hold on a route change). Stripe is FAKED in the started server (tools/loadtest/fakeStripe.mjs, loaded
+// with --import; dummy test-mode values only switch the card code on, no real key exists here). Checks: captures twice,
+// captured above the fare, holds left open on ended rides, money rows written twice, calls the fake did not know.
+const CARD = process.argv.includes("--card");
+const FAKE_STRIPE_PORT = PORT + 1;
 const ADMIN_URL = process.env.LOADTEST_ADMIN_URL;
 checkTarget(ADMIN_URL, DB, process.env); // guard (a)
 const MAY_DROP = dropAllowed(process.argv, DB); // guard (b)
@@ -103,7 +109,9 @@ const t0 = new Date();
 const sample = (n) => fs.readFileSync(`${CONTRACTS_DIR}/fixtures/config/${n}.json`, "utf8");
 for (const doc of ["dispatch", "pricing", "driver_app_config", "rider_app_config"]) {
   const file = { dispatch: "dispatch_document", pricing: "pricing_document", driver_app_config: "driver_app_config", rider_app_config: "rider_app_config" }[doc];
-  await db.insertInto("config_live").values({ doc, zone_id: "Z001", version: 1, document: sample(file), published_at: t0, published_by: null }).onConflict((c) => c.columns(["doc", "zone_id"]).doNothing()).execute();
+  let document = sample(file);
+  if (CARD && doc === "rider_app_config") document = JSON.stringify({ ...JSON.parse(document), paymentMethods: ["cash", "card"], cardPayments: { ...(JSON.parse(document).cardPayments ?? {}), on: true, holdPercent: 20 } });
+  await db.insertInto("config_live").values({ doc, zone_id: "Z001", version: 1, document, published_at: t0, published_by: null }).onConflict((c) => c.columns(["doc", "zone_id"]).doNothing()).execute();
 }
 const CENTER = { lat: 59.3326, lng: 18.0649 };
 const near = (r = 0.03) => ({ lat: CENTER.lat + (Math.random() - 0.5) * 2 * r, lng: CENTER.lng + (Math.random() - 0.5) * 4 * r });
@@ -120,7 +128,12 @@ for (let i = 0; i < RIDERS; i++) {
   const id = newId("rdr", t0.getTime());
   await db.insertInto("riders").values({ rider_id: id, phone: `+4673${String(1000000 + i).slice(-7)}`, first_name: `Load r${i}`, status: "active", language: "sv" }).execute();
   const s = await db.transaction().execute((trx) => startSession(trx, { jwtSecret: JWT }, { actor: "rider", subjectId: id, zones: [] }, { ip: "127.0.0.1", userAgent: "load" }, t0, 24 * 3600_000));
-  riders.push({ id, token: signAccessToken({ sub: id, actor: "rider", sid: s.sessionId, zones: [] }, JWT, 12 * 3600, t0), busyUntil: 0 });
+  if (CARD) {
+    // A saved card and its Stripe customer, as after the rider added a card in the app (the fake Stripe knows any id).
+    await db.insertInto("rider_stripe_customers").values({ rider_id: id, customer_id: `cus_load_${i}`, created_at: t0 }).execute();
+    await db.insertInto("rider_cards").values({ payment_method_id: `pm_load_${i}`, rider_id: id, brand: "visa", last4: "4242", created_at: t0, removed_at: null, consent_at: t0 }).execute();
+  }
+  riders.push({ id, pm: `pm_load_${i}`, token: signAccessToken({ sub: id, actor: "rider", sid: s.sessionId, zones: [] }, JWT, 12 * 3600, t0), busyUntil: 0 });
 }
 const { adminId } = await createAdmin(db, { email: "load-admin@movera.test", name: "Load", role: "super" }, t0);
 const perms = permissionsOf("super");
@@ -129,10 +142,50 @@ const adminToken = signAccessToken({ sub: adminId, actor: "admin", sid: as.sessi
 console.log(`seeded ${drivers.length} drivers, ${riders.length} riders`);
 
 let result_s4b = null;
+/** The card round's end checks: the fake Stripe's state against the database. */
+async function cardChecks(one, ended) {
+  const st = await (await fetch(`http://127.0.0.1:${FAKE_STRIPE_PORT}/state`)).json();
+  const byTrip = new Map();
+  for (const p of st.intents) if (p.tripId) byTrip.set(p.tripId, [...(byTrip.get(p.tripId) ?? []), p]);
+  const trips = await one("SELECT trip_id, status, payment_method, fare_minor, card_state FROM trips WHERE trip_id = ANY($1)", [[...byTrip.keys()]]);
+  const over = [];
+  const openOnEnded = [];
+  const twoCaptured = [];
+  for (const t of trips) {
+    const list = byTrip.get(t.trip_id) ?? [];
+    const captured = list.filter((p) => p.status === "succeeded");
+    const received = captured.reduce((sum, p) => sum + p.received - p.refunded, 0);
+    if (t.fare_minor !== null && received > Number(t.fare_minor)) over.push({ trip: t.trip_id, status: t.status, fare: Number(t.fare_minor), captured: received });
+    if (captured.length > 1) twoCaptured.push({ trip: t.trip_id, status: t.status, captures: captured.map((p) => [p.purpose, p.received]) });
+    if (ended.includes(t.status)) for (const p of list) if (p.status === "requires_capture") openOnEnded.push({ trip: t.trip_id, status: t.status, intent: p.id, purpose: p.purpose, amount: p.amount });
+  }
+  return {
+    stripeCalls: st.calls,
+    holdsMade: st.holdsMade,
+    intentsByStatus: st.intents.reduce((o, p) => ((o[p.status] = (o[p.status] ?? 0) + 1), o), {}),
+    intentCapturedTwice: Object.entries(st.captureAttempts).filter(([, k]) => k > 1).length,
+    captureRefusedByStripe: st.captureRefused.length,
+    captureRefusedSample: st.captureRefused.slice(0, 5),
+    cancelAfterCapture: st.cancelAfterCapture.length,
+    rideCapturedAboveFare: over,
+    rideWithTwoCapturedIntents: twoCaptured.slice(0, 10),
+    rideWithTwoCapturedIntentsCount: twoCaptured.length,
+    holdsOpenOnEndedRides: openOnEnded.slice(0, 10),
+    holdsOpenOnEndedRidesCount: openOnEnded.length,
+    holdRowsOpenOnEndedRides: await one(`SELECT h.status, count(*)::int AS n FROM trip_card_holds h JOIN trips t ON t.trip_id = h.trip_id WHERE h.status IN ('held', 'to_release') AND t.status = ANY($1) GROUP BY h.status`, [ended]),
+    cardStateAtEnd: await one("SELECT status, card_state, count(*)::int AS n FROM trips WHERE payment_method = 'card' GROUP BY 1, 2 ORDER BY 3 DESC"),
+    cardOpsPending: await one("SELECT kind, count(*)::int AS n FROM card_ops WHERE status = 'pending' GROUP BY kind"),
+    cardAlerts: await one("SELECT split_part(alert_key, ':', 1) AS kind, count(*)::int AS n FROM card_alerts GROUP BY 1"),
+    cardDebts: await one("SELECT status, count(*)::int AS n FROM rider_card_debts GROUP BY status"),
+  };
+}
 /* ------------------------------------------------------------ server */
-const server = spawn(process.execPath, [path.join(DIST, "main.js")], {
+// Card round: the fake Stripe module sets its own dummy test-mode values inside the server (guard (c) never passes a
+// key); the tool only names the port of the fake's state.
+const FAKE_KEYS = CARD ? { FAKE_STRIPE_PORT: String(FAKE_STRIPE_PORT) } : {};
+const server = spawn(process.execPath, [...(CARD ? ["--import", path.resolve("tools/loadtest/fakeStripe.mjs")] : []), path.join(DIST, "main.js")], {
   // guard (c): allow-listed inherited variables only, never a copy of this process's environment
-  env: serverEnv(process.env, { DATABASE_URL: urlFor(DB), PORT: String(PORT), HOST: "127.0.0.1", MOVERA_ENV: "development", JWT_SECRET: JWT, MIGRATE_ON_START: "false", LOG_LEVEL: "warn", OSRM_URL: "", FIREBASE_SERVICE_ACCOUNT: "" }),
+  env: serverEnv(process.env, { DATABASE_URL: urlFor(DB), PORT: String(PORT), HOST: "127.0.0.1", MOVERA_ENV: "development", JWT_SECRET: JWT, MIGRATE_ON_START: "false", LOG_LEVEL: "warn", OSRM_URL: "", FIREBASE_SERVICE_ACCOUNT: "", ...FAKE_KEYS }),
   stdio: ["ignore", "ignore", "pipe"],
 });
 let serverErr = "";
@@ -182,7 +235,8 @@ async function bookOne() {
   const q = await call(r.token, "POST", "/quotes", { pickup, dropoff, stops: [], categoryIds: ["economy"] }, "POST /quotes");
   const quote = q.json?.quotes?.[0];
   if (!quote) return;
-  const t = await call(r.token, "POST", "/trips", { quoteId: quote.quoteId, categoryId: "economy", pickup, dropoff, stops: [], kind: "live", paymentMethod: "cash" }, "POST /trips");
+  const card = CARD && Math.random() < 0.8;
+  const t = await call(r.token, "POST", "/trips", { quoteId: quote.quoteId, categoryId: "economy", pickup, dropoff, stops: [], kind: "live", paymentMethod: card ? "card" : "cash", ...(card ? { paymentMethodId: r.pm } : {}) }, card ? "POST /trips card" : "POST /trips");
   if (t.json?.tripId) {
     P().trips.push(t.json.tripId);
     myTrips.push({ id: t.json.tripId, rider: r, at: Date.now() });
@@ -277,6 +331,26 @@ async function s4bAccept(d, offer) {
   const dropoff = trip?.dropoff ?? trip?.trip?.dropoff;
   const fix = (at) => call(d.token, "POST", "/driver/location", { fixes: [{ lat: at.lat, lng: at.lng, accuracy: 5, measuredAt: new Date().toISOString() }] }, "POST /driver/location");
   for (const p of ["head-to-pickup", "arrive", "board", "start", "complete"]) {
+    if (CARD && p === "complete" && rider && Math.random() < 0.25) {
+      // The rider changes the route (a dearer drop-off: an extra hold on a card ride), part in the same instant as the
+      // driver's complete.
+      count(S.flows, "route_change");
+      const t = await tripOf(rider.token, offer.tripId);
+      const q = t?.version ? await call(rider.token, "POST", `/trips/${offer.tripId}/route-quote`, { expectedVersion: t.version, dropoff: { address: "Bromma", lat: 59.3544, lng: 17.9415 }, stops: [] }, "POST route-quote") : null;
+      if (q?.json?.routeQuoteId) {
+        const t2 = await tripOf(rider.token, offer.tripId);
+        const change = () => call(rider.token, "PATCH", `/trips/${offer.tripId}`, { expectedVersion: t2?.version, routeQuoteId: q.json.routeQuoteId }, "PATCH route");
+        if (Math.random() < 0.4) {
+          count(S.flows, "route_change_at_complete");
+          const [c, done] = await Promise.all([change(), step(d, offer.tripId, "complete")]);
+          count(S.outcome, `route_${c.status}_complete_${done.status}`);
+          if (rider) rider.busyUntil = 0;
+          return void (done.status === 200 && count(S.outcome, "completed"));
+        }
+        const c = await change();
+        count(S.outcome, `route_change_${c.status}`);
+      } else count(S.outcome, `route_quote_${q?.status ?? 0}`);
+    }
     if (p === "arrive" && pickup) await fix(pickup);
     if (p === "complete" && dropoff) await fix(dropoff);
     await sleep(500 + Math.random() * 1500);
@@ -393,6 +467,22 @@ for (const s of SPIKES) plan.push([`spike${s}`, s, SPIKE_SECONDS], [`rest_after_
 for (const [name, rate, seconds] of plan) await runStep(name, rate, seconds);
 phase = "drain";
 await sleep(S4B ? 90_000 : 20_000); // S4b: the rides in flight end, the offers and their timers run out
+// Card round: card rides are settled (capture / release) by the card job, once a minute. Wait until it has caught up
+// (nothing held on an ended ride, at the fake Stripe or in the database) or 25 minutes, and keep the timeline: a hold
+// still open after that is left open, not merely late.
+const cardDrain = [];
+if (CARD) {
+  const t0d = Date.now();
+  for (;;) {
+    const [{ trips, rows }] = (await pool.query(`SELECT (SELECT count(*)::int FROM trips WHERE card_state = 'held' AND ended_at IS NOT NULL) AS trips,
+      (SELECT count(*)::int FROM trip_card_holds h JOIN trips t ON t.trip_id = h.trip_id WHERE h.status IN ('held', 'to_release') AND t.ended_at IS NOT NULL) AS rows`)).rows;
+    const st = await (await fetch(`http://127.0.0.1:${FAKE_STRIPE_PORT}/state`)).json();
+    cardDrain.push({ s: Math.round((Date.now() - t0d) / 1000), endedRidesHeld: trips, holdRowsOpenOnEnded: rows, stripeOpen: st.intents.filter((p) => p.status === "requires_capture").length });
+    if ((trips === 0 && rows === 0) || Date.now() - t0d > 25 * 60_000) break;
+    await sleep(15_000);
+  }
+  console.error(`card drain: ${JSON.stringify(cardDrain.at(-1))} after ${cardDrain.length} looks`);
+}
 
 if (S4B) {
   const one = async (text, params = []) => (await pool.query(text, params)).rows;
@@ -419,6 +509,7 @@ if (S4B) {
     completedWithoutEarning: (await one("SELECT count(*)::int AS n FROM trips t WHERE t.status = 'completed' AND NOT EXISTS (SELECT 1 FROM earnings_entries e WHERE e.trip_id = t.trip_id AND e.kind = 'trip')"))[0].n,
     offersOpenAfterEnd: await one(`SELECT count(*)::int AS n FROM offers o JOIN trips t ON t.trip_id = o.trip_id WHERE o.status = 'open' AND t.status = ANY($1)`, [ended]),
     timersOverdueAtEnd: (await one("SELECT count(*)::int AS n FROM timers WHERE due_at < now() - interval '5 seconds'"))[0].n,
+    ...(CARD ? { cardDrainFirst: cardDrain[0], cardDrainLast: cardDrain.at(-1), cardDrain: cardDrain.filter((_, i) => i % 4 === 0), ...(await cardChecks(one, ended)) } : {}),
     lockWaitsMax: S.lockWaitsMax,
     lockWaitSamples: S.lockWaits.length,
     deadlocks: (await one("SELECT deadlocks::int AS n FROM pg_stat_database WHERE datname = current_database()"))[0].n - deadlocksBefore,
