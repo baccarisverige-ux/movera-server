@@ -109,6 +109,9 @@ const entry = async (d: Driver, amountMinor: number, at: Date, tripId: string | 
 const stampOf = (id: string) => db().selectFrom("earnings_entries").select(["payee_fleet_id", "payee_stamped"]).where("entry_id", "=", id).executeTakeFirstOrThrow();
 const memberPayouts = () => db().selectFrom("payouts").select(["payout_id", "amount_minor", "payee_fleet_id", "payee_split"]).where("driver_id", "=", member.id).where("status", "=", "pending").orderBy("amount_minor").execute();
 const DAY = 86_400_000;
+/** One booked ride for the tests that need a trip id (a rider books one at a time); entries are cleared between tests. */
+let rideId: string | null = null;
+const aRide = async () => (rideId ??= (await (await sim.rider(0)).book()).tripId);
 
 // This file's own entries of earlier tests are not part of a later test's week: removed (the stop file only zeroes them).
 beforeEach(async () => {
@@ -136,8 +139,22 @@ describe("release 1: the payee stamp", () => {
     expect([await stampOf(cashId), await stampOf(paidId)]).toEqual([{ payee_fleet_id: null, payee_stamped: true }, { payee_fleet_id: null, payee_stamped: true }]);
   });
 
+  it("L-COMPANY-LATE-LINES: a refund and a tip that come after the leaving take the stamp of the ride's entry", async () => {
+    const tripId = await aRide();
+    const ride = newId("ern", sim.clock.now.getTime() + ++n);
+    await db().insertInto("earnings_entries").values({ entry_id: ride, driver_id: member.id, trip_id: tripId, kind: "trip", currency: "SEK", amount_minor: 16000, gross_minor: 20000, commission_minor: 4000, cash_minor: null, payout_id: null, at: later(-2 * DAY) }).execute();
+    await inCompany(member, null);
+    const late = [] as string[];
+    for (const [kind, amount] of [["adjustment", -2000], ["tip", 1500]] as const) {
+      const id = newId("ern", sim.clock.now.getTime() + ++n);
+      await db().insertInto("earnings_entries").values({ entry_id: id, driver_id: member.id, trip_id: tripId, kind, currency: "SEK", amount_minor: amount, gross_minor: null, commission_minor: null, cash_minor: null, payout_id: null, at: later(-DAY) }).execute();
+      late.push(id);
+    }
+    expect([await stampOf(ride), ...(await Promise.all(late.map(stampOf)))]).toEqual(Array(3).fill({ payee_fleet_id: fleetId, payee_stamped: true }));
+  });
+
   it("a later correction of a ride follows that ride's payee, also after the leaving", async () => {
-    const { tripId } = await (await sim.rider(0)).book();
+    const tripId = await aRide();
     await entry(member, 4000, later(-2 * DAY), tripId);
     await inCompany(member, null);
     const fix = await entry(member, -500, later(-DAY), tripId);
