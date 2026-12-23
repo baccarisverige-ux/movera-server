@@ -93,8 +93,9 @@ beforeEach(async () => {
 
 const DAY = 86_400_000;
 type Kind = "trip" | "tip" | "adjustment" | "bonus" | "paid_to_movera";
-const add = async (d: Driver, kind: Kind, amountMinor: number, at: Date, opts: { cash?: number; tripId?: string } = {}) => {
-  const id = newId("ern", sim.clock.now.getTime() + ++n);
+const add = async (d: Driver, kind: Kind, amountMinor: number, at: Date, opts: { cash?: number; tripId?: string; idAt?: number } = {}) => {
+  // idAt: the finish writes the ride line, pickup pay and bonus in one moment; real ids are that moment + random letters.
+  const id = newId("ern", opts.idAt ?? sim.clock.now.getTime() + ++n);
   await db().insertInto("earnings_entries").values({ entry_id: id, driver_id: d.id, trip_id: opts.tripId ?? null, kind, currency: "SEK", amount_minor: amountMinor, gross_minor: null, commission_minor: null, cash_minor: opts.cash ?? null, payout_id: null, at }).execute();
   return id;
 };
@@ -154,6 +155,20 @@ describe("release 1a: whose money (supervisor point 2: all money of a member's t
     const bonus = await add(member, "bonus", 5000, later(-DAY), { tripId });
     const pickup = await add(member, "pickup_pay", 1500, later(-DAY), { tripId });
     expect([await stampOf(ride), await stampOf(bonus), await stampOf(pickup)]).toEqual([own(fleetId), company(), company()]);
+  });
+
+  it("L on 84282215: the ride line, pickup pay and bonus in ONE moment with real ids: a refund taken back copies the ride's own line, every run", async () => {
+    const tripId = await aRide();
+    const moment = later(-2 * DAY);
+    for (let run = 0; run < 16; run++) {
+      await db().deleteFrom("earnings_entries").where("trip_id", "=", tripId).execute();
+      const lines: Array<[Kind, number, { cash?: number }]> = [["trip", 17000, { cash: 20000 }], ["pickup_pay", 1500, {}], ["bonus", 5000, {}]];
+      if (run % 2 === 1) lines.reverse(); // both orders of writing
+      const ids: Record<string, string> = {};
+      for (const [kind, amount, o] of lines) ids[kind] = await add(member, kind, amount, moment, { ...o, tripId, idAt: moment.getTime() });
+      const refund = await add(member, "adjustment", -2000, later(-DAY), { tripId });
+      expect([run, await stampOf(ids["trip"]!), await stampOf(ids["bonus"]!), await stampOf(refund)]).toEqual([run, own(fleetId), company(), own(fleetId)]);
+    }
   });
 
   it("Q61 (a): a refund taken back on a company card ride stays the company's, also after the leaving", async () => {
