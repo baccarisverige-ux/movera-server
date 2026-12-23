@@ -76,3 +76,13 @@ describe("wrong voucher codes: 5 in 15 minutes stop the tries for 15 minutes", (
     for (let i = 0; i < 6; i++) expect((await redeem(headers, "TRY-OK-3")).json().reason).toBe("voucher_expired");
   });
 });
+
+describe("many wrong codes sent at the same moment (row L-VOUCHER-TRIES-RACE)", () => {
+  it("40 wrong codes at once: only 5 are answered 400 voucher_invalid, every other one 429 voucher_tries_limit", async () => {
+    const headers = await rider(4);
+    const answers = await Promise.all(Array.from({ length: 40 }, () => wrong(headers)));
+    const reasons = answers.map((r) => r.json().reason as string);
+    expect(reasons.filter((r) => r === "voucher_invalid")).toHaveLength(5);
+    expect(reasons.filter((r) => r === "voucher_tries_limit")).toHaveLength(35);
+  });
+});

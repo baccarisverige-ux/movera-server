@@ -93,7 +93,7 @@ export interface Database {
   ride_credit_notes: RideCreditNotesTable;
   fleet_join_attempts: FleetJoinAttemptsTable;
   /** L-VOUCHER-WRONG-CODES (migration 0227): one row per wrong voucher code (promotions/voucherTries.ts). */
-  voucher_code_tries: { try_id: Generated<string>; rider_id: string; at: Timestamp };
+  voucher_code_tries: { try_id: Generated<string>; rider_id: string; at: Timestamp; state: Generated<"pending" | "wrong"> };
   document_upload_attempts: DocumentUploadAttemptsTable;
   telemetry: TelemetryTable;
   app_traces: AppTracesTable;

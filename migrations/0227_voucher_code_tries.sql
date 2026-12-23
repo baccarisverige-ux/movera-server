@@ -5,7 +5,11 @@
 CREATE TABLE IF NOT EXISTS voucher_code_tries (
   try_id   bigserial PRIMARY KEY,
   rider_id text NOT NULL,
-  at       timestamptz NOT NULL
+  at       timestamptz NOT NULL,
+  -- L-VOUCHER-TRIES-RACE: 'pending' = a redeem in flight, reserved under a per-rider lock before the code is read (it
+  -- counts, so codes sent at the same moment cannot all pass); 'wrong' = answered voucher_invalid. A right code's row
+  -- is removed; a pending row older than 2 minutes no longer counts.
+  state    text NOT NULL DEFAULT 'wrong' CHECK (state IN ('pending', 'wrong'))
 );
 CREATE INDEX IF NOT EXISTS voucher_code_tries_rider ON voucher_code_tries (rider_id, at DESC);
 
