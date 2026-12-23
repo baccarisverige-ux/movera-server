@@ -1,7 +1,8 @@
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { setLaterRideCards } from "../../src/payments/cardZone.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
-import { PLACES, Sim, type Admin, type Json, type Rider } from "../e2e/harness.js";
+import { PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
 
 /**
@@ -19,6 +20,9 @@ const fake = cardFake();
 let sim: Sim;
 let rider: Rider;
 let owner: Admin;
+let driver: Driver;
+const words = (c: string) => JSON.parse(readFileSync(new URL("../../contracts/contract.json", import.meta.url), "utf8")).cardPayments.renewalRefused.texts[c];
+const driverNotices = async (id: string) => db().selectFrom("notifications").select(["kind", "title", "body", "deep_link", "data"]).where("subject_id", "=", driver.id).where("trip_id", "=", id).where("kind", "=", "driver_trip_update").execute();
 const db = () => sim.database.db;
 const row = (id: string) => db().selectFrom("trips").selectAll().where("trip_id", "=", id).executeTakeFirstOrThrow();
 const notices = async (id: string) => (await db().selectFrom("notifications").select(["kind", "deep_link"]).where("subject_id", "=", rider.id).where("trip_id", "=", id).where("kind", "like", "card_%").orderBy("created_at").execute()).map((n) => n.kind);
@@ -57,6 +61,7 @@ beforeAll(async () => {
   sim = await Sim.start({ stripe: fake.api });
   rider = await sim.rider(0);
   owner = await sim.owner();
+  driver = await sim.driver(0, PLACES.nearSergels);
   await methods(["cash", "card"]);
   for (const pm of [`pm_card__${rider.id}`, `pm_card2__${rider.id}`]) expect((await rider.post("/rider/cards", { paymentMethodId: pm, consent: true })).status).toBe(201);
 });
@@ -159,7 +164,10 @@ describe("decision 122: a refused new hold before pickup", () => {
       const r = await row(id);
       expect([r.payment_method, r.ended_at]).toEqual(["card", null]);
       expect(await notices(id)).toEqual(["card_renewal_refused"]);
-      expect(await db().selectFrom("card_alerts").select("alert_key").where("alert_key", "=", `rehold_no_car:${id}`).executeTakeFirst()).toBeTruthy();
+      // The existing payment_failed alert renewal_refused, once (contract noPayInCar); no new alert kind.
+      const keys = (await db().selectFrom("card_alerts").select("alert_key").where("trip_id", "=", id).execute()).map((a) => a.alert_key);
+      expect(keys.filter((k) => k.startsWith("renewal_refused:"))).toHaveLength(1);
+      expect(keys.filter((k) => k.startsWith("rehold_no_car:"))).toEqual([]);
     } finally {
       await methods(["cash", "card"]);
     }
@@ -199,5 +207,39 @@ describe("decision 122: a refused new hold before pickup", () => {
     await sweep(at(pickup, 1));
     expect(fake.ops("cancel").map((c) => c["id"])).toContain(made.id);
     expect((await row(id)).payment_method).toBe("cash");
+  });
+
+  it("the words are the contract's (renewalRefused.texts)", async () => {
+    const { id, pickup } = await booked(72);
+    refuse();
+    await sweep(at(pickup, 23));
+    await sweep(at(pickup, 1.9));
+    const rows = await db().selectFrom("notifications").select(["kind", "title", "body"]).where("trip_id", "=", id).where("subject_id", "=", rider.id).orderBy("created_at").execute();
+    const refused = words("card_renewal_refused");
+    const moved = words("card_renewal_pay_in_car");
+    // A Stockholm rider with no language of her own reads Swedish (noticeLanguage).
+    expect(rows[0]!.title).toBe(refused.title.sv);
+    expect(rows[0]!.body).toMatch(new RegExp("^" + refused.body.sv.split("{time}")[0]));
+    expect(rows[0]!.body).not.toContain("{time}");
+    expect([rows[1]!.title, rows[1]!.body]).toEqual([moved.title.sv, moved.body.sv]);
+  });
+
+  it("the driver who holds the booked ride is told at the change only, with the price to take", async () => {
+    const { id, pickup, fare } = await booked(72);
+    await db().updateTable("trips").set({ driver_id: driver.id }).where("trip_id", "=", id).execute();
+    refuse();
+    await sweep(at(pickup, 23));
+    expect(await driverNotices(id), "never at the refusal").toEqual([]);
+    await sweep(at(pickup, 1.9));
+    await sweep(at(pickup, 1.5));
+    const told = await driverNotices(id);
+    expect(told).toHaveLength(1);
+    const t = words("driver_rider_pays_in_car");
+    const amount = { amountMinor: fare, currency: "SEK" };
+    expect({ kind: told[0]!.kind, link: told[0]!.deep_link, title: told[0]!.title }).toEqual({ kind: "driver_trip_update", link: `movera-driver://trips/${id}`, title: t.title.sv });
+    expect(told[0]!.body).toMatch(new RegExp("^" + t.body.sv.split("{amount}")[0]));
+    expect(told[0]!.body).not.toContain("{amount}");
+    const { texts: _x, ...data } = told[0]!.data as Json;
+    expect(data).toEqual({ tripId: id, moment: "rider_pays_in_car", amount });
   });
 });
