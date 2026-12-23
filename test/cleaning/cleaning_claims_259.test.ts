@@ -469,6 +469,30 @@ describe("the driver's money", () => {
     expect(out.lines.filter((l) => l.code === "cleaning_fee")).toEqual([{ code: "cleaning_fee", amountMinor: 30_000 }]);
     expect(out.amountMinor).toBe(30_000);
   });
+  it("L medium: a real payout (POST /admin/payouts): its AMOUNT is what the rides make plus the paid fee, ONCE; an unpaid claim adds nothing", async () => {
+    const paid = await approvedClaim(30_000);
+    await rider.post(`/rider/cleaning-claims/${paid.claimId}/pay`, {});
+    await approvedClaim(20_000); // approved, never paid: no entry, nothing in the payout
+    await sim.advance(1);
+    const open = await db().selectFrom("earnings_entries").select(["kind", "amount_minor", "cash_minor", "trip_id"]).where("driver_id", "=", driver.id).where("payout_id", "is", null).execute();
+    const fees = open.filter((e) => (e.kind as string) === "cleaning_fee");
+    expect(fees.filter((e) => e.trip_id === paid.tripId).map((e) => Number(e.amount_minor))).toEqual([30_000]);
+    const feeSum = fees.reduce((sum, e) => sum + Number(e.amount_minor), 0);
+    const withoutFees = payoutLines(open.filter((e) => (e.kind as string) !== "cleaning_fee").map((e) => ({ kind: e.kind, amountMinor: Number(e.amount_minor), cashMinor: Number(e.cash_minor ?? 0), waitingMinor: 0 }))).amountMinor;
+    const from = new Date(sim.clock.now.getTime() - 365 * 86_400_000).toISOString();
+    const made = await owner.post("/admin/payouts", { driverId: driver.id, from, to: sim.clock.now.toISOString(), approvalAware: true });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const row = await db().selectFrom("payouts").select(["payout_id", "amount_minor", "lines"]).where("driver_id", "=", driver.id).where("currency", "=", "SEK").orderBy("created_at", "desc").executeTakeFirstOrThrow();
+    expect(Number(row.amount_minor)).toBe(withoutFees + feeSum);
+    const lines = (typeof row.lines === "string" ? JSON.parse(row.lines) : row.lines) as { code: string; amountMinor: number }[];
+    expect(lines.filter((l) => l.code === "cleaning_fee")).toEqual([{ code: "cleaning_fee", amountMinor: feeSum }]);
+    // Once: the entry is now in that payout, and a second payout over the same time has nothing to pay.
+    expect((await db().selectFrom("earnings_entries").select("payout_id").where("trip_id", "=", paid.tripId).where("kind", "=", "cleaning_fee" as never).executeTakeFirstOrThrow()).payout_id).toBe(row.payout_id);
+    const again = await owner.post("/admin/payouts", { driverId: driver.id, from, to: sim.clock.now.toISOString(), approvalAware: true });
+    expect(again.status).toBe(409);
+    expect(again.body["reason"]).toBe("nothing_to_pay");
+  });
+
   it("the driver's earnings history counts a paid fee (the trip's earned), never an unpaid one", async () => {
     const paid = await approvedClaim(30_000);
     await rider.post(`/rider/cleaning-claims/${paid.claimId}/pay`, {});
