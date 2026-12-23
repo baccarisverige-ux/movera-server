@@ -1,11 +1,10 @@
 import { sql } from "kysely";
 import type { Executor, Trx } from "../db/db.js";
 import { ApiError, badRequest } from "../http/errors.js";
-import { newId } from "../ids.js";
 import { auditPromotion, promoId } from "./audit.js";
 import { requireMay } from "./roles.js";
 import { windowOf } from "./time.js";
-import { creditPaysCardDebt } from "../payments/cardDebtWallet.js";
+import { creditWallet } from "../riders/wallet.js";
 
 /**
  * v0.18.213 draft (contract.json#promotions.vouchers; owner change 2026-12-09 via the supervisor): a voucher is redeemed
@@ -102,16 +101,12 @@ export async function redeemVoucher(trx: Trx, riderId: string, rawCode: string, 
   if (v.status !== "running" || now.getTime() < v.starts_at.getTime()) throw invalid();
   const amount = Number(v.amount_minor);
   if (v.uses >= v.max_uses_total || Number(v.paid_minor) + amount > Number(v.budget_minor)) throw new ApiError("conflict", "This code has been used up.", { reason: "voucher_used" });
-  const entryId = newId("wlt", now.getTime());
-  await sql`INSERT INTO wallet_entries (entry_id, rider_id, kind, currency, amount_minor, trip_id, at) VALUES (${entryId}, ${riderId}, 'adjustment', ${v.currency}, ${amount}, NULL, ${now})`.execute(trx);
-  await sql`
-    INSERT INTO rider_wallets (rider_id, currency, balance_minor, updated_at) VALUES (${riderId}, ${v.currency}, ${amount}, ${now})
-    ON CONFLICT (rider_id, currency) DO UPDATE SET balance_minor = rider_wallets.balance_minor + ${amount}, updated_at = ${now}`.execute(trx);
+  // The one way money comes into a wallet: it also marks the fees it covers as paid and pays an open card debt (W3).
+  const entryId = await creditWallet(trx, riderId, { amountMinor: amount, currency: v.currency }, null, now, "adjustment");
   await sql`
     INSERT INTO voucher_redemptions (redemption_id, voucher_id, rider_id, entry_id, currency, amount_minor, created_at)
     VALUES (${promoId("vrd")}, ${v.voucher_id}, ${riderId}, ${entryId}, ${v.currency}, ${amount}, ${now})`.execute(trx);
   await sql`UPDATE vouchers SET uses = uses + 1, paid_minor = paid_minor + ${amount}, updated_at = ${now} WHERE voucher_id = ${v.voucher_id}`.execute(trx);
   await auditPromotion(trx, null, "voucher.redeem", "voucher", v.voucher_id, { riderId, entryId, amountMinor: amount, currency: v.currency });
-  await creditPaysCardDebt(trx, riderId, v.currency, now); // v0.18.228 debtWallet.creditPaysDebt (W3)
   return answer(amount, now, false);
 }
