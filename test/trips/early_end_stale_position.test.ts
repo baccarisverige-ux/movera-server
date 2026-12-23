@@ -58,6 +58,11 @@ describe("ended before the drop-off: an old position counts as no position", () 
     expect(end.fare).toBe(booked);
     expect(end.info).toMatchObject({ endedEarly: false, positionOld: { ageSeconds: 1200 } });
     expect(Number(end.info["positionOld"]?.["distanceMeters"])).toBeGreaterThan(4500); // a third of the way: 4.8 km in a straight line
+    // v0.18.251 (contract.json#finish.earlyEnd.positionOld): in the admin's TripProjection.finish only, never the rider's or the driver's.
+    const owner = await sim.owner();
+    expect((await owner.trip(tripId))["finish"]["positionOld"]).toEqual(end.info["positionOld"]);
+    expect((await rider.trip(tripId))["finish"]).not.toHaveProperty("positionOld");
+    expect((await driver.trip(tripId))["finish"]).not.toHaveProperty("positionOld");
   });
 
   it("a long ride (800 kr): 5 min of fixes, 20 min silent, the car at the drop-off: the booked 800 kr, not 184 kr", async () => {

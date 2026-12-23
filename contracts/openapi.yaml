@@ -1,11 +1,11 @@
-# Movera API v0.18.250 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.251 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.250
+  version: 0.18.251
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.250 in this folder; this file must agree with them.
+    v0.18.251 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.250
+  version: 0.18.251
   source: contract.json
 paths:
   /auth/otp/request:
@@ -8094,11 +8094,14 @@ paths:
         zone, never the one sent. The zone must be the caller''s (else 403 zone_out_of_scope); the kind must be in kindGroups
         (else 400 invalid_request, reason unknown_alert_kind) and the caller needs its act permission (else 403). Two admins
         taking at once: one wins, the other gets 409 conflict, reason alert_taken. Another admin''s live owner -> 409 alert_taken.
-        sos, car_lost, ride_check -> 409 invalid_transition, reason alert_in_incidents. Seeing an alert needs its group''s
-        read permission; acting on it (take, done, snooze, pass) needs its group''s act permission or alerts.manage. Mutes,
-        settings and rules need alerts.manage. Quiet hours: the admin''s own (overview.read). v0.18.246 (Fable 3): kind ticket_open:
-        an admin with support.reply may take the alert (take only). It is solved by an answer to the ticket, never by taking
-        it. Solve by hand, snooze and pass need riders.block or alerts.manage, as before.'
+        sos, car_lost, ride_check -> 409 invalid_transition, reason alert_in_incidents. v0.18.251 (leading session 2026-12-22
+        23:39): "The first command on an alert stores its zone" holds only for an alert the server has found itself (in its
+        live list) or has already recorded. A command on an alert the server has neither found nor recorded is refused: 403
+        forbidden, reason permission_missing, and nothing is written; what a call sends never makes a new alert. Seeing an
+        alert needs its group''s read permission; acting on it (take, done, snooze, pass) needs its group''s act permission
+        or alerts.manage. Mutes, settings and rules need alerts.manage. Quiet hours: the admin''s own (overview.read). v0.18.246
+        (Fable 3): kind ticket_open: an admin with support.reply may take the alert (take only). It is solved by an answer
+        to the ticket, never by taking it. Solve by hand, snooze and pass need riders.block or alerts.manage, as before.'
       tags:
       - Admin · Alerts
       x-actor:
@@ -17091,7 +17094,14 @@ paths:
         → the action runs at once, audited <action>.self_approved_2fa; no code → 403 forbidden reason second_factor_required;
         not set up → 403 reason totp_not_enrolled (''Set up two-step sign-in to approve amounts over the limit.''); wrong
         → 403 invalid_totp_code (counted for the sign-in lock). While another admin could approve, a code is not enough: the
-        request waits.'
+        request waits. v0.18.251: before POST /admin/refunds/card-failed/{failureId}/let-rider-choose, and before POST /admin/refunds/{refundId}/paid
+        for a refund whose card refund failed first, the server asks Stripe once more about that card refund. 409 conflict,
+        reason card_refund_sent, and nothing changes, when: (a) Stripe says the card refund succeeded: the card got the money
+        after all, so it must not be sent another way; (b) Stripe says it is still open: nothing has reached the card yet,
+        but it may still arrive: wait, and look again later; (c) the server already saw the card take this refund on top of
+        a payment made another way (for example 200 kr paid by Swish and the same 200 kr also reached the card: 400 kr given
+        back for 200 kr): it is never paid a third time. Stripe does not answer: 503 unavailable, reason payments_unavailable
+        (try again).'
       tags:
       - Admin · Money
       x-actor:
@@ -31107,7 +31117,15 @@ paths:
       description: 'v0.18.247: POST /admin/refunds/card-failed/{failureId}/let-rider-choose (payments.refund, Idempotency-Key),
         body { reason }: the money of that failed card refund becomes the rider''s to choose (cardPayments.cardRefundFailed);
         answer { failureId, tripId, amount, letChooseAt }. 404 not_found card_refund_failure_not_found; 409 conflict no_card_refund
-        when no card refund of that amount is left to change. A refused request never makes the money hers to choose by itself.'
+        when no card refund of that amount is left to change. A refused request never makes the money hers to choose by itself.
+        v0.18.251: before POST /admin/refunds/card-failed/{failureId}/let-rider-choose, and before POST /admin/refunds/{refundId}/paid
+        for a refund whose card refund failed first, the server asks Stripe once more about that card refund. 409 conflict,
+        reason card_refund_sent, and nothing changes, when: (a) Stripe says the card refund succeeded: the card got the money
+        after all, so it must not be sent another way; (b) Stripe says it is still open: nothing has reached the card yet,
+        but it may still arrive: wait, and look again later; (c) the server already saw the card take this refund on top of
+        a payment made another way (for example 200 kr paid by Swish and the same 200 kr also reached the card: 400 kr given
+        back for 200 kr): it is never paid a third time. Stripe does not answer: 503 unavailable, reason payments_unavailable
+        (try again).'
       tags:
       - Admin · Money
       x-actor:
@@ -50843,6 +50861,33 @@ components:
             the next number is taken in the paid end''s transaction, so a rolled-back completion takes none: the numbers of
             a country and year are 1, 2, 3, … with no gap and no number twice (unique), also under parallel completions. Trips
             paid before the server''s migration have no number: the field is absent (never invented).'
+        positionOld:
+          type: object
+          description: 'v0.18.251 (leading session 2026-12-22 22:33; K''s early-end rule, server #469): optional TripFinish.positionOld
+            { ageSeconds, distanceMeters }, only in the admin view of TripProjection.finish (never the rider''s or the driver''s).
+            When the server decides whether a trip ended before the drop-off, it reads the driver''s last position and its
+            age counted from the moment the SERVER received it (never the phone''s clock). A position older than 120 seconds
+            counts as no position (the trip is not ended early, the booked price stays) ONLY when the car could have reached
+            the drop-off since then: its straight distance to the drop-off is at most the arrived limit (arrivedWithinMeters,
+            or airportArrivedWithinMeters when the drop-off is at an airport) plus 2 km for each minute of its age. A position
+            farther than that still counts as before: the trip is priced as driven. positionOld is present only in the first
+            case: ageSeconds = the age when the trip ended (an integer, whole seconds, above 120), distanceMeters = the straight
+            distance to the drop-off (an integer, whole metres); never a number with decimals. Example: a position 3 minutes
+            old and 22 km from the drop-off (more than the limit + 6 km): the trip is priced as driven and has no positionOld.
+            Absent also with a fresh position, with no position, and on a trip that ended before the server sends it. No admin
+            setting.'
+          required:
+          - ageSeconds
+          - distanceMeters
+          properties:
+            ageSeconds:
+              type: integer
+              minimum: 0
+              description: Age of the driver's last position when the trip ended, whole seconds (above 120).
+            distanceMeters:
+              type: integer
+              minimum: 0
+              description: Straight distance from that position to the drop-off, whole metres.
     MoneySplit:
       type: object
       description: 'v0.18.10: admin view only. Admin view only: TripProjection.moneySplit { riderPaid, driverTotal, movera,
