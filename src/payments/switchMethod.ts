@@ -5,6 +5,7 @@ import { ApiError, badRequest } from "../http/errors.js";
 import { expectVersion, lockOwnTrip, readOwnTrip, touchTrip } from "../trips/commands.js";
 import { checkPaymentMethod } from "../trips/finish.js";
 import { holdAmountOf, isCardMethod } from "./cardZone.js";
+import { isPaidInApp } from "./appMethods.js";
 import { cardPays } from "./cardPays.js";
 import { cancelHoldQuietly, holdChanged, placeCardHold, recordCardHold, renewalRefusals, shownHoldPercentOf, type PlacedHold } from "./rideCard.js";
 import { chargeable } from "./stripe.js";
@@ -17,7 +18,7 @@ import "./cardSchema.js";
  *     + zone % on the new method first (off-session, key ride_switch:<trip>:<version>:<method>:<pm>, so a repeated
  *     request is the same hold). Refused = 402 payment_declined, 3-D Secure = 402 payment_action_required; the ride
  *     keeps its old method. On success the trip's method, card and hold change; the old holds are released by the card job.
- *   - to cash: never from card / apple_pay / google_pay (400 payment_method_locked, routes.ts); from the wallet: allowed.
+ *   - to cash: never from card / apple_pay / google_pay / an app method (400 payment_method_locked, routes.ts); from the wallet: allowed.
  * The same method and card again: nothing changes. An ended ride cannot switch (409 invalid_transition).
  * Fable 2 M10: the hold is placed by prepareSwitchHold with NO transaction open and no row lock; the transaction then
  * locks the trip, checks its version is still the one the hold was priced on, and records it. A hold whose transaction
@@ -121,7 +122,8 @@ export async function switchPaymentMethod(trx: Trx, riderId: string, tripId: str
   if (sameMethod(trip, body) && !reconfirm) return trip;
   if (trip.ended_at !== null) throw new ApiError("invalid_transition", "This ride has ended.", { reason: "trip_ended" });
   if (wanted === "cash") {
-    if (isCardMethod(trip.payment_method)) throw badRequest("A ride paid by card, Apple Pay or Google Pay is always paid that way.", "payment_method_locked");
+    // F 2026-12-23: Klarna, Revolut Pay and Link (paid in the app) are locked like card.
+    if (isPaidInApp(trip.payment_method)) throw badRequest("A ride paid by card, Apple Pay or Google Pay is always paid that way.", "payment_method_locked");
     await checkPaymentMethod(trx, trip.zone_id, "cash", supported);
     return touchTrip(trx, trip, { payment_method: "cash", payment_method_id: null }, now);
   }
