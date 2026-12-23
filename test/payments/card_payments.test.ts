@@ -75,6 +75,7 @@ const card: StripeCardApi = {
     return { id, status: "succeeded", amountMinor: i.amountMinor };
   },
   async cancel(id) { calls.push({ op: "cancel", id }); const h = stripeHolds.find((x) => x.id === id); if (h) h.status = "canceled"; },
+  async refundedOf() { return { amountRefundedMinor: 0, currency: "SEK" }; },
   async retrieveIntent(id) { const h = stripeHolds.find((x) => x.id === id); if (!h) throw new Error("no such intent"); return { ...h }; },
   async openHolds() { return stripeHolds.filter((h) => h.status === "requires_capture" || h.status === "requires_action").map((h) => ({ ...h })); },
   async createAccount(i) { calls.push({ op: "account", ...i }); return { id: `acct_${i.driverId}` }; },

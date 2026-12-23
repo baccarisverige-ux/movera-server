@@ -168,6 +168,8 @@ export interface StripeCardApi {
   charge(input: { amountMinor: number; currency: string; customerId: string; paymentMethodId: string; metadata: Record<string, string>; idempotencyKey: string; offSession?: boolean }): Promise<CardIntent>;
   cancel(paymentIntentId: string): Promise<void>;
   retrieveIntent(id: string): Promise<StoredIntent>;
+  /** How much of a payment's charge has been given back so far: the number Stripe's message charge.refunded carries. */
+  refundedOf(paymentIntentId: string): Promise<{ amountRefundedMinor: number; currency: string }>;
   /** Held (requires_capture / requires_action) PaymentIntents made in the window, for the orphan sweep. */
   openHolds(window: { createdAfter: Date; createdBefore: Date }): Promise<StoredIntent[]>;
   createAccount(input: { driverId: string; country: string; idempotencyKey: string }): Promise<{ id: string }>;
@@ -362,6 +364,11 @@ function stripeHttp(mode: StripeMode, secret: string, publishableKey: string, we
     },
     async retrieveIntent(id) {
       return stored(await get(`payment_intents/${encodeURIComponent(id)}`, true));
+    },
+    async refundedOf(id) {
+      const pi = await get(`payment_intents/${encodeURIComponent(id)}?expand[]=latest_charge`, true);
+      const charge = (pi["latest_charge"] ?? {}) as Record<string, unknown>;
+      return { amountRefundedMinor: Number(charge["amount_refunded"] ?? 0), currency: String(charge["currency"] ?? "").toUpperCase() };
     },
     async openHolds({ createdAfter, createdBefore }) {
       // Fable money fix 2: every page (starting_after), not only the first 100.
