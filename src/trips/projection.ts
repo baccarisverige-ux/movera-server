@@ -109,6 +109,13 @@ export function hideDriverMoney(projection: Record<string, unknown>): Record<str
 
 /** v0.18.8: the rider and the driver see that a no-show was reversed, not the admin's reason or name. */
 export function hideReversalDetails(out: Record<string, unknown>): void {
+  // v0.18.251 (finish.earlyEnd.positionOld): the old position at an early end is the admin's only (the stored event is the admin's).
+  const finish = out["finish"] as Record<string, unknown> | null | undefined;
+  if (finish && "positionOld" in finish) {
+    const { positionOld: _o, ...shown } = finish;
+    void _o;
+    out["finish"] = shown;
+  }
   const c = out["cancellation"] as Record<string, unknown> | undefined;
   const r = c?.["reversal"] as Record<string, unknown> | undefined;
   if (c && r) out["cancellation"] = { ...c, reversal: { at: r["at"], driverShareTakenBack: r["driverShareTakenBack"] } };
@@ -157,7 +164,7 @@ export function debtPaidEnd(trip: Pick<TripRow, "status" | "ended_by_command">):
   return trip.status === "completed" || trip.ended_by_command === "end_early" || (trip.status === "cancelled_by_driver" && trip.ended_by_command === "cancel");
 }
 
-/** positionOld: the driver's last position was too old to say where the car ended (kept in trips.end_info for the admin; not in the API). */
+/** positionOld: the driver's last position was too old to say where the car ended (trips.end_info; v0.18.251: in the admin's finish only). */
 export type EndInfo = { endedEarly: boolean; endedBy?: "rider" | "driver"; reasonCode?: string; repriced?: boolean; shortKm?: number; shortMin?: number; positionOld?: { ageSeconds: number; distanceMeters: number } };
 
 /** What ended the trip (trips.end_info, set at the end; older trips: from the ending command). */
@@ -253,6 +260,8 @@ function finishOf(row: TripRow, viewer: Viewer): Record<string, unknown> | null 
     ...(end.endedBy ? { endedBy: end.endedBy } : {}),
     ...(end.reasonCode ? { reasonCode: end.reasonCode } : {}),
     ...(end.repriced !== undefined ? { repriced: end.repriced } : {}),
+    // v0.18.251 (contract.json#finish.earlyEnd.positionOld): the admin's view only.
+    ...(viewer === "admin" && end.positionOld ? { positionOld: { ageSeconds: end.positionOld.ageSeconds, distanceMeters: end.positionOld.distanceMeters } } : {}),
     total: { amountMinor: fare, currency },
     cashToCollect: { amountMinor: cashToCollect, currency },
     ...(viewer !== "rider"

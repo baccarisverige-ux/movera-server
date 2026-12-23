@@ -13,7 +13,7 @@ import { SESSION_REVOKED_CHANNEL, sessionCache } from "./sessionCache.js";
  * see their account status, nothing else; a ride that is going when they are blocked is not cut off. The server decides
  * on every request from the rider as they are now; the `limited` in a sign-in answer is only news for the app.
  */
-type Rules = { open: string[]; limits: { maxOpenTickets: number; messagesPerDay: number }; runningRide: { open: string[] } };
+type Rules = { open: string[]; limits: { maxOpenTickets: number; messagesPerDay: number }; runningRide: { open: string[] }; bookedRide: { open: string[]; list?: { call: string; query: Record<string, string> } } };
 const RULES = (contract as unknown as { riderModeration: { limitedSession: Rules } }).riderModeration.limitedSession;
 export const LIMITED_SUPPORT = RULES.limits;
 
@@ -26,6 +26,19 @@ const listOf = (rows: string[]) => new Set(rows.map((r) => keyOf(r.split(" ")[0]
  */
 const OPEN = listOf([...RULES.open, ...RULES.runningRide.open.filter((route) => !route.includes("{"))]);
 const RIDE_OPEN = listOf(RULES.runningRide.open);
+/** v0.18.246 (bookedRide.open): what stays open for their own booked ride that has not started. */
+const BOOKED_OPEN = listOf(RULES.bookedRide.open);
+/**
+ * v0.18.246 (bookedRide.list): the list of those rides, only when it is asked for with exactly this query. The answer
+ * holds nothing else, whatever more is asked (trips/service.ts riderTrips, bookedOnly).
+ */
+const BOOKED_LIST = RULES.bookedRide.list;
+const BOOKED_LIST_OPEN = listOf(BOOKED_LIST ? [BOOKED_LIST.call] : []);
+const asksBookedList = (request: FastifyRequest): boolean => {
+  if (!BOOKED_LIST || !BOOKED_LIST_OPEN.has(routeOf(request))) return false;
+  const query = (request.query ?? {}) as Record<string, unknown>;
+  return Object.entries(BOOKED_LIST.query).every(([name, value]) => query[name] === value);
+};
 /** SAFETY (0.18.239 runningRide.afterEnd): open for every ride of their own, also when it has just ended (left far from the destination): the route's own time rule decides, as for any rider. */
 const SAFETY_OPEN = listOf(["POST /rider/trips/{tripId}/sos", "POST /rider/trips/{tripId}/ride-check"]);
 const RIDE_STREAM = keyOf("GET", "/trips/{tripId}/events");
@@ -42,9 +55,9 @@ function routeOf(request: FastifyRequest): string {
 }
 export const openWhileBlocked = (request: FastifyRequest): boolean => OPEN.has(routeOf(request));
 
-/** The ride a request is about, for the routes a blocked rider keeps while that ride is going. */
+/** The ride a request is about, for the routes a blocked rider keeps for a ride that is going or booked. */
 function rideOf(request: FastifyRequest): string | undefined {
-  if (!RIDE_OPEN.has(routeOf(request))) return undefined;
+  if (!RIDE_OPEN.has(routeOf(request)) && !BOOKED_OPEN.has(routeOf(request))) return undefined;
   const params = request.params as { tripId?: string; rideId?: string } | undefined;
   return params?.tripId ?? params?.rideId;
 }
@@ -59,6 +72,9 @@ const NOT_GOING = ["draft", "quoted", ...TERMINAL];
  * way (their current trip, not one they hold for later).
  */
 export const RIDE_GOING = sql<boolean>`(trips.status NOT IN (${sql.join(NOT_GOING)}) AND (trips.kind <> 'scheduled' OR (trips.status NOT IN ('requested', 'searching', 'offered') AND ${NOT_HELD})))`;
+
+/** A booked ride that has neither started nor ended: every booked ride is this, going, or over. */
+export const BOOKED_NOT_STARTED = sql<boolean>`(trips.kind = 'scheduled' AND trips.status NOT IN (${sql.join(NOT_GOING)}) AND NOT ${RIDE_GOING})`;
 
 /**
  * Which of these rides of these riders are going now.
@@ -78,12 +94,16 @@ export async function ridesGoing(ex: Executor, rides: readonly { riderId: string
 const ownRide = async (ex: Executor, riderId: string, tripId: string): Promise<boolean> =>
   (await ex.selectFrom("trips").select("trip_id").where("trip_id", "=", tripId).where("rider_id", "=", riderId).executeTakeFirst()) !== undefined;
 
-/** Refuses a blocked rider's request, unless its route is on the closed list, belongs to the ride they are in, or is an SOS of their own ride. */
+const ownBookedRide = async (ex: Executor, riderId: string, tripId: string): Promise<boolean> =>
+  (await ex.selectFrom("trips").select("trip_id").where("trip_id", "=", tripId).where("rider_id", "=", riderId).where(BOOKED_NOT_STARTED).executeTakeFirst()) !== undefined;
+
+/** Refuses a blocked rider's request, unless its route is on the closed list, belongs to the ride they are in, reads or cancels their booked ride, or is an SOS of their own ride. */
 export async function assertOpenToRider(ex: Executor, request: FastifyRequest, riderId: string, rider: Moderation, now: Date): Promise<void> {
-  if (!riderBlocked(rider, now) || openWhileBlocked(request)) return;
+  if (!riderBlocked(rider, now) || openWhileBlocked(request) || asksBookedList(request)) return;
   const tripId = rideOf(request);
   if (tripId !== undefined && SAFETY_OPEN.has(routeOf(request)) && (await ownRide(ex, riderId, tripId))) return;
-  if (tripId !== undefined && (await ridesGoing(ex, [{ riderId, tripId }])).has(tripId)) return;
+  if (tripId !== undefined && BOOKED_OPEN.has(routeOf(request)) && (await ownBookedRide(ex, riderId, tripId))) return;
+  if (tripId !== undefined && RIDE_OPEN.has(routeOf(request)) && (await ridesGoing(ex, [{ riderId, tripId }])).has(tripId)) return;
   throw suspendedError(rider);
 }
 

@@ -1,5 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { bookAndAccept, drive, fakeOsrm, PLACES, Sim, type Admin, type Driver, type Rider } from "./harness.js";
+import { lockTrip } from "../../src/db/tripLog.js";
+import { applyCommand } from "../../src/trips/commands.js";
+import { releaseDriver } from "../../src/trips/ride/money.js";
 
 /**
  * Contract v0.18.50 §72, owner decisions on the trip lifecycle supervisor report (Rules
@@ -76,6 +79,24 @@ describe("L1: the driver is told when the trip is taken from him (fail-before: n
     await drive(a, two.tripId, "driver_to_pickup");
     expect((await owner.tripCommand(two.tripId, "cancel", { expectedVersion: await version(two.tripId), reasonCode: "admin_operational", note: "x" })).status).toBe(200);
     expect((await told(two.tripId)).map((n) => (n.data as { moment: string }).moment)).toEqual(["admin_cancelled"]);
+  });
+
+  it("the server itself cancels a live ride he has accepted: admin_cancelled, once; with no driver nobody is told", async () => {
+    const systemCancel = (tripId: string) =>
+      sim.db.transaction().execute(async (trx) => {
+        const trip = await lockTrip(trx, tripId);
+        const cancellation = JSON.stringify({ actor: "system", reasonCode: "system_error", at: sim.clock.now.toISOString(), fee: null });
+        await applyCommand(trx, trip, { command: "system_cancel", actor: "system", now: sim.clock.now, set: { cancellation, ended_by_command: "system_cancel", ended_at: sim.clock.now } });
+        await releaseDriver(trx, trip.driver_id, sim.clock.now);
+      });
+    const { tripId } = await bookAndAccept(sim, rider, a);
+    await systemCancel(tripId);
+    expect((await told(tripId)).map((n) => (n.data as { moment: string }).moment)).toEqual(["admin_cancelled"]);
+    // The rider still hears of such a cancel as before.
+    expect((await notes("rider", rider.id, tripId)).map((n) => (n.data as { moment?: string }).moment)).toContain("trip_cancelled");
+    const alone = await rider.book();
+    await systemCancel(alone.tripId);
+    expect(await told(alone.tripId)).toEqual([]);
   });
 
   it("the rider ends early on board: rider_ended_early; the driver's own steps send nothing", async () => {

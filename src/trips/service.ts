@@ -21,7 +21,7 @@ import type { Db, Executor, Trx } from "../db/db.js";
 import type { TripRow } from "../db/tripLog.js";
 import { ApiError, badRequest } from "../http/errors.js";
 import { riderBlocked, suspendedError } from "../riders/moderation.js";
-import { RIDE_GOING } from "../auth/limitedSession.js";
+import { BOOKED_NOT_STARTED, RIDE_GOING } from "../auth/limitedSession.js";
 import { newId } from "../ids.js";
 import { nextStatus, TERMINAL, type TripStatus } from "../rules/transitions.js";
 import { sameExtras, asksSeatOutsideChildSeat, extrasOf } from "../rules/priceExtras.js";
@@ -658,9 +658,11 @@ export async function activeTrip(ex: Executor, riderId: string, goingOnly = fals
 export async function riderTrips(
   ex: Executor,
   riderId: string,
-  input: { cursor?: string; limit: number; statuses?: string[]; kind?: string; from?: string; to?: string },
+  input: { cursor?: string; limit: number; statuses?: string[]; kind?: string; from?: string; to?: string; bookedOnly?: boolean },
 ): Promise<{ items: Record<string, unknown>[]; nextCursor: string | null }> {
   let query = ex.selectFrom("trips").selectAll().where("rider_id", "=", riderId);
+  // v0.18.246 (limitedSession.bookedRide.list): a blocked rider sees their booked rides that have not started, no history.
+  if (input.bookedOnly) query = query.where(BOOKED_NOT_STARTED);
   if (input.statuses?.length) query = query.where("status", "in", input.statuses);
   if (input.kind) query = query.where("kind", "=", input.kind as "live" | "scheduled");
   if (input.from) query = query.where("created_at", ">=", new Date(input.from));
