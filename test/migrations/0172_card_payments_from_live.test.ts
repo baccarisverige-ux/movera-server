@@ -26,7 +26,7 @@ describe("0171 then 0172 on a database at 0170 (the live server)", () => {
     cpSync(MIGRATIONS_DIR, live, { recursive: true, filter: (src) => !/\/(017[1-9]|01[8-9]\d|0[2-9]\d\d)_[^/]*\.sql$/.test(src) });
     expect((await migrate(database.pool, live)).at(-1)).toBe("0170_receipt_numbers.sql");
     const q = (sql: string) => database.pool.query(sql);
-    await q(`INSERT INTO riders (rider_id, phone) VALUES ('rdr_live_card', '+46730000201')`);
+    await q(`INSERT INTO riders (rider_id, phone) VALUES ('rdr_live_card', '+46701740629')`);
     await insertTrip(database.db, "rdr_live_card", { tripId: "trp_live_card", status: "completed" });
     await q(`UPDATE trips SET payment_method = 'cash', payment_status = 'captured' WHERE trip_id = 'trp_live_card'`);
     const before = (await q(`SELECT * FROM trips ORDER BY trip_id`)).rows;

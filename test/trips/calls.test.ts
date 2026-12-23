@@ -211,9 +211,9 @@ describe("in-app calls (v0.18.38 §62)", () => {
     await setCalls({ mode: "phone" });
     const phone = await accepted();
     const trip = await database.db.selectFrom("trips").select(["rider_id"]).where("trip_id", "=", phone.tripId).executeTakeFirstOrThrow();
-    const provider: TelephonyProvider = { name: "fake", maskedCall: () => Promise.resolve({ proxyNumber: "+46700000999", expiresAt: new Date(clock.now.getTime() + 600_000) }) };
+    const provider: TelephonyProvider = { name: "fake", maskedCall: () => Promise.resolve({ proxyNumber: "+46701740642", expiresAt: new Date(clock.now.getTime() + 600_000) }) };
     const viaPhone = await database.db.transaction().execute((trx) => callTripPeer(trx, { actor: "rider", subjectId: trip.rider_id }, phone.tripId, provider, clock.now));
-    expect(viaPhone).toMatchObject({ mode: "phone", proxyNumber: "+46700000999" });
+    expect(viaPhone).toMatchObject({ mode: "phone", proxyNumber: "+46701740642" });
     // Mode phone but no provider configured (the server default): in-app.
     expect((await startCall(phone.tripId, rider)).json()).toMatchObject({ mode: "in_app" });
   });

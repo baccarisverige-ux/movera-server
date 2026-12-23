@@ -55,7 +55,7 @@ describe("requesting a code", () => {
   });
 
   it("any other number is 403 forbidden, sign_in_restricted (no SMS in the test week)", async () => {
-    const res = await post("/auth/otp/request", { phone: "+46705551234", app: "rider" });
+    const res = await post("/auth/otp/request", { phone: "+46701740622", app: "rider" });
     expect(res.statusCode).toBe(403);
     expect(res.json()).toMatchObject({ code: "forbidden", reason: "sign_in_restricted", retryable: false });
   });
@@ -67,7 +67,7 @@ describe("requesting a code", () => {
   });
 
   it.each([
-    [{ phone: "0701234567", app: "rider" }, "invalid_phone"],
+    [{ phone: "0701740645", app: "rider" }, "invalid_phone"],
     [{ phone: "+46 70 174 06 05", app: "rider" }, "invalid_phone"],
     [{ phone: RIDER_PHONE }, "invalid_body"],
     [{ phone: RIDER_PHONE, app: "admin" }, "invalid_body"],

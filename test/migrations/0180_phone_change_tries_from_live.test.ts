@@ -26,7 +26,7 @@ describe("0180_phone_change_tries on a database at 0179", () => {
     cpSync(MIGRATIONS_DIR, live, { recursive: true, filter: (src) => !/\/(018\d|019\d|0[2-9]\d\d)_[^/]*\.sql$/.test(src) });
     expect((await migrate(database.pool, live)).at(-1)).toBe("0179_bank_change_hold.sql");
     const q = (text: string, values: unknown[] = []) => database.pool.query(text, values);
-    await q(`INSERT INTO otp_sessions (session_id, phone, app, code_sha256, is_test, max_attempts, expires_at, created_at) VALUES ('otp_old', '+46700000001', 'rider', 'x', false, 5, now(), now())`);
+    await q(`INSERT INTO otp_sessions (session_id, phone, app, code_sha256, is_test, max_attempts, expires_at, created_at) VALUES ('otp_old', '+46701740601', 'rider', 'x', false, 5, now(), now())`);
     expect((await migrate(database.pool)).at(0)).toBe("0180_phone_change_tries.sql");
     expect((await q(`SELECT session_id, change_subject FROM otp_sessions`)).rows).toEqual([{ session_id: "otp_old", change_subject: null }]);
     expect((await q(`SELECT indexdef FROM pg_indexes WHERE indexname = 'otp_sessions_change_subject'`)).rows[0]?.indexdef).toMatch(/WHERE \(change_subject IS NOT NULL\)/);

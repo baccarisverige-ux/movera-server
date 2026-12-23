@@ -412,11 +412,11 @@ describe("refunds and the wallet", () => {
     const { tripId, version } = await completedTrip();
     const refund = (await adminPost(`/trips/${tripId}/refund`, { expectedVersion: version, amount: { amountMinor: 3000, currency: "SEK" }, reason: "Wrong route" })).json();
     expect((await call(app, "POST", `/rider/refunds/${refund.refundId}/destination`, rider, { method: "bank", bank: { iban: "FR7630006000011234567890189", holderName: "Test Rider" } })).json()).toMatchObject({ reason: "bank_details_invalid" });
-    expect((await call(app, "POST", `/rider/refunds/${refund.refundId}/destination`, rider, { method: "swish", swish: { phone: "0701234567" } })).statusCode).toBe(400);
-    const chosen = await call(app, "POST", `/rider/refunds/${refund.refundId}/destination`, rider, { method: "swish", swish: { phone: "+46701234567" } });
-    expect(chosen.json()).toMatchObject({ destination: "swish", payoutStatus: "pending", payoutTo: "Swish ••4567" });
+    expect((await call(app, "POST", `/rider/refunds/${refund.refundId}/destination`, rider, { method: "swish", swish: { phone: "0701740645" } })).statusCode).toBe(400);
+    const chosen = await call(app, "POST", `/rider/refunds/${refund.refundId}/destination`, rider, { method: "swish", swish: { phone: "+46701740645" } });
+    expect(chosen.json()).toMatchObject({ destination: "swish", payoutStatus: "pending", payoutTo: "Swish ••0645" });
     const toPay = (await call(app, "GET", "/admin/refunds/payouts", finance)).json().items;
-    expect(toPay.find((r: { refundId: string }) => r.refundId === refund.refundId)).toMatchObject({ payoutTo: { swish: { phone: "+46701234567" } }, amount: { amountMinor: 3000 } });
+    expect(toPay.find((r: { refundId: string }) => r.refundId === refund.refundId)).toMatchObject({ payoutTo: { swish: { phone: "+46701740645" } }, amount: { amountMinor: 3000 } });
     expect((await adminPost(`/refunds/${refund.refundId}/paid`, {}, dispatcher)).statusCode).toBe(403);
     expect((await adminPost(`/refunds/${refund.refundId}/paid`, { note: "Swish sent" }, finance)).json()).toMatchObject({ payoutStatus: "paid" });
     expect((await adminPost(`/refunds/${refund.refundId}/paid`, {}, finance)).json()).toMatchObject({ reason: "already_paid" });

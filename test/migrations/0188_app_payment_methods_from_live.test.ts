@@ -36,7 +36,7 @@ async function atLive(): Promise<TestDatabase> {
   cpSync(MIGRATIONS_DIR, live, { recursive: true, filter: (src) => !/\/(018[8-9]|019\d|0[2-9]\d\d)_[^/]*\.sql$/.test(src) });
   // Merge with main (v0.18.229): main's 0178-0186 sit below 0188, so "live" ends at main's last file before 0188.
   expect((await migrate(database.pool, live)).at(-1)).toBe("0186_ride_invoices.sql");
-  await database.pool.query(`INSERT INTO riders (rider_id, phone) VALUES ('rdr_live_app', '+46730000288')`);
+  await database.pool.query(`INSERT INTO riders (rider_id, phone) VALUES ('rdr_live_app', '+46701740630')`);
   await insertTrip(database.db, "rdr_live_app", { tripId: "trp_live_app", status: "completed" });
   return database;
 }

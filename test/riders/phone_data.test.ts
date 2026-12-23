@@ -185,7 +185,7 @@ describe("driver ride preferences and emergency contacts", () => {
 
   it("keeps the rider's emergency contacts too, private, shown in an open case", async () => {
     expect((await call(app, "GET", "/rider/emergency-contacts", riderA)).json()).toEqual({ items: [], updatedAt: null });
-    const items = [{ name: "Mona", phone: "+46709999999" }];
+    const items = [{ name: "Mona", phone: "+46701740619" }];
     expect((await call(app, "PUT", "/rider/emergency-contacts", riderA, { items })).json().items).toEqual(items);
     expect((await call(app, "GET", "/rider/emergency-contacts", riderB)).json().items).toEqual([]);
     expect((await call(app, "GET", "/rider/emergency-contacts", driverA.headers)).statusCode).toBe(403);
@@ -198,7 +198,7 @@ describe("driver ride preferences and emergency contacts", () => {
 
   it("keeps the emergency contacts list (at most 10), private to the driver", async () => {
     expect((await call(app, "GET", "/driver/emergency-contacts", driverA.headers)).json()).toEqual({ items: [], updatedAt: null });
-    const items = [{ name: "Sara", phone: "+46701234567", relation: "Sister" }, { name: "Paul", phone: "0612345678" }];
+    const items = [{ name: "Sara", phone: "+46701740645", relation: "Sister" }, { name: "Paul", phone: "0612345678" }];
     const saved = await call(app, "PUT", "/driver/emergency-contacts", driverA.headers, { items });
     expect(saved.json()).toEqual({ items, updatedAt: clock.now.toISOString() });
     expect((await call(app, "GET", "/driver/emergency-contacts", driverB.headers)).json().items).toEqual([]);
@@ -210,15 +210,15 @@ describe("driver ride preferences and emergency contacts", () => {
   });
 
   it("lets an admin read them only through an incident of that driver, in his zones, and audits the read", async () => {
-    await call(app, "PUT", "/driver/emergency-contacts", driverA.headers, { items: [{ name: "Sara", phone: "+46701234567" }] });
+    await call(app, "PUT", "/driver/emergency-contacts", driverA.headers, { items: [{ name: "Sara", phone: "+46701740645" }] });
     await database.db.insertInto("incidents").values({ incident_id: "inc_pds_1", trip_id: null, kind: "sos", severity: "critical", raised_by: "driver", zone_id: "Z001", rider_id: null, driver_id: driverA.id, opened_at: clock.now, updated_at: clock.now } as never).execute();
     const safety = await adminSession(app, database.db, "safety", { zoneIds: ["Z001"], now: clock.now });
     const res = await call(app, "GET", "/admin/incidents/inc_pds_1/emergency-contacts", safety.headers);
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ incidentId: "inc_pds_1", driverId: driverA.id, items: [{ name: "Sara", phone: "+46701234567" }] });
+    expect(res.json()).toMatchObject({ incidentId: "inc_pds_1", driverId: driverA.id, items: [{ name: "Sara", phone: "+46701740645" }] });
     const line = await database.db.selectFrom("admin_audit").selectAll().where("action", "=", "incident.emergency_contacts_viewed").where("target_id", "=", "inc_pds_1").executeTakeFirstOrThrow();
     expect(line).toMatchObject({ admin_id: safety.adminId, target_id: "inc_pds_1" });
-    expect(JSON.stringify(line.detail)).not.toContain("46701234567");
+    expect(JSON.stringify(line.detail)).not.toContain("46701740645");
     const elsewhere = await adminSession(app, database.db, "safety", { zoneIds: ["Z002"], now: clock.now });
     const out = await call(app, "GET", "/admin/incidents/inc_pds_1/emergency-contacts", elsewhere.headers);
     expect(out.statusCode).toBe(403);

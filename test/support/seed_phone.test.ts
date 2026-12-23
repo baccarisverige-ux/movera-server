@@ -32,9 +32,9 @@ describe("seed phones are unique per run (BQ-O16)", () => {
     expect(new Set(phones.map((p) => p.phone)).size).toBe(2);
   });
 
-  it("a seeded rider never takes a fixed test number (+46701234567 is typed in by other tests)", async () => {
-    await insertRider(database.db, { phone: "+46701234567" });
-    // 0.026_252_6… is the Math.random value the old seed turned into +46701234567.
+  it("a seeded rider never takes a fixed test number (+46701740645 is typed in by other tests)", async () => {
+    await insertRider(database.db, { phone: "+46701740645" });
+    // 0.026_252_6… is the Math.random value the old seed turned into +46701740645.
     vi.spyOn(Math, "random").mockReturnValue(234_567.5 / 8_999_999);
     await expect(insertRider(database.db)).resolves.toMatch(/^rdr_/);
   });

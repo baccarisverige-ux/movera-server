@@ -11,9 +11,9 @@ import { bookAndAccept, drive, Driver, fakeOsrm, newKey, PLACES, Sim, until, typ
 
 const GPS = { lat: 59.3331, lng: 18.0651, accuracyM: 8, at: "2026-10-27T10:00:30Z" };
 const CONTACTS = [
-  { name: "Mamma", phone: "0701234567", relation: "Family" },
+  { name: "Mamma", phone: "0701740645", relation: "Family" },
   { name: "Pierre", phone: "+33612345678" },
-  { name: "Brother", phone: "0046701112233" },
+  { name: "Brother", phone: "0046701740633" },
 ];
 const outbox = (sim: Sim) => sim.db.selectFrom("sms_outbox").select(["phone", "text", "status", "kind", "provider"]).where("kind", "=", "sos_contact").orderBy("created_at").orderBy("sms_id").execute();
 const sos = (sim: Sim, who: Rider | Driver, tripId: string, position: unknown = GPS) =>
@@ -84,7 +84,7 @@ describe("scenario 16c: the driver's SOS texts his emergency contacts (no SMS co
     expect(first.status).toBe(200);
     expect(first.body["contactsSms"]).toEqual({ status: "not_connected", contacts: 3, at: sim.clock.now.toISOString() });
     const rows = await outbox(sim);
-    expect(rows.map((r) => r.phone)).toEqual(["+46701234567", "+33612345678", "+46701112233"]);
+    expect(rows.map((r) => r.phone)).toEqual(["+46701740645", "+33612345678", "+46701740633"]);
     for (const row of rows) {
       expect(row).toMatchObject({ status: "skipped", kind: "sos_contact", provider: null });
       expect(row.text).toContain(firstName);
@@ -143,7 +143,7 @@ describe("scenario 16c: the driver's SOS texts his emergency contacts (no SMS co
     expect((await sos(sim, a, tripId)).body["contactsSms"]).toMatchObject({ status: "not_connected", contacts: 2 });
     const rows = await sim.db.selectFrom("sms_outbox").select(["phone", "status", "error"]).where("kind", "=", "sos_contact").orderBy("sms_id").execute();
     expect(rows).toEqual([
-      { phone: "+46701234567", status: "skipped", error: null },
+      { phone: "+46701740645", status: "skipped", error: null },
       { phone: "000", status: "skipped", error: "invalid_number" },
     ]);
     expect((await a.put("/driver/emergency-contacts", { items: CONTACTS })).status).toBe(200);
@@ -151,7 +151,7 @@ describe("scenario 16c: the driver's SOS texts his emergency contacts (no SMS co
 
   it("M2: the SMS step never fails the SOS — a broken stored contact row makes it throw; the case still opens, status failed", async () => {
     // A null item: reading its phone throws inside the SMS step (no API path writes this; it forces the fault).
-    await sim.db.updateTable("driver_phone_data").set({ emergency_contacts: JSON.stringify([{ name: "Mamma", phone: "0701234567" }, null]) }).where("driver_id", "=", a.id).execute();
+    await sim.db.updateTable("driver_phone_data").set({ emergency_contacts: JSON.stringify([{ name: "Mamma", phone: "0701740645" }, null]) }).where("driver_id", "=", a.id).execute();
     const { tripId } = await bookAndAccept(sim, rider, a);
     const res = await sos(sim, a, tripId);
     expect(res.status).toBe(200);
@@ -216,12 +216,12 @@ describe("scenario 16c: with an SMS company the SMS go after the SOS is saved", 
     const id = res.body["incidentId"];
     await until(async () => (await safety.get(`/admin/incidents/${id}`)).body["contactsSms"]?.status === "sent");
     expect((await safety.get(`/admin/incidents/${id}`)).body["contactsSms"]).toMatchObject({ status: "sent", contacts: 3, sent: 2 });
-    expect(sent.map((m) => m.phone)).toEqual(["+46701234567", "+46701112233"]);
+    expect(sent.map((m) => m.phone)).toEqual(["+46701740645", "+46701740633"]);
     const rows = await outbox(sim);
     expect(rows.map((r) => [r.phone, r.status, r.provider])).toEqual([
-      ["+46701234567", "sent", "fake"],
+      ["+46701740645", "sent", "fake"],
       ["+33612345678", "failed", "fake"],
-      ["+46701112233", "sent", "fake"],
+      ["+46701740633", "sent", "fake"],
     ]);
   });
 });

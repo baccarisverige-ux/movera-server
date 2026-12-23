@@ -30,7 +30,7 @@ describe("0216 on a live database", () => {
 
   it("old tickets start as read, the staff who answered are known, a held chat counts from now, an ended one is free; twice = once", async () => {
     const q = (text: string, values: unknown[] = []) => database.pool.query(text, values);
-    await q(`INSERT INTO riders (rider_id, phone) VALUES ('rdr_m15', '+46700002150')`);
+    await q(`INSERT INTO riders (rider_id, phone) VALUES ('rdr_m15', '+46701740636')`);
     for (const a of ["a", "b"]) await q(`INSERT INTO admins (admin_id, email, name, role) VALUES ($1, $2, 'x', 'support')`, [`adm_m15_${a}`, `m15${a}@movera.test`]);
     for (const [status, held] of [["open", true], ["pending", false], ["resolved", true], ["closed", true]] as const) {
       await q(`INSERT INTO support_tickets (ticket_id, opened_by, rider_id, category, subject, status, assigned_admin_id, created_at, updated_at, last_message_at) VALUES ($1, 'rider', 'rdr_m15', 'help', 'x', $2, $3, now(), now(), now())`, [`tkt_m15_${status}`, status, held ? "adm_m15_a" : null]);

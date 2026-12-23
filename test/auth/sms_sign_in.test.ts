@@ -611,7 +611,7 @@ describe("CountryRules.smsSignIn (the admin setting)", () => {
   });
 
   it("the log mask keeps the calling code and two digits only", () => {
-    expect(maskPhone("+46701740777")).toBe("+46…77");
+    expect(maskPhone("+46701740623")).toBe("+46…23");
     expect(maskPhone("+21620000002")).toBe("+216…02");
     expect(maskPhone("+4790000001")).toBe("+…01");
   });

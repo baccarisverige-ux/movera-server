@@ -207,7 +207,7 @@ const STAFF_TITLES = { sv: "Meddelande från Movera", fr: "Message de Movera", e
 
 describe("staff write to a person", () => {
   it.each([["sv", "Meddelande från Movera"], ["fr", "Message de Movera"], ["en", "Message from Movera"]])("a message to a rider (%s): one notice with the text, pushed, also with ride updates off", async (language, title) => {
-    await sim.db.updateTable("riders").set({ language, phone: "+46700000999" }).where("rider_id", "=", rider.id).execute();
+    await sim.db.updateTable("riders").set({ language, phone: "+46701740642" }).where("rider_id", "=", rider.id).execute();
     const sent = await owner.post(`/admin/riders/${rider.id}/message`, { text: "Your bag is at the office." });
     expect(sent.status).toBe(201);
     const id = sent.body["ticketId"] as string;
@@ -216,7 +216,7 @@ describe("staff write to a person", () => {
   });
 
   it("the rider's bell later shows the title in the rider's language of the moment; the text stays as written", async () => {
-    await sim.db.updateTable("riders").set({ language: "sv", phone: "+46700000999" }).where("rider_id", "=", rider.id).execute();
+    await sim.db.updateTable("riders").set({ language: "sv", phone: "+46701740642" }).where("rider_id", "=", rider.id).execute();
     const sent = await owner.post(`/admin/riders/${rider.id}/message`, { text: "Your keys are here." });
     expect(sent.status).toBe(201);
     await sim.db.updateTable("riders").set({ language: "fr" }).where("rider_id", "=", rider.id).execute();

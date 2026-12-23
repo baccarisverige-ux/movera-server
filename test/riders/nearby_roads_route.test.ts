@@ -111,7 +111,7 @@ describe("cars on roads, end to end", () => {
     const second = await freshDatabase();
     const plain = await testWorld(second.db, second.url, clock, { nearbyRoads: bad });
     try {
-      const made = await second.db.transaction().execute((trx) => seedDriver(trx, { phone: "+46700002099", firstName: "Plain", make: "Volvo", model: "V60", year: 2021, color: "White", plate: "PLN 100", categoryIds: ["economy"], zoneIds: ["Z001"] }, clock.now));
+      const made = await second.db.transaction().execute((trx) => seedDriver(trx, { phone: "+46701740640", firstName: "Plain", make: "Volvo", model: "V60", year: 2021, color: "White", plate: "PLN 100", categoryIds: ["economy"], zoneIds: ["Z001"] }, clock.now));
       await second.db.updateTable("drivers").set({ online_status: "online" }).where("driver_id", "=", made.driverId).execute();
       const at = new Date(clock.now.getTime() - 5000);
       await second.db.insertInto("driver_locations").values({ driver_id: made.driverId, lat: SPOTS[0]!.lat, lng: SPOTS[0]!.lng, accuracy: 8, heading: 90, measured_at: at, received_at: at, moving: true }).execute();
@@ -138,7 +138,7 @@ describe("cars on roads, end to end", () => {
     const second = await freshDatabase();
     const slow = await testWorld(second.db, second.url, clock, { nearbyRoads: new NearbyRoads(undefined, google) });
     try {
-      const made = await second.db.transaction().execute((trx) => seedDriver(trx, { phone: "+46700002098", firstName: "Slow", make: "Volvo", model: "V60", year: 2021, color: "White", plate: "SLW 100", categoryIds: ["economy"], zoneIds: ["Z001"] }, clock.now));
+      const made = await second.db.transaction().execute((trx) => seedDriver(trx, { phone: "+46701740641", firstName: "Slow", make: "Volvo", model: "V60", year: 2021, color: "White", plate: "SLW 100", categoryIds: ["economy"], zoneIds: ["Z001"] }, clock.now));
       await second.db.updateTable("drivers").set({ online_status: "online" }).where("driver_id", "=", made.driverId).execute();
       const at = new Date(clock.now.getTime() - 5000);
       await second.db.insertInto("driver_locations").values({ driver_id: made.driverId, lat: SPOTS[0]!.lat, lng: SPOTS[0]!.lng, accuracy: 8, heading: null, measured_at: at, received_at: at, moving: false }).execute();

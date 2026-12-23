@@ -29,7 +29,7 @@ describe("0198_card_debt_wallet on a database at 0177", () => {
     cpSync(MIGRATIONS_DIR, live, { recursive: true, filter: (src) => !/\/(017[8-9]|01[8-9]\d|0[2-9]\d\d)_[^/]*\.sql$/.test(src) });
     expect((await migrate(database.pool, live)).at(-1)).toBe("0177_card_transfer_refusals.sql");
     const q = (text: string, values: unknown[] = []) => database.pool.query(text, values);
-    await q(`INSERT INTO riders (rider_id, phone) VALUES ('rdr_live_debt', '+46730000298')`);
+    await q(`INSERT INTO riders (rider_id, phone) VALUES ('rdr_live_debt', '+46701740634')`);
     await insertTrip(database.db, "rdr_live_debt", { tripId: "trp_live_debt", status: "completed" });
     await q(`INSERT INTO rider_card_debts (debt_id, rider_id, trip_id, currency, amount_minor, payment_method_id, retries, next_retry_at, status, created_at)
              VALUES ('cdb_live', 'rdr_live_debt', 'trp_live_debt', 'SEK', 500, 'pm_live', 1, now(), 'open', now())`);

@@ -47,7 +47,7 @@ describe("0155-0158 on a database already at 0154 (the live server)", () => {
 
     // Live-like rows from before the deploy (the columns of 0154: no group, no important, no origin, no client).
     const q = (sql: string, args: unknown[] = []) => database.pool.query(sql, args);
-    await q(`INSERT INTO drivers (driver_id, phone) VALUES ('drv_live1', '+46730000001')`);
+    await q(`INSERT INTO drivers (driver_id, phone) VALUES ('drv_live1', '+46701740627')`);
     const at = "2026-12-04T10:00:00Z";
     for (const [id, kind] of [["ntf_l1", "support_reply"], ["ntf_l2", "reservation_lost"], ["ntf_l3", "document_approved"], ["ntf_l4", "new_offer"]] as const) {
       await q(`INSERT INTO notifications (notification_id, audience, subject_id, kind, title, body, data, created_at) VALUES ($1, 'driver', 'drv_live1', $2, 't', 'b', '{}', $3)`, [id, kind, at]);
