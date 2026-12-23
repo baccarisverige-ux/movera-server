@@ -147,7 +147,9 @@ describe("a ticket without a zone: the country team", () => {
     const kinds = async (who: Admin) => ((await who.get("/admin/alerts/book?country=SE")).body["alerts"] as Json[]).map((x) => x["alertId"]);
     expect(await kinds(owner)).toContain("sys.1");
     expect(await kinds(ops)).not.toContain("sys.1");
-    expect((await ops.post("/admin/alerts/made-up.1/take", { kind: "ticket_open", level: "info", title: "x", since: sim.clock.now.toISOString() })).body["reason"]).toBe("zone_out_of_scope");
+    expect((await ops.post("/admin/alerts/sys.1/take", { kind: "ticket_open", level: "info", title: "x", since: sim.clock.now.toISOString() })).body["reason"]).toBe("zone_out_of_scope");
+    // L-ALERT-KIND-FROM-CALL (A): an alert the server never found cannot be acted on at all.
+    expect((await ops.post("/admin/alerts/made-up.1/take", { kind: "ticket_open", level: "info", title: "x", since: sim.clock.now.toISOString() })).body["reason"]).toBe("permission_missing");
   });
 
   it("live: ticket and alert events carry the country and reach its team only; the Super admin's filter works too", async () => {

@@ -59,6 +59,9 @@ describe("M12: the support role takes a ticket_open alert, take only", () => {
 
   it("K's rights fault: support may not make another alert ticket_open by saying so in the call; nothing is written; the owner still takes it", async () => {
     const at = sim.clock.now.toISOString();
+    // L-ALERT-KIND-FROM-CALL (A): only an alert the server found can be acted on, so long_wait:Z001 is a found one.
+    await sim.db.insertInto("admin_alerts_live").values({ alert_id: "long_wait:Z001", cause_key: "long_wait:Z001", kind: "long_wait", country: "SE", zone_id: "Z001", level: "important", title: "x",
+      title_t: JSON.stringify({ t: "x", a: [] }), since: sim.clock.now, state: "open", cause_live: true, seen_at: sim.clock.now, updated_at: sim.clock.now } as never).execute();
     for (const id of ["long_wait:Z001", "few_drivers:Z001", "payment_failed:trip_x", "made-up.42"]) {
       const res = await agent.post(`/admin/alerts/${id}/take`, { kind: "ticket_open", level: "critical", title: "x", since: at, zoneId: "Z001" });
       expect([res.status, res.body["reason"]], id).toEqual([403, "permission_missing"]);
@@ -66,6 +69,7 @@ describe("M12: the support role takes a ticket_open alert, take only", () => {
     }
     const taken = await owner.post("/admin/alerts/long_wait:Z001/take", { kind: "long_wait", level: "important", title: "x", since: at, zoneId: "Z001" });
     expect(taken.status, JSON.stringify(taken.body)).toBe(200);
+    expect(await sim.db.selectFrom("admin_alert_records").select("kind").where("alert_id", "=", "long_wait:Z001").execute()).toEqual([{ kind: "long_wait" }]);
   });
 
   it("H: support may not pass a ticket_open alert on: 403 permission_missing", async () => {
