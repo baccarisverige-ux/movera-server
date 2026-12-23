@@ -6,6 +6,8 @@ import { cardFake } from "./cardFake.js";
 /**
  * L-HOLD-PAST-END (payment audit 14): when Stripe does not say how long a hold lasts, 5 days are assumed. A ride that ends
  * after that is charged in full; the old hold may still be there, so it is given back first (never the charge AND the hold).
+ * Leading session 2026-12-23 14:16: a hold that is still GOOD at Stripe is taken (captured), not given back and charged
+ * anew; only a hold that is really gone (or whose capture Stripe refuses) leads to a new charge.
  */
 const HOUR = 3_600_000;
 const FARE = 10_000;
@@ -51,13 +53,22 @@ beforeEach(async () => {
 });
 
 describe("a hold past the end the server knows", () => {
-  it("still held at Stripe: given back, then the whole price is charged, once", async () => {
+  it("still good at Stripe: the hold is taken (captured), no new charge, once", async () => {
     const { id, pi } = await ended();
     await cardSweep(db(), sim.clock.now);
-    expect(steps()).toEqual(["cancel", "charge"]);
-    expect([statusOf(pi), fake.totalPaid(), (await row(id)).card_state]).toEqual(["canceled", FARE, "captured"]);
+    expect(steps()).toEqual(["capture"]);
+    expect([fake.ops("capture")[0]?.["paymentIntentId"], fake.totalPaid(), Number((await row(id)).card_captured_minor), (await row(id)).card_state, await alerts(id)]).toEqual([pi, FARE, FARE, "captured", []]);
     await cardSweep(db(), new Date(sim.clock.now.getTime() + HOUR));
-    expect(steps()).toEqual(["cancel", "charge"]);
+    expect(steps()).toEqual(["capture"]);
+  });
+
+  it("still listed at Stripe but the capture is refused: given back, then the whole price is charged, once", async () => {
+    const { id, pi } = await ended();
+    fake.state.refuseCapture = true;
+    await cardSweep(db(), sim.clock.now);
+    fake.state.refuseCapture = false;
+    expect(steps()).toEqual(["capture", "cancel", "charge"]);
+    expect([statusOf(pi), fake.totalPaid(), (await row(id)).card_state]).toEqual(["canceled", FARE, "captured"]);
   });
 
   it("a free cancel: given back, nothing charged", async () => {
@@ -80,17 +91,18 @@ describe("a hold past the end the server knows", () => {
     expect([steps(), Number((await row(id)).card_captured_minor), await alerts(id)]).toEqual([[], FARE, [`hold_outside:${pi}`]]);
   });
 
-  it("Stripe does not answer: nothing is charged; the next run gives it back and charges", async () => {
+  it("Stripe does not answer: nothing is charged; the next run takes the hold", async () => {
     const { id } = await ended();
     fake.state.retrieveOutages = 1;
     await cardSweep(db(), sim.clock.now);
     expect([steps(), (await row(id)).card_state]).toEqual([[], "held"]);
     await cardSweep(db(), new Date(sim.clock.now.getTime() + HOUR));
-    expect([steps(), fake.totalPaid()]).toEqual([["cancel", "charge"], FARE]);
+    expect([steps(), Number((await row(id)).card_captured_minor)]).toEqual([["capture"], FARE]);
   });
 
-  it("the cancel fails: the card job tries it again until it is gone; still one charge", async () => {
+  it("the capture is refused and the cancel fails: the card job tries the cancel again until it is gone; still one charge", async () => {
     const { pi } = await ended();
+    fake.state.refuseCapture = true;
     fake.state.cancelOutages = 1;
     await cardSweep(db(), sim.clock.now);
     for (let h = 1; h <= 3; h++) await cardSweep(db(), new Date(sim.clock.now.getTime() + h * HOUR));

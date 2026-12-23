@@ -290,7 +290,7 @@ export async function cardHoldAtBooking(trx: Trx, trip: HoldInput & { tripId: st
  * L-HOLD-PAST-END: also for a hold past the end the server knows (5 days are assumed when Stripe names none), before the
  * whole price is charged: `ended`, nothing was asked of it, so a hold that is gone by itself is no alert.
  */
-async function afterRefusedCapture(db: Db, card: StripeCardApi, trip: HeldTrip, key: string, hold: { intentId: string; planned: number; held: number; until: Date; ended?: boolean }, now: Date): Promise<number> {
+async function afterRefusedCapture(db: Db, card: StripeCardApi, trip: HeldTrip, key: string, hold: { intentId: string; planned: number; held: number; until: Date; ended?: boolean; /** past its end: what is due from it */ want?: number }, now: Date): Promise<number> {
   const step = await db.selectFrom("card_ops").select("result").where("op_key", "=", key).executeTakeFirst();
   const outcome = (step?.result as { outcome?: string } | null)?.outcome;
   if (outcome === "gone") return 0;
@@ -307,6 +307,13 @@ async function afterRefusedCapture(db: Db, card: StripeCardApi, trip: HeldTrip, 
     await tell("captured", `${trip.trip_id}: ours ${hold.planned}, at Stripe ${received} ${trip.currency}`);
     await db.updateTable("card_ops").set({ status: "done", stripe_id: hold.intentId, payload: JSON.stringify({ paymentIntentId: hold.intentId, amountMinor: received }), result: JSON.stringify({ outcome: "captured_outside" }), done_at: now }).where("op_key", "=", key).execute();
     return received;
+  }
+  // Leading session 2026-12-23 14:16: a hold past its assumed end that is still good at Stripe is taken, never given
+  // back and charged anew; only when Stripe refuses the capture is it given back (below) and the price charged.
+  if (hold.ended && (hold.want ?? 0) > 0 && seen?.status === "requires_capture" && outcome !== "giving_back") {
+    const amount = Math.min(hold.want!, seen.amountMinor);
+    const op = await captureOnce(db, card, key, trip.trip_id, { paymentIntentId: hold.intentId, amountMinor: amount }, now);
+    if (op.status === "done") return amount;
   }
   if (seen === null || seen.status === "canceled") {
     if (outcome !== "giving_back" && !hold.ended) await tell("cancelled", `${trip.trip_id}: ${hold.held} ${trip.currency} was held`);
@@ -511,7 +518,7 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
     }
   } else if (!holdGone && intentId) await cancelOrQueue(db, card, trip.trip_id, intentId, Number(trip.hold_amount_minor ?? 1), trip.hold_expires_at ?? now, now);
   else if (intentId) {
-    captured = await afterRefusedCapture(db, card, trip, mainKey, { intentId, planned: 0, held: Number(trip.hold_amount_minor ?? 1), until: trip.hold_expires_at ?? now, ended: true }, now);
+    captured = await afterRefusedCapture(db, card, trip, mainKey, { intentId, planned: 0, held: Number(trip.hold_amount_minor ?? 1), until: trip.hold_expires_at ?? now, ended: true, want: worth(Math.min(due, Number(trip.hold_amount_minor ?? 0))) }, now);
     if (captured > 0) seen({ result: {} });
   }
   for (const x of extras) {
@@ -535,7 +542,7 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
       seen(op);
       await db.updateTable("trip_card_holds").set({ status: "captured", captured_minor: amount }).where("payment_intent_id", "=", x.payment_intent_id).where("status", "=", "held").execute();
     } else {
-      const received = await afterRefusedCapture(db, card, trip, key, { intentId: x.payment_intent_id, planned: amount, held: Number(x.amount_minor), until: x.hold_expires_at, ended: past }, now);
+      const received = await afterRefusedCapture(db, card, trip, key, { intentId: x.payment_intent_id, planned: amount, held: Number(x.amount_minor), until: x.hold_expires_at, ended: past, want: past ? worth(Math.min(left, Number(x.amount_minor))) : 0 }, now);
       captured += received;
       if (received > 0) seen({ result: {} });
       // A cancel that failed has already put it back in the release queue (to_release): only a still held row is closed.

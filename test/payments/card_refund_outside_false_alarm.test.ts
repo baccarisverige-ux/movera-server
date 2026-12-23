@@ -36,6 +36,8 @@ async function endedCardTrip(end: "completed" | "cancelled_by_rider", holdGone =
     .set({ status: end, ended_at: sim.clock.now, payment_method: "card", payment_status: end === "completed" ? "captured" : "authorized", fare_minor: FARE_, wallet_applied_minor: 0, payment_method_id: `pm_card__${rider.id}`, payment_intent_id: pi, hold_amount_minor: HOLD_, hold_expires_at: new Date(sim.clock.now.getTime() + (holdGone ? -1000 : 3 * 86_400_000)), card_state: "held" })
     .where("trip_id", "=", tripId)
     .execute();
+  // Gone means gone at Stripe too (a hold still good there is taken: leading session 2026-12-23).
+  if (holdGone) fake.holds.find((h) => h.id === pi)!.status = "canceled";
   await cardSweep(sim.database.db, sim.clock.now); // the server's own card job: captures 300, or cancels the hold
   return { tripId, pi };
 }

@@ -718,6 +718,7 @@ describe("Fable security research fixes", () => {
     const pi = (await tripRow(tripId)).payment_intent_id!;
     expect((await hook({ id: "evt_pi_cxl", type: "payment_intent.canceled", data: { object: { id: pi } } })).statusCode).toBe(200);
     expect((await tripRow(tripId)).hold_expires_at).toEqual(sim.clock.now);
+    stripeHolds.find((h) => h.id === pi)!.status = "canceled"; // Gone means gone at Stripe too (a hold still good there is taken: leading session 2026-12-23).
     await sim.database.db.updateTable("trips").set({ status: "no_show", ended_at: sim.clock.now, payment_status: "captured", fare_minor: 3000, wallet_applied_minor: 0 }).where("trip_id", "=", tripId).execute();
     calls.length = 0;
     await sweep();
