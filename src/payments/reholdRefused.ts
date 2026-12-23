@@ -27,6 +27,8 @@ import type { StripeCardApi } from "./stripe.js";
  * TripProjection.cardRenewal { state, payInCarAt } is read from these facts (cardRenewalOf), on the rider and admin reads.
  * Words: contract.json#cardPayments.renewalRefused.texts. The driver who holds the ride is told at the change only.
  */
+/** The rider is in the car: the ride is under way (Q39). */
+const UNDER_WAY = ["rider_onboard", "in_trip", "approaching_dropoff"] as const;
 export const MOVE_TO_CAR_BEFORE_MS = 2 * 60 * 60 * 1000;
 type Lang = "en" | "sv" | "fr";
 type Words = { title: Record<Lang, string>; body: Record<Lang, string> };
@@ -88,6 +90,8 @@ export async function moveRefusedToCar(db: Db, now: Date, limit: number): Promis
     .where("kind", "=", "scheduled")
     .where("card_state", "=", "held")
     .where("ended_at", "is", null)
+    // Q39 (leading 05:02): only a ride not yet picked up moves; a ride under way keeps today's way.
+    .where("status", "not in", [...UNDER_WAY])
     .where("payment_method", "in", [...CARD_METHODS])
     .where("scheduled_at", "<=", new Date(now.getTime() + MOVE_TO_CAR_BEFORE_MS))
     .where(sql<boolean>`hold_expires_at < scheduled_at + interval '12 hours'`)
@@ -107,7 +111,7 @@ export async function moveRefusedToCar(db: Db, now: Date, limit: number): Promis
       let held: { driver_id: string | null; fare_minor: string | number; currency: string } | null = null;
       const done = await db.transaction().execute(async (trx) => {
         const trip = await trx.selectFrom("trips").selectAll().where("trip_id", "=", t.trip_id).forUpdate().executeTakeFirstOrThrow();
-        if (trip.card_state !== "held" || trip.ended_at !== null || trip.payment_intent_id !== t.payment_intent_id) return false;
+        if (trip.card_state !== "held" || trip.ended_at !== null || trip.payment_intent_id !== t.payment_intent_id || UNDER_WAY.includes(trip.status as never)) return false;
         if (trip.payment_intent_id) {
           const live = trip.hold_expires_at !== null && trip.hold_expires_at.getTime() > now.getTime();
           await trx.insertInto("trip_card_holds").values({ payment_intent_id: trip.payment_intent_id, trip_id: trip.trip_id, change_id: `to_car:${trip.version}`, amount_minor: Math.max(1, Number(trip.hold_amount_minor ?? 1)), hold_expires_at: trip.hold_expires_at ?? now, status: live ? "to_release" : "released", created_at: now }).onConflict((oc) => oc.column("payment_intent_id").doNothing()).execute();
