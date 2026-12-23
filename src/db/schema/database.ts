@@ -1,5 +1,6 @@
 /** The Kysely Database interface: every table name to its row type. */
 import type { ColumnType, Generated } from "kysely";
+import type { Timestamp } from "./common.js";
 import type { RiderGroupMembersTable, RiderGroupPreviewHitsTable, RiderGroupRecountHitsTable, RiderGroupSettingsTable, RiderGroupsTable, RiderGroupUsesTable, RidersTable } from "./riders.js";
 import type { DriversTable, DriverLocationsTable, VehiclesTable, DriverCancelsTable, DriverPublicProfilesTable, DriverComplimentCountsTable, DriverReviewsTable } from "./drivers.js";
 import type { TripSellerSnapshotsTable, InvoiceSettingsTable, SellerInvoiceSequencesTable, RideInvoicesTable, RideCreditNotesTable } from "./invoices.js";
@@ -91,6 +92,8 @@ export interface Database {
   ride_invoices: RideInvoicesTable;
   ride_credit_notes: RideCreditNotesTable;
   fleet_join_attempts: FleetJoinAttemptsTable;
+  /** L-VOUCHER-WRONG-CODES (migration 0227): one row per wrong voucher code (promotions/voucherTries.ts). */
+  voucher_code_tries: { try_id: Generated<string>; rider_id: string; at: Timestamp; state: Generated<"pending" | "wrong"> };
   document_upload_attempts: DocumentUploadAttemptsTable;
   telemetry: TelemetryTable;
   app_traces: AppTracesTable;
