@@ -55,7 +55,7 @@ const ask = (tripId: string, at: Point | Record<string, unknown>, headers = ride
 
 beforeAll(async () => {
   database = await freshDatabase();
-  app = await testWorld(database.db, database.url, clock, { walk } as never);
+  app = await testWorld(database.db, database.url, clock, { walk });
   await database.db.insertInto("config_live").values({ doc: "driver_app_config", zone_id: "Z001", version: 1, document: JSON.stringify(sample("driver_app_config")), published_at: clock.now, published_by: null }).execute();
 });
 afterAll(async () => {
@@ -142,6 +142,8 @@ describe("GET /trips/{tripId}/pickup-walk (v0.18.257)", () => {
     const other = (await signIn(app, TEST_PHONES[3]!, "rider")).headers;
     const id = await trip("driver_to_pickup");
     expect((await ask(id, NEAR, other)).statusCode).toBe(404);
+    // Ownership first: another rider with no point is 404 too, never a body error.
+    expect((await ask(id, {}, other)).statusCode).toBe(404);
     for (const at of [{}, { lat: 59.3 }, { lat: 91, lng: 18 }, { lat: 59.3, lng: 181 }, { lat: "x", lng: 18 }]) {
       const res = await ask(id, at);
       expect(res.statusCode, JSON.stringify(at)).toBe(400);

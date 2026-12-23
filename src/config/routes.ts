@@ -26,6 +26,7 @@ import { scopeKey } from "./scope.js";
 import { decideApproval, listApprovals } from "../admin/approvals.js";
 import { sendApprovedFeeRefunds } from "../admin/secondApproval.js";
 import { withShareTrip } from "./shareTrip.js";
+import { withWalkTopRated } from "./walkToPickup.js";
 import { withPinFeature, zonePinOn } from "./pinFeature.js";
 import { withCrashReports } from "./crashReports.js";
 import { promotionsEnabled } from "../promotions/switch.js";
@@ -153,6 +154,8 @@ export async function configRoutes(app: FastifyInstance, deps: ConfigDeps): Prom
     if (doc === "rider_app_config") document = withBusyLabel(document);
     // v0.18.155 (contract.json#driverProfile.setting): both apps get the zone's driverProfile { on, reviews } from its rider document.
     if (doc === "rider_app_config") document = withDriverProfile(document);
+    // v0.18.257 (contract.json#walkToPickup, #topRatedRow): the walk to the pickup and the top-rated row switches, always served.
+    if (doc === "rider_app_config") document = withWalkTopRated(document);
     if (doc === "driver_app_config") document = { ...document, driverProfile: await zoneDriverProfile(deps.db, zoneId) };
     // v0.18.101 §92 (contract.json#sosContactsSms.driverConfig): the switch of the zone's country and whether SMS can go.
     // v0.18.122 L20 stream (contract.json#driverOneStream.server): the driver app always gets realtime.oneStream (missing = false).

@@ -8,6 +8,7 @@ import { liveLocationProblem } from "../trips/liveLocation.js";
 import { searchingSheetProblem } from "./searchingSheet.js";
 import { busyLabelProblem } from "./busyLabel.js";
 import { livePickupEtaProblem } from "./livePickupEta.js";
+import { walkTopRatedProblem } from "./walkToPickup.js";
 import { mapCarsProblem } from "../riders/nearbyRoads/settings.js";
 import { staleFixProblem } from "../drivers/fixAge.js";
 import { searchStopProblem } from "../dispatch/searchStop.js";
@@ -195,6 +196,11 @@ export function checkDocument(doc: ConfigDoc, zone: Zone, document: unknown): vo
   if (doc === "rider_app_config") {
     const busy = busyLabelProblem(document);
     if (busy !== null) throw badRequest(`The rider_app_config document is not valid: ${busy}.`, "invalid_document");
+  }
+  // v0.18.257 (contract.json#walkToPickup, #topRatedRow; owner decision 180): the two zone switches' shapes and range.
+  if (doc === "rider_app_config") {
+    const walk = walkTopRatedProblem(document);
+    if (walk !== null) throw badRequest(`The rider_app_config document is not valid: ${walk}.`, "invalid_document");
   }
   // v0.18.122 L20 stream (contract.json#driverOneStream.server): realtime.oneStream is true or false. v0.18.150
   // (driverOneStreamFallback.server): realtime.oneStreamFallback is an object of whole numbers in range (1-10 / 1-60).

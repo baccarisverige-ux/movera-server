@@ -1,5 +1,7 @@
 import { promotionRoutes } from "./promotions/routes.js";
 import { GoogleRoutesRouter, setLiveTrafficConfigured } from "./maps/googleRoutes.js";
+import { makeWalkRouter, type WalkRouter } from "./maps/googleWalk.js";
+import { pickupWalkRoutes } from "./trips/pickupWalk.js";
 import { noteSilentFallback, setSilentFallbackLog } from "./maps/liveTraffic.js";
 import { configureSessionCache, SESSION_REVOKED_CHANNEL } from "./auth/sessionCache.js";
 import { pricingRoutes } from "./pricing/routes.js";
@@ -102,7 +104,7 @@ const REQUEST_ID = /^[\x21-\x7e]{1,128}$/;
 /** B1.27: what a log line and a stored server error say for a request that matched no route (its path is never written). */
 const NO_ROUTE = "(no route)";
 
-export type BuildOptions = { env: Env; logger?: boolean | { stream: NodeJS.WritableStream }; db?: Db; clock?: () => Date; router?: Router; traffic?: Router | null; places?: Places; hub?: NotificationHub; sms?: SmsProvider; providers?: Partial<Record<Provider, ProviderVerifier>>; push?: PushServices; translator?: Translator; email?: EmailSender; signInSms?: CodeSmsSender; sentryFetch?: typeof fetch; healthDb?: Db; shed?: ShedOptions; stripe?: StripeApi | null; nearbyRoads?: NearbyRoads };
+export type BuildOptions = { env: Env; logger?: boolean | { stream: NodeJS.WritableStream }; db?: Db; clock?: () => Date; router?: Router; traffic?: Router | null; places?: Places; hub?: NotificationHub; sms?: SmsProvider; providers?: Partial<Record<Provider, ProviderVerifier>>; push?: PushServices; translator?: Translator; email?: EmailSender; signInSms?: CodeSmsSender; sentryFetch?: typeof fetch; healthDb?: Db; shed?: ShedOptions; stripe?: StripeApi | null; nearbyRoads?: NearbyRoads; walk?: WalkRouter | null };
 
 const READY_TIMEOUT_MS = 2000;
 const HEALTH_DB_TIMEOUT_MS = 1000;
@@ -144,7 +146,7 @@ async function timerBacklog(db: Db): Promise<Record<string, { parked: number; ov
 }
 const CORS_HEADERS = "Authorization, Content-Type, Idempotency-Key, X-Api-Version, X-Contract-Version, X-Request-Id, X-App-Version, X-App-Platform, Last-Event-ID, Accept, Accept-Language";
 
-export async function buildApp({ env, logger = true, db, clock, router, traffic, places, hub, sms, providers, push, translator, email, signInSms, sentryFetch, healthDb, shed, stripe, nearbyRoads }: BuildOptions): Promise<FastifyInstance> {
+export async function buildApp({ env, logger = true, db, clock, router, traffic, places, hub, sms, providers, push, translator, email, signInSms, sentryFetch, healthDb, shed, stripe, nearbyRoads, walk }: BuildOptions): Promise<FastifyInstance> {
   // G34 P2: the health checks ask the database on their own small pool (main.ts, db.ts createHealthPool) when given, so a
   // full app pool is never reported as "database not reachable"; without one (tests, tools) they use the app's.
   const probeDb = healthDb ?? db;
@@ -474,6 +476,10 @@ export async function buildApp({ env, logger = true, db, clock, router, traffic,
     if (mapCarRoads.load.loaded.length > 0) app.log.info({ event: "road_files_loaded", files: mapCarRoads.load.loaded.map((f) => f.file) }, "map cars on roads: road files loaded");
     await mapCarsAdminRoutes(app, { db, jwtSecret, nearbyRoads: mapCarRoads, ...(clock ? { clock } : {}) });
     await tripRoutes(app, { db, jwtSecret, nearbyRoads: mapCarRoads, router: roads, ...(trafficRoads ? { traffic: trafficRoads } : {}), paymentMethods, currency: "SEK", nearbyCacheMs: env.NEARBY_CACHE_MS, ...(hub ? { hub } : {}), ...(clock ? { clock } : {}) });
+    // v0.18.257 (contract.json#walkToPickup; owner decision 180): the rider's walk to the pickup, Google Routes WALK with
+    // the existing GOOGLE_MAPS_API_KEY and the same daily budget. Tests pass `walk`; an injected `router` alone means no Google.
+    const walker = walk !== undefined ? walk : router === undefined ? makeWalkRouter(env.GOOGLE_MAPS_API_KEY, { timeoutMs: env.GOOGLE_ROUTES_TIMEOUT_MS, log: app.log, daily: dbDailyGuard(db, clock) }) : null;
+    await pickupWalkRoutes(app, { db, jwtSecret, walk: walker, ...(clock ? { clock } : {}) });
     await stripeWebhookRoutes(app, { db, stripe: payments, uses: { rider_fee: riderFeeUse, driver_invoice: driverInvoiceUse }, connectSecret: env.STRIPE_CONNECT_WEBHOOK_SECRET, ...(clock ? { clock } : {}) });
     // v0.18.223: saved cards, card debts, the driver's payout account (Stripe Connect Express).
     await cardRoutes(app, { db, jwtSecret, ...(clock ? { clock } : {}) });
