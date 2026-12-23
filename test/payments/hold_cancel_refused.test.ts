@@ -71,12 +71,12 @@ describe("a refused hold cancel in the release queue", () => {
 describe("supervisor NO on #478: the amount, and an end to the tries", () => {
   it("the alert names the amount Stripe really took (amount_received), in money words", async () => {
     const pi = await queued();
-    const h = stripeHold(pi) as { status: string; amountMinor: number; amountReceivedMinor?: number };
+    const h = stripeHold(pi) as unknown as { status: string; amountMinor: number; amountReceivedMinor?: number };
     h.status = "succeeded";
     h.amountReceivedMinor = 1234;
     await run();
     const [alert] = await alerts(pi);
-    expect(alert?.detail).toContain("12.34 kr");
+    expect(alert?.detail).toContain("12,34 kr");
     expect(alert?.detail).not.toContain(String(h.amountMinor) + " ");
   });
   it("a hold taken outside leaves the queue: Stripe is asked once, never again, whatever the back-off", async () => {

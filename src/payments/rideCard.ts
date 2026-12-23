@@ -907,14 +907,17 @@ export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settle
     } catch (error) {
       // L-HOLD-CANCEL-REFUSED-RELEASED (Fable L 2026-12-23): Stripe refuses to cancel a hold already cancelled or already
       // taken (captured by hand in the dashboard). The hold is read again: cancelled = released; taken = money left her
-      // card outside the server: one alert, and the hold is never written as released (it stays in the queue, asked
-      // again only with the back-off). Anything else (still held, an outage) is tried again with back-off, as before.
+      // card outside the server: one alert naming the amount Stripe took (amount_received), and the hold leaves the queue
+      // as taken_outside (supervisor NO on #478: an end to the tries; counted nowhere, never released). Anything else
+      // (still held, an outage) is tried again with back-off, as before.
       if (!(error instanceof StripeRefused)) throw error;
       const seen = await card.retrieveIntent(x.payment_intent_id);
       if (seen.status === "succeeded") {
         const trip = await db.selectFrom("trip_card_holds").select("trip_id").where("payment_intent_id", "=", x.payment_intent_id).executeTakeFirst();
-        await alertOnce(db, `hold_taken_outside:${x.payment_intent_id}`, { tripId: trip?.trip_id ?? null, title: "A ride hold was taken outside the server (Stripe refused to cancel it)", detail: `${x.payment_intent_id}: ${seen.amountMinor} ${seen.currency} taken; check it in Stripe and give it back if it is not due` }, now);
-        throw error;
+        const taken = { amountMinor: seen.amountReceivedMinor ?? seen.amountMinor, currency: seen.currency };
+        await alertOnce(db, `hold_taken_outside:${x.payment_intent_id}`, { tripId: trip?.trip_id ?? null, title: "A ride hold was taken outside the server (Stripe refused to cancel it)", detail: `${x.payment_intent_id}: ${moneyText(taken)} taken (${taken.amountMinor} ${taken.currency} in minor units); check it in Stripe and give it back if it is not due` }, now);
+        await db.updateTable("trip_card_holds").set({ status: "taken_outside" }).where("payment_intent_id", "=", x.payment_intent_id).where("status", "=", "to_release").execute();
+        return false;
       }
       if (seen.status !== "canceled") throw error;
     }
