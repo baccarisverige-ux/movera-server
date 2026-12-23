@@ -128,6 +128,16 @@ describe("release 1a: whose money (supervisor point 2: all money of a member's t
     expect([await stampOf(debt), await stampOf(wallet), await stampOf(paid)]).toEqual([own(fleetId), company(), own(fleetId)]);
   });
 
+  it("L on 868fb53a: a member's pay-in-car ride of 244,00 with 50,00 from the wallet: the cash part's debt is his own, the wallet part (50,00 less its fee) the company's", async () => {
+    const id = newId("ern", sim.clock.now.getTime() + ++n);
+    // Rider pays 244,00: 194,00 in cash in the car, 50,00 from the wallet. Fee 20 % = 48,80; he earns 195,20 and holds 194,00.
+    await db().insertInto("earnings_entries").values({ entry_id: id, driver_id: member.id, trip_id: null, kind: "trip", currency: "SEK", amount_minor: 19520, gross_minor: 24400, commission_minor: 4880, cash_minor: 19400, payout_id: null, at: later(-DAY) }).execute();
+    const row = await db().selectFrom("earnings_entries").select(["payee_fleet_id", "own_net_minor", "amount_minor", "cash_minor"]).where("entry_id", "=", id).executeTakeFirstOrThrow();
+    // His own: the fee on the 194,00 cash (38,80) he owes Movera. The company's: 50,00 less its fee 10,00 = 40,00.
+    expect([row.payee_fleet_id, Number(row.own_net_minor)]).toEqual([fleetId, -3880]);
+    expect(Number(row.amount_minor) - Number(row.cash_minor) - Number(row.own_net_minor)).toBe(4000);
+  });
+
   it("L-COMPANY-LATE-LINES: a refund and a card tip after the leaving take the ride's company, also on a pay-in-car ride", async () => {
     const tripId = await aRide();
     const ride = await add(member, "trip", 17000, later(-2 * DAY), { cash: 20000, tripId });
