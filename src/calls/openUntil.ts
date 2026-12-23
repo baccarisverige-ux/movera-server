@@ -30,3 +30,12 @@ export async function withCallOpenUntil(
   const end = s.on ? callWindowEnd(trip, s) : null;
   return end === null ? projection : { ...projection, callOpenUntil: end.toISOString() };
 }
+
+/**
+ * v0.18.252 (contract.json#inAppCalls.callsOn; row L-CALLS-HIDDEN): TripProjection.callsOn = CountryRules.calls.on of the
+ * trip's zone (its own country rules, else the country standard, else true), read each time the projection is built, for
+ * the rider and the driver. false: the apps hide the call button; POST /trips/{tripId}/call stays 403 calls_off.
+ */
+export async function withCallsOn(ex: Executor, trip: Pick<TripRow, "zone_id">, projection: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return { ...projection, callsOn: (await callSettingsFor(ex, trip.zone_id)).on };
+}

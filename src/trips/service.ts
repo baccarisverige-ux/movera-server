@@ -9,6 +9,7 @@ import { appendTripEvent } from "../db/tripLog.js";
 import { checkPaymentMethod } from "./finish.js";
 import { cancelHoldQuietly, cardHoldAtBooking, placeCardHold, holdChanged, shownHoldPercentOf, type PlacedHold } from "../payments/rideCard.js";
 import { switchCardHoldOf } from "../payments/switchMethod.js";
+import { cardRenewalOf, cardRenewalsOf } from "../payments/reholdRefused.js";
 import { isCardRefusal } from "../payments/cardLimits.js";
 import { holdAmountOf, isCardMethod, laterRideRefuses } from "../payments/cardZone.js";
 import { extraHoldForChange, prepareRaiseHold, type PreparedExtra } from "../payments/extraHold.js";
@@ -44,7 +45,7 @@ import { applyCommand, expectVersion, lockOwnTrip, readOwnTrip } from "./command
 import { startSearch, stopSearch } from "../dispatch/runtime.js";
 import { raiseMaxFactor } from "../config/raiseLimit.js";
 import { tripProjection, type Viewer } from "./projection.js";
-import { withCallOpenUntil } from "../calls/openUntil.js";
+import { withCallOpenUntil, withCallsOn } from "../calls/openUntil.js";
 import type { CallSettings } from "../calls/settings.js";
 import { assertAdminTripScope, type MessageWho } from "./messages.js";
 import { refuseOldApp, type AppClient } from "../config/appUpdate.js";
@@ -379,9 +380,13 @@ export async function getTrip(ex: Executor, tripId: string, who: MessageWho, now
   assertAdminTripScope(who, trip, "trips.read");
   // v0.18.113 BQ-S13 (contract.json#inAppCalls.callOpenUntil): the call window after a completed drop-off.
   const out = await withDriverPosition(ex, trip, await withCallOpenUntil(ex, trip, tripProjection(trip, who.actor, { now, routeLine: who.actor === "rider", leg: true })), now);
+  // v0.18.252 (inAppCalls.callsOn): the rider's and the driver's read say whether calls are on in the trip's zone.
+  if (who.actor === "rider" || who.actor === "driver") Object.assign(out, await withCallsOn(ex, trip, {}));
   // Contract 0.18.247 (Fable 1): what a card would hold if she moved the ride to it now; her own read only.
   const hold = who.actor === "rider" ? await switchCardHoldOf(ex, trip) : null;
-  return hold ? { ...out, switchCardHold: { amount: hold } } : out;
+  // Contract 0.18.252 (owner decision 122): a booked card ride whose new hold was refused; rider and admin, never the driver.
+  const renewal = who.actor === "rider" || who.actor === "admin" ? await cardRenewalOf(ex, trip) : null;
+  return { ...out, ...(hold ? { switchCardHold: { amount: hold } } : {}), ...(renewal ? { cardRenewal: renewal } : {}) };
 }
 
 /**
@@ -698,8 +703,14 @@ export async function riderTrips(
   const last = page[page.length - 1];
   // v0.18.113 BQ-S13: each completed item carries callOpenUntil (call settings read once per zone of the page).
   const callSettings = new Map<string, Promise<CallSettings>>();
+  // Decision 122 repair (TripProjection.cardRenewal): on the list too, one read for the page.
+  const renewals = await cardRenewalsOf(ex, page);
   return {
-    items: await Promise.all(page.map((row) => withCallOpenUntil(ex, row, tripProjection(row, "rider"), callSettings))),
+    items: await Promise.all(page.map(async (row) => {
+      const item = await withCallOpenUntil(ex, row, tripProjection(row, "rider"), callSettings);
+      const renewal = renewals.get(row.trip_id);
+      return renewal ? { ...item, cardRenewal: renewal } : item;
+    })),
     nextCursor: rows.length > input.limit && last ? Buffer.from(`${last.created_at.toISOString()}|${last.trip_id}`).toString("base64url") : null,
   };
 }

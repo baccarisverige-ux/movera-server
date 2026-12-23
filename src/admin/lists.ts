@@ -1,3 +1,4 @@
+import { cardRenewalsOf } from "../payments/reholdRefused.js";
 import { debtsOfRiders } from "../riders/debt.js";
 import { isTestDriver } from "../drivers/readiness.js";
 import { sql, type RawBuilder } from "kysely";
@@ -87,9 +88,12 @@ export async function listTrips(ex: Executor, who: Principal, input: TripQuery, 
   const fixes = liveDrivers.length ? await ex.selectFrom("driver_locations").selectAll().where("driver_id", "in", liveDrivers).execute() : [];
   const fixOf = new Map(fixes.map((f) => [f.driver_id, f]));
   const matchOf = input.q ? await searchMatcher(ex, input.q, page) : null;
+  // Decision 122 repair (TripProjection.cardRenewal): on the list too, one read for the page.
+  const renewals = await cardRenewalsOf(ex, page);
   const items = page.map((r) => {
     const fix = r.driver_id && !TERMINAL.has(r.status as TripStatus) ? fixOf.get(r.driver_id) : undefined;
-    const projection = withEta(r, fix, now, "admin");
+    const renewal = renewals.get(r.trip_id);
+    const projection = renewal ? { ...withEta(r, fix, now, "admin"), cardRenewal: renewal } : withEta(r, fix, now, "admin");
     const row = fix ? { ...projection, driverLocation: fixView(fix) } : projection;
     return matchOf ? { ...row, searchMatch: matchOf(r) } : row;
   });

@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { withCallsOn } from "../calls/openUntil.js";
 import { appClientOf } from "../config/appUpdate.js";
 import { z } from "zod";
 import { adminCoversZone, authenticate, authenticateAdmin } from "../auth/guard.js";
@@ -110,7 +111,11 @@ export async function dispatchRoutes(app: FastifyInstance, deps: DispatchDeps): 
     const who = await authenticate(request, guard, ["driver"]);
     const { offerId } = parseBody(z.object({ offerId: ID }), request.params);
     const body = parseBody(OfferBody, request.body);
-    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await acceptOffer(trx, who.subjectId, offerId, body.expectedVersion, now(), appClientOf(request)), "driver") }));
+    // v0.18.252 (inAppCalls.callsOn): the accept answer says whether calls are on in the trip's zone.
+    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => {
+      const trip = await acceptOffer(trx, who.subjectId, offerId, body.expectedVersion, now(), appClientOf(request));
+      return { status: 200, body: await withCallsOn(trx, trip, tripProjection(trip, "driver")) };
+    });
     return result.body;
   });
 

@@ -137,6 +137,8 @@ export function hidePinFromDriver(out: Record<string, unknown>): Record<string, 
   hideReversalDetails(rest);
   // v0.18.89 §90 (priceDisplay.cancelPreview): the rider's cancel fee preview is the rider's and the admin's.
   delete rest["cancelPreview"];
+  // v0.18.252 (cardPayments.renewalRefused.state): cardRenewal is the rider's and the admin's, never the driver's.
+  delete rest["cardRenewal"];
   // What is held on the rider's card is the rider's and the admin's (contract.json#cardPayments.holdShown).
   delete rest["cardHold"];
   // v0.18.92: the lost-driver payment is admin only; the driver's moveraKeepsNow only on a paid end (the stored admin
@@ -595,4 +597,13 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
   }
   if (viewer === "driver") return hidePinFromDriver(projection);
   return viewer === "rider" ? hideDriverMoney(projection) : projection;
+}
+
+/**
+ * The cash the driver collects in the car on a pay-in-car trip: the fare less her wallet part less what Movera pays
+ * (discount, credit), the same number as TripProjection.cashToCollect; 0 on a trip not paid in the car.
+ */
+export function cashToCollectOf(row: TripRow): { amountMinor: number; currency: string } {
+  const minor = row.payment_method === "cash" ? Math.max(0, Number(row.fare_minor) - Number(row.wallet_applied_minor ?? 0) - paidByMoveraNow(row)) : 0;
+  return { amountMinor: minor, currency: row.currency };
 }
