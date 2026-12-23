@@ -32,6 +32,8 @@ let made: Array<{ amountMinor: number; currency: string; idempotencyKey: string;
 let canceled: string[] = [];
 let refunds: string[] = [];
 let refundAmounts: Array<number | undefined> = [];
+let refundKeys: string[] = [];
+let refundIds: string[] = [];
 let n = 0;
 const fake: StripeApi = {
   publishableKey: "pk_test_fake",
@@ -42,7 +44,14 @@ const fake: StripeApi = {
     return { id, clientSecret: `${id}_secret_x`, amountMinor: input.amountMinor, currency: input.currency, status: "requires_payment_method" };
   },
   async cancelPaymentIntent(id) { canceled.push(id); },
-  async refund({ paymentIntentId, amountMinor }) { refunds.push(paymentIntentId); refundAmounts.push(amountMinor); return { id: `re_${paymentIntentId}` }; },
+  async refund({ paymentIntentId, amountMinor, idempotencyKey }) {
+    // Stripe's idempotency: the same key gives back the same refund, no new money.
+    const before = refundKeys.indexOf(idempotencyKey);
+    if (before >= 0) return { id: refundIds[before]! };
+    const tries = refunds.filter((r) => r === paymentIntentId).length;
+    refunds.push(paymentIntentId); refundAmounts.push(amountMinor); refundKeys.push(idempotencyKey); refundIds.push(`re_${paymentIntentId}${tries ? `_${tries}` : ""}`);
+    return { id: refundIds[refundIds.length - 1]! };
+  },
 };
 
 beforeAll(async () => {
@@ -61,7 +70,7 @@ afterAll(async () => {
   await database.drop();
 });
 beforeEach(async () => {
-  made = []; canceled = []; refunds = []; refundAmounts = [];
+  made = []; canceled = []; refunds = []; refundAmounts = []; refundKeys = []; refundIds = [];
   for (const t of ["stripe_events", "stripe_payments", "wallet_entries", "rider_wallets", "rider_fees"] as const) await database.db.deleteFrom(t).execute();
   await database.db.deleteFrom("config_live").where("doc", "=", "country_rules").execute();
   await on(true);
@@ -171,6 +180,31 @@ describe("POST /webhooks/stripe: signed, once, the server's amount only", () => 
     expect(list.items[0].clientSecret).toBeUndefined();
     const entries = await database.db.selectFrom("wallet_entries").select(["kind", "amount_minor"]).where("rider_id", "=", sara.id).execute();
     expect(entries.map((e) => Number(e.amount_minor)).reduce((a, b) => a + b, 0)).toBe(0);
+  });
+
+  it("Q78: a fee refund that FAILS at Stripe can be asked again; a new refund, once; an old refund's failure changes nothing", async () => {
+    const tripId = await owedFee(6500);
+    const pi = (await pay(tripId)).json().paymentIntentId;
+    await hook("payment_intent.succeeded", succeeded(pi));
+    const finance = (await adminSession(app, database.db, "finance", { now: clock.now })).headers;
+    const refund = () => call(app, "POST", `/admin/riders/${sara.id}/fees/${tripId}/stripe-refund`, finance, { reason: "Fee was wrong" });
+    expect((await refund()).json()).toMatchObject({ status: "refund_pending" });
+    await hook("refund.failed", { id: `re_${pi}`, object: "refund", payment_intent: pi, status: "failed", amount: 6500, currency: "sek", failure_reason: "expired_or_canceled_card" }, { id: "evt_rf_1" });
+    const view = async () => (await call(app, "GET", `/admin/riders/${sara.id}/fee-payments`, finance)).json().items[0];
+    expect(await view(), "the money is back at Movera: paid again, Refund can be pressed").toMatchObject({ status: "succeeded" });
+    expect((await database.db.selectFrom("rider_fees").select("status").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).status, "the fee stays paid").toBe("paid");
+    const again = await refund();
+    expect(again.statusCode, again.body).toBe(200);
+    expect(again.json()).toMatchObject({ status: "refund_pending" });
+    expect(refunds, "a NEW refund at Stripe (a new key), not the failed one given back").toEqual([pi, pi]);
+    expect(new Set(refundKeys).size).toBe(2);
+    expect((await refund()).json(), "a second press while it is on its way: no third refund").toMatchObject({ reason: "no_stripe_payment" });
+    await hook("refund.failed", { id: `re_${pi}`, object: "refund", payment_intent: pi, status: "failed", amount: 6500, currency: "sek" }, { id: "evt_rf_old" });
+    expect(await view(), "the OLD refund's failure, sent again: the new one stays on its way").toMatchObject({ status: "refund_pending" });
+    await hook("charge.refunded", { id: "ch_1", object: "charge", payment_intent: pi, amount_refunded: 6500, currency: "sek" });
+    expect(await view()).toMatchObject({ status: "refunded" });
+    expect((await database.db.selectFrom("rider_fees").select("status").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).status).toBe("refunded");
+    expect(refunds).toHaveLength(2);
   });
 
   it("admin refund: refund_pending, then refunded by the webhook; the fee is not owed again", async () => {
