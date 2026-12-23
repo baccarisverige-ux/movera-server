@@ -255,4 +255,19 @@ describe("decision 122: a refused new hold before pickup", () => {
     await giveBackLateHolds(db(), fake.api.card!, sim.clock.now, 10);
     expect(fake.ops("cancel").map((c) => c["id"])).not.toContain(made.id);
   });
+
+  it("Q39: a ride already under way (rider picked up) keeps today's way: not moved to pay in the car, no move notice", async () => {
+    for (const status of ["rider_onboard", "in_trip", "approaching_dropoff"] as const) {
+      const { id, pickup } = await booked(72);
+      refuse();
+      await sweep(at(pickup, 23));
+      await db().updateTable("trips").set({ status }).where("trip_id", "=", id).execute();
+      await sweep(at(pickup, 1.9));
+      const r = await row(id);
+      expect([status, r.payment_method, r.card_state]).toEqual([status, "card", "held"]);
+      expect(await notices(id)).not.toContain("card_renewal_pay_in_car");
+      await db().updateTable("trips").set({ status: "cancelled_by_admin", ended_at: sim.clock.now, card_state: null }).where("trip_id", "=", id).execute();
+      fake.state.declineHold = false;
+    }
+  });
 });
