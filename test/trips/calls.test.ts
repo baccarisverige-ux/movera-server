@@ -335,4 +335,30 @@ describe("call open until (v0.18.113 BQ-S13, owner 2026-11-01 \"Keep call open f
     expect((await readTrip(live.tripId, rider)).callOpenUntil).toBeUndefined();
     expect((await historyItem(live.tripId)).callOpenUntil).toBeUndefined();
   });
+
+  it("v0.18.252 L-CALLS-HIDDEN: TripProjection.callsOn = the zone's calls.on, on the accept answer, the trip read and the stream, for rider and driver", async () => {
+    // Default (no country rules): on.
+    const quote = (await call(app, "POST", "/quotes", rider, { pickup: NORRMALM, dropoff: SODERMALM, stops: [], categoryIds: ["economy"] })).json().quotes[0];
+    const trip = (await call(app, "POST", "/trips", rider, { quoteId: quote.quoteId, categoryId: "economy", pickup: NORRMALM, dropoff: SODERMALM, stops: [], kind: "live", paymentMethod: "cash" })).json();
+    await worker.runDue();
+    const [offer] = (await call(app, "GET", "/driver/offers", driver.headers)).json().items;
+    const accept = await call(app, "POST", `/offers/${offer.offerId}/accept`, driver.headers, { expectedVersion: offer.version });
+    expect(accept.statusCode).toBe(200);
+    expect(accept.json().callsOn, "the accept answer").toBe(true);
+    const tripId = trip.tripId as string;
+    for (const who of [rider, driver.headers]) expect((await call(app, "GET", `/trips/${tripId}`, who)).json().callsOn, "the trip read, calls on").toBe(true);
+    // Calls switched off in the zone: the next read and the next stream event say false.
+    await setCalls({ on: false });
+    for (const who of [rider, driver.headers]) {
+      const read = (await call(app, "GET", `/trips/${tripId}`, who)).json();
+      expect(read.callsOn, "the trip read, calls off").toBe(false);
+      expect(schemaProblem("TripProjection", read)).toBeNull();
+    }
+    expect((await call(app, "POST", `/trips/${tripId}/head-to-pickup`, driver.headers, { expectedVersion: accept.json().version })).statusCode).toBe(200);
+    for (const who of [rider, driver.headers]) {
+      const last = (await eventsOf(tripId, who)).filter((e) => e["projection"]).at(-1)!;
+      expect((last["projection"] as Record<string, unknown>)["callsOn"], "the newest stream event").toBe(false);
+    }
+  });
 });
+
