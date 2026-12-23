@@ -248,7 +248,9 @@ describe("the nightly and payout jobs (last: it moves the clock a week on)", () 
     await run();
     await run();
     const weekly = await sim.database.db.selectFrom("payouts").selectAll().where("driver_id", "=", driver.id).where("source", "=", "weekly").execute();
-    expect(weekly.map((p) => [p.trip_count, p.period_start.toISOString(), p.period_end.toISOString(), p.status])).toEqual([[1, "2026-10-26T07:00:00.000Z", "2026-11-02T07:00:00.000Z", "pending"]]);
+    // The driver joined the company at 09:00 UTC that Monday (setting up this file): the week is cut at a joining, so the company's
+    // payout starts there and not at the week's start, 07:00 (L-COMPANY-RELEASE-ALL). The ride, the end and the count are the same.
+    expect(weekly.map((p) => [p.trip_count, p.period_start.toISOString(), p.period_end.toISOString(), p.status])).toEqual([[1, "2026-10-26T09:00:00.000Z", "2026-11-02T07:00:00.000Z", "pending"]]);
     const linked = await sim.database.db.selectFrom("earnings_entries").select("payout_id").where("trip_id", "=", second).where("kind", "=", "trip").executeTakeFirstOrThrow();
     expect(linked.payout_id).toBe(weekly[0]!.payout_id);
     expect(nextNightly(new Date("2026-11-03T02:00:00Z")).toISOString()).toBe("2026-11-04T01:00:00.000Z");
