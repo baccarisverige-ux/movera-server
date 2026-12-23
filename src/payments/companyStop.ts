@@ -30,9 +30,16 @@ export const companyMemberSql = (driverId: RawBuilder<unknown>) =>
 // L-COMPANY-PAY release 1 (0230): a split payout says whose money it is: the company's (payee_fleet_id) always waits,
 // sending to a company is off (no switch yet), also after the driver left; the driver's own goes as any other, also
 // while they are a member (the week of joining is cut at that moment). A payout from before the split: today's rule.
+// Release 1b, supervisor point 5 (advice): a member who became the owner of that company: its money stamped while he was a
+// member is now his own as its owner, and is sent as his own (never a company payout that waits for good).
+const ownsPayee = (fleet: string, driver: string) =>
+  sql<boolean>`EXISTS (SELECT 1 FROM fleets fo WHERE fo.fleet_id = ${sql.ref(fleet)} AND fo.owner_driver_id = ${sql.ref(driver)})`;
+/** SQL: the payout alias `p` is a company's split payout that waits (not the driver's own company). */
+const companySplitSql = (p: string) => sql<boolean>`(${sql.ref(`${p}.payee_split`)} AND ${sql.ref(`${p}.payee_fleet_id`)} IS NOT NULL AND NOT ${ownsPayee(`${p}.payee_fleet_id`, `${p}.driver_id`)})`;
+
 export const companyPayoutSql = (payoutId: RawBuilder<unknown>) =>
   sql<boolean>`EXISTS (SELECT 1 FROM payouts cp JOIN drivers cj ON cj.driver_id = cp.driver_id WHERE cp.payout_id = ${payoutId} AND (
-    (cp.payee_split AND cp.payee_fleet_id IS NOT NULL)
+    ${companySplitSql("cp")}
     OR (NOT cp.payee_split AND (cp.period_end <= cj.fleet_linked_at) IS NOT TRUE AND ${companyMemberSql(sql.ref("cp.driver_id"))})))`;
 
 /**
@@ -59,7 +66,7 @@ export const inLeftStaySql = (e: string) =>
 export const leftCompanyPayoutSql = (payoutId: RawBuilder<unknown>) =>
   sql<boolean>`EXISTS (SELECT 1 FROM payouts lp WHERE lp.payout_id = ${payoutId} AND (
     -- Supervisor NO on #486 (4): a split payout (0230) says whose money it is: only its payee decides.
-    (lp.payee_split AND lp.payee_fleet_id IS NOT NULL) OR (NOT lp.payee_split AND (
+    ${companySplitSql("lp")} OR (NOT lp.payee_split AND (
     EXISTS (SELECT 1 FROM earnings_entries le WHERE le.payout_id = lp.payout_id AND ${inLeftStaySql("le")})
     OR (NOT EXISTS (SELECT 1 FROM earnings_entries lx WHERE lx.payout_id = lp.payout_id)
         AND EXISTS (SELECT 1 FROM (${leavingsOf(sql.ref("lp.driver_id"))}) s WHERE lp.period_start < s.at AND (s.joined_at IS NULL OR lp.period_end > s.joined_at)))))))`;
@@ -127,11 +134,30 @@ export async function forgetNotSent(ex: Executor, key: string): Promise<void> {
 
 /* ---- the admin alert ---- */
 
+/**
+ * Release 1b, supervisor point 5: SQL rows (driver_id, fleet_id) for every company whose stamped money waits with the
+ * driver: a split payout of it above 0, a held share of one, or stamped unpaid entries whose company part (amount less
+ * the cash in his hand and his own share) is above 0. Counted on its own, never netted with his own debt; never his own
+ * company (ownsPayee). Holds for a member and for a driver who left alike.
+ */
+const companyMoneyRows = (driverId: RawBuilder<unknown> | null) => sql<{ driver_id: string; fleet_id: string }>`
+  SELECT cw.driver_id, cw.payee_fleet_id AS fleet_id FROM payouts cw
+   WHERE cw.status IN ('pending', 'pending_approval') AND cw.amount_minor > 0 AND ${companySplitSql("cw")} ${driverId ? sql`AND cw.driver_id = ${driverId}` : sql``}
+  UNION
+  SELECT ch.driver_id, chp.payee_fleet_id FROM card_transfer_items ch JOIN payouts chp ON chp.payout_id = ch.payout_id
+   WHERE ch.held AND ch.outcome IS NULL AND ${companySplitSql("chp")} ${driverId ? sql`AND ch.driver_id = ${driverId}` : sql``}
+  UNION
+  SELECT cu.driver_id, cu.payee_fleet_id FROM earnings_entries cu
+   WHERE cu.payout_id IS NULL AND cu.payee_fleet_id IS NOT NULL AND NOT ${ownsPayee("cu.payee_fleet_id", "cu.driver_id")} ${driverId ? sql`AND cu.driver_id = ${driverId}` : sql``}
+   GROUP BY cu.driver_id, cu.payee_fleet_id, cu.currency
+  HAVING sum(cu.amount_minor - CASE WHEN cu.kind IN ('trip', 'tip') THEN coalesce(cu.cash_minor, 0) ELSE 0 END - coalesce(cu.own_net_minor, 0)) > 0`;
+
 /** SQL: money of the company waits with this member: a payout above 0, a held share, or (`unpaid`) earnings in no payout yet. */
 const moneyWaits = (driverId: RawBuilder<unknown>, unpaid: boolean) => sql<boolean>`(
   EXISTS (SELECT 1 FROM payouts p WHERE p.driver_id = ${driverId} AND p.status IN ('pending', 'pending_approval') AND p.amount_minor > 0 AND ${companyPayoutSql(sql.ref("p.payout_id"))})
   OR EXISTS (SELECT 1 FROM card_transfer_items i WHERE i.driver_id = ${driverId} AND i.held AND i.outcome IS NULL AND ${companyPayoutSql(sql.ref("i.payout_id"))})
-  ${unpaid ? sql`OR EXISTS (SELECT 1 FROM earnings_entries e WHERE e.driver_id = ${driverId} AND e.payout_id IS NULL GROUP BY e.currency HAVING sum(e.amount_minor - coalesce(e.cash_minor, 0)) > 0)` : sql``})`;
+  ${unpaid ? sql`OR EXISTS (SELECT 1 FROM earnings_entries e WHERE e.driver_id = ${driverId} AND e.payout_id IS NULL AND NOT e.payee_stamped GROUP BY e.currency HAVING sum(e.amount_minor - coalesce(e.cash_minor, 0)) > 0)` : sql``}
+  OR EXISTS (${companyMoneyRows(driverId)}))`;
 
 /**
  * One alert per driver and company while the company's money waits with them (a payout above 0 or a held share). It closes
@@ -151,7 +177,12 @@ export async function companyStopAlerts(db: Executor, now: Date): Promise<void> 
     SELECT ${ALERT} || d.driver_id || ':' || d.fleet_id AS alert_key, d.driver_id, d.zone_ids[1] AS zone_id,
            left('This driver drives for the company ' || coalesce(f.name, '?') || ' and is not its owner, so nothing is sent to the driver. Nothing is lost: the money waits until the company''s payout is built or an admin decides.', 500) AS detail
       FROM drivers d LEFT JOIN fleets f ON f.fleet_id = d.fleet_id
-     WHERE ${companyMemberSql(sql.ref("d.driver_id"))} AND ${moneyWaits(sql.ref("d.driver_id"), false)}`;
+     WHERE ${companyMemberSql(sql.ref("d.driver_id"))} AND ${moneyWaits(sql.ref("d.driver_id"), false)}
+    UNION
+    SELECT ${ALERT} || cm.driver_id || ':' || cm.fleet_id, cm.driver_id, d.zone_ids[1],
+           left('The company ' || coalesce(f.name, '?') || ' has money waiting with this driver (a payout or earnings of the company). Nothing is sent to the driver; pay the company outside and Mark as paid with a reason.', 500)
+      FROM (${companyMoneyRows(null)}) cm JOIN drivers d ON d.driver_id = cm.driver_id LEFT JOIN fleets f ON f.fleet_id = cm.fleet_id
+     WHERE NOT (${companyMemberSql(sql.ref("d.driver_id"))} AND d.fleet_id = cm.fleet_id)`;
   await sql`
     INSERT INTO card_alerts (alert_key, zone_id, driver_id, title, detail, created_at)
     SELECT w.alert_key, w.zone_id, w.driver_id, 'A company driver''s payout waits: the money goes to the company', w.detail, ${now} FROM (${waiting}) w
@@ -250,7 +281,7 @@ export async function companyOfPayout(ex: Executor, payout: { payout_id?: string
   // Supervisor NO on #486 (4): a split payout (0230): only its payee decides, never the entries' time.
   if (payout.payout_id) {
     const p = await ex.selectFrom("payouts").select(["payee_split", "payee_fleet_id"]).where("payout_id", "=", payout.payout_id).executeTakeFirst();
-    if (p?.payee_split) return p.payee_fleet_id ? await splitCompanyOf(ex, p.payee_fleet_id) : null;
+    if (p?.payee_split) return p.payee_fleet_id && !(await ownsCompany(ex, payout.driver_id, p.payee_fleet_id)) ? await splitCompanyOf(ex, p.payee_fleet_id) : null;
   }
   const stays = await leftStaysOf(ex, payout.driver_id);
   if (stays.length === 0) return null;
@@ -283,6 +314,11 @@ export async function leftStaysOf(ex: Executor, driverId: string): Promise<LeftC
 }
 
 /** L-COMPANY-PAY release 1: the company a split payout belongs to, for "Mark as paid" to it outside. */
+/** Release 1b (point 5): the driver now owns this company (its money stamped while he was a member is his own). */
+export async function ownsCompany(ex: Executor, driverId: string, fleetId: string): Promise<boolean> {
+  return (await ex.selectFrom("fleets").select("fleet_id").where("fleet_id", "=", fleetId).where("owner_driver_id", "=", driverId).executeTakeFirst()) !== undefined;
+}
+
 export async function splitCompanyOf(ex: Executor, fleetId: string): Promise<LeftCompany> {
   const f = await ex.selectFrom("fleets").select("name").where("fleet_id", "=", fleetId).executeTakeFirst();
   return { fleetId, name: f?.name ?? null, joinedAt: null, at: new Date(0) };

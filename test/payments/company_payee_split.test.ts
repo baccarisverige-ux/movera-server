@@ -325,9 +325,15 @@ describe("release 1b, supervisor point 5: company money never waits without an o
     await add(member, "trip", 7000, later(-15 * DAY + 3_600_000)); // the company's card ride
     await add(member, "trip", 10000, later(-15 * DAY + 7_200_000), { cash: 20000 }); // his own: he owes 100,00
     expect((await member.post("/driver/fleet/leave", {})).status).toBe(200);
+    // The leaving pauses his payouts (the company's money waits), although his own debt is bigger than it.
+    expect((await db().selectFrom("drivers").select("payout_hold_at").where("driver_id", "=", member.id).executeTakeFirstOrThrow()).payout_hold_at).not.toBeNull();
     await companyWaits();
-    const company = await db().selectFrom("payouts").select(["payout_id", "status"]).where("driver_id", "=", member.id).where("payee_fleet_id", "=", fleetId).where("status", "=", "pending").execute();
-    expect(company).toHaveLength(1);
+    expect(await openAlerts()).toEqual([`company_payout_stop:${member.id}:${fleetId}`]);
+    // After the release his own goes; the company's split payout waits, and the alert stays open while it does.
+    expect((await admin.post(`/admin/drivers/${member.id}/payout-hold`, { held: false, reason: "His own debt is his; the company's money waits" })).status).toBe(200);
+    await companyWaits();
+    const company = await db().selectFrom("payouts").select(["payout_id", "amount_minor"]).where("driver_id", "=", member.id).where("payee_fleet_id", "=", fleetId).where("status", "=", "pending").execute();
+    expect(company.map((p) => Number(p.amount_minor))).toEqual([7000]);
     expect(sent(company[0]!.payout_id)).toEqual([]);
     expect(await openAlerts()).toEqual([`company_payout_stop:${member.id}:${fleetId}`]);
   });

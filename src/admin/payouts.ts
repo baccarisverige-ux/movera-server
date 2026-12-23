@@ -18,7 +18,7 @@ import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications
 import { moneyShown } from "../rules/money.js";
 import { payoutDetails, type PayoutDetails } from "./payoutDetails.js";
 import { runningBankHold } from "../payments/bankChange.js";
-import { COMPANY_STOP_REASON, companyOfPayout, insideCompany, isCompanyMember, leftStaysOf, refuseCompanyPayout, splitCompanyOf } from "../payments/companyStop.js";
+import { COMPANY_STOP_REASON, companyOfPayout, insideCompany, isCompanyMember, leftStaysOf, ownsCompany, refuseCompanyPayout, splitCompanyOf } from "../payments/companyStop.js";
 
 /**
  * Payouts (contract v0.9.0 §16, contract.json#payouts, fixtures/payouts.json; owner decisions of 2026-10-27).
@@ -618,7 +618,8 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   // L-COMPANY-PAY release 1 (0230): a split payout of a company is the company's for good. While the driver is a member
   // it waits as today; once they left, it is closed only as paid to that company outside (reason, company in the audit,
   // no notice), never as sent to the driver. Sending to a company is not built yet.
-  const splitCompany = row.payee_split === true && row.payee_fleet_id ? row.payee_fleet_id : null;
+  // Release 1b (point 5): a company the driver now owns: its money is his own (a normal payout).
+  const splitCompany = row.payee_split === true && row.payee_fleet_id && !(await ownsCompany(trx, row.driver_id, row.payee_fleet_id)) ? row.payee_fleet_id : null;
   const stopMessage = "This driver drives for a company and is not its owner: the money goes to the company, so the payout waits.";
   if (Number(row.amount_minor) > 0) {
     if (splitCompany === null) await refuseCompanyPayout(trx, payoutId, stopMessage);
