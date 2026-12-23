@@ -125,6 +125,17 @@ describe("a payment by Stripe whose message never came", () => {
     expect(await entries(), "a card refund moves no wallet money").toEqual([-6500, 6500]);
   });
 
+  it("a refund that FAILED at Stripe whose message never came: the card job sees it, the admin is told, Refund can be pressed again", async () => {
+    const { tripId, id } = await refundAsked();
+    await cardJobRun(db(), at(30 * MIN));
+    expect((await row(id)).status, "still on its way: unchanged").toBe("refund_pending");
+    fake.refundStatuses.set("re_1", "failed");
+    await cardJobRun(db(), at(DAY));
+    expect([(await row(id)).status, await fee(tripId)]).toEqual(["succeeded", "paid"]);
+    const alerts = await db().selectFrom("card_alerts").select(["alert_key", "trip_id"]).where("alert_key", "=", "refund_failed:re_1").execute();
+    expect(alerts).toEqual([{ alert_key: "refund_failed:re_1", trip_id: tripId }]);
+  });
+
   it("only the overpaid part was asked back: refunded, the fee stays paid; another amount changes nothing", async () => {
     const part = await refundAsked({ paid_twice: true, overpaid_minor: 1500 });
     fake.givenBack.set(part.id, 1000);
