@@ -20,7 +20,10 @@ export const paidOnlyWithCredit = (trip: Paid, neverCame: number): boolean => cr
  * so never more than the credit used on the ride less what went back before. Call it before this refund's rows are written.
  */
 export async function creditPartOf(ex: Executor, trip: TripRow, rest: number): Promise<number> {
-  const used = creditUsed(trip);
+  // L-REFUND-SAME-METHOD H1: Movera credit that later paid this ride's card debt (wallet entry card_debt_paid, the debt
+  // closed with no card payment) was paid with credit too, so it goes back as credit, never as Swish or bank money.
+  const debtPaid = await ex.selectFrom("wallet_entries").select(sql<string>`coalesce(-sum(amount_minor), 0)`.as("n")).where("trip_id", "=", trip.trip_id).where("kind", "=", "card_debt_paid").executeTakeFirst();
+  const used = Math.min(creditUsed(trip) + Math.max(0, Number(debtPaid?.n ?? 0)), paidByRider(trip));
   if (rest <= 0 || used <= 0) return 0;
   const before = await ex.selectFrom("refunds").select(sql<string>`coalesce(sum(amount_minor), 0)`.as("n")).where("trip_id", "=", trip.trip_id).where("status", "=", "done").where(sql<boolean>`destination IS DISTINCT FROM 'card'`).executeTakeFirstOrThrow();
   const otherMoney = isCardMethod(trip.payment_method) ? 0 : paidByRider(trip) - used;
