@@ -443,10 +443,15 @@ export async function payClaim(db: Db, card: StripeCardApi | null, riderId: stri
     // Cancelled or refused at the bank: that try is closed and a new charge may go out below.
     await recordOp(db, waiting.op_key, { id: pi.id, ok: false, result: { status: pi.status } }, now);
   } else if (waiting) throw busy();
+  // A charge that already went through (her other press, recorded but not yet booked): that is the answer, never a new charge.
+  const done = await db.selectFrom("card_ops").select(["op_key", "stripe_id", "payload"]).where("ref_id", "=", claimId).where("kind", "=", "charge").where("op_key", "like", PAY_OP_LIKE(claimId)).where("status", "=", "done").executeTakeFirst();
+  if (done && claim.state !== "paid") return answer((done.payload as PayPayload).amountMinor, done.stripe_id ?? "", null);
   if (claim.state !== "approved" && claim.state !== "upheld") throw settled();
   const paymentMethodId = await cardFor(db, riderId, claim.trip_id);
   if (!paymentMethodId) throw new ApiError("conflict", "Add a card to pay.", { reason: "cleaning_no_card" });
-  const tries = await db.selectFrom("card_ops").select(sql<string>`count(*)`.as("n")).where("ref_id", "=", claimId).where("op_key", "like", PAY_OP_LIKE(claimId)).executeTakeFirst();
+  // The key counts only DECLINED tries: two presses at the same moment get the SAME key, so the outbox (one row, one
+  // lease) and Stripe's idempotency make it one charge; only after a decline does a new try get a new key.
+  const tries = await db.selectFrom("card_ops").select(sql<string>`count(*)`.as("n")).where("ref_id", "=", claimId).where("op_key", "like", PAY_OP_LIKE(claimId)).where("status", "=", "declined").executeTakeFirst();
   const key = PAY_OP(claimId, Number(tries?.n ?? 0) + 1);
   const payload: PayPayload = { amountMinor: Number(claim.amount_approved_minor), currency: claim.currency, customerId: await customerOf(riderId), paymentMethodId, riderId };
   const decide = async (i: { id: string; status: string }): Promise<OpAnswer> => {
