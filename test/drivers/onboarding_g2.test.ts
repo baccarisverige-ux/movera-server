@@ -389,7 +389,13 @@ describe("item 16: every car needs its four photos approved; test accounts keep 
       const o = await me(owner);
       const refused = await call(app, "PATCH", "/driver/profile", H[owner]!, { expectedVersion: o.version, vehicleId });
       expect(refused.json()).toMatchObject({ code: "documents_not_approved", reason: "vehicle_documents_not_approved", details: ["vehicle:vehicle_photo_front", "vehicle:vehicle_photo_back", "vehicle:vehicle_photo_side", "vehicle:vehicle_photo_inside"] });
-      expect((await reminders(owner)).items).toContainEqual({ kind: "vehicle_photos_needed", level: "blocks_online", scope: "vehicle", vehicleId, documentType: "vehicle_photo_front", fix: { target: "document", documentType: "vehicle_photo_front", scope: "vehicle", vehicleId } });
+      expect((await reminders(owner)).items).toContainEqual({ kind: "vehicle_photos_needed", level: "blocks_online", scope: "vehicle", vehicleId, documentType: "vehicle_photo_front", documentTypes: ["vehicle_photo_front", "vehicle_photo_back", "vehicle_photo_side", "vehicle_photo_inside"], fix: { target: "document", documentType: "vehicle_photo_front", scope: "vehicle", vehicleId } });
+      // v0.18.252 (L-PHOTOS-LIST-SERVER): DriverReminder.documentTypes lists only the photos still missing.
+      const line = () => reminders(owner).then((r) => r.items.find((i: { kind: string; vehicleId?: string }) => i.kind === "vehicle_photos_needed" && i.vehicleId === vehicleId));
+      expect((await line()).documentTypes).toEqual(["vehicle_photo_front", "vehicle_photo_back", "vehicle_photo_side", "vehicle_photo_inside"]);
+      await approveVehicleDocuments(database.db, vehicleId, ID[owner]!, country, ["vehicle_photo_front", "vehicle_photo_side", "vehicle_photo_inside"]);
+      expect(await line()).toMatchObject({ documentType: "vehicle_photo_back", documentTypes: ["vehicle_photo_back"], fix: { documentType: "vehicle_photo_back" } });
+      await database.db.deleteFrom("documents").where("owner_id", "=", vehicleId).where("type", "in", ["vehicle_photo_front", "vehicle_photo_side", "vehicle_photo_inside"]).execute();
       await asTest(owner, true);
       try {
         expect((await call(app, "PATCH", "/driver/profile", H[owner]!, { expectedVersion: o.version, vehicleId })).json()).toMatchObject({ vehicleId });
