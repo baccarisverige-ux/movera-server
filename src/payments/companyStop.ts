@@ -36,9 +36,32 @@ export const companyPayoutSql = (payoutId: RawBuilder<unknown>) =>
  * company's: never sent to the driver, also after an admin releases the pause; an admin may close it as paid outside to
  * the company (Mark as paid). The driver's own money (outside every stay) goes after the release.
  */
+/** The leavings of a company with money there (holdLeavingMember's audit lines), for the driver `driverId`. */
+const leavingsOf = (driverId: RawBuilder<unknown>) =>
+  sql`SELECT la.at, (la.detail->>'joinedAt')::timestamptz AS joined_at FROM admin_audit la
+       WHERE la.action = 'payout.hold' AND la.target_type = 'driver' AND la.target_id = ${driverId} AND la.admin_id IS NULL AND la.detail->>'fleetId' IS NOT NULL`;
+
+/** SQL: the earnings entry `e` was earned inside a stay the driver left (from the joining, unknown = always, to the leaving). */
+export const inLeftStaySql = (e: string) =>
+  sql<boolean>`EXISTS (SELECT 1 FROM (${leavingsOf(sql.ref(`${e}.driver_id`))}) s WHERE ${sql.ref(`${e}.at`)} < s.at AND (s.joined_at IS NULL OR ${sql.ref(`${e}.at`)} >= s.joined_at))`;
+
+/**
+ * L-COMPANY-RELEASE-ALL, decided by the payout's OWN earnings entries (second supervisor NO on #482), never by its dates:
+ * SQL: the payout `payoutId` holds money of a stay the driver left: never sent to the driver, also after the release
+ * (all of it the company's: an admin may close it as paid outside to the company; mixed: it waits as a whole). One wholly
+ * the driver's own goes. A payout with no entries (made by hand before entries were linked) keeps the date rule.
+ */
 export const leftCompanyPayoutSql = (payoutId: RawBuilder<unknown>) =>
-  sql<boolean>`EXISTS (SELECT 1 FROM payouts lp JOIN admin_audit la ON la.action = 'payout.hold' AND la.target_type = 'driver' AND la.target_id = lp.driver_id AND la.admin_id IS NULL AND la.detail->>'fleetId' IS NOT NULL
-    WHERE lp.payout_id = ${payoutId} AND lp.period_start < la.at AND (la.detail->>'joinedAt' IS NULL OR lp.period_end > (la.detail->>'joinedAt')::timestamptz))`;
+  sql<boolean>`EXISTS (SELECT 1 FROM payouts lp WHERE lp.payout_id = ${payoutId} AND (
+    EXISTS (SELECT 1 FROM earnings_entries le WHERE le.payout_id = lp.payout_id AND ${inLeftStaySql("le")})
+    OR (NOT EXISTS (SELECT 1 FROM earnings_entries lx WHERE lx.payout_id = lp.payout_id)
+        AND EXISTS (SELECT 1 FROM (${leavingsOf(sql.ref("lp.driver_id"))}) s WHERE lp.period_start < s.at AND (s.joined_at IS NULL OR lp.period_end > s.joined_at)))))`;
+
+/** SQL: money of a stay the driver `driverId` left still waits: a payout above 0, a held share, or earnings in no payout yet. */
+export const leftStayMoneySql = (driverId: RawBuilder<unknown>) => sql<boolean>`(
+  EXISTS (SELECT 1 FROM payouts lw WHERE lw.driver_id = ${driverId} AND lw.status IN ('pending', 'pending_approval') AND lw.amount_minor > 0 AND ${leftCompanyPayoutSql(sql.ref("lw.payout_id"))})
+  OR EXISTS (SELECT 1 FROM card_transfer_items li WHERE li.driver_id = ${driverId} AND li.held AND li.outcome IS NULL AND ${leftCompanyPayoutSql(sql.ref("li.payout_id"))})
+  OR EXISTS (SELECT 1 FROM earnings_entries lu WHERE lu.driver_id = ${driverId} AND lu.payout_id IS NULL AND ${inLeftStaySql("lu")} GROUP BY lu.currency HAVING sum(lu.amount_minor - coalesce(lu.cash_minor, 0)) > 0))`;
 
 /** SQL: nothing of the payout `payoutId` may be sent to the driver: the company's now (companyPayoutSql) or of a company they left. */
 export const companySendStopSql = (payoutId: RawBuilder<unknown>) => sql<boolean>`(${companyPayoutSql(payoutId)} OR ${leftCompanyPayoutSql(payoutId)})`;
@@ -111,8 +134,12 @@ const moneyWaits = (driverId: RawBuilder<unknown>, unpaid: boolean) => sql<boole
 export async function companyStopAlerts(db: Executor, now: Date): Promise<void> {
   // Supervisor NO on #482 (1): the leaving's alert stays open while the pause is on OR money of a company they left still
   // waits (a payout above 0 in a stay, leftCompanyPayoutSql), also after the release; it closes when neither is true.
+  // Second NO on #482: also while earnings of the stay are in no payout yet, or a share of it is held.
   const leftAndHeld = sql`(card_alerts.title = ${LEFT_TITLE} AND (EXISTS (SELECT 1 FROM drivers h WHERE h.driver_id = card_alerts.driver_id AND h.payout_hold_at IS NOT NULL)
-    OR EXISTS (SELECT 1 FROM payouts lw WHERE lw.driver_id = card_alerts.driver_id AND lw.status IN ('pending', 'pending_approval') AND lw.amount_minor > 0 AND ${leftCompanyPayoutSql(sql.ref("lw.payout_id"))})))`;
+    OR ${leftStayMoneySql(sql.ref("card_alerts.driver_id"))}))`;
+  // One closed by this job (never one an admin closed) opens again when such money waits again.
+  await sql`UPDATE card_alerts SET solved_at = NULL, solved_by = NULL
+     WHERE solved_by = ${OVER} AND alert_key LIKE ${`${ALERT}%`} AND ${leftAndHeld}`.execute(db);
   const waiting = sql`
     SELECT ${ALERT} || d.driver_id || ':' || d.fleet_id AS alert_key, d.driver_id, d.zone_ids[1] AS zone_id,
            left('This driver drives for the company ' || coalesce(f.name, '?') || ' and is not its owner, so nothing is sent to the driver. Nothing is lost: the money waits until the company''s payout is built or an admin decides.', 500) AS detail
@@ -190,27 +217,43 @@ export async function leftCompaniesOf(ex: Executor, driverId: string): Promise<L
  * left after `from`. Any other driver: as typed.
  */
 export async function insideCompany(ex: Executor, driverId: string, from: Date, to: Date): Promise<{ from: Date; to: Date }> {
-  const left = await leftCompaniesOf(ex, driverId);
+  const paused = (await leftCompaniesOf(ex, driverId)).length > 0;
+  // Second NO on #482 (4): after the release too, a range that reaches into a stay is cut to it.
+  const left = await leftStaysOf(ex, driverId);
   if (left.length === 0) return { from, to };
-  const stay = left.find((c) => c.at > from);
-  const start = stay?.joinedAt && stay.joinedAt > from ? stay.joinedAt : from;
-  if (!stay || start >= to) throw new ApiError("conflict", "Nothing in this range was earned in the company: it is the driver's own and is paid after the pause is released.", { reason: "nothing_for_company" });
+  const stay = left.find((c) => c.at > from && (!c.joinedAt || c.joinedAt < to));
+  if (!stay) {
+    if (!paused) return { from, to };
+    throw new ApiError("conflict", "Nothing in this range was earned in the company: it is the driver's own and is paid after the pause is released.", { reason: "nothing_for_company" });
+  }
+  const start = stay.joinedAt && stay.joinedAt > from ? stay.joinedAt : from;
   return { from: start, to: to > stay.at ? stay.at : to };
 }
 
 /** The company this payout of a paused driver belongs to; 409 when its period is not inside one stay; null: no company was left. */
-export async function companyOfPayout(ex: Executor, payout: { driver_id: string; period_start: Date; period_end: Date }): Promise<LeftCompany | null> {
-  // Supervisor NO on #482 (2): every stay the driver left counts, also after the pause was released (leftStaysOf), so the
-  // company can still be marked paid outside: reason required, the company in the audit, no notice to the driver.
+export async function companyOfPayout(ex: Executor, payout: { payout_id?: string; driver_id: string; period_start: Date; period_end: Date }): Promise<LeftCompany | null> {
+  // Second NO on #482: decided by the payout's own earnings entries (their time inside a stay), never by its dates. All
+  // of one stay: that company (Mark as paid to it, reason required, no notice). All own: a normal payout (null). Both: 409.
   const stays = await leftStaysOf(ex, payout.driver_id);
+  if (stays.length === 0) return null;
+  const inStay = (at: Date) => stays.find((c) => at < c.at && (!c.joinedAt || at >= c.joinedAt)) ?? null;
+  const entries = payout.payout_id ? await ex.selectFrom("earnings_entries").select("at").where("payout_id", "=", payout.payout_id).execute() : [];
+  if (entries.length > 0) {
+    const found = entries.map((e) => inStay(new Date(e.at)));
+    if (found.every((c) => c === null)) return null;
+    const first = found[0];
+    if (first && found.every((c) => c !== null && c.at.getTime() === first.at.getTime())) return first;
+    throw holdsOwnMoney();
+  }
+  // No entries (a payout made by hand before entries were linked): the dates, as before.
   const overlaps = stays.filter((c) => payout.period_start < c.at && (!c.joinedAt || payout.period_end > c.joinedAt));
   const inside = overlaps.find((c) => payout.period_end <= c.at && (!c.joinedAt || payout.period_start >= c.joinedAt));
   if (inside) return inside;
-  const ownOnly = overlaps.length === 0;
-  // Entirely the driver's own: as before while the pause of a leaving is on (it waits with it), a normal payout after.
-  if (ownOnly && (await leftCompaniesOf(ex, payout.driver_id)).length === 0) return null;
-  throw new ApiError("conflict", "This payout also holds money the driver earned outside the company, before joining or after leaving: it is the driver's own, so it is not closed as paid to the company.", { reason: "holds_own_money" });
+  if (overlaps.length === 0 && (await leftCompaniesOf(ex, payout.driver_id)).length === 0) return null;
+  throw holdsOwnMoney();
 }
+
+const holdsOwnMoney = () => new ApiError("conflict", "This payout also holds money the driver earned outside the company, before joining or after leaving: it is the driver's own, so it is not closed as paid to the company.", { reason: "holds_own_money" });
 
 /** Every company the driver left with money there (the leaving's audit lines), whatever the pause is now. */
 export async function leftStaysOf(ex: Executor, driverId: string): Promise<LeftCompany[]> {
