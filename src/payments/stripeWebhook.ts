@@ -39,7 +39,10 @@ export async function handleStripeEvent(trx: Trx, uses: Partial<Record<StripePur
   // v0.18.226 (contract.json#cardPayments.cardTestingLimits): a card the rider tried to add was refused.
   if (event.type === "setup_intent.setup_failed") return setupFailedEvent(trx, object, event.id, now);
   // Fable security 3: ride fares and driver transfers (disputes, expired holds, failed refunds, transfer problems).
-  if (await handleCardEvent(trx, event, now)) return;
+  // A refund's failure of a fee payment is both: the alert (cardEvents) and the payment paid again (Q78, applyIntentEvent).
+  // applyIntentEvent does nothing for a ride's own refund (no stripe_payments row).
+  const refundEvent = event.type.startsWith("refund.") || event.type === "charge.refund.updated";
+  if ((await handleCardEvent(trx, event, now)) && !refundEvent) return;
   await applyIntentEvent(trx, uses, event.type, object, now, log);
 }
 
