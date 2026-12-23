@@ -11,6 +11,7 @@ import { CardDeclined, StripeRefused, STRIPE_CURRENCIES, chargeable, type CardIn
 import { noteFailure, noteSuccess, notBackedOff, plannedOp, stripeOnce, type OpAnswer } from "./cardOps.js";
 import { queueCardRefund, queueRefundOn, sendQueuedRefunds } from "./cardRefund.js";
 import { alertOnce } from "./cardEvents.js";
+import { giveBackLateHolds, moveRefusedToCar, tellHoldRefused } from "./reholdRefused.js";
 import "./cardSchema.js";
 import { adoptedMethodFits, cardAttempt, checkWalletPaymentMethod } from "./cardLimits.js";
 import { contract } from "../contract/contract.js";
@@ -671,6 +672,7 @@ export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now
       const tries = (await renewalRefusals(db, trip.trip_id, trip.hold_expires_at)).length;
       const waitForRider = op.result["declineCode"] === "authentication_required";
       if (waitForRider) await askRiderToConfirm(db, trip, now);
+      else await tellHoldRefused(db, trip, now); // owner decision 122: told at once, once
       if (tries < RENEW_TRIES && !waitForRider) throw new Error(`hold renewal refused (try ${tries} of ${RENEW_TRIES}); tried again later`);
       await alertOnce(db, `renewal_refused:${trip.trip_id}:${trip.hold_expires_at.getTime()}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: "A card hold could not be renewed", detail: `${trip.trip_id}: refused ${tries} times` }, now);
     }
@@ -886,6 +888,9 @@ export async function cardSweep(db: Db, now: Date, limit = 50): Promise<{ settle
     .limit(limit)
     .execute();
   out.renewed = await each(db, now, ending, (t) => t.trip_id, (trip) => renewHold(db, card, trip as HeldTrip, now));
+  // Owner decision 122: a booked ride whose new hold was refused is paid in the car 2 h before pickup; late holds go back.
+  await moveRefusedToCar(db, now, limit);
+  await giveBackLateHolds(db, card, now, limit);
   await releaseLeftExtras(db, now, limit).catch((e: Error) => console.warn(JSON.stringify({ msg: "card job: left extra holds not released; tried again next run", error: e.message.slice(0, 200) })));
   // Owner rule 2026-12-14: extra holds of refused / withdrawn / expired route changes are cancelled.
   const toRelease = await db.selectFrom("trip_card_holds").select(["payment_intent_id"]).where("status", "=", "to_release").where(notBackedOff(sql<string>`trip_card_holds.payment_intent_id`, now)).orderBy("created_at").limit(limit).execute();
