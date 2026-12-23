@@ -112,30 +112,26 @@ jobs:
     if: >-
       needs.changes.outputs.code == 'true'
       && github.event_name != 'push'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # its own PostgreSQL 16 (L-CI-IMAGE-LIMIT)
     timeout-minutes: 30
     strategy:
       # A red part does not stop the others, so one run shows every failing test.
       fail-fast: false
       matrix:
         part: [1, 2, 3, 4]
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:16
-        env:
-          POSTGRES_USER: movera
-          POSTGRES_PASSWORD: movera
-          POSTGRES_DB: movera
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U movera"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
     env:
       TEST_DATABASE_URL: postgres://movera:movera@127.0.0.1:5432/movera
     steps:
       - uses: actions/checkout@v4
+      - name: PostgreSQL 16 of the runner itself (L-CI-IMAGE-LIMIT)
+        # No image is downloaded: a pulled database image stopped runs now and then ("Data limit exceeded"),
+        # a red that was no fault. ubuntu-24.04 has PostgreSQL 16 installed, switched off; the same user,
+        # password and database as the image had.
+        run: |
+          sudo systemctl start postgresql.service
+          pg_isready -h 127.0.0.1 -t 30
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE ROLE movera LOGIN SUPERUSER PASSWORD 'movera'" -c "CREATE DATABASE movera OWNER movera"
+          psql "postgres://movera:movera@127.0.0.1:5432/movera" -tAc "SELECT current_setting('server_version_num')::int / 10000" | grep -qx 16
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -230,25 +226,21 @@ jobs:
     if: >-
       needs.changes.outputs.code == 'true'
       && github.event_name != 'push'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # its own PostgreSQL 16 (L-CI-IMAGE-LIMIT)
     timeout-minutes: 15
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:16
-        env:
-          POSTGRES_USER: movera
-          POSTGRES_PASSWORD: movera
-          POSTGRES_DB: movera
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U movera"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
     env:
       TEST_DATABASE_URL: postgres://movera:movera@127.0.0.1:5432/movera
     steps:
       - uses: actions/checkout@v4
+      - name: PostgreSQL 16 of the runner itself (L-CI-IMAGE-LIMIT)
+        # No image is downloaded: a pulled database image stopped runs now and then ("Data limit exceeded"),
+        # a red that was no fault. ubuntu-24.04 has PostgreSQL 16 installed, switched off; the same user,
+        # password and database as the image had.
+        run: |
+          sudo systemctl start postgresql.service
+          pg_isready -h 127.0.0.1 -t 30
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE ROLE movera LOGIN SUPERUSER PASSWORD 'movera'" -c "CREATE DATABASE movera OWNER movera"
+          psql "postgres://movera:movera@127.0.0.1:5432/movera" -tAc "SELECT current_setting('server_version_num')::int / 10000" | grep -qx 16
       - uses: actions/setup-node@v4
         with:
           node-version: 22
