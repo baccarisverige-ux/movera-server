@@ -56,7 +56,7 @@ const PayoutsQuery = { ...Page, ...TotalQuery, ...When, status: many(z.enum(["pe
 const DriverPayoutsQuery = z.object({ ...Page, ...When });
 // v0.18.225 (contract.json#driverPayoutDetails): the week read and the admin's payout adjustment (amount and reason
 // are checked by createPayoutAdjustment, which names the contract's reasons).
-const DriverPayoutWeekQuery = z.object({ periodStart: z.string().datetime({ offset: true }), currency: z.enum(["SEK", "EUR", "TND"]).optional() });
+const DriverPayoutWeekQuery = z.object({ periodStart: z.string().datetime({ offset: true }), currency: z.enum(["SEK", "EUR", "TND"]).optional(), payee: z.enum(["driver", "company"]).optional() });
 const PayoutAdjustmentBody = z.object({ type: z.enum(ADJUSTMENT_TYPES as [AdjustmentType, ...AdjustmentType[]]), amount: z.object({ amountMinor: z.number(), currency: z.string().max(8) }), reason: z.string().max(2000), tripId: ID.optional() });
 const CreatePayoutBody = z.object({ driverId: ID, from: z.string().datetime(), to: z.string().datetime(), note: z.string().max(1000).optional() });
 // v0.18.226 Part B (contract.json#adminApproval.partB): the new panel says it shows a held request (202) as waiting.

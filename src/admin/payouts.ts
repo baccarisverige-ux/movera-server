@@ -590,9 +590,12 @@ export async function driverPayouts(ex: Executor, driverId: string, input: { cur
  * starts at that instant, the same view as one item of GET /driver/payouts. Two currencies that week: `currency` picks
  * one, else the newest. None: 404 payout_not_found.
  */
-export async function driverPayoutWeek(ex: Executor, driverId: string, input: { periodStart: string; currency?: string }, now: Date = new Date()) {
+export async function driverPayoutWeek(ex: Executor, driverId: string, input: { periodStart: string; currency?: string; payee?: "driver" | "company" }, now: Date = new Date()) {
   let q = ex.selectFrom("payouts").selectAll().where("driver_id", "=", driverId).where("period_start", "=", new Date(input.periodStart));
   if (input.currency) q = q.where("currency", "=", input.currency);
+  // v0.18.263 driverPayoutDetails.weekReadPayee: payee=driver only his own payout of that week, payee=company only the company's.
+  if (input.payee === "driver") q = q.where("payee_fleet_id", "is", null);
+  if (input.payee === "company") q = q.where("payee_fleet_id", "is not", null);
   // Release 1b: a member's week may be two payouts of one period start (his own and the company's): his own first.
   const row = await q.orderBy(sql`payee_fleet_id IS NULL`, "desc").orderBy("created_at", "desc").orderBy("payout_id", "desc").limit(1).executeTakeFirst();
   if (row === undefined) throw notFound("No payout for that week.", "payout_not_found");
