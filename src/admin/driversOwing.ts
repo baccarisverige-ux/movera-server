@@ -6,7 +6,8 @@ import type { Executor, Trx } from "../db/db.js";
 import { ApiError, badRequest, notFound } from "../http/errors.js";
 import { newId } from "../ids.js";
 import { audit } from "./audit.js";
-import { owedByDriver, owesLimitOf, PAID_AFTER_PAYOUT, type OwesLimit } from "../drivers/owes.js";
+import { owedByDriver, owesLimitOf, type OwesLimit } from "../drivers/owes.js";
+import { PAID_AFTER_PAYOUT } from "../drivers/paidAfterPayout.js";
 import { freezePayoutSummary } from "./payoutSummary.js";
 
 /**
