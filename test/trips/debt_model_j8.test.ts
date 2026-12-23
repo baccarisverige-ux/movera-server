@@ -602,6 +602,22 @@ describe("J8 round 2: fee rows follow the wallet, oldest first; the admin list r
     expect(listed.outstandingByCurrency ?? []).toEqual([]);
   });
 
+  it("L-FEE-PAID-EARLY: a small credit pays no fee row; a row says paid only when the credit wholly covers it", async () => {
+    const older = await feeOwed(4_000);
+    clock.now = new Date(clock.now.getTime() + 1000);
+    const newer = await feeOwed(2_500);
+    const { creditWallet } = await import("../../src/riders/wallet.js");
+    const status = async () => (await database.db.selectFrom("rider_fees").select(["trip_id", "status"]).where("trip_id", "in", [older, newer]).orderBy("created_at").execute()).map((r) => r.status);
+    await database.db.transaction().execute((trx) => creditWallet(trx, riderId, SEK(1_000), null, clock.now, "adjustment"));
+    expect(await status(), "10 kr of 65 kr: the 40 kr row is not paid").toEqual(["owed", "owed"]);
+    expect(await balance()).toBe(-5_500);
+    await database.db.transaction().execute((trx) => creditWallet(trx, riderId, SEK(3_000), null, clock.now, "adjustment"));
+    expect(await status(), "40 kr in all: now the oldest is wholly covered").toEqual(["paid", "owed"]);
+    await database.db.transaction().execute((trx) => creditWallet(trx, riderId, SEK(2_500), null, clock.now, "adjustment"));
+    expect(await status()).toEqual(["paid", "paid"]);
+    expect(await balance()).toBe(0);
+  });
+
   it("money into the wallet settles the OLDEST fee row first; the debt line names the next one", async () => {
     const older = await feeOwed(3_000);
     clock.now = new Date(clock.now.getTime() + 1000);
