@@ -473,7 +473,10 @@ export async function settleTrip(db: Db, card: StripeCardApi, trip: HeldTrip, no
       // under the lock; what was taken above it goes back (queued, M1).
       const dueNow = Math.max(0, cardDueOf(row) - Number(row.refunded_minor ?? 0));
       const state = captured <= 0 && dueNow <= 0 ? "released" : captured < dueNow ? "debt" : "captured";
-      await trx.updateTable("trips").set({ card_state: state, card_captured_minor: captured, card_available_on: captured > 0 ? availableOn : null }).where("trip_id", "=", trip.trip_id).execute();
+      // FOLLOWING-A-PLAN point 5 (B2): authorized only while the card is held (PaymentStatus); a hold given back with
+      // nothing taken leaves no payment word, as after decision 122's move to pay in the car.
+      const word = state === "released" && row.payment_status === "authorized" ? { payment_status: null } : {};
+      await trx.updateTable("trips").set({ card_state: state, card_captured_minor: captured, card_available_on: captured > 0 ? availableOn : null, ...word }).where("trip_id", "=", trip.trip_id).execute();
       if (state === "debt") await openDebt(trx, trip, dueNow - captured, now);
       if (captured > dueNow) await queueCardRefund(trx, trip.trip_id, captured - dueNow, now);
       return state;
