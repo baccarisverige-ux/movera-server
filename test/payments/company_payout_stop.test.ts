@@ -330,6 +330,9 @@ describe("money earned in the company, when the driver leaves (owner 2026-10-29:
     // Before L-COMPANY-RELEASE-ALL the release sent it to the driver; it is the company's money and keeps waiting.
     expect(await payout(payoutId)).toEqual({ status: "pending", paid_by: null });
     expect(sent(payoutId)).toEqual([]);
+    // Supervisor NO on #482 (1): the alert stays open while the company's money waits, also after the release.
+    for (const m of [5, 6]) await cardJobRun(db(), later(m * MIN));
+    expect((await alerts())[0]!.solved_at).toBeNull();
   });
 
   it("L-COMPANY-RELEASE-ALL: after the leaving, a release sends only the driver's own money; the company's share stays waiting", async () => {
@@ -356,6 +359,34 @@ describe("money earned in the company, when the driver leaves (owner 2026-10-29:
     for (const m of [3, 4]) await transferRun(db(), later(m * MIN));
     expect(sent(early)).toEqual([]);
     expect((await payout(early)).status).toBe("pending");
+  });
+
+  it.each([["active"], ["none"]] as const)("supervisor NO on #482 (2), bank %s: after the release, Mark as paid for the company works: reason required, the company in the audit, no notice; then the alert closes", async (bank) => {
+    if (bank === "active") await account(member);
+    const payoutId = await pendingPayout(member);
+    await leave();
+    expect((await release()).status).toBe(200);
+    const bare = await admin.post(`/admin/payouts/${payoutId}/paid`, {});
+    expect([bare.status, bare.body["reason"], bare.body["details"]], JSON.stringify(bare.body)).toEqual([400, "reason_required", ["company"]]);
+    const res = await admin.post(`/admin/payouts/${payoutId}/paid`, { reason: "Paid the company by bank transfer" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const line = await db().selectFrom("admin_audit").select("detail").where("action", "=", "payout.paid").where("target_id", "=", payoutId).executeTakeFirstOrThrow();
+    expect(line.detail).toMatchObject({ fleetId, reason: "Paid the company by bank transfer" });
+    const told = await db().selectFrom("notifications").select("data").where("subject_id", "=", member.id).where("kind", "=", "payout_sent").execute();
+    expect(told.filter((r) => JSON.stringify(r.data).includes(payoutId))).toEqual([]);
+    for (const m of [1, 2]) await cardJobRun(db(), later(m * MIN));
+    expect((await alerts())[0]!.solved_at, "nothing of the company waits any more").not.toBeNull();
+  });
+
+  it("supervisor NO on #482: the joining time unknown: after the release the money is still the company's and Mark as paid names it", async () => {
+    await inCompany(member, fleetId, null);
+    const payoutId = await pendingPayout(member, 3000, "SEK", new Date("2024-03-01T00:00:00Z"));
+    await leave();
+    expect((await release()).status).toBe(200);
+    const res = await admin.post(`/admin/payouts/${payoutId}/paid`, { reason: "Paid the company by bank transfer" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const line = await db().selectFrom("admin_audit").select("detail").where("action", "=", "payout.paid").where("target_id", "=", payoutId).executeTakeFirstOrThrow();
+    expect(line.detail).toMatchObject({ fleetId });
   });
 
   it.each([
@@ -835,7 +866,10 @@ describe("money from before joining is the driver's own", () => {
     expect((await payout(payoutId)).status).toBe("pending");
     const open = await alerts();
     expect(open).toMatchObject([{ solved_at: null }]);
-    expect(open[0]!.detail).toContain("A release sends ALL of it to the driver. To pay the company: first press Create payout (it covers only the time in the company), pay the company outside, close those payouts with Mark as paid and a reason; the driver is not told. Then release the pause: the rest is the driver's own.");
+    // Supervisor NO on #482 (3): the true sentence: a release sends only the driver's own money; a mixed payout waits whole.
+    expect(open[0]!.detail).not.toContain("ALL of it");
+    expect(open[0]!.detail).toContain("A release sends only the driver's own money");
+    expect(open[0]!.detail).toContain("waits as a whole");
     expect(open[0]!.detail).not.toContain("joining time");
     // The whole text fits the 500 of an alert, also with the longest company name it shows.
     const { name } = await db().selectFrom("fleets").select("name").where("fleet_id", "=", fleetId).executeTakeFirstOrThrow();
