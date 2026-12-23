@@ -10,6 +10,7 @@ import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
 import { nextDailyTries } from "../payments/cardDebtRetry.js";
 import { cardRefundState } from "../payments/cardRefund.js";
+import { holdSumOf } from "../payments/holdSum.js";
 import { audit } from "./audit.js";
 import { cardDebtAdminRoutes, withCardDebtAdmin } from "./cardDebtAdmin.js";
 import "../payments/cardSchema.js";
@@ -121,14 +122,6 @@ export async function closeCardAlert(db: Db, who: Principal, alertKey: string, n
 
 type CardTrip = { trip_id: string; currency: string; status: string; payment_method: string; payment_status: string | null; ended_at: Date | null; payment_intent_id?: string | null; card_state?: string | null; hold_amount_minor?: string | number | null; card_captured_minor?: string | number | null; card_available_on?: Date | null };
 
-/** Every hold on the card: the first one and the extra ones (route changes, a raised price); null = there was none. */
-async function holdSumOf(ex: Executor, trip: CardTrip): Promise<number | null> {
-  // Still running: also one that is about to be given back. After the end: only the ones that were used.
-  const counted = trip.card_state === "held" || !trip.card_state ? (["held", "to_release", "captured"] as const) : (["held", "captured"] as const);
-  const extras = await ex.selectFrom("trip_card_holds").select("amount_minor").where("trip_id", "=", trip.trip_id).where("status", "in", [...counted]).execute();
-  const main = trip.hold_amount_minor ?? null;
-  return main === null && extras.length === 0 ? null : extras.reduce((sum, x) => sum + Number(x.amount_minor), Number(main ?? 0));
-}
 
 /**
  * The word for the box. A ride where nothing was held on the card: no_hold (it goes on, waits for its charge, or Movera

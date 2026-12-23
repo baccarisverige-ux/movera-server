@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { withHoldSum } from "../payments/holdSum.js";
 import { withCallsOn } from "../calls/openUntil.js";
 import { appClientOf } from "../config/appUpdate.js";
 import { z } from "zod";
@@ -137,7 +138,7 @@ export async function dispatchRoutes(app: FastifyInstance, deps: DispatchDeps): 
         riderCancel(trx, who.subjectId, tripId, { expectedVersion: current.version, reasonCode: "wait_too_long" }, now()),
         body.expectedVersion,
       );
-      return { status: 200, body: tripProjection(trip, "rider") };
+      return { status: 200, body: await withHoldSum(deps.db, tripProjection(trip, "rider")) };
     });
     return result.body;
   });
