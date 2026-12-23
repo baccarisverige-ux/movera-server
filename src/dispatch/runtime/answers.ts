@@ -1,4 +1,4 @@
-import { tellDriverFound, afterHeldAccept, currentTripOf, heldForLater } from "../../reservations/service.js";
+import { tellDriverFound, afterHeldAccept, currentTripOf, driversWithClashingBooking, heldForLater } from "../../reservations/service.js";
 import { listHeldOf } from "../../reservations/view.js";
 import { refuseOldApp, type AppClient } from "../../config/appUpdate.js";
 import { commissionOf } from "../../rules/commission.js";
@@ -71,6 +71,12 @@ export async function acceptOffer(trx: Trx, driverId: string, offerId: string, e
   const held = (next && !queuedLive) || heldForLater(trip, now);
   if (!next && (driver.account_status !== "active" || driver.online_status !== "online" || busy)) {
     throw new ApiError("conflict", busy ? "You already have a trip." : "Go online to take rides.", { reason: busy ? "driver_on_trip" : "driver_not_available", projection: offerView(offer, trip) });
+  }
+  // L-DRIVER-ONE-CLAIM (release session 2026-12-23): a live accept that would now overlap a booked ride he holds is refused,
+  // as the offer step leaves him out (candidates.ts, driversWithClashingBooking): he may have taken the booking after this
+  // offer was sent (another phone, an old app). A ride held for later or queued behind his trip is not checked here.
+  if (!held && !next && (await driversWithClashingBooking(trx, trip, [driverId], () => offer.pickup_eta_seconds, now)).has(driverId)) {
+    throw new ApiError("conflict", "This ride would clash with a booked ride you hold.", { reason: "reservation_clash", projection: offerView(offer, trip) });
   }
   // v0.18.36 §60 (fix job 9): accepting any trip leaves the airport queue.
   await leaveOnAccept(trx, driverId, offer.reason_code ?? null, now);
