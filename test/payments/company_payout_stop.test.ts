@@ -390,6 +390,17 @@ describe("money earned in the company, when the driver leaves (owner 2026-10-29:
     expect(await alerts()).toMatchObject([{ solved_at: null }]);
   });
 
+  it("L-PAUSE-REASON-LONG: an admin's reason so long that both pass 300 characters: the admin's text is cut, the company's reason stays whole", async () => {
+    await pendingPayout(member);
+    const own = "Licence under review " + "x".repeat(270);
+    const set = await admin.post(`/admin/drivers/${member.id}/payout-hold`, { held: true, reason: own });
+    expect(set.status, JSON.stringify(set.body)).toBe(200);
+    await leave();
+    const reason = (await hold()).payout_hold_reason!;
+    expect(reason.length).toBeLessThanOrEqual(300);
+    expect(reason).toMatch(/^Licence under review x+… · left company .+ with money earned there$/);
+  });
+
   it("left and back in the company: it waits as a member's again, also after the hold is released", async () => {
     await account(member);
     const payoutId = await pendingPayout(member);

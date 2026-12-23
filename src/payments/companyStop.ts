@@ -136,10 +136,16 @@ export async function holdLeavingMember(trx: Trx, driverId: string, now: Date): 
   if (!waits.rows[0]!.waits) return;
   const driver = await trx.selectFrom("drivers as d").innerJoin("fleets as f", "f.fleet_id", "d.fleet_id").select(["d.fleet_id", "d.zone_ids", "d.payout_hold_at", "d.payout_hold_reason", "d.fleet_linked_at", "f.name"]).where("d.driver_id", "=", driverId).executeTakeFirstOrThrow();
   const left = `left company ${driver.name.slice(0, 200)} with money earned there`;
-  const both = `${driver.payout_hold_reason ?? ""} · ${left}`;
-  // No room for both: the older reason stays whole, the alert below still names the company.
+  // L-PAUSE-REASON-LONG (supervisor 2026-12-23): no room for both = the admin's own text is cut (whole characters, "…"),
+  // never the company's reason, so the Release dialog still sees the fleet.
+  const tail = ` · ${left}`;
+  const own = driver.payout_hold_reason ?? "";
+  const room = HOLD_REASON_MAX - tail.length;
+  const ownChars = Array.from(own);
+  const ownFit = own.length <= room ? own : (() => { const out: string[] = []; let n = 0; for (const c of ownChars) { if (n + c.length > room - 1) break; out.push(c); n += c.length; } return `${out.join("")}…`; })();
+  const both = `${ownFit}${tail}`;
   if (driver.payout_hold_at === null) await trx.updateTable("drivers").set({ payout_hold_at: now, payout_hold_reason: left, payout_hold_by: "system" }).where("driver_id", "=", driverId).execute();
-  else if (both.length <= HOLD_REASON_MAX) await trx.updateTable("drivers").set({ payout_hold_reason: both }).where("driver_id", "=", driverId).execute();
+  else await trx.updateTable("drivers").set({ payout_hold_reason: both }).where("driver_id", "=", driverId).execute();
   const zoneId = driver.zone_ids[0] ?? null;
   await audit(trx, { adminId: null, action: "payout.hold", targetType: "driver", targetId: driverId, zoneId, detail: { reason: left, fleetId: driver.fleet_id, joinedAt: driver.fleet_linked_at?.toISOString() ?? null, alreadyHeld: driver.payout_hold_at !== null }, at: now });
   const alert = {
