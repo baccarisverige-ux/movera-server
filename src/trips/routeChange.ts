@@ -288,6 +288,7 @@ export async function quoteRouteChange(trx: Trx, routed: RoutedQuote | null, rid
       fare_lines: JSON.stringify(lines),
       driver_earnings_minor: earnings,
       leaves_fixed_price: leavesFixedPrice,
+      route_source: leg.source,
       expires_at: expiresAt,
       created_at: now,
     })
@@ -335,6 +336,9 @@ async function applyChange(trx: Trx, trip: TripRow, change: RouteChange, answere
     route_polyline: null,
     eta_route: null,
     planned_route: null,
+    // v0.18.236 (trips/longRide.ts planOf): the new plan runs from the pickup, whatever was driven already; with the
+    // rider on board the next map answer says how long the ride is from here.
+    ...(trip.boarded_at !== null ? { long_ride_plan: JSON.stringify({}) } : {}),
     route_change: JSON.stringify({ ...change, status: "accepted", answeredAt: now.toISOString(), answeredBy }),
   }, now);
 }

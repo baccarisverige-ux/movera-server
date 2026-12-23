@@ -11,6 +11,7 @@ import { CardDeclined, chargeable, StripeRefused, type CardIntent, type StoredIn
 import "./cardSchema.js";
 import { recordCardFailure } from "./cardLimits.js";
 import { tripWalletOffSessionAllowed } from "./walletAgreement.js";
+import { longRideRoom } from "../trips/longRideState.js";
 
 /**
  * Owner rule 2026-12-14 (contract.json#cardPayments.routeChangeHold): on a card ride whose card is held, a stop or new
@@ -40,7 +41,8 @@ export async function neededExtra(ex: Executor, trip: TripRow, price: NewPrice, 
   const extras = await ex.selectFrom("trip_card_holds").select(["amount_minor", "hold_expires_at"]).where("trip_id", "=", trip.trip_id).where("status", "=", "held").execute();
   const mainLive = !bare && (trip.hold_expires_at === null || trip.hold_expires_at.getTime() > now.getTime());
   const cover = (mainLive ? Number(trip.hold_amount_minor ?? 0) : 0) + extras.filter((x) => x.hold_expires_at.getTime() > now.getTime()).reduce((sum, x) => sum + Number(x.amount_minor), 0);
-  const newDue = cardPays({ fare_minor: price.total_minor, wallet_applied_minor: trip.wallet_applied_minor, fare_lines: price.fare_lines });
+  // v0.18.236 (longRide): an accepted higher limit is held on top of the price, also after a later route change.
+  const newDue = cardPays({ fare_minor: Number(price.total_minor) + longRideRoom(trip), wallet_applied_minor: trip.wallet_applied_minor, fare_lines: price.fare_lines });
   if (newDue <= cover) return 0;
   // Payment audit 10: an extra hold under Stripe's smallest charge is not placed (it would be answered "declined").
   const extra = Math.max(0, holdAmountOf(newDue, await holdPercentOf(ex, trip.zone_id)) - cover);
@@ -214,6 +216,9 @@ export async function extraHoldForChange(trx: Trx, trip: TripRow, price: NewPric
   if (!taken) throw declined();
   return prepared.intentId;
 }
+
+/** v0.18.236: the same step for an accepted higher limit (trips/longRide.ts). */
+export const recordExtraHold = extraHoldForChange;
 
 /** Cancels a prepared extra hold its transaction did not record (never throws). */
 export async function dropUnusedExtraHold(db: Db, prepared: PreparedExtra | null): Promise<void> {

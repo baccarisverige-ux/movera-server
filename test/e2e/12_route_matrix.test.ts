@@ -132,6 +132,8 @@ function bodyFor(route: string): Json | undefined {
     // v0.18.186 (contract.json#upgradeWhileSearching).
     "POST /trips/:tripId/upgrade": { ...v, upgradeQuoteId: "qte_matrix" },
     "POST /trips/:tripId/rating": { ...v, stars: 1 },
+    // v0.18.236 (contract.json#longRide.answer).
+    "POST /trips/:tripId/long-ride/answer": { askId: "lrd_01M5YCTV805M4G7SD342689SG0", answer: "continue" },
     "POST /trips/:tripId/messages": { ...v, text: "hello" },
     "POST /trips/:tripId/keep-waiting": { ...v, answer: "stop" },
     "POST /trips/:tripId/end-early": { ...v, reasonCode: "plans_changed" },

@@ -23,6 +23,7 @@ import { chooseRefundDestination, getWallet, payoutsToMake, riderRefunds, wallet
 import { riderLegRoute, tripProjection } from "../trips/projection.js";
 import { withDriverPosition } from "../trips/service.js";
 import { activeSendOf } from "../dispatch/radarSends.js";
+import { listLongRides } from "./longRides.js";
 import { listAudit, listDrivers, listPayments, listRiders, listTrips, setDriverStatus, setRiderStatus, moderateRider } from "./lists.js";
 import { audit } from "./audit.js";
 import { adminAdjust, adminAssign, adminCancel, adminComplete, adminDriverBonus, adminNoShow, adminPinUnlock, adminRadarGroup, adminReassign, adminStopRadarZone, adminRefund, REFUND_REASON_CODES, adminTrip, markRefundPaid, nearbyDrivers, tripOffers } from "./trips.js";
@@ -40,6 +41,7 @@ const Version = { expectedVersion: z.number().int().min(1) };
 const Note = z.string().min(1).max(1000);
 const many = <T extends z.ZodTypeAny>(item: T) => z.union([item, z.array(item)]).optional().transform((v) => (v === undefined ? undefined : Array.isArray(v) ? v : [v]));
 const Page = { cursor: z.string().max(512).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) };
+const LongRidesQuery = { ...Page, from: z.string().datetime().optional(), to: z.string().datetime().optional(), zoneId: ID.optional(), mode: z.enum(["measure", "on"]).optional() };
 const When = { from: z.string().datetime().optional(), to: z.string().datetime().optional() };
 
 // Owner bug 2026-11-01: which kind of offer the admin's money is for (default: the send's kind; Add money: both).
@@ -86,6 +88,11 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     const who = await authenticateAdmin(request, guard, "trips.read");
     const query = parseQuery(TripsQuery, request.query);
     return listTrips(deps.db, await narrowToZones(deps.db, who, query), clean(withoutZoneFilter(query)) as never, now());
+  });
+  // v0.18.236 (contract.json#longRide.admin.list).
+  app.get(`${API_PREFIX}/admin/long-rides`, async (request) => {
+    const who = await authenticateAdmin(request, guard, "trips.read");
+    return listLongRides(deps.db, who, clean(parseQuery(LongRidesQuery, request.query)) as never);
   });
   app.get(`${API_PREFIX}/admin/trips/:tripId`, async (request) => {
     const who = await authenticateAdmin(request, guard, "trips.read");

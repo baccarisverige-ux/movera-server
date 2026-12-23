@@ -6,6 +6,7 @@ import { expectVersion, lockOwnTrip, readOwnTrip, touchTrip } from "../trips/com
 import { checkPaymentMethod } from "../trips/finish.js";
 import { holdAmountOf, isCardMethod } from "./cardZone.js";
 import { isPaidInApp } from "./appMethods.js";
+import { longRideRoom } from "../trips/longRideState.js";
 import { cardPays } from "./cardPays.js";
 import { cancelHoldQuietly, holdChanged, placeCardHold, recordCardHold, renewalRefusals, shownHoldPercentOf, type PlacedHold } from "./rideCard.js";
 import { chargeable } from "./stripe.js";
@@ -53,7 +54,9 @@ async function switchesOf(ex: Executor, tripId: string): Promise<number> {
 }
 const limitReached = () => new ApiError("conflict", "The payment method of this ride cannot be changed again.", { reason: "payment_switch_limit" });
 
-const holdFor = (trip: TripRow, percent: number): number => (chargeable(cardPays(trip), trip.currency) ? holdAmountOf(cardPays(trip), percent) : 0);
+/** What the card may have to pay: its part of the price, and the limit of a longer ride the rider accepted (contract.json#longRide). */
+const dueWithRoom = (trip: TripRow): number => cardPays({ ...trip, fare_minor: Number(trip.fare_minor) + longRideRoom(trip) });
+const holdFor = (trip: TripRow, percent: number): number => (chargeable(dueWithRoom(trip), trip.currency) ? holdAmountOf(dueWithRoom(trip), percent) : 0);
 
 /**
  * TripProjection.switchCardHold (contract 0.18.247, Fable 1): what a move to card, Apple Pay or Google Pay would hold now, the
@@ -91,7 +94,7 @@ export async function prepareSwitchHold(db: Db, riderId: string, tripId: string,
   const tries = await db.selectFrom("card_ops").select("op_key").where("kind", "=", "switch_hold").where("ref_id", "=", trip.trip_id).where("status", "=", "declined").where((eb) => eb.or([eb("op_key", "=", base), eb(sql<string>`starts_with(op_key, ${`${base}:`})`, "=", sql<string>`true`)])).execute();
   const key = tries.length > 0 ? `${base}:${tries.length}` : base;
   try {
-    const placed = await placeCardHold(db, { tripId: trip.trip_id, riderId, zoneId: trip.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, walletAgreement: body.walletAgreement, currency: trip.currency, amountMinor: cardPays(trip), idempotencyKey: key, bindToTrip: true, attempt: reconfirm ? "reconfirm" : "switch" }, now, db);
+    const placed = await placeCardHold(db, { tripId: trip.trip_id, riderId, zoneId: trip.zone_id, method: body.paymentMethod, paymentMethodId: body.paymentMethodId ?? null, walletAgreement: body.walletAgreement, currency: trip.currency, amountMinor: dueWithRoom(trip), idempotencyKey: key, bindToTrip: true, attempt: reconfirm ? "reconfirm" : "switch" }, now, db);
     // The hold of a finished bank check (pi_) may be an older, higher one.
     if (placed && above(placed.holdMinor)) {
       await cancelHoldQuietly(placed.intentId);
