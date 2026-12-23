@@ -52,13 +52,22 @@ const TRIGGER_LABEL: Record<string, string> = { far: "Dropped far away", stop: "
 
 /** Key order does not count (jsonb stores keys in its own order). */
 const stable = (v: unknown) => JSON.stringify(Object.fromEntries(Object.entries((v ?? {}) as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b))));
-const T = (t: string, a: (string | number)[] = [], x?: number[]): Text => (x ? { t, a, x } : { t, a });
+/** L-NONAME-MARK: the English word put in place of a missing first name ("Rider", "Driver"); T marks its place in x. */
+class NoName {
+  constructor(readonly word: string) {}
+}
+type Arg = string | number | NoName;
+const T = (t: string, args: Arg[] = [], x?: number[]): Text => {
+  const marked = [...(x ?? []), ...args.flatMap((v, i) => (v instanceof NoName ? [i] : []))].sort((m, n) => m - n);
+  const a = args.map((v) => (v instanceof NoName ? v.word : v));
+  return marked.length > 0 ? { t, a, x: [...new Set(marked)] } : { t, a };
+};
 const settingsOf = (ctx: Ctx, country: string) => ctx.settings.get(country) ?? new AlertSettings({});
 const countryOf = (ctx: Ctx, zoneId: string | null | undefined, fallback = "SE") => (zoneId ? ctx.zones.get(zoneId)?.country : undefined) ?? fallback;
 const zoneName = (ctx: Ctx, zoneId: string | null | undefined) => (zoneId ? ctx.zones.get(zoneId)?.name ?? zoneId : "");
 const tz = (ctx: Ctx, zoneId: string | null | undefined) => (zoneId ? ctx.zones.get(zoneId)?.time_zone : undefined) ?? "Europe/Stockholm";
 const minutesBetween = (from: Date, to: Date) => Math.max(0, Math.floor((to.getTime() - from.getTime()) / MIN));
-const name = (first: string | null | undefined, fallback: string) => (first && first.trim() ? first.trim() : fallback);
+const name = (first: string | null | undefined, fallback: string): string | NoName => (first && first.trim() ? first.trim() : new NoName(fallback));
 
 /* ------------------------------------------------------------------ causes, one function per group of kinds */
 

@@ -457,3 +457,25 @@ describe("stress T-A follow-up: a sweep with thousands of new causes", () => {
     expect((await live("booked_late")).length).toBe(4_500);
   });
 });
+
+describe("L-NONAME-MARK: a missing first name is marked as a word to translate (Text.x)", () => {
+  it("long_wait of a rider with no first name: the place holding 'Rider' is in x; with a name nothing is marked", async () => {
+    const t = await trip("Z001", "SEK", { status: "searching", search_started_at: min(31) });
+    await db().updateTable("riders").set({ first_name: "" } as never).where("rider_id", "=", t.riderId).execute();
+    const row = await raised("long_wait");
+    expect(row.title_t).toEqual({ t: "{0} has waited {1} min", a: ["Rider", 31], x: [0] });
+  });
+
+  it("an SOS raised by a driver whose first name is only spaces: 'Driver' is marked; an SOS from a named rider is not", async () => {
+    const named = await incident("Z001", "sos");
+    await sweep();
+    expect((await one("sos")).title_t).toEqual({ t: "SOS from {0}", a: ["Lina"] });
+    await db().updateTable("incidents").set({ status: "resolved" } as never).where("incident_id", "=", named).execute();
+    const id = await incident("Z001", "sos", { raised_by: "driver" });
+    const driverId = (await db().selectFrom("incidents").select("driver_id").where("incident_id", "=", id).executeTakeFirstOrThrow()).driver_id!;
+    await db().updateTable("drivers").set({ first_name: "  " } as never).where("driver_id", "=", driverId).execute();
+    await sweep();
+    const rows = (await live("sos")).filter((r) => r.cause_key.includes(id));
+    expect(rows.map((r) => r.title_t)).toEqual([{ t: "SOS from {0}", a: ["Driver"], x: [0] }]);
+  });
+});
