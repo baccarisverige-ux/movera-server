@@ -9,6 +9,7 @@ import { cancelTimer, scheduleTimer, type TimerHandler } from "../jobs/timers.js
 import { lockTripNow } from "../dispatch/runtime.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
 import { notify } from "../notifications/service.js";
+import { RIDER_TRIP_PUSH } from "../notifications/tripPush.js";
 import { recordExtraHold, type PreparedExtra } from "../payments/extraHold.js";
 import { commissionOf } from "../rules/commission.js";
 import { priceFare, type FareLine } from "../rules/fare.js";
@@ -176,7 +177,7 @@ async function pushLongRide(trx: Trx, trip: Pick<TripRow, "trip_id" | "rider_id"
   const title = state.reasons.length > 0 && state.reasons.every((r) => r === "km") ? LR.texts.titleKm : LR.texts.title;
   const lang = await noticeLanguage(trx, { actor: "rider", id: trip.rider_id }, trip.zone_id);
   await notify(trx, {
-    audience: "rider", subjectId: trip.rider_id, kind: "trip_update", title: title[lang], body: LR.texts.pushBody[lang],
+    audience: "rider", subjectId: trip.rider_id, kind: RIDER_TRIP_PUSH.kind, title: title[lang], body: LR.texts.pushBody[lang],
     deepLink: `movera://trips/${trip.trip_id}`, tripId: trip.trip_id, data: { tripId: trip.trip_id, moment: "long_ride", texts: { title, body: LR.texts.pushBody } },
   }, now);
 }

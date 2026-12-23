@@ -2,7 +2,6 @@ import { markRiderSeen } from "../riders/presence.js";
 import { dropUnusedSwitchHold, prepareSwitchHold, switchPaymentMethod } from "../payments/switchMethod.js";
 import { dropUnusedExtraHold, prepareExtraHold } from "../payments/extraHold.js";
 import { isPaidInApp } from "../payments/appMethods.js";
-import { isCardMethod } from "../payments/cardZone.js";
 import { prepareLongRideHold } from "../payments/longRideHold.js";
 import { answerLongRide } from "./longRide.js";
 import { wantsLegacyGeometry } from "../maps/routes.js";
@@ -228,6 +227,8 @@ export async function tripRoutes(app: FastifyInstance, deps: TripDeps): Promise<
   app.post(`${API_PREFIX}/trips/:tripId/long-ride/answer`, async (request) => {
     const who = await authenticate(request, guard, ["rider"]);
     const { tripId } = parseBody(z.object({ tripId: ID }), request.params);
+    // Another rider's ride answers 404 before the body is read (route matrix: never a 400 that tells it exists).
+    await readOwnTrip(deps.db, tripId, { actor: "rider", subjectId: who.subjectId });
     const body = parseBody(LongRideAnswerBody, request.body);
     const asked = idem(request, who);
     readIdempotencyKey(asked.key);
