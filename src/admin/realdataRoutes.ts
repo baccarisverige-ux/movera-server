@@ -8,6 +8,8 @@ import { ApiError, badRequest } from "../http/errors.js";
 import { runIdempotent } from "../http/idempotency.js";
 import { API_PREFIX } from "../http/prefix.js";
 import { parseBody } from "../http/validate.js";
+import { askBeforeCompanyPaid } from "../payments/companyStop.js";
+import { cardFlows } from "../payments/rideCard.js";
 import { narrowToZones, parseQuery, withoutZoneFilter, ZoneFilterQuery } from "./zoneFilter.js";
 import type { NotificationHub } from "../realtime/hub.js";
 import { openEventStream, wantsEventStream } from "../realtime/sse.js";
@@ -204,6 +206,7 @@ export async function realDataRoutes(app: FastifyInstance, deps: RealDataDeps): 
     const who = await authenticateAdmin(request, guard, "finance.edit");
     const payoutId = param(request, "payoutId");
     const body = parseBody(PaidBody, request.body ?? {});
+    await askBeforeCompanyPaid(deps.db, cardFlows(), payoutId, now());
     const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: await markPayoutPaid(trx, who, payoutId, clean(body), now()) }));
     return result.body;
   });

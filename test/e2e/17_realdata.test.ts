@@ -77,7 +77,13 @@ describe("payouts (contract.json#payouts, fixtures/payouts.json)", () => {
     expect(again.body["reason"]).toBe("nothing_to_pay");
     const list = await owner.get(`/admin/payouts?driverId=${driver.id}`);
     expect(list.body["items"].map((p: Json) => p["payoutId"])).toEqual([made.body["payoutId"]]);
+    // This test driver is a member of the test company, who is promised no date (company_payout_stop.test.ts): read as a
+    // driver without a company.
+    const fleetId = (await sim.database.db.selectFrom("drivers").select("fleet_id").where("driver_id", "=", driver.id).executeTakeFirstOrThrow()).fleet_id;
+    const inFleet = (id: string | null) => sim.database.db.updateTable("drivers").set({ fleet_id: id }).where("driver_id", "=", driver.id).execute();
+    await inFleet(null);
     const mine = await driver.get("/driver/payouts");
+    await inFleet(fleetId);
     expect(mine.body["items"][0]["amount"]).toEqual(made.body["amount"]);
     expect(mine.body["items"][0]["lines"]).toBeUndefined();
     // v0.18.94 job A5 (contract.json#payouts.schedule.nextPayout): the next payout moment, default Monday 08:00 Stockholm.

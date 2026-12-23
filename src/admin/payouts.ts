@@ -18,6 +18,7 @@ import { ownLanguage, personCountry, pickNoticeLanguage } from "../notifications
 import { moneyShown } from "../rules/money.js";
 import { payoutDetails, type PayoutDetails } from "./payoutDetails.js";
 import { runningBankHold } from "../payments/bankChange.js";
+import { companyOfPayout, insideCompany, isCompanyMember, refuseCompanyPayout } from "../payments/companyStop.js";
 
 /**
  * Payouts (contract v0.9.0 §16, contract.json#payouts, fixtures/payouts.json; owner decisions of 2026-10-27).
@@ -469,6 +470,8 @@ export async function nextPayoutOf(ex: Executor, driverId: string, now: Date): P
   if (row === undefined || row.payout_hold_at !== null) return null;
   // v0.18.226 (payoutHold.bankChange): no scheduled payout while a bank change pause runs (the app shows the pause).
   if (await runningBankHold(ex, driverId, now)) return null;
+  // Company stop: nothing is sent to a company's driver who is not its owner, so no date is promised.
+  if (await isCompanyMember(ex, driverId)) return null;
   const timeZone = row.time_zone ?? countryTimeZone(row.country) ?? SCHEDULE.countryTimeZones["SE"]!;
   const live = row.country ? await ex.selectFrom("config_live").select("document").where("doc", "=", "country_rules").where("zone_id", "=", standardKey(row.country)).executeTakeFirst() : undefined;
   const { end } = await periodOf(ex, now, timeZone, payoutScheduleOf(live?.document as { payoutSchedule?: Partial<PayoutSchedule> } | undefined));
@@ -517,19 +520,21 @@ async function payoutForAdmin(ex: Executor, who: Principal, payoutId: string, lo
 
 /** POST /admin/payouts: Create payout by hand for a driver and a date range (owner, 2026-10-27). */
 export async function createPayout(trx: Trx, who: Principal, body: { driverId: string; from: string; to: string; note?: string }, now: Date) {
-  const from = new Date(body.from);
-  const to = new Date(body.to);
-  if (!(from < to)) throw badRequest("from must be before to.", "invalid_range");
-  if (to.getTime() > now.getTime()) throw badRequest("A payout can only cover time that has passed.", "range_in_future");
+  const typedFrom = new Date(body.from);
+  const typedTo = new Date(body.to);
+  if (!(typedFrom < typedTo)) throw badRequest("from must be before to.", "invalid_range");
+  if (typedTo.getTime() > now.getTime()) throw badRequest("A payout can only cover time that has passed.", "range_in_future");
   const driver = await trx.selectFrom("drivers").select(["driver_id", "zone_ids"]).where("driver_id", "=", body.driverId).forUpdate().executeTakeFirst();
   if (driver === undefined) throw notFound("No such driver.", "driver_not_found");
   const zone = driver.zone_ids[0];
   if (zone && !adminCoversZone(who, zone)) throw new ApiError("forbidden", "This zone is outside your scope.", { reason: "zone_out_of_scope" });
+  // A driver paused because they left a company: the payout covers only the time in it (companyStop.ts).
+  const { from, to } = await insideCompany(trx, body.driverId, typedFrom, typedTo);
   // v0.18.13 (audit M1): one payout per currency; the answer is the first, every one is in the audit.
   const all = await makePayouts(trx, { driverId: body.driverId, from, to, source: "manual", by: who.subjectId, ...(body.note ? { note: body.note } : {}) }, now);
   const made = all[0];
   if (made === undefined) throw new ApiError("invalid_transition", "Nothing to pay in this period: every trip is already in a payout.", { reason: "nothing_to_pay" });
-  for (const p of all) await audit(trx, { adminId: who.subjectId, action: "payout.create", targetType: "payout", targetId: p.payout_id, zoneId: p.zone_id, detail: { driverId: body.driverId, from: body.from, to: body.to, currency: p.currency, amountMinor: Number(p.amount_minor), ...(body.note ? { note: body.note } : {}) }, at: now });
+  for (const p of all) await audit(trx, { adminId: who.subjectId, action: "payout.create", targetType: "payout", targetId: p.payout_id, zoneId: p.zone_id, detail: { driverId: body.driverId, from: body.from, to: body.to, ...(from > typedFrom ? { usedFrom: from.toISOString() } : {}), ...(to < typedTo ? { usedTo: to.toISOString() } : {}), currency: p.currency, amountMinor: Number(p.amount_minor), ...(body.note ? { note: body.note } : {}) }, at: now });
   return (await payoutViews(trx, [await payoutForAdmin(trx, who, made.payout_id)], "admin"))[0]!;
 }
 
@@ -545,6 +550,9 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   const row = await payoutForAdmin(trx, who, payoutId, true);
   if (row.status === "paid") throw new ApiError("invalid_transition", "This payout is already paid.", { reason: "already_paid" });
   if (row.status === "pending_approval") throw new ApiError("conflict", "This payout's run is not approved yet.", { reason: "run_not_approved" });
+  // Company stop (companyStop.ts): the money of a company's driver goes to the company, never marked paid to the driver.
+  // A payout from before they joined is their own. One of 0 or less sends the driver nothing (they owe Movera): closed as before.
+  if (Number(row.amount_minor) > 0) await refuseCompanyPayout(trx, payoutId, "This driver drives for a company and is not its owner: the money goes to the company, so the payout waits.");
   // v0.18.223 (Fable 2026-12-14, 3): a payout Stripe Connect pays (a transfer made, or the driver's account active) is
   // never marked paid by hand too.
   // Fable security H1 (contract.json#cardPayments.transferRefused): a transfer Stripe refused may be closed by the
@@ -554,14 +562,20 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   // needs the admin's explicit confirmBankHold (409 bank_hold_active otherwise; nothing changes).
   const bankHold = await runningBankHold(trx, row.driver_id, now);
   if (bankHold && body.confirmBankHold !== true) throw new ApiError("conflict", "This driver changed bank account recently and payouts are paused. Confirm to mark it paid anyway.", { reason: "bank_hold_active", details: [`until:${bankHold.until.toISOString()}`, `newLast4:${bankHold.new_last4}`, ...(bankHold.old_last4 ? [`oldLast4:${bankHold.old_last4}`] : [])] });
-  const closedTransfer = await closeRefusedTransfer(trx, who, payoutId, body.reason, now);
-  if (!closedTransfer && (await cardPaysPayout(trx, payoutId, row.driver_id))) throw new ApiError("conflict", "This payout is paid by card transfer (Stripe Connect).", { reason: "paid_by_card_transfer" });
+  // Company stop (Fable 1): their payouts are paused because they left a company with money there. An admin who paid the
+  // company outside closes the payout by hand, with a reason, also when the driver's Stripe account is active.
+  // details ["company"]: the admin page asks how the company was paid, not about a transfer Stripe refused.
+  const outside = Number(row.amount_minor) > 0 ? await companyOfPayout(trx, row) : null;
+  if (outside && !body.reason) throw new ApiError("invalid_request", "This driver left a company with money earned there: write how the company was paid.", { reason: "reason_required", details: ["company"] });
+  const closedTransfer = await closeRefusedTransfer(trx, who, payoutId, body.reason, now, outside !== null);
+  if (!closedTransfer && (await cardPaysPayout(trx, payoutId, outside ? null : row.driver_id))) throw new ApiError("conflict", "This payout is paid by card transfer (Stripe Connect).", { reason: "paid_by_card_transfer" });
   await trx.updateTable("payouts").set({ status: "paid", paid_at: now, paid_by: who.subjectId, ...(body.note ? { note: body.note } : {}) }).where("payout_id", "=", payoutId).execute();
   // v0.18.95 BQ-M26 (payoutSummary.frozenWhenPaid): the numbers at this moment are the payout's numbers from now on.
   await freezePayoutSummary(trx, row);
-  await audit(trx, { adminId: who.subjectId, action: "payout.paid", targetType: "payout", targetId: payoutId, zoneId: row.zone_id, detail: { ...(body.note ? { note: body.note } : {}), ...(closedTransfer ? { reason: body.reason, closedTransfer } : {}), ...(bankHold ? { bankHoldActive: true, bankHoldUntil: bankHold.until.toISOString() } : {}) }, at: now });
+  await audit(trx, { adminId: who.subjectId, action: "payout.paid", targetType: "payout", targetId: payoutId, zoneId: row.zone_id, detail: { ...(body.note ? { note: body.note } : {}), ...(outside ? { paidOutsideToCompany: outside.name ?? "?", fleetId: outside.fleetId } : {}), ...(closedTransfer || outside ? { reason: body.reason } : {}), ...(closedTransfer ? { closedTransfer } : {}), ...(bankHold ? { bankHoldActive: true, bankHoldUntil: bankHold.until.toISOString() } : {}) }, at: now });
   // v0.18.202 step 4c (contract.json#driverNoticeGroups.payoutSent): the driver is told, in this transaction (push after commit).
-  await payoutSentNotice(trx, row, now);
+  // Nothing was sent to a driver whose company was paid: no notice.
+  if (!outside) await payoutSentNotice(trx, row, now);
   return (await payoutViews(trx, [await payoutForAdmin(trx, who, payoutId)], "admin"))[0]!;
 }
 
@@ -655,11 +669,12 @@ export async function payoutSentNotice(trx: Trx, row: { payout_id: string; drive
  * Fable security H1: the payout's Connect transfer was refused by Stripe (op pending, refusals > 0, nothing sent): with
  * a reason it is closed (status declined, who and why kept) and its key returned; without one, 400 reason_required. Not
  * refused (or being sent right now): null, and the usual paid_by_card_transfer rule applies.
+ * `outside` (the company was paid): also a claim that only waits, which Stripe was asked about and does not have.
  */
-async function closeRefusedTransfer(trx: Trx, who: Principal, payoutId: string, reason: string | undefined, now: Date): Promise<string | null> {
+async function closeRefusedTransfer(trx: Trx, who: Principal, payoutId: string, reason: string | undefined, now: Date, outside = false): Promise<string | null> {
   const key = `card_payout:${payoutId}`;
-  const op = await trx.selectFrom("card_ops").select(["status", "refusals", "lease_until"]).where("op_key", "=", key).forUpdate().executeTakeFirst();
-  if (!op || op.status !== "pending" || !op.refusals || (op.lease_until && op.lease_until > now)) return null;
+  const op = await trx.selectFrom("card_ops").select(["status", "refusals", "lease_until", "result"]).where("op_key", "=", key).forUpdate().executeTakeFirst();
+  if (!op || op.status !== "pending" || !(op.refusals || (outside && op.result !== null)) || (op.lease_until && op.lease_until > now)) return null;
   if (await trx.selectFrom("card_transfers").select("payout_id").where("payout_id", "=", payoutId).executeTakeFirst()) return null;
   if (!reason) throw badRequest("Stripe refused this payout's transfer: give the reason you mark it paid (how it was paid).", "reason_required");
   // Fable re-check: never beside a card job run (it may be sending this transfer's next try): the card job's own lock,
@@ -671,14 +686,15 @@ async function closeRefusedTransfer(trx: Trx, who: Principal, payoutId: string, 
   return key;
 }
 
-/** v0.18.223: the payout has a Stripe transfer, or its driver's Stripe Connect account is active (the card job pays it). */
-async function cardPaysPayout(ex: Executor, payoutId: string, driverId: string): Promise<boolean> {
+/** v0.18.223: the payout has a Stripe transfer, or its driver's Stripe Connect account is active (the card job pays it); `driverId` null = the account does not count. */
+async function cardPaysPayout(ex: Executor, payoutId: string, driverId: string | null): Promise<boolean> {
   const sent = await ex.selectFrom("card_transfers").select("payout_id").where("payout_id", "=", payoutId).executeTakeFirst();
   if (sent) return true;
   // Fable 2 (SHOULD, mark-as-paid race): a transfer the card job has claimed (outbox row pending or done) is in flight,
   // even if the driver's account turned pending since: never marked paid by hand beside it.
   const claimed = await ex.selectFrom("card_ops").select("status").where("op_key", "=", `card_payout:${payoutId}`).where("status", "in", ["pending", "done"]).executeTakeFirst();
   if (claimed) return true;
+  if (driverId === null) return false;
   const account = await ex.selectFrom("driver_payout_accounts").select("status").where("driver_id", "=", driverId).executeTakeFirst();
   return account?.status === "active";
 }

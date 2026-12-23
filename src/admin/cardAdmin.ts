@@ -1,4 +1,6 @@
 import type { FastifyInstance } from "fastify";
+import { cardNeverPaid, noHoldFrom, paidEnd } from "../payments/cardPays.js";
+import { isCardMethod } from "../payments/cardZone.js";
 import { sql } from "kysely";
 import { z } from "zod";
 import { authenticateAdmin, adminCoversZone, type Principal } from "../auth/guard.js";
@@ -117,17 +119,48 @@ export async function closeCardAlert(db: Db, who: Principal, alertKey: string, n
   });
 }
 
-/** The card state of one trip (admin trip read, admin receipt). Null when the trip was never held on a card. */
-export async function cardPaymentOf(ex: Executor, trip: { trip_id: string; currency: string; card_state?: string | null; hold_amount_minor?: string | number | null; card_captured_minor?: string | number | null; card_available_on?: Date | null }) {
-  if (!trip.card_state) return null;
+type CardTrip = { trip_id: string; currency: string; status: string; payment_method: string; payment_status: string | null; ended_at: Date | null; payment_intent_id?: string | null; card_state?: string | null; hold_amount_minor?: string | number | null; card_captured_minor?: string | number | null; card_available_on?: Date | null };
+
+/** Every hold on the card: the first one and the extra ones (route changes, a raised price); null = there was none. */
+async function holdSumOf(ex: Executor, trip: CardTrip): Promise<number | null> {
+  // Still running: also one that is about to be given back. After the end: only the ones that were used.
+  const counted = trip.card_state === "held" || !trip.card_state ? (["held", "to_release", "captured"] as const) : (["held", "captured"] as const);
+  const extras = await ex.selectFrom("trip_card_holds").select("amount_minor").where("trip_id", "=", trip.trip_id).where("status", "in", [...counted]).execute();
+  const main = trip.hold_amount_minor ?? null;
+  return main === null && extras.length === 0 ? null : extras.reduce((sum, x) => sum + Number(x.amount_minor), Number(main ?? 0));
+}
+
+/**
+ * The word for the box. A ride where nothing was held on the card: no_hold (it goes on, waits for its charge, or Movera
+ * credit paid all of it) or never_charged (it ended before that charge existed, or too long ago). A debt that is paid is no
+ * debt any more. Null = the card has no part in this ride.
+ */
+async function boxStateOf(ex: Executor, trip: CardTrip, hold: number | null, paidByCard: number, debtPaid: boolean, now: Date): Promise<string | null> {
+  if (trip.card_state === "debt") return debtPaid && paidByCard > 0 ? "captured" : "debt";
+  if (trip.card_state === "released" && hold === null) return "no_hold";
+  if (trip.card_state) return trip.card_state;
+  if (!isCardMethod(trip.payment_method)) return null;
+  if (trip.ended_at === null) return hold === null ? "no_hold" : "held";
+  if (cardNeverPaid(trip as Parameters<typeof cardNeverPaid>[0], now, await noHoldFrom(ex))) return "never_charged";
+  return paidEnd(trip as Parameters<typeof paidEnd>[0]) ? (hold === null ? "no_hold" : "held") : null;
+}
+
+/** The card state of one trip (admin trip read, admin receipt). Null when the card has no part in it. */
+export async function cardPaymentOf(ex: Executor, trip: CardTrip, now: Date) {
+  const debt = await ex.selectFrom("rider_card_debts").select(["amount_minor", "status", "paid_by"]).where("trip_id", "=", trip.trip_id).executeTakeFirst();
+  const hold = await holdSumOf(ex, trip);
+  // A debt the card paid later is the card's money too; one that Movera credit paid is not.
+  const later = debt?.status === "paid" && debt.paid_by !== "credit" ? Number(debt.amount_minor) : 0;
+  const captured = trip.card_captured_minor === null || trip.card_captured_minor === undefined ? (later > 0 ? later : null) : Number(trip.card_captured_minor) + later;
+  const state = await boxStateOf(ex, trip, hold, captured ?? 0, debt?.status === "paid", now);
+  if (state === null) return null;
   const refunds = await cardRefundState(ex, trip.trip_id);
-  const debt = await ex.selectFrom("rider_card_debts").select(["amount_minor", "status"]).where("trip_id", "=", trip.trip_id).executeTakeFirst();
   const open = await ex.selectFrom("card_disputes").select((eb) => eb.fn.countAll<string>().as("n")).where("trip_id", "=", trip.trip_id).where("closed_at", "is", null).executeTakeFirstOrThrow();
   const c = trip.currency;
   return {
-    state: trip.card_state,
-    hold: trip.hold_amount_minor === null || trip.hold_amount_minor === undefined ? null : money(trip.hold_amount_minor, c),
-    captured: trip.card_captured_minor === null || trip.card_captured_minor === undefined ? null : money(trip.card_captured_minor, c),
+    state,
+    hold: hold === null ? null : money(hold, c),
+    captured: captured === null ? null : money(captured, c),
     availableOn: at(trip.card_available_on ?? null),
     refundQueued: money(refunds.queuedMinor, c),
     refundSent: money(refunds.sentMinor, c),
