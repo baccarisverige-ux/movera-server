@@ -450,6 +450,13 @@ describe("the driver's money", () => {
     const items = (await driver.get("/driver/trips?limit=50")).body["items"] as Json[];
     expect(items.find((t) => t["tripId"] === paid.tripId)?.["earned"]).toEqual(sek(30_000));
     expect(items.find((t) => t["tripId"] === unpaid.tripId)?.["earned"]).toEqual(sek(0));
+    // GET /driver/earnings: the period's net is what the payout pays, the paid fee included once.
+    const netOf = async () => ((await driver.get("/driver/earnings?period=day&currency=SEK")).body["periods"] as Json[]).reduce((sum, p) => sum + Number((p["net"] as Json)["amountMinor"]), 0);
+    const before = await netOf();
+    const third = await approvedClaim(10_000);
+    expect(await netOf()).toBe(before);
+    await rider.post(`/rider/cleaning-claims/${third.claimId}/pay`, {});
+    expect(await netOf()).toBe(before + 10_000);
   });
 
   it("a paid cleaning_fee entry is in the payout's amount (the driver gets all of it)", () => {

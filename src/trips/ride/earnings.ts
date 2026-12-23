@@ -50,7 +50,7 @@ export async function driverEarnings(ex: Executor, driverId: string, input: { pe
            ((start AT TIME ZONE ${tz} + ${`1 ${input.period}`}::interval) AT TIME ZONE ${tz}) AS end,
            coalesce(e.trips, 0) AS trips, coalesce(e.gross, 0) AS gross, coalesce(e.commission, 0) AS commission,
            coalesce(e.earnings, 0) AS earnings, coalesce(e.pickup, 0) AS pickup, coalesce(e.fees, 0) AS fees,
-           coalesce(e.tips, 0) AS tips, coalesce(e.adjustments, 0) AS adjustments, coalesce(e.bonus, 0) AS bonus, coalesce(e.credit, 0) AS credit,
+           coalesce(e.tips, 0) AS tips, coalesce(e.adjustments, 0) AS adjustments, coalesce(e.bonus, 0) AS bonus, coalesce(e.credit, 0) AS credit, coalesce(e.cleaning, 0) AS cleaning,
            coalesce(e.cash, 0) AS cash, coalesce(r.rides_completed, 0) AS rides_completed,
            coalesce(r.rides_cancelled, 0) AS rides_cancelled, coalesce(r.rides_no_show, 0) AS rides_no_show
       FROM e FULL JOIN r USING (start)
