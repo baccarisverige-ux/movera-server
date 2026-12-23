@@ -23,15 +23,24 @@ CREATE OR REPLACE FUNCTION earnings_entries_payee_stamp() RETURNS trigger LANGUA
 DECLARE
   ride_fleet text;
   ride_stamped boolean;
+  ride_payee text;
 BEGIN
   IF NEW.payee_stamped THEN
     RETURN NEW; -- the writer stamped it (a part of an entry keeps the entry's stamp)
   END IF;
   IF NEW.trip_id IS NOT NULL THEN
-    SELECT e.earned_fleet_id, e.payee_stamped INTO ride_fleet, ride_stamped FROM earnings_entries e
+    SELECT e.earned_fleet_id, e.payee_stamped, e.payee_fleet_id INTO ride_fleet, ride_stamped, ride_payee FROM earnings_entries e
      WHERE e.trip_id = NEW.trip_id AND e.driver_id = NEW.driver_id ORDER BY e.at, e.entry_id LIMIT 1;
     IF FOUND AND NOT ride_stamped THEN
       RETURN NEW; -- a ride from before this step: its later lines stay unstamped too (today's way)
+    END IF;
+    IF FOUND AND NEW.kind <> 'tip' THEN
+      -- Contract 0.18.255: a correction (refund taken back, lost dispute, hand fix on the ride) takes the ride entry's
+      -- stamp: his own cash ride stays his own, a company ride the company's. A tip is new money: the rule below.
+      NEW.earned_fleet_id := ride_fleet;
+      NEW.payee_fleet_id := ride_payee;
+      NEW.payee_stamped := true;
+      RETURN NEW;
     END IF;
   END IF;
   IF NOT FOUND OR NEW.trip_id IS NULL THEN
