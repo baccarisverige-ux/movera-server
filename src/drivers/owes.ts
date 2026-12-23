@@ -4,6 +4,10 @@ import type { Executor, Trx } from "../db/db.js";
 import { liveDocument, standardKey } from "../config/service.js";
 import { scheduleTimer } from "../jobs/timers.js";
 import { WITHDRAW_CASH } from "../dispatch/runtime/shared.js";
+import { PAID_AFTER_PAYOUT } from "./paidAfterPayout.js";
+
+// Kept exported from here so every old import still works (it lives in a leaf file: L-ADMIN-CLI-CYCLE).
+export { PAID_AFTER_PAYOUT };
 
 /**
  * S5 J8, contract v0.18.84 `debtModel.driverOwes` (owner Q-S5-1 "Both" 2026-11-12; 2026-11-13 14:22 "150 DT … admin can
@@ -25,14 +29,6 @@ const DEFAULTS = (contract as unknown as { configDefaults: { driverOwesLimit: Re
 
 /** The contract's own payout sum (admin/payouts.ts payoutLines): every amount, less the cash of trips and cash tips. */
 const PAYOUT_SUM = sql<string>`coalesce(sum(e.amount_minor - CASE WHEN e.kind IN ('trip', 'tip') THEN coalesce(e.cash_minor, 0) ELSE 0 END), 0)`;
-
-/**
- * J8b: "Driver paid Movera" money LINKED to payout `p` after it was made (driversOwing.ts), which is not in its amount:
- * his paid_to_movera entries of the payout less the payout's own paid_to_movera line (money that was already unlinked
- * when the row was made is inside Payout.amount and must not be counted a second time).
- */
-export const PAID_AFTER_PAYOUT = sql<string>`(coalesce((SELECT sum(x.amount_minor) FROM earnings_entries x WHERE x.payout_id = p.payout_id AND x.kind = 'paid_to_movera'), 0)
-  - coalesce((SELECT sum((l->>'amountMinor')::bigint) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p.lines) = 'array' THEN p.lines ELSE '[]'::jsonb END) l WHERE l->>'code' = 'paid_to_movera'), 0))`;
 
 /**
  * CountryRules.driverOwesLimit of the country standard (a zone's own value is ignored). Missing = the contract default
