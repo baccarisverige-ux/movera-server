@@ -148,6 +148,14 @@ describe("release 1a: whose money (supervisor point 2: all money of a member's t
     expect([await stampOf(ride), await stampOf(refund), await stampOf(tip)]).toEqual([own(fleetId), own(fleetId), company()]);
   });
 
+  it("L on 2d011af4: Movera's bonus and pickup pay on a member's pay-in-car ride, booked while he is a member, are the company's (not a correction)", async () => {
+    const tripId = await aRide();
+    const ride = await add(member, "trip", 17000, later(-2 * DAY), { cash: 20000, tripId });
+    const bonus = await add(member, "bonus", 5000, later(-DAY), { tripId });
+    const pickup = await add(member, "pickup_pay", 1500, later(-DAY), { tripId });
+    expect([await stampOf(ride), await stampOf(bonus), await stampOf(pickup)]).toEqual([own(fleetId), company(), company()]);
+  });
+
   it("Q61 (a): a refund taken back on a company card ride stays the company's, also after the leaving", async () => {
     const tripId = await aRide();
     const ride = await add(member, "trip", 17000, later(-2 * DAY), { tripId });
