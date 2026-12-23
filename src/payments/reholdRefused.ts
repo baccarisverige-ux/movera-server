@@ -1,5 +1,8 @@
 import { sql } from "kysely";
-import type { Db } from "../db/db.js";
+import type { Db, Executor } from "../db/db.js";
+import type { TripRow } from "../db/tripLog.js";
+import { hhmm } from "../alerts/kinds.js";
+import { renewalRefusals } from "./rideCard.js";
 import { touchTrip } from "../trips/commands.js";
 import { paymentMethodProblem } from "../trips/finish.js";
 import { notify } from "../notifications/service.js";
@@ -10,51 +13,53 @@ import { CARD_METHODS } from "./cardZone.js";
 import type { StripeCardApi } from "./stripe.js";
 
 /**
- * Owner decision 122 (row L-REHOLD-SILENT, 2026-12-23, money). A booked card ride gets ONE new hold about a day before
- * pickup (rideCard.renewHold). When the bank refuses it:
- *   - the rider is told at once, once per ride (card_hold_refused), and may choose another card (PATCH, switchMethod);
- *     a bank that wants a check keeps its own one notice (card_confirm_needed);
- *   - if the ride still has no hold that covers it 2 h before pickup, it is paid in the car at the same price
- *     (card_moved_to_car); booked under 2 h before, that move is at once and is the only notice;
- *   - a zone with no in-car method keeps the card and says so (card_hold_refused_no_car + alert rehold_no_car);
+ * Owner decision 122 (row L-REHOLD-SILENT, 2026-12-23, money; contract v0.18.252 cardPayments.renewalRefused). A booked
+ * card ride gets ONE new hold about a day before pickup (rideCard.renewHold). When the bank refuses it:
+ *   - the rider is told at once, once per ride (card_renewal_refused { tripId, payInCarAt }), and may choose another card
+ *     (PATCH, switchMethod); a bank that wants a check keeps its own one notice (card_confirm_needed);
+ *   - if no hold covers the ride at payInCarAt (pickup less 2 h), it is paid in the car at the same price
+ *     (card_renewal_pay_in_car { tripId }); refused under 2 h before: at once, and that is the only notice;
+ *   - noPayInCar is NOT decided (owner's question): a zone without pay in the car changes nothing, no rider notice,
+ *     one staff alert (rehold_no_car, server only);
  *   - the ride is never cancelled; old holds go to the release queue; a hold that answers after the move is given back.
- * The notice words are the server's until the contract step names them (D).
+ * TripProjection.cardRenewal { state, payInCarAt } is read from these facts (cardRenewalOf), on the rider and admin reads.
+ * Words: en decided by the owner (A 03:17); sv / fr are the server's until D's contract names them.
  */
 export const MOVE_TO_CAR_BEFORE_MS = 2 * 60 * 60 * 1000;
 type Lang = "en" | "sv" | "fr";
 type Words = { title: Record<Lang, string>; body: Record<Lang, string> };
-const WORDS: Record<"card_hold_refused" | "card_moved_to_car" | "card_hold_refused_no_car", Words> = {
-  card_hold_refused: {
-    title: { en: "Your card was declined", sv: "Ditt kort nekades", fr: "Votre carte a été refusée" },
-    body: { en: "Your bank declined the payment for your booked ride. Choose another card in the app. Otherwise you pay in the car, same price.", sv: "Din bank nekade betalningen för din bokade resa. Välj ett annat kort i appen. Annars betalar du i bilen, samma pris.", fr: "Votre banque a refusé le paiement de votre course réservée. Choisissez une autre carte dans l'application. Sinon, vous payez dans la voiture, au même prix." },
+const WORDS: Record<"card_renewal_refused" | "card_renewal_pay_in_car", Words> = {
+  card_renewal_refused: {
+    title: { en: "Your card was refused", sv: "Ditt kort nekades", fr: "Votre carte a été refusée" },
+    body: { en: "Choose another card by {time}. Otherwise you pay in the car.", sv: "Välj ett annat kort senast {time}. Annars betalar du i bilen.", fr: "Choisissez une autre carte avant {time}. Sinon, vous payez dans la voiture." },
   },
-  card_moved_to_car: {
+  card_renewal_pay_in_car: {
     title: { en: "You pay in the car", sv: "Du betalar i bilen", fr: "Vous payez dans la voiture" },
-    body: { en: "Your card could not be used for your booked ride. You pay in the car, same price. Your ride is still booked.", sv: "Ditt kort kunde inte användas för din bokade resa. Du betalar i bilen, samma pris. Din resa är fortfarande bokad.", fr: "Votre carte n'a pas pu être utilisée pour votre course réservée. Vous payez dans la voiture, au même prix. Votre course reste réservée." },
-  },
-  card_hold_refused_no_car: {
-    title: { en: "Your card was declined", sv: "Ditt kort nekades", fr: "Votre carte a été refusée" },
-    body: { en: "Your bank declined the payment for your booked ride, and paying in the car is not offered here. Choose another card in the app. Your ride is still booked.", sv: "Din bank nekade betalningen för din bokade resa, och betalning i bilen erbjuds inte här. Välj ett annat kort i appen. Din resa är fortfarande bokad.", fr: "Votre banque a refusé le paiement de votre course réservée, et le paiement dans la voiture n'est pas proposé ici. Choisissez une autre carte dans l'application. Votre course reste réservée." },
+    body: { en: "Your card was refused. Your ride stays booked, at the same price.", sv: "Ditt kort nekades. Din resa är fortfarande bokad, till samma pris.", fr: "Votre carte a été refusée. Votre course reste réservée, au même prix." },
   },
 };
+const payInCarAtOf = (pickup: Date): Date => new Date(pickup.getTime() - MOVE_TO_CAR_BEFORE_MS);
 
 type RideRef = { trip_id: string; rider_id: string; zone_id: string };
 
-/** One notice of this kind per ride, in her language, opening the ride. */
-async function tellOnce(db: Db, trip: RideRef, kind: keyof typeof WORDS, now: Date): Promise<void> {
+/** One notice of this kind per ride, in her language, opening the ride (the row is written before the push goes). */
+async function tellOnce(db: Db, trip: RideRef, kind: keyof typeof WORDS, data: Record<string, string>, now: Date, time?: Date): Promise<void> {
   const sent = await db.selectFrom("notifications").select("notification_id").where("subject_id", "=", trip.rider_id).where("kind", "=", kind).where("trip_id", "=", trip.trip_id).executeTakeFirst();
   if (sent) return;
   const lang = await noticeLanguage(db, { actor: "rider", id: trip.rider_id }, trip.zone_id);
-  const { texts, ...text } = noticeTexts(lang, (l) => ({ title: WORDS[kind].title[l], body: WORDS[kind].body[l] }));
-  await notify(db, { audience: "rider", subjectId: trip.rider_id, kind, ...text, deepLink: `movera-rider://trips/${trip.trip_id}`, tripId: trip.trip_id, data: { tripId: trip.trip_id, texts } }, now);
+  const zone = time ? await db.selectFrom("zones").select("time_zone").where("zone_id", "=", trip.zone_id).executeTakeFirst() : undefined;
+  const clock = time ? hhmm(time, zone?.time_zone ?? "Europe/Stockholm") : "";
+  const { texts: _texts, ...text } = noticeTexts(lang, (l) => ({ title: WORDS[kind].title[l], body: WORDS[kind].body[l].replace("{time}", clock) }));
+  await notify(db, { audience: "rider", subjectId: trip.rider_id, kind, ...text, deepLink: `movera-rider://trips/${trip.trip_id}`, tripId: trip.trip_id, data }, now);
 }
 
 /** The bank refused a booked ride's new hold (not a check): told at once, unless the move to the car is already due. */
 export async function tellHoldRefused(db: Db, trip: RideRef, now: Date): Promise<void> {
   const ride = await db.selectFrom("trips").select(["kind", "scheduled_at"]).where("trip_id", "=", trip.trip_id).executeTakeFirst();
   if (ride?.kind !== "scheduled" || !ride.scheduled_at) return;
-  if (ride.scheduled_at.getTime() - now.getTime() <= MOVE_TO_CAR_BEFORE_MS) return; // the move tells her
-  await tellOnce(db, trip, "card_hold_refused", now);
+  const payInCarAt = payInCarAtOf(ride.scheduled_at);
+  if (payInCarAt.getTime() <= now.getTime()) return; // the move tells her
+  await tellOnce(db, trip, "card_renewal_refused", { tripId: trip.trip_id, payInCarAt: payInCarAt.toISOString() }, now, payInCarAt);
 }
 
 /**
@@ -80,7 +85,7 @@ export async function moveRefusedToCar(db: Db, now: Date, limit: number): Promis
   for (const t of due) {
     try {
       if (await paymentMethodProblem(db, t.zone_id, "cash", ["cash"])) {
-        await tellOnce(db, t, "card_hold_refused_no_car", now);
+        // noPayInCar NOT decided: nothing changes, no rider notice; the staff are told once.
         await alertOnce(db, `rehold_no_car:${t.trip_id}`, { zoneId: t.zone_id, tripId: t.trip_id, title: "A booked ride's card was refused and this zone has no pay in the car", detail: `${t.trip_id}: the ride keeps the card; the end charges it off-session or opens a card debt` }, now);
         continue;
       }
@@ -97,7 +102,7 @@ export async function moveRefusedToCar(db: Db, now: Date, limit: number): Promis
       });
       if (!done) continue;
       moved++;
-      await tellOnce(db, t, "card_moved_to_car", now);
+      await tellOnce(db, t, "card_renewal_pay_in_car", { tripId: t.trip_id }, now);
     } catch (error) {
       console.warn(JSON.stringify({ msg: "card job: a refused booked ride was not moved to pay in the car; tried again next run", tripId: t.trip_id, error: (error as Error).message.slice(0, 200) }));
     }
@@ -132,4 +137,22 @@ export async function giveBackLateHolds(db: Db, card: StripeCardApi, now: Date, 
       console.warn(JSON.stringify({ msg: "card job: a late hold was not given back; tried again next run", opKey: op.op_key, error: (error as Error).message.slice(0, 200) }));
     }
   }
+}
+
+/**
+ * TripProjection.cardRenewal (contract v0.18.252): moved_to_pay_in_car once the server moved the ride (for the rest of
+ * the ride); refused / confirm_needed while a booked card ride's hold does not cover it and its new hold was refused
+ * (authentication_required = confirm_needed); absent otherwise, and gone once a new hold covers the ride.
+ */
+export async function cardRenewalOf(ex: Executor, trip: Pick<TripRow, "trip_id" | "kind" | "scheduled_at" | "card_state" | "hold_expires_at" | "payment_method">): Promise<{ state: "refused" | "confirm_needed" | "moved_to_pay_in_car"; payInCarAt: string } | null> {
+  if (trip.kind !== "scheduled" || !trip.scheduled_at) return null;
+  const payInCarAt = payInCarAtOf(trip.scheduled_at).toISOString();
+  const moved = await ex.selectFrom("trip_card_holds").select("payment_intent_id").where("trip_id", "=", trip.trip_id).where("change_id", "like", "to_car:%").executeTakeFirst();
+  if (moved && !CARD_METHODS.includes(trip.payment_method as never)) return { state: "moved_to_pay_in_car", payInCarAt };
+  if (trip.card_state !== "held" || !trip.hold_expires_at || !CARD_METHODS.includes(trip.payment_method as never)) return null;
+  if (trip.hold_expires_at.getTime() >= trip.scheduled_at.getTime() + 12 * 60 * 60 * 1000) return null;
+  const refused = await renewalRefusals(ex, trip.trip_id, trip.hold_expires_at);
+  if (refused.length === 0) return null;
+  const check = refused.some((o) => (o.result as { declineCode?: string } | null)?.declineCode === "authentication_required");
+  return { state: check ? "confirm_needed" : "refused", payInCarAt };
 }

@@ -1,3 +1,4 @@
+import { cardRenewalOf } from "../payments/reholdRefused.js";
 import { addTripNote, flagTrip, openTripCase, revealTripContact, tripNotes } from "./tripTools.js";
 import { needStripe, serverStripeStatus, type StripeApi } from "../payments/stripe.js";
 import { cardAdminRoutes, cardPaymentOf } from "./cardAdmin.js";
@@ -99,7 +100,9 @@ export async function adminTripRoutes(app: FastifyInstance, deps: AdminTripDeps)
     const roads = { ...(trip.route_polyline ? { routePolyline: trip.route_polyline } : {}), ...(leg ? { legRoute: leg } : {}) };
     // Fable 2 M8: the trip's card state (hold, captured, refunds queued / sent, card debt, open disputes).
     const cardPayment = await cardPaymentOf(deps.db, trip);
-    return { ...(await withDriverPosition(deps.db, trip, tripProjection(trip, "admin", { now: now(), leg: true }), now())), ...roads, ...(radarZoneSend ? { radarZoneSend } : {}), ...(cardPayment ? { cardPayment } : {}) };
+    // Contract 0.18.252 (owner decision 122): TripProjection.cardRenewal on the admin's read too.
+    const cardRenewal = await cardRenewalOf(deps.db, trip);
+    return { ...(await withDriverPosition(deps.db, trip, tripProjection(trip, "admin", { now: now(), leg: true }), now())), ...roads, ...(radarZoneSend ? { radarZoneSend } : {}), ...(cardPayment ? { cardPayment } : {}), ...(cardRenewal ? { cardRenewal } : {}) };
   });
   app.get(`${API_PREFIX}/admin/trips/:tripId/offers`, async (request) => {
     const who = await authenticateAdmin(request, guard, "trips.read");
