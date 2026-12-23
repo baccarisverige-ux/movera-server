@@ -191,8 +191,8 @@ describe("release 1a: whose money (supervisor point 2: all money of a member's t
   });
 });
 
-describe("release 1a: no split yet; the week waits as today", () => {
-  it("the week of joining: as today (the weekly job cuts at the joining, #482), no payee split; the company part waits", async () => {
+describe("release 1b: the week of joining is split", () => {
+  it("the week of joining: cut at the joining (#482); the company part is a split payout of the company and waits", async () => {
     await account(member);
     await inCompany(member, null);
     await add(member, "trip", 3000, later(-15 * DAY));
@@ -200,26 +200,24 @@ describe("release 1a: no split yet; the week waits as today", () => {
     await add(member, "trip", 7000, later(-15 * DAY + 7_200_000));
     await db().transaction().execute((trx) => closePeriods(trx, sim.clock.now));
     const rows = await db().selectFrom("payouts").select(["payout_id", "amount_minor", "payee_fleet_id", "payee_split"]).where("driver_id", "=", member.id).where("status", "=", "pending").execute();
-    expect(rows.map((r) => [Number(r.amount_minor), r.payee_fleet_id, r.payee_split]).sort()).toEqual([[3000, null, false], [7000, null, false]]);
+    expect(rows.map((r) => [Number(r.amount_minor), r.payee_fleet_id, r.payee_split]).sort()).toEqual([[3000, null, true], [7000, fleetId, true]]);
     for (const m of [0, 1]) await cardJobRun(db(), later(m * MIN));
     expect(sent(rows.find((r) => Number(r.amount_minor) === 7000)!.payout_id)).toEqual([]);
+    expect(sent(rows.find((r) => Number(r.amount_minor) === 3000)!.payout_id)).toHaveLength(1);
   });
 
-  it("the older server's insert on this database: ON CONFLICT names payouts_weekly_once, which stays", async () => {
-    const insert = () => sql`INSERT INTO payouts (payout_id, driver_id, currency, amount_minor, lines, trip_count, source, period_start, period_end, created_at)
-      VALUES (${newId("pyt", sim.clock.now.getTime() + ++n)}, ${member.id}, 'SEK', 100, '[]', 0, 'weekly', '2020-01-06T07:00:00Z', '2020-01-13T07:00:00Z', now())
-      ON CONFLICT (driver_id, period_start, currency) WHERE source = 'weekly' DO NOTHING`.execute(db());
-    await insert();
-    await insert();
-    const rows = await db().selectFrom("payouts").select("payout_id").where("driver_id", "=", member.id).where("period_start", "=", new Date("2020-01-06T07:00:00Z")).execute();
-    expect(rows).toHaveLength(1);
-    await db().deleteFrom("payouts").where("payout_id", "=", rows[0]!.payout_id).execute();
+  it("on the 1b database the insert names no index (1a and 1b code): one payout per payee and period, a second of the same payee is ignored", async () => {
+    const insert = (payee: string | null) => sql`INSERT INTO payouts (payout_id, driver_id, currency, amount_minor, lines, trip_count, source, period_start, period_end, created_at, payee_fleet_id, payee_split)
+      VALUES (${newId("pyt", sim.clock.now.getTime() + ++n)}, ${member.id}, 'SEK', 100, '[]', 0, 'weekly', '2020-01-06T07:00:00Z', '2020-01-13T07:00:00Z', now(), ${payee}, true)
+      ON CONFLICT DO NOTHING`.execute(db());
+    for (const payee of [null, fleetId, null, fleetId]) await insert(payee);
+    const rows = await db().selectFrom("payouts").select(["payout_id", "payee_fleet_id"]).where("driver_id", "=", member.id).where("period_start", "=", new Date("2020-01-06T07:00:00Z")).execute();
+    expect(rows.map((r) => r.payee_fleet_id).sort()).toEqual([fleetId, null].sort());
+    await db().updateTable("payouts").set({ source: "manual" }).where("payout_id", "in", rows.map((r) => r.payout_id)).execute();
   });
 });
 
-describe("release 1a's code on release 1b's database (new index, old one gone, split payouts waiting)", () => {
-  const toB = () => sql`CREATE UNIQUE INDEX IF NOT EXISTS payouts_weekly_once_payee ON payouts (driver_id, period_start, currency, (coalesce(payee_fleet_id, ''))) WHERE source = 'weekly'; DROP INDEX IF EXISTS payouts_weekly_once`.execute(db());
-  const backToA = () => sql`UPDATE payouts SET source = 'manual' WHERE payee_split AND source = 'weekly'; CREATE UNIQUE INDEX IF NOT EXISTS payouts_weekly_once ON payouts (driver_id, period_start, currency) WHERE source = 'weekly'; DROP INDEX IF EXISTS payouts_weekly_once_payee`.execute(db());
+describe("release 1b: split payouts waiting (the payee decides)", () => {
   const splitPayout = async (payee: string | null, amountMinor: number, entryIds: string[]) => {
     const payoutId = newId("pyt", sim.clock.now.getTime() + ++n);
     await db().insertInto("payouts").values({ payout_id: payoutId, driver_id: member.id, zone_id: "Z001", currency: "SEK", amount_minor: amountMinor, lines: JSON.stringify([]), trip_count: 1, source: "weekly", status: "pending", period_start: new Date("2026-01-05T07:00:00Z"), period_end: new Date("2026-01-12T07:00:00Z"), note: null, created_by: null, created_at: sim.clock.now, payee_fleet_id: payee, payee_split: true }).execute();
@@ -228,48 +226,39 @@ describe("release 1a's code on release 1b's database (new index, old one gone, s
   };
 
   it("the own split payout of a member is sent; the company's waits, Mark as paid 409 while he is a member; the weekly job still runs", async () => {
-    await toB();
-    try {
-      await account(member);
-      const ownId = await splitPayout(null, 1200, [await add(member, "trip", 1200, new Date("2026-01-06T10:00:00Z"), { cash: 5000 })]);
-      const companyId = await splitPayout(fleetId, 7000, [await add(member, "trip", 7000, new Date("2026-01-06T11:00:00Z"))]);
-      for (const m of [0, 1, 2]) await cardJobRun(db(), later(m * MIN));
-      expect(sent(ownId)).toHaveLength(1);
-      expect(sent(companyId)).toEqual([]);
-      const mark = await admin.post(`/admin/payouts/${companyId}/paid`, { reason: "Paid the company by bank transfer" });
-      expect([mark.status, mark.body["reason"]]).toEqual([409, REASON]);
-      await add(member, "trip", 500, later(-15 * DAY));
-      await db().transaction().execute((trx) => closePeriods(trx, sim.clock.now));
-    } finally {
-      await backToA();
-    }
+    await account(member);
+    const ownId = await splitPayout(null, 1200, [await add(member, "trip", 1200, new Date("2026-01-06T10:00:00Z"), { cash: 5000 })]);
+    const companyId = await splitPayout(fleetId, 7000, [await add(member, "trip", 7000, new Date("2026-01-06T11:00:00Z"))]);
+    for (const m of [0, 1, 2]) await cardJobRun(db(), later(m * MIN));
+    expect(sent(ownId)).toHaveLength(1);
+    expect(sent(companyId)).toEqual([]);
+    const mark = await admin.post(`/admin/payouts/${companyId}/paid`, { reason: "Paid the company by bank transfer" });
+    expect([mark.status, mark.body["reason"]]).toEqual([409, REASON]);
+    await add(member, "trip", 500, later(-15 * DAY));
+    await db().transaction().execute((trx) => closePeriods(trx, sim.clock.now));
   });
 
   it("after the leaving (supervisor point 4: the payee decides, never the entries' time): own split payout sent, company split payout marked paid to the company", async () => {
-    await toB();
-    try {
-      await account(member);
-      const inStay = new Date(sim.clock.now.getTime() - DAY);
-      const ownId = await splitPayout(null, 1200, [await add(member, "trip", 1200, inStay, { cash: 5000 })]);
-      const companyId = await splitPayout(fleetId, 7000, [await add(member, "trip", 7000, inStay)]);
-      expect((await member.post("/driver/fleet/leave", {})).status).toBe(200);
-      expect((await admin.post(`/admin/drivers/${member.id}/payout-hold`, { held: false, reason: "The rest is the driver's" })).status).toBe(200);
-      for (const m of [0, 1, 2]) await cardJobRun(db(), later(m * MIN));
-      expect(sent(ownId)).toHaveLength(1);
-      expect(sent(companyId)).toEqual([]);
-      const res = await admin.post(`/admin/payouts/${companyId}/paid`, { reason: "Paid the company by bank transfer" });
-      expect(res.status, JSON.stringify(res.body)).toBe(200);
-      const line = await db().selectFrom("admin_audit").select("detail").where("action", "=", "payout.paid").where("target_id", "=", companyId).executeTakeFirstOrThrow();
-      expect(line.detail).toMatchObject({ fleetId });
-    } finally {
-      await backToA();
-    }
+    await account(member);
+    const inStay = new Date(sim.clock.now.getTime() - DAY);
+    const ownId = await splitPayout(null, 1200, [await add(member, "trip", 1200, inStay, { cash: 5000 })]);
+    const companyId = await splitPayout(fleetId, 7000, [await add(member, "trip", 7000, inStay)]);
+    expect((await member.post("/driver/fleet/leave", {})).status).toBe(200);
+    expect((await admin.post(`/admin/drivers/${member.id}/payout-hold`, { held: false, reason: "The rest is the driver's" })).status).toBe(200);
+    for (const m of [0, 1, 2]) await cardJobRun(db(), later(m * MIN));
+    expect(sent(ownId)).toHaveLength(1);
+    expect(sent(companyId)).toEqual([]);
+    const res = await admin.post(`/admin/payouts/${companyId}/paid`, { reason: "Paid the company by bank transfer" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const line = await db().selectFrom("admin_audit").select("detail").where("action", "=", "payout.paid").where("target_id", "=", companyId).executeTakeFirstOrThrow();
+    expect(line.detail).toMatchObject({ fleetId });
   });
 });
 
 describe("release 1b: one weekly payout per payee (0232; split on)", () => {
   it("a member's week: the company's card ride and wallet part in the company's payout, his cash debt in his own, one period", async () => {
     await account(member);
+    await db().updateTable("payouts").set({ source: "manual" }).where("driver_id", "=", member.id).execute(); // earlier tests' weeks
     const at = later(-15 * DAY + 7_200_000);
     const card = await add(member, "trip", 16000, at);
     const mixedId = newId("ern", sim.clock.now.getTime() + ++n);
@@ -279,8 +268,9 @@ describe("release 1b: one weekly payout per payee (0232; split on)", () => {
     expect(rows.map((r) => [r.payee_fleet_id, r.payee_split, Number(r.amount_minor)]).sort()).toEqual([[fleetId, true, 20000], [null, true, -3880]].sort());
     expect(new Set(rows.map((r) => r.period_start!.getTime())).size).toBe(1);
     // Every entry belongs to exactly one payout; the money of the ride is whole (own + company = its net 120).
-    const linked = await db().selectFrom("earnings_entries").select(["payout_id", "amount_minor", "cash_minor"]).where("driver_id", "=", member.id).execute();
-    expect(linked.every((e) => e.payout_id !== null)).toBe(true);
+    const unlinked = await db().selectFrom("earnings_entries").select("entry_id").where("driver_id", "=", member.id).where("payout_id", "is", null).where("at", ">", new Date(0)).execute();
+    expect(unlinked).toEqual([]);
+    const linked = await db().selectFrom("earnings_entries").select(["payout_id", "amount_minor", "cash_minor"]).where("payout_id", "in", rows.map((r) => r.payout_id)).execute();
     expect(linked.reduce((s, e) => s + Number(e.amount_minor) - Number(e.cash_minor ?? 0), 0)).toBe(16000 + 120);
     expect((await stampOf(card)).payee_fleet_id).toBe(fleetId);
   });

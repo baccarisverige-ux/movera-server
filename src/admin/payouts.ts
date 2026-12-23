@@ -164,7 +164,7 @@ export async function makePayouts(trx: Trx, input: { driverId: string; from: Dat
   const entries = await trx
     .selectFrom("earnings_entries as e")
     .leftJoin("trips as t", "t.trip_id", "e.trip_id")
-    .select(["e.entry_id", "e.kind", "e.currency", "e.amount_minor", "e.cash_minor", "t.fare_lines", "e.payee_fleet_id", "e.payee_stamped"])
+    .select(["e.entry_id", "e.kind", "e.currency", "e.amount_minor", "e.cash_minor", "t.fare_lines", "e.payee_fleet_id", "e.payee_stamped", "e.own_net_minor", "e.trip_id", "e.at", "e.earned_fleet_id"])
     .where("e.driver_id", "=", input.driverId)
     .where("e.payout_id", "is", null)
     .where("e.at", ">=", input.entriesFrom ?? input.from)
@@ -178,6 +178,25 @@ export async function makePayouts(trx: Trx, input: { driverId: string; from: Dat
   // the week of joining or leaving is cut at that moment. A period with an entry from before the stamp is never guessed:
   // it is made as today, one payout per currency, not split.
   const split = SPLIT_BY_PAYEE && entries.every((e) => e.payee_stamped);
+  if (split) {
+    // Release 1b: a member's pay-in-car ride with a wallet or card part (own_net_minor, 0230) has two owners. The ride
+    // line stays the driver's own (his cash, and the fee on it as his debt: amount = cash + own share); the rest of its
+    // net goes to a new line of the same ride and time for the company (kind adjustment, so the ride is counted once,
+    // and no new trip line: earnings_once_per_trip). The ride's total stays whole.
+    let part = 0;
+    for (const e of [...entries]) {
+      const company = e.payee_fleet_id;
+      if (e.own_net_minor === null || company === null) continue;
+      const cash = Number(e.cash_minor ?? 0);
+      const ownNet = Number(e.own_net_minor);
+      const companyNet = Number(e.amount_minor) - cash - ownNet;
+      await trx.updateTable("earnings_entries").set({ amount_minor: cash + ownNet, payee_fleet_id: null, own_net_minor: null }).where("entry_id", "=", e.entry_id).execute();
+      const partId = newId("ern", e.at.getTime() + ++part);
+      await trx.insertInto("earnings_entries").values({ entry_id: partId, driver_id: input.driverId, trip_id: e.trip_id, kind: "adjustment", currency: e.currency, amount_minor: companyNet, gross_minor: null, commission_minor: null, cash_minor: 0, payout_id: null, at: e.at, earned_fleet_id: e.earned_fleet_id, payee_fleet_id: company, payee_stamped: true }).execute();
+      Object.assign(e, { amount_minor: String(cash + ownNet), payee_fleet_id: null, own_net_minor: null });
+      entries.push({ ...e, entry_id: partId, kind: "adjustment", amount_minor: String(companyNet), cash_minor: "0", payee_fleet_id: company, fare_lines: null });
+    }
+  }
   const groups = new Map<string, { currency: string; payee: string | null; list: typeof entries }>();
   for (const e of entries) {
     const payee = split ? e.payee_fleet_id : null;
@@ -216,7 +235,7 @@ export async function makePayouts(trx: Trx, input: { driverId: string; from: Dat
         payee_fleet_id: payee,
         payee_split: split,
       })
-      // payouts_weekly_once_payee (0230): one weekly payout per driver, period, currency and payee.
+      // payouts_weekly_once_payee (0232): one weekly payout per driver, period, currency and payee.
       .onConflict((c) => c.doNothing())
       .returningAll()
       .executeTakeFirst();
@@ -426,11 +445,11 @@ async function stayCuts(ex: Executor, driverId: string): Promise<number[]> {
 }
 
 /**
- * Release 1a (supervisor NO on #486, leading 2026-12-23 08:53): entries are stamped, payouts are NOT split yet. The
- * split needs one weekly payout per payee (index payouts_weekly_once_payee), which comes with release 1b, when no older
- * server runs beside it any more. Until then this stays false; the readers below already understand a split payout.
+ * Release 1b (supervisor NO on #486, point 1): one weekly payout per payee (index payouts_weekly_once_payee, 0232),
+ * since 1a (0230, stamps only) is live and no older server runs beside it. A period with an entry from before the
+ * stamp is never guessed: it is made as before, not split.
  */
-export const SPLIT_BY_PAYEE = false;
+export const SPLIT_BY_PAYEE = true;
 
 /** One driver's payouts: every ended period from the oldest unpaid entry on. Returns the payouts made. */
 export async function closeDriverPeriods(trx: Trx, row: PayoutDriverRow, now: Date, cache: PayoutScheduleCache = newPayoutScheduleCache()): Promise<number> {
