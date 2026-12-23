@@ -474,7 +474,9 @@ describe("the driver's money", () => {
     await rider.post(`/rider/cleaning-claims/${paid.claimId}/pay`, {});
     await approvedClaim(20_000); // approved, never paid: no entry, nothing in the payout
     await sim.advance(1);
-    const open = await db().selectFrom("earnings_entries").select(["kind", "amount_minor", "cash_minor", "trip_id"]).where("driver_id", "=", driver.id).where("payout_id", "is", null).execute();
+    // The payout covers entries up to now; earlier tests' jobs ran days ahead and booked theirs later (not in this one).
+    const open = await db().selectFrom("earnings_entries").select(["kind", "amount_minor", "cash_minor", "trip_id"]).where("driver_id", "=", driver.id).where("payout_id", "is", null).where("at", "<", sim.clock.now).execute();
+    const later = await db().selectFrom("earnings_entries").select(["kind", "amount_minor"]).where("driver_id", "=", driver.id).where("payout_id", "is", null).where("at", ">=", sim.clock.now).execute();
     const fees = open.filter((e) => (e.kind as string) === "cleaning_fee");
     expect(fees.filter((e) => e.trip_id === paid.tripId).map((e) => Number(e.amount_minor))).toEqual([30_000]);
     const feeSum = fees.reduce((sum, e) => sum + Number(e.amount_minor), 0);
@@ -488,6 +490,8 @@ describe("the driver's money", () => {
     expect(lines.filter((l) => l.code === "cleaning_fee")).toEqual([{ code: "cleaning_fee", amountMinor: feeSum }]);
     // Once: the entry is now in that payout, and a second payout over the same time has nothing to pay.
     expect((await db().selectFrom("earnings_entries").select("payout_id").where("trip_id", "=", paid.tripId).where("kind", "=", "cleaning_fee" as never).executeTakeFirstOrThrow()).payout_id).toBe(row.payout_id);
+    // The entries dated after the payout's end are still open, waiting for the next payout.
+    expect((await db().selectFrom("earnings_entries").select("entry_id").where("driver_id", "=", driver.id).where("payout_id", "is", null).execute()).length).toBe(later.length);
     const again = await owner.post("/admin/payouts", { driverId: driver.id, from, to: sim.clock.now.toISOString(), approvalAware: true });
     expect(again.status).toBe(409);
     expect(again.body["reason"]).toBe("nothing_to_pay");
