@@ -711,17 +711,26 @@ export async function renewHold(db: Db, card: StripeCardApi, trip: HeldTrip, now
  * Payment audit 6: a going card ride with a driver and nothing held, whose price rose above the part Movera credit pays
  * (paid waiting, credit spent elsewhere): price + zone % of the card part is held off-session, once per amount. Refused =
  * no hold (never tried again for that amount); the end charges the card or opens the debt.
+ * L-TWO-HOLDS: a dearer route or a raise asks for its own hold in the same seconds. While that one is out, or once it is on
+ * the ride, this one is not placed, or is given back (`unused`: its key is used up, so the next one has a new key).
  */
+const extraUnderWay = async (ex: Executor, tripId: string, now: Date): Promise<boolean> =>
+  (await ex.selectFrom("card_ops as o").select("o.op_key").where("o.ref_id", "=", tripId).where("o.kind", "=", "hold_extra").where("o.status", "in", ["pending", "done"]).where("o.created_at", ">", new Date(now.getTime() - ORPHAN_AFTER_MS))
+    .where(sql<boolean>`NOT EXISTS (SELECT 1 FROM trip_card_holds h WHERE h.payment_intent_id = o.stripe_id)`).limit(1).executeTakeFirst()) !== undefined;
+const extrasHeld = async (ex: Executor, tripId: string, now: Date): Promise<number> =>
+  (await ex.selectFrom("trip_card_holds").select("amount_minor").where("trip_id", "=", tripId).where("status", "=", "held").where("hold_expires_at", ">", now).execute()).reduce((sum, x) => sum + Number(x.amount_minor), 0);
 async function holdMissing(db: Db, card: StripeCardApi, now: Date, limit: number): Promise<void> {
   const going = await db.selectFrom("trips").selectAll().where("card_state", "is", null).where("payment_intent_id", "is", null).where("payment_method", "in", [...CARD_METHODS]).where("payment_method_id", "is not", null).where("driver_id", "is not", null).where("ended_at", "is", null)
     .where(sql<boolean>`fare_minor - coalesce(wallet_applied_minor, 0) > 0`).where(notBackedOff(sql<string>`trips.trip_id`, now)).orderBy("created_at").limit(limit).execute();
   await each(db, now, going, (t) => t.trip_id, async (trip) => {
     const due = cardPays(trip);
-    const extras = await db.selectFrom("trip_card_holds").select("amount_minor").where("trip_id", "=", trip.trip_id).where("status", "=", "held").where("hold_expires_at", ">", now).execute();
-    const cover = extras.reduce((sum, x) => sum + Number(x.amount_minor), 0);
+    if (await extraUnderWay(db, trip.trip_id, now)) return false;
+    const cover = await extrasHeld(db, trip.trip_id, now);
     const amount = holdAmountOf(due, await holdPercentOf(db, trip.zone_id)) - cover;
     if (due <= cover || !chargeable(amount, trip.currency) || !(await tripWalletOffSessionAllowed(db, trip.trip_id))) return false;
-    const key = `ride_hold_late:${trip.trip_id}:${amount}`;
+    const base = `ride_hold_late:${trip.trip_id}:${amount}`;
+    const unused = await db.selectFrom("card_ops").select("op_key").where("ref_id", "=", trip.trip_id).where("kind", "=", "hold").where("status", "=", "declined").where(sql<boolean>`starts_with(op_key, ${base}) AND result->>'unused' = 'true'`).execute();
+    const key = unused.length > 0 ? `${base}:u${unused.length}` : base;
     const customerId = await customerOf(db, card, trip.rider_id, now);
     const answer = (i: CardIntent | (StoredIntentLike & { captureBefore?: Date })): OpAnswer => ({ id: i.id, ok: i.status === "requires_capture", result: { captureBefore: i.captureBefore?.toISOString() ?? null } });
     const op = await stripeOnce(db, { key, kind: "hold", ref: trip.trip_id }, now,
@@ -737,10 +746,14 @@ async function holdMissing(db: Db, card: StripeCardApi, now: Date, limit: number
       const row = await trx.selectFrom("trips").select(["card_state", "payment_intent_id", "ended_at", "payment_method_id"]).where("trip_id", "=", trip.trip_id).forUpdate().executeTakeFirst();
       if (row?.payment_intent_id === intentId) return true; // recorded by an earlier run
       if (!row || row.card_state || row.payment_intent_id || row.ended_at !== null || row.payment_method_id !== trip.payment_method_id) return false;
+      if ((await extrasHeld(trx, trip.trip_id, now)) !== cover || (await extraUnderWay(trx, trip.trip_id, now))) return false;
       await trx.updateTable("trips").set({ payment_intent_id: intentId, hold_amount_minor: amount, hold_expires_at: holdEnd, card_state: "held", payment_status: "authorized" }).where("trip_id", "=", trip.trip_id).execute();
       return true;
     });
-    if (!taken) await cancelLogged(card, intentId);
+    if (!taken) {
+      await cancelLogged(card, intentId);
+      await db.updateTable("card_ops").set({ status: "declined", result: JSON.stringify({ unused: true }) }).where("op_key", "=", key).execute();
+    }
     return taken;
   });
 }
