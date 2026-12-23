@@ -49,6 +49,12 @@ const PORT = Number(arg("port", "18181"));
 const TARGET_MS = Number(arg("target-ms", "5000"));
 const OUT = arg("out", "");
 const KEEP = process.argv.includes("--keep");
+// S4b (owner 2026-12-23): the busiest hour with the whole ride at the same moment. After an accept the ride is finished
+// (head to pickup, arrive, board, start, complete), or cancelled by the rider (part of them in the same instant as the
+// accept), or cancelled by the driver; part of the accepts are a double tap (the same accept sent twice at once). The
+// timer job runs in the started server as always. At the end it reads, from the database: double accepts, stuck rides,
+// statements slower than 200 ms (pg_stat_statements, when the server has it), lock waits (sampled) and deadlocks.
+const S4B = process.argv.includes("--s4b");
 const ADMIN_URL = process.env.LOADTEST_ADMIN_URL;
 checkTarget(ADMIN_URL, DB, process.env); // guard (a)
 const MAY_DROP = dropAllowed(process.argv, DB); // guard (b)
@@ -122,6 +128,7 @@ const as = await db.transaction().execute((trx) => startSession(trx, { jwtSecret
 const adminToken = signAccessToken({ sub: adminId, actor: "admin", sid: as.sessionId, zones: ["*"], role: "super", perms }, JWT, 12 * 3600, t0);
 console.log(`seeded ${drivers.length} drivers, ${riders.length} riders`);
 
+let result_s4b = null;
 /* ------------------------------------------------------------ server */
 const server = spawn(process.execPath, [path.join(DIST, "main.js")], {
   // guard (c): allow-listed inherited variables only, never a copy of this process's environment
@@ -160,6 +167,7 @@ async function call(token, method, p, body, ep) {
   m.sent++;
   (m.http[ep] ??= []).push(performance.now() - t);
   m.status[status] = (m.status[status] ?? 0) + 1;
+  if (S4B) ((m.byEndpoint ??= {})[ep] ??= {})[status] = (m.byEndpoint[ep][status] ?? 0) + 1;
   return { status, json };
 }
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -190,6 +198,7 @@ async function driverAct() {
   const list = await call(d.token, "GET", "/driver/offers", null, "GET /driver/offers");
   const offer = list.json?.items?.[0];
   if (!offer) return;
+  if (S4B && Math.random() < 0.7) return s4bAccept(d, offer);
   if (Math.random() < 0.5) {
     const a = await call(d.token, "POST", `/offers/${offer.offerId}/accept`, { expectedVersion: offer.version }, "POST accept");
     if (a.status === 200) {
@@ -204,6 +213,101 @@ async function driverAct() {
     }
   } else await call(d.token, "POST", `/offers/${offer.offerId}/decline`, { expectedVersion: offer.version, reasonCode: "too_far" }, "POST decline");
 }
+/* ------------------------------------------------------------ S4b: the whole ride, at the same moment */
+const S = { flows: {}, outcome: {}, lockWaitsMax: 0, lockWaits: [] };
+const count = (o, k) => (o[k] = (o[k] ?? 0) + 1);
+const tripOf = async (token, tripId) => (await call(token, "GET", `/trips/${tripId}`, null, "GET trip")).json;
+async function step(d, tripId, p, body = {}) {
+  const t = await tripOf(d.token, tripId);
+  if (!t?.version) return { status: 0 };
+  return call(d.token, "POST", `/trips/${tripId}/${p}`, { ...body, expectedVersion: t.version }, `POST ${p}`);
+}
+async function s4bAccept(d, offer) {
+  const rider = myTrips.find((m) => m.id === offer.tripId)?.rider;
+  const accept = () => call(d.token, "POST", `/offers/${offer.offerId}/accept`, { expectedVersion: offer.version }, "POST accept");
+  const x = Math.random();
+  let a;
+  if (x < 0.1) {
+    // Double tap: the same accept twice at once (two keys, as two taps).
+    count(S.flows, "double_tap");
+    const [one, two] = await Promise.all([accept(), accept()]);
+    a = one.status === 200 ? one : two;
+    if (one.status === 200 && two.status === 200) count(S.outcome, "double_tap_both_200");
+  } else if (x < 0.25 && rider) {
+    // The rider cancels in the same instant as the accept.
+    count(S.flows, "accept_and_rider_cancel_at_once");
+    const t = await tripOf(rider.token, offer.tripId);
+    const [acc, can] = await Promise.all([accept(), t?.version ? call(rider.token, "POST", `/trips/${offer.tripId}/cancel`, { expectedVersion: t.version, reasonCode: "plans_changed" }, "POST rider cancel") : { status: 0 }]);
+    count(S.outcome, `race_accept_${acc.status}_cancel_${can.status}`);
+    if (acc.status !== 200 || can.status === 200) return void (rider.busyUntil = 0);
+    a = acc; // the accept won: the ride goes on as any other
+  } else a = await accept();
+  if (a.status !== 200) return void count(S.outcome, `accept_${a.status}`);
+  const y = Math.random();
+  if (y < 0.2 && rider) {
+    count(S.flows, "rider_cancel_after_accept");
+    await sleep(Math.random() * 3000);
+    const t = await tripOf(rider.token, offer.tripId);
+    const c = t?.version ? await call(rider.token, "POST", `/trips/${offer.tripId}/cancel`, { expectedVersion: t.version, reasonCode: "plans_changed" }, "POST rider cancel") : { status: 0 };
+    rider.busyUntil = 0;
+    return void count(S.outcome, `rider_cancel_${c.status}`);
+  }
+  if (y < 0.3) {
+    count(S.flows, "driver_cancel_before_start");
+    await sleep(Math.random() * 3000);
+    if (rider && Math.random() < 0.4) {
+      // The rider and the driver cancel in the same instant.
+      count(S.flows, "rider_and_driver_cancel_at_once");
+      const t = await tripOf(d.token, offer.tripId);
+      if (!t?.version) return void (rider.busyUntil = 0);
+      const [dc, rc] = await Promise.all([
+        call(d.token, "POST", `/trips/${offer.tripId}/cancel`, { expectedVersion: t.version, reasonCode: "vehicle_issue_before_start" }, "POST cancel"),
+        call(rider.token, "POST", `/trips/${offer.tripId}/cancel`, { expectedVersion: t.version, reasonCode: "plans_changed" }, "POST rider cancel"),
+      ]);
+      rider.busyUntil = 0;
+      return void count(S.outcome, `both_cancel_driver_${dc.status}_rider_${rc.status}`);
+    }
+    const c = await step(d, offer.tripId, "cancel", { reasonCode: "vehicle_issue_before_start" });
+    if (rider) rider.busyUntil = 0;
+    return void count(S.outcome, `driver_cancel_${c.status}`);
+  }
+  count(S.flows, "finish");
+  const trip = await tripOf(d.token, offer.tripId);
+  const pickup = trip?.pickup ?? trip?.trip?.pickup;
+  const dropoff = trip?.dropoff ?? trip?.trip?.dropoff;
+  const fix = (at) => call(d.token, "POST", "/driver/location", { fixes: [{ lat: at.lat, lng: at.lng, accuracy: 5, measuredAt: new Date().toISOString() }] }, "POST /driver/location");
+  for (const p of ["head-to-pickup", "arrive", "board", "start", "complete"]) {
+    if (p === "arrive" && pickup) await fix(pickup);
+    if (p === "complete" && dropoff) await fix(dropoff);
+    await sleep(500 + Math.random() * 1500);
+    let r;
+    if (p === "complete" && Math.random() < 0.25) {
+      // Double tap on complete: the same command twice at once (two keys).
+      count(S.flows, "complete_double_tap");
+      const t = await tripOf(d.token, offer.tripId);
+      const both = await Promise.all([0, 1].map(() => call(d.token, "POST", `/trips/${offer.tripId}/complete`, { expectedVersion: t?.version }, "POST complete")));
+      if (both.every((b) => b.status === 200)) count(S.outcome, "complete_double_tap_both_200");
+      r = both.find((b) => b.status === 200) ?? both[0];
+    } else r = await step(d, offer.tripId, p);
+    if (r.status === 409 && (p === "arrive" || p === "complete") && (pickup || dropoff)) {
+      // One more fix a moment later (a GPS jump may be filtered), then once more.
+      await sleep(1500);
+      await fix(p === "arrive" ? pickup : dropoff);
+      r = await step(d, offer.tripId, p);
+      if (r.status === 200) count(S.outcome, `${p}_after_second_fix`);
+    }
+    if (r.status !== 200) {
+      count(S.outcome, `${p}_${r.status}${r.json?.reason ? `_${r.json.reason}` : ""}`);
+      // The tool leaves no ride half done: the driver cancels it (before start) so the end check sees only the server's.
+      if (["head-to-pickup", "arrive", "board"].includes(p)) await step(d, offer.tripId, "cancel", { reasonCode: "other_before_start" });
+      if (rider) rider.busyUntil = 0;
+      return;
+    }
+  }
+  if (rider) rider.busyUntil = 0;
+  count(S.outcome, "completed");
+}
+
 async function riderAct() {
   const r = pick(riders);
   if (Math.random() < 0.7) return call(r.token, "GET", `/rider/nearby-vehicles?lat=${CENTER.lat}&lng=${CENTER.lng}`, null, "GET nearby");
@@ -228,6 +332,15 @@ async function runStep(name, rate, seconds) {
       P().overdue.push(r.rows[0].n);
     } catch { /* sample or stream lost: skip */ }
   }, 5000);
+  const lockSampler = S4B
+    ? setInterval(async () => {
+        try {
+          const r = await pool.query("SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted");
+          S.lockWaitsMax = Math.max(S.lockWaitsMax, r.rows[0].n);
+          if (r.rows[0].n > 0) S.lockWaits.push(r.rows[0].n);
+        } catch { /* sample lost: skip */ }
+      }, 500)
+    : null;
   const inflight = new Set();
   let next = performance.now();
   while (Date.now() < end) {
@@ -239,6 +352,7 @@ async function runStep(name, rate, seconds) {
     if (wait > 0) await sleep(wait);
   }
   clearInterval(sampler);
+  if (lockSampler) clearInterval(lockSampler);
   console.log(`${name} done (${P().sent} requests, ${inflight.size} still running)`);
 }
 // Offer feed (SSE) for 20 drivers: delay = received − occurredAt (same machine clock).
@@ -264,11 +378,57 @@ void drivers.slice(0, 20).map((d) =>
     } catch { /* sample or stream lost: skip */ }
   })(),
 );
+let deadlocksBefore = 0;
+let statements = false;
+if (S4B) {
+  try {
+    await pool.query("CREATE EXTENSION IF NOT EXISTS pg_stat_statements");
+    await pool.query("SELECT pg_stat_statements_reset()");
+    statements = true;
+  } catch { /* the server has no pg_stat_statements: slow statements are not measured */ }
+  deadlocksBefore = (await pool.query("SELECT deadlocks::int AS n FROM pg_stat_database WHERE datname = current_database()")).rows[0].n;
+}
 const plan = [...STEPS.map((r) => [`s${r}`, r, SECONDS])];
 for (const s of SPIKES) plan.push([`spike${s}`, s, SPIKE_SECONDS], [`rest_after_${s}`, 100, SECONDS]);
 for (const [name, rate, seconds] of plan) await runStep(name, rate, seconds);
 phase = "drain";
-await sleep(20_000);
+await sleep(S4B ? 90_000 : 20_000); // S4b: the rides in flight end, the offers and their timers run out
+
+if (S4B) {
+  const one = async (text, params = []) => (await pool.query(text, params)).rows;
+  const ended = ["completed", "cancelled_by_rider", "cancelled_by_driver", "cancelled_by_admin", "cancelled_by_system", "no_show", "expired", "failed"];
+  result_s4b = {
+    flows: S.flows,
+    outcome: S.outcome,
+    // Double accepts: one trip claimed by two offers; a trip whose driver is not the one whose offer was claimed; a driver
+    // on two live rides at once (not ended, not a planned or a next ride).
+    // A trip claimed again after a driver's cancel went back to dispatch is normal (the old offer stays claimed): a double
+    // accept is two claims with no return to searching between them.
+    tripsClaimedAgainAfterSearch: (await one("SELECT count(*)::int AS n FROM (SELECT trip_id FROM offers WHERE status = 'claimed' GROUP BY trip_id HAVING count(*) > 1) x"))[0].n,
+    doubleAccepts: await one(`SELECT o1.trip_id, o1.driver_id AS first, o2.driver_id AS second, o1.answered_at AS first_at, o2.answered_at AS second_at
+                                FROM offers o1 JOIN offers o2 ON o2.trip_id = o1.trip_id AND o2.offer_id <> o1.offer_id AND o2.status = 'claimed' AND o2.answered_at >= o1.answered_at
+                               WHERE o1.status = 'claimed'
+                                 AND NOT EXISTS (SELECT 1 FROM trip_events e WHERE e.trip_id = o1.trip_id AND e.occurred_at >= o1.answered_at AND e.occurred_at <= o2.answered_at AND e.projection->>'status' = 'searching')`),
+    liveTripDriverWithoutClaim: await one("SELECT t.trip_id, t.driver_id, t.status FROM trips t WHERE t.status IN ('accepted','driver_to_pickup','arrived','rider_onboard','in_trip') AND NOT EXISTS (SELECT 1 FROM offers o WHERE o.trip_id = t.trip_id AND o.driver_id = t.driver_id AND o.status = 'claimed')"),
+    driversOnTwoLiveRides: await one("SELECT driver_id, array_agg(trip_id) AS trips, array_agg(status) AS statuses FROM trips WHERE driver_id IS NOT NULL AND status IN ('accepted','driver_to_pickup','arrived','rider_onboard','in_trip') GROUP BY driver_id HAVING count(*) > 1"),
+    // Stuck rides: not ended, older than 3 minutes, with no timer for them.
+    statusesAtEnd: await one(`SELECT status, count(*)::int AS n FROM trips GROUP BY status ORDER BY 2 DESC`),
+    stuck: await one(`SELECT t.status, count(*)::int AS n, min(t.trip_id) AS example FROM trips t WHERE t.status <> ALL($1) AND t.updated_at < now() - interval '3 minutes' AND NOT EXISTS (SELECT 1 FROM timers x WHERE x.ref_id = t.trip_id) GROUP BY t.status`, [ended]),
+    // Paid twice: a trip with more than one ride earning (kind trip) for its driver.
+    tripsEarnedTwice: await one("SELECT trip_id, count(*)::int AS n FROM earnings_entries WHERE kind = 'trip' GROUP BY trip_id HAVING count(*) > 1"),
+    completedWithoutEarning: (await one("SELECT count(*)::int AS n FROM trips t WHERE t.status = 'completed' AND NOT EXISTS (SELECT 1 FROM earnings_entries e WHERE e.trip_id = t.trip_id AND e.kind = 'trip')"))[0].n,
+    offersOpenAfterEnd: await one(`SELECT count(*)::int AS n FROM offers o JOIN trips t ON t.trip_id = o.trip_id WHERE o.status = 'open' AND t.status = ANY($1)`, [ended]),
+    timersOverdueAtEnd: (await one("SELECT count(*)::int AS n FROM timers WHERE due_at < now() - interval '5 seconds'"))[0].n,
+    lockWaitsMax: S.lockWaitsMax,
+    lockWaitSamples: S.lockWaits.length,
+    deadlocks: (await one("SELECT deadlocks::int AS n FROM pg_stat_database WHERE datname = current_database()"))[0].n - deadlocksBefore,
+    slowStatements: statements
+      ? await one(`SELECT left(regexp_replace(query, '\\s+', ' ', 'g'), 240) AS query, calls::int, round(mean_exec_time)::int AS mean_ms, round(max_exec_time)::int AS max_ms
+                     FROM pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) AND max_exec_time > 200
+                    ORDER BY max_exec_time DESC LIMIT 25`)
+      : "not measured (no pg_stat_statements)",
+  };
+}
 
 /* ------------------------------------------------------------ results */
 const q = (a, p) => {
@@ -276,7 +436,7 @@ const q = (a, p) => {
   const s = [...a].sort((x, y) => x - y);
   return Math.round(s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))]);
 };
-const result = { when: new Date().toISOString(), dist: DIST, drivers: DRIVERS, steps: {} };
+const result = { when: new Date().toISOString(), dist: DIST, drivers: DRIVERS, riders: RIDERS, steps: {}, ...(S4B ? { s4b: result_s4b } : {}) };
 for (const [name, rate] of plan) {
   const m = M[name];
   if (!m) continue;
@@ -302,6 +462,7 @@ for (const [name, rate] of plan) {
     tripsWithoutOffer: none,
     firstOfferMs: { p50: q(first, 50), p95: q(first, 95), max: q(first, 100) },
     httpMs: { p50: q(all, 50), p95: q(all, 95) },
+    ...(m.byEndpoint ? { statusByEndpoint: m.byEndpoint } : {}),
     perEndpointP95: Object.fromEntries(Object.entries(m.http).map(([k, v]) => [k, q(v, 95)])),
     timersOverdueMax: m.overdue.length ? Math.max(...m.overdue) : 0,
     offerFeedMs: { p50: q(m.feed, 50), p95: q(m.feed, 95) },

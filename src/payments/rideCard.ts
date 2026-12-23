@@ -49,6 +49,8 @@ export function setCardStripe(stripe: StripeApi | null): void {
 }
 /** The card flows of this server copy, or null (Stripe off, or a client without card flows). */
 export const cardFlows = (): StripeCardApi | null => server?.card ?? null;
+/** The whole Stripe client of this server copy (refund reads), or null. */
+export const cardStripeApi = (): StripeApi | null => server;
 export const cardServer = (): StripeApi | null => (server?.card ? server : null);
 
 /** Stripe card authorisations end after 7 days; a hold is renewed one day before (6 days after it was placed). */
