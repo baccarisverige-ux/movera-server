@@ -1,11 +1,11 @@
-# Movera API v0.18.257 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.258 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.257
+  version: 0.18.258
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.257 in this folder; this file must agree with them.
+    v0.18.258 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.257
+  version: 0.18.258
   source: contract.json
 paths:
   /auth/otp/request:
@@ -51802,6 +51802,15 @@ components:
           - $ref: '#/components/schemas/RiderCardRefund'
           description: 'v0.18.245: only on a row that was sent to the card; a failed one waits for the rider''s choice again.
             No field = not known: the app does not say ''refunded''.'
+        paymentMethod:
+          allOf:
+          - $ref: '#/components/schemas/PaymentMethod'
+          description: 'v0.18.258, optional: v0.18.258 (CRITICAL, L-REFUND-SAME-METHOD H4, decision 192; Rule 0; only added,
+            optional; X-Api-Version stays 0.5): RiderRefund.paymentMethod (PaymentMethod, optional) = the method the ride
+            was paid with, to which the card part of the refund goes back (card, apple_pay, google_pay, as the server knows
+            it). Absent (an older server) = card, as today. The row''s title: card (or absent, or any other value) keeps today''s
+            words (title above); apple_pay and google_pay use the words below with {method} = the brand name, never translated.
+            The money path does not change: only the row''s words.'
     RiderRefundPage:
       type: object
       description: The newest 100; nextCursor is always null.

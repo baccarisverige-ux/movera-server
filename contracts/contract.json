@@ -1,6 +1,6 @@
 {
   "contract": "movera",
-  "version": "0.18.257",
+  "version": "0.18.258",
   "note": "Canonical cross-app contract for Rider, Driver and Admin. Frontend-only today; a future single backend implements it. Every app ships an identical copy under contracts/ and runs contract tests against it.",
   "wire": {
     "ids": {
@@ -16440,6 +16440,18 @@
         "en": "The rest lowered what you owed for this ride.",
         "sv": "Resten minskade det du var skyldig för resan.",
         "fr": "Le reste a réduit ce que vous deviez pour cette course."
+      },
+      "method": {
+        "rule": "v0.18.258 (CRITICAL, L-REFUND-SAME-METHOD H4, decision 192; Rule 0; only added, optional; X-Api-Version stays 0.5): RiderRefund.paymentMethod (PaymentMethod, optional) = the method the ride was paid with, to which the card part of the refund goes back (card, apple_pay, google_pay, as the server knows it). Absent (an older server) = card, as today. The row's title: card (or absent, or any other value) keeps today's words (title above); apple_pay and google_pay use the words below with {method} = the brand name, never translated. The money path does not change: only the row's words.",
+        "title": {
+          "en": "{amount} refunded to {method}.",
+          "sv": "{amount} har återbetalats till {method}.",
+          "fr": "{amount} remboursés sur {method}."
+        },
+        "names": {
+          "apple_pay": "Apple Pay",
+          "google_pay": "Google Pay"
+        }
       }
     },
     "refundsBefore": "Replaced in v0.18.223 (Fable 2 M1; kept, Rule 21): Admin only (existing refund flow); the rider's card is refunded by Movera. The driver's share is taken back only when the admin ticks 'Take from driver': it is then a line on his next weekly payout (subtracted from the transfer); with no later payout it becomes a drivers.owes debt. Never a Stripe transfer reversal.",
