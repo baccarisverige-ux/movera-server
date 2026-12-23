@@ -124,6 +124,11 @@ export const riderFeeUse: StripeUse = {
     if (payment.paid_twice) return;
     await trx.updateTable("rider_fees").set({ status: "refunded" }).where("trip_id", "=", payment.ref_id).where("rider_id", "=", payment.subject_id).where("status", "=", "paid").execute();
   },
+  async refundFailedLate(trx, payment) {
+    // The refund failed after Stripe confirmed it: the rider has nothing back, so the fee is paid again (not owed).
+    if (payment.paid_twice) return;
+    await trx.updateTable("rider_fees").set({ status: "paid" }).where("trip_id", "=", payment.ref_id).where("rider_id", "=", payment.subject_id).where("status", "=", "refunded").execute();
+  },
 };
 
 /** What the admin's Refund gives back: the overpaid part of a paid-twice payment, else the whole payment. */

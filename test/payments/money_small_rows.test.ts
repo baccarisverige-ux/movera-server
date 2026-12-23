@@ -125,6 +125,17 @@ describe("a payment by Stripe whose message never came", () => {
     expect(await entries(), "a card refund moves no wallet money").toEqual([-6500, 6500]);
   });
 
+  it("a refund that FAILED at Stripe whose message never came: the card job sees it, the admin is told, Refund can be pressed again", async () => {
+    const { tripId, id } = await refundAsked();
+    await cardJobRun(db(), at(30 * MIN));
+    expect((await row(id)).status, "still on its way: unchanged").toBe("refund_pending");
+    fake.refundStatuses.set("re_1", "failed");
+    await cardJobRun(db(), at(DAY));
+    expect([(await row(id)).status, await fee(tripId)]).toEqual(["succeeded", "paid"]);
+    const alerts = await db().selectFrom("card_alerts").select(["alert_key", "trip_id"]).where("alert_key", "=", "refund_failed:re_1").execute();
+    expect(alerts).toEqual([{ alert_key: "refund_failed:re_1", trip_id: tripId }]);
+  });
+
   it("L-REFUND-BY-HAND-STRIPE: a refund made by hand at Stripe, never asked here, whose message never came: read by the card job, recorded once", async () => {
     const { tripId, id } = await openFee({ status: "succeeded", received: 6500 });
     await cardJobRun(db(), at(6 * MIN));
@@ -159,6 +170,21 @@ describe("a payment by Stripe whose message never came", () => {
     const asked = fake.ops("refunded_of").length;
     await cardJobRun(db(), at(DAY));
     expect([fake.ops("refunded_of").length, (await row(id)).status]).toEqual([asked, "succeeded"]);
+  });
+
+  it("L-FEE-REFUND-READER-PROOF: a FAILED refund that Stripe still counts in amount_refunded never reads as refunded", async () => {
+    const { tripId, id } = await refundAsked();
+    fake.givenBack.set(id, 6500); // the charge still counts it
+    fake.refundStatuses.set("re_1", "failed"); // but the payment's own refund failed
+    await cardJobRun(db(), at(DAY));
+    expect([(await row(id)).status, await fee(tripId)], "paid again, not refunded").toEqual(["succeeded", "paid"]);
+    await cardJobRun(db(), at(3 * DAY));
+    expect([(await row(id)).status, await fee(tripId)], "the reader does not undo the undo").toEqual(["succeeded", "paid"]);
+    fake.refundStatuses.set("re_1", "pending");
+    const pending = await refundAsked();
+    fake.givenBack.set(pending.id, 6500);
+    await cardJobRun(db(), at(DAY));
+    expect((await row(pending.id)).status, "its own refund not yet succeeded: still on its way").toBe("refund_pending");
   });
 
   it("only the overpaid part was asked back: refunded, the fee stays paid; another amount changes nothing", async () => {
