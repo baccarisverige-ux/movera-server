@@ -24,12 +24,15 @@ DECLARE
   ride_fleet text;
   ride_stamped boolean;
   ride_payee text;
+  ride_cash bigint;
+  ride_gross bigint;
 BEGIN
   IF NEW.payee_stamped THEN
     RETURN NEW; -- the writer stamped it (a part of an entry keeps the entry's stamp)
   END IF;
   IF NEW.trip_id IS NOT NULL THEN
-    SELECT e.earned_fleet_id, e.payee_stamped, e.payee_fleet_id INTO ride_fleet, ride_stamped, ride_payee FROM earnings_entries e
+    SELECT e.earned_fleet_id, e.payee_stamped, e.payee_fleet_id, CASE WHEN e.kind = 'trip' THEN e.cash_minor END, CASE WHEN e.kind = 'trip' THEN e.gross_minor END
+      INTO ride_fleet, ride_stamped, ride_payee, ride_cash, ride_gross FROM earnings_entries e
      WHERE e.trip_id = NEW.trip_id AND e.driver_id = NEW.driver_id
      -- The ride's own line (trip; fee_share for a cancelled ride) first: the finish writes it, pickup pay and bonus in
      -- one moment with random-letter ids, so the first by time or id is chance (L on 84282215).
@@ -43,6 +46,14 @@ BEGIN
       -- New money on the ride (a tip, Movera's bonus, pickup pay) keeps the rule below, with the ride's company.
       NEW.earned_fleet_id := ride_fleet;
       NEW.payee_fleet_id := ride_payee;
+      IF ride_fleet IS NOT NULL AND coalesce(ride_cash, 0) > 0 AND ride_gross > ride_cash THEN
+        -- L-COMPANY-PAY-MIXED-CORRECTION: on a member's mixed ride (cash AND a wallet or card part) the correction is
+        -- split like the ride: its cash share of the gross is his own (own_net_minor), the rest the company's. The ride
+        -- line keeps gross and cash when a later closing splits it, so the split is the same before and after closing.
+        -- L's ride 244,00 (194,00 cash), 40,00 taken back: own -31,80, company -8,20.
+        NEW.payee_fleet_id := ride_fleet;
+        NEW.own_net_minor := round(NEW.amount_minor::numeric * ride_cash / ride_gross)::bigint;
+      END IF;
       NEW.payee_stamped := true;
       RETURN NEW;
     END IF;

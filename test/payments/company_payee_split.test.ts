@@ -275,7 +275,7 @@ describe("L-COMPANY-PAY-MIXED-CORRECTION (in 0230 before it runs): a correction 
     await db().insertInto("earnings_entries").values({ entry_id: newId("ern", sim.clock.now.getTime() + ++n), driver_id: member.id, trip_id: tripId, kind: "trip", currency: "SEK", amount_minor: 19520, gross_minor: 24400, commission_minor: 4880, cash_minor: 19400, payout_id: null, at: later(-7_200_000) }).execute();
     const back = await add(member, "adjustment", -4000, later(-3_600_000), { tripId });
     const row = await db().selectFrom("earnings_entries").select(["payee_fleet_id", "earned_fleet_id", "own_net_minor", "payee_stamped"]).where("entry_id", "=", back).executeTakeFirstOrThrow();
-    expect(row).toEqual({ payee_fleet_id: fleetId, earned_fleet_id: fleetId, own_net_minor: -3180, payee_stamped: true });
+    expect({ ...row, own_net_minor: Number(row.own_net_minor) }).toEqual({ payee_fleet_id: fleetId, earned_fleet_id: fleetId, own_net_minor: -3180, payee_stamped: true });
   });
   it("a correction on a card ride of a member stays wholly the company's; on his all-cash ride wholly his own", async () => {
     await account(member);
@@ -284,5 +284,25 @@ describe("L-COMPANY-PAY-MIXED-CORRECTION (in 0230 before it runs): a correction 
     await add(member, "trip", 16000, later(-7_200_000), { tripId: card });
     const back = await add(member, "adjustment", -4000, later(-3_600_000), { tripId: card });
     expect(await db().selectFrom("earnings_entries").select(["payee_fleet_id", "own_net_minor"]).where("entry_id", "=", back).executeTakeFirstOrThrow()).toEqual({ payee_fleet_id: fleetId, own_net_minor: null });
+  });
+});
+
+describe("owner decision 312: a paid cleaning fee goes the way all his money goes (written today as a hand entry on the ride)", () => {
+  it("a member's ride: the company; with no company: the driver; after the leaving: by the ride's own time (the company)", async () => {
+    const tripId = await aRide();
+    try {
+      const ride = await add(member, "trip", 16000, later(-2 * DAY), { tripId });
+      const fee = await add(member, "adjustment", 50000, later(-DAY), { tripId });
+      expect([await stampOf(ride), await stampOf(fee)]).toEqual([company(), company()]);
+      await inCompany(member, null); // he leaves: the fee of a ride made as a member stays the company's
+      const late = await add(member, "adjustment", 30000, later(-MIN), { tripId });
+      expect(await stampOf(late)).toEqual(company());
+      await db().deleteFrom("earnings_entries").where("driver_id", "=", member.id).where("payout_id", "is", null).execute();
+      const soloRide = await add(member, "trip", 16000, later(-2 * MIN), { tripId }); // no company at the ride
+      const soloFee = await add(member, "adjustment", 50000, later(-MIN), { tripId });
+      expect([await stampOf(soloRide), await stampOf(soloFee)]).toEqual([own(null), own(null)]);
+    } finally {
+      await inCompany(member, fleetId);
+    }
   });
 });
