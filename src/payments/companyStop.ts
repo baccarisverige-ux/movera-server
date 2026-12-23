@@ -30,6 +30,23 @@ export const companyMemberSql = (driverId: RawBuilder<unknown>) =>
 export const companyPayoutSql = (payoutId: RawBuilder<unknown>) =>
   sql<boolean>`EXISTS (SELECT 1 FROM payouts cp JOIN drivers cj ON cj.driver_id = cp.driver_id WHERE cp.payout_id = ${payoutId} AND (cp.period_end <= cj.fleet_linked_at) IS NOT TRUE AND ${companyMemberSql(sql.ref("cp.driver_id"))})`;
 
+/**
+ * L-COMPANY-RELEASE-ALL (Fable L 2026-12-23): SQL: the payout `payoutId` covers time of a stay in a company the driver left
+ * (the leaving's audit line, holdLeavingMember: from the joining, unknown = always, to the leaving). Such money stays the
+ * company's: never sent to the driver, also after an admin releases the pause; an admin may close it as paid outside to
+ * the company (Mark as paid). The driver's own money (outside every stay) goes after the release.
+ */
+export const leftCompanyPayoutSql = (payoutId: RawBuilder<unknown>) =>
+  sql<boolean>`EXISTS (SELECT 1 FROM payouts lp JOIN admin_audit la ON la.action = 'payout.hold' AND la.target_type = 'driver' AND la.target_id = lp.driver_id AND la.admin_id IS NULL AND la.detail->>'fleetId' IS NOT NULL
+    WHERE lp.payout_id = ${payoutId} AND lp.period_start < la.at AND (la.detail->>'joinedAt' IS NULL OR lp.period_end > (la.detail->>'joinedAt')::timestamptz))`;
+
+/** SQL: nothing of the payout `payoutId` may be sent to the driver: the company's now (companyPayoutSql) or of a company they left. */
+export const companySendStopSql = (payoutId: RawBuilder<unknown>) => sql<boolean>`(${companyPayoutSql(payoutId)} OR ${leftCompanyPayoutSql(payoutId)})`;
+
+export async function isCompanySendStopped(ex: Executor, payoutId: string): Promise<boolean> {
+  return (await sql<{ stop: boolean }>`SELECT ${companySendStopSql(sql`${payoutId}`)} AS stop`.execute(ex)).rows[0]!.stop;
+}
+
 export async function isCompanyPayout(ex: Executor, payoutId: string): Promise<boolean> {
   return (await sql<{ company: boolean }>`SELECT ${companyPayoutSql(sql`${payoutId}`)} AS company`.execute(ex)).rows[0]!.company;
 }
