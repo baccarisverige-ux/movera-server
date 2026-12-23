@@ -308,6 +308,17 @@ describe("the customer", () => {
     expect(fake.ops("charge")).toHaveLength(1);
     expect(await db().selectFrom("earnings_entries").select("amount_minor").where("trip_id", "=", tripId).where("kind", "=", "cleaning_fee" as never).execute()).toEqual([{ amount_minor: "30000" }]);
   });
+  it("L (1, part 2): a stop, NO second tap, the job runs after answerBy: paid, one driver line, no 'no answer' alert", async () => {
+    const { tripId, claimId } = await stoppedAfterCharge();
+    await db().updateTable("cleaning_claims").set({ answer_by: new Date(sim.clock.now.getTime() - 1000) }).where("claim_id", "=", claimId).execute();
+    await cardJobRun(db(), new Date(sim.clock.now.getTime() + 8 * 24 * H));
+    expect((await claimRow(claimId)).state).toBe("paid");
+    expect(await db().selectFrom("earnings_entries").select("amount_minor").where("trip_id", "=", tripId).where("kind", "=", "cleaning_fee" as never).execute()).toEqual([{ amount_minor: "30000" }]);
+    expect(await db().selectFrom("card_alerts").select("alert_key").where("alert_key", "=", `cleaning_no_answer:${claimId}`).execute()).toHaveLength(0);
+    expect(fake.ops("charge")).toHaveLength(1);
+    expect((await finance.post(`/admin/cleaning-claims/${claimId}/refuse`, { note: "no" })).body["reason"]).toBe("cleaning_claim_settled");
+  });
+
   it("L (3): a charge call still in flight: support's refuse waits (503, nothing changed); a dead one is closed first", async () => {
     const { claimId } = await approvedClaim(30_000);
     await rider.post(`/rider/cleaning-claims/${claimId}/disagree`, {});
