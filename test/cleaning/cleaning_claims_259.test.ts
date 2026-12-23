@@ -497,6 +497,34 @@ describe("the driver's money", () => {
     expect(again.body["reason"]).toBe("nothing_to_pay");
   });
 
+  it("L small (v0.18.263): the payout breakdown shows the paid fee as cleaningFee, never under rides; the income statement has cleaningFees", async () => {
+    const paid = await approvedClaim(25_000);
+    await rider.post(`/rider/cleaning-claims/${paid.claimId}/pay`, {});
+    await sim.advance(1);
+    const from = new Date(sim.clock.now.getTime() - 365 * 86_400_000).toISOString();
+    const made = await owner.post("/admin/payouts", { driverId: driver.id, from, to: sim.clock.now.toISOString(), approvalAware: true });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const payoutId = made.body["payoutId"] as string;
+    const inIt = await db().selectFrom("earnings_entries").select(["kind", "amount_minor"]).where("payout_id", "=", payoutId).execute();
+    const fees = inIt.filter((e) => (e.kind as string) === "cleaning_fee").reduce((sum, e) => sum + Number(e.amount_minor), 0);
+    const rides = inIt.filter((e) => !["cleaning_fee", "tip", "paid_to_movera"].includes(e.kind as string)).reduce((sum, e) => sum + Number(e.amount_minor), 0);
+    expect(fees).toBeGreaterThanOrEqual(25_000);
+    const breakdown = made.body["breakdown"] as Json;
+    expect(breakdown["cleaningFee"]).toEqual(sek(fees));
+    expect(breakdown["rides"]).toEqual(sek(rides));
+    // The income statement of the year: the payee's row has cleaningFees, inside netEarnings as before.
+    const year = sim.clock.now.getUTCFullYear();
+    const all = await db().selectFrom("earnings_entries").select(["amount_minor", "at"]).where("driver_id", "=", driver.id).where("kind", "=", "cleaning_fee" as never).execute();
+    const yearFees = all.filter((e) => new Date(e.at).getUTCFullYear() === year).reduce((sum, e) => sum + Number(e.amount_minor), 0);
+    const income = await owner.get(`/admin/finance/driver-income?year=${year}`);
+    expect(income.status, JSON.stringify(income.body)).toBe(200);
+    const row = (income.body["items"] as Json[]).find((r) => r["payeeId"] === driver.id && r["currency"] === "SEK")!;
+    expect(row["cleaningFees"]).toEqual(sek(yearFees));
+    // A payee without a paid fee has no cleaningFees (only sent when not 0).
+    const others = (income.body["items"] as Json[]).filter((r) => r["payeeId"] !== driver.id);
+    for (const r of others) expect(r).not.toHaveProperty("cleaningFees");
+  });
+
   it("the driver's earnings history counts a paid fee (the trip's earned), never an unpaid one", async () => {
     const paid = await approvedClaim(30_000);
     await rider.post(`/rider/cleaning-claims/${paid.claimId}/pay`, {});
