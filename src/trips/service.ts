@@ -9,6 +9,7 @@ import { appendTripEvent } from "../db/tripLog.js";
 import { checkPaymentMethod } from "./finish.js";
 import { cancelHoldQuietly, cardHoldAtBooking, placeCardHold, holdChanged, shownHoldPercentOf, type PlacedHold } from "../payments/rideCard.js";
 import { switchCardHoldOf } from "../payments/switchMethod.js";
+import { cardRenewalOf } from "../payments/reholdRefused.js";
 import { isCardRefusal } from "../payments/cardLimits.js";
 import { holdAmountOf, isCardMethod, laterRideRefuses } from "../payments/cardZone.js";
 import { extraHoldForChange, prepareRaiseHold, type PreparedExtra } from "../payments/extraHold.js";
@@ -381,7 +382,9 @@ export async function getTrip(ex: Executor, tripId: string, who: MessageWho, now
   const out = await withDriverPosition(ex, trip, await withCallOpenUntil(ex, trip, tripProjection(trip, who.actor, { now, routeLine: who.actor === "rider", leg: true })), now);
   // Contract 0.18.247 (Fable 1): what a card would hold if she moved the ride to it now; her own read only.
   const hold = who.actor === "rider" ? await switchCardHoldOf(ex, trip) : null;
-  return hold ? { ...out, switchCardHold: { amount: hold } } : out;
+  // Contract 0.18.252 (owner decision 122): a booked card ride whose new hold was refused; rider and admin, never the driver.
+  const renewal = who.actor === "rider" || who.actor === "admin" ? await cardRenewalOf(ex, trip) : null;
+  return { ...out, ...(hold ? { switchCardHold: { amount: hold } } : {}), ...(renewal ? { cardRenewal: renewal } : {}) };
 }
 
 /**
