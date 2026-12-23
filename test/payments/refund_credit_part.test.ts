@@ -223,3 +223,13 @@ describe("L-REFUND-SAME-METHOD H1: a card debt paid by the wallet goes back to t
     expect(await walletNow()).toBe(4_000);
   });
 });
+
+describe("L-REFUND-SAME-METHOD H4 (contract 0.18.258 RiderRefund.paymentMethod): the card row names the ride's method", () => {
+  it.each(["card", "apple_pay"] as const)("a %s ride refunded to the card: paymentMethod is the ride's method; the credit row has none", async (method) => {
+    const id = await paidRide("card", 15_000, 5_000);
+    if (method !== "card") await sim.db.updateTable("trips").set({ payment_method: method }).where("trip_id", "=", id).execute();
+    await refund(id, 20_000);
+    const items = ((await rider.get("/rider/refunds")).body["items"] as Json[]).filter((r) => r["tripId"] === id);
+    expect(items.map((r) => [r["destination"], r["paymentMethod"] ?? null]).sort()).toEqual([["card", method], ["wallet", null]]);
+  });
+});
