@@ -138,13 +138,22 @@ describe("release 1a: whose money (supervisor point 2: all money of a member's t
     expect(Number(row.amount_minor) - Number(row.cash_minor) - Number(row.own_net_minor)).toBe(4000);
   });
 
-  it("L-COMPANY-LATE-LINES: a refund and a card tip after the leaving take the ride's company, also on a pay-in-car ride", async () => {
+  it("L-COMPANY-LATE-LINES + Q61 (a): after the leaving a refund on his own cash ride stays his own, a card tip is the company's", async () => {
     const tripId = await aRide();
     const ride = await add(member, "trip", 17000, later(-2 * DAY), { cash: 20000, tripId });
     await inCompany(member, null);
     const refund = await add(member, "adjustment", -2000, later(-DAY), { tripId });
     const tip = await add(member, "tip", 1500, later(-DAY), { tripId });
-    expect([await stampOf(ride), await stampOf(refund), await stampOf(tip)]).toEqual([own(fleetId), company(), company()]);
+    // Contract 0.18.255: a correction takes the ride entry's stamp (his own cash ride: his own); a card tip is the company's.
+    expect([await stampOf(ride), await stampOf(refund), await stampOf(tip)]).toEqual([own(fleetId), own(fleetId), company()]);
+  });
+
+  it("Q61 (a): a refund taken back on a company card ride stays the company's, also after the leaving", async () => {
+    const tripId = await aRide();
+    const ride = await add(member, "trip", 17000, later(-2 * DAY), { tripId });
+    await inCompany(member, null);
+    const refund = await add(member, "adjustment", -2000, later(-DAY), { tripId });
+    expect([await stampOf(ride), await stampOf(refund)]).toEqual([company(), company()]);
   });
 
   it("a ride from before the stamp keeps today's way: its later lines stay unstamped", async () => {
