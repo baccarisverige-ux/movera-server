@@ -148,7 +148,7 @@ async function placeExtra(db: Db, trip: TripRow, amount: number, ask: { key: str
   };
   let intent: CardIntent;
   try {
-    intent = await card.hold({ amountMinor: amount, currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_fare_extra", tripId: trip.trip_id, riderId: trip.rider_id, ...ask.meta, op: key }, idempotencyKey: key });
+    intent = await card.hold({ amountMinor: amount, currency: trip.currency, customerId, paymentMethodId: trip.payment_method_id, metadata: { purpose: "ride_fare_extra", tripId: trip.trip_id, riderId: trip.rider_id, ...ask.meta, op: key, ...(proven ? {} : { noHoldBefore: "true" }) }, idempotencyKey: key });
   } catch (e) {
     if (e instanceof CardDeclined) throw await refused(null);
     throw e;
@@ -165,6 +165,12 @@ async function placeExtra(db: Db, trip: TripRow, amount: number, ask: { key: str
   await recordOp(db, key, { id: intent.id, ok: true }, now);
   return { intentId: intent.id, amountMinor: amount, holdEnd: intent.captureBefore ?? new Date(now.getTime() + HOLD_LIFETIME_MS), bare: !proven };
 }
+
+/**
+ * Leading session 2026-12-23 (small, L-TWO-HOLDS): a hold used after the bank's check keeps the "no hold before" mark of
+ * its ask (Stripe metadata noHoldBefore), so a late hold placed during the check makes the change ask for a new price.
+ */
+const askedBare = (held: StoredIntent): boolean => (held.metadata as Record<string, string> | undefined)?.["noHoldBefore"] === "true";
 
 /** The hold the bank wanted to check: used when the check is done, asked again while it is open; null = it cannot be used any more. */
 async function waitingHold(db: Db, card: Card, trip: TripRow, amount: number, op: { key: string; id: string }, now: Date): Promise<PreparedExtra | null> {
@@ -183,7 +189,7 @@ async function waitingHold(db: Db, card: Card, trip: TripRow, amount: number, op
   if (fits && held.status === "requires_action") throw bankAsks(held.id);
   if (fits && held.status === "requires_capture") {
     await recordOp(db, op.key, { id: held.id, ok: true }, now);
-    return { intentId: held.id, amountMinor: held.amountMinor, holdEnd: held.captureBefore ?? new Date(now.getTime() + HOLD_LIFETIME_MS) };
+    return { intentId: held.id, amountMinor: held.amountMinor, holdEnd: held.captureBefore ?? new Date(now.getTime() + HOLD_LIFETIME_MS), bare: askedBare(held) };
   }
   if (held.status !== "canceled") await cancelLogged(card, held.id);
   await recordOp(db, op.key, { id: held.id, ok: false }, now);
@@ -216,7 +222,7 @@ async function adoptExtraHold(db: Db, card: Card, trip: TripRow, routeQuoteId: s
   if (await db.selectFrom("trip_card_holds").select("payment_intent_id").where("payment_intent_id", "=", held.id).executeTakeFirst()) throw await refuse();
   const key = held.metadata["op"] ?? `ride_hold_extra:${trip.trip_id}:${routeQuoteId}`;
   await recordOp(db, key, { id: held.id, ok: true }, now);
-  return { intentId: held.id, amountMinor: held.amountMinor, holdEnd: held.captureBefore ?? new Date(now.getTime() + HOLD_LIFETIME_MS) };
+  return { intentId: held.id, amountMinor: held.amountMinor, holdEnd: held.captureBefore ?? new Date(now.getTime() + HOLD_LIFETIME_MS), bare: askedBare(held) };
 }
 
 /**

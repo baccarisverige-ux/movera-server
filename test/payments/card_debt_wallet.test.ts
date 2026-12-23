@@ -94,6 +94,9 @@ describe("W1: above the hold, ONE off-session charge of the full rest", () => {
   it("(3) the hold is gone: one charge of the whole due; refused = the whole due is the debt", async () => {
     const tripId = await endedCardTrip(2000, 2500);
     await db().updateTable("trips").set({ hold_expires_at: sim.clock.now }).where("trip_id", "=", tripId).execute();
+    // Gone means gone at Stripe too (a hold still good there is taken: leading session 2026-12-23).
+    const gone = (await db().selectFrom("trips").select("payment_intent_id").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).payment_intent_id;
+    fake.holds.find((h) => h.id === gone)!.status = "canceled";
     fake.state.declineCharge = true;
     await sweep();
     expect(fake.ops("capture")).toEqual([]);

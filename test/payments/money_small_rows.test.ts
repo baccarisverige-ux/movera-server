@@ -125,6 +125,30 @@ describe("a payment by Stripe whose message never came", () => {
     expect(await entries(), "a card refund moves no wallet money").toEqual([-6500, 6500]);
   });
 
+  it("L-REFUND-BY-HAND-STRIPE: a refund made by hand at Stripe, never asked here, whose message never came: read by the card job, recorded once", async () => {
+    const { tripId, id } = await openFee({ status: "succeeded", received: 6500 });
+    await cardJobRun(db(), at(6 * MIN));
+    expect([(await row(id)).status, await fee(tripId)], "setup: paid").toEqual(["succeeded", "paid"]);
+    await cardJobRun(db(), at(30 * MIN));
+    expect((await row(id)).status, "nothing given back: unchanged").toBe("succeeded");
+    fake.givenBack.set(id, 6500); // the admin gave it back in Stripe's dashboard
+    await cardJobRun(db(), at(DAY));
+    expect([(await row(id)).status, (await row(id)).refunded_at, await fee(tripId)]).toEqual(["refunded", at(DAY), "refunded"]);
+    const asked = fake.ops("refunded_of").length;
+    await cardJobRun(db(), at(3 * DAY));
+    expect(fake.ops("refunded_of").length, "never read again").toBe(asked);
+  });
+
+  it("L-REFUND-BY-HAND-STRIPE: a paid payment is read for such a refund only in its first 180 days", async () => {
+    const { id } = await openFee({ status: "succeeded", received: 6500 });
+    await cardJobRun(db(), at(6 * MIN));
+    fake.givenBack.set(id, 6500);
+    await db().updateTable("stripe_payments").set({ created_at: at(-181 * DAY) }).where("payment_intent_id", "=", id).execute();
+    const asked = fake.ops("refunded_of").length;
+    await cardJobRun(db(), at(DAY));
+    expect([fake.ops("refunded_of").length, (await row(id)).status]).toEqual([asked, "succeeded"]);
+  });
+
   it("only the overpaid part was asked back: refunded, the fee stays paid; another amount changes nothing", async () => {
     const part = await refundAsked({ paid_twice: true, overpaid_minor: 1500 });
     fake.givenBack.set(part.id, 1000);

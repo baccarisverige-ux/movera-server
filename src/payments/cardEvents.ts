@@ -32,14 +32,17 @@ export async function alertOnce(trx: Executor, key: string, row: { zoneId?: stri
  * change or an old switched-away hold (trip_card_holds), and an off-session charge of the ride's rest or of its card
  * debt (card_ops: the charge's id with ref = the trip, or the debt whose trip it is).
  */
-async function tripOfIntent(trx: Trx, intentId: string | null) {
+async function tripOfIntent(trx: Trx, intentId: string | null, /** also a no-show fee paid by card (only for a failed refund: its other events are the fee's own) */ withFee = false) {
   if (!intentId) return undefined;
   const main = await trx.selectFrom("trips").selectAll().where("payment_intent_id", "=", intentId).executeTakeFirst();
   if (main) return main;
   const extra = await trx.selectFrom("trip_card_holds").select("trip_id").where("payment_intent_id", "=", intentId).executeTakeFirst();
   const op = extra ? undefined : await trx.selectFrom("card_ops").select(["ref_id"]).where("stripe_id", "=", intentId).where("kind", "in", ["charge", "capture"]).executeTakeFirst();
   const debtTrip = op?.ref_id.startsWith("cdb") ? await trx.selectFrom("rider_card_debts").select("trip_id").where("debt_id", "=", op.ref_id).executeTakeFirst() : undefined;
-  const tripId = extra?.trip_id ?? debtTrip?.trip_id ?? op?.ref_id;
+  // Leading session 2026-12-23: a no-show fee paid by card (stripe_payments, purpose rider_fee) belongs to its ride too,
+  // so a failed refund of it is told, not lost in silence.
+  const fee = extra || op || !withFee ? undefined : await trx.selectFrom("stripe_payments").select("ref_id").where("payment_intent_id", "=", intentId).where("purpose", "=", "rider_fee").executeTakeFirst();
+  const tripId = extra?.trip_id ?? debtTrip?.trip_id ?? op?.ref_id ?? fee?.ref_id;
   return tripId ? trx.selectFrom("trips").selectAll().where("trip_id", "=", tripId).executeTakeFirst() : undefined;
 }
 
@@ -188,7 +191,7 @@ export async function handleCardEvent(trx: Trx, event: { type: string; data: { o
       const meta = (o["metadata"] ?? {}) as Record<string, unknown>;
       const ours = await refundReported(trx, { id: str(o["id"]), status, opKey: str(meta["op"]), reason: str(o["failure_reason"]) }, now);
       if (status !== "failed" && status !== "canceled") return ours;
-      const trip = await tripOfIntent(trx, str(o["payment_intent"]));
+      const trip = await tripOfIntent(trx, str(o["payment_intent"]), true);
       if (!trip) return false;
       await alertOnce(trx, `refund_failed:${String(o["id"])}`, { zoneId: trip.zone_id, tripId: trip.trip_id, title: "A card refund failed", detail: `${String(o["id"])} · ${o["failure_reason"] ?? ""}` }, now);
       return true;
