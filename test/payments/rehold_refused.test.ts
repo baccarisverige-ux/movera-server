@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { sql } from "kysely";
+import { forgetLiveDocuments } from "../../src/config/service.js";
 import { setLaterRideCards } from "../../src/payments/cardZone.js";
+import { PLACEHOLDER_CARD_ID } from "../../src/promotions/cards.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
 import { PLACES, Sim, type Admin, type Driver, type Json, type Rider } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
@@ -270,4 +273,76 @@ describe("decision 122: a refused new hold before pickup", () => {
       fake.state.declineHold = false;
     }
   });
+
+  it("decision 122 repair: the driver is told the ride's own cash to take (fare less her wallet part), not the full fare", async () => {
+    await booked(80, true); // her country is known from a ride (the credit needs it)
+    const riderVersion = Number((await db().selectFrom("riders").select("version").where("rider_id", "=", rider.id).executeTakeFirstOrThrow()).version);
+    const credit = await owner.post(`/admin/riders/${rider.id}/wallet-credit`, { expectedVersion: riderVersion, amount: { amountMinor: 5000, currency: "SEK" }, reason: "test credit" });
+    expect(credit.status, JSON.stringify(credit.body)).toBe(200);
+    try {
+      const { id, pickup, fare } = await booked(72);
+      expect(Number((await row(id)).wallet_applied_minor), "setup: 50 kr from her wallet").toBe(5000);
+      await db().updateTable("trips").set({ driver_id: driver.id }).where("trip_id", "=", id).execute();
+      refuse();
+      await sweep(at(pickup, 23));
+      await sweep(at(pickup, 1.9));
+      const told = await driverNotices(id);
+      expect(told).toHaveLength(1);
+      const toTake = (await rider.trip(id))["cashToCollect"] as Json;
+      expect(toTake, "the ride's own cash to collect").toEqual({ amountMinor: fare - 5000, currency: "SEK" });
+      const { texts: _x, ...data } = told[0]!.data as Json;
+      expect(data["amount"]).toEqual(toTake);
+      expect(told[0]!.body).toContain(((fare - 5000) / 100).toFixed(2).replace(".", ","));
+    } finally {
+      await db().updateTable("rider_wallets").set({ balance_minor: "0" }).where("rider_id", "=", rider.id).execute();
+    }
+  });
+
+  it("decision 122 repair: with her wallet AND a Movera discount, the driver is told fare less both", async () => {
+    await booked(80, true); // her country is known from a ride (the credit needs it)
+    const document = JSON.stringify({ promotions: { enabled: true }, moveraCredit: { enabled: true } });
+    await sql`
+      INSERT INTO config_live (doc, zone_id, version, document, published_at, published_by) VALUES ('country_rules', 'standard-SE', 1, ${document}, now(), NULL)
+      ON CONFLICT (doc, zone_id) DO UPDATE SET document = config_live.document || ${document}::jsonb`.execute(db());
+    forgetLiveDocuments();
+    expect((await owner.get("/admin/promotions/cards")).status).toBe(200);
+    const made = await owner.post("/admin/promotions", { country: "SE", currency: "SEK", timeZone: "Europe/Stockholm", names: { sv: "Test", en: "Test", fr: "Test" }, texts: { sv: "10 %", en: "10 %", fr: "10 %" }, audience: "everyone", percentOff: 10, capMinor: 5000, ridesPerRider: 100, budgetMinor: 1_000_000, startsLocal: "2026-10-01T00:00", endsLocal: "2026-11-30T00:00", cardId: PLACEHOLDER_CARD_ID });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const promotionId = made.body["promotionId"] as string;
+    expect((await owner.post(`/admin/promotions/${promotionId}/start`, { expectedVersion: made.body["version"] })).status).toBe(200);
+    const riderVersion = Number((await db().selectFrom("riders").select("version").where("rider_id", "=", rider.id).executeTakeFirstOrThrow()).version);
+    expect((await owner.post(`/admin/riders/${rider.id}/wallet-credit`, { expectedVersion: riderVersion, amount: { amountMinor: 5000, currency: "SEK" }, reason: "test credit" })).status).toBe(200);
+    try {
+      // Booked as an app that knows discounts on card rides (contract 0.18.247), the quote asked for the card.
+      const pickup = new Date(sim.clock.now.getTime() + 72 * HOUR);
+      const when = { kind: "scheduled", scheduledAt: pickup.toISOString() };
+      const v = { headers: { "x-contract-version": "0.18.247" } };
+      const quote = ((await sim.request("POST", "/quotes", rider.token, { pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], categoryIds: ["economy"], paymentMethod: "card", ...when }, v)).body["quotes"] as Json[])[0]!;
+      const res = await sim.request("POST", "/trips", rider.token, { quoteId: quote["quoteId"], categoryId: "economy", pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], ...when, paymentMethod: "card", paymentMethodId: `pm_card__${rider.id}` }, v);
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      const id = res.body["tripId"] as string;
+      await db().updateTable("trips").set({ hold_expires_at: at(pickup, 1) }).where("trip_id", "=", id).execute();
+      const fare = Number((await row(id)).fare_minor);
+      const lines = (await rider.trip(id))["fareLines"] as Json[];
+      const discount = Math.abs(lines.filter((l) => l["code"] === "discount" && l["paidBy"] === "movera").reduce((n, l) => n + Number((l["amount"] as Json)["amountMinor"]), 0));
+      expect(discount, "setup: a Movera discount on the ride").toBeGreaterThan(0);
+      expect(Number((await row(id)).wallet_applied_minor), "setup: 50 kr from her wallet").toBe(5000);
+      await db().updateTable("trips").set({ driver_id: driver.id }).where("trip_id", "=", id).execute();
+      refuse();
+      await sweep(at(pickup, 23));
+      await sweep(at(pickup, 1.9));
+      const told = await driverNotices(id);
+      expect(told).toHaveLength(1);
+      const toTake = (await rider.trip(id))["cashToCollect"] as Json;
+      expect(toTake, "the ride's own cash to collect").toEqual({ amountMinor: fare - 5000 - discount, currency: "SEK" });
+      const { texts: _x, ...data } = told[0]!.data as Json;
+      expect(data["amount"]).toEqual(toTake);
+      expect(told[0]!.body).toContain(((fare - 5000 - discount) / 100).toFixed(2).replace(".", ","));
+    } finally {
+      await db().updateTable("rider_wallets").set({ balance_minor: "0" }).where("rider_id", "=", rider.id).execute();
+      const p = await owner.get(`/admin/promotions/${promotionId}`);
+      await owner.post(`/admin/promotions/${promotionId}/end`, { expectedVersion: p.body["version"] });
+    }
+  });
 });
+

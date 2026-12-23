@@ -6,6 +6,7 @@ import { contract } from "../contract/contract.js";
 import { amountText, DRIVER_TRIP_PUSH } from "../notifications/driverTripPush.js";
 import { renewalRefusals } from "./rideCard.js";
 import { touchTrip } from "../trips/commands.js";
+import { cashToCollectOf } from "../trips/projection.js";
 import { paymentMethodProblem } from "../trips/finish.js";
 import { notify } from "../notifications/service.js";
 import { noticeLanguage } from "../notifications/noticeLanguage.js";
@@ -49,11 +50,14 @@ function pickupTimeText(at: Date, now: Date, timeZone: string, lang: Lang): stri
 }
 
 /** The driver who holds the booked ride, at the change only: driver_trip_update, moment rider_pays_in_car, the booked price. */
-async function tellDriver(db: Db, trip: { trip_id: string; zone_id: string; driver_id: string; fare_minor: string | number; currency: string }, now: Date): Promise<void> {
+async function tellDriver(db: Db, trip: { trip_id: string; zone_id: string; driver_id: string }, now: Date): Promise<void> {
   const sent = await db.selectFrom("notifications").select("notification_id").where("subject_id", "=", trip.driver_id).where("kind", "=", DRIVER_TRIP_PUSH.kind).where("trip_id", "=", trip.trip_id).where(sql<boolean>`data->>'moment' = 'rider_pays_in_car'`).executeTakeFirst();
   if (sent) return;
   const lang: Lang = await noticeLanguage(db, { actor: "driver", id: trip.driver_id }, trip.zone_id);
-  const amount = { amountMinor: Number(trip.fare_minor), currency: trip.currency };
+  // Supervisor NO on decision 122: the ride's own cash to collect (fare less her wallet part less Movera's discount or
+  // credit), as the driver's trip view shows it, never the full fare.
+  const ride = await db.selectFrom("trips").selectAll().where("trip_id", "=", trip.trip_id).executeTakeFirstOrThrow();
+  const amount = cashToCollectOf(ride);
   const t = TEXTS.driver_rider_pays_in_car;
   await notify(db, { audience: "driver", subjectId: trip.driver_id, kind: DRIVER_TRIP_PUSH.kind, title: t.title[lang], body: t.body[lang].replace("{amount}", amountText(amount.amountMinor, amount.currency, lang)), deepLink: DRIVER_TRIP_PUSH.deepLink.replace("{tripId}", trip.trip_id), tripId: trip.trip_id, data: { tripId: trip.trip_id, moment: "rider_pays_in_car", amount } }, now);
 }
@@ -125,7 +129,7 @@ export async function moveRefusedToCar(db: Db, now: Date, limit: number): Promis
       moved++;
       await tellOnce(db, t, "card_renewal_pay_in_car", { tripId: t.trip_id }, now);
       const h = held as { driver_id: string | null; fare_minor: string | number; currency: string } | null;
-      if (h?.driver_id) await tellDriver(db, { trip_id: t.trip_id, zone_id: t.zone_id, driver_id: h.driver_id, fare_minor: h.fare_minor, currency: h.currency }, now);
+      if (h?.driver_id) await tellDriver(db, { trip_id: t.trip_id, zone_id: t.zone_id, driver_id: h.driver_id }, now);
     } catch (error) {
       console.warn(JSON.stringify({ msg: "card job: a refused booked ride was not moved to pay in the car; tried again next run", tripId: t.trip_id, error: (error as Error).message.slice(0, 200) }));
     }

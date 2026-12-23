@@ -596,3 +596,12 @@ export function tripProjection(row: TripRow, viewer: Viewer, overrides: { sequen
   if (viewer === "driver") return hidePinFromDriver(projection);
   return viewer === "rider" ? hideDriverMoney(projection) : projection;
 }
+
+/**
+ * The cash the driver collects in the car on a pay-in-car trip: the fare less her wallet part less what Movera pays
+ * (discount, credit), the same number as TripProjection.cashToCollect; 0 on a trip not paid in the car.
+ */
+export function cashToCollectOf(row: TripRow): { amountMinor: number; currency: string } {
+  const minor = row.payment_method === "cash" ? Math.max(0, Number(row.fare_minor) - Number(row.wallet_applied_minor ?? 0) - paidByMoveraNow(row)) : 0;
+  return { amountMinor: minor, currency: row.currency };
+}
