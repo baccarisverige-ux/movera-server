@@ -386,6 +386,14 @@ describe("release 1b, supervisor point 7: the views send Payout.payee and member
     expect([own["memberLines"], theirs["memberLines"]]).toEqual([undefined, undefined]);
     const week = await member.get(`/driver/payouts/week?periodStart=${encodeURIComponent(rows[0]!.period_start!.toISOString())}`);
     expect([week.status, week.body["payoutId"], week.body["payee"]?.["kind"]]).toEqual([200, ownId, "driver"]);
+    // v0.18.263 driverPayoutDetails.weekReadPayee: payee picks one of the two; none of that kind: 404; another value: 400.
+    const weekOf = (payee: string) => member.get(`/driver/payouts/week?periodStart=${encodeURIComponent(rows[0]!.period_start!.toISOString())}&payee=${payee}`);
+    const [d, c, bad] = [await weekOf("driver"), await weekOf("company"), await weekOf("fleet")];
+    expect([d.status, d.body["payoutId"], c.status, c.body["payoutId"], c.body["payee"]?.["kind"], c.body["memberLines"]]).toEqual([200, ownId, 200, companyId, "company", undefined]);
+    expect([bad.status, bad.body["code"]]).toEqual([400, "invalid_request"]);
+    await db().updateTable("payouts").set({ period_start: new Date("2020-01-06T07:00:00Z") }).where("payout_id", "=", companyId).execute();
+    const none = await weekOf("company");
+    expect([none.status, none.body["reason"]]).toEqual([404, "payout_not_found"]);
     const seen = await admin.get(`/admin/payouts?driverId=${member.id}`);
     const company = (seen.body["items"] as View[]).find((p) => p["payoutId"] === companyId)!;
     expect(company["payee"]).toEqual({ kind: "company", fleetId, name: fleetName });
