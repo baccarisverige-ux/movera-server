@@ -34,9 +34,10 @@ BEGIN
     IF FOUND AND NOT ride_stamped THEN
       RETURN NEW; -- a ride from before this step: its later lines stay unstamped too (today's way)
     END IF;
-    IF FOUND AND NEW.kind <> 'tip' THEN
-      -- Contract 0.18.255: a correction (refund taken back, lost dispute, hand fix on the ride) takes the ride entry's
-      -- stamp: his own cash ride stays his own, a company ride the company's. A tip is new money: the rule below.
+    IF FOUND AND (NEW.kind = 'adjustment' OR NEW.amount_minor < 0) THEN
+      -- Contract 0.18.255: a correction (a hand fix on the ride, a refund taken back, a lost dispute: an adjustment or a
+      -- line below zero) takes the ride entry's stamp: his own cash ride stays his own, a company ride the company's.
+      -- New money on the ride (a tip, Movera's bonus, pickup pay) keeps the rule below, with the ride's company.
       NEW.earned_fleet_id := ride_fleet;
       NEW.payee_fleet_id := ride_payee;
       NEW.payee_stamped := true;
