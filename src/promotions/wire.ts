@@ -8,7 +8,7 @@ import { TERMINAL } from "../rules/transitions.js";
 import { canUse } from "./enrol.js";
 import { amountWith, discountableMinor, withinCommission, discountLine, pickDiscount, type AppliedDiscount, type Offer } from "./engine.js";
 import { sqlGroups } from "./groupsAdapter.js";
-import { checkAtBoard, countHold, discountStillThere, openHoldOf, placeHold, releaseHold, repriceHold, repricedMinor } from "./holds.js";
+import { checkAtBoard, countHold, discountStillThere, giveBackForNewTime, openHoldOf, placeHold, releaseHold, repriceHold, repricedMinor } from "./holds.js";
 import { discountFareLine } from "./ports.js";
 import { contractAtLeast } from "../drivers/reminders.js";
 import { isCardMethod } from "../payments/cardZone.js";
@@ -125,6 +125,17 @@ export async function holdAtBooking(
   if (!hold.ok) throw NOT_AVAILABLE();
   const line = discountLine(applied, input.quote.currency);
   return JSON.stringify([...withoutDiscount(input.quote.fare_lines), ...(line ? [line] : [])]);
+}
+
+/**
+ * A booked ride moved to a new time (reservations/service.ts rescheduleTrip): the new time is a new price question, so the
+ * ride has the discount that price was shown with, or none (Fable 1, 2026-12-22, row L-P10-RESCHEDULE-DISCOUNT). What the
+ * ride held goes back first, then the new discount is held by the rule of a booking, with the same 409 when it is gone (the
+ * whole move is then undone). Returns the ride's new fare lines, with the discount line.
+ */
+export async function discountForNewTime(trx: Trx, input: Parameters<typeof holdAtBooking>[1]): Promise<string> {
+  await giveBackForNewTime(trx, input.tripId, input.now);
+  return (await holdAtBooking(trx, input)) ?? JSON.stringify(withoutDiscount(input.quote.fare_lines));
 }
 
 function linesOf(fareLines: unknown): Line[] {

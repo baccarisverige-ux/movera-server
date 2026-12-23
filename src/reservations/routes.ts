@@ -127,7 +127,7 @@ export async function reservationRoutes(app: FastifyInstance, deps: ReservationD
     const who = await authenticate(request, guard, ["rider"]);
     const tripId = tripParam(request);
     const body = parseBody(Reschedule, request.body);
-    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await rescheduleTrip(trx, who.subjectId, tripId, body, now()), "rider") }));
+    const result = await runIdempotent(deps.db, idem(request, who), async (trx) => ({ status: 200, body: tripProjection(await rescheduleTrip(trx, who.subjectId, tripId, body, now(), request.headers["x-contract-version"]), "rider") }));
     return result.body;
   });
 

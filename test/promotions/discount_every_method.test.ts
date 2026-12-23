@@ -263,6 +263,92 @@ it("a ride booked for later that a driver holds is moved to another time: the am
   expect(minor((await rider.trip(tripId))["cashToCollect"])).toBe(minor(next.quote["total"])! - lineOf(t.fare_lines));
 });
 
+describe("a booked ride moved to another time: the discount is what the new time's price carries (L-P10-RESCHEDULE-DISCOUNT)", () => {
+  const at = (hours: number) => new Date(sim.clock.now.getTime() + hours * 3_600_000).toISOString();
+  const priceAt = async (scheduledAt: string): Promise<Json> => {
+    const res = await send("/quotes", { pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], categoryIds: ["economy"], kind: "scheduled", scheduledAt, paymentMethod: "cash" }, NEW);
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    return res.body["quotes"][0];
+  };
+  const discountOf = (quote: Json) => minor(quote["appliedDiscount"]?.["amount"]) ?? 0;
+  async function booked(hours: number, held: boolean): Promise<{ tripId: string; quote: Json }> {
+    const scheduledAt = at(hours);
+    const quote = await priceAt(scheduledAt);
+    const res = await book(quote, "cash", NEW, { kind: "scheduled", scheduledAt });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const tripId = res.body["tripId"] as string;
+    if (held) await sim.db.updateTable("trips").set({ status: "accepted", driver_id: driver.id, accepted_at: sim.clock.now }).where("trip_id", "=", tripId).execute();
+    return { tripId, quote };
+  }
+  const move = async (tripId: string, from: Json, to: Json) =>
+    send(`/trips/${tripId}/reschedule`, { quoteId: to["quoteId"], expectedVersion: (await rider.trip(tripId))["version"], agreedQuoteId: from["quoteId"], priceAccepted: true }, NEW);
+  const endsAt = (when: string) => sql`UPDATE promotions SET ends_at = ${when} WHERE promotion_id = ${promotionId}`.execute(sim.db);
+  const percent = (p: number) => sql`UPDATE promotions SET percent_off = ${p} WHERE promotion_id = ${promotionId}`.execute(sim.db);
+  let end: Date;
+  beforeEach(async () => {
+    end = (await sql<{ ends_at: Date }>`SELECT ends_at FROM promotions WHERE promotion_id = ${promotionId}`.execute(sim.db)).rows[0]!.ends_at;
+  });
+  afterEach(async () => {
+    await endsAt(end.toISOString());
+    await percent(10);
+  });
+
+  it.each([false, true])("a driver holds it: %s: moved past the promotion's end: no discount, and the budget has it back", async (held) => {
+    await endsAt(at(49));
+    const before = await totals();
+    const { tripId, quote } = await booked(48, held);
+    expect(await totals()).toEqual({ paid: before.paid, held: before.held + discountOf(quote) });
+    const next = await priceAt(at(50));
+    expect([discountOf(quote) > 0, discountOf(next)]).toEqual([true, 0]);
+    const moved = await move(tripId, quote, next);
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    const t = await row(tripId);
+    expect([Math.abs(lineOf(t.fare_lines)), Number(t.fare_minor)]).toEqual([0, minor(next["total"])]);
+    expect(await totals()).toEqual(before);
+  });
+
+  it.each([false, true])("a driver holds it: %s: moved into the promotion's time: the discount of that price, held in the budget", async (held) => {
+    await endsAt(at(49));
+    const before = await totals();
+    const { tripId, quote } = await booked(50, held);
+    const next = await priceAt(at(48));
+    expect([discountOf(quote), discountOf(next) > 0]).toEqual([0, true]);
+    expect((await move(tripId, quote, next)).status).toBe(200);
+    expect(lineOf((await row(tripId)).fare_lines)).toBe(discountOf(next));
+    expect(minor((await rider.trip(tripId))["cashToCollect"])).toBe(minor(next["total"])! - discountOf(next));
+    expect(await totals()).toEqual({ paid: before.paid, held: before.held + discountOf(next) });
+  });
+
+  it.each([false, true])("a driver holds it: %s: the promotion's percent changed since: the ride has the discount she was shown for the new time, held once", async (held) => {
+    const before = await totals();
+    const { tripId, quote } = await booked(48, held);
+    await percent(5);
+    const next = await priceAt(at(50));
+    expect(discountOf(next)).toBeLessThan(discountOf(quote));
+    expect((await move(tripId, quote, next)).status).toBe(200);
+    expect(lineOf((await row(tripId)).fare_lines)).toBe(discountOf(next));
+    expect(Number((await promoHold(tripId)).amount_minor)).toBe(discountOf(next));
+    expect(await totals()).toEqual({ paid: before.paid, held: before.held + discountOf(next) });
+    // Moved a second time, then cancelled: still one hold for the ride, and all of it goes back.
+    const again = await priceAt(at(52));
+    expect((await move(tripId, next, again)).status).toBe(200);
+    expect(await totals()).toEqual({ paid: before.paid, held: before.held + discountOf(again) });
+    expect((await rider.command(tripId, "cancel", { reasonCode: "plans_changed" })).status).toBe(200);
+    expect(await totals()).toEqual(before);
+  });
+
+  it("the discount of the new time is gone when she confirms: she is asked to take a new price, and the ride stays as it was", async () => {
+    const { tripId, quote } = await booked(48, true);
+    const next = await priceAt(at(50));
+    const before = { totals: await totals(), trip: await row(tripId) };
+    await sql`UPDATE promotions SET status = 'paused', paused_reason = 'admin' WHERE promotion_id = ${promotionId}`.execute(sim.db);
+    const moved = await move(tripId, quote, next);
+    expect([moved.status, moved.body["reason"]]).toEqual([409, "discount_not_available"]);
+    expect(await totals()).toEqual(before.totals);
+    expect(await row(tripId)).toEqual(before.trip);
+  });
+});
+
 it("pay in the car: the driver's ride page and his list say the cash he really took; a ride without a discount as before", async () => {
   const pageOf = async (tripId: string) => (await driver.get(`/driver/trips/${tripId}/details`)).body;
   const listed = async (tripId: string) => minor(((await driver.get("/driver/trips?limit=5")).body["items"] as Json[]).find((t) => t["tripId"] === tripId)?.["cashCollected"]);

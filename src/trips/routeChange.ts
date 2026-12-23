@@ -476,7 +476,7 @@ export async function answerRouteChange(trx: Trx, who: { actor: "driver" | "ride
     // route and price) and she asks for a new price.
     await releaseExtraHold(trx, tripId, change.changeId);
     await releaseRise(trx, { tripId, toMinor: moveraDiscountOf(trip.fare_lines), now });
-    return touchTrip(trx, trip, { route_change: JSON.stringify({ ...change, status: "expired", answeredAt: now.toISOString(), answeredBy: "system" }) }, now);
+    return touchTrip(trx, trip, { route_change: JSON.stringify({ ...change, status: "expired", answeredAt: now.toISOString(), answeredBy: "driver" }) }, now);
   }
   if (verb === "accept") return applyChange(trx, trip, change, "driver", now);
   const status = verb === "refuse" ? "refused" : "withdrawn";
