@@ -8,7 +8,7 @@ import { companyStopAlerts } from "../../src/payments/companyStop.js";
 import { newId } from "../../src/ids.js";
 import { cardJobRun } from "../../src/jobs/cardSweep.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
-import { PLACES, Sim, type Admin, type Driver } from "../e2e/harness.js";
+import { bookAndAccept, drive, PLACES, Sim, type Admin, type Driver } from "../e2e/harness.js";
 import { cardFake } from "./cardFake.js";
 
 /**
@@ -441,5 +441,48 @@ describe("L NO on e9002b8f (1): a correction on a mixed ride is split like the r
     expect(await parts(tripId)).toEqual({ own: -3880, company: 4000 });
     await add(member, "adjustment", -4000, later(-DAY), { tripId });
     expect(await parts(tripId)).toEqual({ own: -7060, company: 3180 });
+  });
+});
+
+describe("L NO on e9002b8f: a member's REAL ride, then the real weekly closing", () => {
+  it("the app's ride end stamps every line for the company (the member's ride), and the closing puts each in the payout of its payee", async () => {
+    await account(member);
+    await db().updateTable("payouts").set({ source: "manual", period_start: new Date("2020-01-06T07:00:00Z"), period_end: new Date("2020-01-13T07:00:00Z") }).where("driver_id", "=", member.id).execute();
+    const rider = await sim.rider(2);
+    // Only the member is online for this ride (the boss is the company's owner and would get the offer too).
+    const bossProfile = (await boss.get("/driver/profile")).body;
+    await boss.post("/driver/availability", { expectedVersion: bossProfile["version"], onlineStatus: "offline" });
+    await member.goOnline(PLACES.nearSergels);
+    const { tripId } = await bookAndAccept(sim, rider, member);
+    await drive(member, tripId, "in_trip");
+    const done = await member.command(tripId, "complete");
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    const lines = await db().selectFrom("earnings_entries").select(["entry_id", "kind", "payee_fleet_id", "earned_fleet_id", "payee_stamped", "own_net_minor", "cash_minor"]).where("trip_id", "=", tripId).execute();
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.every((l) => l.payee_stamped && l.earned_fleet_id === fleetId)).toBe(true);
+    const tripLine = lines.find((l) => l.kind === "trip")!;
+    const method = (await db().selectFrom("trips").select("payment_method").where("trip_id", "=", tripId).executeTakeFirstOrThrow()).payment_method;
+    // A card ride of a member: the company's; a pay-in-car ride: his own (all in his hand) or split (with a wallet part).
+    if (method !== "cash") expect(tripLine.payee_fleet_id).toBe(fleetId);
+    // The real closing, a week on: every line is in a payout whose payee is the line's own.
+    await db().transaction().execute((trx) => closePeriods(trx, new Date(sim.clock.now.getTime() + 15 * DAY)));
+    const placed = await db().selectFrom("earnings_entries as e").innerJoin("payouts as p", "p.payout_id", "e.payout_id").select(["e.entry_id", "e.payee_fleet_id", "p.payee_fleet_id as payout_payee", "p.payee_split"]).where("e.trip_id", "=", tripId).execute();
+    expect(placed.length).toBeGreaterThanOrEqual(lines.length);
+    expect(placed.every((l) => l.payee_split && l.payee_fleet_id === l.payout_payee)).toBe(true);
+  });
+});
+
+describe("L NO on e9002b8f (2): a company payout below 0 raises an alert", () => {
+  it("the company's split payout of -50,00 (its refunds) waits with an open alert; settled, the alert closes", async () => {
+    await account(member);
+    const payoutId = newId("pyt", sim.clock.now.getTime() + ++n);
+    await db().insertInto("payouts").values({ payout_id: payoutId, driver_id: member.id, zone_id: "Z001", currency: "SEK", amount_minor: -5000, lines: JSON.stringify([]), trip_count: 0, source: "manual", status: "pending", period_start: later(-15 * DAY), period_end: later(-8 * DAY), created_at: sim.clock.now, payee_fleet_id: fleetId, payee_split: true }).execute();
+    await companyStopAlerts(db(), later(MIN));
+    const open = await db().selectFrom("card_alerts").select(["alert_key", "detail"]).where("driver_id", "=", member.id).where("solved_at", "is", null).execute();
+    expect(open.map((a) => a.alert_key)).toEqual([`company_payout_stop:${member.id}:${fleetId}`]);
+    expect(open[0]!.detail).toContain("below 0");
+    await db().updateTable("payouts").set({ status: "paid" }).where("payout_id", "=", payoutId).execute();
+    await companyStopAlerts(db(), later(2 * MIN));
+    expect(await db().selectFrom("card_alerts").select("alert_key").where("driver_id", "=", member.id).where("solved_at", "is", null).execute()).toEqual([]);
   });
 });
