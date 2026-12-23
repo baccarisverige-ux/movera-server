@@ -427,6 +427,31 @@ describe("the customer", () => {
 });
 
 describe("the driver's money", () => {
+  it("an unpaid claim (asked, approved, disagreed, upheld) is in no payout and no earnings: nothing before she has paid", async () => {
+    const { tripId, claimId } = await approvedClaim(30_000);
+    await rider.post(`/rider/cleaning-claims/${claimId}/disagree`, {});
+    await finance.post(`/admin/cleaning-claims/${claimId}/approve`, { amountMinor: 20_000 });
+    const entries = await db().selectFrom("earnings_entries").select(["kind", "amount_minor"]).where("trip_id", "=", tripId).execute();
+    expect(entries.filter((e) => (e.kind as string) === "cleaning_fee")).toHaveLength(0);
+    expect(payoutLines(entries.map((e) => ({ kind: e.kind, amountMinor: Number(e.amount_minor), cashMinor: 0, waitingMinor: 0 }))).amountMinor).toBe(0);
+  });
+  it("a paid claim: ONE payout line cleaning_fee with the whole amount, in the total once", async () => {
+    const { tripId, claimId } = await approvedClaim(30_000);
+    await rider.post(`/rider/cleaning-claims/${claimId}/pay`, {});
+    const entries = await db().selectFrom("earnings_entries").select(["kind", "amount_minor"]).where("trip_id", "=", tripId).execute();
+    const out = payoutLines(entries.map((e) => ({ kind: e.kind, amountMinor: Number(e.amount_minor), cashMinor: 0, waitingMinor: 0 })));
+    expect(out.lines.filter((l) => l.code === "cleaning_fee")).toEqual([{ code: "cleaning_fee", amountMinor: 30_000 }]);
+    expect(out.amountMinor).toBe(30_000);
+  });
+  it("the driver's earnings history counts a paid fee (the trip's earned), never an unpaid one", async () => {
+    const paid = await approvedClaim(30_000);
+    await rider.post(`/rider/cleaning-claims/${paid.claimId}/pay`, {});
+    const unpaid = await approvedClaim(20_000);
+    const items = (await driver.get("/driver/trips?limit=50")).body["items"] as Json[];
+    expect(items.find((t) => t["tripId"] === paid.tripId)?.["earned"]).toEqual(sek(30_000));
+    expect(items.find((t) => t["tripId"] === unpaid.tripId)?.["earned"]).toEqual(sek(0));
+  });
+
   it("a paid cleaning_fee entry is in the payout's amount (the driver gets all of it)", () => {
     const out = payoutLines([{ kind: "cleaning_fee", amountMinor: 30_000, cashMinor: 0, waitingMinor: 0 }]);
     expect(out.amountMinor).toBe(30_000);
