@@ -393,3 +393,53 @@ describe("release 1b, supervisor point 7: the views send Payout.payee and member
     expect((seen.body["items"] as View[]).find((p) => p["payoutId"] === ownId)!["memberLines"]).toBeUndefined();
   });
 });
+
+describe("L NO on e9002b8f (1): a correction on a mixed ride is split like the ride, the same before and after closing", () => {
+  // L's ride: 244,00, of which 194,00 cash and 50,00 from the wallet; fee 48,80; then 40,00 taken back from the driver.
+  const mixedRide = async (tripId: string, at: Date) => {
+    const id = newId("ern", sim.clock.now.getTime() + ++n);
+    await db().insertInto("earnings_entries").values({ entry_id: id, driver_id: member.id, trip_id: tripId, kind: "trip", currency: "SEK", amount_minor: 19520, gross_minor: 24400, commission_minor: 4880, cash_minor: 19400, payout_id: null, at }).execute();
+    return id;
+  };
+  // Own part of the take-back = 40,00 x 194/244 (the ride's cash share) = 31,80; the company's = 8,20.
+  const parts = async (tripId: string) => {
+    const rows = await db().selectFrom("earnings_entries").select(["kind", "amount_minor", "cash_minor", "payee_fleet_id", "own_net_minor"]).where("trip_id", "=", tripId).execute();
+    let own = 0;
+    let company = 0;
+    for (const r of rows) {
+      const net = Number(r.amount_minor) - (r.kind === "trip" ? Number(r.cash_minor ?? 0) : 0);
+      if (r.payee_fleet_id === null) own += net;
+      else {
+        const o = r.own_net_minor === null ? 0 : Number(r.own_net_minor);
+        own += o;
+        company += net - o;
+      }
+    }
+    return { own, company };
+  };
+  const close = () => db().transaction().execute((trx) => closePeriods(trx, sim.clock.now));
+
+  it("taken back BEFORE closing: own -38,80 - 31,80 = -70,60, company 40,00 - 8,20 = 31,80", async () => {
+    await account(member);
+    await db().updateTable("payouts").set({ source: "manual", period_start: new Date("2020-01-06T07:00:00Z"), period_end: new Date("2020-01-13T07:00:00Z") }).where("driver_id", "=", member.id).execute();
+    const tripId = await aRide();
+    await db().deleteFrom("earnings_entries").where("trip_id", "=", tripId).execute();
+    await mixedRide(tripId, later(-15 * DAY + 3_600_000));
+    await add(member, "adjustment", -4000, later(-15 * DAY + 7_200_000), { tripId });
+    expect(await parts(tripId)).toEqual({ own: -7060, company: 3180 });
+    await close();
+    expect(await parts(tripId)).toEqual({ own: -7060, company: 3180 });
+  });
+
+  it("taken back AFTER closing: the same split", async () => {
+    await account(member);
+    await db().updateTable("payouts").set({ source: "manual", period_start: new Date("2020-01-06T07:00:00Z"), period_end: new Date("2020-01-13T07:00:00Z") }).where("driver_id", "=", member.id).execute();
+    const tripId = await aRide();
+    await db().deleteFrom("earnings_entries").where("trip_id", "=", tripId).execute();
+    await mixedRide(tripId, later(-15 * DAY + 3_600_000));
+    await close();
+    expect(await parts(tripId)).toEqual({ own: -3880, company: 4000 });
+    await add(member, "adjustment", -4000, later(-DAY), { tripId });
+    expect(await parts(tripId)).toEqual({ own: -7060, company: 3180 });
+  });
+});
