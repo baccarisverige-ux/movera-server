@@ -31,9 +31,9 @@ export interface EarningsEntriesTable {
   payout_id: ColumnType<string | null, string | null | undefined, string | null>;
   /** v0.18.110 BQ-V44 (migration 0110): the bonus campaign this entry pays (kind bonus, trip_id NULL); unique per driver. */
   bonus_id: ColumnType<string | null, string | null | undefined, string | null>;
-  /** L-COMPANY-PAY (0227): the payee stamped when written: the company of a member who is not its owner; null = own. */
+  /** L-COMPANY-PAY (0228): the payee stamped when written: the company of a member who is not its owner; null = own. */
   payee_fleet_id: ColumnType<string | null, string | null | undefined, string | null>;
-  /** 0227: false = written before the stamp existed (today's way, never split). */
+  /** 0228: false = written before the stamp existed (today's way, never split). */
   payee_stamped: ColumnType<boolean, boolean | undefined, boolean>;
 }
 
@@ -60,9 +60,9 @@ export interface PayoutsTable {
   paid_by: ColumnType<string | null, string | null | undefined, string | null>;
   /** v0.18.95 BQ-M26 (0109): { admin, driver } Payout.summary frozen when marked paid; null while unpaid. */
   paid_summary: ColumnType<unknown, string | null | undefined, string | null>;
-  /** L-COMPANY-PAY (0227): the company this payout's money belongs to (split payouts); null = the driver's own. */
+  /** L-COMPANY-PAY (0228): the company this payout's money belongs to (split payouts); null = the driver's own. */
   payee_fleet_id: ColumnType<string | null, string | null | undefined, string | null>;
-  /** 0227: made from stamped entries, split per payee; false = today's way. */
+  /** 0228: made from stamped entries, split per payee; false = today's way. */
   payee_split: ColumnType<boolean, boolean | undefined, boolean>;
 }
 

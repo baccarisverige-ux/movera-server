@@ -104,7 +104,7 @@ type PayoutRow = {
   paid_by: string | null;
   /** v0.18.95 BQ-M26 (0109): both views of Payout.summary, frozen when marked paid; null while unpaid. */
   paid_summary?: unknown;
-  /** L-COMPANY-PAY release 1 (0227): whose money a split payout is (null = the driver's own); not in the API yet. */
+  /** L-COMPANY-PAY release 1 (0228): whose money a split payout is (null = the driver's own); not in the API yet. */
   payee_fleet_id?: string | null;
   payee_split?: boolean;
   first_name?: string | null;
@@ -174,7 +174,7 @@ export async function makePayouts(trx: Trx, input: { driverId: string; from: Dat
     .execute();
   if (entries.length === 0) return [];
   const driver = await trx.selectFrom("drivers").select(["zone_ids"]).where("driver_id", "=", input.driverId).executeTakeFirst();
-  // L-COMPANY-PAY / L-COMPANY-MIXED-WEEK release 1: one payout per currency AND payee, by each entry's stamp (0227), so
+  // L-COMPANY-PAY / L-COMPANY-MIXED-WEEK release 1: one payout per currency AND payee, by each entry's stamp (0228), so
   // the week of joining or leaving is cut at that moment. A period with an entry from before the stamp is never guessed:
   // it is made as today, one payout per currency, not split.
   const split = entries.every((e) => e.payee_stamped);
@@ -216,7 +216,7 @@ export async function makePayouts(trx: Trx, input: { driverId: string; from: Dat
         payee_fleet_id: payee,
         payee_split: split,
       })
-      // payouts_weekly_once_payee (0227): one weekly payout per driver, period, currency and payee.
+      // payouts_weekly_once_payee (0228): one weekly payout per driver, period, currency and payee.
       .onConflict((c) => c.doNothing())
       .returningAll()
       .executeTakeFirst();
@@ -230,7 +230,7 @@ export async function makePayouts(trx: Trx, input: { driverId: string; from: Dat
       // The split: the entry keeps what is left for a later payout; its part for this payout is a new entry (same time).
       await trx.updateTable("earnings_entries").set({ amount_minor: p.amountMinor - p.take }).where("entry_id", "=", p.entryId).execute();
       const partId = newId("ern", now.getTime() + n++);
-      // The part keeps the payee of the entry it comes from (0227: stamped by the writer, the trigger leaves it).
+      // The part keeps the payee of the entry it comes from (0228: stamped by the writer, the trigger leaves it).
       await trx.insertInto("earnings_entries").values({ entry_id: partId, driver_id: input.driverId, trip_id: null, kind: "paid_to_movera", currency, amount_minor: p.take, gross_minor: null, commission_minor: null, cash_minor: null, payout_id: payoutId, at: p.at, payee_fleet_id: p.payeeFleetId, payee_stamped: p.payeeStamped }).execute();
       // J8b round 2 (supervisor SF1): one audit row per split. `entryId` is the entry of the admin's payment (named in
       // the audit row driver.paid_movera, detail.entries), so every part leads back to the one payment and its total.
@@ -570,7 +570,7 @@ export async function markPayoutPaid(trx: Trx, who: Principal, payoutId: string,
   if (row.status === "pending_approval") throw new ApiError("conflict", "This payout's run is not approved yet.", { reason: "run_not_approved" });
   // Company stop (companyStop.ts): the money of a company's driver goes to the company, never marked paid to the driver.
   // A payout from before they joined is their own. One of 0 or less sends the driver nothing (they owe Movera): closed as before.
-  // L-COMPANY-PAY release 1 (0227): a split payout of a company is the company's for good. While the driver is a member
+  // L-COMPANY-PAY release 1 (0228): a split payout of a company is the company's for good. While the driver is a member
   // it waits as today; once they left, it is closed only as paid to that company outside (reason, company in the audit,
   // no notice), never as sent to the driver. Sending to a company is not built yet.
   const splitCompany = row.payee_split === true && row.payee_fleet_id ? row.payee_fleet_id : null;

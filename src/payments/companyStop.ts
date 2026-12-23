@@ -27,7 +27,7 @@ export const companyMemberSql = (driverId: RawBuilder<unknown>) =>
  * joined (drivers.fleet_linked_at). The week of joining is mixed and waits; so does every payout when no joining time is
  * known. A held share follows its payout.
  */
-// L-COMPANY-PAY release 1 (0227): a split payout says whose money it is: the company's (payee_fleet_id) always waits,
+// L-COMPANY-PAY release 1 (0228): a split payout says whose money it is: the company's (payee_fleet_id) always waits,
 // sending to a company is off (no switch yet), also after the driver left; the driver's own goes as any other, also
 // while they are a member (the week of joining is cut at that moment). A payout from before the split: today's rule.
 export const companyPayoutSql = (payoutId: RawBuilder<unknown>) =>
