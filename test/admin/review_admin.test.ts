@@ -178,7 +178,7 @@ describe("review: admin tools", () => {
   it("R2 a Z002-only finance admin does not see a Z001 rider's payout", async () => {
     const { tripId, version } = await completedTrip();
     const refund = (await adminPost(`/trips/${tripId}/refund`, { expectedVersion: version, amount: sek(3000), reason: "Wrong route" })).json();
-    await call(app, "POST", `/rider/refunds/${refund.refundId}/destination`, rider, { method: "swish", swish: { phone: "+46701234567" } });
+    await call(app, "POST", `/rider/refunds/${refund.refundId}/destination`, rider, { method: "swish", swish: { phone: "+46701740645" } });
     const otherZone = (await adminSession(app, database.db, "finance", { zoneIds: ["Z002"], now: clock.now })).headers;
     expect((await call(app, "GET", `/admin/trips/${tripId}`, otherZone)).statusCode).toBe(403);
     const items = (await call(app, "GET", "/admin/refunds/payouts", otherZone)).json().items;

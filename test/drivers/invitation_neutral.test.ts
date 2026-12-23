@@ -54,7 +54,7 @@ beforeAll(async () => {
   await database.db.updateTable("drivers").set({ fleet_id: "flt_other" }).where("driver_id", "=", boss.id).execute();
   const made = { can_join: await driver({}), other_fleet: await driver({ fleet_id: "flt_other" }), other_country: await driver({ country: "FR", zone_ids: [] }), fleet_account: boss };
   for (const [kind, d] of Object.entries(made)) { phones[kind as Kind] = d.phone; ids[kind as Kind] = d.id; }
-  phones.no_account = "+46739999999";
+  phones.no_account = "+46701740624";
 });
 afterAll(async () => {
   await app.close();
@@ -248,7 +248,7 @@ describe("the invited driver joins another fleet, or starts one", () => {
     expect((await call(app, "POST", "/driver/fleet/leave", who.headers)).statusCode).toBe(200);
     await checkGone(who, invitationId, before, "joined_other_fleet_since", "joined_other_fleet_since");
     // Also when the number is no longer the driver's; and a new account with that number does not get the closed one.
-    await database.db.updateTable("drivers").set({ phone: "+46738111111" }).where("driver_id", "=", who.id).execute();
+    await database.db.updateTable("drivers").set({ phone: "+46701740625" }).where("driver_id", "=", who.id).execute();
     expect((await adminInvitations())[0]).toMatchObject({ invitationId, cannotAccept: "joined_other_fleet_since" });
     await database.db.transaction().execute((trx) => attachInvitesToNewDriver(trx, ids.can_join, TEST_PHONES[3]!, clock.now));
     expect((await database.db.selectFrom("fleet_invitations").select("driver_id").where("invitation_id", "=", invitationId).executeTakeFirstOrThrow()).driver_id).toBeNull();

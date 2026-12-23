@@ -96,7 +96,7 @@ describe("sign-in code: 6 digits, per-number daily lock, per-address limit as ad
     expect(denied.statusCode).toBe(403);
     expect(denied.json()).toMatchObject({ code: "forbidden", reason: "missing_permission" });
     const unlockAs = (payload: unknown) => app.inject({ method: "POST", url: "/api/v1/admin/auth/sign-in-locks/unlock", headers: { ...sup.headers, "content-type": "application/json" }, payload: payload as object });
-    expect((await unlockAs({ phone: "0701234567" })).json()).toMatchObject({ code: "invalid_request", reason: "invalid_phone" });
+    expect((await unlockAs({ phone: "0701740645" })).json()).toMatchObject({ code: "invalid_request", reason: "invalid_phone" });
     expect((await unlockAs({})).json()).toMatchObject({ code: "invalid_request", reason: "invalid_body" });
     advance(60);
     expect((await post("/auth/otp/request", { phone, app: "rider" })).statusCode).toBe(200);

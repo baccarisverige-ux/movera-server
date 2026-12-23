@@ -32,7 +32,7 @@ describe("0171_pickup_lock on a database at 0170 (the live server)", () => {
     const q = (sql: string, args: unknown[] = []) => database.pool.query(sql, args);
 
     // A live quote from before the deploy (Z001 is seeded by the migrations), unused and used.
-    await q(`INSERT INTO riders (rider_id, phone) VALUES ('rdr_live1', '+46730000101')`);
+    await q(`INSERT INTO riders (rider_id, phone) VALUES ('rdr_live1', '+46701740628')`);
     for (const [id, used] of [["qte_live1", null], ["qte_live2", "2026-12-13T09:59:00Z"]] as const) {
       await q(
         `INSERT INTO quotes (quote_id, rider_id, zone_id, category_id, kind, pickup, dropoff, stops, distance_meters, duration_seconds, route_source, surge_multiplier, price_extras, currency, total_minor, fare_lines, driver_earnings_minor, pricing_version, expires_at, used_at, created_at)

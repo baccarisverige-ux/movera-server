@@ -72,7 +72,7 @@ describe("the owner invites a number", () => {
   let invitationId: string;
 
   it("refuses a bad number, his own, and a fleet account; a member may not invite", async () => {
-    expect((await call(app, "POST", "/driver/fleet/invite", owner, { phone: "0701234567" })).statusCode).toBe(400);
+    expect((await call(app, "POST", "/driver/fleet/invite", owner, { phone: "0701740645" })).statusCode).toBe(400);
     expect((await call(app, "POST", "/driver/fleet/invite", owner, { phone: TEST_PHONES[0] })).json()).toMatchObject({ reason: "own_phone" });
     expect((await call(app, "POST", "/driver/fleet/invite", anna, { phone: TEST_PHONES[2] })).json()).toMatchObject({ code: "forbidden", reason: "not_fleet_owner" });
   });

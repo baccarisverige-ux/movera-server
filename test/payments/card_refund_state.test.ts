@@ -304,7 +304,7 @@ describe("Stripe could not give it back: she gets it another way", () => {
       await sweep();
       await stripeSays(id, "refund.failed", "failed");
       const refundId = String((await mine(id))[0]!["refundId"]);
-      expect((await rider.post(`/rider/refunds/${refundId}/destination`, { method: "swish", swish: { phone: "+46701234567" } })).status).toBe(200);
+      expect((await rider.post(`/rider/refunds/${refundId}/destination`, { method: "swish", swish: { phone: "+46701740645" } })).status).toBe(200);
       return { id, refundId, stripeId: (await op(id)).stripe_id! };
     };
     const a = await swish();

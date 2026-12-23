@@ -5,28 +5,28 @@ import { internationalPhone, sosSmsNumber, sosSmsText } from "../../src/safety/s
 describe("sosContactsSms phone rule", () => {
   it("keeps +, turns 00 into +, puts the zone country's calling code before a leading 0 or a bare number", () => {
     expect(internationalPhone("+33612345678", "SE")).toBe("+33612345678");
-    expect(internationalPhone("0046701112233", "FR")).toBe("+46701112233");
-    expect(internationalPhone("0701234567", "SE")).toBe("+46701234567");
+    expect(internationalPhone("0046701740633", "FR")).toBe("+46701740633");
+    expect(internationalPhone("0701740645", "SE")).toBe("+46701740645");
     expect(internationalPhone("0612345678", "FR")).toBe("+33612345678");
     expect(internationalPhone("22123456", "TN")).toBe("+21622123456");
-    expect(internationalPhone("0701234567", "DE")).toBe("0701234567");
+    expect(internationalPhone("0701740645", "DE")).toBe("0701740645");
   });
 
   // Supervisor S2 (Rules audits/impact/v34-driver-sos-supervisor.md): a number typed international without + gets the code once.
   it("does not double the calling code of a number typed international without + (SE, FR, TN)", () => {
-    expect(internationalPhone("46701234567", "SE")).toBe("+46701234567");
+    expect(internationalPhone("46701740645", "SE")).toBe("+46701740645");
     expect(internationalPhone("33612345678", "FR")).toBe("+33612345678");
     expect(internationalPhone("21622123456", "TN")).toBe("+21622123456");
-    expect(internationalPhone("701234567", "SE")).toBe("+46701234567");
+    expect(internationalPhone("701740645", "SE")).toBe("+46701740645");
     expect(internationalPhone("612345678", "FR")).toBe("+33612345678");
   });
 
   it("only a number matching ^\\+[1-9]\\d{6,14}$ is ever used; anything else is null", () => {
-    expect(sosSmsNumber("0701234567", "SE")).toBe("+46701234567");
+    expect(sosSmsNumber("0701740645", "SE")).toBe("+46701740645");
     expect(sosSmsNumber("0612345678", "FR")).toBe("+33612345678");
     expect(sosSmsNumber("22123456", "TN")).toBe("+21622123456");
-    for (const bad of ["000", "00", "0", "123", "+0123456789", "0701234567x"]) expect(sosSmsNumber(bad, "SE")).toBeNull();
-    expect(sosSmsNumber("0701234567", "DE")).toBeNull();
+    for (const bad of ["000", "00", "0", "123", "+0123456789", "0701740645x"]) expect(sosSmsNumber(bad, "SE")).toBeNull();
+    expect(sosSmsNumber("0701740645", "DE")).toBeNull();
     expect(sosSmsNumber(undefined as unknown as string, "SE")).toBeNull();
   });
 });

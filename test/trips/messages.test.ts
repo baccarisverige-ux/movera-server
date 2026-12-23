@@ -297,9 +297,9 @@ describe("the trip chat", () => {
     const trip = await database.db.selectFrom("trips").select(["rider_id", "driver_id"]).where("trip_id", "=", tripId).executeTakeFirstOrThrow();
     const asked: MaskedCallRequest[] = [];
     const expiresAt = new Date(clock.now.getTime() + 600_000);
-    const provider: TelephonyProvider = { name: "fake", maskedCall: (request) => { asked.push(request); return Promise.resolve({ proxyNumber: "+46700000999", expiresAt }); } };
+    const provider: TelephonyProvider = { name: "fake", maskedCall: (request) => { asked.push(request); return Promise.resolve({ proxyNumber: "+46701740642", expiresAt }); } };
     const got = await database.db.transaction().execute((trx) => callTripPeer(trx, { actor: "driver", subjectId: trip.driver_id! }, tripId, provider, clock.now));
-    expect(got).toEqual({ tripId, mode: "phone", proxyNumber: "+46700000999", expiresAt: expiresAt.toISOString() });
+    expect(got).toEqual({ tripId, mode: "phone", proxyNumber: "+46701740642", expiresAt: expiresAt.toISOString() });
     expect(asked[0]).toMatchObject({ tripId, caller: { actor: "driver" }, callee: { actor: "rider" } });
     expect(asked[0]!.caller.phone).toBeTruthy();
     expect(asked[0]!.callee.phone).toBeTruthy();

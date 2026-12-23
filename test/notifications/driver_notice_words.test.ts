@@ -84,10 +84,10 @@ describe("fleet notices", () => {
     expect(await words(f.owner)).toMatchObject({ title: "Un chauffeur veut rejoindre votre flotte", body: "Dana Test veut rejoindre Test Taxi. Répondez dans Ma flotte." });
   });
 
-  it.each([["sv", "+46701234567 tackade nej till inbjudan."], ["fr", "+46701234567 a refusé l’invitation."], ["en", "+46701234567 declined the invitation."]])("%s: the driver said no, the owner reads the number", async (language, body) => {
+  it.each([["sv", "+46701740645 tackade nej till inbjudan."], ["fr", "+46701740645 a refusé l’invitation."], ["en", "+46701740645 declined the invitation."]])("%s: the driver said no, the owner reads the number", async (language, body) => {
     const f = await fleet(language);
     const id = await driver("en");
-    const inv = await invitation(f.id, "owner_invite", id, "+46701234567");
+    const inv = await invitation(f.id, "owner_invite", id, "+46701740645");
     await trx((x) => declineInvitation(x, { sms: {} }, id, inv, now));
     expect((await words(f.owner)).body).toBe(body);
   });
@@ -116,7 +116,7 @@ describe("fleet notices", () => {
     const step = async (direction: "driver_request" | "owner_invite", by: "decline" | "cancel" | "movera", reader: "owner" | "driver") => {
       const f = await fleet(language);
       const id = await driver(language);
-      const inv = await invitation(f.id, direction, id, direction === "owner_invite" ? "+46701234567" : null);
+      const inv = await invitation(f.id, direction, id, direction === "owner_invite" ? "+46701740645" : null);
       const [sender, receiver] = direction === "driver_request" ? [id, f.owner] : [f.owner, id];
       await trx((x) => (by === "decline" ? declineInvitation(x, { sms: {} }, receiver, inv, now) : by === "cancel" ? cancelInvitation(x, { sms: {} }, sender, inv, now) : adminDecideInvitation(x, { sms: {} }, admin, f.id, inv, "cancel", now)));
       return (await words(reader === "owner" ? f.owner : id)).title;
@@ -140,7 +140,7 @@ describe("fleet notices", () => {
     await trx((x) => adminDecideInvitation(x, { sms: {} }, admin, f.id, asked, "cancel", now));
     expect((await words(f.owner)).body).toBe("Movera a annulé la demande envoyée par Anna Lind.");
     const other = await driver("fr");
-    const invited = await invitation(f.id, "owner_invite", other, "+46701234567");
+    const invited = await invitation(f.id, "owner_invite", other, "+46701740645");
     await trx((x) => cancelInvitation(x, { sms: {} }, f.owner, invited, now));
     expect((await words(other)).body).toBe("L’invitation envoyée par Test Taxi n’est plus valable.");
   });

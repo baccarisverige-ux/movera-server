@@ -259,7 +259,7 @@ describe("rider groups (contract.json#riderGroups)", () => {
     const logged: string[] = [];
     const spies = (["log", "info", "warn", "error", "debug"] as const).map((m) => vi.spyOn(console, m).mockImplementation((...args: unknown[]) => { logged.push(args.map(String).join(" ")); }));
     const out = vi.spyOn(process.stdout, "write").mockImplementation((chunk: unknown) => { logged.push(String(chunk)); return true; });
-    await rider("rdr_e001", { phone: "+46701112233", rating: [50, 10] });
+    await rider("rdr_e001", { phone: "+46701740633", rating: [50, 10] });
     for (let i = 0; i < 3; i += 1) await ride("rdr_e001", { daysAgo: 2 + i });
     const g = (await create({ name: "Erase", rules: GOLD })).json();
     await recount();
