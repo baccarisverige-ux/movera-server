@@ -26,7 +26,7 @@ import { companyOfPayout, insideCompany, isCompanyMember, leftStaysOf, refuseCom
  * paid once. amount = trips + waiting + pickup pay + bonus + tips + fees − cash collected, and may be negative.
  */
 
-export type PayoutLineCode = "trips" | "waiting" | "pickup_pay" | "bonus" | "tips" | "cash_collected" | "fees" | "paid_to_movera" | "movera_credit";
+export type PayoutLineCode = "trips" | "waiting" | "pickup_pay" | "bonus" | "tips" | "cash_collected" | "fees" | "paid_to_movera" | "movera_credit" | "cleaning_fee";
 export const PAYOUT_LINES = (contract as unknown as { payouts: { lines: PayoutLineCode[] } }).payouts.lines;
 
 export type PayoutEntry = { kind: string; amountMinor: number; cashMinor: number; waitingMinor: number };
@@ -79,6 +79,10 @@ export function payoutLines(entries: readonly PayoutEntry[]): { lines: { code: P
       // v0.18.209 (contract.json#moveraCredit.payoutLine): Movera's credit for its discounts (a reversal is negative).
       case "movera_credit":
         sums.movera_credit += entry.amountMinor;
+        break;
+      // v0.18.260 (Q77, owner "Takes 100%"): a PAID cleaning fee, the driver's whole amount, once (one entry per trip).
+      case "cleaning_fee":
+        sums.cleaning_fee += entry.amountMinor;
         break;
     }
   }

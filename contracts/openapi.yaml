@@ -1,11 +1,11 @@
-# Movera API v0.18.259 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
+# Movera API v0.18.260 — generated from contract.json (+ CONTRACT.md §7). PROPOSED; no backend exists.
 openapi: 3.1.0
 info:
   title: Movera API
-  version: 0.18.259
+  version: 0.18.260
   description: '**Proposed contract — no backend exists yet.** One future backend serves the Rider (Flutter), Driver (Flutter)
     and Admin (React/TS) apps. Source of truth for names, enums, transitions, realtime and errors is `contract.json` + `CONTRACT.md`
-    v0.18.259 in this folder; this file must agree with them.
+    v0.18.260 in this folder; this file must agree with them.
 
 
     Wire rules: ids match `^[A-Za-z0-9_-]{1,64}$`; times are RFC 3339 UTC with `Z`; durations are integer seconds; money is
@@ -84,7 +84,7 @@ tags:
 - name: Admin · Finance
 x-contract:
   name: movera
-  version: 0.18.259
+  version: 0.18.260
   source: contract.json
 paths:
   /auth/otp/request:
@@ -571,17 +571,19 @@ paths:
         the server sends a push for every bell notice (Notification) to the subject''s registered fcm devices through Firebase
         Cloud Messaging HTTP v1, after the notice is stored (never inside its transaction), with one retry. Title and body
         are the notice''s, already in the account''s language. A token FCM reports UNREGISTERED or INVALID_ARGUMENT (invalid
-        token) is removed. Without the server''s Firebase service account sending is off and nothing else changes. A rider
-        with consents.rideUpdates false gets no OPTIONAL push (driver found, almost there); the bell notice is always stored.
-        v0.18.53 §75 (owner Q36-Q39): arrived, a new driver, cancelled, no driver found, trip failed, the booked-ride no-driver
-        kinds and support answers are always pushed (riderTripPush.consent, support.answerPush). Drivers have no push consent:
-        the operating system''s permission is the switch. v0.18.156: every FCM message to an ios device carries an apns block,
-        so an iPhone shows it as an Android phone does: headers apns-push-type alert and apns-priority 10 (Android is always
-        priority HIGH), apns-expiration from the offer''s time to live as before; payload aps.alert { title, body } (the notice''s,
-        the same as notification), aps.sound (a loud driver offer: driverOffers.push.native.iosSound with interruption-level
-        time-sensitive, a quiet Radar offer none, every other push default), aps.thread-id = data.kind (iOS groups the notices
-        by kind). The server never sets aps.badge and never sends content-available (no silent background push); Android sets
-        no collapse key, so no apns-collapse-id either. data stays the same on every platform.'
+        token) is removed. Without the server''s Firebase service account sending is off and nothing else changes. v0.18.260
+        (L-MOVERA-MSG-EMOJI): a notice body may already be cut (for example a long Movera message, driverNoticeGroups.moveraSend.single);
+        the push carries the notice''s body as stored, never more and never cut again. A rider with consents.rideUpdates false
+        gets no OPTIONAL push (driver found, almost there); the bell notice is always stored. v0.18.53 §75 (owner Q36-Q39):
+        arrived, a new driver, cancelled, no driver found, trip failed, the booked-ride no-driver kinds and support answers
+        are always pushed (riderTripPush.consent, support.answerPush). Drivers have no push consent: the operating system''s
+        permission is the switch. v0.18.156: every FCM message to an ios device carries an apns block, so an iPhone shows
+        it as an Android phone does: headers apns-push-type alert and apns-priority 10 (Android is always priority HIGH),
+        apns-expiration from the offer''s time to live as before; payload aps.alert { title, body } (the notice''s, the same
+        as notification), aps.sound (a loud driver offer: driverOffers.push.native.iosSound with interruption-level time-sensitive,
+        a quiet Radar offer none, every other push default), aps.thread-id = data.kind (iOS groups the notices by kind). The
+        server never sets aps.badge and never sends content-available (no silent background push); Android sets no collapse
+        key, so no apns-collapse-id either. data stays the same on every platform.'
       tags:
       - Auth
       x-actor:
@@ -19948,7 +19950,11 @@ paths:
         true, push after commit), title = title or the default ''Message from Movera'' text in his language, body = the text,
         deepLink movera-driver://support/{ticketId}, data { ticketId }. POST /admin/riders/{riderId}/message is unchanged
         (origin person rules do not apply to riders; rider tickets keep support_reply). v0.18.231: it now writes a notice
-        and a push, see chat.adminMessage.push.'
+        and a push, see chat.adminMessage.push. v0.18.260 (L-MOVERA-MSG-EMOJI; server live d2c24ddd, src/support/moveraMessage.ts):
+        the notice body is the text when it has at most 300 characters as people see them (an emoji, a flag or a letter with
+        its accent counts as one); a longer text is cut to its first 299 such characters plus ''…'', never inside an emoji.
+        The push shows that body (auth.devices.sending); the whole text stays in the ticket, which the driver opens from the
+        notice.'
       tags:
       - Admin · Support
       x-actor:
@@ -37981,6 +37987,7 @@ components:
           - fees
           - paid_to_movera
           - movera_credit
+          - cleaning_fee
           description: 'contract.json#payouts.lines v0.18.209 (contract.json#moveraCredit): payouts.lines gains movera_credit:
             Σ movera_credit entries of the payout (signed; a reversal is negative). The payout amount = … + movera_credit.
             A week with only credits gives a positive payout.'
@@ -60194,7 +60201,8 @@ components:
         never does it by itself. When the claim is paid: ONE driver earnings entry of kind cleaning_fee (EarningsEntryKind)
         for the full amount, no commission; the charge follows the existing card path; their money review comes with the server
         step. There is no refund of a paid claim in 0.18.259. An app that does not know the kind cleaning_fee must not fail
-        on it.'
+        on it. v0.18.260 (owner Q77): the paid amount shows on the driver''s payout as its own PayoutLine cleaning_fee (payouts.lines),
+        the earnings history shows the entry of kind cleaning_fee; the words the apps show for both are the apps''.'
     CreditPairRow:
       type: object
       description: 'v0.18.209 (contract.json#moveraCredit, owner D4 / D6): one rider-driver pair; ids, counts and Money only.'
@@ -67071,10 +67079,12 @@ components:
         next payout. Movera can pay the driver by hand (for example when the customer does not pay); the server never does
         it by itself. When the claim is paid: ONE driver earnings entry of kind cleaning_fee (EarningsEntryKind) for the full
         amount, no commission; the charge follows the existing card path; their money review comes with the server step. There
-        is no refund of a paid claim in 0.18.259. An app that does not know the kind cleaning_fee must not fail on it. Until
-        the lawyer has answered whether a charge after silence is allowed in Sweden and France, the server never charges a
-        claim without the customer''s own Pay tap. No job, timer or admin call charges a card or adds a debt for a claim;
-        an upheld claim is paid only by the customer''s tap (or Movera pays the driver by hand, see money).'
+        is no refund of a paid claim in 0.18.259. An app that does not know the kind cleaning_fee must not fail on it. v0.18.260
+        (owner Q77): the paid amount shows on the driver''s payout as its own PayoutLine cleaning_fee (payouts.lines), the
+        earnings history shows the entry of kind cleaning_fee; the words the apps show for both are the apps''. Until the
+        lawyer has answered whether a charge after silence is allowed in Sweden and France, the server never charges a claim
+        without the customer''s own Pay tap. No job, timer or admin call charges a card or adds a debt for a claim; an upheld
+        claim is paid only by the customer''s tap (or Movera pays the driver by hand, see money).'
       required:
       - claimId
       - tripId

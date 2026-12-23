@@ -18,7 +18,7 @@ export async function driverEarnings(ex: Executor, driverId: string, input: { pe
   // S07 T5: each period's end in the same query (one more query per period before).
   // v0.18.146 (contract.json#driverRideCounts, audit N5, owner "Must see all kind"): the same query also counts his rides
   // of each period by kind FROM TRIPS (a cancel that earned nothing counts too); a period with rides but no entry is sent.
-  const rows = await sql<{ start: Date; end: Date; trips: string; gross: string; commission: string; earnings: string; pickup: string; fees: string; tips: string; adjustments: string; bonus: string; credit: string; cash: string; rides_completed: string; rides_cancelled: string; rides_no_show: string }>`
+  const rows = await sql<{ start: Date; end: Date; trips: string; gross: string; commission: string; earnings: string; pickup: string; fees: string; tips: string; adjustments: string; bonus: string; credit: string; cleaning: string; cash: string; rides_completed: string; rides_cancelled: string; rides_no_show: string }>`
     WITH e AS (
     SELECT (date_trunc(${input.period}, at AT TIME ZONE ${tz}) AT TIME ZONE ${tz}) AS start,
            count(*) FILTER (WHERE kind = 'trip') AS trips,
@@ -31,6 +31,7 @@ export async function driverEarnings(ex: Executor, driverId: string, input: { pe
            coalesce(sum(amount_minor) FILTER (WHERE kind = 'adjustment'), 0) AS adjustments,
            coalesce(sum(amount_minor) FILTER (WHERE kind = 'bonus'), 0) AS bonus,
            coalesce(sum(amount_minor) FILTER (WHERE kind = 'movera_credit'), 0) AS credit,
+           coalesce(sum(amount_minor) FILTER (WHERE kind = 'cleaning_fee'), 0) AS cleaning,
            coalesce(sum(cash_minor) FILTER (WHERE kind IN ('trip', 'tip')), 0) AS cash
       FROM earnings_entries
      WHERE driver_id = ${driverId} AND at >= ${from} AND at < ${to} AND currency = ${input.currency}
@@ -65,7 +66,8 @@ export async function driverEarnings(ex: Executor, driverId: string, input: { pe
     // ONCE. Movera's credit is how a part of that fare reached him (Movera paid it for the rider), not extra income: it is
     // its own field and NOT in net. The cash he really took is the entries' full-price cash less the credit, so
     // net − cashCollected is still what the settlement pays him (the credit netted against what he owes Movera).
-    const net = Number(r.earnings) + Number(r.pickup) + Number(r.fees) + Number(r.tips) + Number(r.adjustments) + Number(r.bonus);
+    // v0.18.260 (cleaningClaims.money, owner Q77): a paid cleaning fee is his, all of it, and in what the payout pays.
+    const net = Number(r.earnings) + Number(r.pickup) + Number(r.fees) + Number(r.tips) + Number(r.adjustments) + Number(r.bonus) + Number(r.cleaning);
     periods.push({
       periodStart: r.start.toISOString(),
       periodEnd: r.end.toISOString(),
