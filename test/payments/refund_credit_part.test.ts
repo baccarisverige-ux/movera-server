@@ -204,4 +204,22 @@ describe("L-REFUND-SAME-METHOD H1: a card debt paid by the wallet goes back to t
     expect(await seen(id)).toEqual([[10_000, "wallet", null]]);
     expect(await walletNow()).toBe(10_000);
   });
+
+  it("the cap: the wallet paid only 40 of the 100 debt; all refunded: never more than 40 back as credit", async () => {
+    await sim.db.updateTable("rider_wallets").set({ balance_minor: 0 }).where("rider_id", "=", rider.id).execute();
+    await cardSweep(sim.db, sim.clock.now);
+    const id = (await rider.book()).tripId;
+    await sim.db.updateTable("trips").set({ status: "completed", ended_at: sim.clock.now, payment_status: "captured", payment_method: "card", payment_method_id: `pm_card__${rider.id}`, fare_minor: 10_000, wallet_applied_minor: 0 }).where("trip_id", "=", id).execute();
+    fake.reset();
+    fake.state.declineCharge = true;
+    await cardSweep(sim.db, sim.clock.now);
+    fake.state.declineCharge = false;
+    await sim.db.transaction().execute((trx) => creditWallet(trx, rider.id, sek(4_000), null, sim.clock.now, "adjustment"));
+    const debt = await sim.db.selectFrom("rider_card_debts").select(["amount_minor", "status"]).where("trip_id", "=", id).executeTakeFirstOrThrow();
+    expect([Number(debt.amount_minor), debt.status, await walletNow()], "setup: 40 paid by the wallet, 60 still owed").toEqual([6_000, "open", 0]);
+    await refund(id, 10_000);
+    const credit = (await seen(id)).filter((r) => r[1] === "wallet").reduce((sum, r) => sum + (r[0] as number), 0);
+    expect(credit).toBe(4_000);
+    expect(await walletNow()).toBe(4_000);
+  });
 });
