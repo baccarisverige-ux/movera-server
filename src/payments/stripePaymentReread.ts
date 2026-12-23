@@ -19,19 +19,23 @@ import { applyIntentEvent, handleStripeEvent, type StripeUse } from "./stripeWeb
  *   - a refund an admin asked (refund_pending) is read too, also after the payment's last word: L-FEE-REFUND-WEBHOOK. Given
  *     back in full = refunded, exactly as the message does; not yet, or another amount = still pending, read again later.
  *   - a refund an admin asked that FAILED at Stripe is read too (refundStatus): recorded as its message would be.
+ *   - Q92 (2026-12-23): for 14 days after a refund its own state is asked once a day; a late failure is recorded as its
+ *     message would be. Reads only.
  *   - L-REFUND-BY-HAND-STRIPE (2026-12-23): a paid payment is read too, in its first 180 days, for a refund made by hand
  *     at Stripe and never asked here. It is recorded exactly as Stripe's message (charge.refunded) records it: only a
  *     refund of what the message counts (the whole payment, or the overpaid part of a paid-twice one); another amount
  *     changes nothing, as with the message.
  */
 export const BY_HAND_DAYS = 180;
+/** Q92 (leading 2026-12-23): days after a refund during which its own state is asked again, once a day. */
+export const LATE_FAIL_DAYS = 14;
 const USES: Record<StripePurpose, StripeUse> = { rider_fee: riderFeeUse, driver_invoice: driverInvoiceUse };
 
 export async function rereadStripePayments(db: Db, now: Date, limit = 50): Promise<number> {
   const card = cardFlows();
   if (!card) return 0;
   const due = await db.selectFrom("stripe_payments").select(["payment_intent_id", "status", "refund_id", "amount_minor", "currency"])
-    .where((eb) => eb.or([eb("status", "=", "refund_pending"), eb.and([eb("status", "=", "succeeded"), eb("created_at", ">", new Date(now.getTime() - BY_HAND_DAYS * 86_400_000))]), eb.and([eb("status", "in", ["requires_payment", "processing", "failed", "canceled"]), eb("read_final", "=", false)])]))
+    .where((eb) => eb.or([eb("status", "=", "refund_pending"), eb.and([eb("status", "=", "refunded"), eb("refund_id", "is not", null), eb("refunded_at", ">", new Date(now.getTime() - LATE_FAIL_DAYS * 86_400_000)), eb.or([eb("last_read_at", "is", null), eb("last_read_at", "<=", new Date(now.getTime() - 86_400_000))])]), eb.and([eb("status", "=", "succeeded"), eb("created_at", ">", new Date(now.getTime() - BY_HAND_DAYS * 86_400_000))]), eb.and([eb("status", "in", ["requires_payment", "processing", "failed", "canceled"]), eb("read_final", "=", false)])]))
     .where(sql<boolean>`created_at <= ${now}::timestamptz - interval '5 minutes'`)
     .where(sql<boolean>`(last_read_at IS NULL OR last_read_at <= ${now}::timestamptz - CASE WHEN created_at < ${now}::timestamptz - interval '30 days' THEN interval '1 day' ELSE least(greatest(last_read_at - created_at, interval '10 minutes'), interval '6 hours') END)`)
     .orderBy(sql`last_read_at NULLS FIRST`).orderBy("created_at").limit(limit).execute();
@@ -40,6 +44,17 @@ export async function rereadStripePayments(db: Db, now: Date, limit = 50): Promi
     // Written first: a payment whose read fails goes to the back of the list, never in front of the others.
     await db.updateTable("stripe_payments").set({ last_read_at: now }).where("payment_intent_id", "=", id).execute();
     try {
+      if (status === "refunded") {
+        // Q92: a refund Stripe confirmed can still fail days later. Reads only: never a new refund here. A failure is
+        // recorded as its message would be (the alert, the payment and the fee paid again), once.
+        const api = cardStripeApi();
+        if (!refundId || !api?.refundStatus) continue;
+        const own = await api.refundStatus(refundId);
+        if (own.status !== "failed" && own.status !== "canceled") continue;
+        const object = { id: refundId, object: "refund", payment_intent: id, status: own.status, amount: Number(amount), currency: currency.toLowerCase() };
+        await db.transaction().execute((trx) => handleStripeEvent(trx, USES, { id: `reread:${refundId}:${own.status}`, type: "refund.updated", data: { object } } as never, now));
+        continue;
+      }
       if (status === "refund_pending" || status === "succeeded") {
         const back = await card.refundedOf(id);
         // L-FEE-REFUND-READER-PROOF (2026-12-23): a payment with its own refund id is "refunded" only when THAT refund says
