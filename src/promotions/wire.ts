@@ -138,6 +138,18 @@ export async function discountForNewTime(trx: Trx, input: Parameters<typeof hold
   return (await holdAtBooking(trx, input)) ?? JSON.stringify(withoutDiscount(input.quote.fare_lines));
 }
 
+/**
+ * The fare lines a move to a new time WILL have (discountForNewTime), read only: nothing is held. The card step of the
+ * move sizes its extra hold on them before the transaction (reservations/service.ts prepareReschedule), so "dearer for the
+ * card" counts the new time's discount, not the one the ride held. A discount that is not allowed here is left out; one
+ * that is then gone in the transaction makes the whole move fail (409) and the prepared hold is dropped.
+ */
+export async function newTimeLines(ex: Executor, input: { quote: { zone_id: string; fare_lines: unknown; currency: string }; paymentMethod: string; contractVersion?: unknown }): Promise<Line[]> {
+  const applied = appliedOf(input.quote);
+  const line = applied !== null && discountAllowsMethod(input.quote, input.paymentMethod, input.contractVersion) && (await promotionsOn(ex, input.quote.zone_id)) ? discountLine(applied, input.quote.currency) : null;
+  return [...withoutDiscount(input.quote.fare_lines), ...(line ? [line] : [])];
+}
+
 function linesOf(fareLines: unknown): Line[] {
   const value = typeof fareLines === "string" ? (JSON.parse(fareLines) as unknown) : fareLines;
   return Array.isArray(value) ? (value as Line[]) : [];

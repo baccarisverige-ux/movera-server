@@ -2,6 +2,7 @@ import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { forgetLiveDocuments } from "../../src/config/service.js";
 import { cardSweep, setCardStripe } from "../../src/payments/rideCard.js";
+import { setLaterRideCards } from "../../src/payments/cardZone.js";
 import { cardPays } from "../../src/payments/cardPays.js";
 import { PLACEHOLDER_CARD_ID } from "../../src/promotions/cards.js";
 import { creditWallet } from "../../src/riders/wallet.js";
@@ -1118,5 +1119,48 @@ describe("R9: waiting, a raise and what only grew around the ride part leave the
     await finish(tripId);
     expect(waitingOf((await receipt(tripId))["fareLines"]), "setup: the stop's waiting is charged").toBeGreaterThan(0);
     await endedWith(tripId, method, discount, before);
+  });
+});
+
+describe("a booked CARD ride moved to another time: the card is held for what she pays with the new time's discount (sm1 3ec2a145 + a95c15d0)", () => {
+  const at = (hours: number) => new Date(sim.clock.now.getTime() + hours * 3_600_000).toISOString();
+  const priceAt = async (scheduledAt: string): Promise<Json> => {
+    const res = await send("/quotes", { pickup: PLACES.sergels, dropoff: PLACES.medborgar, stops: [], categoryIds: ["economy"], kind: "scheduled", scheduledAt, paymentMethod: "card" }, NEW);
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    return res.body["quotes"][0];
+  };
+  const discountOf = (quote: Json) => minor(quote["appliedDiscount"]?.["amount"]) ?? 0;
+  const extraHolds = async (tripId: string) => (await sim.db.selectFrom("trip_card_holds").select(["amount_minor", "status"]).where("trip_id", "=", tripId).execute()).map((x) => [Number(x.amount_minor), x.status]);
+  const endsAt = (when: string) => sql`UPDATE promotions SET ends_at = ${when} WHERE promotion_id = ${promotionId}`.execute(sim.db);
+  let end: Date;
+  beforeEach(async () => {
+    setLaterRideCards(true);
+    end = (await sql<{ ends_at: Date }>`SELECT ends_at FROM promotions WHERE promotion_id = ${promotionId}`.execute(sim.db)).rows[0]!.ends_at;
+  });
+  afterEach(async () => {
+    setLaterRideCards(false);
+    await endsAt(end.toISOString());
+  });
+
+  it("moved past the promotion's end (same full price, no discount any more): the lost discount is held on her card", async () => {
+    // Hold % 0: the first hold is exactly what she pays, so only the discount decides whether the card covers the new price.
+    await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, cardPayments: { on: true, holdPercent: 0 } }));
+    try {
+      await endsAt(at(49));
+      const first = await priceAt(at(48));
+      const res = await book(first, "card", NEW, { kind: "scheduled", scheduledAt: at(48) });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      const tripId = res.body["tripId"] as string;
+      const next = await priceAt(at(50));
+      const full = minor(first["total"])!;
+      expect([discountOf(first) > 0, discountOf(next), minor(next["total"])], "setup: same full price, the discount is gone").toEqual([true, 0, full]);
+      expect(Number((await row(tripId)).hold_amount_minor), "setup: the first hold is what she pays").toBe(full - discountOf(first));
+      const moved = await send(`/trips/${tripId}/reschedule`, { quoteId: next["quoteId"], expectedVersion: (await rider.trip(tripId))["version"], agreedQuoteId: first["quoteId"], priceAccepted: true }, NEW);
+      expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+      expect(await extraHolds(tripId), "the lost discount is held on top").toEqual([[discountOf(first), "held"]]);
+      await rider.command(tripId, "cancel", { reasonCode: "plans_changed" });
+    } finally {
+      await sim.publish(owner, "rider_app_config", "Z001", (doc) => ({ ...doc, cardPayments: { on: true, holdPercent: 20 } }));
+    }
   });
 });
