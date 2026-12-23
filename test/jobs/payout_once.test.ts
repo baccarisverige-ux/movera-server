@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { closePeriodsBatch, driverPayouts, PAYOUT_BATCH_DRIVERS } from "../../src/admin/payouts.js";
+import { closePeriods, closePeriodsBatch, driverPayouts, PAYOUT_BATCH_DRIVERS } from "../../src/admin/payouts.js";
 import { ensureMaintenanceTimers, maintenanceHandlers, nextNightly, nightlyHandler, NIGHTLY, SWEEP_IDEMPOTENCY_KEYS, sweepIdempotencyKeysHandler } from "../../src/jobs/maintenance.js";
 import { TimerWorker, type TimerHandler } from "../../src/jobs/timers.js";
 import { majorText } from "../../src/rules/money.js";
@@ -50,11 +50,11 @@ const driverIn = async (zoneIds: string[], country: string) => {
 const payoutsOf = (driverId: string) =>
   database.db.selectFrom("payouts").select(["currency", "amount_minor", "period_start"]).where("driver_id", "=", driverId).orderBy("currency").orderBy("period_start").execute()
     .then((rows) => rows.map((r) => [r.currency, Number(r.amount_minor), r.period_start.toISOString()]));
-const allPayouts = () => database.db.selectFrom("payouts").select(["driver_id", "currency", "period_start", "source"]).execute();
-/** Every weekly payout exists once per driver, period and currency (what payouts_weekly_once guards). */
+const allPayouts = () => database.db.selectFrom("payouts").select(["driver_id", "currency", "period_start", "source", "payee_fleet_id"]).execute();
+/** Every weekly payout exists once per driver, period, currency and payee (what payouts_weekly_once_payee guards). */
 async function expectWeeklyOnce() {
   const rows = await allPayouts();
-  const keys = rows.filter((r) => r.source === "weekly").map((r) => `${r.driver_id}|${r.period_start.toISOString()}|${r.currency}`);
+  const keys = rows.filter((r) => r.source === "weekly").map((r) => `${r.driver_id}|${r.period_start.toISOString()}|${r.currency}|${r.payee_fleet_id ?? ""}`);
   expect(new Set(keys).size).toBe(keys.length);
 }
 /**
@@ -90,8 +90,10 @@ const PERIOD_START = "2026-10-26T07:00:00.000Z";
 describe("J1 crash in the middle of a payout run, then a re-run: each weekly payout once (payouts_weekly_once)", () => {
   it("the database connection of the run dies on the 3rd payout: only that driver waits; after the re-run (two copies) all are paid once (SE, FR, TN)", async () => {
     // The unique index the per-driver steps rely on (migration 0048) is there.
-    const index = await sql<{ indexdef: string }>`SELECT indexdef FROM pg_indexes WHERE indexname = 'payouts_weekly_once'`.execute(database.db);
-    expect(index.rows[0]?.indexdef).toMatch(/UNIQUE INDEX payouts_weekly_once ON public\.payouts USING btree \(driver_id, period_start, currency\) WHERE \(source = 'weekly'/);
+    // 0228 (company pay): one weekly payout per driver, period, currency AND payee (payouts_weekly_once_payee).
+    const index = await sql<{ indexdef: string }>`SELECT indexdef FROM pg_indexes WHERE indexname = 'payouts_weekly_once_payee'`.execute(database.db);
+    expect(index.rows[0]?.indexdef).toMatch(/UNIQUE INDEX payouts_weekly_once_payee ON public\.payouts USING btree \(driver_id, period_start, currency, COALESCE\(payee_fleet_id, ''::text\)\) WHERE \(source = 'weekly'/);
+    expect((await sql`SELECT 1 FROM pg_indexes WHERE indexname = 'payouts_weekly_once'`.execute(database.db)).rows).toEqual([]);
     const ids: string[] = [];
     const countries = [["Z001", "SE", "SEK"], ["FR-PC", "FR", "EUR"], ["TN-TC", "TN", "TND"]] as const;
     for (let i = 0; i < 9; i++) {
@@ -236,5 +238,28 @@ describe("J1 the forward undo (docs/undo/0.14a_payout_timers.sql) after a code r
     expect(await payoutsOf(waiting)).toEqual([["EUR", 2_500, PERIOD_START]]);
     expect(await payoutsOf(tn)).toEqual([["TND", 6_777, PERIOD_START]]);
     await expectWeeklyOnce();
+  });
+});
+
+describe("0228 company pay: pay-once holds per payee", () => {
+  it("a member's week with own AND company money: two copies of the weekly job at once, then a re-run: one weekly payout per payee", async () => {
+    const owner = await driverIn(["Z001"], "SE");
+    const member = await driverIn(["Z001"], "SE");
+    const fleetId = `flt_j1_${++n}`;
+    await database.db.insertInto("fleets").values({ fleet_id: fleetId, name: "J1 Taxi", org_number: "556677-8899", country: "SE", city_id: "stockholm_lan", zone_id: "Z001", owner_driver_id: owner, status: "approved" }).execute();
+    await database.db.updateTable("drivers").set({ fleet_id: fleetId, fleet_linked_at: new Date("2026-10-01T00:00:00Z") }).where("driver_id", "in", [owner, member]).execute();
+    await entry(member, "2026-10-27T10:00:00Z", "SEK", 7_000); // card ride: the company's
+    await entry(member, "2026-10-28T10:00:00Z", "SEK", 17_000, 20_000); // pay-in-car: his own
+    const now = new Date("2026-11-03T12:00:00Z");
+    const run = () => database.db.transaction().execute((trx) => closePeriods(trx, now));
+    await Promise.all([run(), run()]);
+    await run();
+    await expectWeeklyOnce();
+    const rows = await database.db.selectFrom("payouts").select(["amount_minor", "payee_fleet_id", "source"]).where("driver_id", "=", member).orderBy("amount_minor").execute();
+    expect(rows.map((r) => [Number(r.amount_minor), r.payee_fleet_id, r.source])).toEqual([[-3_000, null, "weekly"], [7_000, fleetId, "weekly"]]);
+    await database.db.deleteFrom("earnings_entries").execute();
+    await database.db.deleteFrom("payouts").execute();
+    await database.db.updateTable("drivers").set({ fleet_id: null }).execute();
+    await database.db.deleteFrom("fleets").where("fleet_id", "=", fleetId).execute();
   });
 });
