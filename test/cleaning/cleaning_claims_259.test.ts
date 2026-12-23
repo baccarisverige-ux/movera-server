@@ -1,6 +1,8 @@
+import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cleaningClaimsProblem } from "../../src/cleaning/settings.js";
 import { payoutLines } from "../../src/admin/payouts.js";
+import { forgetLiveDocuments } from "../../src/config/service.js";
 import { cardJobRun } from "../../src/jobs/cardSweep.js";
 import { cleaningClaimsJob } from "../../src/cleaning/service.js";
 import { setCardStripe } from "../../src/payments/rideCard.js";
@@ -31,12 +33,19 @@ const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(100, 3)]);
 
 async function setClaims(value: Json | undefined) {
+  // L 17:38: an admin cannot publish chargeOn true until the payout part is released (cleaning/chargeNotReleased.ts).
+  // These tests stand for after the release: they publish chargeOn false and then write true straight in the live row.
+  const charge = value !== undefined && value["chargeOn"] === true;
   await sim.publish(owner, "pricing", "Z001", (d) => {
     const fees = { ...(d["fees"] as Json) };
     if (value === undefined) delete fees["cleaningClaims"];
-    else fees["cleaningClaims"] = value;
+    else fees["cleaningClaims"] = charge ? { ...value, chargeOn: false } : value;
     return { ...d, fees };
   });
+  if (charge) {
+    await db().updateTable("config_live").set({ document: sql`jsonb_set(document, '{fees,cleaningClaims,chargeOn}', 'true')` }).where("doc", "=", "pricing").where("zone_id", "=", "Z001").execute();
+    forgetLiveDocuments();
+  }
 }
 
 /** A completed card ride of `rider` driven by `driver`, ended `endedHoursAgo` ago, in zone Z001 (SEK). */
@@ -231,6 +240,23 @@ describe("the customer", () => {
     expect((await readPhoto(url, other.token)).status).toBe(404);
     expect(((await other.get("/rider/cleaning-claims")).body["items"] as Json[]).length).toBe(0);
     expect((await other.post(`/rider/cleaning-claims/${claimId}/pay`, {})).status).toBe(404);
+  });
+
+  it("L 17:38: until the payout part is released, an admin's save or publish of chargeOn true is refused; false is taken", async () => {
+    const draft = (await owner.get("/admin/config/pricing?zoneId=Z001")).body as Json;
+    const doc = (chargeOn: boolean) => ({ ...(draft["document"] as Json), fees: { ...((draft["document"] as Json)["fees"] as Json), cleaningClaims: { on: true, chargeOn, askWithinHours: 24 } } });
+    const refused = await owner.put("/admin/config/pricing", { expectedVersion: draft["version"], zoneId: "Z001", document: doc(true) });
+    expect(refused.status).toBe(400);
+    expect(refused.body["reason"]).toBe("invalid_document");
+    expect(String(refused.body["message"])).toContain("Charging a cleaning fee is not on this server yet");
+    // A draft already holding true (saved before this rule) is refused at publish too.
+    await db().updateTable("config_drafts").set({ document: sql`jsonb_set(document, '{fees,cleaningClaims}', '{"on":true,"chargeOn":true,"askWithinHours":24}')` }).where("doc", "=", "pricing").where("zone_id", "=", "Z001").execute();
+    const v = ((await owner.get("/admin/config/pricing?zoneId=Z001")).body as Json)["version"];
+    const pub = await owner.post("/admin/config/pricing/publish", { zoneId: "Z001", expectedVersion: v });
+    expect(pub.status).toBe(400);
+    expect(pub.body["reason"]).toBe("invalid_document");
+    const ok = await owner.put("/admin/config/pricing", { expectedVersion: v, zoneId: "Z001", document: doc(false) });
+    expect(ok.status).toBe(200);
   });
 
   it("Pay with chargeOn off: 409 cleaning_charging_off, no Stripe call", async () => {
